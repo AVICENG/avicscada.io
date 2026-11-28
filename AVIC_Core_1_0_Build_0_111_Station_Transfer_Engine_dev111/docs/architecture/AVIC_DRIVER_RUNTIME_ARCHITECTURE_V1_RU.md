@@ -140,7 +140,7 @@ OPC UA, Siemens S7 и все будущие драйверы обязаны им
 
 ### DEV276 — жизненный цикл BACnet/IP Worker session
 
-BACnet/IP field protocol реализуется C Worker на Steve Karg BACnet Stack. Python/Rust BACnet protocol adapters не являются допустимыми runtime fallback и должны быть удалены из runtime/packaging по мере прохождения parity и регрессии. Общий процессный supervisor может быть реализован на Python/Rust, но не содержит BACnet protocol logic.
+BACnet/IP field protocol реализуется C Worker на Steve Karg BACnet Stack. Python/Rust BACnet protocol adapters не являются допустимыми runtime fallback и должны быть удалены из runtime/packaging по мере прохождения parity и регрессии. Общий процессный supervisor реализован на Python как `NativeDriverWorker`; он обслуживает только subprocess/IPC lifecycle и не содержит BACnet protocol logic.
 
 
 ## 13. Жёсткая политика языка протокольных драйверов (DEV286)
@@ -184,3 +184,22 @@ AVIC разделяет четыре независимых жизненных �
 12. **Acceptance:** обязательны device-isolation, cable-pull, broker/device outage, process-kill, stuck-read, IPC-stall, repeated restart, resource-lock, stale-generation, soak и физические испытания на целевых контроллерах.
 
 Ни один watchdog или restart SCADA не заменяет локальные interlocks, безопасные состояния и автономную логику контроллера. Для критичных контуров безопасности отказ SCADA не должен отменять локальную защиту.
+
+
+## 15. Удаление Rust protocol engine и перенос C Workers (DEV288)
+
+Rust protocol engine не является частью допустимой runtime-архитектуры AVIC. В DEV288 удалены Cargo crate и его протокольные реализации:
+- Rust Modbus TCP client и Rust Modbus benchmark;
+- Rust BACnet/IP client;
+- Rust KNXnet/IP client;
+- универсальный Rust `avic-driver-worker`, который маршрутизировал Modbus/BACnet/KNX.
+
+Общий supervisor остаётся Python `NativeDriverWorker`; он не реализует wire protocol. Полевая коммуникация выполняется отдельными C Worker.
+
+Чтобы исключить ошибочную трактовку каталога, исходники C Workers и native probes перенесены из `rust/avic-communication-engine/` в `native-workers/`. Сохранены исходники и CMake targets:
+- `native-workers/c-worker` — libmodbus TCP/RTU;
+- `native-workers/bacnet-c-worker` — Steve Karg BACnet Stack;
+- `native-workers/mqtt-c-worker` — Eclipse Paho MQTT C;
+- BACnet Stack, Paho MQTT C и open62541 native probes.
+
+GitHub Actions workflow обновлён на новые пути. Rust Cargo manifest и весь Rust crate source удалены. Это удаление не означает, что OPC UA или Siemens S7 уже являются готовыми драйверами: их C Worker acceptance остаётся отдельным обязательным этапом.
