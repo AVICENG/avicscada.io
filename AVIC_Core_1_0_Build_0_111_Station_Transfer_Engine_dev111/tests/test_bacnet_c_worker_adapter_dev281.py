@@ -111,10 +111,12 @@ def test_c_worker_reads_only_bound_properties_and_publishes_typed_values_uncerta
     assert app.state.core.point_runtime.read(points[1].id).value is True
     assert len(FakeWorker.instances) == 1
     worker = FakeWorker.instances[0]
-    assert worker.config == {
-        "protocol": "bacnet-ip", "host": "192.0.2.40", "port": 47808,
-        "device_instance": 1234, "timeout_ms": 3000,
-    }
+    assert worker.config["protocol"] == "bacnet-ip"
+    assert worker.config["host"] == "192.0.2.40"
+    assert worker.config["port"] == 47808
+    assert 1 <= worker.config["local_port"] <= 65535
+    assert worker.config["device_instance"] == 1234
+    assert worker.config["timeout_ms"] == 3000
     assert [request["object_instance"] for request in worker.reads] == [1, 1, 2, 2]
     assert [request["property_id"] for request in worker.reads] == [85, 111, 85, 111]
 
@@ -132,6 +134,7 @@ def test_c_worker_groups_separate_devices_and_endpoints(tmp_path):
 
     assert len(FakeWorker.instances) == 2
     assert {worker.config["device_instance"] for worker in FakeWorker.instances} == {1234, 5678}
+    assert len({worker.config["local_port"] for worker in FakeWorker.instances}) == 2
     adapter.close()
     app.state.core.close()
 
