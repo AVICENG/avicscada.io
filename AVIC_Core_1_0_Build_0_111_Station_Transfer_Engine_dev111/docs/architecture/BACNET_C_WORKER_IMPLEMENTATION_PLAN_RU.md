@@ -71,7 +71,19 @@ Worker обязан отклонять replay/out-of-order sequence, чужие 
 - Ошибка чтения Status_Flags не теряет успешно прочитанное значение, но запрещает GOOD и фиксируется в diagnostics.
 - Добавлены тесты качества и жизненного цикла тревоги.
 
-### Следующий этап — DEV283: IPC negative acceptance + BACnet simulator ACK/Error + worker restart/recovery
+### DEV283 — endpoint correctness и фактический simulator ACK/Error
+
+- При подготовке реального simulator acceptance найден и исправлен блокирующий дефект: один UDP port ошибочно использовался одновременно для локального bind и удалённого контроллера.
+- IPC configure теперь требует отдельные `port` (удалённый BACnet/IP endpoint) и `local_port` (локальный UDP bind Worker).
+- Adapter назначает каждому изолированному Worker отдельный свободный локальный UDP port; C BACnet Stack слушает `local_port`, а ReadProperty отправляет на удалённый `host:port`.
+- Добавлен `tools/bacnet_c_worker_simulator_integration.py`: фактический C Worker поднимается через IPC и проверяется против upstream Steve Karg `bacserv` — Device Object_Name ReadProperty ACK и Error для property 511.
+- Linux CI собирает upstream simulator из той же закреплённой версии BACnet Stack и запускает integration именно для C Worker, а не только для диагностического probe.
+- Adapter tests проверяют назначение разных локальных UDP портов разным Worker.
+- Журнал: `docs/BUILD_TEST_LOG_DEV283_RU.md`.
+- CI для этой ветки ожидает подтверждения; локальные тесты в этой сессии не выполнялись.
+- Следом остаются IPC negative acceptance (replay/scope/generation/malformed/oversized), restart/backoff, Windows simulator parity и hardware acceptance.
+
+### Следующий этап — DEV284: IPC negative acceptance + worker restart/recovery
 
 - Отдельные каталоги `bacnet-c-worker/src` и `CMakeLists.txt`; не смешивать BACnet с libmodbus Worker.
 - Повторно использовать Steve Karg Stack из закреплённого commit и Jansson для IPC.
