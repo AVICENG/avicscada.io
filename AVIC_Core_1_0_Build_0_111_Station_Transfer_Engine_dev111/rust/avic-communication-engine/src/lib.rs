@@ -334,7 +334,9 @@ mod tests {
 
             // The client must time out and open a different TCP session.
             let (mut fresh, _) = listener.accept().unwrap();
-            std::thread::sleep(Duration::from_millis(180));
+            // The new connection is accepted only after the first request
+            // timed out. Deliver the stale response on the old socket first,
+            // then answer the fresh request within its own timeout window.
             let late = success_response(&first_request, 11);
             let _ = stale.write_all(&late);
             let mut second_request = [0u8; 12];

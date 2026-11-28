@@ -200,6 +200,37 @@ static const char *normalize_windows_com_port(const char *port_name,
     if (written < 0 || (size_t)written >= device_size) return port_name;
     return device;
 }
+
+static int windows_com_port_normalizer_self_test(void) {
+    static const struct {
+        const char *input;
+        const char *expected;
+    } cases[] = {
+        { "COM1", "COM1" },
+        { "com9", "COM9" },
+        { "COM10", "\\\\.\\COM10" },
+        { "\\\\.\\COM10", "\\\\.\\COM10" },
+        { "\\\\.\\com10", "\\\\.\\COM10" },
+        { "COM01", "COM1" },
+        { "COM0", "COM0" },
+        { "COM10X", "COM10X" },
+        { "ttyS0", "ttyS0" }
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char normalized[64] = { 0 };
+        const char *actual = normalize_windows_com_port(
+            cases[i].input, normalized, sizeof(normalized));
+        if (actual == NULL || strcmp(actual, cases[i].expected) != 0) {
+            fprintf(stderr, "COM normalizer case %zu failed: input=%s expected=%s actual=%s\n",
+                    i + 1u, cases[i].input, cases[i].expected,
+                    actual ? actual : "<null>");
+            return 1;
+        }
+    }
+    printf("windows_com_port_normalizer=passed cases=%zu\n",
+           sizeof(cases) / sizeof(cases[0]));
+    return 0;
+}
 #endif
 
 static int connect_modbus(worker_t *w) {
@@ -465,7 +496,7 @@ configure_done:
     json_t *response = make_response(w, request, response_kind, response_payload);
     if (!response) {
 #ifdef _WIN32
-        fprintf(stderr, "C Worker: response construction failed for command=%s\\n", kind);
+        fprintf(stderr, "C Worker: response construction failed for command=%s\n", kind);
         fflush(stderr);
 #endif
         return 0;
@@ -473,7 +504,7 @@ configure_done:
     int ok = write_frame(response);
     if (!ok) {
 #ifdef _WIN32
-        fprintf(stderr, "C Worker: response frame write failed for command=%s\\n", kind);
+        fprintf(stderr, "C Worker: response frame write failed for command=%s\n", kind);
         fflush(stderr);
 #endif
     }
@@ -481,24 +512,34 @@ configure_done:
     return ok;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+#ifdef _WIN32
+    if (argc == 2 && strcmp(argv[1], "--self-test-com-port-normalizer") == 0)
+        return windows_com_port_normalizer_self_test();
+#else
+    (void)argv;
+#endif
+    if (argc != 1) {
+        fprintf(stderr, "Unsupported command-line arguments\n");
+        return 64;
+    }
 #ifdef _WIN32
     /* IPC frames are binary length-prefixed data, never Windows text streams. */
     int stdin_mode = _setmode(_fileno(stdin), _O_BINARY);
     if (stdin_mode == -1) {
-        fprintf(stderr, "C Worker: failed to set stdin binary mode (errno=%d)\\n", errno);
+        fprintf(stderr, "C Worker: failed to set stdin binary mode (errno=%d)\n", errno);
         return 4;
     }
     int stdout_mode = _setmode(_fileno(stdout), _O_BINARY);
     if (stdout_mode == -1) {
-        fprintf(stderr, "C Worker: failed to set stdout binary mode (errno=%d)\\n", errno);
+        fprintf(stderr, "C Worker: failed to set stdout binary mode (errno=%d)\n", errno);
         return 4;
     }
 #endif
     worker_t worker;
     memset(&worker, 0, sizeof(worker));
 #ifdef _WIN32
-    fprintf(stderr, "C Worker: binary IPC streams ready\\n");
+    fprintf(stderr, "C Worker: binary IPC streams ready\n");
     fflush(stderr);
 #endif
     for (;;) {
@@ -506,7 +547,7 @@ int main(void) {
         int status = read_frame(&request);
         if (status == 0) break;
         if (status < 0) {
-            fprintf(stderr, "C Worker: invalid or truncated IPC frame (errno=%d)\\n", errno);
+            fprintf(stderr, "C Worker: invalid or truncated IPC frame (errno=%d)\n", errno);
             fflush(stderr);
             close_modbus(&worker); return 2;
         }
@@ -516,7 +557,7 @@ int main(void) {
         (void)command;
         int ok = process(&worker, request, &should_exit);
         if (!ok) {
-            fprintf(stderr, "C Worker: IPC command rejected or response failed (command=%s, initialized=%d, incoming_sequence=%llu)\\n",
+            fprintf(stderr, "C Worker: IPC command rejected or response failed (command=%s, initialized=%d, incoming_sequence=%llu)\n",
                     command ? command : "<missing>", worker.initialized,
                     (unsigned long long)worker.incoming_sequence);
             fflush(stderr);

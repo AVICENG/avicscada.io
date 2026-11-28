@@ -32,7 +32,7 @@ AVIC использует смешанную архитектуру C + Python +
 - максимальный кадр 1 MiB;
 - строгая проверка схемы, UUID, UTC timestamp, generation, sequence и object payload.
 
-Это каноническое кадрирование IPC v1. Оно устойчиво к переводам строк внутри JSON-строк и однозначно выявляет неполные кадры. Существующие C Workers с NDJSON временно работают через совместимый адаптер/транспортный профиль; NDJSON и length-prefixed framing нельзя смешивать в одном потоке и нельзя объявлять взаимозаменяемыми. Миграция C Workers выполняется поэтапно с тестами обеих сторон.
+Это каноническое кадрирование IPC v1. Оно устойчиво к переводам строк внутри JSON-строк и однозначно выявляет неполные кадры. Проверены текущие Rust IPC codec, C libmodbus Worker и Paho MQTT C Worker: они используют одно и то же length-prefixed JSON framing. BACnet Stack пока остаётся probe и не объявляется IPC Worker. Новые C/Python Workers обязаны реализовать тот же codec и строгую проверку envelope. Если в будущем потребуется подключить legacy NDJSON процесс, он изолируется отдельным адаптером; форматы нельзя смешивать в одном потоке.
 
 Обязательные поля envelope v1: contract, version, message_id, kind, installation_id, project_id, station_id, driver_instance_id, worker_id, generation, sequence, sent_at, correlation_id, payload. Новые обязательные поля не добавляются в v1 без отдельного согласованного расширения; несовместимые изменения требуют версии v2.
 
@@ -120,3 +120,19 @@ OPC UA, S7 и будущие драйверы используют ту же м�
 - XKNX: https://github.com/XKNX/xknx
 - Eclipse Paho MQTT C: https://github.com/eclipse-paho/paho.mqtt.c
 - libmodbus: https://github.com/stephane/libmodbus
+
+
+## 12. Надзор за зависаниями и автоматическое восстановление
+
+- И запись IPC-запроса в stdin, и ожидание ответа ограничены одним общим monotonic deadline. Запись выполняется отдельным writer thread, чтобы процесс, переставший читать stdin, не мог навсегда заблокировать поток Core.
+- При write timeout, response timeout или protocol failure Worker немедленно fenced, затем завершается по terminate → bounded wait → kill → bounded wait.
+- Если процесс не удалось подтвердить как завершённый, новый Worker не запускается. Это обязательное правило для serial/RS-485: запрещено запускать второй процесс, пока старый потенциально удерживает COM-порт.
+- Причина отказа и результат завершения сохраняются в diagnostics: failure_reason, termination_action, exit_code, process_alive.
+- Для polling C/Rust adapters следующий цикл проверяет состояние Worker. Если он завершён, запускается новый process generation с новым worker_id и reset sequence guard. Старые generation не принимаются.
+- Retry ограничен exponential backoff: 1, 2, 4, 8, 16, 32, затем 60 секунд.
+- Для MQTT event-driven Worker watchdog отправляет bounded get_status probe каждые 10 секунд даже при отсутствии телеметрии. Если процесс жив, но завис и не отвечает, health request timeout завершает его; adapter пытается поднять новый generation с backoff. Состояние broker disconnected само по себе не перезапускает процесс: Paho reconnect остаётся ответственностью MQTT Worker.
+- Stop/close ожидает ограниченное окно IPC и завершения процесса. При неосвобождённом ресурсе Driver Manager сохраняет ссылку на adapter/session и serial lease; ресурс не объявляется свободным преждевременно.
+- Автоматический restart не повторяет полевые команды: текущие Workers остаются read-only. Будущий write/control runtime потребует durable command journal и reconciliation policy.
+- Restart count, current generation, last restart error и next retry delay видны в diagnostics.
+
+Это первая ступень восстановления. Она не заменяет supervisor для самого AVIC Core процесса/ОС, watchdog для зависших потоков Python вне Worker boundary, HA/станционный failover или физическое резервирование сети/питания.

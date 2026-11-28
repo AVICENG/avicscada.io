@@ -13,6 +13,7 @@ import queue
 import os
 import subprocess
 import threading
+import time
 from typing import Any, Sequence
 from uuid import uuid4
 
@@ -88,6 +89,8 @@ class RustDriverWorker:
         self._started = False
         self._reader_failed = False
         self._closing = False
+        self._failure_reason: str | None = None
+        self._termination_action: str | None = None
         self._worker_version: str | None = None
 
     def start(self, config: dict[str, Any]) -> None:
@@ -155,6 +158,10 @@ class RustDriverWorker:
         with self._lock:
             self._reader_failed = True
             self._started = False
+            # Preserve the initiating fault (for example request timeout);
+            # EOF caused by our own terminate must not overwrite its diagnosis.
+            if self._failure_reason is None:
+                self._failure_reason = str(detail)[:1024]
         # There is at most one outstanding request because exchanges are
         # serialized. Never let a full response queue block the stdout reader.
         try:
@@ -182,7 +189,14 @@ class RustDriverWorker:
                         process.wait(timeout=0.5)
                     except subprocess.TimeoutExpired:
                         self._reader_failure("worker stdout closed while process remained alive; terminating")
-                        self._terminate_child(process)
+                        reaped = self._terminate_child(process)
+                        with self._lock:
+                            self._termination_action = "eof_terminated" if reaped else "eof_kill_timeout"
+                            if not reaped:
+                                self._failure_reason = (
+                                    (self._failure_reason or "unexpected stdout EOF")
+                                    + "; process remains alive after kill escalation"
+                                )[:1024]
                     stderr_reader = self._stderr_reader
                     if stderr_reader is not None and stderr_reader is not threading.current_thread():
                         stderr_reader.join(timeout=0.5)
@@ -230,21 +244,24 @@ class RustDriverWorker:
             # A malformed or unrouteable stream is a protocol fault. Fence the
             # process immediately; do not keep accepting frames after the fault.
             if process.poll() is None:
-                self._terminate_child(process)
+                reaped = self._terminate_child(process)
+                with self._lock:
+                    self._termination_action = "reader_failure_terminated" if reaped else "reader_failure_kill_timeout"
+                    if not reaped:
+                        self._failure_reason = ((self._failure_reason or "worker reader failure") + "; process remains alive after kill escalation")[:1024]
 
     @staticmethod
-    def _terminate_child(process: subprocess.Popen[bytes]) -> None:
-        """Bounded terminate/kill escalation for a worker that lost its IPC stream."""
+    def _terminate_child(process: subprocess.Popen[bytes]) -> bool:
+        """Bounded terminate/kill escalation; return whether the child was reaped."""
         if process.poll() is not None:
-            return
+            return True
         try:
             process.terminate()
         except OSError:
-            # The child may have exited between poll() and terminate().
             pass
         try:
             process.wait(timeout=2)
-            return
+            return True
         except subprocess.TimeoutExpired:
             pass
         try:
@@ -253,9 +270,9 @@ class RustDriverWorker:
             pass
         try:
             process.wait(timeout=2)
+            return True
         except subprocess.TimeoutExpired:
-            # Keep the supervisor thread bounded even if the OS cannot reap it.
-            pass
+            return process.poll() is not None
 
     def _read_stderr(self) -> None:
         process = self._process
@@ -291,14 +308,55 @@ class RustDriverWorker:
             if process.stdin is None:
                 raise RustWorkerError("Rust worker stdin is unavailable")
             request = self._envelope(kind, payload)
+            stdin = process.stdin
+
+        # A child can stop reading stdin while remaining alive. A direct pipe
+        # write would then block forever before the response timeout even starts.
+        # Isolate the write and apply one end-to-end monotonic deadline to both
+        # sending and receiving the request.
+        deadline = time.monotonic() + self.timeout_seconds
+        write_result: queue.Queue[Exception | None] = queue.Queue(maxsize=1)
+
+        def write_request() -> None:
             try:
-                write_frame(process.stdin, request)
-            except (BrokenPipeError, OSError) as exc:
-                raise RustWorkerError(f"failed to send IPC request: {exc}") from exc
+                write_frame(stdin, request)
+            except Exception as exc:
+                write_result.put(exc)
+            else:
+                write_result.put(None)
+
+        writer = threading.Thread(
+            target=write_request, name="avic-rust-worker-stdin", daemon=True
+        )
+        writer.start()
+        try:
+            write_error = write_result.get(timeout=max(0.0, deadline - time.monotonic()))
+        except queue.Empty as exc:
+            with self._lock:
+                self._reader_failed = True
+                self._started = False
+                self._failure_reason = f"request write timeout: {kind}"
+            self._terminate()
+            writer.join(timeout=1)
+            raise RustWorkerError(f"Rust worker timed out writing IPC request for {kind}") from exc
+
+        if write_error is not None:
+            if isinstance(write_error, DriverIpcError):
+                raise RustWorkerError(f"invalid outbound IPC request: {write_error}") from write_error
+            with self._lock:
+                self._reader_failed = True
+                self._started = False
+                self._failure_reason = f"IPC write failed: {type(write_error).__name__}: {write_error}"[:1024]
+            self._terminate()
+            raise RustWorkerError(f"failed to send IPC request: {write_error}") from write_error
 
         try:
-            ok, response = self._responses.get(timeout=self.timeout_seconds)
+            ok, response = self._responses.get(timeout=max(0.0, deadline - time.monotonic()))
         except queue.Empty as exc:
+            with self._lock:
+                self._reader_failed = True
+                self._started = False
+                self._failure_reason = f"request timeout: {kind}"
             self._terminate()
             raise RustWorkerError(f"Rust worker timed out handling {kind}") from exc
         if not ok:
@@ -312,6 +370,13 @@ class RustDriverWorker:
         if response.kind == "error":
             raise RustWorkerError(str(response.payload.get("message") or response.payload.get("code") or "worker error"))
         return response
+
+    def health_check(self) -> dict[str, Any]:
+        """Probe Worker status through bounded IPC; callers own restart policy."""
+        response = self._request("get_status", {})
+        if response.kind != "status":
+            raise RustWorkerError(f"worker health probe returned {response.kind!r}, expected 'status'")
+        return dict(response.payload)
 
     def drain_events(self, max_items: int = EVENT_QUEUE_CAPACITY) -> list[DriverEnvelope]:
         """Return queued asynchronous events without blocking the IPC reader."""
@@ -367,6 +432,8 @@ class RustDriverWorker:
                 "started": self._started,
                 "reader_failed": self._reader_failed,
                 "closing": self._closing,
+                "failure_reason": self._failure_reason,
+                "termination_action": self._termination_action,
                 "process_alive": process is not None and process.poll() is None,
                 "exit_code": process.poll() if process is not None else None,
                 "stderr_tail": list(self._stderr_tail)[-10:],
@@ -379,23 +446,31 @@ class RustDriverWorker:
             self._closing = True
         if process is None:
             return
+        action = "already_exited"
         if process.poll() is None:
+            action = "terminate"
             try:
                 process.terminate()
             except OSError:
-                # The child may have exited between poll() and terminate().
                 pass
             try:
                 process.wait(timeout=2)
             except subprocess.TimeoutExpired:
+                action = "kill"
                 try:
                     process.kill()
                 except OSError:
                     pass
                 try:
                     process.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    pass
+                except subprocess.TimeoutExpired as exc:
+                    action = "kill_timeout"
+                    with self._lock:
+                        self._termination_action = action
+                        self._failure_reason = ((self._failure_reason or "worker termination failed") + "; process could not be reaped after kill")[:1024]
+                    raise RustWorkerError("Rust worker did not exit after terminate/kill escalation") from exc
+        with self._lock:
+            self._termination_action = action
         for stream in (process.stdin, process.stdout, process.stderr):
             if stream is not None:
                 try:
@@ -405,6 +480,9 @@ class RustDriverWorker:
         reader = self._reader
         if reader is not None and reader is not threading.current_thread():
             reader.join(timeout=1)
+        stderr_reader = self._stderr_reader
+        if stderr_reader is not None and stderr_reader is not threading.current_thread():
+            stderr_reader.join(timeout=1)
 
     def close(self) -> None:
         with self._lifecycle_lock:
@@ -431,6 +509,9 @@ class RustDriverWorker:
             reader = self._reader
             if reader is not None and reader is not threading.current_thread():
                 reader.join(timeout=1)
+            stderr_reader = self._stderr_reader
+            if stderr_reader is not None and stderr_reader is not threading.current_thread():
+                stderr_reader.join(timeout=1)
 
     def __enter__(self) -> "RustDriverWorker":
         return self

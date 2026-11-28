@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from math import isfinite
 import ipaddress
+import time
 from typing import Any
 
 from avic_core.drivers.rust_worker import RustDriverWorker
@@ -58,19 +59,75 @@ class RustDriverPointAdapter:
         self._modbus_batches_last_poll = 0
         self._closed = False
         self._PointQuality = PointQuality
-        self._worker = RustDriverWorker(
-            worker_command,
-            installation_id=installation_id,
-            project_id=project_id,
-            station_id=station_id,
-            driver_instance_id=driver_instance_id,
-            generation=generation,
-            timeout_seconds=max(8.0, float(timeout_seconds), float(config.get("timeout") or 2.0) * 2.0 + 2.0),
+        self._worker_command = tuple(worker_command)
+        self._installation_id = installation_id
+        self._project_id = project_id
+        self._station_id = station_id
+        self._worker_generation = int(generation)
+        self._worker_timeout = max(8.0, float(timeout_seconds), float(config.get("timeout") or 2.0) * 2.0 + 2.0)
+        self._worker_config = {k: v for k, v in config.items() if k not in {"bindings", "poll_interval_seconds", "project_id", "station_id", "engine"}}
+        self._worker_config["protocol"] = protocol
+        self._restart_count = 0
+        self._restart_attempts = 0
+        self._next_restart_at = 0.0
+        self._last_restart_error: str | None = None
+        self._last_restart_at: float | None = None
+        self._worker = self._create_worker()
+        self._worker.start(self._worker_config)
+
+    def _create_worker(self) -> RustDriverWorker:
+        return RustDriverWorker(
+            self._worker_command, installation_id=self._installation_id,
+            project_id=self._project_id, station_id=self._station_id,
+            driver_instance_id=self.driver_instance_id, generation=self._worker_generation,
+            timeout_seconds=self._worker_timeout,
         )
-        worker_config = {k: v for k, v in config.items()
-                         if k not in {"bindings", "poll_interval_seconds", "project_id", "station_id", "engine"}}
-        worker_config["protocol"] = protocol
-        self._worker.start(worker_config)
+
+    def _schedule_restart_retry(self, now: float) -> None:
+        delay = min(60.0, float(2 ** min(self._restart_attempts, 6)))
+        self._restart_attempts += 1
+        self._next_restart_at = now + delay
+
+    def _ensure_worker_available(self) -> bool:
+        """Restart a failed process only after it is confirmed dead."""
+        if self._closed:
+            return False
+        diagnostics = self._worker.diagnostics()
+        if diagnostics.get("process_alive", False) and diagnostics.get("started", True):
+            return True
+        now = time.monotonic()
+        if now < self._next_restart_at:
+            return False
+        try:
+            self._worker.close()
+        except Exception as exc:
+            if self._worker.diagnostics().get("process_alive", False):
+                self._last_restart_error = f"previous Worker is still alive; restart withheld: {type(exc).__name__}: {exc}"[:1024]
+                self._schedule_restart_retry(now)
+                return False
+        if self._worker.diagnostics().get("process_alive", False):
+            self._last_restart_error = "previous Worker process remains alive; restart withheld"
+            self._schedule_restart_retry(now)
+            return False
+        self._worker_generation += 1
+        candidate = self._create_worker()
+        try:
+            candidate.start(self._worker_config)
+        except Exception as exc:
+            try:
+                candidate.close()
+            except Exception:
+                pass
+            self._last_restart_error = f"{type(exc).__name__}: {exc}"[:1024]
+            self._schedule_restart_retry(now)
+            return False
+        self._worker = candidate
+        self._restart_count += 1
+        self._restart_attempts = 0
+        self._next_restart_at = 0.0
+        self._last_restart_error = None
+        self._last_restart_at = now
+        return True
 
     def _mark_failure(self, point_id: str, error: str, quality=None) -> dict:
         quality = quality or self._PointQuality.BAD_COMMUNICATION
@@ -255,6 +312,11 @@ class RustDriverPointAdapter:
         return result["value"]
 
     def poll_once(self) -> dict:
+        if not self._ensure_worker_available():
+            reason = self._last_restart_error or "Worker unavailable; automatic recovery is waiting"
+            rows = [self._mark_failure(binding["point_id"], reason) for binding in self.bindings]
+            return self._result(rows)
+
         # BACnet object lists are fetched once per unique device per poll.
         bacnet_values_by_device: dict[tuple[str, int, int], dict] = {}
         bacnet_errors: dict[tuple[str, int, int], str] = {}
@@ -348,7 +410,15 @@ class RustDriverPointAdapter:
                 "success_count": self._success_count, "failure_count": self._failure_count,
                 "modbus_batch_requests": self._modbus_batch_requests,
                 "modbus_batches_last_poll": self._modbus_batches_last_poll,
-                "last_errors": dict(self._last_errors), "worker": self._worker.diagnostics()}
+                "last_errors": dict(self._last_errors),
+                "recovery": {
+                    "restart_count": self._restart_count,
+                    "restart_attempts": self._restart_attempts,
+                    "worker_generation": self._worker_generation,
+                    "last_restart_error": self._last_restart_error,
+                    "next_retry_in_seconds": max(0.0, self._next_restart_at - time.monotonic()),
+                },
+                "worker": self._worker.diagnostics()}
 
     def close(self) -> None:
         if self._closed:

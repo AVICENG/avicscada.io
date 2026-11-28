@@ -357,6 +357,21 @@ def test_compiled_c_worker_reads_all_read_only_modbus_functions_when_enabled():
             thread.join(timeout=2)
 
 
+def test_windows_c_worker_com_port_normalizer_when_enabled():
+    import pytest
+    if os.name != "nt":
+        pytest.skip("Windows COM namespace normalization is Windows-only")
+    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    if not worker_path:
+        pytest.skip("C Worker binary is supplied only by the native C build job")
+    result = subprocess.run(
+        [worker_path, "--self-test-com-port-normalizer"],
+        capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "windows_com_port_normalizer=passed cases=9"
+
+
 def test_compiled_c_worker_rejects_oversized_modbus_read_when_enabled():
     worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
     if not worker_path:

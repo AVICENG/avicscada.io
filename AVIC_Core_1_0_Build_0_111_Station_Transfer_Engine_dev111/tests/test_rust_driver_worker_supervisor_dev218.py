@@ -27,6 +27,8 @@ FAKE_WORKER = textwrap.dedent(r"""
             kind, payload, stop = "status", {"state": "RUNNING"}, False
         elif request.kind == "read":
             kind, payload, stop = "read_result", {"transport_ok": True, "result": {"value": 42}}, False
+        elif request.kind == "get_status":
+            kind, payload, stop = "status", {"state": "RUNNING"}, False
         elif request.kind == "stop":
             kind, payload, stop = "status", {"state": "STOPPED"}, False
         elif request.kind == "shutdown":
@@ -350,3 +352,79 @@ def test_critical_event_cannot_claim_replaceable_sample_class_to_avoid_fencing()
         worker.read({"event_count": 300, "event_kind": "fault", "event_class": "sample"})
     assert worker.diagnostics()["process_alive"] is False
     assert worker.diagnostics()["event_overflow_count"] == 1
+
+
+def test_worker_health_check_uses_bounded_status_ipc():
+    worker = make_worker()
+    worker.start({"protocol": "modbus-tcp"})
+    assert worker.health_check() == {"state": "RUNNING"}
+    worker.close()
+
+
+def test_worker_timeout_records_failure_and_termination_action():
+    slow_worker = textwrap.dedent(r"""
+        import sys, time
+        from datetime import datetime, timezone
+        from uuid import uuid4
+        from avic_core.drivers.ipc import DriverEnvelope, read_frame, write_frame
+        seq = 0
+        for request in iter(lambda: read_frame(sys.stdin.buffer), None):
+            seq += 1
+            if request.kind == "read":
+                time.sleep(3)
+                continue
+            if request.kind == "initialize":
+                kind, payload = "initialized", {"protocol":"avic.driver.ipc","version":1,"worker_version":"test"}
+            elif request.kind == "configure":
+                kind, payload = "configured", {"configured":True}
+            else:
+                kind, payload = "status", {"state":"RUNNING"}
+            response = DriverEnvelope(
+                contract=request.contract, version=request.version, message_id=str(uuid4()),
+                kind=kind, installation_id=request.installation_id, project_id=request.project_id,
+                station_id=request.station_id, driver_instance_id=request.driver_instance_id,
+                worker_id=request.worker_id, generation=request.generation, sequence=seq,
+                sent_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                correlation_id=request.message_id, payload=payload,
+            )
+            write_frame(sys.stdout.buffer, response)
+    """)
+    worker = make_worker(slow_worker, timeout=0.2)
+    worker.start({"protocol": "modbus-tcp"})
+    with pytest.raises(RustWorkerError, match="timed out"):
+        worker.read({"protocol": "modbus-tcp"})
+    diagnostics = worker.diagnostics()
+    assert diagnostics["failure_reason"] == "request timeout: read"
+    assert diagnostics["termination_action"] in {"terminate", "kill", "already_exited"}
+    assert diagnostics["process_alive"] is False
+
+
+def test_worker_stalled_stdin_write_is_bounded_and_process_is_terminated():
+    stalled_worker = textwrap.dedent(r"""
+        import sys, time
+        from datetime import datetime, timezone
+        from uuid import uuid4
+        from avic_core.drivers.ipc import DriverEnvelope, read_frame, write_frame
+        request = read_frame(sys.stdin.buffer)
+        response = DriverEnvelope(
+            contract=request.contract, version=request.version, message_id=str(uuid4()),
+            kind="initialized", installation_id=request.installation_id,
+            project_id=request.project_id, station_id=request.station_id,
+            driver_instance_id=request.driver_instance_id, worker_id=request.worker_id,
+            generation=request.generation, sequence=1,
+            sent_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            correlation_id=request.message_id,
+            payload={"protocol":"avic.driver.ipc","version":1,"worker_version":"stalled-stdin"},
+        )
+        write_frame(sys.stdout.buffer, response)
+        # Remain alive but stop reading stdin. The parent's large configure
+        # frame must hit the bounded write watchdog rather than block forever.
+        time.sleep(30)
+    """)
+    worker = make_worker(stalled_worker, timeout=1.0)
+    with pytest.raises(RustWorkerError, match="timed out writing IPC request"):
+        worker.start({"padding": "x" * 900_000})
+    diagnostics = worker.diagnostics()
+    assert diagnostics["failure_reason"] == "request write timeout: configure"
+    assert diagnostics["process_alive"] is False
+    assert diagnostics["termination_action"] in {"terminate", "kill", "already_exited"}

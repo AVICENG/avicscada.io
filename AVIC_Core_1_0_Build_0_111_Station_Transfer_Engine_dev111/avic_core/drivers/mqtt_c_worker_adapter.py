@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from math import isfinite
 import threading
+import time
 from typing import Any
 
 from avic_core.drivers.mqtt_adapter import MqttPointAdapter, MqttPointBinding, mqtt_topic_matches
@@ -56,11 +57,13 @@ class MqttCWorkerPointAdapter:
                 for item in self.bindings
             ],
         }
-        self._worker = RustDriverWorker(
-            worker_command, installation_id=installation_id, project_id=project_id,
-            station_id=station_id, driver_instance_id=driver_instance_id,
-            generation=generation, timeout_seconds=timeout_seconds,
-        )
+        self._worker_command = tuple(worker_command)
+        self._installation_id = installation_id
+        self._project_id = project_id
+        self._station_id = station_id
+        self._worker_generation = int(generation)
+        self._worker_timeout = float(timeout_seconds)
+        self._worker = self._create_worker()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.RLock()
@@ -71,6 +74,63 @@ class MqttCWorkerPointAdapter:
         self._unknown_topic_count = 0
         self._last_errors: dict[str, str] = {}
         self._last_message_at: dict[str, str] = {}
+        self._restart_count = 0
+        self._restart_attempts = 0
+        self._next_restart_at = 0.0
+        self._last_restart_error: str | None = None
+        self._last_restart_at: float | None = None
+
+    def _create_worker(self) -> RustDriverWorker:
+        return RustDriverWorker(
+            self._worker_command, installation_id=self._installation_id,
+            project_id=self._project_id, station_id=self._station_id,
+            driver_instance_id=self.driver_instance_id, generation=self._worker_generation,
+            timeout_seconds=self._worker_timeout,
+        )
+
+    def _schedule_restart(self, detail: str) -> None:
+        now = time.monotonic()
+        self._last_restart_error = detail[:1024]
+        self._connected = False
+        if self._next_restart_at > now:
+            return
+        self._mark_all(self._PointQuality.BAD_COMMUNICATION, self._last_restart_error)
+        delay = min(60.0, float(2 ** min(self._restart_attempts, 6)))
+        self._restart_attempts += 1
+        self._next_restart_at = now + delay
+
+    def _restart_worker_if_due(self) -> bool:
+        if self._stop.is_set() or time.monotonic() < self._next_restart_at:
+            return False
+        previous = self._worker
+        try:
+            previous.close()
+        except Exception as exc:
+            if previous.diagnostics().get("process_alive", False):
+                self._schedule_restart(f"previous Worker could not be reaped; restart withheld: {type(exc).__name__}: {exc}")
+                return False
+        if previous.diagnostics().get("process_alive", False):
+            self._schedule_restart("previous Worker process remains alive; restart withheld")
+            return False
+        self._worker_generation += 1
+        candidate = self._create_worker()
+        try:
+            candidate.start(self._worker_config)
+        except Exception as exc:
+            try:
+                candidate.close()
+            except Exception:
+                pass
+            self._schedule_restart(f"Worker restart failed: {type(exc).__name__}: {exc}")
+            return False
+        self._worker = candidate
+        self._restart_count += 1
+        self._restart_attempts = 0
+        self._next_restart_at = 0.0
+        self._last_restart_error = None
+        self._last_restart_at = time.monotonic()
+        self._connected = False
+        return True
 
     def start(self) -> None:
         with self._lock:
@@ -153,16 +213,38 @@ class MqttCWorkerPointAdapter:
                     pass
 
     def _consume_events(self) -> None:
+        next_health_check = time.monotonic() + 10.0
         while not self._stop.is_set():
+            diagnostics = self._worker.diagnostics()
+            if not diagnostics.get("process_alive", False) or not diagnostics.get("started", True):
+                self._schedule_restart(diagnostics.get("failure_reason") or "MQTT Worker process exited or was fenced")
+                if self._stop.wait(min(0.25, max(0.0, self._next_restart_at - time.monotonic()))):
+                    break
+                self._restart_worker_if_due()
+                next_health_check = time.monotonic() + 10.0
+                continue
             try:
                 event = self._worker.next_event(timeout_seconds=0.25)
             except Exception as exc:
-                self._last_errors["__worker__"] = f"{type(exc).__name__}: {exc}"
-                self._failure_count += 1
-                self._connected = False
-                self._mark_all(self._PointQuality.BAD_COMMUNICATION, self._last_errors["__worker__"])
-                return
+                self._schedule_restart(f"{type(exc).__name__}: {exc}")
+                continue
             if event is None:
+                if time.monotonic() >= next_health_check:
+                    try:
+                        status = self._worker.health_check()
+                        if status.get("state") != "RUNNING":
+                            raise RuntimeError(f"MQTT Worker health state is {status.get('state')!r}")
+                    except Exception as exc:
+                        # A negative status response may leave the OS process alive
+                        # even though its protocol runtime is no longer RUNNING.
+                        # Gracefully close it before scheduling a new generation.
+                        try:
+                            self._worker.close()
+                        except Exception:
+                            pass
+                        self._schedule_restart(f"health probe failed: {type(exc).__name__}: {exc}")
+                        continue
+                    next_health_check = time.monotonic() + 10.0
                 continue
             try:
                 if event.kind == "status":
@@ -176,12 +258,7 @@ class MqttCWorkerPointAdapter:
                     detail = str(event.payload.get("message") or "MQTT C Worker fault")
                     topic = event.payload.get("topic")
                     if isinstance(topic, str):
-                        # Broker ACL/subscription rejection is binding-scoped:
-                        # keep the healthy MQTT session and unrelated points online.
-                        affected = [
-                            item for item in self.bindings
-                            if mqtt_topic_matches(item.topic, topic)
-                        ]
+                        affected = [item for item in self.bindings if mqtt_topic_matches(item.topic, topic)]
                         for binding in affected:
                             self._last_errors[binding.point_id] = detail[:512]
                             self._failure_count += 1
@@ -214,9 +291,10 @@ class MqttCWorkerPointAdapter:
             self._stop.set()
             thread = self._thread
         if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout=2.0)
+            join_timeout = min(310.0, self._worker_timeout + 6.0)
+            thread.join(timeout=join_timeout)
             if thread.is_alive():
-                raise TimeoutError("MQTT C Worker event consumer did not stop")
+                raise TimeoutError("MQTT C Worker event consumer did not stop within its bounded shutdown window")
         self._worker.close()
         self._mark_all(self._PointQuality.STALE, "MQTT driver stopped")
         with self._lock:
@@ -236,5 +314,13 @@ class MqttCWorkerPointAdapter:
             "success_count": self._success_count, "failure_count": self._failure_count,
             "unknown_topic_count": self._unknown_topic_count,
             "last_message_at": dict(self._last_message_at),
-            "last_errors": dict(self._last_errors), "worker": self._worker.diagnostics(),
+            "last_errors": dict(self._last_errors),
+            "recovery": {
+                "restart_count": self._restart_count,
+                "restart_attempts": self._restart_attempts,
+                "worker_generation": self._worker_generation,
+                "last_restart_error": self._last_restart_error,
+                "next_retry_in_seconds": max(0.0, self._next_restart_at - time.monotonic()),
+            },
+            "worker": self._worker.diagnostics(),
         }
