@@ -11,7 +11,7 @@ import time
 from typing import Any
 
 from avic_core.drivers.rust_worker import RustDriverWorker
-from avic_core.network.modbus_tcp import decode_registers
+from avic_core.drivers.value_conversion import decode_registers
 
 
 _BACNET_OBJECT_TYPE_NAMES = {
