@@ -44,3 +44,12 @@ def test_driver_manager_uses_neutral_binding_contracts():
     assert manager.ModbusTcpPointBinding is ModbusTcpPointBinding
     assert manager.BacnetIpPointBinding is BacnetIpPointBinding
     assert manager.MqttPointBinding is MqttPointBinding
+
+
+def test_driver_package_does_not_export_legacy_python_protocol_adapters():
+    import avic_core.drivers as drivers
+
+    assert not hasattr(drivers, "ModbusTcpPointAdapter")
+    assert not hasattr(drivers, "BacnetIpPointAdapter")
+    assert not hasattr(drivers, "MqttPointAdapter")
+    assert drivers.NativeWorkerPointAdapter.__name__ == "NativeWorkerPointAdapter"
