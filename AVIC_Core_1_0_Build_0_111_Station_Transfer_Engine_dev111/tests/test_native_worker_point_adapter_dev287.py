@@ -122,3 +122,53 @@ def test_dead_worker_is_reaped_before_new_generation_starts(monkeypatch):
     assert replacement.started is True
     assert replacement.identity["generation"] == 2
     assert adapter.diagnostics()["recovery"]["worker_generation"] == 2
+
+
+def test_one_rtu_bus_worker_isolates_unit_ids_without_releasing_serial_bus(monkeypatch):
+    FakeWorker.instances = []
+
+    class MultiSlaveWorker(FakeWorker):
+        def read(self, request):
+            self.reads.append(request)
+            if request["unit_id"] == 1:
+                raise NativeWorkerError("Modbus RTU Unit ID 1 did not respond")
+            return {"transport_ok": True, "result": {"values": [222]}}
+
+    monkeypatch.setattr(adapter_module, "NativeDriverWorker", MultiSlaveWorker)
+    runtime = FakeRuntime()
+    core = SimpleNamespace(point_runtime=runtime)
+    adapter = NativeWorkerPointAdapter(
+        worker_command=["/opt/avic/avic-modbus-c-worker"],
+        core=core,
+        driver_instance_id="driver-rtu-bus-1",
+        protocol="modbus-rtu",
+        config={
+            "serial_port": "/dev/ttyUSB0", "baud_rate": 9600,
+            "parity": "N", "data_bits": 8, "stop_bits": 1,
+            "unit_id": 1, "unit_ids": [1, 2], "timeout": 0.5,
+        },
+        bindings=[
+            {"point_id": "slave-1-temp", "unit_id": 1, "function": 3,
+             "address": 10, "count": 1, "data_type": "uint16"},
+            {"point_id": "slave-2-temp", "unit_id": 2, "function": 3,
+             "address": 10, "count": 1, "data_type": "uint16"},
+        ],
+        installation_id="install-1",
+        project_id="project-1",
+        station_id="station-1",
+        generation=1,
+    )
+
+    result = adapter.poll_once()
+    worker = MultiSlaveWorker.instances[0]
+
+    assert result["polled"] == 2
+    assert result["failure_count"] == 1
+    assert runtime.qualities["slave-1-temp"] == PointQuality.BAD_COMMUNICATION
+    assert runtime.values["slave-2-temp"] == 222.0
+    assert runtime.qualities["slave-2-temp"] == PointQuality.GOOD
+    assert [item["unit_id"] for item in worker.reads] == [1, 2]
+    assert worker.alive is True
+    assert worker.closed is False
+    assert len(MultiSlaveWorker.instances) == 1
+    assert worker.config["unit_ids"] == [1, 2]

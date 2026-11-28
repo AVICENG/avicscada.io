@@ -25,6 +25,7 @@ class ModbusTcpPointBinding:
     word_order: Literal["big", "little"] = "big"
     scale: float = 1.0
     offset: float = 0.0
+    unit_id: int | None = None
 
     def __post_init__(self) -> None:
         if not self.point_id.strip():
@@ -33,6 +34,8 @@ class ModbusTcpPointBinding:
             raise ValueError("only Modbus read functions 1..4 are supported")
         if not 0 <= self.address <= 65535:
             raise ValueError("Modbus address must be in range 0..65535")
+        if self.unit_id is not None and (isinstance(self.unit_id, bool) or not isinstance(self.unit_id, int) or not 1 <= self.unit_id <= 247):
+            raise ValueError("Modbus per-binding Unit ID must be in range 1..247")
         max_count = 2000 if self.function in (1, 2) else 125
         if not 1 <= self.count <= max_count or self.address + self.count > 65536:
             raise ValueError("invalid Modbus address/count")

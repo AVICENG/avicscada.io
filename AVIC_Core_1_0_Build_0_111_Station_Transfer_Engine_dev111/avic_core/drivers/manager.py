@@ -237,6 +237,8 @@ class DriverManagerService:
         if not cfg.get("host") or not isinstance(cfg.get("bindings"), list) or not cfg["bindings"]:
             raise ValueError("Для Modbus TCP требуются host и непустой bindings")
         bindings = [ModbusTcpPointBinding(**item) for item in cfg["bindings"]]
+        if any(item.unit_id is not None for item in bindings):
+            raise ValueError("Per-binding Unit ID is supported only for Modbus RTU bus instances")
         # Protocol I/O is C-only. NativeWorkerPointAdapter handles Modbus point
         # conversion/publication; NativeDriverWorker owns process lifecycle and IPC.
         return self._build_c_modbus_adapter(
@@ -282,11 +284,18 @@ class DriverManagerService:
         if not isinstance(cfg.get("bindings"), list) or not cfg["bindings"]:
             raise ValueError("Для Modbus RTU требуется непустой bindings")
         bindings = [ModbusTcpPointBinding(**item) for item in cfg["bindings"]]
+        resolved_unit_ids = sorted({
+            int(item.unit_id if item.unit_id is not None else unit_id)
+            for item in bindings
+        })
+        if not resolved_unit_ids or any(not 1 <= item <= 247 for item in resolved_unit_ids):
+            raise ValueError("Все Modbus RTU Unit ID должны быть в диапазоне 1..247")
         worker_cfg = dict(cfg)
         worker_cfg.update({
             "serial_port": serial_port.strip(), "baud_rate": int(baud_rate),
             "parity": parity, "data_bits": int(data_bits), "stop_bits": int(stop_bits),
-            "unit_id": unit_id, "timeout": float(timeout), "rts_mode": rts_mode,
+            "unit_id": unit_id, "unit_ids": resolved_unit_ids,
+            "timeout": float(timeout), "rts_mode": rts_mode,
         })
         return self._build_c_modbus_adapter(
             core, instance, worker_cfg, [asdict(item) for item in bindings],

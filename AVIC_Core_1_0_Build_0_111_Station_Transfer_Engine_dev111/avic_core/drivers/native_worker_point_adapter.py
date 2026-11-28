@@ -61,6 +61,25 @@ class NativeWorkerPointAdapter:
             if key not in {"bindings", "poll_interval_seconds", "project_id", "station_id", "engine"}
         }
         self._worker_config["protocol"] = protocol
+        if protocol == "modbus-rtu":
+            default_unit_id = self._config.get("unit_id", 1)
+            if isinstance(default_unit_id, bool) or not isinstance(default_unit_id, int) or not 1 <= default_unit_id <= 247:
+                raise NativeWorkerConfigurationError("Modbus RTU default Unit ID must be in range 1..247")
+            resolved_unit_ids = sorted({
+                int(binding.get("unit_id") if binding.get("unit_id") is not None else default_unit_id)
+                for binding in self.bindings
+            })
+            if any(not 1 <= unit_id <= 247 for unit_id in resolved_unit_ids):
+                raise NativeWorkerConfigurationError("Modbus RTU binding Unit ID must be in range 1..247")
+            supplied_unit_ids = self._config.get("unit_ids")
+            if supplied_unit_ids is not None:
+                if (not isinstance(supplied_unit_ids, (list, tuple))
+                        or any(type(value) is not int or not 1 <= value <= 247 for value in supplied_unit_ids)
+                        or len(set(supplied_unit_ids)) != len(supplied_unit_ids)
+                        or sorted(supplied_unit_ids) != resolved_unit_ids):
+                    raise NativeWorkerConfigurationError("Modbus RTU worker Unit ID allowlist must exactly match configured bindings")
+            self._config["unit_ids"] = resolved_unit_ids
+            self._worker_config["unit_ids"] = resolved_unit_ids
         self._restart_count = 0
         self._restart_attempts = 0
         self._next_restart_at = 0.0
@@ -154,9 +173,8 @@ class NativeWorkerPointAdapter:
             raise ValueError("scale/offset requires numeric protocol values")
         return value
 
-    @staticmethod
-    def _plan_modbus_batches(bindings: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Merge only overlapping/adjacent reads with the same function code.
+    def _plan_modbus_batches(self, bindings: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Merge only overlapping/adjacent reads with the same Unit ID and function code.
 
         Modbus limits are 2,000 bits (FC01/02) and 125 registers (FC03/04).
         Gaps are never read speculatively: this avoids touching undocumented or
@@ -164,22 +182,33 @@ class NativeWorkerPointAdapter:
         """
         limits = {1: 2000, 2: 2000, 3: 125, 4: 125}
         ordered = []
+        configured_unit_ids = set(int(value) for value in self._config.get("unit_ids", []))
+        default_unit_id = int(self._config.get("unit_id", 1))
         for binding in bindings:
             function = int(binding["function"])
             address = int(binding["address"])
             count = int(binding.get("count", 1))
+            unit_id = int(binding.get("unit_id") if binding.get("unit_id") is not None else default_unit_id)
+            if self.protocol == "modbus-rtu":
+                if not 1 <= unit_id <= 247:
+                    raise NativeWorkerConfigurationError("Modbus RTU Unit ID must be in range 1..247")
+                if configured_unit_ids and unit_id not in configured_unit_ids:
+                    raise NativeWorkerConfigurationError("Modbus RTU binding Unit ID is not in the configured bus allowlist")
+            elif binding.get("unit_id") is not None:
+                raise NativeWorkerConfigurationError("Per-binding Unit ID is supported only for Modbus RTU")
             if function not in limits or address < 0 or count < 1 or address + count > 65536:
                 raise NativeWorkerConfigurationError("Invalid Modbus function/address/count")
             if function in (1, 2) and count != 1:
                 raise NativeWorkerConfigurationError("A point binding for FC01/02 must request exactly one bit")
             if count > limits[function]:
                 raise NativeWorkerConfigurationError("Modbus point binding exceeds protocol read limit")
-            ordered.append((function, address, address + count, binding))
-        ordered.sort(key=lambda item: (item[0], item[1], item[2]))
+            ordered.append((unit_id, function, address, address + count, binding))
+        ordered.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
         batches: list[dict[str, Any]] = []
-        for function, start, end, binding in ordered:
+        for unit_id, function, start, end, binding in ordered:
             limit = limits[function]
-            if (batches and batches[-1]["function"] == function
+            if (batches and batches[-1]["unit_id"] == unit_id
+                    and batches[-1]["function"] == function
                     and start <= batches[-1]["address"] + batches[-1]["count"]
                     and max(batches[-1]["address"] + batches[-1]["count"], end)
                         - batches[-1]["address"] <= limit):
@@ -188,15 +217,16 @@ class NativeWorkerPointAdapter:
                 batch["bindings"].append(binding)
             else:
                 batches.append({
-                    "function": function, "address": start, "count": end - start,
+                    "unit_id": unit_id, "function": function,
+                    "address": start, "count": end - start,
                     "bindings": [binding],
                 })
         return batches
 
-    def _read_modbus_range(self, function: int, address: int, count: int) -> list[Any]:
+    def _read_modbus_range(self, unit_id: int, function: int, address: int, count: int) -> list[Any]:
         request = {
             "protocol": self.protocol,
-            "unit_id": int(self._config.get("unit_id", 1)),
+            "unit_id": int(unit_id),
             "timeout_ms": int(float(self._config.get("timeout", 2.0)) * 1000),
             "function": function, "address": address, "count": count,
         }
@@ -252,7 +282,7 @@ class NativeWorkerPointAdapter:
             self._modbus_batch_requests += 1
             try:
                 values = self._read_modbus_range(
-                    batch["function"], batch["address"], batch["count"])
+                    batch["unit_id"], batch["function"], batch["address"], batch["count"])
                 for binding in batch["bindings"]:
                     point_id = binding["point_id"]
                     values_by_point[point_id] = self._decode_modbus_binding(binding, batch, values)

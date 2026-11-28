@@ -170,7 +170,8 @@ BACnet/IP field protocol реализуется C Worker на Steve Karg BACnet 
 AVIC разделяет четыре независимых жизненных цикла: Core/Station Runtime, Driver Worker process, транспортное соединение и отдельное полевое устройство. Отказ нижнего уровня не должен автоматически перезапускать верхний.
 
 1. **Device recovery:** при отказе одного slave/device изолировать его, пометить точки COMM_LOST/STALE, продолжить обслуживание остальных устройств. Не перезапускать общий Worker только из-за одного недоступного устройства.
-   - Текущая граница Modbus: один DriverInstance (endpoint + Unit ID/serial settings) — один C Worker. Разные устройства/Unit ID должны быть разными DriverInstance/Worker; поэтому отказ одного slave не останавливает опрос других экземпляров. Внутри одного Worker пока нет мульти-slave scheduler.
+   - **Modbus TCP:** один DriverInstance на endpoint + Unit ID и отдельный C Worker.
+   - **Modbus RTU:** один DriverInstance и один C Worker на физическую RS-485/COM шину; binding может задавать собственный Unit ID из явного allowlist. Пакеты чтения группируются по Unit ID и function/address, а не смешивают разные slave. Отказ одного Unit ID помечает только его точки и не останавливает чтение следующих slave. SerialPortLease удерживается на уровне всей шины; параллельные Worker на одном COM-порту запрещены.
 2. **Transport reconnect:** TCP/UDP/serial reconnect выполняется внутри C Worker по протокольной политике, с ограниченными deadline, backoff и проверкой идентичности/валидности ответа.
 3. **Worker recovery:** supervisor перезапускает Worker только при смерти процесса, доказанном зависании, нарушении IPC/identity/generation или неисправимом состоянии транспорта. Протокольный Error/Reject, недоступность одного устройства и обычный timeout не должны автоматически означать restart процесса.
 4. **Watchdog:** проверять не только process-alive, но и progress/heartbeat опроса. Heartbeat не должен обновляться лишь от того, что поток жив; нужен deadline завершения цикла и диагностика конкретного stuck operation.
@@ -210,3 +211,8 @@ GitHub Actions workflow обновлён на новые пути. Rust Cargo ma
 После перехода DriverManager на C Worker удалены прежние Python Modbus TCP, BACnet/IP и MQTT point adapters, смешанный Rust-named Modbus/BACnet/KNX point adapter и старый supervisor wrapper. Binding contracts теперь живут отдельно от transport implementation. Новый Modbus adapter принимает только Modbus TCP/RTU; BACnet C Worker и MQTT C Worker используют NativeDriverWorker; KNX/xknx остаётся отдельным разрешённым исключением.
 
 Python Modbus TCP/BACnet/IP clients в `avic_core/network` пока остаются для существующих инженерных Discovery/diagnostic workflows. Они не должны становиться скрытым fallback в DriverManager. Их замена на native tooling выполняется отдельной задачей после инвентаризации API и сценариев Discovery.
+
+
+## 16. Modbus RTU bus model (DEV289)
+
+Для RS-485 физический serial port является общей эксклюзивной сущностью. Поэтому Modbus RTU не моделируется как отдельный Worker на каждый Unit ID. Один RTU DriverInstance представляет одну шину и удерживает один SerialPortLease; C Worker получает явный список разрешённых Unit ID. Каждая point binding может указать Unit ID, а отсутствие значения наследует default Unit ID шины. Adapter строит отдельные read batches для каждого Unit ID. C Worker проверяет allowlist и вызывает `modbus_set_slave` перед каждым чтением. Это исключает конкурирующее открытие COM-порта и сохраняет изоляцию отказа отдельного slave.

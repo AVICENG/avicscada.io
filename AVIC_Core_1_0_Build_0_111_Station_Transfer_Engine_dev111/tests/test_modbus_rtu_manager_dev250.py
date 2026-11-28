@@ -55,6 +55,9 @@ def test_modbus_rtu_catalog_and_driver_manager_use_c_worker(tmp_path, monkeypatc
                 "bindings": [{
                     "point_id": "point-rtu-1", "function": 3,
                     "address": 10, "count": 1, "data_type": "uint16",
+                }, {
+                    "point_id": "point-rtu-2", "unit_id": 8, "function": 3,
+                    "address": 10, "count": 1, "data_type": "uint16",
                 }],
             },
         )
@@ -66,6 +69,8 @@ def test_modbus_rtu_catalog_and_driver_manager_use_c_worker(tmp_path, monkeypatc
         assert captured["config"]["baud_rate"] == 19200
         assert captured["config"]["parity"] == "E"
         assert captured["bindings"][0]["point_id"] == "point-rtu-1"
+        assert captured["bindings"][1]["unit_id"] == 8
+        assert captured["config"]["unit_ids"] == [7, 8]
         assert captured["worker_command"][0].endswith("avic-modbus-c-worker" + (".exe" if os.name == "nt" else ""))
     finally:
         core.close()
