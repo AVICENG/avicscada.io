@@ -6,7 +6,7 @@
 
 ## 1. Выбранная архитектура
 
-AVIC использует смешанную архитектуру C + Python + Rust. Язык выбирается по зрелости конкретного протокольного стека, межплатформенной поддержке и стоимости надёжной эксплуатации, а не ради унификации.
+AVIC использует обязательную архитектуру C-only для всех протокольных драйверов. Единственное исключение — KNX, для которого используется изолированный Python/xknx Worker. Python в Core допустим как управляющая оболочка, адаптер IPC, конфигурация и инженерная интеграция; он не реализует сетевой/полевой протокол драйвера. Rust может использоваться как инфраструктурный процессный supervisor/IPC, но не как протокольный движок.
 
 - C — изолированные протокольные Workers для зрелых нативных библиотек и предсказуемого доступа к serial/network API. Приоритет: BACnet/IP на Steve Karg BACnet Stack, Modbus RTU/TCP на libmodbus/текущем C Worker, MQTT на Eclipse Paho C.
 - Python — специализированные интеграции, где зрелая библиотека даёт существенное преимущество. KNX — отдельный процесс на xknx; тяжёлые и блокирующие операции не выполняются в его event loop.
@@ -92,7 +92,7 @@ Eclipse Paho C. Сначала MQTT 3.1.1 TCP, затем TLS и SecretStore cre
 ### KNX — Python xknx Worker
 Изолированный процесс/event loop с явной привязкой к local IP/interface. Routing и Tunneling — разные режимы; route_back не считается универсальной настройкой Routing. IP forwarding/bridge между сетевыми зонами автоматически не включается. GroupValueRead учитывает read flags устройств, приоритеты и rate limits; отсутствие ответа означает unknown/stale, не ноль.
 
-OPC UA, S7 и будущие драйверы используют ту же модель владения и проходят те же gates. Язык выбирается по зрелой библиотеке и доказанным требованиям, а не по общему лозунгу C-only.
+OPC UA, Siemens S7 и все будущие драйверы обязаны иметь нативный C Worker. Отсутствие зрелой C-библиотеки означает необходимость отдельного C-реализационного/аудиторского этапа, а не разрешение на Python/Rust fallback. KNX остаётся единственным исключением.
 
 ## 9. Сборка и выпуск
 
@@ -109,7 +109,7 @@ OPC UA, S7 и будущие драйверы используют ту же м�
 3. Довести BACnet C Worker: discovery, RP/RPM, datatype/unit mapping, quality/error mapping, simulator, Driver Manager → Point Runtime.
 4. Довести MQTT C Worker: state synchronization, TLS/credentials, QoS/ACL и soak.
 5. Создать KNX xknx Worker по контракту v1.
-6. Унифицировать запуск, health, diagnostics, package manifest и управление C/Python/Rust Workers.
+6. Унифицировать запуск, health, diagnostics и package manifest для C Workers; KNX Python Worker остаётся единственным исключением.
 7. Удалять прежние реализации только после acceptance нового пути.
 
 ## Источники и ориентиры
@@ -143,3 +143,45 @@ OPC UA, S7 и будущие драйверы используют ту же м�
 Rust BACnet/IP Worker повторно использует UDP client socket в пределах изолированного DriverInstance. Ключ сессии включает локальный bind endpoint и timeout policy; разные endpoint/policy не разделяют транспорт. Команда STOP и SHUTDOWN освобождают все BACnet-сессии. При ошибке BACnet-транзакции соответствующая сессия удаляется, чтобы следующий опрос создавал чистый transport client. Это сокращает повторное создание сокета при нормальном циклическом опросе и не сохраняет потенциально повреждённое состояние после ошибки.
 
 Ограничение: это улучшение существующего Rust read-only BACnet пути, не реализация BACnet C Worker. Полный C Worker на Steve Karg Stack, discovery event stream, точечный ReadProperty/RPM polling, quality mapping, COV, segmentation и аппаратная приёмка остаются отдельными gates. Rust BACnet adapter сохраняется как совместимый путь до parity и регрессии.
+
+
+## 13. Жёсткая политика языка протокольных драйверов (DEV286)
+
+Это обязательное архитектурное ограничение, а не предпочтение реализации:
+
+- BACnet/IP и BACnet MS/TP — C Worker.
+- Modbus TCP и RTU — C Worker.
+- MQTT — C Worker.
+- OPC UA Client/Server — C Worker.
+- Siemens S7 — C Worker.
+- Wired M-Bus, Trend proprietary/vCNC и любые будущие протоколы — C Worker.
+- KNXnet/IP — единственное исключение: Python/xknx Worker.
+
+Запрещено:
+- Python/Rust protocol fallback или переключатель engine для любого драйвера, кроме KNX (и KNX допускает только Python).
+- Автоматически выбирать другой язык, если C Worker отсутствует/не запускается. Runtime обязан fail closed с ясной диагностикой.
+- Оставлять старый Python/Rust протокольный путь доступным через Driver Manager после перехода на C Worker.
+
+Миграция:
+- Сохранённая конфигурация с engine=python/rust для не-KNX не должна молча запускать legacy реализацию. Она отклоняется с сообщением о необходимости миграции/установки C Worker.
+- Старые реализации удаляются из runtime и packaging после прохождения parity/acceptance соответствующего C Worker; они не могут оставаться скрытым fallback.
+- CI проверяет отсутствие альтернативных движков в Driver Manager и каталоге.
+
+## 14. Надёжность и отказоустойчивость — обязательные уроки Siemens и Tridium
+
+AVIC разделяет четыре независимых жизненных цикла: Core/Station Runtime, Driver Worker process, транспортное соединение и отдельное полевое устройство. Отказ нижнего уровня не должен автоматически перезапускать верхний.
+
+1. **Device recovery:** при отказе одного slave/device изолировать его, пометить точки COMM_LOST/STALE, продолжить обслуживание остальных устройств. Не перезапускать общий Worker только из-за одного недоступного устройства.
+2. **Transport reconnect:** TCP/UDP/serial reconnect выполняется внутри C Worker по протокольной политике, с ограниченными deadline, backoff и проверкой идентичности/валидности ответа.
+3. **Worker recovery:** supervisor перезапускает Worker только при смерти процесса, доказанном зависании, нарушении IPC/identity/generation или неисправимом состоянии транспорта. Протокольный Error/Reject, недоступность одного устройства и обычный timeout не должны автоматически означать restart процесса.
+4. **Watchdog:** проверять не только process-alive, но и progress/heartbeat опроса. Heartbeat не должен обновляться лишь от того, что поток жив; нужен deadline завершения цикла и диагностика конкретного stuck operation.
+5. **Fencing:** generation увеличивается до spawn; старый процесс должен быть подтверждённо завершён до запуска нового, особенно при эксклюзивном serial/RS-485 ресурсе. Старые generation/sequence не могут публиковать точки.
+6. **Bounded recovery:** ограниченные быстрые попытки, затем exponential backoff и circuit-breaker/slow probe; отсутствие бесконечного быстрого restart-loop. Счётчики и следующая попытка видимы инженеру.
+7. **State preservation:** restart Worker не сбрасывает конфигурацию, bindings, Point Runtime, Alarm/Historian или логику станции. Core и локальные контроллеры продолжают работать автономно.
+8. **Data validity:** после восстановления сначала handshake/identity и валидный read; только затем возвращать GOOD. Старые значения не выдаются за свежие; timestamp источника/приёма раздельны.
+9. **No unsafe replay:** полевые команды не повторяются после неопределённого результата. В текущем read-only профиле разрешены только безопасные повторяемые чтения.
+10. **Shutdown/resource ownership:** stop/close ограничены по времени; неосвобождённый COM/socket/lock остаётся занятым в учёте. Второй Worker не запускается, пока старый процесс может владеть ресурсом.
+11. **Station watchdog/HA:** перезапуск Worker не равен перезапуску станции. Станционный watchdog и HA/failover — отдельные уровни с журналированием, fencing и тестами split-brain.
+12. **Acceptance:** обязательны device-isolation, cable-pull, broker/device outage, process-kill, stuck-read, IPC-stall, repeated restart, resource-lock, stale-generation, soak и физические испытания на целевых контроллерах.
+
+Ни один watchdog или restart SCADA не заменяет локальные interlocks, безопасные состояния и автономную логику контроллера. Для критичных контуров безопасности отказ SCADA не должен отменять локальную защиту.
