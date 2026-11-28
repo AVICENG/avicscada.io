@@ -3,8 +3,8 @@ from __future__ import annotations
 import pytest
 
 from avic_core.drivers.rust_point_adapter import (
-    RustDriverConfigurationError,
-    RustDriverPointAdapter,
+    NativeWorkerConfigurationError,
+    NativeWorkerPointAdapter,
 )
 
 
@@ -16,7 +16,7 @@ def binding(point_id, function=3, address=0, count=1, data_type="uint16"):
 
 
 def test_modbus_planner_merges_adjacent_registers_without_gaps():
-    batches = RustDriverPointAdapter._plan_modbus_batches([
+    batches = NativeWorkerPointAdapter._plan_modbus_batches([
         binding("p2", address=2), binding("p0", address=0, count=2),
         binding("p3", address=3),
     ])
@@ -26,7 +26,7 @@ def test_modbus_planner_merges_adjacent_registers_without_gaps():
 
 
 def test_modbus_planner_never_merges_different_functions_or_address_gaps():
-    batches = RustDriverPointAdapter._plan_modbus_batches([
+    batches = NativeWorkerPointAdapter._plan_modbus_batches([
         binding("holding", function=3, address=0),
         binding("input", function=4, address=1),
         binding("gap", function=3, address=3),
@@ -37,7 +37,7 @@ def test_modbus_planner_never_merges_different_functions_or_address_gaps():
 
 
 def test_modbus_planner_splits_at_protocol_register_limit():
-    batches = RustDriverPointAdapter._plan_modbus_batches([
+    batches = NativeWorkerPointAdapter._plan_modbus_batches([
         binding("first", address=0, count=124),
         binding("second", address=124, count=2),
     ])
@@ -45,14 +45,14 @@ def test_modbus_planner_splits_at_protocol_register_limit():
 
 
 def test_modbus_planner_rejects_invalid_ranges_and_multi_bit_point_bindings():
-    with pytest.raises(RustDriverConfigurationError):
-        RustDriverPointAdapter._plan_modbus_batches([binding("bad", address=65535, count=2)])
-    with pytest.raises(RustDriverConfigurationError):
-        RustDriverPointAdapter._plan_modbus_batches([binding("bad-bit", function=1, count=2)])
+    with pytest.raises(NativeWorkerConfigurationError):
+        NativeWorkerPointAdapter._plan_modbus_batches([binding("bad", address=65535, count=2)])
+    with pytest.raises(NativeWorkerConfigurationError):
+        NativeWorkerPointAdapter._plan_modbus_batches([binding("bad-bit", function=1, count=2)])
 
 
 def test_poll_modbus_batches_issues_one_transport_read_for_contiguous_points():
-    adapter = RustDriverPointAdapter.__new__(RustDriverPointAdapter)
+    adapter = NativeWorkerPointAdapter.__new__(NativeWorkerPointAdapter)
     adapter.bindings = (
         binding("p0", address=10),
         binding("p1", address=11),
