@@ -83,3 +83,24 @@ def test_poll_modbus_batches_issues_one_transport_read_for_contiguous_points():
     assert errors == {}
     assert adapter._modbus_batch_requests == 1
     assert adapter._modbus_batches_last_poll == 1
+
+
+def test_modbus_rtu_planner_never_merges_different_unit_ids():
+    batches = plan(
+        [binding("slave-7", address=10, unit_id=7),
+         binding("slave-8", address=11, unit_id=8)],
+        protocol="modbus-rtu",
+        config={"unit_id": 7, "unit_ids": [7, 8]},
+    )
+    assert [(b["unit_id"], b["address"], b["count"]) for b in batches] == [
+        (7, 10, 1), (8, 11, 1),
+    ]
+
+
+def test_modbus_rtu_planner_rejects_unit_id_outside_bus_allowlist():
+    with pytest.raises(NativeWorkerConfigurationError, match="allowlist"):
+        plan(
+            [binding("rogue", unit_id=9)],
+            protocol="modbus-rtu",
+            config={"unit_id": 7, "unit_ids": [7, 8]},
+        )
