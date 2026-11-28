@@ -34,6 +34,8 @@ typedef struct {
     char parity;
     char rts_mode[8];
     int port, unit_id, timeout_ms;
+    int unit_ids[247];
+    size_t unit_id_count;
     int baud_rate, data_bits, stop_bits;
     modbus_t *modbus;
 } worker_t;
@@ -119,6 +121,38 @@ static int get_int(json_t *object, const char *key, json_int_t *out) {
     *out = json_integer_value(value);
     return 1;
 }
+static int parse_unit_ids(worker_t *w, json_t *payload, int default_unit_id) {
+    json_t *items = json_object_get(payload, "unit_ids");
+    w->unit_id_count = 0;
+    if (!items) {
+        if (default_unit_id < 1 || default_unit_id > 247) return 0;
+        w->unit_ids[0] = default_unit_id;
+        w->unit_id_count = 1;
+        w->unit_id = default_unit_id;
+        return 1;
+    }
+    if (!json_is_array(items)) return 0;
+    size_t count = json_array_size(items);
+    if (count == 0 || count > 247) return 0;
+    for (size_t i = 0; i < count; ++i) {
+        json_t *value = json_array_get(items, i);
+        if (!json_is_integer(value)) return 0;
+        json_int_t unit_id = json_integer_value(value);
+        if (unit_id < 1 || unit_id > 247) return 0;
+        for (size_t j = 0; j < w->unit_id_count; ++j)
+            if (w->unit_ids[j] == (int)unit_id) return 0;
+        w->unit_ids[w->unit_id_count++] = (int)unit_id;
+    }
+    w->unit_id = w->unit_ids[0];
+    return 1;
+}
+
+static int unit_id_allowed(const worker_t *w, int unit_id) {
+    for (size_t i = 0; i < w->unit_id_count; ++i)
+        if (w->unit_ids[i] == unit_id) return 1;
+    return 0;
+}
+
 static int copy_required(char *dst, size_t cap, json_t *object, const char *key) {
     const char *value = get_string(object, key);
     if (!value || !*value || strlen(value) >= cap) return 0;
@@ -305,7 +339,10 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
             || !rts_mode || strcmp(rts_mode, w->rts_mode) != 0)
             return error_payload("INVALID_READ", "RTU serial settings do not match worker configuration");
     }
-    if (!get_int(payload, "unit_id", &unit) || unit != w->unit_id
+    if (!get_int(payload, "unit_id", &unit)
+        || unit < 0 || unit > 247
+        || (strcmp(w->protocol, "modbus-tcp") == 0 && unit != w->unit_id)
+        || (strcmp(w->protocol, "modbus-rtu") == 0 && !unit_id_allowed(w, (int)unit))
         || !get_int(payload, "timeout_ms", &timeout) || timeout != w->timeout_ms
         || !get_int(payload, "function", &function)
         || !get_int(payload, "address", &address)
@@ -319,6 +356,10 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
     if (!connect_modbus(w)) {
         close_modbus(w); *kind = "read_error";
         return error_payload("CONNECTION_FAILED", "libmodbus connection failed");
+    }
+    if (modbus_set_slave(w->modbus, (int)unit) == -1) {
+        close_modbus(w); *kind = "read_error";
+        return error_payload("UNIT_ID_FAILED", "libmodbus could not select requested Unit ID");
     }
     json_t *values = json_array();
     int rc = -1;
@@ -438,7 +479,8 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
                 && copy_required(w->host, sizeof(w->host), payload, "host")
                 && get_int(payload, "port", &version) && version > 0 && version <= 65535
                 && get_int(payload, "unit_id", &sequence) && sequence >= 0 && sequence <= 247) {
-                w->port = (int)version; w->unit_id = (int)sequence; valid = 1;
+                w->port = (int)version; w->unit_id = (int)sequence;
+                w->unit_ids[0] = (int)sequence; w->unit_id_count = 1; valid = 1;
             } else if (protocol && strcmp(protocol, "modbus-rtu") == 0
                 && copy_required(w->serial_port, sizeof(w->serial_port), payload, "serial_port")
                 && get_int(payload, "baud_rate", &version)
@@ -452,8 +494,9 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
                     && (parity[0] == 'N' || parity[0] == 'E' || parity[0] == 'O')
                     && get_int(payload, "data_bits", &data_bits) && data_bits >= 5 && data_bits <= 8
                     && get_int(payload, "stop_bits", &stop_bits) && (stop_bits == 1 || stop_bits == 2)
-                    && (!rts || strcmp(rts, "none") == 0 || strcmp(rts, "up") == 0 || strcmp(rts, "down") == 0)) {
-                    w->baud_rate = (int)version; w->unit_id = (int)sequence;
+                    && (!rts || strcmp(rts, "none") == 0 || strcmp(rts, "up") == 0 || strcmp(rts, "down") == 0)
+                    && parse_unit_ids(w, payload, (int)sequence)) {
+                    w->baud_rate = (int)version;
                     w->parity = parity[0]; w->data_bits = (int)data_bits; w->stop_bits = (int)stop_bits;
                     snprintf(w->rts_mode, sizeof(w->rts_mode), "%s", rts ? rts : "none");
                     valid = 1;
