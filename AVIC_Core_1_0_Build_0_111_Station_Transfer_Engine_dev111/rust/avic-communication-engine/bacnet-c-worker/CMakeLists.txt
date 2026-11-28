@@ -83,6 +83,12 @@ if(BUILD_TESTING)
   else()
     target_compile_options(avic-bacnet-value-codec-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
   endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-value-codec-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-value-codec-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
   add_test(NAME bacnet-value-codec COMMAND avic-bacnet-value-codec-tests)
 endif()
 
