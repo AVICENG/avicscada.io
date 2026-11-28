@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import pytest
 import socketserver
 import threading
 import subprocess
@@ -26,10 +27,7 @@ def test_driver_manager_selects_c_libmodbus_worker_for_modbus(tmp_path, monkeypa
             captured.update(kwargs)
 
     monkeypatch.setattr(manager_module, "RustDriverPointAdapter", FakeCAdapter)
-    # Selecting a worker engine must not instantiate the in-process Python client.
-    def unexpected_python_client(*args, **kwargs):
-        raise AssertionError("Python Modbus client must not be constructed for the C worker engine")
-    monkeypatch.setattr(manager_module, "ModbusTcpClient", unexpected_python_client)
+    # Modbus TCP no longer imports or constructs the in-process Python protocol client.
 
     with CoreApplication(tmp_path / "data", c_worker_command=executable) as core:
         platform = Platform(name="AVIC Platform")
@@ -43,7 +41,7 @@ def test_driver_manager_selects_c_libmodbus_worker_for_modbus(tmp_path, monkeypa
             name="Modbus C", station_id=station.id,
             driver_id="modbus-tcp", protocol="Modbus TCP",
             config={
-                "engine": "c", "host": "192.0.2.10", "port": 502,
+                "host": "192.0.2.10", "port": 502,
                 "unit_id": 1, "timeout": 2.0,
                 "bindings": [{
                     "point_id": "point-1", "function": 3,
@@ -62,7 +60,8 @@ def test_driver_manager_selects_c_libmodbus_worker_for_modbus(tmp_path, monkeypa
         assert captured["generation"] == 1
 
         catalog = {item["driver_id"]: item for item in core.driver_manager.catalog()}
-        assert "c" in catalog["modbus-tcp"]["supported_engines"]
+        assert catalog["modbus-tcp"]["supported_engines"] == ["c"]
+        assert catalog["modbus-tcp"]["rust_engine_available"] is False
         assert catalog["modbus-tcp"]["c_engine_available"] is True
 
 
@@ -571,3 +570,86 @@ def test_compiled_c_worker_modbus_rtu_read_roundtrip_over_linux_pty_when_enabled
         worker.close()
         os_module.close(slave_fd)
         os_module.close(master_fd)
+
+
+@pytest.mark.parametrize("engine", ["python", "rust"])
+def test_modbus_tcp_manager_rejects_non_c_engines(tmp_path, engine):
+    executable = tmp_path / ("avic-modbus-c-worker.exe" if os.name == "nt" else "avic-modbus-c-worker")
+    executable.write_bytes(b"test placeholder")
+    if os.name != "nt":
+        executable.chmod(0o755)
+    with CoreApplication(tmp_path / "data", c_worker_command=executable) as core:
+        platform = Platform(name="AVIC Platform")
+        project = Project(name="C Worker Project", platform_id=platform.id)
+        station = Station(name="C Worker Station", project_id=project.id)
+        core.repository.save(platform)
+        core.repository.save(project)
+        core.repository.save(station)
+        instance = DriverInstance(
+            name="Legacy Modbus", station_id=station.id,
+            driver_id="modbus-tcp", protocol="Modbus TCP",
+            config={
+                "engine": engine, "host": "192.0.2.10", "port": 502,
+                "unit_id": 1, "timeout": 2.0,
+                "bindings": [{
+                    "point_id": "point-1", "function": 3,
+                    "address": 0, "count": 1, "data_type": "uint16",
+                }],
+            },
+        )
+        with pytest.raises(ValueError, match="requires the libmodbus C Worker"):
+            core.driver_manager._build_modbus_adapter(core, instance)
+
+
+@pytest.mark.parametrize("engine", ["python", "rust"])
+def test_modbus_manager_rejects_legacy_engine_during_instance_creation(tmp_path, engine):
+    with CoreApplication(tmp_path / "data") as core:
+        platform = Platform(name="AVIC Platform")
+        project = Project(name="C Worker Project", platform_id=platform.id)
+        station = Station(name="C Worker Station", project_id=project.id)
+        core.repository.save(platform)
+        core.repository.save(project)
+        core.repository.save(station)
+        with pytest.raises(ValueError, match="requires the libmodbus C Worker"):
+            core.driver_manager.create_instance(
+                station.id, "modbus-tcp", "Invalid engine",
+                {"engine": engine, "host": "192.0.2.10", "bindings": [{
+                    "point_id": "point-1", "function": 3, "address": 0,
+                    "count": 1, "data_type": "uint16",
+                }]},
+            )
+
+
+def test_modbus_manager_persists_c_engine_when_configuration_omits_it(tmp_path):
+    with CoreApplication(tmp_path / "data") as core:
+        platform = Platform(name="AVIC Platform")
+        project = Project(name="C Worker Project", platform_id=platform.id)
+        station = Station(name="C Worker Station", project_id=project.id)
+        core.repository.save(platform)
+        core.repository.save(project)
+        core.repository.save(station)
+        created = core.driver_manager.create_instance(
+            station.id, "modbus-tcp", "Default C engine",
+            {"host": "192.0.2.10", "bindings": [{
+                "point_id": "point-1", "function": 3, "address": 0,
+                "count": 1, "data_type": "uint16",
+            }]},
+        )
+        saved, _ = core.repository.get(created["id"], DriverInstance)
+        assert saved.config["engine"] == "c"
+
+
+def test_modbus_manager_update_config_rejects_legacy_engine(tmp_path):
+    with CoreApplication(tmp_path / "data") as core:
+        platform = Platform(name="AVIC Platform")
+        project = Project(name="C Worker Project", platform_id=platform.id)
+        station = Station(name="C Worker Station", project_id=project.id)
+        core.repository.save(platform)
+        core.repository.save(project)
+        core.repository.save(station)
+        created = core.driver_manager.create_instance(station.id, "modbus-tcp", "Update test", {})
+        saved, version = core.repository.get(created["id"], DriverInstance)
+        with pytest.raises(ValueError, match="requires the libmodbus C Worker"):
+            core.driver_manager.update_config(
+                created["id"], {"engine": "python"}, expected_version=version,
+            )

@@ -214,11 +214,138 @@ def test_rust_adapter_restarts_dead_worker_with_new_generation(monkeypatch):
           "count": 1, "data_type": "uint16"}],
     )
     assert len(workers) == 1
+    clock = {"now": 10.0}
+    monkeypatch.setattr(module.time, "monotonic", lambda: clock["now"])
     workers[0].alive = False
+    first = adapter.poll_once()
+    assert first["failure_count"] == 1
+    assert len(workers) == 1
+    assert adapter._next_restart_at == 10.25
+    clock["now"] = 10.25
     result = adapter.poll_once()
     assert result["success_count"] == 1
     assert len(workers) == 2
     assert workers[1].generation == workers[0].generation + 1
     assert adapter.diagnostics()["recovery"]["restart_count"] == 1
     assert core.point_runtime.published[-1][0:2] == ("point-1", 100.0)
+    adapter.close()
+
+
+def test_modbus_worker_recovery_is_bounded_and_generation_fenced(monkeypatch):
+    core = FakeCore()
+    workers = []
+
+    class FailingRestartWorker(FakeWorker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.generation = kwargs["generation"]
+            self.alive = True
+            self.started = False
+            workers.append(self)
+
+        def start(self, config):
+            if len(workers) == 1:
+                self.started = True
+                self.alive = True
+                return
+            self.started = False
+            self.alive = False
+            raise RuntimeError("simulated spawn failure")
+
+        def diagnostics(self):
+            return {
+                "process_alive": self.alive,
+                "started": self.started,
+                "reader_failed": False,
+            }
+
+        def close(self):
+            self.closed = True
+            self.alive = False
+            self.started = False
+
+    monkeypatch.setattr(module, "RustDriverWorker", FailingRestartWorker)
+    adapter = make_adapter(
+        core, "modbus-tcp",
+        {"host": "192.0.2.10", "port": 502, "unit_id": 1, "timeout": 2.0},
+        [{"point_id": "point-1", "function": 3, "address": 100,
+          "count": 1, "data_type": "uint16"}],
+    )
+    workers[0].alive = False
+    workers[0].started = False
+    clock = {"now": 100.0}
+    monkeypatch.setattr(module.time, "monotonic", lambda: clock["now"])
+
+    # Wait 250 ms before spawn attempt 1, then 500 ms and 1 s after failures.
+    adapter.poll_once()
+    assert adapter.diagnostics()["recovery"]["restart_attempts"] == 0
+    assert adapter._next_restart_at == 100.25
+    clock["now"] = 100.25
+    adapter.poll_once()
+    assert adapter.diagnostics()["recovery"]["restart_attempts"] == 1
+    assert adapter._next_restart_at == 100.75
+    clock["now"] = 100.75
+    adapter.poll_once()
+    assert adapter.diagnostics()["recovery"]["restart_attempts"] == 2
+    assert adapter._next_restart_at == 101.75
+    clock["now"] = 101.75
+    adapter.poll_once()
+    diagnostics = adapter.diagnostics()["recovery"]
+    assert diagnostics["restart_attempts"] == 3
+    assert diagnostics["restart_max_attempts"] == 3
+    assert diagnostics["restart_exhausted"] is True
+    assert diagnostics["worker_generation"] == 4
+    assert [worker.generation for worker in workers] == [1, 2, 3, 4]
+
+    # Exhaustion is fail-closed: no fourth spawn is attempted.
+    adapter.poll_once()
+    assert len(workers) == 4
+    adapter.close()
+
+
+def test_modbus_worker_restarts_when_ipc_reader_is_fenced_even_if_process_is_alive(monkeypatch):
+    core = FakeCore()
+    workers = []
+
+    class FencedWorker(FakeWorker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.generation = kwargs["generation"]
+            self.alive = True
+            self.started = True
+            self.reader_failed = len(workers) == 0
+            workers.append(self)
+
+        def diagnostics(self):
+            return {
+                "process_alive": self.alive,
+                "started": self.started,
+                "reader_failed": self.reader_failed,
+            }
+
+        def close(self):
+            self.closed = True
+            self.alive = False
+            self.started = False
+
+    monkeypatch.setattr(module, "RustDriverWorker", FencedWorker)
+    adapter = make_adapter(
+        core, "modbus-tcp",
+        {"host": "192.0.2.10", "port": 502, "unit_id": 1, "timeout": 2.0},
+        [{"point_id": "point-1", "function": 3, "address": 100,
+          "count": 1, "data_type": "uint16"}],
+    )
+    clock = {"now": 200.0}
+    monkeypatch.setattr(module.time, "monotonic", lambda: clock["now"])
+    first = adapter.poll_once()
+    assert first["failure_count"] == 1
+    assert len(workers) == 1
+    assert adapter._next_restart_at == 200.25
+    clock["now"] = 200.25
+    result = adapter.poll_once()
+    assert result["success_count"] == 1
+    assert len(workers) == 2
+    assert workers[0].closed is True
+    assert workers[1].generation == workers[0].generation + 1
+    assert adapter.diagnostics()["recovery"]["restart_count"] == 1
     adapter.close()

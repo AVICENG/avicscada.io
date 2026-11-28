@@ -11,13 +11,12 @@ from uuid import UUID, uuid4
 from avic_core.drivers.catalog import list_builtin_drivers
 from avic_core.drivers.polling import PollingSession, EventDrivenSession
 from avic_core.runtime.point_scheduler import PointRuntimeScheduler
-from avic_core.drivers.modbus_tcp_adapter import ModbusTcpPointAdapter, ModbusTcpPointBinding
+from avic_core.drivers.modbus_tcp_adapter import ModbusTcpPointBinding
 from avic_core.drivers.bacnet_ip_adapter import BacnetIpPointAdapter, BacnetIpPointBinding
 from avic_core.drivers.bacnet_c_worker_adapter import BacnetCWorkerPointAdapter
 from avic_core.drivers.knx_adapter import KnxPointAdapter, KnxPointBinding
 from avic_core.drivers.mqtt_adapter import MqttPointAdapter, MqttPointBinding
 from avic_core.drivers.mqtt_c_worker_adapter import MqttCWorkerPointAdapter
-from avic_core.network.modbus_tcp import ModbusTcpClient
 from avic_core.network.bacnet_ip import BacnetIpClient
 from avic_core.network.contracts import BacnetIpNetworkConfig, DiscoveryPolicy
 from avic_core.network.knx_tunneling import KnxTunnelingSession
@@ -96,6 +95,17 @@ class DriverManagerService:
         self._serial_leases: dict[str, SerialPortLease] = {}
         self._point_runtime_scheduler = PointRuntimeScheduler(core.point_runtime)
         self._scheduler_lifecycle_lock = RLock()
+
+    @staticmethod
+    def _normalize_engine_policy(driver_id: str, config: dict) -> None:
+        """Persist the AVIC C-only engine choice for Modbus TCP/RTU."""
+        if driver_id in {"modbus-tcp", "modbus-rtu"}:
+            engine = config.get("engine", "c")
+            if engine != "c":
+                raise ValueError(
+                    f"{driver_id} AVIC runtime requires the libmodbus C Worker; engine must be 'c'"
+                )
+            config["engine"] = "c"
 
     @classmethod
     def _reject_secrets(cls, value: Any, path: str = "config") -> None:
@@ -279,24 +289,18 @@ class DriverManagerService:
         unknown = set(cfg) - allowed
         if unknown:
             raise ValueError(f"Неизвестные параметры Modbus TCP: {sorted(unknown)}")
-        engine = cfg.get("engine", "python")
-        if engine not in {"python", "rust", "c"}:
-            raise ValueError("engine must be python, rust or c")
+        # AVIC policy: Modbus TCP is executed only by the native libmodbus C Worker.
+        # A missing engine field is the migration-safe default; an explicit legacy
+        # Python/Rust selection is rejected instead of silently falling back.
+        engine = cfg.get("engine", "c")
+        if engine != "c":
+            raise ValueError("Modbus TCP AVIC runtime requires the libmodbus C Worker; engine must be 'c'")
         if not cfg.get("host") or not isinstance(cfg.get("bindings"), list) or not cfg["bindings"]:
             raise ValueError("Для Modbus TCP требуются host и непустой bindings")
         bindings = [ModbusTcpPointBinding(**item) for item in cfg["bindings"]]
-        # Resolve the selected engine before constructing any protocol client.
-        # Worker modes own their transport lifecycle; creating a Python client
-        # here would allocate an unused socket client and obscure engine isolation.
-        if engine == "rust":
-            return self._build_rust_adapter(core, instance, cfg, "modbus-tcp", [asdict(item) for item in bindings])
-        if engine == "c":
-            return self._build_c_modbus_adapter(core, instance, cfg, [asdict(item) for item in bindings])
-        client = ModbusTcpClient(
-            cfg["host"], port=int(cfg.get("port", 502)),
-            unit_id=int(cfg.get("unit_id", 1)), timeout=float(cfg.get("timeout", 2.0)),
+        return self._build_c_modbus_adapter(
+            core, instance, cfg, [asdict(item) for item in bindings],
         )
-        return ModbusTcpPointAdapter(client, core.point_runtime, instance.id, bindings)
 
     def _build_modbus_rtu_adapter(self, core, instance: DriverInstance):
         cfg = dict(instance.config)
@@ -497,8 +501,8 @@ class DriverManagerService:
                  "lifecycle": x.lifecycle.value, "read_supported": x.read_supported,
                  "write_supported": False, "discovery_supported": x.discovery_supported,
                  "runtime_start_supported": x.driver_id in self._factories,
-                 "supported_engines": (["python", "rust", "c"] if x.driver_id == "modbus-tcp" else ["c"] if x.driver_id == "modbus-rtu" else ["python", "rust", "c"] if x.driver_id == "bacnet-ip" else ["python", "rust"] if x.driver_id == "knxnet-ip" else ["python", "c"] if x.driver_id == "mqtt" else []),
-                 "rust_engine_available": self._rust_worker_command is not None and x.driver_id in {"modbus-tcp", "bacnet-ip", "knxnet-ip"},
+                 "supported_engines": (["c"] if x.driver_id in {"modbus-tcp", "modbus-rtu"} else ["python", "rust", "c"] if x.driver_id == "bacnet-ip" else ["python", "rust"] if x.driver_id == "knxnet-ip" else ["python", "c"] if x.driver_id == "mqtt" else []),
+                 "rust_engine_available": self._rust_worker_command is not None and x.driver_id in {"bacnet-ip", "knxnet-ip"},
                  "c_engine_available": ((self._c_worker_command is not None and x.driver_id in {"modbus-tcp", "modbus-rtu"}) or (self._mqtt_c_worker_command is not None and x.driver_id == "mqtt") or (self._bacnet_c_worker_command is not None and x.driver_id == "bacnet-ip")),
                  "license_feature": x.license_feature, "notes": x.notes} for x in list_builtin_drivers()]
 
@@ -547,6 +551,7 @@ class DriverManagerService:
             raise ValueError("Конфигурация должна быть объектом")
         safe_config = dict(config or {})
         self._reject_secrets(safe_config)
+        self._normalize_engine_policy(entry.driver_id, safe_config)
         item = DriverInstance(name=name, station_id=station_id, driver_id=entry.driver_id,
             protocol=entry.protocol, config=safe_config)
         self.core.repository.save(item)
@@ -566,6 +571,7 @@ class DriverManagerService:
         with self._lock:
             item, version = self._load(instance_id)
             self._assert_driver_entitlement(item.driver_id)
+            self._normalize_engine_policy(item.driver_id, safe_config)
             if version != expected_version:
                 from avic_core.repository.sqlite_repository import ConcurrencyConflict
                 raise ConcurrencyConflict(

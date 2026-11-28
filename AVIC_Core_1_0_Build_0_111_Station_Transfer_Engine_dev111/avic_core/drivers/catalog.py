@@ -76,13 +76,13 @@ BUILTIN_DRIVERS: tuple[DriverCatalogEntry, ...] = (
     DriverCatalogEntry(
         "modbus-tcp", "Modbus TCP", "Modbus TCP",
         DriverLifecycle.READ_ONLY_TRANSPORT, True,
-        notes="Read-only FC01/02/03/04 and one-shot Point Runtime adapter; managed polling/map importer/commands are not implemented.",
+        notes="Read-only FC01/02/03/04 through the native libmodbus C Worker; Driver Manager defaults to C and rejects Python/Rust engines. Map importer/advanced register-map tooling/commands and physical hardware acceptance remain outstanding.",
         category=DriverCategory.INDUSTRIAL, license_feature="driver.modbus-tcp",
     ),
     DriverCatalogEntry(
         "modbus-rtu", "Modbus RTU", "Modbus RTU over RS-485",
         DriverLifecycle.READ_ONLY_TRANSPORT, True,
-        notes="libmodbus C Worker supports read-only FC01/02/03/04 over RTU; AVIC Driver Manager, shared Point Runtime adapter and cross-process serial-port lease are integrated. Extended protocol negative tests and physical hardware acceptance remain outstanding.",
+        notes="libmodbus C Worker supports read-only FC01/02/03/04 over RTU; AVIC Driver Manager, shared Point Runtime adapter, bounded worker recovery and cross-process serial-port lease are integrated. Extended protocol negative tests and physical hardware acceptance remain outstanding.",
         category=DriverCategory.INDUSTRIAL, license_feature="driver.modbus-rtu",
     ),
     _planned(

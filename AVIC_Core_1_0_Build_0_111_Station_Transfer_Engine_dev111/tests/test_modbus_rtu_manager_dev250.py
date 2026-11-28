@@ -148,7 +148,7 @@ def test_modbus_rtu_point_adapter_polls_through_c_worker_contract(tmp_path, monk
             return {"transport_ok": True, "result": {"function": 3, "values": [231]}}
 
         def diagnostics(self):
-            return {"started": self.started}
+            return {"process_alive": self.started, "started": self.started}
 
         def close(self):
             self.started = False
