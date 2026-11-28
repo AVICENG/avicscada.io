@@ -56,7 +56,7 @@ def build_adapter(monkeypatch):
     from avic_core.drivers import mqtt_c_worker_adapter as module
 
     worker = FakeWorker()
-    monkeypatch.setattr(module, "RustDriverWorker", lambda *a, **k: worker)
+    monkeypatch.setattr(module, "NativeDriverWorker", lambda *a, **k: worker)
     runtime = FakeRuntime()
     core = SimpleNamespace(point_runtime=runtime)
     adapter = MqttCWorkerPointAdapter(
@@ -136,7 +136,7 @@ def test_mqtt_c_worker_ignores_unmapped_topics_and_marks_points_stale_on_stop(mo
 
 def test_mqtt_c_worker_rejects_duplicate_point_bindings(monkeypatch):
     from avic_core.drivers import mqtt_c_worker_adapter as module
-    monkeypatch.setattr(module, "RustDriverWorker", lambda *a, **k: FakeWorker())
+    monkeypatch.setattr(module, "NativeDriverWorker", lambda *a, **k: FakeWorker())
     core = SimpleNamespace(point_runtime=FakeRuntime())
     with pytest.raises(ValueError, match="duplicate"):
         MqttCWorkerPointAdapter(
@@ -175,7 +175,7 @@ def test_mqtt_subscription_fault_is_scoped_to_affected_point(monkeypatch):
     from avic_core.drivers import mqtt_c_worker_adapter as module
 
     worker = FakeWorker()
-    monkeypatch.setattr(module, "RustDriverWorker", lambda *a, **k: worker)
+    monkeypatch.setattr(module, "NativeDriverWorker", lambda *a, **k: worker)
     runtime = FakeRuntime()
     adapter = MqttCWorkerPointAdapter(
         worker_command=["/absolute/avic-mqtt-c-worker"],
@@ -221,7 +221,7 @@ def test_mqtt_worker_process_exit_is_restarted_with_new_generation(monkeypatch):
             self.generation = kwargs["generation"]
             workers.append(self)
 
-    monkeypatch.setattr(module, "RustDriverWorker", RestartableFakeWorker)
+    monkeypatch.setattr(module, "NativeDriverWorker", RestartableFakeWorker)
     runtime = FakeRuntime()
     adapter = MqttCWorkerPointAdapter(
         worker_command=["/absolute/avic-mqtt-c-worker"],
@@ -259,7 +259,7 @@ def test_mqtt_worker_process_exit_is_restarted_with_new_generation(monkeypatch):
             self.generation = kwargs["generation"]
             workers.append(self)
 
-    monkeypatch.setattr(module, "RustDriverWorker", RestartableFakeWorker)
+    monkeypatch.setattr(module, "NativeDriverWorker", RestartableFakeWorker)
     runtime = FakeRuntime()
     adapter = MqttCWorkerPointAdapter(
         worker_command=["/absolute/avic-mqtt-c-worker"],
