@@ -53,3 +53,21 @@ def test_runtime_catalog_exposes_only_c_except_knx_python():
         row["supported_engines"] in ([], ["c"], ["python"])
         for row in rows
     )
+
+
+def test_legacy_python_protocol_adapters_and_paho_dependency_are_absent():
+    from importlib.util import find_spec
+    from pathlib import Path
+
+    for module_name in (
+        "avic_core.drivers.modbus_tcp_adapter",
+        "avic_core.drivers.bacnet_ip_adapter",
+        "avic_core.drivers.mqtt_adapter",
+        "avic_core.drivers.rust_point_adapter",
+        "avic_core.drivers.rust_worker",
+    ):
+        assert find_spec(module_name) is None, module_name
+
+    project_root = Path(__file__).parents[1]
+    pyproject = (project_root / "pyproject.toml").read_text(encoding="utf-8")
+    assert "paho-mqtt" not in pyproject
