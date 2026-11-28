@@ -6,6 +6,7 @@ adapter owns topic-to-point routing, payload validation and Point Runtime writes
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 from math import isfinite
 import threading
 import time
@@ -159,7 +160,24 @@ class MqttCWorkerPointAdapter:
     def _extract(payload: bytes, binding: MqttPointBinding) -> Any:
         if len(payload) > MqttCWorkerPointAdapter.MAX_PAYLOAD_BYTES:
             raise ValueError("MQTT payload exceeds 256 KiB safety limit")
-        return MqttPointAdapter._extract(payload, binding)
+        if binding.payload_format == "raw":
+            value: Any = payload.decode("utf-8")
+        else:
+            value = json.loads(payload.decode("utf-8"))
+            for part in binding.value_path.split("."):
+                if isinstance(value, dict) and part in value:
+                    value = value[part]
+                elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
+                    value = value[int(part)]
+                else:
+                    raise ValueError(f"JSON value_path not found: {binding.value_path}")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            value = float(value) * float(binding.scale) + float(binding.offset)
+            if not isfinite(value):
+                raise ValueError("decoded/scaled MQTT value is not finite")
+        elif binding.scale != 1.0 or binding.offset != 0.0:
+            raise ValueError("scale/offset can only be applied to numeric MQTT values")
+        return value
 
     def _mark_all(self, quality, reason: str) -> None:
         for binding in self.bindings:
