@@ -26,7 +26,8 @@
 
 ## Проверки
 
-- DEV281 Python тесты добавлены в общий pytest suite; CI ожидается после создания PR.
+- DEV281 Python тесты добавлены в общий pytest suite; PR #15 запускает полный CI.
+- Унаследованный native build на DEV280 выявил недостающий include path для codec test и невозможное сравнение uint8_t > 256; оба дефекта исправлены в DEV281 base update и ожидают повторной CI проверки.
 - Ветка DEV280 CI отдельно проверяет C11 native build, CTest codec tests и Linux ASan/UBSan/LSan. До получения зелёного результата не считаем C Worker build acceptance завершённым.
 - Локальные тесты в этой сессии не выполнялись.
 
