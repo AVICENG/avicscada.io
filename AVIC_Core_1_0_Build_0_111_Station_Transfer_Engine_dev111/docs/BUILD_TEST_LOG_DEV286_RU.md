@@ -14,7 +14,7 @@
 - Явные `engine=python` и `engine=rust` отклоняются с диагностической ошибкой. Скрытого fallback нет.
 - В Driver Manager каталоге для Modbus TCP и RTU публикуется только `supported_engines=["c"]`; Rust availability не рекламируется для Modbus.
 - Описание Modbus TCP/RTU в каталоге и документации приведено к фактическому C-only runtime.
-- Общий worker adapter распознаёт IPC reader fencing, использует ограниченное восстановление (до трёх последовательных неудачных попыток, backoff 250/500/1000 мс) и сообщает exhaustion в diagnostics.
+- Общий worker adapter распознаёт IPC reader fencing, использует ограниченное восстановление (до трёх последовательных неудачных попыток, initial delay/backoff 250/500/1000 мс) и сообщает exhaustion в diagnostics.
 - Generation увеличивается до каждого нового spawn; после исчерпания попыток adapter не запускает бесконечный цикл рестартов.
 - Worker остаётся read-only; никаких write-команд или автоматических повторов записи не добавлено.
 

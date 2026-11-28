@@ -269,15 +269,19 @@ def test_modbus_worker_recovery_is_bounded_and_generation_fenced(monkeypatch):
     clock = {"now": 100.0}
     monkeypatch.setattr(module.time, "monotonic", lambda: clock["now"])
 
-    # First recovery is immediate; failed spawns schedule 250 ms then 500 ms.
+    # Wait 250 ms before spawn attempt 1, then 500 ms and 1 s after failures.
     adapter.poll_once()
-    assert adapter.diagnostics()["recovery"]["restart_attempts"] == 1
+    assert adapter.diagnostics()["recovery"]["restart_attempts"] == 0
     assert adapter._next_restart_at == 100.25
     clock["now"] = 100.25
     adapter.poll_once()
-    assert adapter.diagnostics()["recovery"]["restart_attempts"] == 2
+    assert adapter.diagnostics()["recovery"]["restart_attempts"] == 1
     assert adapter._next_restart_at == 100.75
     clock["now"] = 100.75
+    adapter.poll_once()
+    assert adapter.diagnostics()["recovery"]["restart_attempts"] == 2
+    assert adapter._next_restart_at == 101.75
+    clock["now"] = 101.75
     adapter.poll_once()
     diagnostics = adapter.diagnostics()["recovery"]
     assert diagnostics["restart_attempts"] == 3
@@ -324,6 +328,13 @@ def test_modbus_worker_restarts_when_ipc_reader_is_fenced_even_if_process_is_ali
         [{"point_id": "point-1", "function": 3, "address": 100,
           "count": 1, "data_type": "uint16"}],
     )
+    clock = {"now": 200.0}
+    monkeypatch.setattr(module.time, "monotonic", lambda: clock["now"])
+    first = adapter.poll_once()
+    assert first["failure_count"] == 1
+    assert len(workers) == 1
+    assert adapter._next_restart_at == 200.25
+    clock["now"] = 200.25
     result = adapter.poll_once()
     assert result["success_count"] == 1
     assert len(workers) == 2

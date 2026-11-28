@@ -48,6 +48,11 @@ class RustDriverPointAdapter:
             raise ValueError("unsupported Rust driver protocol")
         if not bindings:
             raise ValueError("Rust driver requires at least one point binding")
+        point_ids = [item.get("point_id") for item in bindings]
+        if any(not isinstance(point_id, str) or not point_id.strip() for point_id in point_ids):
+            raise ValueError("worker point bindings require non-empty point_id values")
+        if len(set(point_ids)) != len(point_ids):
+            raise ValueError("duplicate point_id in worker binding map")
         self.protocol = protocol
         self.worker_mode = worker_mode
         self.core = core
@@ -116,6 +121,11 @@ class RustDriverPointAdapter:
             return True
         now = time.monotonic()
         if now < self._next_restart_at:
+            return False
+        # Fence recovery with an initial 250 ms quiet period before the first
+        # replacement process. Subsequent failed spawns use 500 ms and 1 s.
+        if self._restart_attempts == 0 and self._next_restart_at == 0.0:
+            self._next_restart_at = now + self._restart_backoff_seconds[0]
             return False
         try:
             self._worker.close()
