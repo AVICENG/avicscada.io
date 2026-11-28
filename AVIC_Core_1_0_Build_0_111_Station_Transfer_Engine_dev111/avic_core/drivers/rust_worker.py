@@ -1,8 +1,9 @@
-"""Supervised subprocess boundary for the AVIC Rust Driver Worker.
+"""Protocol-agnostic subprocess supervisor for native AVIC driver workers.
 
-This class owns process lifecycle and IPC identity checks. It deliberately does
-not publish samples: callers must validate each protocol result against the
-configured DriverInstance/binding and publish through Point Runtime.
+The historical RustDriverWorker name is retained for API compatibility. This
+module supervises process lifecycle and IPC identity only; it does not implement
+BACnet, Modbus, MQTT, OPC UA, S7, or any other wire protocol. Callers validate
+protocol results against DriverInstance/bindings and publish through Point Runtime.
 """
 from __future__ import annotations
 
