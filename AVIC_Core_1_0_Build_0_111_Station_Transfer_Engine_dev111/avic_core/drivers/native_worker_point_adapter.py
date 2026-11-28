@@ -154,8 +154,7 @@ class NativeWorkerPointAdapter:
             raise ValueError("scale/offset requires numeric protocol values")
         return value
 
-    @staticmethod
-    def _plan_modbus_batches(bindings: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _plan_modbus_batches(self, bindings: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Merge only overlapping/adjacent reads with the same function code.
 
         Modbus limits are 2,000 bits (FC01/02) and 125 registers (FC03/04).
