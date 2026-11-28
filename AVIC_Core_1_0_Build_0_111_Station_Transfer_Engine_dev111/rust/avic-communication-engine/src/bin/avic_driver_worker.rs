@@ -131,6 +131,7 @@ impl Worker {
             "shutdown" => {
                 self.started = false;
                 self.modbus_clients.clear();
+                self.bacnet_clients.clear();
                 ("status".into(), json!({"state":"STOPPED","shutdown":true}), true)
             }
             _ => ("error".into(), json!({"code":"UNSUPPORTED_COMMAND"}), false),
@@ -226,8 +227,20 @@ fn read_protocol(
                 ).map_err(|e| e.to_string())?;
                 bacnet_clients.insert(session_key.clone(), client);
             }
-            let client = bacnet_clients.get(&session_key).expect("BACnet session inserted");
-            let (device, objects) = client.read_device_snapshot(address, device_instance).map_err(|e| e.to_string())?;
+            let snapshot = {
+                let client = bacnet_clients.get(&session_key).expect("BACnet session inserted");
+                client.read_device_snapshot(address, device_instance)
+            };
+            let (device, objects) = match snapshot {
+                Ok(value) => value,
+                Err(error) => {
+                    // Discard a session after a failed transaction. The next
+                    // poll creates a fresh socket instead of inheriting stale
+                    // protocol state after timeout/disconnect/malformed reply.
+                    bacnet_clients.remove(&session_key);
+                    return Err(error.to_string());
+                }
+            };
             let rows: Vec<Value> = objects.into_iter().map(|o| json!({
                 "object_identifier":o.object_identifier, "object_type_name":o.object_type_name,
                 "object_instance":o.object_instance, "object_name":o.object_name,
