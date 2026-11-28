@@ -2,6 +2,8 @@
 import uuid
 import os
 import re
+import csv
+import ctypes
 import subprocess
 import pytest
 from avic_core.licensing import HostIdentity, HostIdentityError
@@ -40,30 +42,75 @@ def test_installation_identity_is_uuid_and_private(tmp_path):
     if os.name == "posix":
         assert identity_file.stat().st_mode & 0o077 == 0
     else:
-        identity_dir = str(identity_file.parent).replace("'", "''")
-        command = (
-            f"$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; "
-            f"$acl = Get-Acl -LiteralPath '{identity_dir}'; "
-            "Write-Output $sid; Write-Output $acl.Sddl"
+        def read_sddl(path):
+            from ctypes import wintypes
+
+            advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            get_file_security = advapi32.GetFileSecurityW
+            get_file_security.argtypes = [
+                wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p,
+                wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+            ]
+            get_file_security.restype = wintypes.BOOL
+            convert = advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW
+            convert.argtypes = [
+                ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                ctypes.POINTER(wintypes.LPWSTR), ctypes.POINTER(wintypes.DWORD),
+            ]
+            convert.restype = wintypes.BOOL
+            local_free = kernel32.LocalFree
+            local_free.argtypes = [ctypes.c_void_p]
+            local_free.restype = ctypes.c_void_p
+
+            needed = wintypes.DWORD()
+            get_file_security(str(path), 0x00000004, None, 0, ctypes.byref(needed))
+            if not needed.value:
+                raise ctypes.WinError(ctypes.get_last_error())
+            descriptor = ctypes.create_string_buffer(needed.value)
+            if not get_file_security(str(path), 0x00000004, descriptor, needed.value, ctypes.byref(needed)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            sddl_ptr = wintypes.LPWSTR()
+            if not convert(ctypes.cast(descriptor, ctypes.c_void_p), 1, 0x00000004,
+                           ctypes.byref(sddl_ptr), None):
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                return ctypes.wstring_at(sddl_ptr)
+            finally:
+                local_free(sddl_ptr)
+
+        who = subprocess.run(
+            ["whoami", "/user", "/fo", "csv", "/nh"],
+            check=True, capture_output=True, text=True, timeout=10,
         )
-        result = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
-            check=True,
-            capture_output=True,
-            encoding="mbcs",
-            errors="replace",
-            timeout=10,
-        )
-
-        lines = result.stdout.splitlines()
-        assert len(lines) >= 2, "Windows did not return the expected ACL information"
-
-        current_sid = lines[0].strip()
-        sddl = lines[1].strip()
-
+        rows = list(csv.reader(line for line in who.stdout.splitlines() if line.strip()))
+        current_sid = rows[0][-1].strip() if rows and rows[0] else ""
         assert current_sid.startswith("S-1-5-21-"), "Could not identify current Windows user SID"
-        assert "D:PAI" in sddl, "Identity directory ACL is not protected from inheritance"
 
-        aces = re.findall(r"\(A;OICI;FA;;;([^)]+)\)", sddl)
-        assert len(aces) == 3, f"Unexpected ACL entries: {aces}"
-        assert set(aces) == {"SY", "BA", current_sid}
+        def assert_acl(path, directory):
+            sddl = read_sddl(path)
+            assert "D:P" in sddl, f"ACL is not protected from inheritance: {sddl}"
+            aces = [part.split(";") for part in re.findall(r"\((A;[^)]*)\)", sddl)]
+            # Windows renders the built-in Administrator account (RID 500)
+            # as the SDDL alias LA. Resolve it only to the exact SID returned
+            # by whoami for this current account. The broad Local Account
+            # group S-1-5-113 remains forbidden below.
+            sid_aliases = {"SY": "S-1-5-18", "BA": "S-1-5-32-544"}
+            if current_sid.endswith("-500"):
+                sid_aliases["LA"] = current_sid
+            normalize_sid = lambda sid: sid_aliases.get(sid, sid)
+            all_sids = {normalize_sid(parts[5]) for parts in aces if len(parts) == 6}
+            allowed = {current_sid, "S-1-5-18", "S-1-5-32-544"}
+            full_control = {
+                normalize_sid(parts[5]) for parts in aces
+                if len(parts) == 6 and parts[0] == "A" and parts[2] == "FA"
+                and (not directory or "OICI" in parts[1])
+            }
+            assert {current_sid, "S-1-5-18", "S-1-5-32-544"}.issubset(full_control), (
+                f"Required protected FullControl ACEs missing: {sddl}"
+            )
+            assert "S-1-5-113" not in all_sids, f"Broad Local Account access is not permitted: {sddl}"
+            assert all_sids.issubset(allowed), f"Unexpected ACL principals: {sddl}"
+
+        assert_acl(identity_file.parent, directory=True)
+        assert_acl(identity_file, directory=False)

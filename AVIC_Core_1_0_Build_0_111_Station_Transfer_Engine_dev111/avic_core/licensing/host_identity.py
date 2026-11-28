@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import csv
 import json
 import os
 import platform
@@ -13,6 +14,51 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
+
+def _set_windows_identity_acl(path: Path, user_sid: str, *, is_directory: bool) -> None:
+    """Apply a protected DACL with explicit user/System/Admin SIDs using Win32 APIs."""
+    if not re.fullmatch(r"S-1-5-21-(?:\d+-){2,}\d+", user_sid):
+        raise HostIdentityError("Некорректный Windows user SID для ACL installation identity")
+
+    # Replace the DACL rather than relying on icacls name/SID resolution. The
+    # protected DACL excludes inherited broad principals such as Local Account.
+    import ctypes
+    from ctypes import wintypes
+
+    inheritance = "OICI" if is_directory else ""
+    user_ace = f"(A;{inheritance};FA;;;{user_sid})"
+    system_ace = f"(A;{inheritance};FA;;;SY)"
+    admins_ace = f"(A;{inheritance};FA;;;BA)"
+    sddl = "D:P" + user_ace + system_ace + admins_ace
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    convert.restype = wintypes.BOOL
+    set_security = advapi32.SetFileSecurityW
+    set_security.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p]
+    set_security.restype = wintypes.BOOL
+    local_free = kernel32.LocalFree
+    local_free.argtypes = [ctypes.c_void_p]
+    local_free.restype = ctypes.c_void_p
+
+    descriptor = ctypes.c_void_p()
+    size = wintypes.DWORD()
+    if not convert(sddl, 1, ctypes.byref(descriptor), ctypes.byref(size)):
+        raise HostIdentityError(
+            f"Не удалось сформировать защищённый ACL installation identity: {ctypes.WinError(ctypes.get_last_error())}"
+        )
+    try:
+        if not set_security(str(path), 0x00000004, descriptor):
+            raise HostIdentityError(
+                f"Не удалось применить защищённый ACL installation identity: {ctypes.WinError(ctypes.get_last_error())}"
+            )
+    finally:
+        local_free(descriptor)
 
 class HostIdentityError(RuntimeError):
     """Raised when a stable machine identity cannot safely be obtained."""
@@ -126,39 +172,26 @@ class HostIdentity:
         try:
             identity_dir.mkdir(parents=True, exist_ok=True)
 
+            current_sid = None
             if os.name == "nt":
-                # Windows ACL: current account, SYSTEM and local administrators.
-                # Inheritance from parent directories is disabled.
-                username = os.environ.get("USERNAME", "").strip()
-                domain = os.environ.get("USERDOMAIN", "").strip()
-
-                account = (
-                    f"{domain}\\{username}"
-                    if domain
-                    else username
+                who = subprocess.run(
+                    ["whoami", "/user", "/fo", "csv", "/nh"],
+                    check=True, capture_output=True, text=True, timeout=10,
                 )
-
-                if not username:
+                rows = list(csv.reader(line for line in who.stdout.splitlines() if line.strip()))
+                current_sid = rows[0][-1].strip() if rows and rows[0] else ""
+                if not re.fullmatch(r"S-1-5-21-(?:\d+-){2,}\d+", current_sid):
                     raise HostIdentityError(
-                        "Не удалось определить Windows account "
-                        "для ACL installation identity"
+                        "Не удалось определить точный Windows user SID для ACL installation identity"
                     )
 
-                subprocess.run(
-                    [
-                        "icacls",
-                        str(identity_dir),
-                        "/inheritance:r",
-                        "/grant:r",
-                        f"{account}:(OI)(CI)F",
-                        "*S-1-5-18:(OI)(CI)F",
-                        "*S-1-5-32-544:(OI)(CI)F",
-                    ],
-                    check=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=10,
-                )
+                # Set a protected DACL through Windows Security APIs. This removes
+                # every previous ACE and grants FullControl only to the current
+                # user, Local System and Builtin Administrators. OI/CI ACE flags
+                # protect newly created child files and directories as well.
+                _set_windows_identity_acl(identity_dir, current_sid, is_directory=True)
+                if identity_file.exists():
+                    _set_windows_identity_acl(identity_file, current_sid, is_directory=False)
 
             if identity_file.exists():
                 return str(
@@ -185,6 +218,9 @@ class HostIdentity:
                 stream.write(value)
                 stream.flush()
                 os.fsync(stream.fileno())
+
+            if current_sid:
+                _set_windows_identity_acl(identity_file, current_sid, is_directory=False)
 
             return value
 

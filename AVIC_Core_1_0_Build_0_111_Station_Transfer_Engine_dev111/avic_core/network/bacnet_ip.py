@@ -10,6 +10,8 @@ import ipaddress
 import socket
 import struct
 import time
+import threading
+from functools import wraps
 from typing import Any
 
 from .contracts import BacnetIpNetworkConfig, DiscoveryPolicy, DiscoveredDevice
@@ -18,6 +20,15 @@ from .identity import DeviceIdentityResolver
 
 class BacnetProtocolError(ValueError):
     pass
+
+
+def _serialized_io(method):
+    """Serialize access to the UDP socket and invoke-id space per BACnet client."""
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._io_lock:
+            return method(self, *args, **kwargs)
+    return wrapper
 
 
 @dataclass(frozen=True)
@@ -313,6 +324,7 @@ class BacnetIpClient:
             raise ValueError("BACnet discovery client only supports read-only policy")
         self._socket: socket.socket | None = None
         self._invoke_id = 1
+        self._io_lock = threading.RLock()
         self.last_discovery_diagnostics: dict[str, Any] = {
             "interface_name": config.interface_name,
             "local_endpoint": f"{config.local_address}:{config.udp_port}",
@@ -331,6 +343,7 @@ class BacnetIpClient:
     def __exit__(self, *_: object) -> None:
         self.close()
 
+    @_serialized_io
     def open(self) -> None:
         if self._socket is not None: return
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
@@ -350,10 +363,12 @@ class BacnetIpClient:
         endpoint = sock.getsockname() if hasattr(sock, "getsockname") else (self.config.local_address, self.config.udp_port)
         self.last_discovery_diagnostics["local_endpoint"] = f"{endpoint[0]}:{endpoint[1]}"
 
+    @_serialized_io
     def close(self) -> None:
         if self._socket is not None:
             self._socket.close(); self._socket = None
 
+    @_serialized_io
     def discover(self, timeout_seconds: float | None = None, low_limit: int | None = None, high_limit: int | None = None) -> list[BacnetIAm]:
         """Broadcast Who-Is on the configured IPv4 subnet and collect I-Am replies."""
         if self._socket is None: self.open()
@@ -446,6 +461,7 @@ class BacnetIpClient:
                                        "confidence": identity.confidence.value}}))
         return devices
 
+    @_serialized_io
     def read_property(self, address: tuple[str, int], device_instance: int, object_type: int,
                       object_instance: int, property_id: int, timeout_seconds: float | None = None,
                       array_index: int | None = None) -> Any:
@@ -466,7 +482,7 @@ class BacnetIpClient:
             if remaining <= 0: raise TimeoutError("BACnet ReadProperty timeout")
             self._socket.settimeout(remaining)
             packet, source = self._socket.recvfrom(65535)
-            if source[0] != address[0] or len(packet) < 12 or packet[0] != 0x81: continue
+            if source != address or len(packet) < 9 or packet[0] != 0x81: continue
             if packet[1] not in (0x0A, 0x0B):
                 continue
             try:
@@ -475,15 +491,44 @@ class BacnetIpClient:
                 continue
             apdu = packet[pos:]
             if len(apdu) < 3: continue
+            if apdu[0] == 0x38 and apdu[1] == invoke:
+                raise BacnetProtocolError("segmented ReadProperty ComplexACK is not supported by this transport profile")
             if apdu[0] == 0x30 and apdu[1] == invoke:  # ComplexACK
                 if apdu[2] != 0x0C: continue
                 # Return raw application values inside opening/closing context tag 3.
                 data = apdu[3:]
-                start = next((i+1 for i,b in enumerate(data) if b == 0x3E), None)
-                if start is None: raise BacnetProtocolError("ReadProperty ACK missing value opening tag")
+                # A matching Invoke ID is not sufficient: validate the returned
+                # object/property/array identity before publishing any value.
+                context, number, length, start, end = _tag(data, 0)
+                if not context or number != 0 or length != 4:
+                    raise BacnetProtocolError("ReadProperty ACK has invalid object identifier")
+                if data[start:end] != _object_id(object_type, object_instance):
+                    raise BacnetProtocolError("ReadProperty ACK object identifier does not match request")
+                pos = end
+                context, number, length, start, end = _tag(data, pos)
+                if not context or number != 1 or not 1 <= length <= 4:
+                    raise BacnetProtocolError("ReadProperty ACK has invalid property identifier")
+                returned_property = int.from_bytes(data[start:end], "big")
+                if returned_property != property_id:
+                    raise BacnetProtocolError("ReadProperty ACK property identifier does not match request")
+                pos = end
+                if array_index is not None:
+                    context, number, length, start, end = _tag(data, pos)
+                    if not context or number != 2 or not 1 <= length <= 4:
+                        raise BacnetProtocolError("ReadProperty ACK has invalid array index")
+                    if int.from_bytes(data[start:end], "big") != array_index:
+                        raise BacnetProtocolError("ReadProperty ACK array index does not match request")
+                    pos = end
+                elif pos < len(data) and data[pos] >> 4 == 2 and data[pos] & 0x08:
+                    raise BacnetProtocolError("ReadProperty ACK contains an unexpected array index")
+                if data[pos:pos + 1] != b"\x3e":
+                    raise BacnetProtocolError("ReadProperty ACK missing value opening tag")
+                start = pos + 1
                 end = data.find(b"\x3f", start)
                 if end < 0: raise BacnetProtocolError("ReadProperty ACK missing value closing tag")
                 values = _application_values(data[start:end])
+                if not values:
+                    raise BacnetProtocolError("ReadProperty ACK contains no application value")
                 return values[0][1] if len(values) == 1 else [v for _,v in values]
             if apdu[0] == 0x50 and apdu[1] == invoke:
                 raise BacnetProtocolError(f"BACnet Error response: {apdu[2:].hex()}")
@@ -491,6 +536,135 @@ class BacnetIpClient:
                 raise BacnetProtocolError(f"BACnet Reject response: {apdu[2:].hex()}")
 
 
+    @_serialized_io
+    def read_property_multiple(self, address: tuple[str, int], device_instance: int,
+                               object_type: int, object_instance: int,
+                               property_ids: list[int] | tuple[int, ...],
+                               timeout_seconds: float | None = None) -> dict[int, Any]:
+        """Read several properties of one object in one confirmed RPM transaction.
+
+        This bounded read-only profile deliberately supports one object per
+        request. Segmented ComplexACK is rejected explicitly; callers can fall
+        back to individual ReadProperty requests without silently truncating data.
+        Per-property BACnet Error results are returned as structured error values.
+        """
+        if self._socket is None:
+            self.open()
+        assert self._socket is not None
+        requested = tuple(property_ids)
+        if not requested:
+            raise ValueError("property_ids must not be empty")
+        if len(requested) > 64:
+            raise ValueError("ReadPropertyMultiple is limited to 64 properties per request")
+        if len(set(requested)) != len(requested):
+            raise ValueError("duplicate property id in ReadPropertyMultiple request")
+        if any(not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 0xFFFFFFFF
+               for value in requested):
+            raise ValueError("property ids must be unsigned 32-bit integers")
+
+        invoke = self._invoke_id
+        self._invoke_id = (self._invoke_id % 255) + 1
+        spec = _context_tag(0, _object_id(object_type, object_instance)) + b"\x1e"
+        for property_id in requested:
+            width = max(1, (property_id.bit_length() + 7) // 8)
+            spec += _context_tag(0, property_id.to_bytes(width, "big"))
+        spec += b"\x1f"
+        request = _bvll(bytes((0x00, 0x05, invoke, 0x0E)) + spec, 0x0A)
+        self._socket.sendto(request, address)
+        timeout = timeout_seconds or self.policy.request_timeout_seconds
+        deadline = time.monotonic() + timeout
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("BACnet ReadPropertyMultiple timeout")
+            self._socket.settimeout(remaining)
+            packet, source = self._socket.recvfrom(65535)
+            if source != address or len(packet) < 9 or packet[0] != 0x81:
+                continue
+            if int.from_bytes(packet[2:4], "big") != len(packet) or packet[1] not in (0x0A, 0x0B):
+                continue
+            try:
+                pos, _ = _parse_npdu_header(packet, 4)
+            except BacnetProtocolError:
+                continue
+            apdu = packet[pos:]
+            if len(apdu) < 3 or apdu[1] != invoke:
+                continue
+            if apdu[0] == 0x38:
+                raise BacnetProtocolError("segmented ReadPropertyMultiple ComplexACK is not supported")
+            if apdu[0] == 0x50:
+                raise BacnetProtocolError(f"BACnet Error response: {apdu[2:].hex()}")
+            if apdu[0] == 0x70:
+                raise BacnetProtocolError(f"BACnet Reject response: {apdu[2:].hex()}")
+            if apdu[0] != 0x30 or apdu[2] != 0x0E:
+                continue
+
+            data = apdu[3:]
+            context, number, length, start, end = _tag(data, 0)
+            if not context or number != 0 or length != 4:
+                raise BacnetProtocolError("ReadPropertyMultiple ACK has invalid object identifier")
+            if data[start:end] != _object_id(object_type, object_instance):
+                raise BacnetProtocolError("ReadPropertyMultiple ACK object identifier does not match request")
+            pos = end
+            if data[pos:pos + 1] != b"\x1e":
+                raise BacnetProtocolError("ReadPropertyMultiple ACK missing property-list opening tag")
+            pos += 1
+            results: dict[int, Any] = {}
+            while pos < len(data) and data[pos:pos + 1] != b"\x1f":
+                context, number, length, start, end = _tag(data, pos)
+                if not context or number != 2 or not 1 <= length <= 4:
+                    raise BacnetProtocolError("ReadPropertyMultiple ACK has invalid property identifier")
+                property_id = int.from_bytes(data[start:end], "big")
+                if property_id not in requested or property_id in results:
+                    raise BacnetProtocolError("ReadPropertyMultiple ACK contains an unexpected or duplicate property")
+                pos = end
+                if pos < len(data) and data[pos] >> 4 == 3 and data[pos] & 0x08:
+                    raise BacnetProtocolError("ReadPropertyMultiple array-index results are not supported by this profile")
+                if data[pos:pos + 1] == b"\x4e":
+                    pos += 1
+                    value_start = pos
+                    while pos < len(data) and data[pos:pos + 1] != b"\x4f":
+                        _, _, _, _, value_end = _tag(data, pos)
+                        if value_end <= pos or value_end > len(data):
+                            raise BacnetProtocolError("invalid RPM application value length")
+                        pos = value_end
+                    if pos >= len(data):
+                        raise BacnetProtocolError("ReadPropertyMultiple ACK missing value closing tag")
+                    values = _application_values(data[value_start:pos])
+                    pos += 1
+                    if not values:
+                        raise BacnetProtocolError("ReadPropertyMultiple ACK contains empty property value")
+                    results[property_id] = values[0][1] if len(values) == 1 else [v for _, v in values]
+                elif data[pos:pos + 1] == b"\x5e":
+                    pos += 1
+                    error_start = pos
+                    while pos < len(data) and data[pos:pos + 1] != b"\x5f":
+                        _, _, _, _, error_end = _tag(data, pos)
+                        if error_end <= pos or error_end > len(data):
+                            raise BacnetProtocolError("invalid RPM error value length")
+                        pos = error_end
+                    if pos >= len(data):
+                        raise BacnetProtocolError("ReadPropertyMultiple ACK missing error closing tag")
+                    error_values = _application_values(data[error_start:pos])
+                    pos += 1
+                    if (len(error_values) != 2
+                            or any(tag != _APP_ENUMERATED or not isinstance(value, int)
+                                   or isinstance(value, bool) for tag, value in error_values)):
+                        raise BacnetProtocolError("ReadPropertyMultiple ACK contains malformed BACnet Error class/code")
+                    results[property_id] = {"error": [value for _, value in error_values]}
+                else:
+                    raise BacnetProtocolError("ReadPropertyMultiple ACK missing property value or error")
+            if pos >= len(data) or data[pos:pos + 1] != b"\x1f":
+                raise BacnetProtocolError("ReadPropertyMultiple ACK missing property-list closing tag")
+            if pos + 1 != len(data):
+                raise BacnetProtocolError("ReadPropertyMultiple ACK contains unexpected trailing bytes")
+            if set(results) != set(requested):
+                missing = sorted(set(requested) - set(results))
+                raise BacnetProtocolError(f"ReadPropertyMultiple ACK omitted requested properties: {missing}")
+            return results
+
+    @_serialized_io
     def read_object_list(self, address: tuple[str, int], device_instance: int,
                          timeout_seconds: float | None = None, max_objects: int = 4096) -> list[BacnetObjectIdentifier]:
         """Read Device.Object_List using BACnet array-index reads (index 0 = item count).
@@ -513,12 +687,14 @@ class BacnetIpClient:
             objects.append(BacnetObjectIdentifier(int(value["object_type"]), int(value["instance"])))
         return objects
 
+    @_serialized_io
     def read_object_name(self, address: tuple[str, int], device_instance: int,
                          obj: BacnetObjectIdentifier, timeout_seconds: float | None = None) -> str | None:
         """Read Object_Name for one object; unsupported properties remain explicit errors."""
         value = self.read_property(address, device_instance, obj.object_type, obj.instance, 77, timeout_seconds)
         return value if isinstance(value, str) else None
 
+    @_serialized_io
     def read_device_identity(self, address: tuple[str, int], device_instance: int) -> dict[str, Any]:
         """Read standard Device object identity properties; unsupported properties are reported, not hidden."""
         props = {"object_name": 77, "vendor_id": 118, "vendor_name": 119,

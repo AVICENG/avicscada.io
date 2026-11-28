@@ -1,0 +1,132 @@
+#include "value_codec.h"
+
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "bacnet/bacapp.h"
+#include "bacnet/bacstr.h"
+
+#define MAX_VALUE_BYTES 1024u
+
+static void bytes_to_hex(const uint8_t *bytes, size_t length, char *out)
+{
+    static const char digits[] = "0123456789abcdef";
+    for (size_t i = 0; i < length; ++i) {
+        out[i * 2u] = digits[(bytes[i] >> 4) & 0x0fu];
+        out[i * 2u + 1u] = digits[bytes[i] & 0x0fu];
+    }
+    out[length * 2u] = '\0';
+}
+
+static json_t *typed_value(const char *type, json_t *value,
+                           const uint8_t *raw, size_t raw_length)
+{
+    if (!type || !value || raw_length > MAX_VALUE_BYTES) {
+        if (value) json_decref(value);
+        return NULL;
+    }
+    char hex[MAX_VALUE_BYTES * 2u + 1u];
+    bytes_to_hex(raw, raw_length, hex);
+    json_t *result = json_object();
+    if (!result) {
+        json_decref(value);
+        return NULL;
+    }
+    if (json_object_set_new(result, "value_type", json_string(type)) != 0 ||
+        json_object_set_new(result, "value", value) != 0 ||
+        json_object_set_new(result, "raw_hex", json_string(hex)) != 0) {
+        json_decref(result);
+        return NULL;
+    }
+    return result;
+}
+
+/* Decode exactly one BACnet application value; never infer a type from bytes. */
+json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_length)
+{
+    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    if (!raw || raw_length == 0u || raw_length > MAX_VALUE_BYTES ||
+        raw_length > UINT32_MAX) {
+        return NULL;
+    }
+    int consumed = bacapp_decode_application_data(
+        raw, (uint32_t)raw_length, &decoded);
+    if (consumed <= 0 || (size_t)consumed != raw_length ||
+        decoded.context_specific) {
+        return NULL;
+    }
+
+    switch (decoded.tag) {
+        case BACNET_APPLICATION_TAG_NULL:
+            return typed_value("null", json_null(), raw, raw_length);
+        case BACNET_APPLICATION_TAG_BOOLEAN:
+            return typed_value("boolean",
+                json_boolean(decoded.type.Boolean), raw, raw_length);
+        case BACNET_APPLICATION_TAG_UNSIGNED_INT:
+            if (decoded.type.Unsigned_Int <= (BACNET_UNSIGNED_INTEGER)INT64_MAX) {
+                return typed_value("unsigned",
+                    json_integer((json_int_t)decoded.type.Unsigned_Int),
+                    raw, raw_length);
+            } else {
+                char decimal[32];
+                (void)snprintf(decimal, sizeof(decimal), "%llu",
+                    (unsigned long long)decoded.type.Unsigned_Int);
+                json_t *value = json_string(decimal);
+                json_t *result = typed_value("unsigned", value, raw, raw_length);
+                if (result) json_object_set_new(
+                    result, "value_encoding", json_string("decimal_string"));
+                return result;
+            }
+        case BACNET_APPLICATION_TAG_SIGNED_INT:
+            return typed_value("signed",
+                json_integer((json_int_t)decoded.type.Signed_Int),
+                raw, raw_length);
+        case BACNET_APPLICATION_TAG_REAL:
+            if (!isfinite(decoded.type.Real)) return NULL;
+            return typed_value("real",
+                json_real((double)decoded.type.Real), raw, raw_length);
+        case BACNET_APPLICATION_TAG_DOUBLE:
+            if (!isfinite(decoded.type.Double)) return NULL;
+            return typed_value("double",
+                json_real(decoded.type.Double), raw, raw_length);
+        case BACNET_APPLICATION_TAG_ENUMERATED:
+            return typed_value("enumerated",
+                json_integer((json_int_t)decoded.type.Enumerated),
+                raw, raw_length);
+        case BACNET_APPLICATION_TAG_CHARACTER_STRING: {
+            char *utf8 = characterstring_utf8_strdup(
+                &decoded.type.Character_String);
+            if (!utf8) return NULL;
+            json_t *value = json_string(utf8);
+            free(utf8);
+            return typed_value("character_string", value, raw, raw_length);
+        }
+        case BACNET_APPLICATION_TAG_OCTET_STRING: {
+            const BACNET_OCTET_STRING *octets = &decoded.type.Octet_String;
+            if (octets->length > MAX_VALUE_BYTES) return NULL;
+            char hex[MAX_VALUE_BYTES * 2u + 1u];
+            bytes_to_hex(octets->value, octets->length, hex);
+            return typed_value("octet_string",
+                json_string(hex), raw, raw_length);
+        }
+        case BACNET_APPLICATION_TAG_BIT_STRING: {
+            const BACNET_BIT_STRING *bits = &decoded.type.Bit_String;
+            json_t *array = json_array();
+            if (!array) return NULL;
+            for (uint8_t bit = 0; bit < bits->bits_used; ++bit) {
+                if (json_array_append_new(
+                    array, json_boolean(bitstring_bit(bits, bit))) != 0) {
+                    json_decref(array);
+                    return NULL;
+                }
+            }
+            return typed_value("bit_string", array, raw, raw_length);
+        }
+        default:
+            return NULL;
+    }
+}
+
+
