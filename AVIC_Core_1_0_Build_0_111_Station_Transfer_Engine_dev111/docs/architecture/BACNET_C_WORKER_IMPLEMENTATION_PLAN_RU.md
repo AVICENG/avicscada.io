@@ -44,7 +44,15 @@ Worker обязан отклонять replay/out-of-order sequence, чужие 
 - На этом шаге возвращается ограниченный raw application payload в hex; это НЕ typed Point Runtime sample.
 - Пока нет adapter/Driver Manager integration, discovery event stream, typed decoding и hardware acceptance.
 
-### Следующий этап — DEV280: typed values + IPC acceptance + adapter
+### DEV280 — typed application values
+
+- Декодер вынесен в независимый модуль `value_codec.c`.
+- Поддерживаются Null, Boolean, Unsigned, Signed, Real, Double, Enumerated, CharacterString UTF-8, OctetString HEX и BitString Boolean array.
+- Принимается только одно полное application value; malformed, truncated, trailing bytes, context-specific и unsupported tags отклоняются.
+- Добавлены Linux/Windows CTest codec tests и Linux ASan/UBSan/LSan gate.
+- Не поддерживаются пока Date/Time/DateTime, ObjectIdentifier, constructed types, arrays, RPM и segmented APDU.
+
+### Следующий этап — DEV281: BACnet bindings adapter + IPC negative acceptance + simulator ACK/Error
 
 - Отдельные каталоги `bacnet-c-worker/src` и `CMakeLists.txt`; не смешивать BACnet с libmodbus Worker.
 - Повторно использовать Steve Karg Stack из закреплённого commit и Jansson для IPC.
