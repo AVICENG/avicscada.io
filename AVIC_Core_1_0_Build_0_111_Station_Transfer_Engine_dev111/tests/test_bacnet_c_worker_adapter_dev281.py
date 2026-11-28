@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import pytest
 
+import avic_core.drivers.bacnet_c_worker_adapter as bacnet_adapter_module
+
 from avic_core.domain.models import Device, Point, PointQuality
 from avic_core.drivers.bacnet_c_worker_adapter import (
     BacnetCWorkerConfigurationError,
@@ -20,6 +22,14 @@ class FakeWorker:
         self.status_flags = {}
         self.status_flag_errors = set()
         self.closed = False
+        self.dead = False
+        self.fail_next_read = False
+        self.raise_next_read = False
+        self.values = {
+            1: {"value_type": "real", "value": 22.5, "raw_hex": "4441b40000"},
+            2: {"value_type": "boolean", "value": True, "raw_hex": "11"},
+            3: {"value_type": "character_string", "value": "AHU supply", "raw_hex": "730041"},
+        }
         self.instances.append(self)
 
     def start(self, config):
@@ -27,6 +37,15 @@ class FakeWorker:
 
     def read(self, request):
         self.reads.append(dict(request))
+        if self.fail_next_read:
+            self.fail_next_read = False
+            self.dead = True
+            raise RuntimeError("simulated worker process crash")
+        if self.raise_next_read:
+            self.raise_next_read = False
+            raise RuntimeError("simulated BACnet protocol error")
+        if self.dead:
+            raise RuntimeError("simulated dead worker")
         instance = request["object_instance"]
         if request["property_id"] == 111:
             if instance in self.status_flag_errors:
@@ -42,7 +61,8 @@ class FakeWorker:
         self.closed = True
 
     def diagnostics(self):
-        return {"started": not self.closed, "process_alive": not self.closed}
+        alive = not self.closed and not self.dead
+        return {"started": alive, "process_alive": alive, "reader_failed": not alive}
 
 
 def _setup(tmp_path, count=2):
@@ -123,6 +143,63 @@ def test_c_worker_reads_only_bound_properties_and_publishes_typed_values_uncerta
 
     adapter.close()
     assert worker.closed
+    app.state.core.close()
+
+
+def test_c_worker_restarts_once_with_generation_fencing_after_process_failure(tmp_path):
+    app, points, driver_id = _setup(tmp_path, 1)
+    adapter = _adapter(app, driver_id, [_binding(points[0], 1)])
+    original = FakeWorker.instances[0]
+    original.fail_next_read = True
+
+    result = adapter.poll_once()
+
+    assert result["results"][0]["ok"] is True
+    assert result["results"][0]["quality"] == "GOOD"
+    assert original.closed is True
+    assert len(FakeWorker.instances) == 2
+    replacement = FakeWorker.instances[1]
+    assert replacement.scope["generation"] == 8
+    assert adapter.diagnostics()["worker_generations"]["192.0.2.40:47808/1234"] == 8
+    assert adapter.diagnostics()["restart_attempts"]["192.0.2.40:47808/1234"] == 0
+    adapter.close()
+    app.state.core.close()
+
+
+def test_c_worker_restart_attempts_are_bounded_and_generation_is_monotonic(tmp_path, monkeypatch):
+    app, points, driver_id = _setup(tmp_path, 1)
+    adapter = _adapter(app, driver_id, [_binding(points[0], 1)])
+    clock = [100.0]
+    monkeypatch.setattr(bacnet_adapter_module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(bacnet_adapter_module.time, "sleep", lambda _delay: None)
+    key = ("192.0.2.40", 47808, 1234)
+
+    for expected_generation in (8, 9, 10):
+        replacement = adapter._recover_worker(key)
+        assert replacement.scope["generation"] == expected_generation
+        assert adapter._worker_generations[key] == expected_generation
+        clock[0] = adapter._restart_not_before[key]
+
+    with pytest.raises(RuntimeError, match="restart limit reached"):
+        adapter._recover_worker(key)
+    assert adapter._restart_attempts[key] == 3
+    assert adapter._worker_generations[key] == 10
+    adapter.close()
+    app.state.core.close()
+
+
+def test_bacnet_protocol_error_does_not_restart_a_live_worker(tmp_path):
+    app, points, driver_id = _setup(tmp_path, 1)
+    adapter = _adapter(app, driver_id, [_binding(points[0], 1)])
+    worker = FakeWorker.instances[0]
+    worker.raise_next_read = True
+
+    result = adapter.poll_once()
+
+    assert result["results"][0]["ok"] is False
+    assert len(FakeWorker.instances) == 1
+    assert worker.closed is False
+    adapter.close()
     app.state.core.close()
 
 
