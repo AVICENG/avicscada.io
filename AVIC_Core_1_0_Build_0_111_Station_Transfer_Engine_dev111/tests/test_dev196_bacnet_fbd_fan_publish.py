@@ -3,23 +3,43 @@ import time
 
 from fastapi.testclient import TestClient
 
-from avic_core.drivers.bacnet_ip_adapter import BacnetIpPointAdapter, BacnetIpPointBinding
+from avic_core.drivers.bacnet_c_worker_adapter import BacnetCWorkerPointAdapter
 from avic_core.ui import create_ui_app
 
 
-class FakeTrendBacnetController:
-    """Deterministic ReadProperty peer used in CI; no physical device is contacted."""
+class FakeTrendBacnetCWorker:
+    """Fake native C Worker boundary; CI never contacts plant hardware."""
 
-    def __init__(self):
+    instances = []
+
+    def __init__(self, command, **scope):
+        self.command = command
+        self.scope = scope
         self.calls = []
+        self.closed = False
+        self.config = None
+        self.instances.append(self)
 
-    def read_property(self, address, device_instance, object_type, object_instance,
-                      property_id, array_index=None):
-        self.calls.append((address, device_instance, object_type, object_instance,
-                           property_id, array_index))
-        if property_id != 85:
-            raise AssertionError("the demo must read Present_Value only")
-        return True
+    def start(self, config):
+        self.config = dict(config)
+
+    def read(self, request):
+        self.calls.append(dict(request))
+        if request["property_id"] == 85:
+            return {"typed_value": {"value_type": "boolean", "value": True, "raw_hex": "01"}}
+        if request["property_id"] == 111:
+            return {"typed_value": {
+                "value_type": "bit_string",
+                "value": [False, False, False, False],
+                "raw_hex": "00",
+            }}
+        raise AssertionError("the demo must read Present_Value and Status_Flags only")
+
+    def diagnostics(self):
+        return {"started": not self.closed, "process_alive": not self.closed, "reader_failed": False}
+
+    def close(self):
+        self.closed = True
 
 
 def _studio_graph(physical_point_id: str, exposed_point_id: str) -> dict:
@@ -72,7 +92,7 @@ def _studio_graph(physical_point_id: str, exposed_point_id: str) -> dict:
 
 def test_managed_bacnet_point_flows_through_fbd_to_published_fan_page(tmp_path):
     app = create_ui_app(data_dir=str(tmp_path / "dev196"))
-    controller = FakeTrendBacnetController()
+    FakeTrendBacnetCWorker.instances = []
     with TestClient(app) as client:
         manifest = client.get("/api/ui/manifest").json()
         health = client.get("/api/ui/health").json()
@@ -135,11 +155,17 @@ def test_managed_bacnet_point_flows_through_fbd_to_published_fan_page(tmp_path):
         # so CI never needs access to plant hardware.
         app.state.driver_manager.register_adapter_factory(
             "bacnet-ip",
-            lambda core, instance: BacnetIpPointAdapter(
-                controller, core.point_runtime, instance.id,
-                [BacnetIpPointBinding(
-                    physical_id, ("192.0.2.50", 47808), 1234, 3, 1, property_id=85,
-                )],
+            lambda core, instance: BacnetCWorkerPointAdapter(
+                worker_command=["/not-executed/fake-bacnet-c-worker"],
+                core=core, driver_instance_id=instance.id,
+                bindings=[{
+                    "point_id": physical_id, "address": ("192.0.2.50", 47808),
+                    "device_instance": 1234, "object_type": 3,
+                    "object_instance": 1, "property_id": 85,
+                }],
+                installation_id="install-test", project_id=project["id"],
+                station_id=station["id"], generation=1,
+                worker_factory=FakeTrendBacnetCWorker,
             ),
         )
         driver_state = app.state.driver_manager.start_instance(
@@ -151,7 +177,7 @@ def test_managed_bacnet_point_flows_through_fbd_to_published_fan_page(tmp_path):
             time.sleep(0.02)
             sample = app.state.core.point_runtime.read(physical_id)
         assert sample.value is True and sample.quality == "GOOD"
-        assert controller.calls and controller.calls[0][4] == 85
+        assert FakeTrendBacnetCWorker.instances[0].calls[0]["property_id"] == 85
 
         exposed_id = "b6a8a9a2-6f76-4e12-8a36-1b2c3d4e5f60"
         created = client.post(f"/api/stations/{station['id']}/fbd-studio", json={
