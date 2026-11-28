@@ -693,3 +693,30 @@ def test_compiled_c_worker_reads_two_rtu_unit_ids_on_one_serial_session_when_ena
         os_module.close(master_fd)
         os_module.close(slave_fd)
     assert not simulator_error, simulator_error
+
+
+def test_compiled_c_worker_rejects_duplicate_rtu_unit_ids_when_enabled():
+    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    if not worker_path:
+        import pytest
+        pytest.skip("C Worker binary is supplied only by the native C build job")
+
+    from pathlib import Path
+    import pytest
+    from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
+
+    worker = NativeDriverWorker(
+        [str(Path(worker_path).resolve())],
+        installation_id="install-c-modbus-rtu-duplicate",
+        project_id="project-c-modbus-rtu-duplicate",
+        station_id="station-c-modbus-rtu-duplicate",
+        driver_instance_id="driver-c-modbus-rtu-duplicate",
+        generation=1, timeout_seconds=5.0,
+    )
+    with pytest.raises(NativeWorkerError, match="Invalid Modbus TCP/RTU configuration"):
+        worker.start({
+            "protocol": "modbus-rtu", "serial_port": "/dev/avic-test-serial",
+            "baud_rate": 9600, "parity": "N", "data_bits": 8, "stop_bits": 1,
+            "unit_id": 7, "unit_ids": [7, 7], "timeout": 1.0,
+        })
+    worker.close()
