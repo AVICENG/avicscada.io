@@ -24,6 +24,7 @@ def test_native_worker_binding_contracts_are_protocol_neutral():
     "factory",
     [
         lambda: ModbusTcpPointBinding("p", 5, 0),
+        lambda: ModbusTcpPointBinding("p", 3, 0, unit_id=248),
         lambda: BacnetIpPointBinding("p", ("not-an-ip", 47808), 1, 0, 1),
         lambda: MqttPointBinding("p", "plant/ahu#"),
     ],
