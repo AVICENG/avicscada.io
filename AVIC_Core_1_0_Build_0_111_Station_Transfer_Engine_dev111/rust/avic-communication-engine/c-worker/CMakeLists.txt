@@ -55,4 +55,16 @@ else()
   target_compile_options(avic-modbus-c-worker PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
+option(AVIC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+if(AVIC_ENABLE_SANITIZERS)
+  if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-modbus-c-worker PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-modbus-c-worker PRIVATE
+      -fsanitize=address,undefined)
+  else()
+    message(FATAL_ERROR "AVIC_ENABLE_SANITIZERS requires GCC or Clang")
+  endif()
+endif()
+
 install(TARGETS avic-modbus-c-worker RUNTIME DESTINATION bin)
