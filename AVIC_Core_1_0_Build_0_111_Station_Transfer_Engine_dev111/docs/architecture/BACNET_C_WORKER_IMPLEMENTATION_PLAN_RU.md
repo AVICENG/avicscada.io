@@ -12,8 +12,8 @@
 - `bacnet-stack-probe` — диагностический C probe; Linux/Windows сборка и Linux `bacserv` ACK/Error integration проходят.
 - DEV279 добавил отдельный `bacnet-c-worker` target на том же закреплённом Steve Karg commit.
 - DEV279 реализует IPC v1 lifecycle, scope/generation/sequence fencing, секретный-key rejection, read-only configure/start/read/stop/shutdown и direct IPv4 ReadProperty.
-- Ответ DEV279 пока содержит `application_data_hex`, а не типизированное значение; полноценный application-tag decoder и binding adapter ещё не реализованы.
-- Worker пока не подключён к Driver Manager; CI native build Linux/Windows поставлен на DEV279.
+- ACK пока возвращает ограниченный `application_data_hex`; typed application-tag decoder и binding adapter не реализованы.
+- Worker пока не подключён к Driver Manager. DEV279 добавил Linux + Windows UCRT64 build и IPC lifecycle smoke-test jobs; окончательные результаты ожидаются в CI.
 - Rust BACnet worker делает discovery + чтение Object_List/свойств всего устройства на каждый poll. Для большого устройства это лишний трафик и неприемлемая основа для масштабирования.
 - Python BACnet adapter читает отдельные свойства по bindings, но пока не использует новый C Worker.
 - DEV276: CI run `46167566556` завершён успешно, 22/22 jobs.
