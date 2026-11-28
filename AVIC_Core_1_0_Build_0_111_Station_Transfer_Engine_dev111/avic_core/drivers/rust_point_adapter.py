@@ -106,7 +106,9 @@ class RustDriverPointAdapter:
             self._restart_exhausted = True
             self._next_restart_at = 0.0
             return
-        delay_index = min(self._restart_attempts, len(self._restart_backoff_seconds) - 1)
+        # The 250 ms initial quiet period has already elapsed; after a failed
+        # spawn use the next bounded delay (500 ms, then 1 s).
+        delay_index = min(self._restart_attempts + 1, len(self._restart_backoff_seconds) - 1)
         self._restart_attempts += 1
         self._next_restart_at = now + self._restart_backoff_seconds[delay_index]
 

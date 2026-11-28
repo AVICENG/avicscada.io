@@ -214,7 +214,14 @@ def test_rust_adapter_restarts_dead_worker_with_new_generation(monkeypatch):
           "count": 1, "data_type": "uint16"}],
     )
     assert len(workers) == 1
+    clock = {"now": 10.0}
+    monkeypatch.setattr(module.time, "monotonic", lambda: clock["now"])
     workers[0].alive = False
+    first = adapter.poll_once()
+    assert first["failure_count"] == 1
+    assert len(workers) == 1
+    assert adapter._next_restart_at == 10.25
+    clock["now"] = 10.25
     result = adapter.poll_once()
     assert result["success_count"] == 1
     assert len(workers) == 2
