@@ -11,15 +11,12 @@ from uuid import UUID, uuid4
 from avic_core.drivers.catalog import list_builtin_drivers
 from avic_core.drivers.polling import PollingSession, EventDrivenSession
 from avic_core.runtime.point_scheduler import PointRuntimeScheduler
-from avic_core.drivers.modbus_tcp_adapter import ModbusTcpPointAdapter, ModbusTcpPointBinding
-from avic_core.drivers.bacnet_ip_adapter import BacnetIpPointAdapter, BacnetIpPointBinding
+from avic_core.drivers.modbus_tcp_adapter import ModbusTcpPointBinding
+from avic_core.drivers.bacnet_ip_adapter import BacnetIpPointBinding
 from avic_core.drivers.bacnet_c_worker_adapter import BacnetCWorkerPointAdapter
 from avic_core.drivers.knx_adapter import KnxPointAdapter, KnxPointBinding
-from avic_core.drivers.mqtt_adapter import MqttPointAdapter, MqttPointBinding
+from avic_core.drivers.mqtt_adapter import MqttPointBinding
 from avic_core.drivers.mqtt_c_worker_adapter import MqttCWorkerPointAdapter
-from avic_core.network.modbus_tcp import ModbusTcpClient
-from avic_core.network.bacnet_ip import BacnetIpClient
-from avic_core.network.contracts import BacnetIpNetworkConfig, DiscoveryPolicy
 from avic_core.network.knx_tunneling import KnxTunnelingSession
 from avic_core.drivers.rust_point_adapter import RustDriverPointAdapter
 from avic_core.drivers.serial_port_lease import SerialPortLease
@@ -80,7 +77,6 @@ class DriverManagerService:
     def __init__(self, core):
         self.core = core
         self._lock = RLock()
-        self._rust_worker_command: str | None = None
         self._c_worker_command: str | None = None
         self._bacnet_c_worker_command: str | None = None
         self._mqtt_c_worker_command: str | None = None
@@ -108,23 +104,6 @@ class DriverManagerService:
         elif isinstance(value, (list, tuple)):
             for index, item in enumerate(value):
                 cls._reject_secrets(item, f"{path}[{index}]")
-
-    def register_rust_worker_command(self, executable: str) -> str:
-        """Register an administrator-selected, absolute Rust worker executable path."""
-        from pathlib import Path
-        path = Path(executable).expanduser()
-        if not path.is_absolute() or not path.is_file():
-            raise ValueError("Rust worker must be an existing absolute executable path")
-        resolved_path = path.resolve(strict=True)
-        import os
-        if os.name != "nt" and not os.access(resolved_path, os.X_OK):
-            raise ValueError("Rust worker file is not executable")
-        resolved = str(resolved_path)
-        with self._lock:
-            if self._sessions:
-                raise RuntimeError("Rust worker executable cannot change while drivers are active")
-            self._rust_worker_command = resolved
-        return resolved
 
     def register_c_worker_command(self, executable: str) -> str:
         """Register an administrator-selected, absolute C Worker executable path."""
@@ -230,35 +209,6 @@ class DriverManagerService:
             worker_mode="C_LIBMODBUS_READ_ONLY",
         )
 
-    def _build_rust_adapter(self, core, instance: DriverInstance, cfg: dict, protocol: str, bindings):
-        if not self._rust_worker_command:
-            raise RuntimeError("Rust worker executable is not registered by the AVIC administrator")
-        station = core.repository.get_record(instance.station_id)
-        project_id = station["payload"].get("project_id")
-        if not project_id:
-            raise ValueError("Station has no owning Project; Rust worker scope cannot be established")
-        project = core.repository.get_record(project_id)
-        platform_id = project["payload"].get("platform_id")
-        installation_id = None
-        if platform_id:
-            platform = core.repository.get_record(platform_id)
-            installation_id = platform["payload"].get("installation_id")
-        # Older projects may not yet have a Platform record. Use the Core data
-        # directory as a stable local installation scope, never a caller value.
-        if not installation_id:
-            installation_id = str(core.paths.root.resolve())
-        worker_config = dict(cfg)
-        worker_config["project_id"] = project_id
-        worker_config["station_id"] = instance.station_id
-        return RustDriverPointAdapter(
-            worker_command=[self._rust_worker_command], core=core,
-            driver_instance_id=instance.id, protocol=protocol,
-            config=worker_config, bindings=bindings,
-            installation_id=str(installation_id), project_id=str(project_id),
-            station_id=instance.station_id,
-            generation=max(1, int(instance.runtime_generation)),
-        )
-
     def register_adapter_factory(self, driver_id: str, factory: Callable[[Any, DriverInstance], Any]) -> None:
         if driver_id not in {item.driver_id for item in list_builtin_drivers()}:
             raise ValueError("Драйвер отсутствует во встроенном каталоге")
@@ -279,24 +229,17 @@ class DriverManagerService:
         unknown = set(cfg) - allowed
         if unknown:
             raise ValueError(f"Неизвестные параметры Modbus TCP: {sorted(unknown)}")
-        engine = cfg.get("engine", "python")
-        if engine not in {"python", "rust", "c"}:
-            raise ValueError("engine must be python, rust or c")
+        engine = cfg.get("engine", "c")
+        if engine != "c":
+            raise ValueError("Modbus TCP допускает только C Worker; Python/Rust protocol engines запрещены")
         if not cfg.get("host") or not isinstance(cfg.get("bindings"), list) or not cfg["bindings"]:
             raise ValueError("Для Modbus TCP требуются host и непустой bindings")
         bindings = [ModbusTcpPointBinding(**item) for item in cfg["bindings"]]
-        # Resolve the selected engine before constructing any protocol client.
-        # Worker modes own their transport lifecycle; creating a Python client
-        # here would allocate an unused socket client and obscure engine isolation.
-        if engine == "rust":
-            return self._build_rust_adapter(core, instance, cfg, "modbus-tcp", [asdict(item) for item in bindings])
-        if engine == "c":
-            return self._build_c_modbus_adapter(core, instance, cfg, [asdict(item) for item in bindings])
-        client = ModbusTcpClient(
-            cfg["host"], port=int(cfg.get("port", 502)),
-            unit_id=int(cfg.get("unit_id", 1)), timeout=float(cfg.get("timeout", 2.0)),
+        # Protocol I/O is C-only. RustDriverPointAdapter is retained solely as
+        # the historical process-supervisor wrapper around the native C Worker.
+        return self._build_c_modbus_adapter(
+            core, instance, cfg, [asdict(item) for item in bindings]
         )
-        return ModbusTcpPointAdapter(client, core.point_runtime, instance.id, bindings)
 
     def _build_modbus_rtu_adapter(self, core, instance: DriverInstance):
         cfg = dict(instance.config)
@@ -381,32 +324,19 @@ class DriverManagerService:
         unknown = set(cfg) - allowed
         if unknown:
             raise ValueError(f"Неизвестные параметры BACnet/IP: {sorted(unknown)}")
-        engine = cfg.get("engine", "python")
-        if engine not in {"python", "rust", "c"}:
-            raise ValueError("engine must be python, rust or c")
+        engine = cfg.get("engine", "c")
+        if engine != "c":
+            raise ValueError("BACnet/IP допускает только C Worker; Python/Rust protocol engines запрещены")
         required = ("network_id", "interface_name", "local_address", "subnet_cidr")
         if any(not cfg.get(key) for key in required) or not isinstance(cfg.get("bindings"), list) or not cfg["bindings"]:
             raise ValueError("Для BACnet/IP требуются параметры сети и непустой bindings")
-        network = BacnetIpNetworkConfig(
-            network_id=cfg["network_id"], interface_name=cfg["interface_name"],
-            local_address=cfg["local_address"], subnet_cidr=cfg["subnet_cidr"],
-            udp_port=int(cfg.get("udp_port", 47808)),
-            device_instance=cfg.get("device_instance"),
-        )
         bindings = []
         for raw in cfg["bindings"]:
             item = dict(raw)
             if "address" in item:
                 item["address"] = tuple(item["address"])
             bindings.append(BacnetIpPointBinding(**item))
-        if engine == "rust":
-            return self._build_rust_adapter(core, instance, cfg, "bacnet-ip", [asdict(item) for item in bindings])
-        if engine == "c":
-            return self._build_bacnet_c_adapter(core, instance, cfg, bindings)
-        client = BacnetIpClient(network, DiscoveryPolicy(
-            request_timeout_seconds=float(cfg.get("timeout", 3.0)),
-        ))
-        return BacnetIpPointAdapter(client, core.point_runtime, instance.id, bindings)
+        return self._build_bacnet_c_adapter(core, instance, cfg, bindings)
 
     def _build_knx_adapter(self, core, instance: DriverInstance):
         cfg = dict(instance.config)
@@ -418,16 +348,12 @@ class DriverManagerService:
         if unknown:
             raise ValueError(f"Неизвестные параметры KNXnet/IP: {sorted(unknown)}")
         engine = cfg.get("engine", "python")
-        if engine not in {"python", "rust"}:
-            raise ValueError("engine must be python or rust")
+        if engine != "python":
+            raise ValueError("KNX — единственное исключение: разрешён только Python/xknx Worker")
         required = ("gateway_host", "local_host")
         if any(not cfg.get(key) for key in required) or not isinstance(cfg.get("bindings"), list) or not cfg["bindings"]:
             raise ValueError("Для KNXnet/IP требуются gateway_host, local_host и непустой bindings")
         bindings = [KnxPointBinding(**item) for item in cfg["bindings"]]
-        if engine == "rust":
-            if cfg.get("read_mode", "passive") != "passive":
-                raise ValueError("KNX active GroupValueRead polling is currently supported by the Python engine only")
-            return self._build_rust_adapter(core, instance, cfg, "knxnet-ip", [asdict(item) for item in bindings])
         session = KnxTunnelingSession(
             cfg["gateway_host"], gateway_port=int(cfg.get("gateway_port", 3671)),
             local_host=cfg["local_host"], local_port=int(cfg.get("local_port", 0)),
@@ -445,9 +371,9 @@ class DriverManagerService:
         unknown = set(cfg) - allowed
         if unknown:
             raise ValueError(f"Неизвестные параметры MQTT: {sorted(unknown)}")
-        engine = cfg.get("engine", "python")
-        if engine not in {"python", "c"}:
-            raise ValueError("MQTT engine must be python or c")
+        engine = cfg.get("engine", "c")
+        if engine != "c":
+            raise ValueError("MQTT допускает только Paho C Worker; Python protocol engine запрещён")
         host = str(cfg.get("host", "")).strip()
         if not host:
             raise ValueError("Для MQTT требуется host")
@@ -468,37 +394,19 @@ class DriverManagerService:
             raise ValueError("MQTT port must be an integer from 1 to 65535")
         if isinstance(keepalive, bool) or not isinstance(keepalive, int) or not 10 <= keepalive <= 3600:
             raise ValueError("MQTT keepalive must be an integer from 10 to 3600 seconds")
-        if engine == "c":
-            if protocol_name != "3.1.1":
-                raise ValueError("MQTT C Worker currently supports MQTT 3.1.1 only")
-            if ca_file:
-                raise ValueError("MQTT C Worker TLS is not enabled until the AVIC credential handoff is implemented")
-            return self._build_mqtt_c_worker_adapter(core, instance, cfg, bindings)
-        try:
-            import paho.mqtt.client as mqtt
-        except ImportError as exc:
-            raise RuntimeError("Для MQTT установите AVIC Core с extra [mqtt]") from exc
-        protocol = {"3.1.1": mqtt.MQTTv311, "5.0": mqtt.MQTTv5}[protocol_name]
-        client_id = str(cfg.get("client_id") or f"avic-{instance.id[:12]}")
-        client = mqtt.Client(
-            callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
-            client_id=client_id, protocol=protocol,
-        )
+        if protocol_name != "3.1.1":
+            raise ValueError("MQTT C Worker currently supports MQTT 3.1.1 only")
         if ca_file:
-            client.tls_set(ca_certs=str(ca_path))
-            client.tls_insecure_set(False)
-        return MqttPointAdapter(
-            client, core.point_runtime, instance.id, bindings,
-            host=host, port=port, keepalive=keepalive,
-        )
+            raise ValueError("MQTT C Worker TLS is not enabled until the AVIC credential handoff is implemented")
+        return self._build_mqtt_c_worker_adapter(core, instance, cfg, bindings)
 
     def catalog(self):
         return [{"driver_id": x.driver_id, "name": x.display_name, "protocol": x.protocol,
                  "lifecycle": x.lifecycle.value, "read_supported": x.read_supported,
                  "write_supported": False, "discovery_supported": x.discovery_supported,
                  "runtime_start_supported": x.driver_id in self._factories,
-                 "supported_engines": (["python", "rust", "c"] if x.driver_id == "modbus-tcp" else ["c"] if x.driver_id == "modbus-rtu" else ["python", "rust", "c"] if x.driver_id == "bacnet-ip" else ["python", "rust"] if x.driver_id == "knxnet-ip" else ["python", "c"] if x.driver_id == "mqtt" else []),
-                 "rust_engine_available": self._rust_worker_command is not None and x.driver_id in {"modbus-tcp", "bacnet-ip", "knxnet-ip"},
+                 "supported_engines": (["c"] if x.driver_id in {"modbus-tcp", "modbus-rtu", "bacnet-ip", "mqtt"} else ["python"] if x.driver_id == "knxnet-ip" else []),
+                 "rust_engine_available": False,
                  "c_engine_available": ((self._c_worker_command is not None and x.driver_id in {"modbus-tcp", "modbus-rtu"}) or (self._mqtt_c_worker_command is not None and x.driver_id == "mqtt") or (self._bacnet_c_worker_command is not None and x.driver_id == "bacnet-ip")),
                  "license_feature": x.license_feature, "notes": x.notes} for x in list_builtin_drivers()]
 
@@ -515,7 +423,7 @@ class DriverManagerService:
                 "state": runtime["state"], "persisted_state": p["state"],
                 "enabled": runtime["enabled"], "field_read_enabled": runtime["field_read_enabled"],
                 "field_write_enabled": False, "package_trust": p["package_trust"],
-                "engine": p.get("config", {}).get("engine", "python"), "config": p.get("config", {})})
+                "engine": ("python" if p["driver_id"] == "knxnet-ip" else "c"), "config": p.get("config", {})})
         return result
 
     def assert_driver_entitlement(self, driver_id: str) -> None:

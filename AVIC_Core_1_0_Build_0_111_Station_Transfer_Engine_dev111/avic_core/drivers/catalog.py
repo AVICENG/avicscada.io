@@ -102,9 +102,9 @@ BUILTIN_DRIVERS: tuple[DriverCatalogEntry, ...] = (
         category=DriverCategory.BUILDING_AUTOMATION, license_feature="driver.knxnet-ip",
     ),
     DriverCatalogEntry(
-        "mqtt", "MQTT", "MQTT 3.1.1 / 5.0",
+        "mqtt", "MQTT", "MQTT 3.1.1",
         DriverLifecycle.READ_ONLY_TRANSPORT, True,
-        notes="Subscribe-only Paho runtime with JSON/raw topic bindings and optional CA-validated TLS; broker credentials/SecretStore integration and live broker acceptance remain outstanding.",
+        notes="Subscribe-only Eclipse Paho C Worker; currently MQTT 3.1.1 over TCP without TLS. MQTT 5.0, TLS/SecretStore credential handoff, QoS/ACL policy and live broker acceptance are not yet implemented.",
         category=DriverCategory.INTEGRATION, license_feature="driver.mqtt",
     ),
     _planned(
