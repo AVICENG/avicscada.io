@@ -27,7 +27,8 @@
 4. Каждый typed value содержит `value_type`, `value`, `raw_hex`; Unsigned выше INT64_MAX передаётся десятичной строкой с `value_encoding=decimal_string`, без потери точности.
 5. NaN/Infinity, malformed/truncated payload, несколько значений в одном payload и пока не поддерживаемые BACnet типы отклоняются.
 6. Добавлен отдельный CTest target с тестами типов и негативных сценариев; запускается на Linux и Windows UCRT64.
-7. Исправлены ошибки предыдущего CI запуска: добавлен `h_apdu.h` для обработчиков, устранён `-Wmisleading-indentation`, для Linux BACnet Stack включён `_DEFAULT_SOURCE` (его порт использует `timezone` и `tm_gmtoff`).
+7. Исправлены ошибки CI: добавлен `h_apdu.h` для APDU handlers, устранён `-Wmisleading-indentation`, для Linux BACnet Stack включён `_DEFAULT_SOURCE` (порт использует `timezone` и `tm_gmtoff`).
+9. Следующий Linux CI запуск выявил два дефекта CTest target: отсутствовал include path для `value_codec.h`, а проверка `uint8_t bits_used > 256` была заведомо недостижимой и ломала `-Werror`. Добавлен `src` include path для теста и удалено невозможное сравнение. Исправления отправлены; повторный CI ожидается.
 8. Добавлен отдельный BACnet Worker ASan/UBSan/LeakSanitizer CI job для codec и IPC smoke test.
 
 ## Что не сделано и не заявляется
@@ -42,7 +43,7 @@
 
 ## Проверки
 
-- Первый DEV279 native CI запуск выявил реальные ошибки Linux/Windows compile; исправления внесены в DEV280. Новый CI на последнем commit ещё ожидает результата.
+- DEV279/280 native CI выявил ошибки Linux/Windows compile и CTest: они исправлены отдельными commits; повторный CI ещё ожидается.
 - Локальная сборка в этой сессии не выполнялась; сборка и тесты проверяются в GitHub Actions.
 - DEV277 workflow run `46169356314` завершён успешно: 23/23 jobs, включая Windows Python matrix.
 - DEV278 workflow run на момент проверки не предоставил job records; результат не объявляется успешным.
