@@ -80,3 +80,13 @@
 - DEV287 CI ещё не запускался; PR пока не создан.
 - DEV286 CI run `46180957021` на предыдущем PR остаётся в очереди на момент этой записи; он не является проверкой DEV287.
 - Hardware acceptance и длительный soak не выполнялись.
+
+
+## Актуальная фиксация ветки перед CI
+
+- Новые файлы: `drivers/native_worker.py`, `drivers/native_worker_point_adapter.py`, `drivers/binding_contracts.py`, `drivers/value_conversion.py`, `drivers/mqtt_topics.py`.
+- Manager для Modbus TCP/RTU теперь создаёт только `NativeWorkerPointAdapter`, который принимает только `modbus-tcp` и `modbus-rtu`; BACnet/KNX ветви в нём отсутствуют.
+- BACnet C Worker и MQTT C Worker используют `NativeDriverWorker`; MQTT C Worker использует нейтральные binding/topic utilities.
+- Старый смешанный adapter не удалён, но DriverManager больше его не импортирует.
+- Документация архитектуры обновлена: указана реальная граница изоляции Modbus — один endpoint/Unit ID/serial configuration на один DriverInstance и C Worker; внутри одного Worker мульти-slave scheduler пока не реализован.
+- Новые и перенаправленные тесты подготовлены для GitHub CI. Локальная проверка не проводилась, поэтому успешное прохождение тестов не заявляется.
