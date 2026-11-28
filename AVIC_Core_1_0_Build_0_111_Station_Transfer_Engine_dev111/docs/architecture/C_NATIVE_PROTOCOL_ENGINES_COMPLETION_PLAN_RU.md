@@ -47,7 +47,11 @@ KNXnet/IP (XKNX/Python) не относится к списку C-драйвер
 
 ## DEV277 — обязательный memory-safety gate
 
-Для C libmodbus Worker добавлен опциональный CMake-флаг `AVIC_ENABLE_SANITIZERS=ON` (GCC/Clang): `-fsanitize=address,undefined` и `-fno-omit-frame-pointer`. Отдельная Linux CI-задача запускает существующую IPC/protocol acceptance suite с `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1` и `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`. Обычные Release/Windows сборки не меняются. На момент журнала DEV277 проверка ожидает CI run `46169294363`; gate не считается пройденным до `completed/success`.
+Для C libmodbus Worker добавлен опциональный CMake-флаг `AVIC_ENABLE_SANITIZERS=ON` (GCC/Clang): `-fsanitize=address,undefined` и `-fno-omit-frame-pointer`. Отдельная Linux CI-задача запускает существующую IPC/protocol acceptance suite с `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1` и `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`. Обычные Release/Windows сборки не меняются.
+
+**Результат DEV277:** sanitizer job `C libmodbus Worker / ASan + UBSan + LeakSanitizer` в run `46169356314` завершилась `success` (job `141055964334`). Следовательно, Linux ASan/UBSan/LeakSanitizer gate для текущей Modbus C Worker acceptance suite пройден. Это не означает прохождение fuzzing, Windows memory diagnostics, soak или аппаратной приёмки. Полный workflow DEV277 на момент обновления ещё выполняет три Windows Python jobs; итог всего run пока не объявляется.
+
+**Базовая регрессия:** DEV276 run `46167566556` завершён `success`, все 22/22 jobs успешны.
 
 ## Рабочий порядок
 
