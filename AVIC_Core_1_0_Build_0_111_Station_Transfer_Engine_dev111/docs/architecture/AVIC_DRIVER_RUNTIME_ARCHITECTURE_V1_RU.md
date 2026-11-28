@@ -104,7 +104,7 @@ OPC UA, Siemens S7 и все будущие драйверы обязаны им
 
 ## 11. Порядок внедрения
 
-1. Укрепить Rust Worker Supervisor и Modbus TCP fault recovery.
+1. Укрепить Native Worker Supervisor и Modbus TCP fault recovery.
 2. Закрыть Modbus RTU Windows COM и serial ownership.
 3. Довести BACnet C Worker: discovery, RP/RPM, datatype/unit mapping, quality/error mapping, simulator, Driver Manager → Point Runtime.
 4. Довести MQTT C Worker: state synchronization, TLS/credentials, QoS/ACL и soak.
@@ -129,7 +129,7 @@ OPC UA, Siemens S7 и все будущие драйверы обязаны им
 - Если процесс не удалось подтвердить как завершённый, новый Worker не запускается. Это обязательное правило для serial/RS-485: запрещено запускать второй процесс, пока старый потенциально удерживает COM-порт.
 - Причина отказа и результат завершения сохраняются в diagnostics: failure_reason, termination_action, exit_code, process_alive.
 - Для polling adapters следующий цикл проверяет состояние native C Worker. Если он завершён, запускается новый process generation с новым worker_id и reset sequence guard. Старые generation не принимаются.
-- Retry ограничен exponential backoff: 1, 2, 4, 8, 16, 32, затем 60 секунд.
+- Для Modbus NativeWorkerPointAdapter: три быстрые попытки с задержкой 250/500/1000 мс, затем circuit-open и медленная проба раз в 60 секунд. BACnet/MQTT adapters сохраняют собственные retry policies до общей унификации; параметры должны быть явно отражены в diagnostics.
 - Для MQTT event-driven Worker watchdog отправляет bounded get_status probe каждые 10 секунд даже при отсутствии телеметрии. Если процесс жив, но завис и не отвечает, health request timeout завершает его; adapter пытается поднять новый generation с backoff. Состояние broker disconnected само по себе не перезапускает процесс: Paho reconnect остаётся ответственностью MQTT Worker.
 - Stop/close ожидает ограниченное окно IPC и завершения процесса. При неосвобождённом ресурсе Driver Manager сохраняет ссылку на adapter/session и serial lease; ресурс не объявляется свободным преждевременно.
 - Автоматический restart не повторяет полевые команды: текущие Workers остаются read-only. Будущий write/control runtime потребует durable command journal и reconciliation policy.
@@ -170,6 +170,7 @@ BACnet/IP field protocol реализуется C Worker на Steve Karg BACnet 
 AVIC разделяет четыре независимых жизненных цикла: Core/Station Runtime, Driver Worker process, транспортное соединение и отдельное полевое устройство. Отказ нижнего уровня не должен автоматически перезапускать верхний.
 
 1. **Device recovery:** при отказе одного slave/device изолировать его, пометить точки COMM_LOST/STALE, продолжить обслуживание остальных устройств. Не перезапускать общий Worker только из-за одного недоступного устройства.
+   - Текущая граница Modbus: один DriverInstance (endpoint + Unit ID/serial settings) — один C Worker. Разные устройства/Unit ID должны быть разными DriverInstance/Worker; поэтому отказ одного slave не останавливает опрос других экземпляров. Внутри одного Worker пока нет мульти-slave scheduler.
 2. **Transport reconnect:** TCP/UDP/serial reconnect выполняется внутри C Worker по протокольной политике, с ограниченными deadline, backoff и проверкой идентичности/валидности ответа.
 3. **Worker recovery:** supervisor перезапускает Worker только при смерти процесса, доказанном зависании, нарушении IPC/identity/generation или неисправимом состоянии транспорта. Протокольный Error/Reject, недоступность одного устройства и обычный timeout не должны автоматически означать restart процесса.
 4. **Watchdog:** проверять не только process-alive, но и progress/heartbeat опроса. Heartbeat не должен обновляться лишь от того, что поток жив; нужен deadline завершения цикла и диагностика конкретного stuck operation.
