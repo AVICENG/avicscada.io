@@ -61,6 +61,23 @@ class NativeWorkerPointAdapter:
             if key not in {"bindings", "poll_interval_seconds", "project_id", "station_id", "engine"}
         }
         self._worker_config["protocol"] = protocol
+        if protocol == "modbus-rtu":
+            default_unit_id = self._config.get("unit_id", 1)
+            if isinstance(default_unit_id, bool) or not isinstance(default_unit_id, int) or not 1 <= default_unit_id <= 247:
+                raise NativeWorkerConfigurationError("Modbus RTU default Unit ID must be in range 1..247")
+            resolved_unit_ids = sorted({
+                int(binding.get("unit_id") if binding.get("unit_id") is not None else default_unit_id)
+                for binding in self.bindings
+            })
+            if any(not 1 <= unit_id <= 247 for unit_id in resolved_unit_ids):
+                raise NativeWorkerConfigurationError("Modbus RTU binding Unit ID must be in range 1..247")
+            supplied_unit_ids = self._config.get("unit_ids")
+            if supplied_unit_ids is not None:
+                if (not isinstance(supplied_unit_ids, (list, tuple))
+                        or sorted(set(supplied_unit_ids)) != resolved_unit_ids):
+                    raise NativeWorkerConfigurationError("Modbus RTU worker Unit ID allowlist must exactly match configured bindings")
+            self._config["unit_ids"] = resolved_unit_ids
+            self._worker_config["unit_ids"] = resolved_unit_ids
         self._restart_count = 0
         self._restart_attempts = 0
         self._next_restart_at = 0.0
