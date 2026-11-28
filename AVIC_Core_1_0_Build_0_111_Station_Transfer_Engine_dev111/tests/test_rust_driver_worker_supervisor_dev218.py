@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from avic_core.drivers.rust_worker import RustDriverWorker, RustWorkerError
+from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
 
 
 FAKE_WORKER = textwrap.dedent(r"""
@@ -134,7 +134,7 @@ def test_stdout_eof_fences_worker_immediately_and_terminates_orphan():
     fenced = worker.diagnostics()
     assert fenced["reader_failed"] is True, fenced
     assert fenced["started"] is False, fenced
-    with pytest.raises(RustWorkerError, match="not started"):
+    with pytest.raises(NativeWorkerError, match="not started"):
         worker.read({"protocol": "modbus-tcp"})
     deadline = time.monotonic() + 4
     while worker.diagnostics()["process_alive"] and time.monotonic() < deadline:
@@ -190,7 +190,7 @@ def test_malformed_stdout_fences_and_kills_unresponsive_worker():
     # schedules are valid; the worker must be fenced and reaped in either case.
     try:
         worker.start({"protocol": "modbus-tcp"})
-    except RustWorkerError:
+    except NativeWorkerError:
         pass
     deadline = time.monotonic() + 6
     while worker.diagnostics()["process_alive"] and time.monotonic() < deadline:
@@ -204,7 +204,7 @@ def test_malformed_stdout_fences_and_kills_unresponsive_worker():
 
 
 def make_worker(program=FAKE_WORKER, *, timeout=2):
-    return RustDriverWorker(
+    return NativeDriverWorker(
         [sys.executable, "-u", "-c", program],
         installation_id="install-1", project_id="project-1",
         station_id="station-1", driver_instance_id="driver-1",
@@ -225,7 +225,7 @@ def test_rust_worker_supervisor_lifecycle_and_read_round_trip():
 
 def test_rust_worker_requires_absolute_existing_executable():
     with pytest.raises(ValueError, match="absolute"):
-        RustDriverWorker(
+        NativeDriverWorker(
             ["python"], installation_id="i", project_id="p", station_id="s",
             driver_instance_id="d", generation=1,
         )
@@ -298,7 +298,7 @@ def test_async_event_queue_overflow_drops_only_replaceable_samples_and_counts_th
 def test_critical_event_queue_overflow_fences_worker():
     worker = make_worker(EVENT_WORKER)
     worker.start({"protocol": "mqtt"})
-    with pytest.raises(RustWorkerError, match="critical asynchronous event queue overflow"):
+    with pytest.raises(NativeWorkerError, match="critical asynchronous event queue overflow"):
         worker.read({"event_count": 300, "event_class": "alarm"})
     assert worker.diagnostics()["process_alive"] is False
     assert worker.diagnostics()["event_overflow_count"] == 1
@@ -348,7 +348,7 @@ def test_next_event_rejects_unbounded_or_invalid_timeout():
 def test_critical_event_cannot_claim_replaceable_sample_class_to_avoid_fencing():
     worker = make_worker(EVENT_WORKER)
     worker.start({"protocol": "mqtt"})
-    with pytest.raises(RustWorkerError, match="critical asynchronous event queue overflow"):
+    with pytest.raises(NativeWorkerError, match="critical asynchronous event queue overflow"):
         worker.read({"event_count": 300, "event_kind": "fault", "event_class": "sample"})
     assert worker.diagnostics()["process_alive"] is False
     assert worker.diagnostics()["event_overflow_count"] == 1
@@ -391,7 +391,7 @@ def test_worker_timeout_records_failure_and_termination_action():
     """)
     worker = make_worker(slow_worker, timeout=0.2)
     worker.start({"protocol": "modbus-tcp"})
-    with pytest.raises(RustWorkerError, match="timed out"):
+    with pytest.raises(NativeWorkerError, match="timed out"):
         worker.read({"protocol": "modbus-tcp"})
     diagnostics = worker.diagnostics()
     assert diagnostics["failure_reason"] == "request timeout: read"
@@ -422,7 +422,7 @@ def test_worker_stalled_stdin_write_is_bounded_and_process_is_terminated():
         time.sleep(30)
     """)
     worker = make_worker(stalled_worker, timeout=1.0)
-    with pytest.raises(RustWorkerError, match="timed out writing IPC request"):
+    with pytest.raises(NativeWorkerError, match="timed out writing IPC request"):
         worker.start({"padding": "x" * 900_000})
     diagnostics = worker.diagnostics()
     assert diagnostics["failure_reason"] == "request write timeout: configure"
