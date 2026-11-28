@@ -22,6 +22,13 @@
 6. В Linux CI добавлена сборка upstream simulator и интеграционный запуск именно C Worker, а не только отдельного диагностического probe.
 7. В adapter tests добавлены проверки назначения локальных UDP портов разным Worker.
 
+## Исправления после первого CI запуска
+
+Первый CI запуск DEV283 обнаружил две ошибки тестовых данных, а не компилятора:
+
+1. BACnet Double application tag в fixture был записан неверно: длина 8 байт кодируется расширенным LVT (`0x55 0x08`), а не `0x58`. Исправлено в `tests/test_value_codec.c`.
+2. Adapter regression fixture передавал Boolean в точку `analog-input`, из-за чего Point Runtime корректно выставлял BAD_COMMUNICATION. Вторая точка теперь имеет тип `binary-input`; проверка соответствия типа значения типу точки сохранена.
+
 ## Проверки и статус
 
 - Код и workflow обновлены в GitHub.
