@@ -170,7 +170,7 @@ static int parse_ipv4(const char *s,unsigned port,BACNET_ADDRESS *a) {
     unsigned oct[4]={0}; const char *p=s;
     if(!s||!a||port<1||port>65535) return 0;
     for(unsigned i=0;i<4;i++){unsigned digits=0;
-        while(*p>='0'&&*p<='9'){oct[i]=oct[i]*10u+(unsigned)(*p-'0');if(oct[i]>255)return 0;p++;digits++;}
+        while(*p>='0'&&*p<='9'){unsigned digit=(unsigned)(*p-'0');if(oct[i]>(255u-digit)/10u)return 0;oct[i]=oct[i]*10u+digit;p++;digits++;}
         if(!digits)return 0;
         if(i<3){if(*p!='.')return 0;p++;}else if(*p)return 0;
     }
