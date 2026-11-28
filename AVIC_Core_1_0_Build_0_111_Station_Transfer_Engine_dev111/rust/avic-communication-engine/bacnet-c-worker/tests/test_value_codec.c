@@ -1,0 +1,72 @@
+#include "value_codec.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static int expect_type(const char *name, const uint8_t *bytes, size_t length,
+                       const char *expected_type)
+{
+    json_t *result = avic_bacnet_decode_application_value(bytes, length);
+    if (!result) {
+        fprintf(stderr, "%s: decoder rejected valid application value\n", name);
+        return 0;
+    }
+    json_t *type = json_object_get(result, "value_type");
+    int ok = json_is_string(type) &&
+        strcmp(json_string_value(type), expected_type) == 0;
+    if (!ok) fprintf(stderr, "%s: unexpected value_type\n", name);
+    json_decref(result);
+    return ok;
+}
+
+static int expect_invalid(const char *name, const uint8_t *bytes, size_t length)
+{
+    json_t *result = avic_bacnet_decode_application_value(bytes, length);
+    if (result) {
+        fprintf(stderr, "%s: decoder accepted invalid/unsupported value\n", name);
+        json_decref(result);
+        return 0;
+    }
+    return 1;
+}
+
+int main(void)
+{
+    int failures = 0;
+    const uint8_t null_value[] = { 0x00 };
+    const uint8_t boolean_true[] = { 0x11 };
+    const uint8_t unsigned_42[] = { 0x21, 0x2a };
+    const uint8_t signed_minus_one[] = { 0x31, 0xff };
+    const uint8_t real_23_5[] = { 0x44, 0x41, 0xbc, 0x00, 0x00 };
+    const uint8_t double_1_25[] = {
+        0x58, 0x3f, 0xf4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+    };
+    const uint8_t enumerated_7[] = { 0x91, 0x07 };
+    const uint8_t character_ok[] = { 0x73, 0x00, 'O', 'K' };
+    const uint8_t octets[] = { 0x62, 0xaa, 0xbb };
+    const uint8_t bit_string[] = { 0x82, 0x00, 0xa0 };
+    const uint8_t truncated_real[] = { 0x44, 0x41, 0xbc };
+    const uint8_t trailing_data[] = { 0x11, 0x21, 0x01 };
+    const uint8_t unsupported_date[] = { 0xa4, 0x7e, 0x01, 0x01, 0x00 };
+
+    failures += !expect_type("null", null_value, sizeof(null_value), "null");
+    failures += !expect_type("boolean", boolean_true, sizeof(boolean_true), "boolean");
+    failures += !expect_type("unsigned", unsigned_42, sizeof(unsigned_42), "unsigned");
+    failures += !expect_type("signed", signed_minus_one, sizeof(signed_minus_one), "signed");
+    failures += !expect_type("real", real_23_5, sizeof(real_23_5), "real");
+    failures += !expect_type("double", double_1_25, sizeof(double_1_25), "double");
+    failures += !expect_type("enumerated", enumerated_7, sizeof(enumerated_7), "enumerated");
+    failures += !expect_type("character-string", character_ok, sizeof(character_ok), "character_string");
+    failures += !expect_type("octet-string", octets, sizeof(octets), "octet_string");
+    failures += !expect_type("bit-string", bit_string, sizeof(bit_string), "bit_string");
+    failures += !expect_invalid("truncated-real", truncated_real, sizeof(truncated_real));
+    failures += !expect_invalid("trailing-data", trailing_data, sizeof(trailing_data));
+    failures += !expect_invalid("unsupported-date", unsupported_date, sizeof(unsupported_date));
+
+    if (failures) {
+        fprintf(stderr, "bacnet_value_codec_failures=%d\n", failures);
+        return 1;
+    }
+    puts("bacnet_value_codec=passed types=10 malformed_rejected=2 unsupported_rejected=1");
+    return 0;
+}
