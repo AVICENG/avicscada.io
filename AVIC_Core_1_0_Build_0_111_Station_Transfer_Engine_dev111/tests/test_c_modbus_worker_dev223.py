@@ -25,7 +25,7 @@ def test_driver_manager_selects_c_libmodbus_worker_for_modbus(tmp_path, monkeypa
         def __init__(self, **kwargs):
             captured.update(kwargs)
 
-    monkeypatch.setattr(manager_module, "RustDriverPointAdapter", FakeCAdapter)
+    monkeypatch.setattr(manager_module, "NativeWorkerPointAdapter", FakeCAdapter)
     # The manager no longer imports or exposes an in-process Python Modbus client.
     assert not hasattr(manager_module, "ModbusTcpClient")
 
