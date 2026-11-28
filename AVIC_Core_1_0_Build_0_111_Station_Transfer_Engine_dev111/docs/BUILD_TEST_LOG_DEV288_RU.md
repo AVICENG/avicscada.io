@@ -73,3 +73,6 @@
 Остаются Python network/discovery clients в `avic_core/network` (в частности Modbus TCP и BACnet/IP), поскольку они используются инженерными диагностическими и discovery workflows. Они не импортируются DriverManager как runtime adapters. Их отдельная миграция требует анализа сценариев Discovery/UI и не должна ломать безопасное пассивное обнаружение.
 
 Локальный pytest/CMake и CI DEV288 пока не выполнялись.
+
+
+Дополнительно удалён optional Python dependency `paho-mqtt` из `pyproject.toml`: MQTT field runtime использует только Paho C Worker. В `test_driver_language_policy_dev286.py` добавлен guard, который проверяет отсутствие импортируемых legacy adapter modules и отсутствие `paho-mqtt` в packaging dependencies.
