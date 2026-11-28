@@ -354,6 +354,35 @@ jobs:
         shell: msys2 {0}
         run: python tools/bacnet_c_worker_ipc_smoke.py build/bacnet-c-worker/avic-bacnet-c-worker.exe
 
+  bacnet-c-worker-sanitizers:
+    name: BACnet/IP C Worker / ASan + UBSan + LeakSanitizer
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native dependencies
+        run: sudo apt-get update && sudo apt-get install -y libjansson-dev uuid-dev
+      - name: Configure BACnet C Worker with sanitizers
+        run: cmake -S rust/avic-communication-engine/bacnet-c-worker -B build/bacnet-c-worker-sanitizers -DCMAKE_BUILD_TYPE=Debug -DAVIC_ENABLE_SANITIZERS=ON
+      - name: Build BACnet C Worker and codec tests
+        run: cmake --build build/bacnet-c-worker-sanitizers --parallel 2
+      - name: Run typed codec tests with ASan/UBSan/LSan
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build/bacnet-c-worker-sanitizers --output-on-failure
+      - name: Run IPC lifecycle smoke test with ASan/UBSan/LSan
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: python tools/bacnet_c_worker_ipc_smoke.py build/bacnet-c-worker-sanitizers/avic-bacnet-c-worker
+
   bacnet-stack-sanitizers:
     name: BACnet Stack C probe / ASan + UBSan + LeakSanitizer
     runs-on: ubuntu-latest
