@@ -1,10 +1,12 @@
-# DEV279 — BACnet/IP C Worker: первый IPC vertical slice
+# DEV279 / DEV280 — BACnet/IP C Worker: IPC + typed application values
 
 Дата: 28.11.2026  
 Ветка: `drivers/bacnet-ip-c-worker-dev279`  
 Базовая ветка: `drivers/bacnet-ip-c-worker-dev278`
 
 ## Что добавлено
+
+### DEV279 — IPC vertical slice
 
 1. Создан отдельный native target `rust/avic-communication-engine/bacnet-c-worker`; Modbus C Worker не изменялся.
 2. Используется тот же закреплённый commit Steve Karg BACnet Stack, что и в диагностическом probe.
@@ -17,9 +19,20 @@
 9. Добавлены Linux/Windows UCRT64 native build jobs и IPC lifecycle smoke test. В smoke test проверяются correlation/sequence/identity, секретное поле, переполненный/некорректный IPv4, старт/стоп и запрет записи.
 10. Дополнительная статическая проверка исправила обслуживание BACnet datalink timer (не чаще фактической секунды), условное освобождение TSM invoke ID, overflow-safe IPv4 parser и fail-closed проверку локального BACnet/IP endpoint после инициализации.
 
+### DEV280 — типизированное декодирование
+
+1. Декодер вынесен в отдельные `src/value_codec.c` и `src/value_codec.h`, не смешан с IPC транспортом.
+2. Используется официальный `bacapp_decode_application_data`; принимается ровно одно полное application value, без trailing bytes и context-specific payload.
+3. Реализованы типы Null, Boolean, Unsigned, Signed, Real, Double, Enumerated, CharacterString (UTF-8), OctetString (hex) и BitString (массив Boolean).
+4. Каждый typed value содержит `value_type`, `value`, `raw_hex`; Unsigned выше INT64_MAX передаётся десятичной строкой с `value_encoding=decimal_string`, без потери точности.
+5. NaN/Infinity, malformed/truncated payload, несколько значений в одном payload и пока не поддерживаемые BACnet типы отклоняются.
+6. Добавлен отдельный CTest target с тестами типов и негативных сценариев; запускается на Linux и Windows UCRT64.
+7. Исправлены ошибки предыдущего CI запуска: добавлен `h_apdu.h` для обработчиков, устранён `-Wmisleading-indentation`, для Linux BACnet Stack включён `_DEFAULT_SOURCE` (его порт использует `timezone` и `tm_gmtoff`).
+8. Добавлен отдельный BACnet Worker ASan/UBSan/LeakSanitizer CI job для codec и IPC smoke test.
+
 ## Что не сделано и не заявляется
 
-- Нет typed BACnet application-tag decoder.
+- Date, Time, DateTime, ObjectIdentifier, сложные constructed types и массивы пока не декодируются в типизированный JSON.
 - Нет optional array-index поддержки в IPC read.
 - Нет Discovery event stream и bounded discovery queue.
 - Нет point-binding adapter и интеграции с Driver Manager / Point Runtime.
@@ -29,7 +42,8 @@
 
 ## Проверки
 
-- DEV279 CI run ожидается/в очереди после последнего commit; до завершения jobs native build и smoke test считаются ожидающими проверки.
+- Первый DEV279 native CI запуск выявил реальные ошибки Linux/Windows compile; исправления внесены в DEV280. Новый CI на последнем commit ещё ожидает результата.
+- Локальная сборка по-прежнему не выполнялась; все подтверждения ожидают CI.
 - Локальная сборка в этой сессии не выполнялась.
 - DEV277: на момент DEV279 ещё выполнялись 3 Windows Python matrix jobs; 20/23 jobs завершились успешно, failures не было.
 - DEV278 workflow run на момент проверки не предоставил job records; результат не объявляется успешным.
