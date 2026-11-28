@@ -81,6 +81,8 @@ if(BUILD_TESTING)
     src/value_codec.c)
   target_link_libraries(avic-bacnet-value-codec-tests PRIVATE
     bacnet-stack ${JANSSON_TARGET})
+  target_include_directories(avic-bacnet-value-codec-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
   if(MSVC)
     target_compile_options(avic-bacnet-value-codec-tests PRIVATE /W4 /WX)
     target_compile_definitions(avic-bacnet-value-codec-tests PRIVATE _CRT_SECURE_NO_WARNINGS)
