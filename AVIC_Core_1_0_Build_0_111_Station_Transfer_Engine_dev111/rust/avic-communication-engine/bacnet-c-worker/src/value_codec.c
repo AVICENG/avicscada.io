@@ -113,7 +113,6 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
         }
         case BACNET_APPLICATION_TAG_BIT_STRING: {
             const BACNET_BIT_STRING *bits = &decoded.type.Bit_String;
-            if (bits->bits_used > 256u) return NULL;
             json_t *array = json_array();
             if (!array) return NULL;
             for (uint8_t bit = 0; bit < bits->bits_used; ++bit) {
