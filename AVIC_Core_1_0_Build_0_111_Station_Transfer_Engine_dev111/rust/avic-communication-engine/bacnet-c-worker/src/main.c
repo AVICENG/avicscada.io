@@ -207,6 +207,12 @@ static int start_stack(worker_t *w) {
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY,error_handler);
     apdu_set_abort_handler(abort_handler); apdu_set_reject_handler(reject_handler);
     dlenv_init();
+    BACNET_ADDRESS local_address = {0};
+    datalink_get_my_address(&local_address);
+    if (local_address.mac_len != 6u) {
+        datalink_cleanup();
+        return 0;
+    }
     return 1;
 }
 static void stop_stack(worker_t *w) {
