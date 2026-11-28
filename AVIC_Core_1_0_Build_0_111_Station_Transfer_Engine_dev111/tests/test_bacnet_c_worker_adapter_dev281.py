@@ -17,6 +17,8 @@ class FakeWorker:
         self.command, self.scope = command, scope
         self.config = None
         self.reads = []
+        self.status_flags = {}
+        self.status_flag_errors = set()
         self.closed = False
         self.instances.append(self)
 
@@ -25,7 +27,16 @@ class FakeWorker:
 
     def read(self, request):
         self.reads.append(dict(request))
-        return {"typed_value": self.values[request["object_instance"]]}
+        instance = request["object_instance"]
+        if request["property_id"] == 111:
+            if instance in self.status_flag_errors:
+                raise TimeoutError("simulated Status_Flags read failure")
+            return {"typed_value": {
+                "value_type": "bit_string",
+                "value": self.status_flags.get(instance, [False, False, False, False]),
+                "raw_hex": "8200",
+            }}
+        return {"typed_value": self.values[instance]}
 
     def close(self):
         self.closed = True
@@ -39,6 +50,7 @@ def _setup(tmp_path, count=2):
     app = create_ui_app(data_dir=str(tmp_path))
     project = app.state.project_station.create_project("BACnet C Worker adapter tests")
     station = app.state.project_station.create_station(project["id"], "BACnet station")
+    app.state.test_station_id = station["id"]
     driver = app.state.driver_manager.create_instance(
         station["id"], "bacnet-ip", "BACnet C test driver", {}
     )
@@ -72,7 +84,7 @@ def _adapter(app, driver_id, bindings):
         worker_command=["/not-executed/fake-bacnet-worker"], core=app.state.core,
         driver_instance_id=driver_id, bindings=bindings,
         installation_id="install-test", project_id="project-test",
-        station_id="station-test", generation=7,
+        station_id=app.state.test_station_id, generation=7,
         worker_factory=FakeWorker,
     )
     for worker in FakeWorker.instances:
@@ -94,7 +106,7 @@ def test_c_worker_reads_only_bound_properties_and_publishes_typed_values_uncerta
     result = adapter.poll_once()
 
     assert result["polled"] == 2
-    assert [row["quality"] for row in result["results"]] == ["UNCERTAIN", "UNCERTAIN"]
+    assert [row["quality"] for row in result["results"]] == ["GOOD", "GOOD"]
     assert app.state.core.point_runtime.read(points[0].id).value == pytest.approx(2.25)
     assert app.state.core.point_runtime.read(points[1].id).value is True
     assert len(FakeWorker.instances) == 1
@@ -103,8 +115,8 @@ def test_c_worker_reads_only_bound_properties_and_publishes_typed_values_uncerta
         "protocol": "bacnet-ip", "host": "192.0.2.40", "port": 47808,
         "device_instance": 1234, "timeout_ms": 3000,
     }
-    assert [request["object_instance"] for request in worker.reads] == [1, 2]
-    assert all(request["property_id"] == 85 for request in worker.reads)
+    assert [request["object_instance"] for request in worker.reads] == [1, 1, 2, 2]
+    assert [request["property_id"] for request in worker.reads] == [85, 111, 85, 111]
 
     adapter.close()
     assert worker.closed
@@ -145,3 +157,49 @@ def test_c_worker_rejects_malformed_typed_value_and_marks_bad_communication(tmp_
     assert result["results"][0]["quality"] == "BAD_COMMUNICATION"
     adapter.close()
     app.state.core.close()
+
+def test_c_worker_status_flags_map_quality_and_forward_in_alarm(tmp_path):
+    app, points, driver_id = _setup(tmp_path, 1)
+    adapter = _adapter(app, driver_id, [_binding(points[0], 1)])
+    worker = FakeWorker.instances[0]
+
+    worker.status_flags[1] = [True, False, False, False]
+    first = adapter.poll_once()["results"][0]
+    assert first["quality"] == "GOOD" and first["in_alarm"] is True
+    alarm = app.state.core.alarms.get_alarm_by_key(
+        app.state.test_station_id, points[0].id, "bacnet.in_alarm"
+    )
+    assert alarm.state.value == "ACTIVE"
+    assert alarm.metadata["status_flags"] == [True, False, False, False]
+
+    worker.status_flags[1] = [False, False, True, False]
+    second = adapter.poll_once()["results"][0]
+    assert second["quality"] == "UNCERTAIN" and second["in_alarm"] is False
+    alarm = app.state.core.alarms.get_alarm_by_key(
+        app.state.test_station_id, points[0].id, "bacnet.in_alarm"
+    )
+    assert alarm.state.value == "RETURNED_TO_NORMAL"
+
+    worker.status_flags[1] = [False, True, False, False]
+    assert adapter.poll_once()["results"][0]["quality"] == "BAD_COMMUNICATION"
+    worker.status_flags[1] = [False, False, False, True]
+    assert adapter.poll_once()["results"][0]["quality"] == "DISABLED"
+
+    adapter.close()
+    app.state.core.close()
+
+
+def test_c_worker_status_flag_failure_keeps_sample_uncertain(tmp_path):
+    app, points, driver_id = _setup(tmp_path, 1)
+    adapter = _adapter(app, driver_id, [_binding(points[0], 1)])
+    FakeWorker.instances[0].status_flag_errors.add(1)
+
+    result = adapter.poll_once()["results"][0]
+
+    assert result["ok"] is True
+    assert result["quality"] == "UNCERTAIN"
+    assert result["in_alarm"] is None
+    assert points[0].id in adapter.diagnostics()["status_flag_errors"]
+    adapter.close()
+    app.state.core.close()
+

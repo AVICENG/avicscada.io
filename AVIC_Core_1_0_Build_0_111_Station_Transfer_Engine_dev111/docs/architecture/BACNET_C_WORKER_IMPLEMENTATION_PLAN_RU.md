@@ -62,7 +62,16 @@ Worker обязан отклонять replay/out-of-order sequence, чужие 
 - Добавлены тесты адаптера: typed numeric/Boolean, группировка по endpoint/device, адресные ReadProperty bindings, malformed typed payload, array-index rejection, явный выбор C engine и запрет скрытого fallback.
 - Worker пока не имеет автоматического restart/recovery и не читает Status_Flags; production acceptance не заявляется.
 
-### Следующий этап — DEV282: Status_Flags + IPC negative acceptance + simulator ACK/Error
+### DEV282 — Status_Flags и AlarmService
+
+- C Worker использует тот же ReadProperty путь для property 111 (Status_Flags); BitString декодируется в массив Boolean.
+- Adapter читает Status_Flags один раз на BACnet object за poll cycle и кэширует результат для bindings этого объекта.
+- Качество: out_of_service → DISABLED; fault → BAD_COMMUNICATION; overridden → UNCERTAIN; все три false → GOOD; отсутствующие/ошибочные/неверные flags → UNCERTAIN.
+- in_alarm передаётся в Core AlarmService как стабильная тревога по ключу bacnet.in_alarm; при снятии флага тревога возвращается в норму.
+- Ошибка чтения Status_Flags не теряет успешно прочитанное значение, но запрещает GOOD и фиксируется в diagnostics.
+- Добавлены тесты качества и жизненного цикла тревоги.
+
+### Следующий этап — DEV283: IPC negative acceptance + BACnet simulator ACK/Error + worker restart/recovery
 
 - Отдельные каталоги `bacnet-c-worker/src` и `CMakeLists.txt`; не смешивать BACnet с libmodbus Worker.
 - Повторно использовать Steve Karg Stack из закреплённого commit и Jansson для IPC.
