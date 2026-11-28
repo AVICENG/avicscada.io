@@ -11,7 +11,8 @@ import threading
 import time
 from typing import Any
 
-from avic_core.drivers.mqtt_adapter import MqttPointAdapter, MqttPointBinding, mqtt_topic_matches
+from avic_core.drivers.binding_contracts import MqttPointBinding
+from avic_core.drivers.mqtt_topics import mqtt_topic_matches
 from avic_core.drivers.native_worker import NativeDriverWorker
 
 
