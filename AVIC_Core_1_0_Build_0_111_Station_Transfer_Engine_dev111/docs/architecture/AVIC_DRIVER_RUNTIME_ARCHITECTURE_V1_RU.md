@@ -203,3 +203,10 @@ Rust protocol engine не является частью допустимой run
 - BACnet Stack, Paho MQTT C и open62541 native probes.
 
 GitHub Actions workflow обновлён на новые пути. Rust Cargo manifest и весь Rust crate source удалены. Это удаление не означает, что OPC UA или Siemens S7 уже являются готовыми драйверами: их C Worker acceptance остаётся отдельным обязательным этапом.
+
+
+### DEV288 — удаление legacy Python/Rust field adapters
+
+После перехода DriverManager на C Worker удалены прежние Python Modbus TCP, BACnet/IP и MQTT point adapters, смешанный Rust-named Modbus/BACnet/KNX point adapter и старый supervisor wrapper. Binding contracts теперь живут отдельно от transport implementation. Новый Modbus adapter принимает только Modbus TCP/RTU; BACnet C Worker и MQTT C Worker используют NativeDriverWorker; KNX/xknx остаётся отдельным разрешённым исключением.
+
+Python Modbus TCP/BACnet/IP clients в `avic_core/network` пока остаются для существующих инженерных Discovery/diagnostic workflows. Они не должны становиться скрытым fallback в DriverManager. Их замена на native tooling выполняется отдельной задачей после инвентаризации API и сценариев Discovery.
