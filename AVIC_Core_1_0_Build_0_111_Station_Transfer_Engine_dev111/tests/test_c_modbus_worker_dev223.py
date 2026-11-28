@@ -620,7 +620,7 @@ def test_compiled_c_worker_reads_two_rtu_unit_ids_on_one_serial_session_when_ena
     import time
     import tty
     from pathlib import Path
-    from avic_core.drivers.native_worker import NativeDriverWorker
+    from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
 
     master_fd, slave_fd = pty.openpty()
     serial_port = os_module.ttyname(slave_fd)
