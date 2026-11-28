@@ -136,3 +136,10 @@ OPC UA, S7 и будущие драйверы используют ту же м�
 - Restart count, current generation, last restart error и next retry delay видны в diagnostics.
 
 Это первая ступень восстановления. Она не заменяет supervisor для самого AVIC Core процесса/ОС, watchdog для зависших потоков Python вне Worker boundary, HA/станционный failover или физическое резервирование сети/питания.
+
+
+### DEV276 — жизненный цикл BACnet/IP Worker session
+
+Rust BACnet/IP Worker повторно использует UDP client socket в пределах изолированного DriverInstance. Ключ сессии включает локальный bind endpoint и timeout policy; разные endpoint/policy не разделяют транспорт. Команда STOP и SHUTDOWN освобождают все BACnet-сессии. При ошибке BACnet-транзакции соответствующая сессия удаляется, чтобы следующий опрос создавал чистый transport client. Это сокращает повторное создание сокета при нормальном циклическом опросе и не сохраняет потенциально повреждённое состояние после ошибки.
+
+Ограничение: это улучшение существующего Rust read-only BACnet пути, не реализация BACnet C Worker. Полный C Worker на Steve Karg Stack, discovery event stream, точечный ReadProperty/RPM polling, quality mapping, COV, segmentation и аппаратная приёмка остаются отдельными gates. Rust BACnet adapter сохраняется как совместимый путь до parity и регрессии.
