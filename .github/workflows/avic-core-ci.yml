@@ -318,10 +318,37 @@ jobs:
       - name: Install Linux native dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libjansson-dev uuid-dev
-      - name: Configure BACnet/IP C Worker
+      - name: Set up Windows UCRT64 C toolchain and Jansson
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-jansson
+            mingw-w64-ucrt-x86_64-python
+      - name: Configure BACnet/IP C Worker (Linux)
+        if: runner.os == 'Linux'
         run: cmake -S rust/avic-communication-engine/bacnet-c-worker -B build/bacnet-c-worker -DCMAKE_BUILD_TYPE=Release
-      - name: Build BACnet/IP C Worker
+      - name: Build BACnet/IP C Worker (Linux)
+        if: runner.os == 'Linux'
         run: cmake --build build/bacnet-c-worker --config Release --parallel 2
+      - name: Configure and build BACnet/IP C Worker (Windows UCRT64)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          cmake -G Ninja -S rust/avic-communication-engine/bacnet-c-worker -B build/bacnet-c-worker -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/bacnet-c-worker --parallel 2
+      - name: Test BACnet C Worker IPC lifecycle (Linux)
+        if: runner.os == 'Linux'
+        run: python tools/bacnet_c_worker_ipc_smoke.py build/bacnet-c-worker/avic-bacnet-c-worker
+      - name: Test BACnet C Worker IPC lifecycle (Windows UCRT64)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: python tools/bacnet_c_worker_ipc_smoke.py build/bacnet-c-worker/avic-bacnet-c-worker.exe
 
   bacnet-stack-sanitizers:
     name: BACnet Stack C probe / ASan + UBSan + LeakSanitizer
