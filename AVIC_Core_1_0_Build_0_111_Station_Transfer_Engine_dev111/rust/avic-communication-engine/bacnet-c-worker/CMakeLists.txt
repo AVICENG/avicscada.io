@@ -24,6 +24,10 @@ FetchContent_Declare(
   GIT_SHALLOW FALSE
 )
 FetchContent_MakeAvailable(bacnet_stack)
+if(UNIX AND NOT APPLE AND TARGET bacnet-stack)
+  # Steve Karg's Linux port uses timezone and tm_gmtoff from glibc misc APIs.
+  target_compile_definitions(bacnet-stack PRIVATE _DEFAULT_SOURCE)
+endif()
 
 find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND)
