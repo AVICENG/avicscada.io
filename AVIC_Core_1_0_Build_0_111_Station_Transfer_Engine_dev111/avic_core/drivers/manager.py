@@ -11,11 +11,13 @@ from uuid import UUID, uuid4
 from avic_core.drivers.catalog import list_builtin_drivers
 from avic_core.drivers.polling import PollingSession, EventDrivenSession
 from avic_core.runtime.point_scheduler import PointRuntimeScheduler
-from avic_core.drivers.modbus_tcp_adapter import ModbusTcpPointBinding
-from avic_core.drivers.bacnet_ip_adapter import BacnetIpPointBinding
+from avic_core.drivers.binding_contracts import (
+    BacnetIpPointBinding,
+    ModbusTcpPointBinding,
+    MqttPointBinding,
+)
 from avic_core.drivers.bacnet_c_worker_adapter import BacnetCWorkerPointAdapter
 from avic_core.drivers.knx_adapter import KnxPointAdapter, KnxPointBinding
-from avic_core.drivers.mqtt_adapter import MqttPointBinding
 from avic_core.drivers.mqtt_c_worker_adapter import MqttCWorkerPointAdapter
 from avic_core.network.knx_tunneling import KnxTunnelingSession
 from avic_core.drivers.rust_point_adapter import RustDriverPointAdapter
