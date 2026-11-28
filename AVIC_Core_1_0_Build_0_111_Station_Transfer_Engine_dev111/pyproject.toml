@@ -10,7 +10,6 @@ pythonpath = ["."]
 
 
 [project.optional-dependencies]
-mqtt = ["paho-mqtt>=2.0,<3"]
 http = ["fastapi>=0.110,<1", "uvicorn>=0.27,<1"]
 test-http = ["httpx>=0.27,<1", "httpx2>=2.12,<3"]
 knx = ["xknx>=4.1.1,<5"]
