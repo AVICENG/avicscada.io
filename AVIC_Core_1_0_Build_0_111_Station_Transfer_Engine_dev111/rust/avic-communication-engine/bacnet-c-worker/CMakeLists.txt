@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(avic_bacnet_c_worker VERSION 0.1.0 LANGUAGES C)
+include(CTest)
 
 include(FetchContent)
 set(CMAKE_C_STANDARD 11)
@@ -40,7 +41,7 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
-add_executable(avic-bacnet-c-worker src/main.c)
+add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c)
 target_link_libraries(avic-bacnet-c-worker PRIVATE bacnet-stack ${JANSSON_TARGET})
 if(WIN32)
   target_link_libraries(avic-bacnet-c-worker PRIVATE Rpcrt4)
@@ -67,6 +68,22 @@ if(AVIC_ENABLE_SANITIZERS)
   else()
     message(FATAL_ERROR "AVIC_ENABLE_SANITIZERS requires GCC or Clang")
   endif()
+endif()
+
+
+if(BUILD_TESTING)
+  add_executable(avic-bacnet-value-codec-tests
+    tests/test_value_codec.c
+    src/value_codec.c)
+  target_link_libraries(avic-bacnet-value-codec-tests PRIVATE
+    bacnet-stack ${JANSSON_TARGET})
+  if(MSVC)
+    target_compile_options(avic-bacnet-value-codec-tests PRIVATE /W4 /WX)
+    target_compile_definitions(avic-bacnet-value-codec-tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+  else()
+    target_compile_options(avic-bacnet-value-codec-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-value-codec COMMAND avic-bacnet-value-codec-tests)
 endif()
 
 install(TARGETS avic-bacnet-c-worker RUNTIME DESTINATION bin)
