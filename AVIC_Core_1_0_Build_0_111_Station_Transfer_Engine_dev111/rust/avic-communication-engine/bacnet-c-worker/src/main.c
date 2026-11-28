@@ -232,11 +232,17 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
         (uint32_t)inst,(BACNET_PROPERTY_ID)prop,BACNET_ARRAY_ALL);
     if(!read_invoke_id){*kind="read_error";return error_payload("SEND_FAILED","BACnet stack could not allocate or send ReadProperty");}
     unsigned waits=(unsigned)((timeout+99)/100);
+    unsigned maintenance_ms=0;
     for(unsigned i=0;i<waits&&read_state==0;i++){
         BACNET_ADDRESS source={0};uint8_t rx[MAX_MPDU]={0};
         uint16_t n=datalink_receive(&source,rx,MAX_MPDU,100u);
         if(n>0)npdu_handler(&source,rx,n);
-        tsm_timer_milliseconds(100u);datalink_maintenance_timer(1u);
+        tsm_timer_milliseconds(100u);
+        maintenance_ms += 100u;
+        if (maintenance_ms >= 1000u) {
+            datalink_maintenance_timer((uint16_t)(maintenance_ms / 1000u));
+            maintenance_ms %= 1000u;
+        }
         if(tsm_invoke_id_failed(read_invoke_id)&&read_state==0)read_state=-5;
     }
     if(read_state==1){
@@ -246,7 +252,9 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
             "device_instance",(int)w->device_instance,"object_type",(int)obj,
             "object_instance",(int)inst,"property_id",(int)prop,
             "application_data_hex",hex,"application_data_length",(int)read_data_length);
-        *kind="read_result";tsm_free_invoke_id(read_invoke_id);read_invoke_id=0;return v;
+        *kind="read_result";
+        if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
+        read_invoke_id=0;return v;
     }
     if(read_invoke_id&&!tsm_invoke_id_free(read_invoke_id))tsm_free_invoke_id(read_invoke_id);
     read_invoke_id=0;*kind="read_error";
