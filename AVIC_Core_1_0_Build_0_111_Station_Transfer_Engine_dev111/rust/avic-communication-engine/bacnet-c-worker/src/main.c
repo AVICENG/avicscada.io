@@ -220,7 +220,7 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
        !intval(p,"object_type",&obj)||obj<0||obj>=MAX_BACNET_OBJECT_TYPE||
        !intval(p,"object_instance",&inst)||inst<0||inst>BACNET_MAX_INSTANCE||
        !intval(p,"property_id",&prop)||prop<0||prop>=MAX_BACNET_PROPERTY_ID||
-       !intval(p,"timeout_ms",&timeout)||timeout<100||timeout>30000||
+       !intval(p,"timeout_ms",&timeout)||timeout<100||timeout>30000||(unsigned)timeout!=w->timeout_ms||
        !parse_ipv4(w->host,w->port,&target)){
         *kind="read_error";return error_payload("INVALID_READ","BACnet ReadProperty parameters are invalid or outside worker scope");
     }
@@ -275,8 +275,14 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
                !intval(p,"device_instance",&dev)||dev<0||dev>BACNET_MAX_INSTANCE||
                !intval(p,"timeout_ms",&to)||to<100||to>30000){
                 out=error_payload("INVALID_CONFIGURATION","Expected bacnet-ip, IPv4 endpoint, device_instance and timeout_ms 100..30000");
-            }else{strcpy(w->host,host);w->port=(unsigned)port;w->device_instance=(unsigned)dev;w->timeout_ms=(unsigned)to;w->configured=1;
-                out_kind="configured";out=json_pack("{s:b,s:s}","configured",1,"protocol","bacnet-ip");}
+            }else{BACNET_ADDRESS endpoint={0};
+                if (!parse_ipv4(host,(unsigned)port,&endpoint)) {
+                    out=error_payload("INVALID_CONFIGURATION","BACnet/IP host must be a valid IPv4 address");
+                } else {
+                    strcpy(w->host,host);w->port=(unsigned)port;w->device_instance=(unsigned)dev;w->timeout_ms=(unsigned)to;w->configured=1;
+                    out_kind="configured";out=json_pack("{s:b,s:s}","configured",1,"protocol","bacnet-ip");
+                }
+            }
         }
     } else if(!strcmp(kind,"start")){
         if(!w->configured)out=error_payload("CONFIGURE_REQUIRED","Configure worker first");
