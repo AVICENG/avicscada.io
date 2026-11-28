@@ -193,7 +193,7 @@ def test_mqtt_paho_c_worker_reconnects_and_resubscribes(tmp_path):
              "-t", "avic/ci/reconnect", "-q", "1", "-m", '{"value":42.5}'],
             check=True, timeout=5, capture_output=True,
         )
-        assert runtime.sample_event.wait(8), "resubscribed topic did not deliver a sample"
+        assert runtime.sample_event.wait(8), f"resubscribed topic did not deliver a sample; adapter={adapter.diagnostics()}"
         assert runtime.samples[0][1] == 42.5
     finally:
         adapter.stop()
@@ -265,7 +265,7 @@ def test_mqtt_paho_c_worker_mosquitto_to_point_runtime():
              "-t", "avic/ci/telemetry", "-q", "1", "-m", '{"value":23.75}'],
             check=True, timeout=5, capture_output=True,
         )
-        assert runtime.sample_event.wait(8), "No MQTT sample reached Point Runtime"
+        assert runtime.sample_event.wait(8), f"No MQTT sample reached Point Runtime; adapter={adapter.diagnostics()}"
         assert len(runtime.samples) == 1
         point_id, value, quality, timestamp, source = runtime.samples[0]
         assert (point_id, value, quality) == ("point-ci", 23.75, PointQuality.GOOD)
