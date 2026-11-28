@@ -30,11 +30,14 @@ static json_t *typed_value(const char *type, json_t *value,
     char hex[MAX_VALUE_BYTES * 2u + 1u];
     bytes_to_hex(raw, raw_length, hex);
     json_t *result = json_object();
-    if (!result ||
-        json_object_set_new(result, "value_type", json_string(type)) != 0 ||
+    if (!result) {
+        json_decref(value);
+        return NULL;
+    }
+    if (json_object_set_new(result, "value_type", json_string(type)) != 0 ||
         json_object_set_new(result, "value", value) != 0 ||
         json_object_set_new(result, "raw_hex", json_string(hex)) != 0) {
-        if (result) json_decref(result);
+        json_decref(result);
         return NULL;
     }
     return result;
