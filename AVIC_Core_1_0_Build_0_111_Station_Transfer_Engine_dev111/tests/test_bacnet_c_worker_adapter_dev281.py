@@ -62,7 +62,8 @@ def _setup(tmp_path, count=2):
     points = []
     for index in range(count):
         point = Point(
-            name=f"AI {index}", device_id=device.id, data_type="analog-input",
+            name=f"AI {index}", device_id=device.id,
+            data_type="binary-input" if index == 1 else "analog-input",
             native_identity=f"bacnet:ai:{index}", source_ref=f"bacnet://ai/{index}",
             value=None, quality=PointQuality.UNCERTAIN,
         )
