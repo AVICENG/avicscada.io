@@ -1,7 +1,7 @@
 # AVIC — план реализации BACnet/IP C Worker
 
 Дата: 28.11.2026  
-Ветка: `drivers/bacnet-ip-c-worker-dev278`
+Ветка: `drivers/bacnet-ip-c-worker-dev279`
 
 ## Цель
 
@@ -9,9 +9,11 @@
 
 ## Текущая исходная точка
 
-- `bacnet-stack-probe` — диагностический C probe; сборка Linux/Windows проходит.
-- Linux `bacserv` подтвердил ReadProperty ACK и Error.
-- Probe пока не является AVIC IPC Worker и не подключён к Driver Manager.
+- `bacnet-stack-probe` — диагностический C probe; Linux/Windows сборка и Linux `bacserv` ACK/Error integration проходят.
+- DEV279 добавил отдельный `bacnet-c-worker` target на том же закреплённом Steve Karg commit.
+- DEV279 реализует IPC v1 lifecycle, scope/generation/sequence fencing, секретный-key rejection, read-only configure/start/read/stop/shutdown и direct IPv4 ReadProperty.
+- Ответ DEV279 пока содержит `application_data_hex`, а не типизированное значение; полноценный application-tag decoder и binding adapter ещё не реализованы.
+- Worker пока не подключён к Driver Manager; CI native build Linux/Windows поставлен на DEV279.
 - Rust BACnet worker делает discovery + чтение Object_List/свойств всего устройства на каждый poll. Для большого устройства это лишний трафик и неприемлемая основа для масштабирования.
 - Python BACnet adapter читает отдельные свойства по bindings, но пока не использует новый C Worker.
 - DEV276: CI run `46167566556` завершён успешно, 22/22 jobs.
@@ -34,7 +36,15 @@ Worker обязан отклонять replay/out-of-order sequence, чужие 
 
 ## Этапы реализации
 
-### DEV278-A — IPC + ReadProperty vertical slice
+### DEV278-A / DEV279 — IPC + ReadProperty vertical slice
+
+- DEV279 создал отдельный C11 executable и native build jobs для Linux/Windows.
+- Реализован IPC v1 lifecycle и ReadProperty read-only для заданных IPv4 endpoint/device/object/property.
+- Различаются BACnet Error, Abort, Reject, TSM timeout и общий timeout/malformed ACK.
+- На этом шаге возвращается ограниченный raw application payload в hex; это НЕ typed Point Runtime sample.
+- Пока нет adapter/Driver Manager integration, discovery event stream, typed decoding и hardware acceptance.
+
+### Следующий этап — DEV280: typed values + IPC acceptance + adapter
 
 - Отдельные каталоги `bacnet-c-worker/src` и `CMakeLists.txt`; не смешивать BACnet с libmodbus Worker.
 - Повторно использовать Steve Karg Stack из закреплённого commit и Jansson для IPC.
