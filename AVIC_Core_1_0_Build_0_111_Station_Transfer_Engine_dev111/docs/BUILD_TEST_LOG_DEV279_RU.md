@@ -43,9 +43,8 @@
 ## Проверки
 
 - Первый DEV279 native CI запуск выявил реальные ошибки Linux/Windows compile; исправления внесены в DEV280. Новый CI на последнем commit ещё ожидает результата.
-- Локальная сборка по-прежнему не выполнялась; все подтверждения ожидают CI.
-- Локальная сборка в этой сессии не выполнялась.
-- DEV277: на момент DEV279 ещё выполнялись 3 Windows Python matrix jobs; 20/23 jobs завершились успешно, failures не было.
+- Локальная сборка в этой сессии не выполнялась; сборка и тесты проверяются в GitHub Actions.
+- DEV277 workflow run `46169356314` завершён успешно: 23/23 jobs, включая Windows Python matrix.
 - DEV278 workflow run на момент проверки не предоставил job records; результат не объявляется успешным.
 
 ## Риски для следующего цикла
@@ -56,6 +55,6 @@
 - Декодировать application tags с проверкой длины/типа/границ, без угадывания типов.
 - Добавить интеграционный тест ReadProperty ACK/Error для самого Worker, а не только probe.
 
-## Следующий этап DEV280
+## Следующий этап DEV281
 
-Typed value decoder + полноценные IPC acceptance tests (invalid version, scope mismatch, replay, oversized frame, invalid endpoint, timeout) + Python adapter для выбранных BACnet bindings. Подключение Driver Manager — только после этих проверок и явной engine selection, без скрытого fallback.
+Typed adapter для выбранных BACnet bindings + IPC negative acceptance (invalid version, scope mismatch, replay, oversized frame, invalid endpoint, timeout) + BACnet simulator ReadProperty ACK/Error integration. Только после этого — изолированное подключение Driver Manager с явным выбором C engine. Подключение Driver Manager — только после этих проверок и явной engine selection, без скрытого fallback.
