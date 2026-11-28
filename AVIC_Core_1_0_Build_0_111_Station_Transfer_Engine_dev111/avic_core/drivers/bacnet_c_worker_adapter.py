@@ -48,6 +48,8 @@ class BacnetCWorkerPointAdapter:
         self.bindings = tuple(dict(item) for item in bindings)
         self._workers: dict[tuple[str, int, int], Any] = {}
         self._last_errors: dict[str, str] = {}
+        self._status_flag_errors: dict[str, str] = {}
+        self._alarm_errors: dict[str, str] = {}
         self._success_count = 0
         self._failure_count = 0
         self._closed = False
@@ -188,6 +190,80 @@ class BacnetCWorkerPointAdapter:
             raise BacnetCWorkerConfigurationError("Scale/offset requires a numeric BACnet value")
         return value
 
+    def _read_status_flags(self, worker, key, binding) -> list[bool] | None:
+        if int(binding.get("property_id", 85)) == 111:
+            return None
+        try:
+            response = worker.read({
+                "host": key[0], "device_instance": key[2],
+                "object_type": int(binding["object_type"]),
+                "object_instance": int(binding["object_instance"]),
+                "property_id": 111,
+                "timeout_ms": self.timeout_ms,
+            })
+            flags = self._decode_typed_value(response.get("typed_value"))
+            if not isinstance(flags, list) or len(flags) != 4 or any(
+                not isinstance(flag, bool) for flag in flags
+            ):
+                return None
+            return flags
+        except Exception as exc:
+            self._status_flag_errors[str(binding["point_id"])] = (
+                f"{type(exc).__name__}: {exc}"
+            )[:512]
+            return None
+
+    @staticmethod
+    def _quality_from_status_flags(flags: list[bool] | None):
+        from avic_core.domain.models import PointQuality
+        if flags is None:
+            return PointQuality.UNCERTAIN
+        if flags[3]:  # out_of_service
+            return PointQuality.DISABLED
+        if flags[1]:  # fault
+            return PointQuality.BAD_COMMUNICATION
+        if flags[2]:  # overridden
+            return PointQuality.UNCERTAIN
+        return PointQuality.GOOD
+
+    def _forward_in_alarm(self, binding: dict[str, Any], in_alarm: bool) -> str | None:
+        alarm_service = getattr(self.core, "alarms", None)
+        if alarm_service is None:
+            return "AlarmService is unavailable"
+        point_id = str(binding["point_id"])
+        alarm_key = "bacnet.in_alarm"
+        metadata = {
+            "protocol": "bacnet-ip",
+            "device_instance": int(binding["device_instance"]),
+            "object_type": int(binding["object_type"]),
+            "object_instance": int(binding["object_instance"]),
+            "property_id": int(binding.get("property_id", 85)),
+            "status_flags": [bool(in_alarm)],
+        }
+        try:
+            if in_alarm:
+                alarm_service.raise_alarm(
+                    station_id=self.station_id, source_id=point_id,
+                    alarm_key=alarm_key, name=f"BACnet in_alarm: {point_id}",
+                    message="BACnet Status_Flags reports in_alarm",
+                    category="EQUIPMENT", priority=3, metadata=metadata,
+                )
+            else:
+                try:
+                    alarm = alarm_service.get_alarm_by_key(
+                        self.station_id, point_id, alarm_key
+                    )
+                except KeyError:
+                    return None
+                alarm_service.return_to_normal(
+                    alarm.alarm_id,
+                    message="BACnet Status_Flags in_alarm cleared",
+                    details=metadata,
+                )
+            return None
+        except Exception as exc:
+            return f"{type(exc).__name__}: {exc}"[:512]
+
     def poll_once(self) -> dict:
         rows = []
         if self._closed:
@@ -195,10 +271,12 @@ class BacnetCWorkerPointAdapter:
             return self._result([
                 self._mark_failure(binding["point_id"], reason) for binding in self.bindings
             ])
+        status_cache: dict[tuple, list[bool] | None] = {}
         for binding in self.bindings:
             point_id = binding["point_id"]
             key = (str(binding["address"][0]), int(binding["address"][1]),
                    int(binding["device_instance"]))
+            object_key = (key, int(binding["object_type"]), int(binding["object_instance"]))
             try:
                 worker = self._workers[key]
                 response = worker.read({
@@ -210,18 +288,31 @@ class BacnetCWorkerPointAdapter:
                 })
                 value = self._decode_typed_value(response.get("typed_value"))
                 value = self._apply_scale(value, binding)
-                # Status_Flags is not yet read by this C Worker. Never claim GOOD
-                # until out_of_service/fault/overridden flags are available.
+                if object_key not in status_cache:
+                    status_cache[object_key] = self._read_status_flags(worker, key, binding)
+                flags = status_cache[object_key]
+                quality = self._quality_from_status_flags(flags)
+                alarm_error = None
+                if flags is not None:
+                    alarm_error = self._forward_in_alarm(binding, flags[0])
+                    if alarm_error:
+                        self._alarm_errors[point_id] = alarm_error
+                    else:
+                        self._alarm_errors.pop(point_id, None)
                 sample = self.point_runtime.publish(
-                    point_id, value, quality=self._PointQuality.UNCERTAIN,
+                    point_id, value, quality=quality,
                     source_driver_id=self.driver_instance_id,
                 )
                 self._last_errors.pop(point_id, None)
                 self._success_count += 1
-                rows.append({
+                row = {
                     "point_id": point_id, "ok": True,
                     "value": sample.value, "quality": sample.quality,
-                })
+                    "in_alarm": flags[0] if flags is not None else None,
+                }
+                if alarm_error:
+                    row["alarm_error"] = alarm_error
+                rows.append(row)
             except BacnetCWorkerConfigurationError as exc:
                 rows.append(self._mark_failure(
                     point_id, f"{type(exc).__name__}: {exc}",
@@ -263,6 +354,8 @@ class BacnetCWorkerPointAdapter:
             "worker_count": len(self._workers),
             "success_count": self._success_count, "failure_count": self._failure_count,
             "last_errors": dict(self._last_errors),
+            "status_flag_errors": dict(self._status_flag_errors),
+            "alarm_errors": dict(self._alarm_errors),
             "workers": {f"{host}:{port}/{device}": worker.diagnostics()
                         for (host, port, device), worker in self._workers.items()},
         }
