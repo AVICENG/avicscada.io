@@ -226,7 +226,7 @@ class BacnetCWorkerPointAdapter:
             return PointQuality.UNCERTAIN
         return PointQuality.GOOD
 
-    def _forward_in_alarm(self, binding: dict[str, Any], in_alarm: bool) -> str | None:
+    def _forward_in_alarm(self, binding: dict[str, Any], flags: list[bool]) -> str | None:
         alarm_service = getattr(self.core, "alarms", None)
         if alarm_service is None:
             return "AlarmService is unavailable"
@@ -238,10 +238,10 @@ class BacnetCWorkerPointAdapter:
             "object_type": int(binding["object_type"]),
             "object_instance": int(binding["object_instance"]),
             "property_id": int(binding.get("property_id", 85)),
-            "status_flags": [bool(in_alarm)],
+            "status_flags": [bool(flag) for flag in flags],
         }
         try:
-            if in_alarm:
+            if flags[0]:
                 alarm_service.raise_alarm(
                     station_id=self.station_id, source_id=point_id,
                     alarm_key=alarm_key, name=f"BACnet in_alarm: {point_id}",
@@ -289,12 +289,18 @@ class BacnetCWorkerPointAdapter:
                 value = self._decode_typed_value(response.get("typed_value"))
                 value = self._apply_scale(value, binding)
                 if object_key not in status_cache:
-                    status_cache[object_key] = self._read_status_flags(worker, key, binding)
+                    if int(binding.get("property_id", 85)) == 111:
+                        status_cache[object_key] = (
+                            value if isinstance(value, list) and len(value) == 4
+                            and all(isinstance(flag, bool) for flag in value) else None
+                        )
+                    else:
+                        status_cache[object_key] = self._read_status_flags(worker, key, binding)
                 flags = status_cache[object_key]
                 quality = self._quality_from_status_flags(flags)
                 alarm_error = None
                 if flags is not None:
-                    alarm_error = self._forward_in_alarm(binding, flags[0])
+                    alarm_error = self._forward_in_alarm(binding, flags)
                     if alarm_error:
                         self._alarm_errors[point_id] = alarm_error
                     else:
