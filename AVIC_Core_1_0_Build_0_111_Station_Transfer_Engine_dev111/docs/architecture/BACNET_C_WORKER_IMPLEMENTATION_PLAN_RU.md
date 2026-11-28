@@ -52,7 +52,17 @@ Worker обязан отклонять replay/out-of-order sequence, чужие 
 - Добавлены Linux/Windows CTest codec tests и Linux ASan/UBSan/LSan gate.
 - Не поддерживаются пока Date/Time/DateTime, ObjectIdentifier, constructed types, arrays, RPM и segmented APDU.
 
-### Следующий этап — DEV281: BACnet bindings adapter + IPC negative acceptance + simulator ACK/Error
+### DEV281 — явный C engine и bindings adapter
+
+- Добавлен отдельный BacnetCWorkerPointAdapter, использующий общий IPC process supervisor, но отдельный BACnet executable.
+- Один изолированный Worker запускается на уникальную комбинацию IPv4 endpoint + Device Instance; несколько точек одного устройства читаются отдельно по своим binding (не Object_List и не опрос всех объектов).
+- Декодированный typed_value валидируется повторно на Python границе; применяются scale/offset только к числовым значениям.
+- Driver Manager получил отдельную регистрацию register_bacnet_c_worker_command() и явный engine="c". C путь не использует Modbus C Worker и не имеет fallback на Python/Rust.
+- До чтения Status_Flags успешные samples публикуются как UNCERTAIN, не как GOOD. Это намеренное fail-safe поведение.
+- Добавлены тесты адаптера: typed numeric/Boolean, группировка по endpoint/device, адресные ReadProperty bindings, malformed typed payload, array-index rejection, явный выбор C engine и запрет скрытого fallback.
+- Worker пока не имеет автоматического restart/recovery и не читает Status_Flags; production acceptance не заявляется.
+
+### Следующий этап — DEV282: Status_Flags + IPC negative acceptance + simulator ACK/Error
 
 - Отдельные каталоги `bacnet-c-worker/src` и `CMakeLists.txt`; не смешивать BACnet с libmodbus Worker.
 - Повторно использовать Steve Karg Stack из закреплённого commit и Jansson для IPC.
