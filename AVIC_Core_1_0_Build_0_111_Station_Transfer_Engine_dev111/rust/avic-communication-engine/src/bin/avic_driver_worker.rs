@@ -39,13 +39,15 @@ struct Worker {
     // Session key includes endpoint, Unit ID and timeout. Sessions are owned by
     // this isolated DriverInstance worker and reused across point reads.
     modbus_clients: HashMap<String, ModbusTcpClient>,
+    // BACnet/IP owns one bounded UDP client socket per local bind/timeout session.
+    bacnet_clients: HashMap<String, BacnetIpReadOnlyClient>,
 }
 
 impl Worker {
     fn new() -> Self {
         Self { scope: None, incoming: SequenceGuard::default(), outgoing_sequence: 0,
                sequence_gaps: 0, configured: false, protocol: None, started: false,
-               modbus_clients: HashMap::new() }
+               modbus_clients: HashMap::new(), bacnet_clients: HashMap::new() }
     }
 
     fn handle(&mut self, request: DriverEnvelope) -> (String, Value, bool) {
@@ -104,6 +106,7 @@ impl Worker {
             "stop" => {
                 self.started = false;
                 self.modbus_clients.clear();
+                self.bacnet_clients.clear();
                 ("status".into(), json!({"state":"STOPPED","write_supported":false}), false)
             }
             "get_status" => ("status".into(), json!({
@@ -119,7 +122,7 @@ impl Worker {
                 if requested_protocol != self.protocol.as_deref() {
                     return ("error".into(), json!({"code":"PROTOCOL_SCOPE_MISMATCH"}), false);
                 }
-                match read_protocol(&request.payload, &mut self.modbus_clients) {
+                match read_protocol(&request.payload, &mut self.modbus_clients, &mut self.bacnet_clients) {
                     Ok(value) => ("read_result".into(), json!({"transport_ok":true,"result":value}), false),
                     Err(message) => ("read_error".into(), json!({"transport_ok":false,"message":message}), false),
                 }
@@ -176,7 +179,11 @@ fn required_u64(p: &Value, key: &str) -> Result<u64, String> {
     p.get(key).and_then(Value::as_u64).ok_or_else(|| format!("missing/invalid {key}"))
 }
 
-fn read_protocol(p: &Value, modbus_clients: &mut HashMap<String, ModbusTcpClient>) -> Result<Value, String> {
+fn read_protocol(
+    p: &Value,
+    modbus_clients: &mut HashMap<String, ModbusTcpClient>,
+    bacnet_clients: &mut HashMap<String, BacnetIpReadOnlyClient>,
+) -> Result<Value, String> {
     match required_str(p, "protocol")? {
         "modbus-tcp" => {
             let host = required_str(p, "host")?;
@@ -209,7 +216,17 @@ fn read_protocol(p: &Value, modbus_clients: &mut HashMap<String, ModbusTcpClient
             let local_bind: SocketAddr = required_str(p, "local_bind")?.parse().map_err(|_| "invalid BACnet local bind".to_string())?;
             let timeout_ms = p.get("timeout_ms").and_then(Value::as_u64).unwrap_or(3000);
             if !(100..=30000).contains(&timeout_ms) { return Err("BACnet timeout_ms must be 100..30000".into()); }
-            let client = BacnetIpReadOnlyClient::new(local_bind, Duration::from_millis(timeout_ms)).map_err(|e| e.to_string())?;
+            // Reuse the isolated worker's UDP socket between point polls. The
+            // key includes the local endpoint and timeout so a reconfiguration
+            // cannot silently inherit a session with different transport policy.
+            let session_key = format!("{local_bind}/{timeout_ms}");
+            if !bacnet_clients.contains_key(&session_key) {
+                let client = BacnetIpReadOnlyClient::new(
+                    local_bind, Duration::from_millis(timeout_ms),
+                ).map_err(|e| e.to_string())?;
+                bacnet_clients.insert(session_key.clone(), client);
+            }
+            let client = bacnet_clients.get(&session_key).expect("BACnet session inserted");
             let (device, objects) = client.read_device_snapshot(address, device_instance).map_err(|e| e.to_string())?;
             let rows: Vec<Value> = objects.into_iter().map(|o| json!({
                 "object_identifier":o.object_identifier, "object_type_name":o.object_type_name,
