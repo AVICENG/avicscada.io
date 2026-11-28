@@ -128,7 +128,7 @@ OPC UA, Siemens S7 и все будущие драйверы обязаны им
 - При write timeout, response timeout или protocol failure Worker немедленно fenced, затем завершается по terminate → bounded wait → kill → bounded wait.
 - Если процесс не удалось подтвердить как завершённый, новый Worker не запускается. Это обязательное правило для serial/RS-485: запрещено запускать второй процесс, пока старый потенциально удерживает COM-порт.
 - Причина отказа и результат завершения сохраняются в diagnostics: failure_reason, termination_action, exit_code, process_alive.
-- Для polling C/Rust adapters следующий цикл проверяет состояние Worker. Если он завершён, запускается новый process generation с новым worker_id и reset sequence guard. Старые generation не принимаются.
+- Для polling adapters следующий цикл проверяет состояние native C Worker. Если он завершён, запускается новый process generation с новым worker_id и reset sequence guard. Старые generation не принимаются.
 - Retry ограничен exponential backoff: 1, 2, 4, 8, 16, 32, затем 60 секунд.
 - Для MQTT event-driven Worker watchdog отправляет bounded get_status probe каждые 10 секунд даже при отсутствии телеметрии. Если процесс жив, но завис и не отвечает, health request timeout завершает его; adapter пытается поднять новый generation с backoff. Состояние broker disconnected само по себе не перезапускает процесс: Paho reconnect остаётся ответственностью MQTT Worker.
 - Stop/close ожидает ограниченное окно IPC и завершения процесса. При неосвобождённом ресурсе Driver Manager сохраняет ссылку на adapter/session и serial lease; ресурс не объявляется свободным преждевременно.
@@ -140,9 +140,7 @@ OPC UA, Siemens S7 и все будущие драйверы обязаны им
 
 ### DEV276 — жизненный цикл BACnet/IP Worker session
 
-Rust BACnet/IP Worker повторно использует UDP client socket в пределах изолированного DriverInstance. Ключ сессии включает локальный bind endpoint и timeout policy; разные endpoint/policy не разделяют транспорт. Команда STOP и SHUTDOWN освобождают все BACnet-сессии. При ошибке BACnet-транзакции соответствующая сессия удаляется, чтобы следующий опрос создавал чистый transport client. Это сокращает повторное создание сокета при нормальном циклическом опросе и не сохраняет потенциально повреждённое состояние после ошибки.
-
-Ограничение: это улучшение существующего Rust read-only BACnet пути, не реализация BACnet C Worker. Полный C Worker на Steve Karg Stack, discovery event stream, точечный ReadProperty/RPM polling, quality mapping, COV, segmentation и аппаратная приёмка остаются отдельными gates. Rust BACnet adapter сохраняется как совместимый путь до parity и регрессии.
+BACnet/IP field protocol реализуется C Worker на Steve Karg BACnet Stack. Python/Rust BACnet protocol adapters не являются допустимыми runtime fallback и должны быть удалены из runtime/packaging по мере прохождения parity и регрессии. Общий процессный supervisor может быть реализован на Python/Rust, но не содержит BACnet protocol logic.
 
 
 ## 13. Жёсткая политика языка протокольных драйверов (DEV286)
