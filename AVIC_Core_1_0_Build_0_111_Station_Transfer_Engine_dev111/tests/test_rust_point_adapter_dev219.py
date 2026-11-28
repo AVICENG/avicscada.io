@@ -192,3 +192,33 @@ def test_rust_adapter_close_marks_owned_points_stale(fake_worker):
     adapter.close()
     assert core.point_runtime.bad[0][0:2] == ("point-1", PointQuality.STALE)
     assert fake_worker.closed is True
+
+
+def test_rust_adapter_restarts_dead_worker_with_new_generation(monkeypatch):
+    core = FakeCore()
+    workers = []
+    class SequencedWorker(FakeWorker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.generation = kwargs["generation"]
+            self.alive = True
+            workers.append(self)
+        def diagnostics(self):
+            return {"process_alive": self.alive, "started": self.alive}
+
+    monkeypatch.setattr(module, "RustDriverWorker", SequencedWorker)
+    adapter = make_adapter(
+        core, "modbus-tcp",
+        {"host": "192.0.2.10", "port": 502, "unit_id": 1, "timeout": 2.0},
+        [{"point_id": "point-1", "function": 3, "address": 100,
+          "count": 1, "data_type": "uint16"}],
+    )
+    assert len(workers) == 1
+    workers[0].alive = False
+    result = adapter.poll_once()
+    assert result["success_count"] == 1
+    assert len(workers) == 2
+    assert workers[1].generation == workers[0].generation + 1
+    assert adapter.diagnostics()["recovery"]["restart_count"] == 1
+    assert core.point_runtime.published[-1][0:2] == ("point-1", 100.0)
+    adapter.close()
