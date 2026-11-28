@@ -284,3 +284,62 @@ def test_c_worker_status_flag_failure_keeps_sample_uncertain(tmp_path):
     adapter.close()
     app.state.core.close()
 
+
+
+def test_c_worker_restart_is_withheld_when_previous_process_may_still_be_alive(tmp_path, monkeypatch):
+    app, points, driver_id = _setup(tmp_path, 1)
+    adapter = _adapter(app, driver_id, [_binding(points[0], 1)])
+    worker = FakeWorker.instances[0]
+    key = ("192.0.2.40", 47808, 1234)
+    monkeypatch.setattr(bacnet_adapter_module.time, "sleep", lambda _delay: None)
+    original_close = worker.close
+    original_diagnostics = worker.diagnostics
+    worker.close = lambda: (_ for _ in ()).throw(RuntimeError("simulated close failure"))
+    worker.diagnostics = lambda: {
+        "started": True, "process_alive": True, "reader_failed": True,
+    }
+
+    with pytest.raises(RuntimeError, match="restart withheld"):
+        adapter._recover_worker(key)
+
+    assert len(FakeWorker.instances) == 1
+    assert adapter._worker_generations[key] == 7
+    assert adapter._restart_attempts[key] == 0
+
+    worker.close = original_close
+    worker.diagnostics = original_diagnostics
+    adapter.close()
+    app.state.core.close()
+
+
+def test_c_worker_failed_start_retains_unconfirmed_orphan_process(tmp_path):
+    app, points, driver_id = _setup(tmp_path, 1)
+    adapter = _adapter(app, driver_id, [_binding(points[0], 1)])
+
+    class OrphanWorker(FakeWorker):
+        def start(self, config):
+            self.config = dict(config)
+            raise RuntimeError("simulated startup failure")
+
+        def close(self):
+            raise RuntimeError("simulated termination failure")
+
+        def diagnostics(self):
+            return {"started": False, "process_alive": True, "reader_failed": True}
+
+    adapter._worker_factory = OrphanWorker
+    key = ("192.0.2.40", 47808, 1234)
+    with pytest.raises(RuntimeError, match="restart withheld"):
+        adapter._spawn_worker(key, 8)
+
+    assert len(adapter._orphaned_workers) == 1
+    orphan = adapter._orphaned_workers[0]
+    assert orphan.diagnostics()["process_alive"] is True
+
+    # Simulate the OS process finally exiting; the adapter must then be closable.
+    orphan.close = lambda: setattr(orphan, "closed", True)
+    orphan.diagnostics = lambda: {
+        "started": False, "process_alive": False, "reader_failed": True,
+    }
+    adapter.close()
+    app.state.core.close()
