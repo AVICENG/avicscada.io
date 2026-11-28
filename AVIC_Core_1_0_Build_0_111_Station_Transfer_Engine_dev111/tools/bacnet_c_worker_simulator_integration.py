@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Exercise the actual BACnet C Worker against the pinned Steve Karg bacserv."""
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+from uuid import uuid4
+
+
+def local_interface() -> tuple[str, str]:
+    route = subprocess.run(
+        ["ip", "-o", "route", "get", "192.0.2.1"],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        timeout=5, check=False,
+    )
+    if route.returncode:
+        raise RuntimeError(f"route lookup failed: {route.stderr.strip()}")
+    tokens = route.stdout.split()
+    interface = tokens[tokens.index("dev") + 1]
+    addresses = subprocess.run(
+        ["ip", "-o", "-4", "addr", "show", "dev", interface],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        timeout=5, check=False,
+    )
+    if addresses.returncode:
+        raise RuntimeError(f"IPv4 lookup failed: {addresses.stderr.strip()}")
+    tokens = addresses.stdout.split()
+    for index, token in enumerate(tokens[:-1]):
+        if token == "inet":
+            return interface, str(ipaddress.ip_interface(tokens[index + 1]).ip)
+    raise RuntimeError(f"no IPv4 address on {interface}")
+
+
+def exchange(process: subprocess.Popen[bytes], scope: dict, sequence: int,
+             kind: str, payload: dict) -> dict:
+    assert process.stdin is not None and process.stdout is not None
+    message_id = str(uuid4())
+    request = {
+        "contract": "avic.driver.ipc", "version": 1, "message_id": message_id,
+        "kind": kind, "sequence": sequence, "correlation_id": None,
+        **scope, "payload": payload,
+    }
+    body = json.dumps(request, separators=(",", ":")).encode("utf-8")
+    process.stdin.write(struct.pack(">I", len(body)) + body)
+    process.stdin.flush()
+    header = process.stdout.read(4)
+    if len(header) != 4:
+        raise RuntimeError("C Worker closed IPC stdout before response header")
+    length = struct.unpack(">I", header)[0]
+    if not 0 < length <= 1024 * 1024:
+        raise RuntimeError(f"invalid IPC response length {length}")
+    raw = process.stdout.read(length)
+    if len(raw) != length:
+        raise RuntimeError("C Worker returned truncated IPC frame")
+    response = json.loads(raw)
+    if response.get("correlation_id") != message_id:
+        raise RuntimeError("C Worker IPC correlation mismatch")
+    if response.get("worker_id") != scope["worker_id"]:
+        raise RuntimeError("C Worker identity mismatch")
+    return response
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--server", required=True, type=Path)
+    parser.add_argument("--worker", required=True, type=Path)
+    args = parser.parse_args()
+    server, worker = args.server.resolve(), args.worker.resolve()
+    if not server.is_file() or not worker.is_file():
+        raise SystemExit(f"missing server or worker: {server}, {worker}")
+
+    iface, local_ipv4 = local_interface()
+    server_env = os.environ.copy()
+    server_env.update({
+        "BACNET_IFACE": iface, "BACNET_IP_PORT": "47808",
+        "BACNET_IP_BROADCAST_PORT": "47808",
+    })
+    server_process = subprocess.Popen(
+        [str(server), "123", "AVIC-C-Worker-Integration"],
+        env=server_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True,
+    )
+    worker_process = None
+    try:
+        time.sleep(0.75)
+        if server_process.poll() is not None:
+            output, _ = server_process.communicate()
+            raise RuntimeError(f"bacserv failed to start: {output[-4000:]}")
+
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            udp.bind(("0.0.0.0", 0))
+            local_port = udp.getsockname()[1]
+        worker_env = os.environ.copy()
+        worker_env.update({"BACNET_IFACE": iface})
+        scope = {
+            "installation_id": "install-bacnet-c-integration",
+            "project_id": "project-bacnet-c-integration",
+            "station_id": "station-bacnet-c-integration",
+            "driver_instance_id": "driver-bacnet-c-integration",
+            "worker_id": str(uuid4()), "generation": 1,
+        }
+        worker_process = subprocess.Popen(
+            [str(worker)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, env=worker_env, bufsize=0,
+        )
+        r = exchange(worker_process, scope, 1, "initialize", {})
+        assert r["kind"] == "initialized", r
+        r = exchange(worker_process, scope, 2, "configure", {
+            "protocol": "bacnet-ip", "host": local_ipv4, "port": 47808,
+            "local_port": local_port, "device_instance": 123,
+            "timeout_ms": 3000,
+        })
+        assert r["kind"] == "configured", r
+        r = exchange(worker_process, scope, 3, "start", {})
+        assert r["kind"] == "status" and r["payload"]["state"] == "RUNNING", r
+
+        ack = exchange(worker_process, scope, 4, "read", {
+            "host": local_ipv4, "device_instance": 123, "object_type": 8,
+            "object_instance": 123, "property_id": 77, "timeout_ms": 3000,
+        })
+        if ack["kind"] != "read_result":
+            raise RuntimeError(f"actual C Worker failed ReadProperty ACK: {ack}")
+        typed = ack["payload"]["typed_value"]
+        if typed.get("value_type") != "character_string" or not typed.get("value"):
+            raise RuntimeError(f"unexpected Device Object_Name value: {typed}")
+        print("actual_c_worker_read_property_ack=passed")
+        print(f"device_object_name={typed['value']}")
+
+        error = exchange(worker_process, scope, 5, "read", {
+            "host": local_ipv4, "device_instance": 123, "object_type": 8,
+            "object_instance": 123, "property_id": 511, "timeout_ms": 3000,
+        })
+        if error["kind"] != "read_error" or error["payload"].get("code") != "BACNET_ERROR":
+            raise RuntimeError(f"actual C Worker did not preserve BACnet Error: {error}")
+        print("actual_c_worker_read_property_error=passed")
+
+        stopped = exchange(worker_process, scope, 6, "shutdown", {})
+        assert stopped["payload"]["shutdown"] is True, stopped
+        worker_process.stdin.close()
+        exit_code = worker_process.wait(timeout=5)
+        if exit_code:
+            stderr = worker_process.stderr.read().decode("utf-8", "replace")
+            raise RuntimeError(f"C Worker exited {exit_code}: {stderr[-4000:]}")
+        worker_process = None
+        return 0
+    finally:
+        if worker_process is not None and worker_process.poll() is None:
+            worker_process.kill()
+            worker_process.wait(timeout=5)
+        if server_process.poll() is None:
+            server_process.terminate()
+        try:
+            output, _ = server_process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            server_process.kill()
+            output, _ = server_process.communicate(timeout=5)
+        if output:
+            print("bacserv_log:", output[-4000:], file=sys.stderr)
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, RuntimeError, subprocess.TimeoutExpired, AssertionError) as exc:
+        print(f"BACnet C Worker simulator integration failed: {exc}", file=sys.stderr)
+        raise SystemExit(1)

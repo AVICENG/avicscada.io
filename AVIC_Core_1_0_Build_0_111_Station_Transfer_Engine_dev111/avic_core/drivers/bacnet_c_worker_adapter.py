@@ -7,6 +7,7 @@ the C Worker owns BACnet transport and application-tag decoding.
 from __future__ import annotations
 
 from math import isfinite
+import socket
 from typing import Any, Callable
 
 from avic_core.drivers.rust_worker import RustDriverWorker
@@ -106,9 +107,13 @@ class BacnetCWorkerPointAdapter:
                     timeout_seconds=max(8.0, self.timeout_seconds * 2.0 + 2.0),
                 )
                 try:
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as port_socket:
+                        port_socket.bind(("0.0.0.0", 0))
+                        local_port = int(port_socket.getsockname()[1])
                     worker.start({
                         "protocol": "bacnet-ip",
                         **config,
+                        "local_port": local_port,
                         "timeout_ms": self.timeout_ms,
                     })
                 except Exception:

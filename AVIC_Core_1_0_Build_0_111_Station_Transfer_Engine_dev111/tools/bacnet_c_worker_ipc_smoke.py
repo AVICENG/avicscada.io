@@ -78,19 +78,19 @@ def main() -> int:
 
         r = exchange(process, scope, 2, "configure", {
             "protocol": "bacnet-ip", "host": "127.0.0.1", "port": local_port,
-            "device_instance": 123456, "timeout_ms": 1000, "api_token": "must-be-rejected",
+            "local_port": local_port, "device_instance": 123456, "timeout_ms": 1000, "api_token": "must-be-rejected",
         })
         assert r["kind"] == "error" and r["payload"]["code"] == "INVALID_CONFIGURATION"
 
         r = exchange(process, scope, 3, "configure", {
             "protocol": "bacnet-ip", "host": "999999999999999999999.0.0.1", "port": local_port,
-            "device_instance": 123456, "timeout_ms": 1000,
+            "local_port": local_port, "device_instance": 123456, "timeout_ms": 1000,
         })
         assert r["kind"] == "error" and r["payload"]["code"] == "INVALID_CONFIGURATION"
 
         r = exchange(process, scope, 4, "configure", {
             "protocol": "bacnet-ip", "host": "127.0.0.1", "port": local_port,
-            "device_instance": 123456, "timeout_ms": 1000,
+            "local_port": local_port, "device_instance": 123456, "timeout_ms": 1000,
         })
         assert r["kind"] == "configured"
 
