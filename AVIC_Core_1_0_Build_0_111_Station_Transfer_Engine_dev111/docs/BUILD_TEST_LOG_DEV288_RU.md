@@ -50,3 +50,26 @@
 - Локальный pytest и CMake build не выполнялись.
 - Hardware acceptance и soak не выполнялись.
 - DEV288 не готов к merge до полного CI, package audit и review.
+
+
+## Продолжение DEV288 — удаление legacy Python protocol adapters
+
+После переноса binding contracts и перехода DriverManager на C Worker удалены неиспользуемые runtime реализации:
+- `avic_core/drivers/modbus_tcp_adapter.py`;
+- `avic_core/drivers/bacnet_ip_adapter.py`;
+- `avic_core/drivers/mqtt_adapter.py`;
+- смешанный `avic_core/drivers/rust_point_adapter.py`;
+- исторический `avic_core/drivers/rust_worker.py`.
+
+Вместе с ними удалены тесты, проверявшие старые Python/Rust field adapters. Сохранено и перенесено покрытие действующего пути:
+- Modbus batch planner и RTU manager тестируют `NativeWorkerPointAdapter`;
+- Modbus C Worker integration tests используют `NativeDriverWorker`;
+- MQTT C Worker tests используют нейтральный `MqttPointBinding` и `NativeDriverWorker`;
+- BACnet FBD end-to-end тест переведён на `BacnetCWorkerPointAdapter` с fake native Worker;
+- отдельные BACnet C Worker и KNX/xknx тесты остаются.
+
+Дополнительная проверка тестовых файлов по группам driver/modbus/bacnet/mqtt/rust/knx не выявила импортов удалённых Python adapter modules. Оставшиеся совпадения `_build_mqtt_adapter` и исторические имена тестов относятся к DriverManager API/названиям тестов, а не к импорту старого protocol engine.
+
+Остаются Python network/discovery clients в `avic_core/network` (в частности Modbus TCP и BACnet/IP), поскольку они используются инженерными диагностическими и discovery workflows. Они не импортируются DriverManager как runtime adapters. Их отдельная миграция требует анализа сценариев Discovery/UI и не должна ломать безопасное пассивное обнаружение.
+
+Локальный pytest/CMake и CI DEV288 пока не выполнялись.
