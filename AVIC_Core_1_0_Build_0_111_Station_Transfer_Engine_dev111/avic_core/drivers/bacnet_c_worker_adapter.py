@@ -206,6 +206,7 @@ class BacnetCWorkerPointAdapter:
                 not isinstance(flag, bool) for flag in flags
             ):
                 return None
+            self._status_flag_errors.pop(str(binding["point_id"]), None)
             return flags
         except Exception as exc:
             self._status_flag_errors[str(binding["point_id"])] = (
