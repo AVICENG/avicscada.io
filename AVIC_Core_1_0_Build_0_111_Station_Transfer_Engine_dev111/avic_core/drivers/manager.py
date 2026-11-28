@@ -279,24 +279,18 @@ class DriverManagerService:
         unknown = set(cfg) - allowed
         if unknown:
             raise ValueError(f"Неизвестные параметры Modbus TCP: {sorted(unknown)}")
-        engine = cfg.get("engine", "python")
-        if engine not in {"python", "rust", "c"}:
-            raise ValueError("engine must be python, rust or c")
+        # AVIC policy: Modbus TCP is executed only by the native libmodbus C Worker.
+        # A missing engine field is the migration-safe default; an explicit legacy
+        # Python/Rust selection is rejected instead of silently falling back.
+        engine = cfg.get("engine", "c")
+        if engine != "c":
+            raise ValueError("Modbus TCP AVIC runtime requires the libmodbus C Worker; engine must be 'c'")
         if not cfg.get("host") or not isinstance(cfg.get("bindings"), list) or not cfg["bindings"]:
             raise ValueError("Для Modbus TCP требуются host и непустой bindings")
         bindings = [ModbusTcpPointBinding(**item) for item in cfg["bindings"]]
-        # Resolve the selected engine before constructing any protocol client.
-        # Worker modes own their transport lifecycle; creating a Python client
-        # here would allocate an unused socket client and obscure engine isolation.
-        if engine == "rust":
-            return self._build_rust_adapter(core, instance, cfg, "modbus-tcp", [asdict(item) for item in bindings])
-        if engine == "c":
-            return self._build_c_modbus_adapter(core, instance, cfg, [asdict(item) for item in bindings])
-        client = ModbusTcpClient(
-            cfg["host"], port=int(cfg.get("port", 502)),
-            unit_id=int(cfg.get("unit_id", 1)), timeout=float(cfg.get("timeout", 2.0)),
+        return self._build_c_modbus_adapter(
+            core, instance, cfg, [asdict(item) for item in bindings],
         )
-        return ModbusTcpPointAdapter(client, core.point_runtime, instance.id, bindings)
 
     def _build_modbus_rtu_adapter(self, core, instance: DriverInstance):
         cfg = dict(instance.config)
@@ -497,8 +491,8 @@ class DriverManagerService:
                  "lifecycle": x.lifecycle.value, "read_supported": x.read_supported,
                  "write_supported": False, "discovery_supported": x.discovery_supported,
                  "runtime_start_supported": x.driver_id in self._factories,
-                 "supported_engines": (["python", "rust", "c"] if x.driver_id == "modbus-tcp" else ["c"] if x.driver_id == "modbus-rtu" else ["python", "rust", "c"] if x.driver_id == "bacnet-ip" else ["python", "rust"] if x.driver_id == "knxnet-ip" else ["python", "c"] if x.driver_id == "mqtt" else []),
-                 "rust_engine_available": self._rust_worker_command is not None and x.driver_id in {"modbus-tcp", "bacnet-ip", "knxnet-ip"},
+                 "supported_engines": (["c"] if x.driver_id in {"modbus-tcp", "modbus-rtu"} else ["python", "rust", "c"] if x.driver_id == "bacnet-ip" else ["python", "rust"] if x.driver_id == "knxnet-ip" else ["python", "c"] if x.driver_id == "mqtt" else []),
+                 "rust_engine_available": self._rust_worker_command is not None and x.driver_id in {"bacnet-ip", "knxnet-ip"},
                  "c_engine_available": ((self._c_worker_command is not None and x.driver_id in {"modbus-tcp", "modbus-rtu"}) or (self._mqtt_c_worker_command is not None and x.driver_id == "mqtt") or (self._bacnet_c_worker_command is not None and x.driver_id == "bacnet-ip")),
                  "license_feature": x.license_feature, "notes": x.notes} for x in list_builtin_drivers()]
 

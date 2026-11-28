@@ -222,3 +222,67 @@ def test_rust_adapter_restarts_dead_worker_with_new_generation(monkeypatch):
     assert adapter.diagnostics()["recovery"]["restart_count"] == 1
     assert core.point_runtime.published[-1][0:2] == ("point-1", 100.0)
     adapter.close()
+
+
+def test_modbus_worker_recovery_is_bounded_and_generation_fenced(monkeypatch):
+    core = FakeCore()
+    workers = []
+
+    class FailingRestartWorker(FakeWorker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.generation = kwargs["generation"]
+            self.alive = True
+            self.started = False
+            workers.append(self)
+
+        def start(self, config):
+            if len(workers) == 1:
+                self.started = True
+                self.alive = True
+                return
+            self.started = False
+            self.alive = False
+            raise RuntimeError("simulated spawn failure")
+
+        def diagnostics(self):
+            return {
+                "process_alive": self.alive,
+                "started": self.started,
+                "reader_failed": False,
+            }
+
+        def close(self):
+            self.closed = True
+            self.alive = False
+            self.started = False
+
+    monkeypatch.setattr(module, "RustDriverWorker", FailingRestartWorker)
+    adapter = make_adapter(
+        core, "modbus-tcp",
+        {"host": "192.0.2.10", "port": 502, "unit_id": 1, "timeout": 2.0},
+        [{"point_id": "point-1", "function": 3, "address": 100,
+          "count": 1, "data_type": "uint16"}],
+    )
+    workers[0].alive = False
+    workers[0].started = False
+
+    # First recovery is attempted immediately; subsequent failures use 250/500 ms backoff.
+    adapter.poll_once()
+    assert adapter.diagnostics()["recovery"]["restart_attempts"] == 1
+    adapter._next_restart_at = 0.0
+    adapter.poll_once()
+    assert adapter.diagnostics()["recovery"]["restart_attempts"] == 2
+    adapter._next_restart_at = 0.0
+    adapter.poll_once()
+    diagnostics = adapter.diagnostics()["recovery"]
+    assert diagnostics["restart_attempts"] == 3
+    assert diagnostics["restart_max_attempts"] == 3
+    assert diagnostics["restart_exhausted"] is True
+    assert diagnostics["worker_generation"] == 4
+    assert [worker.generation for worker in workers] == [1, 2, 3, 4]
+
+    # Exhaustion is fail-closed: no fourth spawn is attempted.
+    adapter.poll_once()
+    assert len(workers) == 4
+    adapter.close()

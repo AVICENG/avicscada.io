@@ -1,7 +1,8 @@
-"""Read-only Rust-backed protocol adapter for AVIC Point Runtime.
+"""Read-only isolated-worker adapter for AVIC Point Runtime.
 
-The Rust worker returns transport results only. This adapter owns binding lookup,
-type conversion, quality transitions and publication into the shared Point Runtime.
+The historical RustDriverWorker class is a protocol-agnostic process supervisor;
+Modbus traffic is executed by the native C libmodbus Worker. This adapter owns
+binding lookup, type conversion, quality transitions and Point Runtime publication.
 """
 from __future__ import annotations
 
@@ -33,12 +34,14 @@ class RustDriverConfigurationError(ValueError):
 
 
 class RustDriverPointAdapter:
-    """Common Point Runtime adapter for Rust Modbus/BACnet/KNX worker reads."""
+    """Common Point Runtime adapter for isolated Modbus/BACnet/KNX worker reads."""
 
     def __init__(self, *, worker_command, core, driver_instance_id: str,
                  protocol: str, config: dict[str, Any], bindings: list[dict[str, Any]],
                  installation_id: str, project_id: str, station_id: str,
-                 generation: int = 1, timeout_seconds: float = 5.0, worker_mode: str = "RUST_WORKER_READ_ONLY") -> None:
+                 generation: int = 1, timeout_seconds: float = 5.0, worker_mode: str = "RUST_WORKER_READ_ONLY",
+                 restart_max_attempts: int = 3,
+                 restart_backoff_seconds: tuple[float, ...] = (0.25, 0.5, 1.0)) -> None:
         from avic_core.domain.models import PointQuality
 
         if protocol not in {"modbus-tcp", "modbus-rtu", "bacnet-ip", "knxnet-ip"}:
@@ -67,8 +70,16 @@ class RustDriverPointAdapter:
         self._worker_timeout = max(8.0, float(timeout_seconds), float(config.get("timeout") or 2.0) * 2.0 + 2.0)
         self._worker_config = {k: v for k, v in config.items() if k not in {"bindings", "poll_interval_seconds", "project_id", "station_id", "engine"}}
         self._worker_config["protocol"] = protocol
+        if isinstance(restart_max_attempts, bool) or not isinstance(restart_max_attempts, int) or restart_max_attempts < 1:
+            raise ValueError("restart_max_attempts must be a positive integer")
+        backoff = tuple(float(value) for value in restart_backoff_seconds)
+        if not backoff or any(not isfinite(value) or value <= 0 for value in backoff):
+            raise ValueError("restart_backoff_seconds must contain positive finite delays")
+        self._restart_max_attempts = restart_max_attempts
+        self._restart_backoff_seconds = backoff
         self._restart_count = 0
         self._restart_attempts = 0
+        self._restart_exhausted = False
         self._next_restart_at = 0.0
         self._last_restart_error: str | None = None
         self._last_restart_at: float | None = None
@@ -84,16 +95,24 @@ class RustDriverPointAdapter:
         )
 
     def _schedule_restart_retry(self, now: float) -> None:
-        delay = min(60.0, float(2 ** min(self._restart_attempts, 6)))
+        """Apply bounded 250/500/1000 ms recovery backoff; fail closed at the limit."""
+        if self._restart_attempts >= self._restart_max_attempts - 1:
+            self._restart_attempts += 1
+            self._restart_exhausted = True
+            self._next_restart_at = 0.0
+            return
+        delay_index = min(self._restart_attempts, len(self._restart_backoff_seconds) - 1)
         self._restart_attempts += 1
-        self._next_restart_at = now + delay
+        self._next_restart_at = now + self._restart_backoff_seconds[delay_index]
 
     def _ensure_worker_available(self) -> bool:
         """Restart a failed process only after it is confirmed dead."""
-        if self._closed:
+        if self._closed or self._restart_exhausted:
             return False
         diagnostics = self._worker.diagnostics()
-        if diagnostics.get("process_alive", False) and diagnostics.get("started", True):
+        if (diagnostics.get("process_alive", False) and diagnostics.get("started", True)
+                and not diagnostics.get("reader_failed", False)
+                and not diagnostics.get("fenced", False)):
             return True
         now = time.monotonic()
         if now < self._next_restart_at:
@@ -124,6 +143,7 @@ class RustDriverPointAdapter:
         self._worker = candidate
         self._restart_count += 1
         self._restart_attempts = 0
+        self._restart_exhausted = False
         self._next_restart_at = 0.0
         self._last_restart_error = None
         self._last_restart_at = now
@@ -414,6 +434,9 @@ class RustDriverPointAdapter:
                 "recovery": {
                     "restart_count": self._restart_count,
                     "restart_attempts": self._restart_attempts,
+                    "restart_max_attempts": self._restart_max_attempts,
+                    "restart_exhausted": self._restart_exhausted,
+                    "restart_backoff_seconds": list(self._restart_backoff_seconds),
                     "worker_generation": self._worker_generation,
                     "last_restart_error": self._last_restart_error,
                     "next_retry_in_seconds": max(0.0, self._next_restart_at - time.monotonic()),

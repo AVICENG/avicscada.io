@@ -22,7 +22,7 @@
 - Ограничения запроса: 2 000 бит для FC01/02 и 125 регистров для FC03/04.
 - Чтение Device Identification MEI 0x0E для производителя/модели и других доступных стандартных идентификаторов; MEI использует общий атомарный allocator MBAP transaction ID с обычными чтениями.
 - MEI parser проверяет read-code, conformity level, more-follows flag, длину exception response, усечённые/повторные object ID и лишние trailing bytes; malformed response не принимается как идентичность устройства.
-- Python, Rust и C libmodbus Worker выбираются явно; автоматического fallback нет.
+- DEV286: Modbus TCP/RTU исполняются только native libmodbus C Worker. Отсутствующий engine в старой конфигурации означает C; явные Python/Rust engine отклоняются. Автоматического fallback нет.
 - Исправлено создание адаптера: для `engine=rust` и `engine=c` менеджер сначала выбирает worker и не создаёт лишний in-process `ModbusTcpClient`; Python-клиент создаётся только для `engine=python`. Регрессионный тест запрещает случайное создание Python-клиента при выборе C-worker.
 - Идентификатор MBAP теперь резервируется потокобезопасно при параллельном опросе групп.
 - Windows C Worker собирается со статическими runtime dependencies (MinGW `-static`), чтобы не зависеть от MSYS2/UCRT DLL search path при запуске из изолированного DriverManager process environment. В stderr добавлена диагностика ошибок бинарного IPC.
@@ -105,7 +105,7 @@ python -m pip check
 
 | Протокол | Уровень реализации | Промышленная готовность |
 |---|---|---|
-| Modbus TCP | Read-only функциональный стек + альтернативные worker engines | Не подтверждена: CI head/hardware/soak ещё нужны |
+| Modbus TCP | Read-only FC01/02/03/04 через native libmodbus C Worker; единый Point Runtime adapter; bounded restart/generation fencing | Не подтверждена до CI актуального HEAD, полевой приёмки и soak |
 | BACnet/IP | Discovery + ReadProperty + bounded RPM + Object_List + read-only adapter | Не подтверждена: COV/segmentation/BBMD и hardware ещё нужны |
 | KNXnet/IP | Tunnelling + passive group monitor + active single-binding read poll + расширенный DPT decoder | Не подтверждена: ETS import, batch/parallel polling, command gateway, routing и hardware ещё нужны |
 
