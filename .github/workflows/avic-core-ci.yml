@@ -299,6 +299,30 @@ jobs:
           --server build/bacnet-stack-probe/_deps/bacnet_stack-src/bin/bacserv
           --probe build/bacnet-stack-probe/avic-bacnet-stack-probe
 
+  bacnet-c-worker-build:
+    name: BACnet/IP C Worker native build / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libjansson-dev uuid-dev
+      - name: Configure BACnet/IP C Worker
+        run: cmake -S rust/avic-communication-engine/bacnet-c-worker -B build/bacnet-c-worker -DCMAKE_BUILD_TYPE=Release
+      - name: Build BACnet/IP C Worker
+        run: cmake --build build/bacnet-c-worker --config Release --parallel 2
+
   bacnet-stack-sanitizers:
     name: BACnet Stack C probe / ASan + UBSan + LeakSanitizer
     runs-on: ubuntu-latest
