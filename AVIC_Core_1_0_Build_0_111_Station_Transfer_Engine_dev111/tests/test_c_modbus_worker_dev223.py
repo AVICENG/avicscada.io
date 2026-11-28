@@ -599,3 +599,57 @@ def test_modbus_tcp_manager_rejects_non_c_engines(tmp_path, engine):
         )
         with pytest.raises(ValueError, match="requires the libmodbus C Worker"):
             core.driver_manager._build_modbus_adapter(core, instance)
+
+
+@pytest.mark.parametrize("engine", ["python", "rust"])
+def test_modbus_manager_rejects_legacy_engine_during_instance_creation(tmp_path, engine):
+    with CoreApplication(tmp_path / "data") as core:
+        platform = Platform(name="AVIC Platform")
+        project = Project(name="C Worker Project", platform_id=platform.id)
+        station = Station(name="C Worker Station", project_id=project.id)
+        core.repository.save(platform)
+        core.repository.save(project)
+        core.repository.save(station)
+        with pytest.raises(ValueError, match="requires the libmodbus C Worker"):
+            core.driver_manager.create_instance(
+                station.id, "modbus-tcp", "Invalid engine",
+                {"engine": engine, "host": "192.0.2.10", "bindings": [{
+                    "point_id": "point-1", "function": 3, "address": 0,
+                    "count": 1, "data_type": "uint16",
+                }]},
+            )
+
+
+def test_modbus_manager_persists_c_engine_when_configuration_omits_it(tmp_path):
+    with CoreApplication(tmp_path / "data") as core:
+        platform = Platform(name="AVIC Platform")
+        project = Project(name="C Worker Project", platform_id=platform.id)
+        station = Station(name="C Worker Station", project_id=project.id)
+        core.repository.save(platform)
+        core.repository.save(project)
+        core.repository.save(station)
+        created = core.driver_manager.create_instance(
+            station.id, "modbus-tcp", "Default C engine",
+            {"host": "192.0.2.10", "bindings": [{
+                "point_id": "point-1", "function": 3, "address": 0,
+                "count": 1, "data_type": "uint16",
+            }]},
+        )
+        saved, _ = core.repository.get(created["id"], DriverInstance)
+        assert saved.config["engine"] == "c"
+
+
+def test_modbus_manager_update_config_rejects_legacy_engine(tmp_path):
+    with CoreApplication(tmp_path / "data") as core:
+        platform = Platform(name="AVIC Platform")
+        project = Project(name="C Worker Project", platform_id=platform.id)
+        station = Station(name="C Worker Station", project_id=project.id)
+        core.repository.save(platform)
+        core.repository.save(project)
+        core.repository.save(station)
+        created = core.driver_manager.create_instance(station.id, "modbus-tcp", "Update test", {})
+        saved, version = core.repository.get(created["id"], DriverInstance)
+        with pytest.raises(ValueError, match="requires the libmodbus C Worker"):
+            core.driver_manager.update_config(
+                created["id"], {"engine": "python"}, expected_version=version,
+            )

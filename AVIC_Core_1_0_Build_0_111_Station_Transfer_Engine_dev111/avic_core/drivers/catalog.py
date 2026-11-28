@@ -76,7 +76,7 @@ BUILTIN_DRIVERS: tuple[DriverCatalogEntry, ...] = (
     DriverCatalogEntry(
         "modbus-tcp", "Modbus TCP", "Modbus TCP",
         DriverLifecycle.READ_ONLY_TRANSPORT, True,
-        notes="Read-only FC01/02/03/04 through the native libmodbus C Worker; Driver Manager defaults to C and rejects Python/Rust engines. Managed polling/map importer/commands and physical hardware acceptance remain outstanding.",
+        notes="Read-only FC01/02/03/04 through the native libmodbus C Worker; Driver Manager defaults to C and rejects Python/Rust engines. Map importer/advanced register-map tooling/commands and physical hardware acceptance remain outstanding.",
         category=DriverCategory.INDUSTRIAL, license_feature="driver.modbus-tcp",
     ),
     DriverCatalogEntry(

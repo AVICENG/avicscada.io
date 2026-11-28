@@ -96,6 +96,17 @@ class DriverManagerService:
         self._point_runtime_scheduler = PointRuntimeScheduler(core.point_runtime)
         self._scheduler_lifecycle_lock = RLock()
 
+    @staticmethod
+    def _normalize_engine_policy(driver_id: str, config: dict) -> None:
+        """Persist the AVIC C-only engine choice for Modbus TCP/RTU."""
+        if driver_id in {"modbus-tcp", "modbus-rtu"}:
+            engine = config.get("engine", "c")
+            if engine != "c":
+                raise ValueError(
+                    f"{driver_id} AVIC runtime requires the libmodbus C Worker; engine must be 'c'"
+                )
+            config["engine"] = "c"
+
     @classmethod
     def _reject_secrets(cls, value: Any, path: str = "config") -> None:
         if isinstance(value, dict):
@@ -540,6 +551,7 @@ class DriverManagerService:
             raise ValueError("Конфигурация должна быть объектом")
         safe_config = dict(config or {})
         self._reject_secrets(safe_config)
+        self._normalize_engine_policy(entry.driver_id, safe_config)
         item = DriverInstance(name=name, station_id=station_id, driver_id=entry.driver_id,
             protocol=entry.protocol, config=safe_config)
         self.core.repository.save(item)
@@ -559,6 +571,7 @@ class DriverManagerService:
         with self._lock:
             item, version = self._load(instance_id)
             self._assert_driver_entitlement(item.driver_id)
+            self._normalize_engine_policy(item.driver_id, safe_config)
             if version != expected_version:
                 from avic_core.repository.sqlite_repository import ConcurrencyConflict
                 raise ConcurrencyConflict(
