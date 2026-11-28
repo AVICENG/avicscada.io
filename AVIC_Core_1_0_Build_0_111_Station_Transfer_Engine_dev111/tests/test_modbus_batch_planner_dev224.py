@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from avic_core.drivers.rust_point_adapter import (
+from avic_core.drivers.native_worker_point_adapter import (
     NativeWorkerConfigurationError,
     NativeWorkerPointAdapter,
 )
