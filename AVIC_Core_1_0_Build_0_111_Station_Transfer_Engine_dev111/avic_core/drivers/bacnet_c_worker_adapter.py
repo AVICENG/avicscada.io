@@ -11,7 +11,7 @@ import socket
 import time
 from typing import Any, Callable
 
-from avic_core.drivers.rust_worker import RustDriverWorker
+from avic_core.drivers.native_worker import NativeDriverWorker
 
 
 class BacnetCWorkerConfigurationError(ValueError):
@@ -25,7 +25,7 @@ class BacnetCWorkerPointAdapter:
         self, *, worker_command, core, driver_instance_id: str,
         bindings: list[dict[str, Any]], installation_id: str, project_id: str,
         station_id: str, generation: int = 1, timeout_seconds: float = 3.0,
-        worker_factory: Callable[..., Any] = RustDriverWorker,
+        worker_factory: Callable[..., Any] = NativeDriverWorker,
     ) -> None:
         from avic_core.domain.models import PointQuality
 
