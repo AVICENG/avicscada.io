@@ -5,6 +5,7 @@ from typing import Any
 from datetime import datetime, timezone
 
 from avic_core.domain.models import Device, Point, PointDirection, PointQuality
+from avic_core.drivers.binding_contracts import ModbusTcpPointBinding
 from avic_core.drivers.manager import DriverInstance
 
 
@@ -183,7 +184,6 @@ class ProtocolDeviceImportService:
             if set(raw) - allowed:
                 raise ValueError(f"Неизвестные параметры Modbus binding: {sorted(set(raw) - allowed)}")
             # Validate now, before creating any repository records.
-            from avic_core.drivers.modbus_tcp_adapter import ModbusTcpPointBinding
             probe = ModbusTcpPointBinding(point_id="00000000-0000-0000-0000-000000000001",
                 function=int(raw["function"]), address=int(raw["address"]),
                 count=int(raw.get("count", 1)), data_type=str(raw.get("data_type", "uint16")),
