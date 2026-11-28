@@ -22,6 +22,7 @@
 #include "bacnet/basic/binding/address.h"
 #include "bacnet/basic/object/device.h"
 #include "bacnet/basic/service/h_iam.h"
+#include "bacnet/basic/service/h_apdu.h"
 #include "bacnet/basic/service/s_rp.h"
 #include "bacnet/basic/tsm/tsm.h"
 #include "bacnet/basic/sys/mstimer.h"
@@ -334,5 +335,6 @@ int main(int argc,char **argv) {
     worker_t w;memset(&w,0,sizeof(w));
     for(;;){json_t *r=NULL;int rc=read_frame(&r);if(rc==0)break;if(rc<0){if(w.started)stop_stack(&w);return 2;}
         int quit=0;int ok=process(&w,r,&quit);json_decref(r);if(!ok){if(w.started)stop_stack(&w);return 3;}if(quit)break;}
-    if(w.started)stop_stack(&w);return 0;
+    if (w.started) stop_stack(&w);
+    return 0;
 }
