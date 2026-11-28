@@ -77,9 +77,9 @@ def test_compiled_c_worker_ipc_handshake_when_enabled():
         import pytest
         pytest.skip("C Worker binary is supplied only by the native C build job")
 
-    from avic_core.drivers.rust_worker import RustDriverWorker
+    from avic_core.drivers.native_worker import NativeDriverWorker
 
-    worker = RustDriverWorker(
+    worker = NativeDriverWorker(
         [str(__import__("pathlib").Path(worker_path).resolve())],
         installation_id="install-c-test", project_id="project-c-test",
         station_id="station-c-test", driver_instance_id="driver-c-test",
@@ -154,9 +154,9 @@ def test_compiled_c_worker_reads_modbus_tcp_register_range_when_enabled():
         server_thread = threading.Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
         host, port = server.server_address
-        from avic_core.drivers.rust_worker import RustDriverWorker
+        from avic_core.drivers.native_worker import NativeDriverWorker
 
-        worker = RustDriverWorker(
+        worker = NativeDriverWorker(
             [str(__import__("pathlib").Path(worker_path).resolve())],
             installation_id="install-c-modbus-test", project_id="project-c-modbus-test",
             station_id="station-c-modbus-test", driver_instance_id="driver-c-modbus-test",
@@ -328,8 +328,8 @@ def test_compiled_c_worker_reads_all_read_only_modbus_functions_when_enabled():
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         host, port = server.server_address
-        from avic_core.drivers.rust_worker import RustDriverWorker
-        worker = RustDriverWorker(
+        from avic_core.drivers.native_worker import NativeDriverWorker
+        worker = NativeDriverWorker(
             [str(__import__("pathlib").Path(worker_path).resolve())],
             installation_id="install-c-modbus-functions", project_id="project-c-modbus-functions",
             station_id="station-c-modbus-functions", driver_instance_id="driver-c-modbus-functions",
@@ -376,8 +376,8 @@ def test_compiled_c_worker_rejects_oversized_modbus_read_when_enabled():
         import pytest
         pytest.skip("C Worker binary is supplied only by the native C build job")
 
-    from avic_core.drivers.rust_worker import RustDriverWorker
-    worker = RustDriverWorker(
+    from avic_core.drivers.native_worker import NativeDriverWorker
+    worker = NativeDriverWorker(
         [str(__import__("pathlib").Path(worker_path).resolve())],
         installation_id="install-c-modbus-bounds", project_id="project-c-modbus-bounds",
         station_id="station-c-modbus-bounds", driver_instance_id="driver-c-modbus-bounds",
@@ -405,9 +405,9 @@ def test_compiled_c_worker_accepts_modbus_rtu_configuration_and_rejects_read_sco
         pytest.skip("C Worker binary is supplied only by the native C build job")
 
     from pathlib import Path
-    from avic_core.drivers.rust_worker import RustDriverWorker, RustWorkerError
+    from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
 
-    worker = RustDriverWorker(
+    worker = NativeDriverWorker(
         [str(Path(worker_path).resolve())],
         installation_id="install-c-modbus-rtu", project_id="project-c-modbus-rtu",
         station_id="station-c-modbus-rtu", driver_instance_id="driver-c-modbus-rtu",
@@ -425,7 +425,7 @@ def test_compiled_c_worker_accepts_modbus_rtu_configuration_and_rejects_read_sco
         "rts_mode": "none",
     })
     try:
-        with __import__("pytest").raises(RustWorkerError, match="serial settings"):
+        with __import__("pytest").raises(NativeWorkerError, match="serial settings"):
             worker.read({
                 "protocol": "modbus-rtu",
                 "serial_port": "/dev/avic-test-serial",
@@ -450,15 +450,15 @@ def test_compiled_c_worker_rejects_invalid_modbus_rtu_configuration_when_enabled
         pytest.skip("C Worker binary is supplied only by the native C build job")
 
     from pathlib import Path
-    from avic_core.drivers.rust_worker import RustDriverWorker, RustWorkerError
+    from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
 
-    worker = RustDriverWorker(
+    worker = NativeDriverWorker(
         [str(Path(worker_path).resolve())],
         installation_id="install-c-modbus-rtu-invalid", project_id="project-c-modbus-rtu-invalid",
         station_id="station-c-modbus-rtu-invalid", driver_instance_id="driver-c-modbus-rtu-invalid",
         generation=1, timeout_seconds=5.0,
     )
-    with __import__("pytest").raises(RustWorkerError, match="Invalid Modbus TCP/RTU configuration"):
+    with __import__("pytest").raises(NativeWorkerError, match="Invalid Modbus TCP/RTU configuration"):
         worker.start({
             "protocol": "modbus-rtu",
             "serial_port": "/dev/avic-test-serial",
@@ -486,7 +486,7 @@ def test_compiled_c_worker_modbus_rtu_read_roundtrip_over_linux_pty_when_enabled
     import time
     import tty
     from pathlib import Path
-    from avic_core.drivers.rust_worker import RustDriverWorker
+    from avic_core.drivers.native_worker import NativeDriverWorker
 
     master_fd, slave_fd = pty.openpty()
     serial_port = os_module.ttyname(slave_fd)
@@ -530,7 +530,7 @@ def test_compiled_c_worker_modbus_rtu_read_roundtrip_over_linux_pty_when_enabled
 
     simulator_thread = threading.Thread(target=simulator, daemon=True)
     simulator_thread.start()
-    worker = RustDriverWorker(
+    worker = NativeDriverWorker(
         [str(Path(worker_path).resolve())],
         installation_id="install-c-modbus-rtu-pty", project_id="project-c-modbus-rtu-pty",
         station_id="station-c-modbus-rtu-pty", driver_instance_id="driver-c-modbus-rtu-pty",
