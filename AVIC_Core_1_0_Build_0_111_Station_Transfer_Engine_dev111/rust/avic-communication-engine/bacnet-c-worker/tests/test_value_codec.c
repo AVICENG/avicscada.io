@@ -19,6 +19,38 @@ static int expect_type(const char *name, const uint8_t *bytes, size_t length,
     return ok;
 }
 
+static int expect_number(const char *name, const uint8_t *bytes, size_t length,
+                         const char *expected_type, double expected_value)
+{
+    json_t *result = avic_bacnet_decode_application_value(bytes, length);
+    if (!result) {
+        fprintf(stderr, "%s: decoder rejected numeric value\\n", name);
+        return 0;
+    }
+    json_t *type = json_object_get(result, "value_type");
+    json_t *value = json_object_get(result, "value");
+    double actual = json_is_integer(value) ? (double)json_integer_value(value) :
+        (json_is_real(value) ? json_real_value(value) : 0.0);
+    int ok = json_is_string(type) &&
+        strcmp(json_string_value(type), expected_type) == 0 &&
+        actual == expected_value;
+    if (!ok) fprintf(stderr, "%s: typed numeric value mismatch\\n", name);
+    json_decref(result);
+    return ok;
+}
+
+static int expect_text(const char *name, const uint8_t *bytes, size_t length,
+                       const char *expected)
+{
+    json_t *result = avic_bacnet_decode_application_value(bytes, length);
+    json_t *value = result ? json_object_get(result, "value") : NULL;
+    int ok = json_is_string(value) &&
+        strcmp(json_string_value(value), expected) == 0;
+    if (!ok) fprintf(stderr, "%s: text value mismatch\\n", name);
+    if (result) json_decref(result);
+    return ok;
+}
+
 static int expect_invalid(const char *name, const uint8_t *bytes, size_t length)
 {
     json_t *result = avic_bacnet_decode_application_value(bytes, length);
@@ -51,12 +83,13 @@ int main(void)
 
     failures += !expect_type("null", null_value, sizeof(null_value), "null");
     failures += !expect_type("boolean", boolean_true, sizeof(boolean_true), "boolean");
-    failures += !expect_type("unsigned", unsigned_42, sizeof(unsigned_42), "unsigned");
-    failures += !expect_type("signed", signed_minus_one, sizeof(signed_minus_one), "signed");
-    failures += !expect_type("real", real_23_5, sizeof(real_23_5), "real");
-    failures += !expect_type("double", double_1_25, sizeof(double_1_25), "double");
+    failures += !expect_number("unsigned", unsigned_42, sizeof(unsigned_42), "unsigned", 42.0);
+    failures += !expect_number("signed", signed_minus_one, sizeof(signed_minus_one), "signed", -1.0);
+    failures += !expect_number("real", real_23_5, sizeof(real_23_5), "real", 23.5);
+    failures += !expect_number("double", double_1_25, sizeof(double_1_25), "double", 1.25);
     failures += !expect_type("enumerated", enumerated_7, sizeof(enumerated_7), "enumerated");
     failures += !expect_type("character-string", character_ok, sizeof(character_ok), "character_string");
+    failures += !expect_text("character-string-content", character_ok, sizeof(character_ok), "OK");
     failures += !expect_type("octet-string", octets, sizeof(octets), "octet_string");
     failures += !expect_type("bit-string", bit_string, sizeof(bit_string), "bit_string");
     failures += !expect_invalid("truncated-real", truncated_real, sizeof(truncated_real));
