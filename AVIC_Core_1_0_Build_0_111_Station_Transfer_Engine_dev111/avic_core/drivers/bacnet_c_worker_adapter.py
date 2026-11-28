@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from math import isfinite
 import socket
+import time
 from typing import Any, Callable
 
 from avic_core.drivers.rust_worker import RustDriverWorker
@@ -48,6 +49,10 @@ class BacnetCWorkerPointAdapter:
         self._worker_factory = worker_factory
         self.bindings = tuple(dict(item) for item in bindings)
         self._workers: dict[tuple[str, int, int], Any] = {}
+        self._worker_configs: dict[tuple[str, int, int], dict[str, Any]] = {}
+        self._worker_generations: dict[tuple[str, int, int], int] = {}
+        self._restart_attempts: dict[tuple[str, int, int], int] = {}
+        self._restart_not_before: dict[tuple[str, int, int], float] = {}
         self._last_errors: dict[str, str] = {}
         self._status_flag_errors: dict[str, str] = {}
         self._alarm_errors: dict[str, str] = {}
@@ -97,35 +102,81 @@ class BacnetCWorkerPointAdapter:
 
         try:
             for key, config in groups.items():
-                worker = self._worker_factory(
-                    self.worker_command,
-                    installation_id=self.installation_id,
-                    project_id=self.project_id,
-                    station_id=self.station_id,
-                    driver_instance_id=self.driver_instance_id,
-                    generation=self.generation,
-                    timeout_seconds=max(8.0, self.timeout_seconds * 2.0 + 2.0),
-                )
-                try:
-                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as port_socket:
-                        port_socket.bind(("0.0.0.0", 0))
-                        local_port = int(port_socket.getsockname()[1])
-                    worker.start({
-                        "protocol": "bacnet-ip",
-                        **config,
-                        "local_port": local_port,
-                        "timeout_ms": self.timeout_ms,
-                    })
-                except Exception:
-                    try:
-                        worker.close()
-                    except Exception:
-                        pass
-                    raise
-                self._workers[key] = worker
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as port_socket:
+                    port_socket.bind(("0.0.0.0", 0))
+                    local_port = int(port_socket.getsockname()[1])
+                self._worker_configs[key] = {
+                    "protocol": "bacnet-ip", **config,
+                    "local_port": local_port, "timeout_ms": self.timeout_ms,
+                }
+                self._worker_generations[key] = self.generation
+                self._restart_attempts[key] = 0
+                self._workers[key] = self._spawn_worker(key, self.generation)
         except Exception:
             self.close()
             raise
+
+    def _spawn_worker(self, key: tuple[str, int, int], generation: int):
+        worker = self._worker_factory(
+            self.worker_command,
+            installation_id=self.installation_id,
+            project_id=self.project_id,
+            station_id=self.station_id,
+            driver_instance_id=self.driver_instance_id,
+            generation=generation,
+            timeout_seconds=max(8.0, self.timeout_seconds * 2.0 + 2.0),
+        )
+        try:
+            worker.start(dict(self._worker_configs[key]))
+        except Exception:
+            try:
+                worker.close()
+            except Exception:
+                pass
+            raise
+        return worker
+
+    def _recover_worker(self, key: tuple[str, int, int]):
+        attempts = self._restart_attempts.get(key, 0)
+        if attempts >= 3:
+            raise RuntimeError("BACnet C Worker restart limit reached (3 attempts)")
+        delay = min(0.25 * (2 ** attempts), 1.0)
+        not_before = self._restart_not_before.get(key, 0.0)
+        if time.monotonic() < not_before:
+            raise RuntimeError("BACnet C Worker restart backoff is active")
+        if delay:
+            time.sleep(delay)
+        previous = self._workers.get(key)
+        if previous is not None:
+            try:
+                previous.close()
+            except Exception:
+                pass
+        generation = self._worker_generations[key] + 1
+        # Advance the generation before spawn: a failed restart attempt must
+        # never permit a late response from the previous process generation.
+        self._worker_generations[key] = generation
+        worker = self._spawn_worker(key, generation)
+        self._workers[key] = worker
+        self._restart_attempts[key] = attempts + 1
+        self._restart_not_before[key] = time.monotonic() + delay
+        return worker
+
+    def _read_with_recovery(self, key: tuple[str, int, int], request: dict[str, Any]):
+        worker = self._workers[key]
+        try:
+            return worker.read(request)
+        except Exception:
+            diagnostics = worker.diagnostics() if callable(getattr(worker, "diagnostics", None)) else {}
+            # A BACnet protocol Error/Abort/Reject or device timeout is not a
+            # process failure. Restart only when the IPC process is fenced/dead.
+            if diagnostics.get("process_alive", True) and not diagnostics.get("reader_failed", False):
+                raise
+            replacement = self._recover_worker(key)
+            result = replacement.read(request)  # exactly one retry; reads only
+            self._restart_attempts[key] = 0
+            self._restart_not_before.pop(key, None)
+            return result
 
     @staticmethod
     def _decode_typed_value(payload: dict[str, Any]) -> Any:
@@ -199,7 +250,7 @@ class BacnetCWorkerPointAdapter:
         if int(binding.get("property_id", 85)) == 111:
             return None
         try:
-            response = worker.read({
+            response = self._read_with_recovery(key, {
                 "host": key[0], "device_instance": key[2],
                 "object_type": int(binding["object_type"]),
                 "object_instance": int(binding["object_instance"]),
@@ -285,7 +336,7 @@ class BacnetCWorkerPointAdapter:
             object_key = (key, int(binding["object_type"]), int(binding["object_instance"]))
             try:
                 worker = self._workers[key]
-                response = worker.read({
+                response = self._read_with_recovery(key, {
                     "host": key[0], "device_instance": key[2],
                     "object_type": int(binding["object_type"]),
                     "object_instance": int(binding["object_instance"]),
@@ -364,6 +415,10 @@ class BacnetCWorkerPointAdapter:
             "driver_id": "bacnet-ip", "mode": "C_BACNET_READ_ONLY",
             "write_supported": False, "configured_points": len(self.bindings),
             "worker_count": len(self._workers),
+            "worker_generations": {f"{host}:{port}/{device}": generation
+                                   for (host, port, device), generation in self._worker_generations.items()},
+            "restart_attempts": {f"{host}:{port}/{device}": attempts
+                                 for (host, port, device), attempts in self._restart_attempts.items()},
             "success_count": self._success_count, "failure_count": self._failure_count,
             "last_errors": dict(self._last_errors),
             "status_flag_errors": dict(self._status_flag_errors),
