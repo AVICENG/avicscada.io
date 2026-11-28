@@ -486,7 +486,7 @@ def test_compiled_c_worker_modbus_rtu_read_roundtrip_over_linux_pty_when_enabled
     import time
     import tty
     from pathlib import Path
-    from avic_core.drivers.native_worker import NativeDriverWorker
+    from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
 
     master_fd, slave_fd = pty.openpty()
     serial_port = os_module.ttyname(slave_fd)
@@ -684,7 +684,7 @@ def test_compiled_c_worker_reads_two_rtu_unit_ids_on_one_serial_session_when_ena
 
         assert read(7) == [0x1234]
         assert read(8) == [0x5678]
-        with pytest.raises(Exception, match="mismatched Modbus read parameters"):
+        with pytest.raises(NativeWorkerError, match="mismatched Modbus read parameters"):
             read(9)
         assert worker.diagnostics()["process_alive"] is True
     finally:
