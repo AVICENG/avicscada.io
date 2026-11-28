@@ -207,3 +207,42 @@ def test_mqtt_subscription_fault_is_scoped_to_affected_point(monkeypatch):
     assert adapter.diagnostics()["connected"] is True
     assert "point-denied" in adapter.diagnostics()["last_errors"]
     adapter.stop()
+
+
+def test_mqtt_worker_process_exit_is_restarted_with_new_generation(monkeypatch):
+    from avic_core.drivers import mqtt_c_worker_adapter as module
+    import time
+
+    workers = []
+
+    class RestartableFakeWorker(FakeWorker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.generation = kwargs["generation"]
+            workers.append(self)
+
+    monkeypatch.setattr(module, "RustDriverWorker", RestartableFakeWorker)
+    runtime = FakeRuntime()
+    adapter = MqttCWorkerPointAdapter(
+        worker_command=["/absolute/avic-mqtt-c-worker"],
+        core=SimpleNamespace(point_runtime=runtime),
+        driver_instance_id="driver-restart",
+        config={"host": "broker.local", "port": 1883, "protocol": "3.1.1"},
+        bindings=[MqttPointBinding("point-1", "plant/ahu/temp", qos=1)],
+        installation_id="install-1", project_id="project-1",
+        station_id="station-1", generation=4,
+    )
+    adapter.start()
+    assert len(workers) == 1
+    workers[0].started = False
+
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline and adapter.diagnostics()["recovery"]["restart_count"] == 0:
+        time.sleep(0.02)
+
+    recovery = adapter.diagnostics()["recovery"]
+    assert recovery["restart_count"] == 1
+    assert len(workers) == 2
+    assert workers[1].generation == workers[0].generation + 1
+    assert workers[1].started is True
+    adapter.stop()
