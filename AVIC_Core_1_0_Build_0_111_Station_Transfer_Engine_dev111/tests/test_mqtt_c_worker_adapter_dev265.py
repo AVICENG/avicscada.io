@@ -8,7 +8,7 @@ import threading
 import pytest
 
 from avic_core.domain.models import PointQuality
-from avic_core.drivers.mqtt_adapter import MqttPointBinding
+from avic_core.drivers.binding_contracts import MqttPointBinding
 from avic_core.drivers.mqtt_c_worker_adapter import MqttCWorkerPointAdapter
 
 
