@@ -12,7 +12,7 @@ import time
 from typing import Any
 
 from avic_core.drivers.mqtt_adapter import MqttPointAdapter, MqttPointBinding, mqtt_topic_matches
-from avic_core.drivers.rust_worker import RustDriverWorker
+from avic_core.drivers.native_worker import NativeDriverWorker
 
 
 class MqttCWorkerPointAdapter:
@@ -80,8 +80,8 @@ class MqttCWorkerPointAdapter:
         self._last_restart_error: str | None = None
         self._last_restart_at: float | None = None
 
-    def _create_worker(self) -> RustDriverWorker:
-        return RustDriverWorker(
+    def _create_worker(self) -> NativeDriverWorker:
+        return NativeDriverWorker(
             self._worker_command, installation_id=self._installation_id,
             project_id=self._project_id, station_id=self._station_id,
             driver_instance_id=self.driver_instance_id, generation=self._worker_generation,
