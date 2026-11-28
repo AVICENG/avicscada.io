@@ -77,7 +77,7 @@ def test_compiled_c_worker_ipc_handshake_when_enabled():
         import pytest
         pytest.skip("C Worker binary is supplied only by the native C build job")
 
-    from avic_core.drivers.native_worker import NativeDriverWorker
+    from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
 
     worker = NativeDriverWorker(
         [str(__import__("pathlib").Path(worker_path).resolve())],
