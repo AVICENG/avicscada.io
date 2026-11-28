@@ -24,7 +24,7 @@ static int expect_number(const char *name, const uint8_t *bytes, size_t length,
 {
     json_t *result = avic_bacnet_decode_application_value(bytes, length);
     if (!result) {
-        fprintf(stderr, "%s: decoder rejected numeric value\\n", name);
+        fprintf(stderr, "%s: decoder rejected numeric value\n", name);
         return 0;
     }
     json_t *type = json_object_get(result, "value_type");
@@ -34,8 +34,20 @@ static int expect_number(const char *name, const uint8_t *bytes, size_t length,
     int ok = json_is_string(type) &&
         strcmp(json_string_value(type), expected_type) == 0 &&
         actual == expected_value;
-    if (!ok) fprintf(stderr, "%s: typed numeric value mismatch\\n", name);
+    if (!ok) fprintf(stderr, "%s: typed numeric value mismatch\n", name);
     json_decref(result);
+    return ok;
+}
+
+static int expect_boolean(const char *name, const uint8_t *bytes, size_t length,
+                           int expected)
+{
+    json_t *result = avic_bacnet_decode_application_value(bytes, length);
+    json_t *value = result ? json_object_get(result, "value") : NULL;
+    int ok = json_is_boolean(value) &&
+        (json_is_true(value) ? 1 : 0) == expected;
+    if (!ok) fprintf(stderr, "%s: boolean value mismatch\\n", name);
+    if (result) json_decref(result);
     return ok;
 }
 
@@ -46,7 +58,7 @@ static int expect_text(const char *name, const uint8_t *bytes, size_t length,
     json_t *value = result ? json_object_get(result, "value") : NULL;
     int ok = json_is_string(value) &&
         strcmp(json_string_value(value), expected) == 0;
-    if (!ok) fprintf(stderr, "%s: text value mismatch\\n", name);
+    if (!ok) fprintf(stderr, "%s: text value mismatch\n", name);
     if (result) json_decref(result);
     return ok;
 }
@@ -83,6 +95,7 @@ int main(void)
 
     failures += !expect_type("null", null_value, sizeof(null_value), "null");
     failures += !expect_type("boolean", boolean_true, sizeof(boolean_true), "boolean");
+    failures += !expect_boolean("boolean-value", boolean_true, sizeof(boolean_true), 1);
     failures += !expect_number("unsigned", unsigned_42, sizeof(unsigned_42), "unsigned", 42.0);
     failures += !expect_number("signed", signed_minus_one, sizeof(signed_minus_one), "signed", -1.0);
     failures += !expect_number("real", real_23_5, sizeof(real_23_5), "real", 23.5);
@@ -91,6 +104,7 @@ int main(void)
     failures += !expect_type("character-string", character_ok, sizeof(character_ok), "character_string");
     failures += !expect_text("character-string-content", character_ok, sizeof(character_ok), "OK");
     failures += !expect_type("octet-string", octets, sizeof(octets), "octet_string");
+    failures += !expect_text("octet-string-hex", octets, sizeof(octets), "aabb");
     failures += !expect_type("bit-string", bit_string, sizeof(bit_string), "bit_string");
     failures += !expect_invalid("truncated-real", truncated_real, sizeof(truncated_real));
     failures += !expect_invalid("trailing-data", trailing_data, sizeof(trailing_data));
