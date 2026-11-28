@@ -83,27 +83,33 @@ def main() -> int:
         assert r["kind"] == "error" and r["payload"]["code"] == "INVALID_CONFIGURATION"
 
         r = exchange(process, scope, 3, "configure", {
+            "protocol": "bacnet-ip", "host": "999999999999999999999.0.0.1", "port": local_port,
+            "device_instance": 123456, "timeout_ms": 1000,
+        })
+        assert r["kind"] == "error" and r["payload"]["code"] == "INVALID_CONFIGURATION"
+
+        r = exchange(process, scope, 4, "configure", {
             "protocol": "bacnet-ip", "host": "127.0.0.1", "port": local_port,
             "device_instance": 123456, "timeout_ms": 1000,
         })
         assert r["kind"] == "configured"
 
-        r = exchange(process, scope, 4, "start", {})
+        r = exchange(process, scope, 5, "start", {})
         assert r["kind"] == "status" and r["payload"]["state"] == "RUNNING"
-        r = exchange(process, scope, 5, "get_status", {})
+        r = exchange(process, scope, 6, "get_status", {})
         assert r["kind"] == "status" and r["payload"]["write_supported"] is False
-        r = exchange(process, scope, 6, "write", {})
+        r = exchange(process, scope, 7, "write", {})
         assert r["kind"] == "error" and r["payload"]["code"] == "WRITE_DISABLED"
-        r = exchange(process, scope, 7, "stop", {})
+        r = exchange(process, scope, 8, "stop", {})
         assert r["kind"] == "status" and r["payload"]["state"] == "STOPPED"
-        r = exchange(process, scope, 8, "shutdown", {})
+        r = exchange(process, scope, 9, "shutdown", {})
         assert r["payload"]["shutdown"] is True
         process.stdin.close()
         code = process.wait(timeout=5)
         if code != 0:
             stderr = process.stderr.read().decode("utf-8", errors="replace") if process.stderr else ""
             raise RuntimeError(f"worker exited with {code}: {stderr[-2000:]}")
-        print("bacnet_c_worker_ipc_smoke=passed lifecycle=initialize/configure/start/status/stop/shutdown secret_rejected=1 write_disabled=1")
+        print("bacnet_c_worker_ipc_smoke=passed lifecycle=initialize/configure/start/status/stop/shutdown secret_rejected=1 invalid_ipv4_rejected=1 write_disabled=1")
         return 0
     finally:
         if process.poll() is None:
