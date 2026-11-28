@@ -153,13 +153,13 @@ class BacnetCWorkerPointAdapter:
             except Exception:
                 pass
         generation = self._worker_generations[key] + 1
-        # Advance the generation before spawn: a failed restart attempt must
-        # never permit a late response from the previous process generation.
+        # Advance generation and consume the attempt before spawn: even a
+        # failed spawn is fenced and cannot create an unbounded rapid retry loop.
         self._worker_generations[key] = generation
-        worker = self._spawn_worker(key, generation)
-        self._workers[key] = worker
         self._restart_attempts[key] = attempts + 1
         self._restart_not_before[key] = time.monotonic() + delay
+        worker = self._spawn_worker(key, generation)
+        self._workers[key] = worker
         return worker
 
     def _read_with_recovery(self, key: tuple[str, int, int], request: dict[str, Any]):
