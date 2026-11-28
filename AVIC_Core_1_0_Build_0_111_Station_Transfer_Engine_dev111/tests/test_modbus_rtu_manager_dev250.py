@@ -23,7 +23,7 @@ def _core_with_project(tmp_path, monkeypatch):
             captured.update(kwargs)
 
     if monkeypatch is not None:
-        monkeypatch.setattr(manager_module, "RustDriverPointAdapter", FakeCAdapter)
+        monkeypatch.setattr(manager_module, "NativeWorkerPointAdapter", FakeCAdapter)
     core = CoreApplication(tmp_path / "data", c_worker_command=executable)
     platform = Platform(name="AVIC Platform")
     project = Project(name="RTU Project", platform_id=platform.id)
@@ -129,7 +129,7 @@ def test_modbus_rtu_manager_rejects_non_c_engine(tmp_path, monkeypatch):
 
 def test_modbus_rtu_point_adapter_polls_through_c_worker_contract(tmp_path, monkeypatch):
     from avic_core.domain.models import Device, Point, PointQuality
-    from avic_core.drivers import rust_point_adapter as adapter_module
+    from avic_core.drivers import native_worker_point_adapter as adapter_module
 
     calls = {}
 
@@ -153,7 +153,7 @@ def test_modbus_rtu_point_adapter_polls_through_c_worker_contract(tmp_path, monk
         def close(self):
             self.started = False
 
-    monkeypatch.setattr(adapter_module, "RustDriverWorker", FakeWorker)
+    monkeypatch.setattr(adapter_module, "NativeDriverWorker", FakeWorker)
     core = CoreApplication(tmp_path / "runtime")
     platform = Platform(name="AVIC Platform")
     project = Project(name="RTU runtime", platform_id=platform.id)
@@ -173,8 +173,8 @@ def test_modbus_rtu_point_adapter_polls_through_c_worker_contract(tmp_path, monk
     )
     core.repository.save(device)
     core.repository.save(point)
-    from avic_core.drivers.rust_point_adapter import RustDriverPointAdapter
-    adapter = RustDriverPointAdapter(
+    from avic_core.drivers.native_worker_point_adapter import NativeWorkerPointAdapter
+    adapter = NativeWorkerPointAdapter(
         worker_command=["/opt/avic/avic-modbus-c-worker"], core=core,
         driver_instance_id=driver["id"], protocol="modbus-rtu",
         config={
