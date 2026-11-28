@@ -14,9 +14,9 @@ from uuid import uuid4
 import pytest
 
 from avic_core.domain.models import PointQuality
-from avic_core.drivers.mqtt_adapter import MqttPointBinding
+from avic_core.drivers.binding_contracts import MqttPointBinding
 from avic_core.drivers.mqtt_c_worker_adapter import MqttCWorkerPointAdapter
-from avic_core.drivers.rust_worker import RustDriverWorker, RustWorkerError
+from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
 
 WORKER = os.environ.get("AVIC_MQTT_C_WORKER")
 
@@ -45,7 +45,7 @@ def _config(port: int):
 
 
 def test_mqtt_paho_c_worker_ipc_handshake_and_shutdown():
-    worker = RustDriverWorker(
+    worker = NativeDriverWorker(
         [str(_worker())], installation_id="install-ci",
         project_id="project-ci", station_id="station-ci",
         driver_instance_id="driver-ci", generation=1, timeout_seconds=5,
@@ -73,7 +73,7 @@ def test_mqtt_paho_c_worker_ipc_handshake_and_shutdown():
     ],
 )
 def test_mqtt_paho_c_worker_rejects_unsupported_or_invalid_configuration(field, value):
-    worker = RustDriverWorker(
+    worker = NativeDriverWorker(
         [str(_worker())], installation_id="install-ci",
         project_id="project-ci", station_id="station-ci",
         driver_instance_id="driver-negative-ci", generation=1, timeout_seconds=5,
@@ -83,7 +83,7 @@ def test_mqtt_paho_c_worker_rejects_unsupported_or_invalid_configuration(field, 
         config["bindings"][0]["qos"] = value
     else:
         config[field] = value
-    with pytest.raises(RustWorkerError, match="MQTT C Worker accepts"):
+    with pytest.raises(NativeWorkerError, match="MQTT C Worker accepts"):
         worker.start(config)
     assert worker.diagnostics()["process_alive"] is False
 
