@@ -263,7 +263,8 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
        !intval(r,"sequence",&seq)||seq<=0||!json_is_object(p)||!uuid_ok(strval(r,"message_id")))return 0;
     if(!w->initialized){if(strcmp(kind,"initialize")||!same_scope(w,r))return 0;w->initialized=1;}
     else if(!scope_ok(w,r))return 0;
-    if((uint64_t)seq<=w->incoming_sequence)return 0;w->incoming_sequence=(uint64_t)seq;
+    if ((uint64_t)seq <= w->incoming_sequence) return 0;
+    w->incoming_sequence = (uint64_t)seq;
     const char *out_kind="error";json_t *out=NULL;
     if(!strcmp(kind,"initialize")){out_kind="initialized";out=json_pack("{s:s,s:i,s:s}","protocol","avic.driver.ipc","version",1,"worker_version","0.1.0");}
     else if(!strcmp(kind,"configure")){
@@ -290,7 +291,9 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
     else if(!strcmp(kind,"shutdown")){if(w->started)stop_stack(w);w->started=0;*exit_after=1;out_kind="status";out=json_pack("{s:s,s:b}","state","STOPPED","shutdown",1);}
     else if(!strcmp(kind,"write")||!strcmp(kind,"write_point"))out=error_payload("WRITE_DISABLED","BACnet C Worker v1 is read-only");
     else out=error_payload("UNKNOWN_COMMAND","Unsupported IPC command");
-    if(!out)return 0;json_t *reply=response(w,r,out_kind,out);if(!reply)return 0;
+    if (!out) return 0;
+    json_t *reply = response(w, r, out_kind, out);
+    if (!reply) return 0;
     int ok=write_frame(reply);json_decref(reply);return ok;
 }
 int main(int argc,char **argv) {
