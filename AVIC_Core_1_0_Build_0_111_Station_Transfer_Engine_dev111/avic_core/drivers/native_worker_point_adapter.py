@@ -74,7 +74,9 @@ class NativeWorkerPointAdapter:
             supplied_unit_ids = self._config.get("unit_ids")
             if supplied_unit_ids is not None:
                 if (not isinstance(supplied_unit_ids, (list, tuple))
-                        or sorted(set(supplied_unit_ids)) != resolved_unit_ids):
+                        or any(type(value) is not int or not 1 <= value <= 247 for value in supplied_unit_ids)
+                        or len(set(supplied_unit_ids)) != len(supplied_unit_ids)
+                        or sorted(supplied_unit_ids) != resolved_unit_ids):
                     raise NativeWorkerConfigurationError("Modbus RTU worker Unit ID allowlist must exactly match configured bindings")
             self._config["unit_ids"] = resolved_unit_ids
             self._worker_config["unit_ids"] = resolved_unit_ids
