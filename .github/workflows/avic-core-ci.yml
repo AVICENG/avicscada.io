@@ -78,8 +78,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Rust protocol-engine pilot removed by AVIC C-only driver policy.
-  # Protocol workers are built and tested from their native C targets below.
+  # No Rust protocol engine is built. All field protocol workers are compiled from native C targets below.
 
   c-libmodbus-worker-linux:
     name: C libmodbus Worker / Ubuntu
@@ -100,7 +99,7 @@ jobs:
           sudo apt-get install -y build-essential cmake pkg-config libmodbus-dev libjansson-dev uuid-dev
 
       - name: Configure C Worker
-        run: cmake -S rust/avic-communication-engine/c-worker -B build/c-modbus-worker -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S native-workers/c-worker -B build/c-modbus-worker -DCMAKE_BUILD_TYPE=Release
 
       - name: Build C Worker
         run: cmake --build build/c-modbus-worker --config Release --parallel 2
@@ -135,7 +134,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake pkg-config libmodbus-dev libjansson-dev uuid-dev
       - name: Configure C Worker with memory and undefined-behavior sanitizers
-        run: cmake -S rust/avic-communication-engine/c-worker -B build/c-modbus-worker-sanitized -DCMAKE_BUILD_TYPE=Debug -DAVIC_ENABLE_SANITIZERS=ON
+        run: cmake -S native-workers/c-worker -B build/c-modbus-worker-sanitized -DCMAKE_BUILD_TYPE=Debug -DAVIC_ENABLE_SANITIZERS=ON
       - name: Build sanitized C Worker
         run: cmake --build build/c-modbus-worker-sanitized --parallel 2
       - name: Set up Python for protocol acceptance
@@ -179,7 +178,7 @@ jobs:
 
       - name: Configure Windows C Worker
         shell: msys2 {0}
-        run: cmake -S rust/avic-communication-engine/c-worker -B build/c-modbus-worker -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S native-workers/c-worker -B build/c-modbus-worker -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       - name: Build Windows C Worker
         shell: msys2 {0}
@@ -240,7 +239,7 @@ jobs:
           persist-credentials: false
 
       - name: Configure pinned Steve Karg BACnet Stack
-        run: cmake -S rust/avic-communication-engine/bacnet-stack-probe -B build/bacnet-stack-probe -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S native-workers/bacnet-stack-probe -B build/bacnet-stack-probe -DCMAKE_BUILD_TYPE=Release
 
       - name: Build BACnet Stack and AVIC probe
         run: cmake --build build/bacnet-stack-probe --config Release --parallel 2
@@ -298,7 +297,7 @@ jobs:
             mingw-w64-ucrt-x86_64-python
       - name: Configure BACnet/IP C Worker (Linux)
         if: runner.os == 'Linux'
-        run: cmake -S rust/avic-communication-engine/bacnet-c-worker -B build/bacnet-c-worker -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S native-workers/bacnet-c-worker -B build/bacnet-c-worker -DCMAKE_BUILD_TYPE=Release
       - name: Build BACnet/IP C Worker (Linux)
         if: runner.os == 'Linux'
         run: cmake --build build/bacnet-c-worker --config Release --parallel 2
@@ -309,7 +308,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
-          cmake -G Ninja -S rust/avic-communication-engine/bacnet-c-worker -B build/bacnet-c-worker -DCMAKE_BUILD_TYPE=Release
+          cmake -G Ninja -S native-workers/bacnet-c-worker -B build/bacnet-c-worker -DCMAKE_BUILD_TYPE=Release
           cmake --build build/bacnet-c-worker --parallel 2
           ctest --test-dir build/bacnet-c-worker --output-on-failure
       - name: Test BACnet C Worker IPC lifecycle (Linux)
@@ -351,7 +350,7 @@ jobs:
       - name: Install native dependencies
         run: sudo apt-get update && sudo apt-get install -y libjansson-dev uuid-dev
       - name: Configure BACnet C Worker with sanitizers
-        run: cmake -S rust/avic-communication-engine/bacnet-c-worker -B build/bacnet-c-worker-sanitizers -DCMAKE_BUILD_TYPE=Debug -DAVIC_ENABLE_SANITIZERS=ON
+        run: cmake -S native-workers/bacnet-c-worker -B build/bacnet-c-worker-sanitizers -DCMAKE_BUILD_TYPE=Debug -DAVIC_ENABLE_SANITIZERS=ON
       - name: Build BACnet C Worker and codec tests
         run: cmake --build build/bacnet-c-worker-sanitizers --parallel 2
       - name: Run typed codec tests with ASan/UBSan/LSan
@@ -383,7 +382,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Configure BACnet Stack and AVIC probe with sanitizers
-        run: cmake -S rust/avic-communication-engine/bacnet-stack-probe -B build/bacnet-stack-probe-sanitized -DCMAKE_BUILD_TYPE=Debug -DAVIC_ENABLE_SANITIZERS=ON
+        run: cmake -S native-workers/bacnet-stack-probe -B build/bacnet-stack-probe-sanitized -DCMAKE_BUILD_TYPE=Debug -DAVIC_ENABLE_SANITIZERS=ON
       - name: Build sanitized BACnet Stack probe
         run: cmake --build build/bacnet-stack-probe-sanitized --parallel 2
       - name: Run BACnet codec self-tests under sanitizers
@@ -419,7 +418,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Configure pinned Eclipse Paho MQTT C
-        run: cmake -S rust/avic-communication-engine/mqtt-paho-c-probe -B build/mqtt-paho-c-probe -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S native-workers/mqtt-paho-c-probe -B build/mqtt-paho-c-probe -DCMAKE_BUILD_TYPE=Release
       - name: Build Paho async C probe
         run: cmake --build build/mqtt-paho-c-probe --config Release --parallel 2
       - name: Run Paho async lifecycle self-test
@@ -442,7 +441,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake pkg-config libjansson-dev uuid-dev mosquitto mosquitto-clients
       - name: Configure Paho MQTT C Worker
-        run: cmake -S rust/avic-communication-engine/mqtt-c-worker -B build/mqtt-c-worker -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S native-workers/mqtt-c-worker -B build/mqtt-c-worker -DCMAKE_BUILD_TYPE=Release
       - name: Build Paho MQTT C Worker
         run: cmake --build build/mqtt-c-worker --config Release --parallel 2
       - name: Install AVIC Core test dependencies
@@ -497,7 +496,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Configure Paho MQTT C Worker with MSVC
-        run: cmake -S rust/avic-communication-engine/mqtt-c-worker -B build/mqtt-c-worker -A x64
+        run: cmake -S native-workers/mqtt-c-worker -B build/mqtt-c-worker -A x64
       - name: Build Paho MQTT C Worker
         run: cmake --build build/mqtt-c-worker --config Release --parallel 2
       - name: Install AVIC Core test dependencies
@@ -582,7 +581,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake git libmbedtls-dev
       - name: Configure open62541 with Mbed TLS
-        run: cmake -S rust/avic-communication-engine/opcua-native-probe -B build/opcua-native-probe -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S native-workers/opcua-native-probe -B build/opcua-native-probe -DCMAKE_BUILD_TYPE=Release
       - name: Build native OPC UA probe
         run: cmake --build build/opcua-native-probe --config Release --parallel 2
       - name: Run NodeId self-tests
@@ -613,7 +612,7 @@ jobs:
             mingw-w64-ucrt-x86_64-mbedtls
       - name: Configure open62541 with Mbed TLS
         shell: msys2 {0}
-        run: cmake -S rust/avic-communication-engine/opcua-native-probe -B build/opcua-native-probe -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S native-workers/opcua-native-probe -B build/opcua-native-probe -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build native OPC UA probe
         shell: msys2 {0}
         run: cmake --build build/opcua-native-probe --parallel 2
