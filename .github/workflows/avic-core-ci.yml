@@ -349,6 +349,15 @@ jobs:
       - name: Test BACnet C Worker IPC lifecycle (Linux)
         if: runner.os == 'Linux'
         run: python tools/bacnet_c_worker_ipc_smoke.py build/bacnet-c-worker/avic-bacnet-c-worker
+      - name: Build upstream BACnet/IP simulator for actual C Worker
+        if: runner.os == 'Linux'
+        run: make -C build/bacnet-c-worker/_deps/bacnet_stack-src/apps BACDL=bip server.all
+      - name: Test actual BACnet C Worker ReadProperty ACK and Error
+        if: runner.os == 'Linux'
+        run: >-
+          python tools/bacnet_c_worker_simulator_integration.py
+          --server build/bacnet-c-worker/_deps/bacnet_stack-src/bin/bacserv
+          --worker build/bacnet-c-worker/avic-bacnet-c-worker
       - name: Test BACnet C Worker IPC lifecycle (Windows UCRT64)
         if: runner.os == 'Windows'
         shell: msys2 {0}
