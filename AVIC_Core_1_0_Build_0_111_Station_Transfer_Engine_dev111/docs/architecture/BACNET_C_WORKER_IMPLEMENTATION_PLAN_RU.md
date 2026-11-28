@@ -1,0 +1,82 @@
+# AVIC — план реализации BACnet/IP C Worker
+
+Дата: 28.11.2026  
+Ветка: `drivers/bacnet-ip-c-worker-dev278`
+
+## Цель
+
+Перенести BACnet/IP протокольную работу в отдельный нативный C11 Worker на базе Steve Karg BACnet Stack. Python остаётся только в Driver Manager, супервизии процесса, IPC и публикации в Point Runtime. Старые Python/Rust пути не удаляются до подтверждённого parity.
+
+## Текущая исходная точка
+
+- `bacnet-stack-probe` — диагностический C probe; сборка Linux/Windows проходит.
+- Linux `bacserv` подтвердил ReadProperty ACK и Error.
+- Probe пока не является AVIC IPC Worker и не подключён к Driver Manager.
+- Rust BACnet worker делает discovery + чтение Object_List/свойств всего устройства на каждый poll. Для большого устройства это лишний трафик и неприемлемая основа для масштабирования.
+- Python BACnet adapter читает отдельные свойства по bindings, но пока не использует новый C Worker.
+- DEV276: CI run `46167566556` завершён успешно, 22/22 jobs.
+- DEV277: Linux ASan/UBSan/LeakSanitizer job `141055964334` в run `46169356314` завершилась успешно. Полный DEV277 workflow на момент фиксации ещё выполняет Windows Python jobs.
+
+## Целевая граница C Worker
+
+Один процесс на DriverInstance, один IPC v1 scope и generation. Никакого доступа к Point Runtime из C процесса.
+
+### IPC lifecycle
+
+1. `initialize`: проверить contract/version, UUID worker_id, scope и generation.
+2. `configure`: принять только BACnet/IP transport settings; секреты в конфигурации запрещены.
+3. `start`: инициализировать стек/UDP datalink; подтвердить RUNNING только после успешной инициализации.
+4. `read`: выполнить ограниченную транзакцию ReadProperty для одного объекта/свойства.
+5. `discover`: отдельная команда обнаружения; в следующем этапе — асинхронные `device_discovered` события с монотонной sequence.
+6. `stop`/`shutdown`: остановить приём, закрыть datalink и освободить все ресурсы; повторный start должен быть предсказуемым.
+
+Worker обязан отклонять replay/out-of-order sequence, чужие scope/generation, неверную версию IPC, malformed/oversized frames, секретные поля и неподдерживаемые команды. Запись BACnet запрещена.
+
+## Этапы реализации
+
+### DEV278-A — IPC + ReadProperty vertical slice
+
+- Отдельные каталоги `bacnet-c-worker/src` и `CMakeLists.txt`; не смешивать BACnet с libmodbus Worker.
+- Повторно использовать Steve Karg Stack из закреплённого commit и Jansson для IPC.
+- Реализовать IPC v1 framing/identity/sequence/generation, configure/start/stop/shutdown.
+- ReadProperty: direct IPv4 endpoint, Device Instance, object type/instance, property id, optional array index, bounded timeout.
+- Возвращать типизированное значение и transport/protocol diagnostics; Error/Abort/Reject/timeout различать, не превращать в GOOD.
+- Начальный поддерживаемый набор значений: Boolean, Unsigned, Signed, Real, Double, Enumerated, CharacterString, BitString. Неизвестные/неподдержанные application tags возвращать как явную ошибку декодирования, не угадывать тип.
+- Подключить к Driver Manager как `engine=c` только после тестов C IPC и адаптера.
+- Сохранить Python/Rust как явно выбранные временные варианты, без скрытого fallback.
+
+### DEV278-B — Discovery и point polling
+
+- Who-Is/I-Am discovery с bounded диапазоном/таймаутом и лимитом результатов.
+- Асинхронные discovery events; ограниченная очередь, критические события не терять молча.
+- Discovery отделить от cyclic polling.
+- Polling читает только заданные bindings, а не полный Object_List каждого устройства на каждом цикле.
+- Добавить статусные свойства и quality mapping: out_of_service → DISABLED; fault → BAD_COMMUNICATION; overridden → UNCERTAIN; неполные/неизвестные flags → UNCERTAIN. in_alarm передавать Alarm Manager отдельно.
+- Сохранять timestamp, protocol status и качество раздельно.
+
+### DEV278-C — надёжность и производительность
+
+- APDU negotiation, RPM с fallback на RP, segmentation только после подтверждения negotiated limits.
+- TSM invoke-id lifecycle, duplicate/late replies, cancellation и timeout.
+- Reconnect/backoff без повторного выполнения физически опасных действий; Worker read-only.
+- Ограничения на число устройств, bindings, inflight transactions, UDP payload и память.
+- Проверки malformed BVLC/NPDU/APDU, fuzzing парсеров, ASan/UBSan/LeakSanitizer.
+- Windows/Linux CI, затем ARM64, soak и аппаратная приёмка.
+
+## Обязательные тесты
+
+- IPC handshake, invalid version, invalid UUID, scope mismatch, stale generation, replayed sequence.
+- Configure с секретным полем, неверными IP/портом/timeout и повторная конфигурация во время RUNNING.
+- ReadProperty ACK для каждого поддерживаемого типа; BACnet Error, Abort, Reject, timeout, malformed/truncated ACK.
+- Неверный Device Instance, неверный object/property id, array index и поздний ответ после timeout.
+- Stop/shutdown во время ожидания; отсутствие утечек и зависшего процесса.
+- Point Runtime: GOOD только при корректном ответе и корректном декодировании; потеря связи переводит качество в BAD_COMMUNICATION; неизвестные status flags не становятся GOOD.
+- Windows/Linux native builds; затем интеграционные тесты на реальном контроллере с моделью/firmware и сетевым журналом.
+
+## Ограничения до завершения
+
+До закрытия DEV278-A BACnet C Worker не считается интегрированным. До DEV278-B нельзя заявлять discovery event stream и масштабируемый point polling. До DEV278-C и hardware acceptance нельзя заявлять промышленную готовность, RPM/segmentation parity или аппаратно подтверждённую надёжность.
+
+## Правило миграции
+
+Старые реализации не удалять и не менять default engine на C до успешных parity tests, регрессии всех запусков, подтверждённого quality mapping и аппаратной приёмки. Ни один отказ C Worker не должен незаметно переключать драйвер на другой протокольный runtime.
