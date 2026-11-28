@@ -31,6 +31,22 @@ FetchContent_MakeAvailable(bacnet_stack)
 
 add_executable(avic-bacnet-stack-probe src/main.c)
 target_link_libraries(avic-bacnet-stack-probe PRIVATE bacnet-stack)
+
+option(AVIC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+if(AVIC_ENABLE_SANITIZERS)
+  if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-stack-probe PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-stack-probe PRIVATE
+      -fsanitize=address,undefined)
+    if(TARGET bacnet-stack)
+      target_compile_options(bacnet-stack PRIVATE
+        -fsanitize=address,undefined -fno-omit-frame-pointer)
+    endif()
+  else()
+    message(FATAL_ERROR "AVIC_ENABLE_SANITIZERS requires GCC or Clang")
+  endif()
+endif()
 # The pinned upstream stack uses getenv() in its platform layer. Suppress
 # only MSVC's CRT deprecation diagnostic for this third-party header/API;
 # keep /W4 /WX enabled for AVIC-owned probe code.
