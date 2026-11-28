@@ -266,14 +266,18 @@ def test_modbus_worker_recovery_is_bounded_and_generation_fenced(monkeypatch):
     )
     workers[0].alive = False
     workers[0].started = False
+    clock = {"now": 100.0}
+    monkeypatch.setattr(module.time, "monotonic", lambda: clock["now"])
 
-    # First recovery is attempted immediately; subsequent failures use 250/500 ms backoff.
+    # First recovery is immediate; failed spawns schedule 250 ms then 500 ms.
     adapter.poll_once()
     assert adapter.diagnostics()["recovery"]["restart_attempts"] == 1
-    adapter._next_restart_at = 0.0
+    assert adapter._next_restart_at == 100.25
+    clock["now"] = 100.25
     adapter.poll_once()
     assert adapter.diagnostics()["recovery"]["restart_attempts"] == 2
-    adapter._next_restart_at = 0.0
+    assert adapter._next_restart_at == 100.75
+    clock["now"] = 100.75
     adapter.poll_once()
     diagnostics = adapter.diagnostics()["recovery"]
     assert diagnostics["restart_attempts"] == 3
@@ -285,4 +289,45 @@ def test_modbus_worker_recovery_is_bounded_and_generation_fenced(monkeypatch):
     # Exhaustion is fail-closed: no fourth spawn is attempted.
     adapter.poll_once()
     assert len(workers) == 4
+    adapter.close()
+
+
+def test_modbus_worker_restarts_when_ipc_reader_is_fenced_even_if_process_is_alive(monkeypatch):
+    core = FakeCore()
+    workers = []
+
+    class FencedWorker(FakeWorker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.generation = kwargs["generation"]
+            self.alive = True
+            self.started = True
+            self.reader_failed = len(workers) == 0
+            workers.append(self)
+
+        def diagnostics(self):
+            return {
+                "process_alive": self.alive,
+                "started": self.started,
+                "reader_failed": self.reader_failed,
+            }
+
+        def close(self):
+            self.closed = True
+            self.alive = False
+            self.started = False
+
+    monkeypatch.setattr(module, "RustDriverWorker", FencedWorker)
+    adapter = make_adapter(
+        core, "modbus-tcp",
+        {"host": "192.0.2.10", "port": 502, "unit_id": 1, "timeout": 2.0},
+        [{"point_id": "point-1", "function": 3, "address": 100,
+          "count": 1, "data_type": "uint16"}],
+    )
+    result = adapter.poll_once()
+    assert result["success_count"] == 1
+    assert len(workers) == 2
+    assert workers[0].closed is True
+    assert workers[1].generation == workers[0].generation + 1
+    assert adapter.diagnostics()["recovery"]["restart_count"] == 1
     adapter.close()
