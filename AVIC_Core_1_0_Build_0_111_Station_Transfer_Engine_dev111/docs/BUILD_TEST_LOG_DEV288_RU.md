@@ -76,3 +76,17 @@
 
 
 Дополнительно удалён optional Python dependency `paho-mqtt` из `pyproject.toml`: MQTT field runtime использует только Paho C Worker. В `test_driver_language_policy_dev286.py` добавлен guard, который проверяет отсутствие импортируемых legacy adapter modules и отсутствие `paho-mqtt` в packaging dependencies.
+
+
+## Диагностика первого DEV287 CI прогона и MQTT исправление
+
+PR #22 CI run `46181993481` завершился failure. Все нативные Modbus/BACnet builds и sanitizer jobs прошли; Python jobs падали на устаревшем импорте `NativeWorkerConfigurationError` из удалённого `rust_point_adapter.py`. В DEV288 тест batch planner перенаправлен на `native_worker_point_adapter.py`.
+
+Два MQTT Mosquitto integration tests также не получили sample в Point Runtime. Broker log подтверждал, что C Worker был подписан на topic, broker отправил PUBLISH подписчику и получил PUBACK. Причина была в Core adapter: после удаления импорта legacy `MqttPointAdapter` метод `MqttCWorkerPointAdapter._extract` всё ещё делегировал payload decoding этому старому классу. Это приводило к ошибке при обработке каждого sample, несмотря на успешную MQTT доставку.
+
+Исправлено:
+- JSON/raw payload decoding, nested `value_path`, numeric scale/offset и finite checks реализованы непосредственно в `MqttCWorkerPointAdapter`;
+- удалена зависимость от `MqttPointAdapter`;
+- интеграционные assertions теперь включают `adapter.diagnostics()`, если sample не достиг Point Runtime.
+
+Это исправление адресует установленную причину; успешное прохождение Mosquitto acceptance ещё не подтверждено новым CI DEV288.
