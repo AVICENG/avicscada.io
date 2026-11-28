@@ -39,3 +39,44 @@
 - `RustDriverPointAdapter` всё ещё содержит исторические ветви BACnet и KNX, несмотря на то, что текущий DriverManager маршрутизирует BACnet в BACnet C Worker, KNX — в xknx, Modbus — в C Worker.
 - Универсальный supervisor всё ещё называется `RustDriverWorker`; имя историческое и вводит в заблуждение, хотя сам модуль управляет subprocess/IPC и не реализует протокол.
 - Старые Python adapter modules содержат как binding dataclasses, так и прежние протокольные реализации. Binding dataclasses уже вынесены, но файлы пока не удалены.
+
+
+## Продолжение DEV287 — выделение Native Worker и Modbus adapter
+
+В ветке дополнительно выполнены следующие изменения:
+
+1. Добавлен `avic_core/drivers/native_worker.py`:
+   - универсальный subprocess/IPC supervisor переименован в `NativeDriverWorker`;
+   - исключение переименовано в `NativeWorkerError`;
+   - диагностические сообщения и имена потоков больше не называют процесс Rust Worker;
+   - модуль не реализует полевые протоколы, он обслуживает жизненный цикл native worker.
+2. BACnet C Worker и MQTT C Worker переведены на `NativeDriverWorker`.
+3. Добавлен `avic_core/drivers/native_worker_point_adapter.py`:
+   - адаптер поддерживает только Modbus TCP/RTU;
+   - удалены из нового адаптера ветви BACnet и KNX;
+   - используется нейтральный `decode_registers`;
+   - один DriverInstance соответствует одному изолированному C Worker;
+   - transport/read error помечает точки BAD_COMMUNICATION, но сам по себе не перезапускает живой процесс;
+   - новый процесс запускается только после подтверждения, что предыдущий процесс завершён;
+   - generation увеличивается перед созданием нового процесса;
+   - задержки перезапуска: 250/500/1000 мс, затем circuit-open с медленной пробой раз в 60 секунд; счётчик подряд неудачных запусков ограничен тремя.
+4. `DriverManagerService` переключён с исторического смешанного `RustDriverPointAdapter` на `NativeWorkerPointAdapter` для Modbus TCP/RTU.
+5. BACnet C Worker и MQTT C Worker больше не импортируют supervisor из `rust_worker.py`. MQTT C Worker также переведён на нейтральные `MqttPointBinding` и `mqtt_topic_matches`, не импортирует legacy Python/Paho adapter.
+6. Обновлены regression tests Modbus C Worker, RTU manager, batch planner, MQTT C Worker и supervisor.
+7. Добавлены проверки `tests/test_native_worker_point_adapter_dev287.py`: пакетное чтение contiguous points, публикация GOOD, отсутствие рестарта при транспортной ошибке живого процесса, reaping старого процесса до старта следующего generation.
+
+## Текущий охват и незавершённая очистка
+
+- `DriverManagerService` больше не зависит от binding dataclasses из старых Python Modbus/BACnet/MQTT adapter modules.
+- Modbus C Worker путь менеджера использует новый adapter только для Modbus TCP/RTU.
+- BACnet C Worker и MQTT C Worker используют нейтральный supervisor.
+- Старый `rust_point_adapter.py` и `rust_worker.py` ещё присутствуют для исторических тестов/совместимости; их дальнейшее удаление допустимо только после переноса всех тестов и call sites.
+- Старые Python Modbus/BACnet/MQTT protocol clients и Python BACnet discovery/network code ещё не удалены. Их зависимости должны быть разделены между инженерным discovery/tooling и field runtime до удаления.
+- Rust protocol source tree пока не удалён. Отдельный аудит Cargo, CI, scripts, package data и tests необходим, чтобы убрать только протокольные Rust реализации, не затронув C Worker source directories.
+
+## Проверки
+
+- Regression tests добавлены/перенаправлены, но локальный pytest не запускался.
+- DEV287 CI ещё не запускался; PR пока не создан.
+- DEV286 CI run `46180957021` на предыдущем PR остаётся в очереди на момент этой записи; он не является проверкой DEV287.
+- Hardware acceptance и длительный soak не выполнялись.
