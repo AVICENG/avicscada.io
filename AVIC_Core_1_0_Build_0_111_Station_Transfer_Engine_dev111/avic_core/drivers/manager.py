@@ -20,7 +20,7 @@ from avic_core.drivers.bacnet_c_worker_adapter import BacnetCWorkerPointAdapter
 from avic_core.drivers.knx_adapter import KnxPointAdapter, KnxPointBinding
 from avic_core.drivers.mqtt_c_worker_adapter import MqttCWorkerPointAdapter
 from avic_core.network.knx_tunneling import KnxTunnelingSession
-from avic_core.drivers.rust_point_adapter import RustDriverPointAdapter
+from avic_core.drivers.native_worker_point_adapter import NativeWorkerPointAdapter
 from avic_core.drivers.serial_port_lease import SerialPortLease
 
 
@@ -201,7 +201,7 @@ class DriverManagerService:
         worker_config = dict(cfg)
         worker_config["project_id"] = project_id
         worker_config["station_id"] = instance.station_id
-        return RustDriverPointAdapter(
+        return NativeWorkerPointAdapter(
             worker_command=[self._c_worker_command], core=core,
             driver_instance_id=instance.id, protocol=protocol,
             config=worker_config, bindings=bindings,
@@ -237,7 +237,7 @@ class DriverManagerService:
         if not cfg.get("host") or not isinstance(cfg.get("bindings"), list) or not cfg["bindings"]:
             raise ValueError("Для Modbus TCP требуются host и непустой bindings")
         bindings = [ModbusTcpPointBinding(**item) for item in cfg["bindings"]]
-        # Protocol I/O is C-only. RustDriverPointAdapter is retained solely as
+        # Protocol I/O is C-only. NativeWorkerPointAdapter is retained solely as
         # the historical process-supervisor wrapper around the native C Worker.
         return self._build_c_modbus_adapter(
             core, instance, cfg, [asdict(item) for item in bindings]
