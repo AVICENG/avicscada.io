@@ -299,6 +299,38 @@ jobs:
           --server build/bacnet-stack-probe/_deps/bacnet_stack-src/bin/bacserv
           --probe build/bacnet-stack-probe/avic-bacnet-stack-probe
 
+  bacnet-stack-sanitizers:
+    name: BACnet Stack C probe / ASan + UBSan + LeakSanitizer
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure BACnet Stack and AVIC probe with sanitizers
+        run: cmake -S rust/avic-communication-engine/bacnet-stack-probe -B build/bacnet-stack-probe-sanitized -DCMAKE_BUILD_TYPE=Debug -DAVIC_ENABLE_SANITIZERS=ON
+      - name: Build sanitized BACnet Stack probe
+        run: cmake --build build/bacnet-stack-probe-sanitized --parallel 2
+      - name: Run BACnet codec self-tests under sanitizers
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ctest --test-dir build/bacnet-stack-probe-sanitized --output-on-failure
+      - name: Build upstream Steve Karg BACnet/IP server simulator
+        run: make -C build/bacnet-stack-probe-sanitized/_deps/bacnet_stack-src/apps BACDL=bip server.all
+      - name: Test BACnet ReadProperty ACK and Error under sanitizers
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: >-
+          python tools/bacnet_stack_server_integration.py
+          --server build/bacnet-stack-probe-sanitized/_deps/bacnet_stack-src/bin/bacserv
+          --probe build/bacnet-stack-probe-sanitized/avic-bacnet-stack-probe
+
   paho-mqtt-c-native-probe:
     name: Eclipse Paho MQTT C native probe / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
