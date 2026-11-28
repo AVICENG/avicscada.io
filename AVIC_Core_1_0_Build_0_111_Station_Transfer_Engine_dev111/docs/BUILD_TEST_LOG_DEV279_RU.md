@@ -14,7 +14,8 @@
 6. Worker read-only: write/write_point возвращают WRITE_DISABLED.
 7. ReadProperty адресуется напрямую к заданному IPv4 endpoint и одному object/property. Раздельно обрабатываются ACK, BACnet Error, Abort, Reject, TSM timeout и общий timeout/malformed ACK.
 8. В ответе ACK пока передаётся ограниченный raw application payload в hex. Это промежуточный transport payload, НЕ типизированная точка и НЕ значение Point Runtime.
-9. Добавлены Linux/Windows UCRT64 native build jobs и IPC lifecycle smoke test. В smoke test проверяются correlation/sequence/identity, секретное поле, старт/стоп и запрет записи.
+9. Добавлены Linux/Windows UCRT64 native build jobs и IPC lifecycle smoke test. В smoke test проверяются correlation/sequence/identity, секретное поле, переполненный/некорректный IPv4, старт/стоп и запрет записи.
+10. Дополнительная статическая проверка исправила обслуживание BACnet datalink timer (не чаще фактической секунды), условное освобождение TSM invoke ID, overflow-safe IPv4 parser и fail-closed проверку локального BACnet/IP endpoint после инициализации.
 
 ## Что не сделано и не заявляется
 
@@ -28,7 +29,7 @@
 
 ## Проверки
 
-- DEV279 CI запускается после обновления PR; до завершения jobs native build и smoke test считаются ожидающими проверки.
+- DEV279 CI run ожидается/в очереди после последнего commit; до завершения jobs native build и smoke test считаются ожидающими проверки.
 - Локальная сборка в этой сессии не выполнялась.
 - DEV277: на момент DEV279 ещё выполнялись 3 Windows Python matrix jobs; 20/23 jobs завершились успешно, failures не было.
 - DEV278 workflow run на момент проверки не предоставил job records; результат не объявляется успешным.
