@@ -17,7 +17,7 @@ class BacnetCWorkerConfigurationError(ValueError):
 
 
 class BacnetCWorkerPointAdapter:
-    """Read-only BACnet C Worker adapter; quality stays UNCERTAIN until flags are read."""
+    """Read-only BACnet C Worker adapter with Status_Flags quality and alarm mapping."""
 
     def __init__(
         self, *, worker_command, core, driver_instance_id: str,
