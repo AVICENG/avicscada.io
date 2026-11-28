@@ -349,6 +349,9 @@ jobs:
       - name: Test BACnet C Worker IPC lifecycle (Linux)
         if: runner.os == 'Linux'
         run: python tools/bacnet_c_worker_ipc_smoke.py build/bacnet-c-worker/avic-bacnet-c-worker
+      - name: Test BACnet C Worker fail-closed IPC negatives (Linux)
+        if: runner.os == 'Linux'
+        run: python tools/bacnet_c_worker_ipc_negative_acceptance.py build/bacnet-c-worker/avic-bacnet-c-worker
       - name: Build upstream BACnet/IP simulator for actual C Worker
         if: runner.os == 'Linux'
         run: make -C build/bacnet-c-worker/_deps/bacnet_stack-src/apps BACDL=bip server.all
@@ -362,6 +365,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: python tools/bacnet_c_worker_ipc_smoke.py build/bacnet-c-worker/avic-bacnet-c-worker.exe
+      - name: Test BACnet C Worker fail-closed IPC negatives (Windows UCRT64)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: python tools/bacnet_c_worker_ipc_negative_acceptance.py build/bacnet-c-worker/avic-bacnet-c-worker.exe
 
   bacnet-c-worker-sanitizers:
     name: BACnet/IP C Worker / ASan + UBSan + LeakSanitizer
@@ -391,6 +398,11 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: python tools/bacnet_c_worker_ipc_smoke.py build/bacnet-c-worker-sanitizers/avic-bacnet-c-worker
+      - name: Run fail-closed IPC negative acceptance with ASan/UBSan/LSan
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: python tools/bacnet_c_worker_ipc_negative_acceptance.py build/bacnet-c-worker-sanitizers/avic-bacnet-c-worker
 
   bacnet-stack-sanitizers:
     name: BACnet Stack C probe / ASan + UBSan + LeakSanitizer

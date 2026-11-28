@@ -101,7 +101,7 @@ def test_c_worker_reads_only_bound_properties_and_publishes_typed_values_uncerta
     app, points, driver_id = _setup(tmp_path)
     adapter = _adapter(app, driver_id, [
         _binding(points[0], 1, scale=0.1),
-        _binding(points[1], 2),
+        _binding(points[1], 2, object_type=3),
     ])
 
     result = adapter.poll_once()
