@@ -63,6 +63,54 @@ def test_mqtt_paho_c_worker_ipc_handshake_and_shutdown():
     assert worker.diagnostics()["process_alive"] is False
     assert worker.diagnostics()["exit_code"] == 0
 
+
+def test_mqtt_paho_c_worker_negotiates_supervisor_ready_and_keeps_legacy_client():
+    from avic_core.drivers.ipc import DriverEnvelope, encode_frame, read_frame
+
+    process = subprocess.Popen(
+        [str(_worker())], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, bufsize=0,
+    )
+    scope = {
+        "installation_id": "install-mqtt-ready",
+        "project_id": "project-mqtt-ready",
+        "station_id": "station-mqtt-ready",
+        "driver_instance_id": "driver-mqtt-ready",
+        "worker_id": str(uuid4()), "generation": 1,
+    }
+
+    def exchange(kind, sequence, payload):
+        envelope = DriverEnvelope(
+            contract="avic.driver.ipc", version=1, message_id=str(uuid4()),
+            kind=kind, **scope, sequence=sequence,
+            sent_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            correlation_id=None, payload=payload,
+        )
+        process.stdin.write(encode_frame(envelope))
+        process.stdin.flush()
+        response = read_frame(process.stdout)
+        assert response is not None, f"MQTT Worker closed IPC during {kind}"
+        return response
+
+    try:
+        ready = exchange("initialize", 1, {"handshake_version": 1})
+        assert ready.kind == "ready"
+        assert ready.payload == {
+            "driver_id": "mqtt",
+            "package_version": "0.1.0",
+            "ipc_contract_version": "1.0",
+            "capabilities": ["point.read", "telemetry.subscribe", "diagnostics.read"],
+        }
+        stopped = exchange("shutdown", 2, {})
+        assert stopped.kind == "status" and stopped.payload["shutdown"] is True
+        process.stdin.close()
+        assert process.wait(timeout=5) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [
