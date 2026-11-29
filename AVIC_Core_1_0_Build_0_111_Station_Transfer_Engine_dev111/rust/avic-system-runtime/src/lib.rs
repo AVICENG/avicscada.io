@@ -16,6 +16,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+use lifecycle::{transition_allowed, WorkerGeneration, WorkerLifecycleState};
 
 const IPC_QUEUE_CAPACITY: usize = 128;
 const IPC_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -220,13 +221,15 @@ struct ManagedWorker {
     writer: Option<thread::JoinHandle<()>>,
     inbound: Option<Receiver<Result<Vec<u8>, String>>>,
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
+    lifecycle_state: WorkerLifecycleState,
+    generation: WorkerGeneration,
 }
 
 impl ManagedWorker {
     fn spawn(spec: WorkerSpec) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
         let io = spawn_child_io(&spec)?;
-        Ok(Self {
+        let mut worker = Self {
             spec,
             child: io.child,
             restart_count: 0,
@@ -237,7 +240,33 @@ impl ManagedWorker {
             writer: Some(io.writer),
             inbound: Some(io.inbound),
             stderr_tail: io.stderr_tail,
-        })
+            lifecycle_state: WorkerLifecycleState::Registered,
+            generation: WorkerGeneration::INITIAL,
+        };
+        worker.transition_to(WorkerLifecycleState::Starting)?;
+        Ok(worker)
+    }
+
+    fn transition_to(
+        &mut self,
+        next: WorkerLifecycleState,
+    ) -> Result<(), SupervisorError> {
+        if !transition_allowed(self.lifecycle_state, next) {
+            return Err(SupervisorError::Ipc(format!(
+                "invalid worker lifecycle transition: {:?} -> {:?}",
+                self.lifecycle_state, next
+            )));
+        }
+        self.lifecycle_state = next;
+        Ok(())
+    }
+
+    fn lifecycle_state(&self) -> WorkerLifecycleState {
+        self.lifecycle_state
+    }
+
+    fn generation(&self) -> WorkerGeneration {
+        self.generation
     }
 
     fn status(&mut self) -> Result<WorkerStatus, SupervisorError> {
@@ -261,6 +290,9 @@ impl ManagedWorker {
             )),
             Some(exit) => {
                 self.last_exit = Some(exit);
+                if self.lifecycle_state != WorkerLifecycleState::Exited {
+                    self.transition_to(WorkerLifecycleState::Exited)?;
+                }
                 Ok(status_from(
                     &self.spec.id,
                     WorkerState::Exited,
@@ -275,6 +307,11 @@ impl ManagedWorker {
     fn stop(&mut self) -> Result<(), SupervisorError> {
         if self.stopped {
             return Ok(());
+        }
+        if self.lifecycle_state != WorkerLifecycleState::Stopping
+            && self.lifecycle_state != WorkerLifecycleState::Stopped
+        {
+            self.transition_to(WorkerLifecycleState::Stopping)?;
         }
         if self
             .child
@@ -291,6 +328,7 @@ impl ManagedWorker {
             let _ = writer.join();
         }
         self.stopped = true;
+        self.transition_to(WorkerLifecycleState::Stopped)?;
         Ok(())
     }
 
@@ -307,7 +345,11 @@ impl ManagedWorker {
             return self.status();
         }
         self.last_exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
+        if self.lifecycle_state != WorkerLifecycleState::Exited {
+            self.transition_to(WorkerLifecycleState::Exited)?;
+        }
         if self.restart_count >= self.spec.restart.max_restarts {
+            self.transition_to(WorkerLifecycleState::FailedLockout)?;
             return Ok(status_from(
                 &self.spec.id,
                 WorkerState::RestartLimitReached,
@@ -316,6 +358,7 @@ impl ManagedWorker {
                 self.last_exit,
             ));
         }
+        self.transition_to(WorkerLifecycleState::Backoff)?;
         let delay = self.spec.restart.backoff(self.restart_count);
         thread::sleep(delay);
         // The previous child has exited. Close its writer channel and join the
@@ -325,7 +368,18 @@ impl ManagedWorker {
             let _ = writer.join();
         }
         self.inbound.take();
-        let io = spawn_child_io(&self.spec)?;
+        self.transition_to(WorkerLifecycleState::Starting)?;
+        self.generation = self
+            .generation
+            .next()
+            .ok_or_else(|| SupervisorError::Ipc("worker generation exhausted".to_owned()))?;
+        let io = match spawn_child_io(&self.spec) {
+            Ok(io) => io,
+            Err(error) => {
+                self.transition_to(WorkerLifecycleState::FailedLockout)?;
+                return Err(error);
+            }
+        };
         self.child = io.child;
         self.outbound = Some(io.outbound);
         self.outbound_bytes = io.outbound_bytes;
@@ -727,6 +781,23 @@ impl WorkerSupervisor {
             .map_err(|_| SupervisorError::Ipc("worker stderr tail lock poisoned".to_owned()))?;
         let bytes: Vec<u8> = tail.iter().copied().collect();
         Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Return the policy lifecycle state. A live process remains STARTING until
+    /// a future authenticated READY handshake is integrated.
+    pub fn lifecycle_state(&self, id: &str) -> Result<WorkerLifecycleState, SupervisorError> {
+        self.workers
+            .get(id)
+            .map(ManagedWorker::lifecycle_state)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))
+    }
+
+    /// Return the monotonic process generation used by the future IPC fence.
+    pub fn generation(&self, id: &str) -> Result<u64, SupervisorError> {
+        self.workers
+            .get(id)
+            .map(|worker| worker.generation().value())
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))
     }
 
     pub fn worker_count(&self) -> usize {
