@@ -4,6 +4,7 @@
 //! It does not yet spawn processes, perform IPC handshakes, or claim a Worker
 //! READY. Those runtime integrations are deliberately separate follow-up work.
 
+use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// Lifecycle states used by the Supervisor state machine.
@@ -72,6 +73,72 @@ pub enum IdentityError {
     InvalidSha256(&'static str),
     InvalidCapability,
     IdentityMismatch(&'static str),
+    InvalidReadyPayload,
+}
+
+/// Runtime claims reported by a Worker over its private inherited IPC channel.
+/// Artifact hashes remain trusted launch-descriptor values; the child cannot attest
+/// to its own executable hash.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerReady {
+    pub driver_id: String,
+    pub package_version: String,
+    pub ipc_contract_version: String,
+    pub capabilities: BTreeSet<String>,
+}
+
+impl WorkerReady {
+    pub fn parse(payload: &Value) -> Result<Self, IdentityError> {
+        let object = payload
+            .as_object()
+            .ok_or(IdentityError::InvalidReadyPayload)?;
+        if object.len() != 4
+            || ![
+                "driver_id",
+                "package_version",
+                "ipc_contract_version",
+                "capabilities",
+            ]
+            .iter()
+            .all(|field| object.contains_key(*field))
+        {
+            return Err(IdentityError::InvalidReadyPayload);
+        }
+
+        let read_string = |field: &str| -> Result<String, IdentityError> {
+            let value = object
+                .get(field)
+                .and_then(Value::as_str)
+                .ok_or(IdentityError::InvalidReadyPayload)?;
+            if value.trim().is_empty() || value.len() > 128 {
+                return Err(IdentityError::InvalidReadyPayload);
+            }
+            Ok(value.to_owned())
+        };
+
+        let values = object
+            .get("capabilities")
+            .and_then(Value::as_array)
+            .filter(|items| !items.is_empty() && items.len() <= 128)
+            .ok_or(IdentityError::InvalidReadyPayload)?;
+        let mut capabilities = BTreeSet::new();
+        for item in values {
+            let value = item
+                .as_str()
+                .filter(|value| !value.trim().is_empty() && value.len() <= 128)
+                .ok_or(IdentityError::InvalidReadyPayload)?;
+            if !capabilities.insert(value.to_owned()) {
+                return Err(IdentityError::InvalidReadyPayload);
+            }
+        }
+
+        Ok(Self {
+            driver_id: read_string("driver_id")?,
+            package_version: read_string("package_version")?,
+            ipc_contract_version: read_string("ipc_contract_version")?,
+            capabilities,
+        })
+    }
 }
 
 impl WorkerIdentity {
@@ -94,6 +161,34 @@ impl WorkerIdentity {
             .any(|value| value.trim().is_empty())
         {
             return Err(IdentityError::InvalidCapability);
+        }
+        Ok(())
+    }
+
+    /// Verify the runtime claims against the trusted launch descriptor.
+    /// Worker ID is bound to the already-validated IPC envelope scope. Package
+    /// and executable hashes are validated from the trusted descriptor; they
+    /// are deliberately not accepted as self-reported child-process claims.
+    pub fn verify_ready(
+        &self,
+        envelope_worker_id: &str,
+        ready: &WorkerReady,
+    ) -> Result<(), IdentityError> {
+        self.validate()?;
+        if self.worker_id != envelope_worker_id {
+            return Err(IdentityError::IdentityMismatch("worker_id"));
+        }
+        if self.driver_id != ready.driver_id {
+            return Err(IdentityError::IdentityMismatch("driver_id"));
+        }
+        if self.package_version != ready.package_version {
+            return Err(IdentityError::IdentityMismatch("package_version"));
+        }
+        if self.ipc_contract_version != ready.ipc_contract_version {
+            return Err(IdentityError::IdentityMismatch("ipc_contract_version"));
+        }
+        if self.capabilities != ready.capabilities {
+            return Err(IdentityError::IdentityMismatch("capabilities"));
         }
         Ok(())
     }

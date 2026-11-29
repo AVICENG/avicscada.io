@@ -11,7 +11,9 @@ mod process_host;
 
 use epoch::SupervisorEpochLock;
 use ipc::{IpcEnvelope, WorkerScope};
-use lifecycle::{transition_allowed, WorkerGeneration, WorkerLifecycleState};
+use lifecycle::{
+    transition_allowed, WorkerGeneration, WorkerIdentity, WorkerLifecycleState, WorkerReady,
+};
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
@@ -106,6 +108,8 @@ pub struct WorkerSpec {
     pub expected_executable_sha256: String,
     /// Immutable identity expected on every IPC frame.
     pub expected_scope: WorkerScope,
+    /// Trusted build identity expected in the correlated READY response.
+    pub expected_identity: WorkerIdentity,
     pub args: Vec<OsString>,
     pub restart: RestartPolicy,
 }
@@ -184,6 +188,7 @@ pub enum SupervisorError {
     Wait(io::Error),
     Stop(io::Error),
     Ipc(String),
+    HandshakeRejected(String),
     QueueFull,
     DeadlineExceeded,
     IoThreadJoinTimeout(String),
@@ -203,6 +208,9 @@ impl std::fmt::Display for SupervisorError {
             Self::Wait(e) => write!(f, "worker wait failed: {e}"),
             Self::Stop(e) => write!(f, "worker stop failed: {e}"),
             Self::Ipc(detail) => write!(f, "worker IPC failed: {detail}"),
+            Self::HandshakeRejected(detail) => {
+                write!(f, "worker READY handshake rejected: {detail}")
+            }
             Self::QueueFull => write!(f, "worker IPC outgoing queue is full"),
             Self::DeadlineExceeded => write!(f, "worker IPC send deadline exceeded"),
             Self::IoThreadJoinTimeout(name) => {
@@ -218,7 +226,11 @@ impl std::error::Error for SupervisorError {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkerState {
+    Starting,
+    Ready,
     Running,
+    Backoff,
+    Quarantined,
     Exited,
     Stopped,
     RestartLimitReached,
@@ -276,6 +288,7 @@ struct ManagedWorker {
     inbound_sequence: u64,
     outbound_sequence: u64,
     outstanding_requests: BTreeMap<String, Instant>,
+    initialize_correlation_id: Option<String>,
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
     lifecycle_state: WorkerLifecycleState,
     generation: WorkerGeneration,
@@ -306,6 +319,7 @@ impl ManagedWorker {
             inbound_sequence: 0,
             outbound_sequence: 0,
             outstanding_requests: BTreeMap::new(),
+            initialize_correlation_id: None,
             stderr_tail: io.stderr_tail,
             lifecycle_state: WorkerLifecycleState::Registered,
             generation: initial_generation,
@@ -355,9 +369,44 @@ impl ManagedWorker {
         }
         let outstanding_ids: std::collections::BTreeSet<String> =
             self.outstanding_requests.keys().cloned().collect();
-        envelope
-            .validate_inbound_correlation(&outstanding_ids)
-            .map_err(SupervisorError::Ipc)?;
+        if let Err(error) = envelope.validate_inbound_correlation(&outstanding_ids) {
+            if self.lifecycle_state == WorkerLifecycleState::Starting
+                || self.lifecycle_state == WorkerLifecycleState::Recovering
+                || envelope.kind == "ready"
+            {
+                return Err(SupervisorError::HandshakeRejected(error));
+            }
+            return Err(SupervisorError::Ipc(error));
+        }
+
+        if self.lifecycle_state == WorkerLifecycleState::Starting
+            || self.lifecycle_state == WorkerLifecycleState::Recovering
+        {
+            if envelope.kind != "ready" {
+                return Err(SupervisorError::HandshakeRejected(
+                    "Worker sent application traffic before READY".to_owned(),
+                ));
+            }
+            if envelope.correlation_id.as_deref() != self.initialize_correlation_id.as_deref()
+                || self.initialize_correlation_id.is_none()
+            {
+                return Err(SupervisorError::HandshakeRejected(
+                    "READY is not correlated to the initial initialize request".to_owned(),
+                ));
+            }
+            let ready = WorkerReady::parse(&envelope.payload)
+                .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
+            self.spec
+                .expected_identity
+                .verify_ready(&envelope.worker_id, &ready)
+                .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
+            self.transition_to(WorkerLifecycleState::Ready)?;
+        } else if envelope.kind == "ready" {
+            return Err(SupervisorError::HandshakeRejected(
+                "duplicate or unsolicited READY message".to_owned(),
+            ));
+        }
+
         if let Some(correlation_id) = envelope.correlation_id.as_ref() {
             self.outstanding_requests.remove(correlation_id);
         }
@@ -395,6 +444,15 @@ impl ManagedWorker {
                 self.last_exit,
             ));
         }
+        if self.lifecycle_state == WorkerLifecycleState::Quarantined {
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::Quarantined,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
+        }
         if self.stopped {
             return Ok(status_from(
                 &self.spec.id,
@@ -414,13 +472,20 @@ impl ManagedWorker {
             ));
         }
         match self.child.try_wait().map_err(SupervisorError::Wait)? {
-            None => Ok(status_from(
-                &self.spec.id,
-                WorkerState::Running,
-                Some(pid),
-                self.restart_count,
-                self.last_exit,
-            )),
+            None => {
+                let state = match self.lifecycle_state {
+                    WorkerLifecycleState::Ready => WorkerState::Ready,
+                    WorkerLifecycleState::Backoff => WorkerState::Backoff,
+                    _ => WorkerState::Starting,
+                };
+                Ok(status_from(
+                    &self.spec.id,
+                    state,
+                    Some(pid),
+                    self.restart_count,
+                    self.last_exit,
+                ))
+            }
             Some(exit) => {
                 if let Some(containment) = self.containment.as_ref() {
                     containment
@@ -453,6 +518,36 @@ impl ManagedWorker {
         join_finished_thread(&mut self.writer, "stdin writer", deadline)?;
         join_finished_thread(&mut self.stdout_reader, "stdout reader", deadline)?;
         join_finished_thread(&mut self.stderr_drainer, "stderr drainer", deadline)?;
+        Ok(())
+    }
+
+    fn quarantine(&mut self) -> Result<(), SupervisorError> {
+        if self.lifecycle_state == WorkerLifecycleState::Quarantined {
+            return Ok(());
+        }
+        if self
+            .child
+            .try_wait()
+            .map_err(SupervisorError::Wait)?
+            .is_none()
+        {
+            if let Some(containment) = self.containment.as_ref() {
+                containment
+                    .terminate(&mut self.child)
+                    .map_err(SupervisorError::Stop)?;
+            } else {
+                self.child.kill().map_err(SupervisorError::Stop)?;
+            }
+        }
+        // Mark quarantine before joining I/O threads. Even if cleanup hits its
+        // bounded join deadline, the watchdog must never restart an untrusted Worker.
+        self.transition_to(WorkerLifecycleState::Quarantined)?;
+        self.stopped = true;
+        self.containment.take();
+        self.outstanding_requests.clear();
+        self.initialize_correlation_id = None;
+        self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
+        self.close_io_threads()?;
         Ok(())
     }
 
@@ -524,6 +619,7 @@ impl ManagedWorker {
         self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
         self.close_io_threads()?;
         self.outstanding_requests.clear();
+        self.initialize_correlation_id = None;
         self.next_restart_at = None;
         if self.lifecycle_state != WorkerLifecycleState::Exited {
             self.transition_to(WorkerLifecycleState::Exited)?;
@@ -589,6 +685,7 @@ impl ManagedWorker {
                 self.inbound_sequence = 0;
                 self.outbound_sequence = 0;
                 self.outstanding_requests.clear();
+                self.initialize_correlation_id = None;
                 self.stderr_tail = io.stderr_tail;
                 self.last_exit = None;
                 self.next_restart_at = None;
@@ -926,6 +1023,19 @@ fn validate_spec(spec: &WorkerSpec) -> Result<(), SupervisorError> {
     spec.expected_scope
         .validate()
         .map_err(SupervisorError::Ipc)?;
+    spec.expected_identity
+        .validate()
+        .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
+    if spec.expected_identity.worker_id != spec.expected_scope.worker_id
+        || !spec
+            .expected_identity
+            .executable_sha256
+            .eq_ignore_ascii_case(&spec.expected_executable_sha256)
+    {
+        return Err(SupervisorError::HandshakeRejected(
+            "trusted identity does not match worker scope or executable digest".to_owned(),
+        ));
+    }
     spec.restart.validate()?;
     Ok(())
 }
@@ -1181,6 +1291,9 @@ impl WorkerSupervisor {
         match sender.try_send(item) {
             Ok(()) => {
                 worker.outbound_sequence = envelope.sequence;
+                if envelope.kind == "initialize" {
+                    worker.initialize_correlation_id = Some(envelope.message_id.clone());
+                }
                 worker.outstanding_requests.insert(
                     envelope.message_id.clone(),
                     Instant::now() + DEFAULT_RESPONSE_TIMEOUT,
@@ -1230,6 +1343,10 @@ impl WorkerSupervisor {
                         // Keep ownership with the watchdog so a response timeout
                         // is recovered, not converted into a permanent stop.
                         Err(SupervisorError::DeadlineExceeded)
+                    }
+                    Err(error @ SupervisorError::HandshakeRejected(_)) => {
+                        worker.quarantine()?;
+                        Err(error)
                     }
                     Err(error) => {
                         let detail = error.to_string();
@@ -1399,7 +1516,7 @@ mod tests {
         assert!(WorkerSupervisor::new_with_state_dir(&state_dir).is_err());
         let first_status = first.start(fixture_spec("durable-worker", true)).unwrap();
         let first_generation = first.generation("durable-worker").unwrap();
-        assert_eq!(first_status.state, WorkerState::Running);
+        assert_eq!(first_status.state, WorkerState::Starting);
         drop(first);
 
         let mut second = WorkerSupervisor::new_with_state_dir(&state_dir).unwrap();
@@ -1616,6 +1733,32 @@ mod tests {
         serde_json::to_vec(&raw).unwrap()
     }
 
+    fn ready_test_frame(
+        spec: &WorkerSpec,
+        generation: u64,
+        sequence: u64,
+        correlation_id: &str,
+        payload: serde_json::Value,
+    ) -> Vec<u8> {
+        let raw = serde_json::json!({
+            "contract": "avic.driver.ipc",
+            "version": 1,
+            "message_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3e1",
+            "kind": "ready",
+            "installation_id": spec.expected_scope.installation_id,
+            "project_id": spec.expected_scope.project_id,
+            "station_id": spec.expected_scope.station_id,
+            "driver_instance_id": spec.expected_scope.driver_instance_id,
+            "worker_id": spec.expected_scope.worker_id,
+            "generation": generation,
+            "sequence": sequence,
+            "sent_at": "2026-11-29T16:40:00.123Z",
+            "correlation_id": correlation_id,
+            "payload": payload
+        });
+        serde_json::to_vec(&raw).unwrap()
+    }
+
     fn fixture_spec(id: &str, hold: bool) -> WorkerSpec {
         let test_name = if hold {
             "tests::child_process_fixture_hold"
@@ -1631,13 +1774,22 @@ mod tests {
         WorkerSpec {
             id: id.into(),
             executable,
-            expected_executable_sha256,
+            expected_executable_sha256: expected_executable_sha256.clone(),
             expected_scope: WorkerScope {
                 installation_id: "test-installation".into(),
                 project_id: "test-project".into(),
                 station_id: "test-station".into(),
                 driver_instance_id: format!("test-driver-{id}"),
                 worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+            },
+            expected_identity: WorkerIdentity {
+                worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+                driver_id: format!("test-driver-{id}"),
+                package_version: "test-fixture-1.0".into(),
+                package_sha256: "a".repeat(64),
+                executable_sha256: expected_executable_sha256.clone(),
+                ipc_contract_version: "1.0".into(),
+                capabilities: ["test.echo".to_owned()].into_iter().collect(),
             },
             args: vec![
                 "--exact".into(),
@@ -1654,10 +1806,102 @@ mod tests {
     }
 
     #[test]
+    fn ready_handshake_requires_trusted_identity_and_initialize_correlation() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("ready-worker", true);
+        let initial = supervisor.start(spec.clone()).unwrap();
+        assert_eq!(initial.state, WorkerState::Starting);
+
+        let worker = supervisor.workers.get_mut("ready-worker").unwrap();
+        let correlation = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d1";
+        worker.initialize_correlation_id = Some(correlation.to_owned());
+        worker.outstanding_requests.insert(
+            correlation.to_owned(),
+            Instant::now() + Duration::from_secs(10),
+        );
+
+        let payload = serde_json::json!({
+            "driver_id": spec.expected_identity.driver_id,
+            "package_version": spec.expected_identity.package_version,
+            "ipc_contract_version": spec.expected_identity.ipc_contract_version,
+            "capabilities": ["test.echo"]
+        });
+        let frame = ready_test_frame(&spec, 1, 1, correlation, payload);
+        worker.accept_inbound_frame(&frame).unwrap();
+
+        assert_eq!(worker.lifecycle_state(), WorkerLifecycleState::Ready);
+        assert!(worker.outstanding_requests.is_empty());
+        assert_eq!(worker.status().unwrap().state, WorkerState::Ready);
+        supervisor.stop("ready-worker").unwrap();
+    }
+
+    #[test]
+    fn ready_identity_mismatch_quarantines_worker_and_prevents_auto_restart() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("spoofed-ready-worker", true);
+        supervisor.start(spec.clone()).unwrap();
+
+        let worker = supervisor.workers.get_mut("spoofed-ready-worker").unwrap();
+        let correlation = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d2";
+        worker.initialize_correlation_id = Some(correlation.to_owned());
+        worker.outstanding_requests.insert(
+            correlation.to_owned(),
+            Instant::now() + Duration::from_secs(10),
+        );
+
+        let payload = serde_json::json!({
+            "driver_id": spec.expected_identity.driver_id,
+            "package_version": spec.expected_identity.package_version,
+            "ipc_contract_version": spec.expected_identity.ipc_contract_version,
+            "capabilities": ["point.write"]
+        });
+        let frame = ready_test_frame(&spec, 1, 1, correlation, payload);
+        assert!(matches!(
+            worker.accept_inbound_frame(&frame),
+            Err(SupervisorError::HandshakeRejected(_))
+        ));
+        worker.quarantine().unwrap();
+
+        assert_eq!(
+            supervisor.status("spoofed-ready-worker").unwrap().state,
+            WorkerState::Quarantined
+        );
+        assert!(supervisor.watchdog_tick().is_empty());
+    }
+
+    #[test]
+    fn ready_payload_rejects_unknown_fields_duplicate_and_unbounded_capabilities() {
+        let valid = serde_json::json!({
+            "driver_id": "bacnet-ip",
+            "package_version": "1.0.0",
+            "ipc_contract_version": "1.0",
+            "capabilities": ["device.read"]
+        });
+        assert!(WorkerReady::parse(&valid).is_ok());
+
+        let extra = serde_json::json!({
+            "driver_id": "bacnet-ip",
+            "package_version": "1.0.0",
+            "ipc_contract_version": "1.0",
+            "capabilities": ["device.read"],
+            "unexpected": true
+        });
+        assert!(WorkerReady::parse(&extra).is_err());
+
+        let duplicate = serde_json::json!({
+            "driver_id": "bacnet-ip",
+            "package_version": "1.0.0",
+            "ipc_contract_version": "1.0",
+            "capabilities": ["device.read", "device.read"]
+        });
+        assert!(WorkerReady::parse(&duplicate).is_err());
+    }
+
+    #[test]
     fn starts_and_stops_child_process() {
         let mut supervisor = WorkerSupervisor::new();
         let status = supervisor.start(fixture_spec("fixture", true)).unwrap();
-        assert_eq!(status.state, WorkerState::Running);
+        assert_eq!(status.state, WorkerState::Starting);
         assert!(status.pid.is_some());
         assert_eq!(
             supervisor.lifecycle_state("fixture").unwrap(),
@@ -1687,7 +1931,7 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         let restarted = supervisor.restart_if_exited("exits").unwrap();
-        assert_eq!(restarted.state, WorkerState::Running);
+        assert_eq!(restarted.state, WorkerState::Starting);
         assert_eq!(restarted.restart_count, 1);
         assert_eq!(supervisor.generation("exits").unwrap(), 2);
         assert_eq!(
@@ -1912,6 +2156,7 @@ mod tests {
             executable: Path::new("relative-worker").to_path_buf(),
             expected_executable_sha256: "0".repeat(64),
             expected_scope: fixture_spec("invalid-scope", false).expected_scope,
+            expected_identity: fixture_spec("invalid-scope", false).expected_identity,
             args: vec![],
             restart: RestartPolicy::default(),
         };
@@ -1944,11 +2189,11 @@ mod tests {
         assert_eq!(supervisor.worker_count(), 3);
         assert_eq!(
             supervisor.status("independent-a").unwrap().state,
-            WorkerState::Running
+            WorkerState::Starting
         );
         assert_eq!(
             supervisor.status("independent-b").unwrap().state,
-            WorkerState::Running
+            WorkerState::Starting
         );
 
         // Stopping one process must not stop or mutate another worker.
@@ -1958,7 +2203,7 @@ mod tests {
         );
         assert_eq!(
             supervisor.status("independent-b").unwrap().state,
-            WorkerState::Running
+            WorkerState::Starting
         );
 
         // A separate worker may exit independently while the second stays live.
@@ -1976,7 +2221,7 @@ mod tests {
 
         assert_eq!(
             supervisor.status("independent-b").unwrap().state,
-            WorkerState::Running
+            WorkerState::Starting
         );
         assert_eq!(supervisor.worker_count(), 3);
         assert_eq!(
