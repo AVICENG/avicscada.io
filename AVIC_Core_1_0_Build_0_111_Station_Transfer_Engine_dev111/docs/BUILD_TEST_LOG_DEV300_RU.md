@@ -245,3 +245,11 @@ Workflow `.github/workflows/avic-core-ci.yml` переведён с глобал
 - `read_points` теперь читает свойство Reliability (103) и не выставляет `GOOD` при отсутствующем/неподдерживаемом свойстве или при значении, отличном от `no-fault-detected` (0).
 - Существующие правила Status_Flags сохранены; неисправность Reliability понижает качество до `UNCERTAIN`.
 - Добавлены тесты для отсутствующей и faulted Reliability; ожидается повторный полный CI PR #33.
+
+
+## DEV319.5 — полный CI acceptance read-only
+
+- CI run #1235 / ID 46274437949 завершился **success: 25/25 jobs** на commit `468347850d748452a5a08df174444f4b619e0dc0`.
+- Успешны Linux/Windows BACnet C Worker native build, simulator integration, Python 3.11/3.12/3.13 Linux/Windows regression и остальные native C checks.
+- Actual C Worker write-denial scenario прошёл: команда write отвергнута кодом WRITE_DISABLED, status подтвердил write_supported=false, shutdown завершился штатно.
+- Это подтверждает simulator/CI read-only acceptance; физическое BACnet hardware acceptance остаётся отдельным шагом. PR остаётся Draft.
