@@ -2049,7 +2049,7 @@ mod tests {
         let events = supervisor.watchdog_tick();
         assert!(events
             .iter()
-            .any(|event| event.action == WatchdogAction::Restarted));
+            .any(|event| event.action == WatchdogAction::ProcessSpawned));
         supervisor.stop("watchdog-send-timeout").unwrap();
     }
 
