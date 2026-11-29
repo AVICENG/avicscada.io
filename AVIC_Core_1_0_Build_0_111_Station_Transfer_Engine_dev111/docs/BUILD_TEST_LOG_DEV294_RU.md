@@ -25,11 +25,19 @@
 
 - Who-Is — read-only discovery; write операции не добавлялись.
 - Ограничены timeout и число результатов; произвольные бесконечные сканирования запрещены.
-- Vendor ID возвращается как сырой подтверждённый протокольный идентификатор. Производитель не угадывается; перевод Vendor ID в название и общий Manufacturer/Model Identity Resolver — следующий шаг.
+- Vendor ID возвращается как сырой подтверждённый протокольный идентификатор. Adapter теперь передаёт его в общий `DeviceIdentityResolver` и добавляет в каждый результат отдельный блок `identity` с manufacturer/model, source, confidence и evidence. Известный BACnet Vendor ID 91 разрешается в Trend Control Systems; неизвестный ID остаётся UNKNOWN. Модель не выводится из Vendor ID и остаётся null до чтения свойства устройства.
+- Добавлен unit test enrichment: известный Vendor ID, неизвестный Vendor ID, раздельные source/confidence и запрет угадывать модель.
 - Сейчас discovery вызывается через один уже запущенный C Worker данного adapter instance. Нужна проверка на реальной сети, нескольких сетевых интерфейсах, VLAN/BBMD и маршрутизируемых BACnet сетях.
-- После I-Am интеграционный сценарий теперь читает Object_Name, Vendor_Name, Model_Name и Firmware_Revision. Object_List пока не извлекается: нужен безопасный array-index/array response контракт.
+- После I-Am интеграционный сценарий теперь читает Object_Name, Vendor_Name, Model_Name и Firmware_Revision. Object_List пока не извлекается: нужен безопасный array-index/array response контракт. `ReadProperty` пока запрашивает `BACNET_ARRAY_ALL`, а decoder намеренно принимает ровно одно application value; расширять его без теста array-index/ACK нельзя.
 - CI предыдущего прохода выявил ошибку порядка объявления callback: `start_stack()` использовал `discovery_i_am_handler` до его объявления. Добавлен forward declaration; новая Linux/Windows сборка ожидается.
 - Реальный контроллер/сегмент пока не проверен.
+
+## Дополнение DEV294 — общий Device Identity
+
+- BACnet Discovery adapter использует существующий `avic_core.network.identity.DeviceIdentityResolver`, отдельный resolver не создаётся.
+- Каждый обнаруженный endpoint получает сериализованный блок identity; протокольный `vendor_id` сохраняется в исходной записи, а подтверждённые сведения и их происхождение вынесены отдельно.
+- Модель, тип и прошивка не подставляются из Vendor ID. Их можно добавить только после успешного ReadProperty соответствующих свойств.
+- Добавлен `tests/test_bacnet_c_worker_identity_dev294.py` для известного/неизвестного Vendor ID и отсутствующей модели.
 
 ## Тесты
 
