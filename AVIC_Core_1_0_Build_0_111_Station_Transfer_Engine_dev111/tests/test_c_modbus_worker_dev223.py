@@ -789,9 +789,78 @@ def test_compiled_c_worker_reads_modbus_mei_device_identification_when_enabled()
                 "protocol": "modbus-tcp", "host": host, "port": port,
                 "unit_id": 7, "timeout_ms": 2000, "read_code": 1,
             })
-            assert result["unit_id"] == 7
-            assert result["read_code"] == 1
-            assert result["pages"] == 1
+            assert result["result"]["unit_id"] == 7
+            assert result["result"]["read_code"] == 1
+            assert result["result"]["pages"] == 1
+            assert result["result"]["objects"] == [
+                {"object_id": 0, "value": "ACME Controls"},
+                {"object_id": 1, "value": "AHU-42"},
+                {"object_id": 2, "value": "v1.2.3"},
+            ]
+        finally:
+            worker.close()
+            server.shutdown()
+            thread.join(timeout=2)
+
+def test_compiled_c_worker_reads_multi_page_modbus_mei_identification_when_enabled():
+    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    if not worker_path:
+        import pytest
+        pytest.skip("C Worker binary is supplied only by the native C build job")
+
+    def recv_exact(sock, size):
+        data = bytearray()
+        while len(data) < size:
+            chunk = sock.recv(size - len(data))
+            if not chunk:
+                raise ConnectionError("client closed Modbus MEI socket")
+            data.extend(chunk)
+        return bytes(data)
+
+    class MultiPageHandler(socketserver.BaseRequestHandler):
+        def handle(self):
+            try:
+                for page in range(2):
+                    header = recv_exact(self.request, 7)
+                    tid, proto = header[:2], header[2:4]
+                    length, unit = int.from_bytes(header[4:6], "big"), header[6]
+                    if proto != b"\\x00\\x00" or length != 5:
+                        return
+                    pdu = recv_exact(self.request, length - 1)
+                    cursor = 0 if page == 0 else 1
+                    if pdu != bytes((0x2B, 0x0E, 0x01, cursor)):
+                        return
+                    if page == 0:
+                        body = b"\\x2b\\x0e\\x01\\x01\\xff\\x01\\x01\\x00\\x0dACME Controls"
+                    else:
+                        body = b"\\x2b\\x0e\\x01\\x01\\x00\\x00\\x02\\x01\\x06AHU-42\\x02\\x06v1.2.3"
+                    self.request.sendall(tid + b"\\x00\\x00" +
+                        (len(body) + 1).to_bytes(2, "big") + bytes((unit,)) + body)
+            except (OSError, ConnectionError):
+                return
+
+    class Server(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    with Server(("127.0.0.1", 0), MultiPageHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, port = server.server_address
+        from pathlib import Path
+        from avic_core.drivers.native_worker import NativeDriverWorker
+        worker = NativeDriverWorker([str(Path(worker_path).resolve())],
+            installation_id="install-mei-multipage", project_id="project-mei-multipage",
+            station_id="station-mei-multipage", driver_instance_id="driver-mei-multipage",
+            generation=1, timeout_seconds=5.0)
+        try:
+            worker.start({"protocol": "modbus-tcp", "host": host, "port": port,
+                          "unit_id": 7, "timeout": 2.0})
+            result = worker.read_device_identification({
+                "protocol": "modbus-tcp", "host": host, "port": port,
+                "unit_id": 7, "timeout_ms": 2000, "read_code": 1,
+            })["result"]
+            assert result["pages"] == 2
             assert result["objects"] == [
                 {"object_id": 0, "value": "ACME Controls"},
                 {"object_id": 1, "value": "AHU-42"},
@@ -801,3 +870,5 @@ def test_compiled_c_worker_reads_modbus_mei_device_identification_when_enabled()
             worker.close()
             server.shutdown()
             thread.join(timeout=2)
+
+
