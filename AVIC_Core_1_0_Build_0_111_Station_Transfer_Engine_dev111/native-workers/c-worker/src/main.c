@@ -570,15 +570,25 @@ static json_t *handle_device_identification(worker_t *w, json_t *payload,
         }
         int header = 1;
         int end = received - (strcmp(w->protocol, "modbus-rtu") == 0 ? 2 : 0);
-        if (header < 1 || end < header + 2 || response[header] != 0x2B) {
+        if (header < 1 || end < header + 2
+            || (response[header] != 0x2B && response[header] != 0xAB)) {
             close_modbus(w); json_decref(objects); *kind = "read_error";
             return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Invalid MEI frame or function");
+        }
+        if (response[header] == 0xAB) {
+            close_modbus(w); json_decref(objects); *kind = "read_error";
+            return error_payload("MODBUS_DEVICE_ID_UNSUPPORTED", "Device returned a Modbus exception for MEI 0x2B");
+        }
+        if (response[0] != (uint8_t)unit) {
+            close_modbus(w); json_decref(objects); *kind = "read_error";
+            return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Response Unit ID does not match request");
         }
         if (end < header + 7 || response[header + 1] != 0x0E
             || response[header + 2] != (uint8_t)read_code) {
             close_modbus(w); json_decref(objects); *kind = "read_error";
             return error_payload("MODBUS_DEVICE_ID_MALFORMED", "MEI type/read code mismatch");
         }
+        uint8_t conformity = response[header + 3];
         uint8_t more = response[header + 4];
         uint8_t next_id = response[header + 5];
         uint8_t count = response[header + 6];
@@ -635,8 +645,9 @@ static json_t *handle_device_identification(worker_t *w, json_t *payload,
         close_modbus(w); json_decref(objects); *kind = "read_error";
         return error_payload("MODBUS_DEVICE_ID_LIMIT", "MEI response exceeded 16 pages");
     }
-    json_t *result = json_pack("{s:i,s:i,s:i,s:o,s:s}",
-        "unit_id", (int)unit, "read_code", (int)read_code, "pages", pages,
+    json_t *result = json_pack("{s:i,s:i,s:i,s:i,s:o,s:s}",
+        "unit_id", (int)unit, "read_code", (int)read_code,
+        "conformity", (int)conformity, "pages", pages,
         "objects", objects, "transport", w->protocol);
     json_t *out = json_pack("{s:b,s:o}", "transport_ok", 1, "result", result);
     *kind = "device_identification_result";
