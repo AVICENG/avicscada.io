@@ -5,8 +5,10 @@
 //! Protocol IPC remains an explicit, separately versioned contract.
 
 pub mod lifecycle;
+mod process_host;
 
 use lifecycle::{transition_allowed, WorkerGeneration, WorkerLifecycleState};
+use process_host::{ProcessContainment, VerifiedExecutable};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
@@ -94,6 +96,8 @@ pub fn write_ipc_frame<W: Write>(writer: &mut W, body: &[u8]) -> io::Result<()> 
 pub struct WorkerSpec {
     pub id: String,
     pub executable: PathBuf,
+    /// SHA-256 pinned by the trusted Driver Manager launch descriptor.
+    pub expected_executable_sha256: String,
     pub args: Vec<OsString>,
     pub restart: RestartPolicy,
 }
@@ -198,6 +202,7 @@ struct OutboundFrame {
 
 struct SpawnedWorkerIo {
     child: Child,
+    containment: ProcessContainment,
     outbound: SyncSender<OutboundFrame>,
     outbound_bytes: Arc<AtomicUsize>,
     writer: thread::JoinHandle<()>,
@@ -213,6 +218,7 @@ struct QueuedFrameReceipt {
 struct ManagedWorker {
     spec: WorkerSpec,
     child: Child,
+    containment: Option<ProcessContainment>,
     restart_count: u32,
     last_exit: Option<ExitStatus>,
     stopped: bool,
@@ -232,6 +238,7 @@ impl ManagedWorker {
         let mut worker = Self {
             spec,
             child: io.child,
+            containment: Some(io.containment),
             restart_count: 0,
             last_exit: None,
             stopped: false,
@@ -295,6 +302,9 @@ impl ManagedWorker {
                 self.last_exit,
             )),
             Some(exit) => {
+                if let Some(containment) = self.containment.as_ref() {
+                    containment.terminate(&mut self.child).map_err(SupervisorError::Stop)?;
+                }
                 self.last_exit = Some(exit);
                 if self.lifecycle_state != WorkerLifecycleState::Exited {
                     self.transition_to(WorkerLifecycleState::Exited)?;
@@ -319,15 +329,13 @@ impl ManagedWorker {
         {
             self.transition_to(WorkerLifecycleState::Stopping)?;
         }
-        if self
-            .child
-            .try_wait()
-            .map_err(SupervisorError::Wait)?
-            .is_none()
-        {
+        if let Some(containment) = self.containment.as_ref() {
+            containment.terminate(&mut self.child).map_err(SupervisorError::Stop)?;
+        } else if self.child.try_wait().map_err(SupervisorError::Wait)?.is_none() {
             self.child.kill().map_err(SupervisorError::Stop)?;
         }
         self.last_exit = self.child.wait().ok().or(self.last_exit);
+        self.containment.take();
         self.outbound.take();
         self.inbound.take();
         if let Some(writer) = self.writer.take() {
@@ -351,6 +359,10 @@ impl ManagedWorker {
             return self.status();
         }
         self.last_exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
+        if let Some(containment) = self.containment.as_ref() {
+            containment.terminate(&mut self.child).map_err(SupervisorError::Stop)?;
+        }
+        self.containment.take();
         if self.lifecycle_state == WorkerLifecycleState::FailedLockout {
             return Ok(status_from(
                 &self.spec.id,
@@ -401,6 +413,7 @@ impl ManagedWorker {
             }
         };
         self.child = io.child;
+        self.containment = Some(io.containment);
         self.outbound = Some(io.outbound);
         self.outbound_bytes = io.outbound_bytes;
         self.writer = Some(io.writer);
@@ -416,18 +429,29 @@ impl ManagedWorker {
 /// as framed IPC and delivered through a bounded queue; stderr is drained so
 /// diagnostics can never deadlock the protocol stream.
 fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError> {
-    let mut child = Command::new(&spec.executable)
-        .args(&spec.args)
+    let verified = VerifiedExecutable::verify(&spec.executable, &spec.expected_executable_sha256)
+        .map_err(|_| SupervisorError::InvalidExecutable)?;
+    let mut command = Command::new(verified.path());
+    command.args(&spec.args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(SupervisorError::Spawn)?;
+        .stderr(Stdio::piped());
+    ProcessContainment::configure_command(&mut command);
+    let mut child = command.spawn().map_err(SupervisorError::Spawn)?;
+    let containment = match ProcessContainment::attach(&mut child) {
+        Ok(containment) => containment,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(SupervisorError::Spawn(error));
+        }
+    };
     let mut stdin = match child.stdin.take() {
         Some(pipe) => pipe,
         None => {
             return Err(abort_spawned_child(
                 child,
+                containment,
                 "worker stdin pipe was not created",
             ))
         }
@@ -437,6 +461,7 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         None => {
             return Err(abort_spawned_child(
                 child,
+                containment,
                 "worker stdout pipe was not created",
             ))
         }
@@ -446,6 +471,7 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         None => {
             return Err(abort_spawned_child(
                 child,
+                containment,
                 "worker stderr pipe was not created",
             ))
         }
@@ -482,6 +508,7 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Err(error) => {
             return Err(abort_spawned_child(
                 child,
+                containment,
                 &format!("stdin writer spawn failed: {error}"),
             ))
         }
@@ -506,8 +533,10 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         })
     {
         drop(outbound_sender);
-        let _ = child.kill();
+        let mut child = child;
+        let _ = containment.terminate(&mut child);
         let _ = child.wait();
+        drop(containment);
         let _ = writer.join();
         return Err(SupervisorError::Ipc(format!(
             "stdout reader spawn failed: {error}"
@@ -540,8 +569,10 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         })
     {
         drop(outbound_sender);
-        let _ = child.kill();
+        let mut child = child;
+        let _ = containment.terminate(&mut child);
         let _ = child.wait();
+        drop(containment);
         let _ = writer.join();
         return Err(SupervisorError::Ipc(format!(
             "stderr drainer spawn failed: {error}"
@@ -549,6 +580,7 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
     }
     Ok(SpawnedWorkerIo {
         child,
+        containment,
         outbound: outbound_sender,
         outbound_bytes,
         writer,
@@ -560,9 +592,14 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
 /// A child must never be orphaned when its pipe setup is only partially
 /// successful. Killing it closes the pipes and lets any already-started
 /// reader thread observe EOF; wait reaps the process before returning.
-fn abort_spawned_child(mut child: Child, detail: &str) -> SupervisorError {
-    let _ = child.kill();
+fn abort_spawned_child(
+    mut child: Child,
+    containment: ProcessContainment,
+    detail: &str,
+) -> SupervisorError {
+    let _ = containment.terminate(&mut child);
     let _ = child.wait();
+    drop(containment);
     SupervisorError::Ipc(detail.to_owned())
 }
 
@@ -570,7 +607,11 @@ fn validate_spec(spec: &WorkerSpec) -> Result<(), SupervisorError> {
     if spec.id.trim().is_empty() || spec.id.len() > 128 {
         return Err(SupervisorError::InvalidId);
     }
-    if !spec.executable.is_absolute() || !spec.executable.is_file() {
+    if !spec.executable.is_absolute()
+        || !spec.executable.is_file()
+        || spec.expected_executable_sha256.len() != 64
+        || !spec.expected_executable_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
         return Err(SupervisorError::InvalidExecutable);
     }
     spec.restart.validate()?;
@@ -922,9 +963,16 @@ mod tests {
         } else {
             "tests::child_process_fixture_exit"
         };
+        let executable = fixture();
+        let expected_executable_sha256 = {
+            use sha2::{Digest, Sha256};
+            let bytes = std::fs::read(&executable).unwrap();
+            format!("{:x}", Sha256::digest(bytes))
+        };
         WorkerSpec {
             id: id.into(),
-            executable: fixture(),
+            executable,
+            expected_executable_sha256,
             args: vec![
                 "--exact".into(),
                 test_name.into(),
@@ -1068,6 +1116,7 @@ mod tests {
         let invalid = WorkerSpec {
             id: "bad".into(),
             executable: Path::new("relative-worker").to_path_buf(),
+            expected_executable_sha256: "0".repeat(64),
             args: vec![],
             restart: RestartPolicy::default(),
         };
