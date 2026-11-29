@@ -1215,4 +1215,67 @@ mod tests {
         .validate()
         .is_err());
     }
+
+    #[test]
+    fn workers_have_independent_lifecycles_and_failures() {
+        let mut supervisor = WorkerSupervisor::new();
+
+        supervisor
+            .start(fixture_spec("independent-a", true))
+            .unwrap();
+        supervisor
+            .start(fixture_spec("independent-b", true))
+            .unwrap();
+        supervisor
+            .start(fixture_spec("independent-exit", false))
+            .unwrap();
+
+        assert_eq!(supervisor.worker_count(), 3);
+        assert_eq!(
+            supervisor.status("independent-a").unwrap().state,
+            WorkerState::Running
+        );
+        assert_eq!(
+            supervisor.status("independent-b").unwrap().state,
+            WorkerState::Running
+        );
+
+        // Stopping one process must not stop or mutate another worker.
+        assert_eq!(
+            supervisor.stop("independent-a").unwrap().state,
+            WorkerState::Stopped
+        );
+        assert_eq!(
+            supervisor.status("independent-b").unwrap().state,
+            WorkerState::Running
+        );
+
+        // A separate worker may exit independently while the second stays live.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if supervisor.status("independent-exit").unwrap().state == WorkerState::Exited {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "independent exit fixture did not exit"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        assert_eq!(
+            supervisor.status("independent-b").unwrap().state,
+            WorkerState::Running
+        );
+        assert_eq!(supervisor.worker_count(), 3);
+        assert_eq!(
+            supervisor.stop("independent-b").unwrap().state,
+            WorkerState::Stopped
+        );
+        assert_eq!(
+            supervisor.status("independent-exit").unwrap().state,
+            WorkerState::Exited
+        );
+    }
+
 }
