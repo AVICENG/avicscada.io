@@ -11,6 +11,7 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #ifdef _WIN32
 #include <winsock2.h>
 #else
@@ -410,10 +411,23 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
 
 
 
+static uint64_t modbus_monotonic_ms(void) {
+#ifdef _WIN32
+    return (uint64_t)GetTickCount64();
+#else
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+    return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
+#endif
+}
+
 static int modbus_socket_read_exact(int fd, uint8_t *buffer, size_t length,
-                                    int timeout_ms) {
+                                    uint64_t deadline_ms) {
     size_t done = 0;
     while (done < length) {
+        uint64_t now = modbus_monotonic_ms();
+        if (now == 0 || now >= deadline_ms) return 0;
+        uint64_t remaining = deadline_ms - now;
         fd_set read_set;
         FD_ZERO(&read_set);
 #ifdef _WIN32
@@ -423,8 +437,8 @@ static int modbus_socket_read_exact(int fd, uint8_t *buffer, size_t length,
         FD_SET(fd, &read_set);
 #endif
         struct timeval timeout = {
-            .tv_sec = timeout_ms / 1000,
-            .tv_usec = (timeout_ms % 1000) * 1000
+            .tv_sec = (long)(remaining / 1000u),
+            .tv_usec = (long)((remaining % 1000u) * 1000u)
         };
 #ifdef _WIN32
         int ready = select(0, &read_set, NULL, NULL, &timeout);
@@ -461,43 +475,60 @@ static int receive_mei_response(worker_t *w, uint8_t *response,
                                 size_t capacity, int *response_length) {
     int fd = modbus_get_socket(w->modbus);
     if (fd < 0) return 0;
+    uint64_t now = modbus_monotonic_ms();
+    if (now == 0) return 0;
+    uint64_t deadline_ms = now + (uint64_t)w->timeout_ms;
+
     if (strcmp(w->protocol, "modbus-tcp") == 0) {
         uint8_t mbap[7];
-        if (!modbus_socket_read_exact(fd, mbap, sizeof(mbap), w->timeout_ms))
+        if (!modbus_socket_read_exact(fd, mbap, sizeof(mbap), deadline_ms))
             return 0;
         uint16_t length = (uint16_t)(((uint16_t)mbap[4] << 8) | mbap[5]);
-        if (mbap[2] != 0 || mbap[3] != 0 || length < 2
-            || length > capacity || mbap[0] != 0 || mbap[1] != 0)
+        /* libmodbus raw requests use TID zero; validate it rather than
+           accepting a stale response from a previous transaction. */
+        if (mbap[0] != 0 || mbap[1] != 0 || mbap[2] != 0 || mbap[3] != 0
+            || length < 2 || length > capacity)
             return 0;
         response[0] = mbap[6];
         if (!modbus_socket_read_exact(fd, response + 1, length - 1,
-                                      w->timeout_ms))
+                                      deadline_ms))
             return 0;
         *response_length = (int)length;
         return 1;
     }
 
-    /* RTU MEI fixed header is unit/function/MEI/read-code/conformity/
-       more-follows/next-object/object-count, followed by object tuples + CRC. */
-    if (capacity < 10 || !modbus_socket_read_exact(fd, response, 8,
-                                                   w->timeout_ms))
+    /* Read the RTU function first to distinguish exception and MEI frames. */
+    if (capacity < 10 || !modbus_socket_read_exact(fd, response, 2, deadline_ms))
         return 0;
+    if (response[1] == 0xAB) {
+        if (!modbus_socket_read_exact(fd, response + 2, 3, deadline_ms))
+            return 0;
+        uint16_t expected_crc = modbus_rtu_crc16(response, 3);
+        uint16_t actual_crc = (uint16_t)(response[3]
+                                | ((uint16_t)response[4] << 8));
+        if (expected_crc != actual_crc) return 0;
+        *response_length = 5;
+        return 1;
+    }
+    if (response[1] != 0x2B
+        || !modbus_socket_read_exact(fd, response + 2, 6, deadline_ms))
+        return 0;
+
     size_t used = 8;
     uint8_t count = response[7];
     for (uint8_t i = 0; i < count; ++i) {
-        if (used + 2u + 2u > capacity
-            || !modbus_socket_read_exact(fd, response + used, 2,
-                                         w->timeout_ms))
+        if (used + 4u > capacity
+            || !modbus_socket_read_exact(fd, response + used, 2, deadline_ms))
             return 0;
         uint8_t value_length = response[used + 1];
         used += 2;
         if (used + value_length + 2u > capacity
             || !modbus_socket_read_exact(fd, response + used, value_length,
-                                         w->timeout_ms))
+                                         deadline_ms))
             return 0;
         used += value_length;
     }
-    if (!modbus_socket_read_exact(fd, response + used, 2, w->timeout_ms))
+    if (!modbus_socket_read_exact(fd, response + used, 2, deadline_ms))
         return 0;
     uint16_t expected_crc = modbus_rtu_crc16(response, used);
     uint16_t actual_crc = (uint16_t)(response[used]
@@ -554,6 +585,7 @@ static json_t *handle_device_identification(worker_t *w, json_t *payload,
     uint8_t cursor = 0;
     int pages = 0;
     int complete = 0;
+    uint8_t conformity = 0;
     while (!complete && pages < 16) {
         uint8_t request[5] = {(uint8_t)unit, 0x2B, 0x0E, (uint8_t)read_code, cursor};
         uint8_t response[MODBUS_MAX_ADU_LENGTH];
@@ -588,7 +620,7 @@ static json_t *handle_device_identification(worker_t *w, json_t *payload,
             close_modbus(w); json_decref(objects); *kind = "read_error";
             return error_payload("MODBUS_DEVICE_ID_MALFORMED", "MEI type/read code mismatch");
         }
-        uint8_t conformity = response[header + 3];
+        conformity = response[header + 3];
         uint8_t more = response[header + 4];
         uint8_t next_id = response[header + 5];
         uint8_t count = response[header + 6];
