@@ -337,7 +337,8 @@ impl ManagedWorker {
             .map_err(SupervisorError::Ipc)?;
         let now = Instant::now();
         let pending_before_expiry = self.outstanding_requests.len();
-        self.outstanding_requests.retain(|_, deadline| *deadline > now);
+        self.outstanding_requests
+            .retain(|_, deadline| *deadline > now);
         if self.outstanding_requests.len() != pending_before_expiry {
             return Err(SupervisorError::Ipc(
                 "outstanding IPC response deadline expired; Worker must be fenced".to_owned(),
@@ -952,7 +953,10 @@ impl WorkerSupervisor {
         if worker.outstanding_requests.len() >= MAX_OUTSTANDING_REQUESTS {
             return Err(SupervisorError::QueueFull);
         }
-        if worker.outstanding_requests.contains_key(&envelope.message_id) {
+        if worker
+            .outstanding_requests
+            .contains_key(&envelope.message_id)
+        {
             return Err(SupervisorError::Ipc(
                 "outbound IPC message_id is already outstanding".to_owned(),
             ));
@@ -1492,16 +1496,18 @@ mod tests {
         let spec = fixture_spec("bounded-outstanding", true);
         supervisor.start(spec.clone()).unwrap();
         for sequence in 1..=MAX_OUTSTANDING_REQUESTS as u64 {
-            let kind = if sequence == 1 { "initialize" } else { "get_status" };
+            let kind = if sequence == 1 {
+                "initialize"
+            } else {
+                "get_status"
+            };
             let frame = outbound_test_frame(&spec, kind, sequence, 0);
-            supervisor.send_frame("bounded-outstanding", &frame).unwrap();
+            supervisor
+                .send_frame("bounded-outstanding", &frame)
+                .unwrap();
         }
-        let overflow = outbound_test_frame(
-            &spec,
-            "get_status",
-            MAX_OUTSTANDING_REQUESTS as u64 + 1,
-            0,
-        );
+        let overflow =
+            outbound_test_frame(&spec, "get_status", MAX_OUTSTANDING_REQUESTS as u64 + 1, 0);
         assert!(matches!(
             supervisor.send_frame("bounded-outstanding", &overflow),
             Err(SupervisorError::QueueFull)
