@@ -2,7 +2,7 @@
 
 Дата: 29.11.2026  
 Ветка: `runtime/supervisor-durable-epoch-dev330`  
-Статус: implementation; CI ожидается.
+Статус: исправление Clippy внесено; повторный CI ожидается.
 
 ## Цель
 
@@ -18,12 +18,14 @@
 - Generation envelope формируется как `(supervisor_epoch << 32) | worker_counter`; restart увеличивает младший счётчик, не переходя в чужую эпоху.
 - При исчерпании младшего 32-битного счётчика generation не переходит в следующую эпоху автоматически, а fail-closed.
 - Добавлен `WorkerSupervisor::new_with_state_dir`; lock удерживается весь срок жизни объекта.
-- `WorkerSupervisor::new()` оставлен как ephemeral/test constructor и явно документирован как неподходящий для production host.
+- `WorkerSupervisor::new()` и `Default` оставлены только как ephemeral/test constructors и явно документированы как неподходящие для production host.
+- Исправлен Clippy `new_without_default`: `Default` делегирует только в ephemeral `new()` и не обходит обязательный production путь `new_with_state_dir`.
 - Добавлен тест: параллельный владелец отклоняется, после завершения первого Supervisor новая эпоха и generation строго больше прежних.
 
 ## Проверки
 
-- Rust Supervisor CI Linux + Windows (fmt, cargo test, Clippy) ожидается.
+- Первичный Rust Supervisor CI: rustfmt PASS; тесты PASS (Linux 33 passed / 2 ignored; Windows 36 passed / 2 ignored); Clippy FAIL на обоих платформах из-за отсутствующего `Default`.
+- Исправление внесено отдельным commit `35a6f99e3cb8dd131ebe1461931ea1b23ba1f619`; повторный CI должен подтвердить исправление.
 - Полная AVIC Core CI ожидается отдельно.
 - Локальный cargo запуск в этой сессии не выполнялся.
 
