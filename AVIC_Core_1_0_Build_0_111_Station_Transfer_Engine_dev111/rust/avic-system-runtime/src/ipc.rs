@@ -225,9 +225,7 @@ impl IpcEnvelope {
         match self.correlation_id.as_deref() {
             Some(correlation_id) => {
                 if asynchronous && self.kind != "status" {
-                    return Err(
-                        "asynchronous IPC event must not have a correlation_id".to_owned(),
-                    );
+                    return Err("asynchronous IPC event must not have a correlation_id".to_owned());
                 }
                 if !outstanding_ids.contains(correlation_id) {
                     return Err(
@@ -439,27 +437,39 @@ mod tests {
         raw["kind"] = json!("sample");
         raw["correlation_id"] = json!(null);
         let sample = IpcEnvelope::parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
-        assert!(sample.validate_inbound_correlation(&BTreeSet::new()).is_ok());
+        assert!(sample
+            .validate_inbound_correlation(&BTreeSet::new())
+            .is_ok());
 
         raw["kind"] = json!("initialized");
         let unpaired = IpcEnvelope::parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
-        assert!(unpaired.validate_inbound_correlation(&BTreeSet::new()).is_err());
+        assert!(unpaired
+            .validate_inbound_correlation(&BTreeSet::new())
+            .is_err());
 
         raw["correlation_id"] = json!("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4");
         let response = IpcEnvelope::parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
-        assert!(response.validate_inbound_correlation(&BTreeSet::new()).is_err());
+        assert!(response
+            .validate_inbound_correlation(&BTreeSet::new())
+            .is_err());
         let outstanding = ["f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4".to_owned()]
-            .into_iter().collect();
+            .into_iter()
+            .collect();
         assert!(response.validate_inbound_correlation(&outstanding).is_ok());
 
         raw["kind"] = json!("sample");
         let correlated_sample = IpcEnvelope::parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
-        assert!(correlated_sample.validate_inbound_correlation(&outstanding).is_err());
+        assert!(correlated_sample
+            .validate_inbound_correlation(&outstanding)
+            .is_err());
 
         raw["kind"] = json!("status");
         let correlated_status = IpcEnvelope::parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
-        assert!(correlated_status.validate_inbound_correlation(&outstanding).is_ok());
+        assert!(correlated_status
+            .validate_inbound_correlation(&outstanding)
+            .is_ok());
     }
+
     #[test]
     fn outbound_requests_require_trusted_scope_generation_and_initialize_first() {
         let mut raw = valid_envelope();
