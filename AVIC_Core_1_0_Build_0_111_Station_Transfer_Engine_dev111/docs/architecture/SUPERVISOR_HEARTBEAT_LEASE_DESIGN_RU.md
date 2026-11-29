@@ -56,6 +56,8 @@ Heartbeat ACK должен формироваться основным IPC comma
 - MQTT callback/writer thread не может самостоятельно продлевать lease. Он может продолжать сетевые callback-и, но heartbeat подтверждается только главным IPC loop.
 - Heartbeat разрешён только после успешного initialize/READY; до READY действует отдельный startup deadline.
 - Heartbeat не выполняет сетевой запрос к контроллеру, не меняет point quality и не выдаёт GOOD.
+- Rust scheduler отправляет heartbeat только когда нет обычных outstanding requests. Во время допустимой длительной protocol operation (например, BACnet ReadProperty с timeout до 30 s) отзывчивость контролируется её собственным response deadline; 15-секундный heartbeat lease не должен прерывать штатную операцию.
+- После завершения обычного request heartbeat scheduler возобновляет проверку IPC responsiveness. Heartbeat ACK, отправленный до следующей команды, принимается общим inbound dispatcher.
 
 Так мы различаем:
 1. процесс жив;
@@ -98,3 +100,16 @@ DEV336 implementation нельзя считать завершённым, пок
 ## Текущая реализация и ограничения
 
 Это архитектурный аудит и решение по контракту, а не реализация heartbeat. В DEV335 heartbeat отсутствует. Текущий Python `NativeDriverWorker` по-прежнему владеет реальными C Worker процессами; Rust Supervisor пока не интегрирован в DriverManager. Не заявлять production readiness.
+
+
+## DEV338 — реализация heartbeat в C Workers
+
+В трёх C Workers добавлен общий IPC command contract:
+- request: `kind=heartbeat`, payload `{heartbeat_version: 1, nonce: <1..64 ASCII chars [A-Za-z0-9_-]>}`;
+- response: `kind=heartbeat_ack`, correlation_id равен message_id запроса, payload echo `heartbeat_version` и nonce;
+- обработка выполняется главным IPC command loop каждого процесса, а не отдельным heartbeat thread;
+- heartbeat разрешён только после успешного Supervisor READY negotiation (`handshake_version=1` и допустимый catalog driver_id);
+- legacy Python initialize не включает heartbeat и не получает ложное подтверждение;
+- heartbeat не выполняет сетевые операции к контроллеру/брокеру, не меняет point quality и не подтверждает доступность устройства.
+
+Реализация DEV338 пока только на стороне C Workers и smoke tests. Rust Supervisor ещё не формирует heartbeat request, не планирует период и не ведёт lease. Поэтому end-to-end heartbeat пока НЕ включён.
