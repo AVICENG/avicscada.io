@@ -874,6 +874,10 @@ impl ManagedWorker {
         self.inbound_sequence = 0;
         self.outbound_sequence = 0;
         self.outstanding_requests.clear();
+        self.initialize_correlation_id = None;
+        self.heartbeat_pending = None;
+        self.last_heartbeat_at = Instant::now();
+        self.startup_deadline = Some(Instant::now() + self.spec.restart.startup_timeout);
         self.stderr_tail = io.stderr_tail;
         self.restart_count += 1;
         self.last_exit = None;
