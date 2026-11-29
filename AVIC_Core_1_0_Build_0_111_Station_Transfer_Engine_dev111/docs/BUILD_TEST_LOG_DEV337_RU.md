@@ -14,6 +14,10 @@
 6. Обработка тайм-аута оставлена watchdog recovery path; malformed/untrusted IPC переводит Worker в quarantine.
 7. Добавлен тест: watchdog принимает валидный async sample, сохраняет его в общий mailbox, `receive_frame` получает тот же кадр; teardown очищает mailbox.
 
+## Совместимость Modbus READY
+
+В предыдущем AVIC Core CI на базе DEV335 выявлен устаревший тест: он ожидал общий `driver_id=modbus`, хотя negotiated C Worker возвращает конкретный catalog ID `modbus-tcp`. Каталог DriverManager и C Worker контракт используют `modbus-tcp` / `modbus-rtu`; тест синхронизирован с TCP catalog ID. Это не изменение поведения Worker.
+
 ## Важные границы
 
 - Это диспетчеризация и безопасная маршрутизация входящих кадров, не heartbeat.
