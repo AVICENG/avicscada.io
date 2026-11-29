@@ -270,6 +270,7 @@ struct ManagedWorker {
     inbound: Option<Receiver<Result<Vec<u8>, String>>>,
     inbound_overflow: Arc<AtomicU8>,
     inbound_sequence: u64,
+    outbound_sequence: u64,
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
     lifecycle_state: WorkerLifecycleState,
     generation: WorkerGeneration,
@@ -294,6 +295,7 @@ impl ManagedWorker {
             inbound: Some(io.inbound),
             inbound_overflow: io.inbound_overflow,
             inbound_sequence: 0,
+            outbound_sequence: 0,
             stderr_tail: io.stderr_tail,
             lifecycle_state: WorkerLifecycleState::Registered,
             generation: WorkerGeneration::INITIAL,
@@ -526,6 +528,7 @@ impl ManagedWorker {
         self.inbound = Some(io.inbound);
         self.inbound_overflow = io.inbound_overflow;
         self.inbound_sequence = 0;
+        self.outbound_sequence = 0;
         self.stderr_tail = io.stderr_tail;
         self.restart_count += 1;
         self.last_exit = None;
@@ -899,10 +902,18 @@ impl WorkerSupervisor {
         }
         std::str::from_utf8(body)
             .map_err(|_| SupervisorError::Ipc("IPC payload is not UTF-8".to_owned()))?;
+        let envelope = IpcEnvelope::parse(body).map_err(SupervisorError::Ipc)?;
         let worker = self
             .workers
             .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        envelope
+            .validate_outbound_request(
+                &worker.spec.expected_scope,
+                worker.generation.value(),
+                worker.outbound_sequence,
+            )
+            .map_err(SupervisorError::Ipc)?;
         if worker.stopped
             || worker
                 .child
@@ -950,7 +961,10 @@ impl WorkerSupervisor {
             ));
         };
         match sender.try_send(item) {
-            Ok(()) => Ok(QueuedFrameReceipt { result, state }),
+            Ok(()) => {
+                worker.outbound_sequence = envelope.sequence;
+                Ok(QueuedFrameReceipt { result, state })
+            },
             Err(mpsc::TrySendError::Full(item)) => {
                 worker
                     .outbound_bytes
@@ -1244,6 +1258,25 @@ mod tests {
         std::env::current_exe().expect("test executable")
     }
 
+    fn outbound_test_frame(spec: &WorkerSpec, kind: &str, sequence: u64, padding: usize) -> Vec<u8> {
+        let raw = serde_json::json!({
+            "contract": "avic.driver.ipc",
+            "version": 1,
+            "message_id": format!("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3{:02x}", sequence),
+            "kind": kind,
+            "installation_id": spec.expected_scope.installation_id,
+            "project_id": spec.expected_scope.project_id,
+            "station_id": spec.expected_scope.station_id,
+            "driver_instance_id": spec.expected_scope.driver_instance_id,
+            "worker_id": spec.expected_scope.worker_id,
+            "generation": 1,
+            "sequence": sequence,
+            "sent_at": "2026-11-29T16:40:00.123Z",
+            "correlation_id": null,
+            "payload": {"padding": "x".repeat(padding)}
+        });
+        serde_json::to_vec(&raw).unwrap()
+    }
     fn fixture_spec(id: &str, hold: bool) -> WorkerSpec {
         let test_name = if hold {
             "tests::child_process_fixture_hold"
@@ -1357,47 +1390,40 @@ mod tests {
     #[test]
     fn send_to_non_reading_worker_returns_deadline_instead_of_blocking_control_thread() {
         let mut supervisor = WorkerSupervisor::new();
-        supervisor
-            .start(fixture_spec("blocked-writer", true))
-            .unwrap();
-        let payload = vec![b'x'; MAX_IPC_FRAME_BYTES];
+        let spec = fixture_spec("blocked-writer", true);
+        supervisor.start(spec.clone()).unwrap();
+        let payload = outbound_test_frame(&spec, "initialize", 1, MAX_IPC_FRAME_BYTES - 600);
         let started = Instant::now();
         supervisor.send_frame("blocked-writer", &payload).unwrap();
         assert!(started.elapsed() < Duration::from_millis(100));
+        let next = outbound_test_frame(&spec, "configure", 2, MAX_IPC_FRAME_BYTES - 600);
         let result = supervisor.send_frame_with_timeout(
-            "blocked-writer",
-            &payload,
-            Duration::from_millis(40),
+            "blocked-writer", &next, Duration::from_millis(40),
         );
         assert!(matches!(result, Err(SupervisorError::DeadlineExceeded)));
         assert!(started.elapsed() < Duration::from_secs(1));
         supervisor.stop("blocked-writer").unwrap();
     }
-
     #[test]
     fn outgoing_queue_is_bounded_by_aggregate_bytes() {
         let mut supervisor = WorkerSupervisor::new();
-        supervisor
-            .start(fixture_spec("bounded-queue", true))
-            .unwrap();
-        let payload = vec![b'q'; MAX_IPC_FRAME_BYTES - 4];
-        for _ in 0..4 {
+        let spec = fixture_spec("bounded-queue", true);
+        supervisor.start(spec.clone()).unwrap();
+        for sequence in 1..=4 {
+            let kind = if sequence == 1 { "initialize" } else { "configure" };
+            let payload = outbound_test_frame(&spec, kind, sequence, MAX_IPC_FRAME_BYTES - 600);
             let result = supervisor.send_frame_with_timeout(
-                "bounded-queue",
-                &payload,
-                Duration::from_millis(15),
+                "bounded-queue", &payload, Duration::from_millis(15),
             );
             assert!(matches!(result, Err(SupervisorError::DeadlineExceeded)));
         }
-        let overflow = supervisor.send_frame_with_timeout(
-            "bounded-queue",
-            &payload,
-            Duration::from_millis(15),
+        let overflow = outbound_test_frame(&spec, "get_status", 5, MAX_IPC_FRAME_BYTES - 600);
+        let result = supervisor.send_frame_with_timeout(
+            "bounded-queue", &overflow, Duration::from_millis(15),
         );
-        assert!(matches!(overflow, Err(SupervisorError::QueueFull)));
+        assert!(matches!(result, Err(SupervisorError::QueueFull)));
         supervisor.stop("bounded-queue").unwrap();
     }
-
     #[test]
     fn rejects_duplicate_and_unsafe_worker_specs() {
         let mut supervisor = WorkerSupervisor::new();
