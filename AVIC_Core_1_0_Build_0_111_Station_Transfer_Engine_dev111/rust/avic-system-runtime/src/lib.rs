@@ -6,15 +6,17 @@
 
 pub mod ipc;
 pub mod lifecycle;
+mod epoch;
 mod process_host;
 
 use ipc::{IpcEnvelope, WorkerScope};
 use lifecycle::{transition_allowed, WorkerGeneration, WorkerLifecycleState};
+use epoch::SupervisorEpochLock;
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
@@ -280,7 +282,7 @@ struct ManagedWorker {
 }
 
 impl ManagedWorker {
-    fn spawn(spec: WorkerSpec) -> Result<Self, SupervisorError> {
+    fn spawn(spec: WorkerSpec, initial_generation: WorkerGeneration) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
         let io = spawn_child_io(&spec)?;
         let mut worker = Self {
@@ -302,7 +304,7 @@ impl ManagedWorker {
             outstanding_requests: BTreeMap::new(),
             stderr_tail: io.stderr_tail,
             lifecycle_state: WorkerLifecycleState::Registered,
-            generation: WorkerGeneration::INITIAL,
+            generation: initial_generation,
         };
         worker.transition_to(WorkerLifecycleState::Starting)?;
         Ok(worker)
@@ -821,14 +823,36 @@ fn status_from(
 }
 
 /// Owns isolated child processes. It never interprets protocol payloads.
-#[derive(Default)]
 pub struct WorkerSupervisor {
     workers: BTreeMap<String, ManagedWorker>,
+    supervisor_epoch: u32,
+    _epoch_lock: Option<SupervisorEpochLock>,
 }
 
 impl WorkerSupervisor {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            workers: BTreeMap::new(),
+            supervisor_epoch: 0,
+            _epoch_lock: None,
+        }
+    }
+
+    /// Open an exclusive, durable Supervisor owner for one installation state directory.
+    /// The lock remains held until this WorkerSupervisor is dropped.
+    pub fn new_with_state_dir(state_dir: impl AsRef<Path>) -> Result<Self, SupervisorError> {
+        let lock = SupervisorEpochLock::acquire(state_dir.as_ref())
+            .map_err(|error| SupervisorError::Ipc(format!("Supervisor state lock/epoch failed: {error}")))?;
+        let supervisor_epoch = lock.epoch();
+        Ok(Self {
+            workers: BTreeMap::new(),
+            supervisor_epoch,
+            _epoch_lock: Some(lock),
+        })
+    }
+
+    pub fn supervisor_epoch(&self) -> u32 {
+        self.supervisor_epoch
     }
 
     pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
@@ -837,7 +861,9 @@ impl WorkerSupervisor {
             return Err(SupervisorError::DuplicateWorker(spec.id));
         }
         let id = spec.id.clone();
-        let mut worker = ManagedWorker::spawn(spec)?;
+        let initial_generation = WorkerGeneration::new(((self.supervisor_epoch as u64) << 32) | 1)
+            .ok_or_else(|| SupervisorError::Ipc("invalid initial worker generation".to_owned()))?;
+        let mut worker = ManagedWorker::spawn(spec, initial_generation)?;
         let status = worker.status()?;
         self.workers.insert(id, worker);
         Ok(status)
@@ -1128,6 +1154,31 @@ mod tests {
     use std::path::Path;
     use std::time::Instant;
 
+    #[test]
+    fn durable_epoch_excludes_parallel_supervisors_and_fences_restarted_processes() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let state_dir = std::env::temp_dir().join(format!(
+            "avic-supervisor-epoch-{}-{nonce}",
+            std::process::id()
+        ));
+        let mut first = WorkerSupervisor::new_with_state_dir(&state_dir).unwrap();
+        let first_epoch = first.supervisor_epoch();
+        assert!(first_epoch > 0);
+        assert!(WorkerSupervisor::new_with_state_dir(&state_dir).is_err());
+        let first_status = first.start(fixture_spec("durable-worker", true)).unwrap();
+        let first_generation = first.generation("durable-worker").unwrap();
+        assert_eq!(first_status.state, WorkerState::Running);
+        drop(first);
+
+        let mut second = WorkerSupervisor::new_with_state_dir(&state_dir).unwrap();
+        assert!(second.supervisor_epoch() > first_epoch);
+        second.start(fixture_spec("durable-worker", true)).unwrap();
+        let second_generation = second.generation("durable-worker").unwrap();
+        assert!(second_generation > first_generation);
+        drop(second);
+        std::fs::remove_dir_all(state_dir).unwrap();
+    }
     #[test]
     fn io_thread_join_timeout_retains_handle_for_retry() {
         let (release_tx, release_rx) = mpsc::channel::<()>();
