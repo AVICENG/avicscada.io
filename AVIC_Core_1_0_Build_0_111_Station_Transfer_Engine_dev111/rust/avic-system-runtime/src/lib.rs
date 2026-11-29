@@ -519,7 +519,9 @@ impl WorkerSupervisor {
         id: &str,
         timeout: Duration,
     ) -> Result<Option<Vec<u8>>, SupervisorError> {
-        let worker = self.workers.get_mut(id)
+        let worker = self
+            .workers
+            .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
         let Some(inbound) = worker.inbound.as_ref() else {
             return Ok(None);
