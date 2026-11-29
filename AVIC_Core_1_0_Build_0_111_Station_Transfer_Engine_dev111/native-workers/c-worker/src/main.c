@@ -458,6 +458,48 @@ static int modbus_socket_read_exact(int fd, uint8_t *buffer, size_t length,
     return 1;
 }
 
+static int modbus_rtu_read_exact(int fd, uint8_t *buffer, size_t length,
+                                uint64_t deadline_ms) {
+    size_t done = 0;
+#ifdef _WIN32
+    intptr_t raw_handle = _get_osfhandle(fd);
+    if (raw_handle == -1) return 0;
+    HANDLE serial_handle = (HANDLE)raw_handle;
+    while (done < length) {
+        uint64_t now = modbus_monotonic_ms();
+        if (now == 0 || now >= deadline_ms) return 0;
+        uint64_t remaining = deadline_ms - now;
+        DWORD wait_ms = (DWORD)(remaining > MAXDWORD - 1u ? MAXDWORD - 1u : remaining);
+        if (WaitForSingleObject(serial_handle, wait_ms) != WAIT_OBJECT_0)
+            return 0;
+        DWORD received = 0;
+        if (!ReadFile(serial_handle, buffer + done,
+                      (DWORD)(length - done), &received, NULL) || received == 0)
+            return 0;
+        done += (size_t)received;
+    }
+#else
+    while (done < length) {
+        uint64_t now = modbus_monotonic_ms();
+        if (now == 0 || now >= deadline_ms) return 0;
+        uint64_t remaining = deadline_ms - now;
+        fd_set read_set;
+        FD_ZERO(&read_set);
+        FD_SET(fd, &read_set);
+        struct timeval timeout = {
+            .tv_sec = (long)(remaining / 1000u),
+            .tv_usec = (long)((remaining % 1000u) * 1000u)
+        };
+        int ready = select(fd + 1, &read_set, NULL, NULL, &timeout);
+        if (ready <= 0) return 0;
+        ssize_t received = read(fd, buffer + done, length - done);
+        if (received <= 0) return 0;
+        done += (size_t)received;
+    }
+#endif
+    return 1;
+}
+
 static uint16_t modbus_rtu_crc16(const uint8_t *data, size_t length) {
     uint16_t crc = 0xFFFF;
     for (size_t i = 0; i < length; ++i) {
@@ -498,10 +540,10 @@ static int receive_mei_response(worker_t *w, uint8_t *response,
     }
 
     /* Read the RTU function first to distinguish exception and MEI frames. */
-    if (capacity < 10 || !modbus_socket_read_exact(fd, response, 2, deadline_ms))
+    if (capacity < 10 || !modbus_rtu_read_exact(fd, response, 2, deadline_ms))
         return 0;
     if (response[1] == 0xAB) {
-        if (!modbus_socket_read_exact(fd, response + 2, 3, deadline_ms))
+        if (!modbus_rtu_read_exact(fd, response + 2, 3, deadline_ms))
             return 0;
         uint16_t expected_crc = modbus_rtu_crc16(response, 3);
         uint16_t actual_crc = (uint16_t)(response[3]
@@ -511,24 +553,24 @@ static int receive_mei_response(worker_t *w, uint8_t *response,
         return 1;
     }
     if (response[1] != 0x2B
-        || !modbus_socket_read_exact(fd, response + 2, 6, deadline_ms))
+        || !modbus_rtu_read_exact(fd, response + 2, 6, deadline_ms))
         return 0;
 
     size_t used = 8;
     uint8_t count = response[7];
     for (uint8_t i = 0; i < count; ++i) {
         if (used + 4u > capacity
-            || !modbus_socket_read_exact(fd, response + used, 2, deadline_ms))
+            || !modbus_rtu_read_exact(fd, response + used, 2, deadline_ms))
             return 0;
         uint8_t value_length = response[used + 1];
         used += 2;
         if (used + value_length + 2u > capacity
-            || !modbus_socket_read_exact(fd, response + used, value_length,
+            || !modbus_rtu_read_exact(fd, response + used, value_length,
                                          deadline_ms))
             return 0;
         used += value_length;
     }
-    if (!modbus_socket_read_exact(fd, response + used, 2, deadline_ms))
+    if (!modbus_rtu_read_exact(fd, response + used, 2, deadline_ms))
         return 0;
     uint16_t expected_crc = modbus_rtu_crc16(response, used);
     uint16_t actual_crc = (uint16_t)(response[used]
