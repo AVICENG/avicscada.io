@@ -34,3 +34,103 @@ def test_mac_is_recorded_as_evidence_but_does_not_guess_vendor_or_model():
     assert identity.manufacturer is None
     assert identity.model is None
     assert any(e.field == "mac_address" for e in identity.evidence)
+
+
+def test_empty_vendor_registry_does_not_reintroduce_default_vendor_mapping():
+    identity = DeviceIdentityResolver(VendorRegistry([])).resolve(
+        protocol="bacnet/ip", vendor_id=91
+    )
+    assert identity.manufacturer is None
+    assert identity.manufacturer_confidence == IdentityConfidence.UNKNOWN
+
+
+def test_manufacturer_and_model_confidence_are_independent():
+    identity = DeviceIdentityResolver().resolve(
+        protocol="bacnet/ip", vendor_id=91
+    )
+    assert identity.manufacturer_confidence == IdentityConfidence.CONFIRMED
+    assert identity.model_confidence == IdentityConfidence.UNKNOWN
+    assert identity.model is None
+
+
+def test_oui_can_provide_only_an_inferred_manufacturer():
+    from avic_core.network.identity import OuiRecord, OuiRegistry
+
+    resolver = DeviceIdentityResolver(
+        VendorRegistry([]),
+        OuiRegistry([OuiRecord("Example Network Interface Vendor", "001A2B", "test-oui")]),
+    )
+    identity = resolver.resolve(
+        protocol="modbus/tcp", mac_address="00-1A-2B-03-05-B2"
+    )
+    assert identity.manufacturer == "Example Network Interface Vendor"
+    assert identity.manufacturer_source == "test-oui:001a2b"
+    assert identity.manufacturer_confidence == IdentityConfidence.INFERRED
+    assert identity.model is None
+    assert identity.model_confidence == IdentityConfidence.UNKNOWN
+
+
+def test_protocol_vendor_id_has_precedence_over_oui_but_preserves_oui_evidence():
+    from avic_core.network.identity import OuiRecord, OuiRegistry
+
+    resolver = DeviceIdentityResolver(
+        VendorRegistry(),
+        OuiRegistry([OuiRecord("NIC Vendor", "001A2B", "test-oui")]),
+    )
+    identity = resolver.resolve(
+        protocol="bacnet/ip", vendor_id=91, mac_address="00:1A:2B:03:05:B2"
+    )
+    assert identity.manufacturer == "Trend Control Systems"
+    assert identity.manufacturer_confidence == IdentityConfidence.CONFIRMED
+    assert any(
+        item.field == "network_interface_vendor" and item.value == "NIC Vendor"
+        and item.confidence == IdentityConfidence.INFERRED
+        for item in identity.evidence
+    )
+
+
+def test_oui_registry_prefers_longest_registered_prefix_and_rejects_conflicts():
+    import pytest
+    from avic_core.network.identity import OuiRecord, OuiRegistry
+
+    registry = OuiRegistry([
+        OuiRecord("Broad Vendor", "001A2B", "test-oui"),
+        OuiRecord("Specific Vendor", "001A2BC", "test-oui"),
+    ])
+    assert registry.resolve("00:1A:2B:C3:04:05").name == "Specific Vendor"
+    with pytest.raises(ValueError, match="conflicting OUI"):
+        registry.register(OuiRecord("Other Vendor", "001A2B", "test-oui"))
+
+
+def test_invalid_mac_does_not_create_oui_identity():
+    from avic_core.network.identity import OuiRecord, OuiRegistry
+
+    resolver = DeviceIdentityResolver(
+        VendorRegistry([]),
+        OuiRegistry([OuiRecord("Example Vendor", "001A2B", "test-oui")]),
+    )
+    identity = resolver.resolve(protocol="modbus/tcp", mac_address="not-a-mac")
+    assert identity.manufacturer is None
+    assert identity.model is None
+
+
+def test_oui_registry_rejects_non_hex_prefix_instead_of_sanitizing_it():
+    import pytest
+    from avic_core.network.identity import OuiRecord, OuiRegistry
+
+    with pytest.raises(ValueError, match="valid 24/28/36-bit prefix"):
+        OuiRegistry([OuiRecord("Invalid Vendor", "ZZ:00:1A:2B", "test-oui")])
+
+
+def test_mac_with_non_separator_characters_is_not_normalized_into_identity():
+    from avic_core.network.identity import OuiRecord, OuiRegistry
+
+    resolver = DeviceIdentityResolver(
+        VendorRegistry([]),
+        OuiRegistry([OuiRecord("Example Vendor", "001A2B", "test-oui")]),
+    )
+    identity = resolver.resolve(
+        protocol="modbus/tcp", mac_address="XX00:1A:2B:03:05:B2"
+    )
+    assert identity.manufacturer is None
+    assert not any(item.field == "mac_address" for item in identity.evidence)

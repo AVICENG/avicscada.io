@@ -24,9 +24,9 @@ from .modbus_tcp import ModbusTcpClient, ModbusProtocolError, decode_registers
 __all__ += ["ModbusTcpClient", "ModbusProtocolError", "decode_registers"]
 
 from .identity import (DeviceIdentity, DeviceIdentityResolver, IdentityConfidence,
-                       IdentityEvidence, VendorRecord, VendorRegistry)
+                       IdentityEvidence, OuiRecord, OuiRegistry, VendorRecord, VendorRegistry)
 __all__ += ["DeviceIdentity", "DeviceIdentityResolver", "IdentityConfidence",
-            "IdentityEvidence", "VendorRecord", "VendorRegistry"]
+            "IdentityEvidence", "OuiRecord", "OuiRegistry", "VendorRecord", "VendorRegistry"]
 from .bacnet_properties import BacnetDeviceInspection, BacnetDeviceInspector
 __all__ += ["BacnetDeviceInspection", "BacnetDeviceInspector"]
 from .discovery_history import DiscoveryHistory

@@ -1,12 +1,14 @@
-"""Cross-protocol device manufacturer/model identity with explicit provenance.
+"""Cross-protocol device identity with explicit evidence and confidence.
 
-The resolver never guesses a model. Manufacturer mappings are protocol-scoped;
-MAC OUI mappings are only used when an authoritative OUI entry is registered.
+The resolver never guesses a model. Protocol identifiers and device-reported
+properties are kept distinct from MAC OUI evidence, which may identify only a
+network interface vendor rather than the device OEM.
 """
 from __future__ import annotations
-from dataclasses import dataclass, field
+
+from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Iterable
+from typing import Iterable
 
 
 class IdentityConfidence(str, Enum):
@@ -34,6 +36,8 @@ class DeviceIdentity:
     model_source: str | None = None
     confidence: IdentityConfidence = IdentityConfidence.UNKNOWN
     evidence: tuple[IdentityEvidence, ...] = ()
+    manufacturer_confidence: IdentityConfidence = IdentityConfidence.UNKNOWN
+    model_confidence: IdentityConfidence = IdentityConfidence.UNKNOWN
 
 
 @dataclass(frozen=True)
@@ -43,71 +47,215 @@ class VendorRecord:
     identifier: str
 
 
+@dataclass(frozen=True)
+class OuiRecord:
+    name: str
+    prefix: str
+    source: str = "oui-registry"
+
+
 class VendorRegistry:
-    """Small deterministic registry; can be extended by signed driver/vendor packs."""
+    """Protocol-scoped vendor ID registry; may be extended by signed packs."""
+
     def __init__(self, records: Iterable[VendorRecord] | None = None):
         self._records: dict[tuple[str, str], VendorRecord] = {}
-        for record in records or (VendorRecord("Trend Control Systems", "bacnet", "91"),):
+        defaults = (VendorRecord("Trend Control Systems", "bacnet", "91"),)
+        for record in defaults if records is None else records:
             self.register(record)
 
     def register(self, record: VendorRecord) -> None:
         protocol = record.protocol.strip().lower()
         identifier = record.identifier.strip().lower()
-        if not protocol or not identifier or not record.name.strip():
+        name = record.name.strip()
+        if not protocol or not identifier or not name:
             raise ValueError("vendor record fields must be non-empty")
-        self._records[(protocol, identifier)] = VendorRecord(record.name.strip(), protocol, identifier)
+        key = (protocol, identifier)
+        normalized = VendorRecord(name, protocol, identifier)
+        existing = self._records.get(key)
+        if existing is not None and existing != normalized:
+            raise ValueError(f"conflicting vendor record for {protocol}:{identifier}")
+        self._records[key] = normalized
 
     def resolve(self, protocol: str, identifier: str | int | None) -> VendorRecord | None:
         if identifier is None:
             return None
-        return self._records.get((protocol.strip().lower(), str(identifier).strip().lower()))
+        key = (protocol.strip().lower(), str(identifier).strip().lower())
+        return self._records.get(key)
+
+
+class OuiRegistry:
+    """Explicit MAC-prefix registry. No vendor names are synthesized or guessed."""
+
+    _VALID_PREFIX_LENGTHS = frozenset({6, 7, 9})
+
+    def __init__(self, records: Iterable[OuiRecord] | None = None):
+        self._records: dict[str, OuiRecord] = {}
+        for record in records or ():
+            self.register(record)
+
+    def register(self, record: OuiRecord) -> None:
+        prefix = _normalize_hex(record.prefix)
+        name = record.name.strip()
+        source = record.source.strip()
+        if len(prefix) not in self._VALID_PREFIX_LENGTHS or not name or not source:
+            raise ValueError("OUI record requires a valid 24/28/36-bit prefix, name and source")
+        normalized = OuiRecord(name, prefix, source)
+        existing = self._records.get(prefix)
+        if existing is not None and existing != normalized:
+            raise ValueError(f"conflicting OUI record for prefix {prefix}")
+        self._records[prefix] = normalized
+
+    def resolve(self, mac_address: str | None) -> OuiRecord | None:
+        normalized = _normalize_mac(mac_address)
+        if normalized is None:
+            return None
+        for size in (9, 7, 6):
+            record = self._records.get(normalized[:size])
+            if record is not None:
+                return record
+        return None
 
 
 class DeviceIdentityResolver:
-    """Resolve identity from explicit protocol IDs and device-reported properties."""
-    def __init__(self, registry: VendorRegistry | None = None):
-        self.registry = registry or VendorRegistry()
+    """Resolve identity using protocol IDs, device properties and OUI evidence."""
 
-    def resolve(self, *, protocol: str, vendor_id: str | int | None = None,
-                vendor_name: str | None = None, model_name: str | None = None,
-                device_type: str | None = None, firmware_revision: str | None = None,
-                mac_address: str | None = None) -> DeviceIdentity:
+    def __init__(
+        self,
+        registry: VendorRegistry | None = None,
+        oui_registry: OuiRegistry | None = None,
+    ):
+        self.registry = registry if registry is not None else VendorRegistry()
+        self.oui_registry = oui_registry if oui_registry is not None else OuiRegistry()
+
+    def resolve(
+        self,
+        *,
+        protocol: str,
+        vendor_id: str | int | None = None,
+        vendor_name: str | None = None,
+        model_name: str | None = None,
+        device_type: str | None = None,
+        firmware_revision: str | None = None,
+        mac_address: str | None = None,
+    ) -> DeviceIdentity:
         p = protocol.strip().lower()
+        protocol_key = p.split("/")[0].split("-")[0]
         evidence: list[IdentityEvidence] = []
         manufacturer = None
         manufacturer_source = None
-        if vendor_name and vendor_name.strip():
-            manufacturer = vendor_name.strip()
+        manufacturer_confidence = IdentityConfidence.UNKNOWN
+
+        reported_vendor = vendor_name.strip() if vendor_name and vendor_name.strip() else None
+        vendor_record = self.registry.resolve(protocol_key, vendor_id)
+        if reported_vendor:
+            manufacturer = reported_vendor
             manufacturer_source = f"{p}.vendor_name"
-            evidence.append(IdentityEvidence("manufacturer", manufacturer, manufacturer_source,
-                                             IdentityConfidence.CONFIRMED, p))
-        else:
-            record = self.registry.resolve(p.split("/")[0], vendor_id)
-            if record:
-                manufacturer = record.name
-                manufacturer_source = f"{p}.vendor_id:{vendor_id}"
-                evidence.append(IdentityEvidence("manufacturer", manufacturer, manufacturer_source,
-                                                 IdentityConfidence.CONFIRMED, p))
+            manufacturer_confidence = IdentityConfidence.CONFIRMED
+            evidence.append(IdentityEvidence(
+                "manufacturer", manufacturer, manufacturer_source,
+                IdentityConfidence.CONFIRMED, p,
+            ))
+            if vendor_record is not None:
+                evidence.append(IdentityEvidence(
+                    "protocol_vendor_id", vendor_record.name,
+                    f"{p}.vendor_id:{vendor_id}", IdentityConfidence.CONFIRMED, p,
+                ))
+        elif vendor_record is not None:
+            manufacturer = vendor_record.name
+            manufacturer_source = f"{p}.vendor_id:{vendor_id}"
+            manufacturer_confidence = IdentityConfidence.CONFIRMED
+            evidence.append(IdentityEvidence(
+                "manufacturer", manufacturer, manufacturer_source,
+                IdentityConfidence.CONFIRMED, p,
+            ))
+
         model = model_name.strip() if model_name and model_name.strip() else None
+        model_source = f"{p}.model_name" if model else None
+        model_confidence = IdentityConfidence.CONFIRMED if model else IdentityConfidence.UNKNOWN
         if model:
-            evidence.append(IdentityEvidence("model", model, f"{p}.model_name",
-                                             IdentityConfidence.CONFIRMED, p))
+            evidence.append(IdentityEvidence(
+                "model", model, model_source or "", IdentityConfidence.CONFIRMED, p,
+            ))
+
         dtype = device_type.strip() if device_type and device_type.strip() else None
         if dtype:
-            evidence.append(IdentityEvidence("device_type", dtype, f"{p}.device_type",
-                                             IdentityConfidence.CONFIRMED, p))
+            evidence.append(IdentityEvidence(
+                "device_type", dtype, f"{p}.device_type", IdentityConfidence.CONFIRMED, p,
+            ))
+
         firmware = firmware_revision.strip() if firmware_revision and firmware_revision.strip() else None
         if firmware:
-            evidence.append(IdentityEvidence("firmware_revision", firmware, f"{p}.firmware_revision",
-                                             IdentityConfidence.CONFIRMED, p))
-        if mac_address and _valid_mac(mac_address):
-            evidence.append(IdentityEvidence("mac_address", mac_address.upper(), "network.mac_address",
-                                             IdentityConfidence.CONFIRMED, p))
-        confidence = IdentityConfidence.CONFIRMED if manufacturer or model or dtype or firmware else IdentityConfidence.UNKNOWN
-        return DeviceIdentity(manufacturer, model, dtype, firmware, manufacturer_source,
-                              f"{p}.model_name" if model else None, confidence, tuple(evidence))
+            evidence.append(IdentityEvidence(
+                "firmware_revision", firmware, f"{p}.firmware_revision",
+                IdentityConfidence.CONFIRMED, p,
+            ))
+
+        normalized_mac = _format_mac(mac_address)
+        oui_record = self.oui_registry.resolve(mac_address)
+        if normalized_mac:
+            evidence.append(IdentityEvidence(
+                "mac_address", normalized_mac, "network.mac_address",
+                IdentityConfidence.CONFIRMED, p,
+            ))
+        if oui_record is not None:
+            oui_source = f"{oui_record.source}:{oui_record.prefix}"
+            if manufacturer is None:
+                manufacturer = oui_record.name
+                manufacturer_source = oui_source
+                manufacturer_confidence = IdentityConfidence.INFERRED
+                evidence.append(IdentityEvidence(
+                    "manufacturer", manufacturer, oui_source,
+                    IdentityConfidence.INFERRED, p,
+                ))
+            else:
+                evidence.append(IdentityEvidence(
+                    "network_interface_vendor", oui_record.name, oui_source,
+                    IdentityConfidence.INFERRED, p,
+                ))
+
+        confidence = IdentityConfidence.UNKNOWN
+        if (
+            manufacturer_confidence == IdentityConfidence.CONFIRMED
+            or model_confidence == IdentityConfidence.CONFIRMED
+            or dtype
+            or firmware
+        ):
+            confidence = IdentityConfidence.CONFIRMED
+        elif manufacturer_confidence == IdentityConfidence.INFERRED:
+            confidence = IdentityConfidence.INFERRED
+
+        return DeviceIdentity(
+            manufacturer=manufacturer,
+            model=model,
+            device_type=dtype,
+            firmware_revision=firmware,
+            manufacturer_source=manufacturer_source,
+            model_source=model_source,
+            confidence=confidence,
+            evidence=tuple(evidence),
+            manufacturer_confidence=manufacturer_confidence,
+            model_confidence=model_confidence,
+        )
 
 
-def _valid_mac(value: str) -> bool:
-    parts = value.replace("-", ":").split(":")
-    return len(parts) == 6 and all(len(part) == 2 and all(c in "0123456789abcdefABCDEF" for c in part) for part in parts)
+def _normalize_hex(value: str) -> str:
+    if not isinstance(value, str):
+        return ""
+    compact = value.strip().replace(":", "").replace("-", "").replace(".", "")
+    if not compact or any(char not in "0123456789abcdefABCDEF" for char in compact):
+        return ""
+    return compact.lower()
+
+
+def _normalize_mac(value: str | None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    normalized = _normalize_hex(value)
+    return normalized if len(normalized) == 12 else None
+
+
+def _format_mac(value: str | None) -> str | None:
+    normalized = _normalize_mac(value)
+    if normalized is None:
+        return None
+    return ":".join(normalized[index:index + 2] for index in range(0, 12, 2))
