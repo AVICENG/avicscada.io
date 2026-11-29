@@ -297,6 +297,12 @@ pub(crate) struct ProcessContainment {
     job: windows_sys::Win32::Foundation::HANDLE,
 }
 
+// SAFETY: the process-group identifier is an immutable integer. A Windows Job
+// handle supports concurrent TerminateJobObject calls; Arc ensures CloseHandle
+// runs only after the final reader/supervisor reference has been dropped.
+unsafe impl Send for ProcessContainment {}
+unsafe impl Sync for ProcessContainment {}
+
 impl ProcessContainment {
     /// Terminate every process in this worker's OS containment boundary.
     /// This is safe to call from the stdout reader when backpressure is fatal.
