@@ -194,6 +194,28 @@ class DriverManagerService:
         )
         return inspector.inspect()
 
+    def read_bacnet_points_once(
+        self, *, interface_name: str, interface_ipv4: str, target_ipv4: str,
+        udp_port: int, device_instance: int, bindings: list[dict],
+        timeout_seconds: float = 1.5,
+    ) -> list[dict]:
+        """Perform an explicit bounded read-once using the C Worker only."""
+        with self._lock:
+            command = self._bacnet_c_worker_command
+        if not command:
+            raise RuntimeError(
+                "BACnet C Worker is not registered; Python protocol fallback is disabled"
+            )
+        reader = BacnetCWorkerInspector(
+            worker_command=[command],
+            installation_id=sha256(str(self.core.paths.root.resolve()).encode("utf-8")).hexdigest(),
+            interface_name=interface_name, interface_ipv4=interface_ipv4,
+            target_ipv4=target_ipv4, udp_port=udp_port,
+            device_instance=device_instance, timeout_seconds=timeout_seconds,
+            max_objects=1,
+        )
+        return reader.read_points(bindings)
+
     def register_mqtt_c_worker_command(self, executable: str) -> str:
         """Register the administrator-selected Paho MQTT C Worker binary."""
         from pathlib import Path
