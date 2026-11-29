@@ -23,3 +23,13 @@
 - Python Core пока напрямую владеет C worker через текущий NativeDriverWorker; Rust process ownership ещё не подключён к локальному Python control endpoint.
 - Нет process-tree containment (Windows Job Objects / Unix process groups), watchdog loop и generation fencing.
 - Аппаратная приёмка не проводилась; production-ready статус не присваивается.
+
+
+## DEV303 — Rust CI formatting regression
+
+- По PR #32 изучен CI run `46247423636`. Python regression, C Worker build/protocol jobs (BACnet Linux, Modbus Linux/Windows, MQTT Linux/Windows), BACnet sanitizer jobs, OPC UA native probe jobs и S7 C-only policy jobs завершились успешно.
+- Оба Rust System Runtime jobs (Ubuntu и Windows) остановились на шаге `cargo fmt --check`; cargo test и Clippy были пропущены вследствие раннего форматирующего отказа. Это не ошибка компиляции/тестов, поскольку эти шаги не запускались.
+- По rustfmt diff исправлено форматирование `rust/avic-system-runtime/src/lib.rs`: multiline error construction, process spawn signature, pipe error branches, stdout reader closure, send/receive/stderr accessors и assertions.
+- Исправление зафиксировано коммитом `c174120a19e789c2baf2d33ac5aea3281c132a2d`.
+- Новый CI для этого коммита ещё не появился в GitHub Actions; rustfmt/cargo test локально не запускались в этой среде. Не объявлять Rust CI исправленным до повторного workflow.
+- Архитектурные пробелы не закрыты: локальный Python control endpoint отсутствует, Python всё ещё сам запускает C Worker, end-to-end write deadline отсутствует, Windows Job Object/Linux process-group containment отсутствует, watchdog/generation fencing отсутствуют.
