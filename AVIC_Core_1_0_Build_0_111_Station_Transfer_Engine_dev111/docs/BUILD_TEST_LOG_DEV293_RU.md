@@ -29,7 +29,7 @@
 ## Известные ограничения / дальнейшая проверка
 
 - Нет аппаратного теста с реальным Modbus TCP устройством или RS-485 шлюзом.
-- Требуется прогнать новый MEI RTU PTY test в Linux CI и проверить на физическом RS-485.
+- Добавлен MEI RTU PTY test; ожидается его исполнение в Linux CI. Затем требуется физический RS-485 тест.
 - Остаются negative tests: wrong Unit ID, truncated MBAP/RTU frame, malformed object length, duplicate IDs, invalid continuation cursor, timeout и превышение лимита страниц.
 - Проверить end-to-end подключение результата к общему Manufacturer/Model Identity Resolver. В DEV293 пока возвращаются сырые подтверждённые object IDs/values; неизвестные значения не угадываются.
 - Проверить единый deadline при частичном/медленном поступлении ответа ; RTU PTY MEI simulator добавлен, его исполнение ожидает CI.
