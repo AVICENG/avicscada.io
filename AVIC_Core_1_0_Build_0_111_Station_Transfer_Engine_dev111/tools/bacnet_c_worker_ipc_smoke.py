@@ -23,9 +23,9 @@ def read_exact(stream, size: int) -> bytes:
 
 
 def exchange(process: subprocess.Popen[bytes], scope: dict, sequence: int,
-             kind: str, payload: dict) -> dict:
+             kind: str, payload: dict, message_id: str | None = None) -> dict:
     assert process.stdin is not None and process.stdout is not None
-    message_id = str(uuid4())
+    message_id = message_id or str(uuid4())
     frame = {
         "contract": "avic.driver.ipc", "version": 1,
         "message_id": message_id, "kind": kind, "sequence": sequence,
@@ -61,7 +61,18 @@ def ready_handshake(executable: Path, scope: dict, env: dict) -> None:
             "ipc_contract_version": "1.0",
             "capabilities": ["point.read", "diagnostics.read"],
         }
-        stopped = exchange(process, scope, 2, "shutdown", {})
+        heartbeat_id = str(uuid4())
+        heartbeat_ack = exchange(
+            process, scope, 2, "heartbeat",
+            {"heartbeat_version": 1, "nonce": "bacnet-heartbeat-1"},
+            message_id=heartbeat_id,
+        )
+        assert heartbeat_ack["kind"] == "heartbeat_ack"
+        assert heartbeat_ack["correlation_id"] == heartbeat_id
+        assert heartbeat_ack["payload"] == {
+            "heartbeat_version": 1, "nonce": "bacnet-heartbeat-1",
+        }
+        stopped = exchange(process, scope, 3, "shutdown", {})
         assert stopped["kind"] == "status" and stopped["payload"]["shutdown"] is True
         process.stdin.close()
         if process.wait(timeout=5) != 0:
