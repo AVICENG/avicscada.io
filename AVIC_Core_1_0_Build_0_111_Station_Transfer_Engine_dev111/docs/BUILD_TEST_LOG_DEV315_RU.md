@@ -178,3 +178,10 @@
 - Windows launch строит отсортированный UTF-16 environment block, передаёт CREATE_UNICODE_ENVIRONMENT и тот же allowlist; секреты и произвольные переменные Core не наследуются.
 - Добавлен regression test, проверяющий исключение произвольной переменной AVIC_SUPERVISOR_TEST_SECRET из Worker environment.
 - Текущий CI DEV319.1 должен повторно подтвердить fmt/compile/tests/Clippy на обеих платформах.
+
+
+### DEV319.1.4 — Windows command-line quoting regression
+
+- Добавлены Windows-only тесты построения command line для обычного аргумента, пути с пробелами, пустой строки, встроенной кавычки и завершающего обратного слеша.
+- Цель: не допустить порчи argv при CreateProcessW и сохранить корректную передачу абсолютного пути и параметров Worker.
+- Проверка будет выполнена в следующем Windows Rust CI; локальный Rust toolchain в текущем окружении отсутствует.
