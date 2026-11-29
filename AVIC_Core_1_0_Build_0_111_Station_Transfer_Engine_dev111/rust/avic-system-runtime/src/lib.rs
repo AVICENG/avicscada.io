@@ -532,20 +532,40 @@ impl WorkerSupervisor {
             .collect()
     }
 
-    /// Forward one AVIC IPC JSON body with a bounded default deadline.
+    /// Enqueue one IPC frame and return immediately after bounded admission.
+    /// Successful return means accepted by the local writer queue, not delivered
+    /// to or acknowledged by the Worker.
     pub fn send_frame(&mut self, id: &str, body: &[u8]) -> Result<(), SupervisorError> {
-        self.send_frame_with_timeout(id, body, DEFAULT_SEND_TIMEOUT)
+        self.enqueue_frame(id, body).map(|_| ())
     }
 
-    /// Enqueue a frame without blocking the supervisor control thread on pipe I/O.
-    /// Count and aggregate bytes are bounded. A timed-out queued frame is cancelled
-    /// before write; an OS-blocked in-flight write is released by worker termination.
+    /// Enqueue a frame and wait at most timeout for the pipe write to complete.
+    /// The supervisor's ordinary send_frame API does not wait for pipe I/O.
     pub fn send_frame_with_timeout(
         &mut self,
         id: &str,
         body: &[u8],
         timeout: Duration,
     ) -> Result<(), SupervisorError> {
+        let (result, cancelled) = self.enqueue_frame(id, body)?;
+        match result.recv_timeout(timeout) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
+            Err(RecvTimeoutError::Timeout) => {
+                cancelled.store(true, Ordering::Release);
+                Err(SupervisorError::DeadlineExceeded)
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(SupervisorError::Ipc("worker writer dropped completion".to_owned()))
+            }
+        }
+    }
+
+    fn enqueue_frame(
+        &mut self,
+        id: &str,
+        body: &[u8],
+    ) -> Result<(Receiver<Result<(), String>>, Arc<AtomicBool>), SupervisorError> {
         if body.is_empty() || body.len() > MAX_IPC_FRAME_BYTES {
             return Err(SupervisorError::Ipc("IPC payload length is outside allowed bounds".to_owned()));
         }
@@ -577,7 +597,7 @@ impl WorkerSupervisor {
         let (completion, result) = mpsc::sync_channel(1);
         let cancelled = Arc::new(AtomicBool::new(false));
         let item = OutboundFrame {
-            bytes, deadline: std::time::Instant::now() + timeout,
+            bytes, deadline: std::time::Instant::now() + DEFAULT_SEND_TIMEOUT,
             cancelled: Arc::clone(&cancelled), completion,
         };
         let Some(sender) = worker.outbound.as_ref() else {
@@ -585,26 +605,14 @@ impl WorkerSupervisor {
             return Err(SupervisorError::Ipc("worker writer is unavailable".to_owned()));
         };
         match sender.try_send(item) {
-            Ok(()) => {}
+            Ok(()) => Ok((result, cancelled)),
             Err(mpsc::TrySendError::Full(item)) => {
                 worker.outbound_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
-                return Err(SupervisorError::QueueFull);
+                Err(SupervisorError::QueueFull)
             }
             Err(mpsc::TrySendError::Disconnected(item)) => {
                 worker.outbound_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
-                return Err(SupervisorError::Ipc("worker writer is disconnected".to_owned()));
-            }
-        }
-
-        match result.recv_timeout(timeout) {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
-            Err(RecvTimeoutError::Timeout) => {
-                cancelled.store(true, Ordering::Release);
-                Err(SupervisorError::DeadlineExceeded)
-            }
-            Err(RecvTimeoutError::Disconnected) => {
-                Err(SupervisorError::Ipc("worker writer dropped completion".to_owned()))
+                Err(SupervisorError::Ipc("worker writer is disconnected".to_owned()))
             }
         }
     }
@@ -813,6 +821,8 @@ mod tests {
         supervisor.start(fixture_spec("blocked-writer", true)).unwrap();
         let payload = vec![b'x'; MAX_IPC_FRAME_BYTES];
         let started = Instant::now();
+        supervisor.send_frame("blocked-writer", &payload).unwrap();
+        assert!(started.elapsed() < Duration::from_millis(100));
         let result = supervisor.send_frame_with_timeout(
             "blocked-writer", &payload, Duration::from_millis(40)
         );
