@@ -281,6 +281,17 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
     if(read_state==-5)return error_payload("BACNET_TSM_TIMEOUT","BACnet transaction timed out in TSM");
     return error_payload("BACNET_TIMEOUT_OR_MALFORMED_ACK","No valid ReadProperty ACK before deadline");
 }
+static int valid_heartbeat_nonce(json_t *nonce) {
+    if (!json_is_string(nonce)) return 0;
+    const char *value=json_string_value(nonce);
+    size_t length=json_string_length(nonce);
+    if(!value||length==0||length>64||strlen(value)!=length)return 0;
+    for(size_t i=0;i<length;i++){
+        char ch=value[i];
+        if(!((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||ch=='-'||ch=='_'))return 0;
+    }
+    return 1;
+}
 static int process(worker_t *w,json_t *r,int *exit_after) {
     const char *kind=strval(r,"kind"),*contract=strval(r,"contract");
     json_int_t version,seq;json_t *p=json_object_get(r,"payload");
@@ -306,10 +317,9 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
     else if(!strcmp(kind,"heartbeat")){
         json_t *heartbeat_version=json_object_get(p,"heartbeat_version");
         json_t *nonce=json_object_get(p,"nonce");
-        const char *nonce_value=json_is_string(nonce)?json_string_value(nonce):NULL;
+        const char *nonce_value=valid_heartbeat_nonce(nonce)?json_string_value(nonce):NULL;
         if(!w->supervisor_handshake||!json_is_integer(heartbeat_version)||
-           json_integer_value(heartbeat_version)!=1||!nonce_value||!nonce_value[0]||
-           json_string_length(nonce)>64)
+           json_integer_value(heartbeat_version)!=1||!nonce_value)
             out=error_payload("INVALID_HEARTBEAT","Heartbeat requires negotiated READY and a bounded nonce");
         else{out_kind="heartbeat_ack";out=json_pack("{s:i,s:s}","heartbeat_version",1,"nonce",nonce_value);}
     }
