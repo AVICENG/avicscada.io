@@ -64,9 +64,9 @@ impl SupervisorEpochLock {
             .filter_map(|value| value.parse::<u32>().ok())
             .max()
             .unwrap_or(0);
-        let epoch = previous.checked_add(1).ok_or_else(|| {
-            io::Error::other("Supervisor epoch exhausted")
-        })?;
+        let epoch = previous
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("Supervisor epoch exhausted"))?;
         writeln!(epoch_file, "epoch={epoch}")?;
         epoch_file.sync_all()?;
 
