@@ -8,7 +8,7 @@ pub mod ipc;
 pub mod lifecycle;
 mod process_host;
 
-use ipc::IpcEnvelope;
+use ipc::{IpcEnvelope, WorkerScope};
 use lifecycle::{transition_allowed, WorkerGeneration, WorkerLifecycleState};
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
 use std::collections::{BTreeMap, VecDeque};
@@ -100,6 +100,8 @@ pub struct WorkerSpec {
     pub executable: PathBuf,
     /// SHA-256 pinned by the trusted Driver Manager launch descriptor.
     pub expected_executable_sha256: String,
+    /// Immutable identity expected on every IPC frame.
+    pub expected_scope: WorkerScope,
     pub args: Vec<OsString>,
     pub restart: RestartPolicy,
 }
@@ -321,6 +323,9 @@ impl ManagedWorker {
 
     fn accept_inbound_frame(&mut self, frame: &[u8]) -> Result<(), SupervisorError> {
         let envelope = IpcEnvelope::parse(frame).map_err(SupervisorError::Ipc)?;
+        envelope
+            .validate_scope(&self.spec.expected_scope)
+            .map_err(SupervisorError::Ipc)?;
         envelope
             .validate_fence(self.generation.value(), self.inbound_sequence)
             .map_err(SupervisorError::Ipc)?;
@@ -766,6 +771,7 @@ fn validate_spec(spec: &WorkerSpec) -> Result<(), SupervisorError> {
     {
         return Err(SupervisorError::InvalidExecutable);
     }
+    spec.expected_scope.validate().map_err(SupervisorError::Ipc)?;
     spec.restart.validate()?;
     Ok(())
 }
@@ -1252,6 +1258,13 @@ mod tests {
             id: id.into(),
             executable,
             expected_executable_sha256,
+            expected_scope: WorkerScope {
+                installation_id: "test-installation".into(),
+                project_id: "test-project".into(),
+                station_id: "test-station".into(),
+                driver_instance_id: format!("test-driver-{id}"),
+                worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+            },
             args: vec![
                 "--exact".into(),
                 test_name.into(),
@@ -1396,6 +1409,7 @@ mod tests {
             id: "bad".into(),
             executable: Path::new("relative-worker").to_path_buf(),
             expected_executable_sha256: "0".repeat(64),
+            expected_scope: fixture_spec("invalid-scope", false).expected_scope,
             args: vec![],
             restart: RestartPolicy::default(),
         };
