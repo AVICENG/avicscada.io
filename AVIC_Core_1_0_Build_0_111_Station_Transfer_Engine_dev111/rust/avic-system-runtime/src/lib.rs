@@ -193,6 +193,20 @@ struct OutboundFrame {
     completion: mpsc::SyncSender<Result<(), String>>,
 }
 
+struct SpawnedWorkerIo {
+    child: Child,
+    outbound: SyncSender<OutboundFrame>,
+    outbound_bytes: Arc<AtomicUsize>,
+    writer: thread::JoinHandle<()>,
+    inbound: Receiver<Result<Vec<u8>, String>>,
+    stderr_tail: Arc<Mutex<VecDeque<u8>>>,
+}
+
+struct QueuedFrameReceipt {
+    result: Receiver<Result<(), String>>,
+    state: Arc<AtomicU8>,
+}
+
 struct ManagedWorker {
     spec: WorkerSpec,
     child: Child,
@@ -209,18 +223,18 @@ struct ManagedWorker {
 impl ManagedWorker {
     fn spawn(spec: WorkerSpec) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
-        let (child, outbound, outbound_bytes, writer, inbound, stderr_tail) = spawn_child_io(&spec)?;
+        let io = spawn_child_io(&spec)?;
         Ok(Self {
             spec,
-            child,
+            child: io.child,
             restart_count: 0,
             last_exit: None,
             stopped: false,
-            outbound: Some(outbound),
-            outbound_bytes,
-            writer: Some(writer),
-            inbound: Some(inbound),
-            stderr_tail,
+            outbound: Some(io.outbound),
+            outbound_bytes: io.outbound_bytes,
+            writer: Some(io.writer),
+            inbound: Some(io.inbound),
+            stderr_tail: io.stderr_tail,
         })
     }
 
@@ -309,14 +323,13 @@ impl ManagedWorker {
             let _ = writer.join();
         }
         self.inbound.take();
-        let (child, outbound, outbound_bytes, writer, inbound, stderr_tail) =
-            spawn_child_io(&self.spec)?;
-        self.child = child;
-        self.outbound = Some(outbound);
-        self.outbound_bytes = outbound_bytes;
-        self.writer = Some(writer);
-        self.inbound = Some(inbound);
-        self.stderr_tail = stderr_tail;
+        let io = spawn_child_io(&self.spec)?;
+        self.child = io.child;
+        self.outbound = Some(io.outbound);
+        self.outbound_bytes = io.outbound_bytes;
+        self.writer = Some(io.writer);
+        self.inbound = Some(io.inbound);
+        self.stderr_tail = io.stderr_tail;
         self.restart_count += 1;
         self.last_exit = None;
         self.status()
@@ -326,19 +339,7 @@ impl ManagedWorker {
 /// Spawn a worker and immediately service both output pipes. stdout is parsed
 /// as framed IPC and delivered through a bounded queue; stderr is drained so
 /// diagnostics can never deadlock the protocol stream.
-fn spawn_child_io(
-    spec: &WorkerSpec,
-) -> Result<
-    (
-        Child,
-        SyncSender<OutboundFrame>,
-        Arc<AtomicUsize>,
-        thread::JoinHandle<()>,
-        Receiver<Result<Vec<u8>, String>>,
-        Arc<Mutex<VecDeque<u8>>>,
-    ),
-    SupervisorError,
-> {
+fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError> {
     let mut child = Command::new(&spec.executable)
         .args(&spec.args)
         .stdin(Stdio::piped())
@@ -436,7 +437,14 @@ fn spawn_child_io(
         let _ = writer.join();
         return Err(SupervisorError::Ipc(format!("stderr drainer spawn failed: {error}")));
     }
-    Ok((child, outbound_sender, outbound_bytes, writer, receiver, stderr_tail))
+    Ok(SpawnedWorkerIo {
+        child,
+        outbound: outbound_sender,
+        outbound_bytes,
+        writer,
+        inbound: receiver,
+        stderr_tail,
+    })
 }
 
 /// A child must never be orphaned when its pipe setup is only partially
@@ -550,12 +558,12 @@ impl WorkerSupervisor {
         body: &[u8],
         timeout: Duration,
     ) -> Result<(), SupervisorError> {
-        let (result, state) = self.enqueue_frame(id, body, timeout)?;
-        match result.recv_timeout(timeout) {
+        let receipt = self.enqueue_frame(id, body, timeout)?;
+        match receipt.result.recv_timeout(timeout) {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
             Err(RecvTimeoutError::Timeout) => {
-                let _ = state.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
+                let _ = receipt.state.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
                 Err(SupervisorError::DeadlineExceeded)
             }
             Err(RecvTimeoutError::Disconnected) => {
@@ -569,7 +577,7 @@ impl WorkerSupervisor {
         id: &str,
         body: &[u8],
         timeout: Duration,
-    ) -> Result<(Receiver<Result<(), String>>, Arc<AtomicU8>), SupervisorError> {
+    ) -> Result<QueuedFrameReceipt, SupervisorError> {
         if body.is_empty() || body.len() > MAX_IPC_FRAME_BYTES {
             return Err(SupervisorError::Ipc("IPC payload length is outside allowed bounds".to_owned()));
         }
@@ -609,7 +617,7 @@ impl WorkerSupervisor {
             return Err(SupervisorError::Ipc("worker writer is unavailable".to_owned()));
         };
         match sender.try_send(item) {
-            Ok(()) => Ok((result, state)),
+            Ok(()) => Ok(QueuedFrameReceipt { result, state }),
             Err(mpsc::TrySendError::Full(item)) => {
                 worker.outbound_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
                 Err(SupervisorError::QueueFull)
