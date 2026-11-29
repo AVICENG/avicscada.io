@@ -160,3 +160,8 @@ Run №1153: Linux C Worker собрался, codec, IPC lifecycle/negative test
 ### Следующий шаг
 
 Если Who-Is по-прежнему пустой, использовать сохранённый bacserv output и дополнить acceptance packet capture (UDP Who-Is broadcast и I-Am response), затем исправить конкретную причину интерфейса/адресации. Не ослаблять проверку до простого успешного запуска процесса и не считать BACnet Discovery готовым без реального I-Am.
+
+
+### DEV305 — независимые CI линии
+
+Workflow `.github/workflows/avic-core-ci.yml` переведён с глобальной блокировки всего репозитория на отдельную concurrency group для каждого PR (`pull_request.number`), без отмены активной матрицы. Это позволяет PR #32 (Rust Supervisor) и PR #33 (BACnet C Worker) проходить acceptance параллельно; изменения не меняют протоколы и не влияют на runtime. Новый PR #33 CI run №1179 создан для commit `7bd187049d9a1036dc73f242b9a9a588e1799eee`; после него workflow concurrency также обновлён в commit `acdd06ba2b3ebc294965f85ebcf8da9585ae4ac5`, поэтому требуется CI по текущему HEAD. Проверки ещё ожидаются.
