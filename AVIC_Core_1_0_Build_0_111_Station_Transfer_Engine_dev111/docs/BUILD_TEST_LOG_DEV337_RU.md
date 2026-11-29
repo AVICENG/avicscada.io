@@ -33,3 +33,8 @@
 - Из-за format gate тесты и Clippy в этом Windows job были пропущены; требуется новый прогон на актуальном HEAD.
 - Linux Rust job и AVIC Core matrix ещё не завершены.
 - Это не считается успешной приёмкой.
+
+
+## Дополнительная регрессия из-за строгого IPC чтения
+
+Первый полный Rust test run после включения watchdog dispatcher показал два отказа тестов восстановления. Причина не в Supervisor: старые child fixtures запускали Rust test harness с `--nocapture`, который печатал служебный текст в stdout. Dispatcher корректно трактовал этот текст как невалидный IPC и изолировал тестовый процесс. Фикстуры заменены на тихие OS sleep процессы (/bin/sleep и cmd.exe + ping с перенаправленным stdout); stdout теперь содержит только IPC. Удалены старые stdout-пишущие child test fixtures. Требуется повторный Linux/Windows Rust CI.
