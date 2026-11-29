@@ -1304,7 +1304,7 @@ impl WorkerSupervisor {
                         action,
                         detail: None,
                     });
-                    match worker.schedule_watchdog_restart(now) {
+                    match worker.schedule_watchdog_restart(Instant::now()) {
                         Ok(action) => events.push(WatchdogEvent {
                             worker_id: id.clone(),
                             action,
