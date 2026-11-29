@@ -37,7 +37,7 @@ typedef struct {
     char installation_id[129], project_id[129], station_id[129];
     char driver_instance_id[129], worker_id[37];
     uint64_t generation, incoming_sequence, outgoing_sequence;
-    int initialized, configured, started;
+    int initialized, supervisor_handshake, configured, started;
     char host[64];
     unsigned port, local_port, device_instance, timeout_ms;
 } worker_t;
@@ -281,6 +281,17 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
     if(read_state==-5)return error_payload("BACNET_TSM_TIMEOUT","BACnet transaction timed out in TSM");
     return error_payload("BACNET_TIMEOUT_OR_MALFORMED_ACK","No valid ReadProperty ACK before deadline");
 }
+static int valid_heartbeat_nonce(json_t *nonce) {
+    if (!json_is_string(nonce)) return 0;
+    const char *value=json_string_value(nonce);
+    size_t length=json_string_length(nonce);
+    if(!value||length==0||length>64||strlen(value)!=length)return 0;
+    for(size_t i=0;i<length;i++){
+        char ch=value[i];
+        if(!((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||ch=='-'||ch=='_'))return 0;
+    }
+    return 1;
+}
 static int process(worker_t *w,json_t *r,int *exit_after) {
     const char *kind=strval(r,"kind"),*contract=strval(r,"contract");
     json_int_t version,seq;json_t *p=json_object_get(r,"payload");
@@ -298,10 +309,19 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
         else{
             const char *driver_id=strval(p,"driver_id");
             if(!driver_id||strcmp(driver_id,"bacnet-ip"))out=error_payload("DRIVER_ID_MISMATCH","BACnet C Worker requires driver_id bacnet-ip");
-            else{out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
+            else{w->supervisor_handshake=1;out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
                 "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
                 "capabilities",json_pack("[s,s]","point.read","diagnostics.read"));}
         }
+    }
+    else if(!strcmp(kind,"heartbeat")){
+        json_t *heartbeat_version=json_object_get(p,"heartbeat_version");
+        json_t *nonce=json_object_get(p,"nonce");
+        const char *nonce_value=valid_heartbeat_nonce(nonce)?json_string_value(nonce):NULL;
+        if(!w->supervisor_handshake||!json_is_integer(heartbeat_version)||
+           json_integer_value(heartbeat_version)!=1||!nonce_value)
+            out=error_payload("INVALID_HEARTBEAT","Heartbeat requires negotiated READY and a bounded nonce");
+        else{out_kind="heartbeat_ack";out=json_pack("{s:i,s:s}","heartbeat_version",1,"nonce",nonce_value);}
     }
     else if(!strcmp(kind,"configure")){
         if(w->started||has_secret(p)){out=error_payload("INVALID_CONFIGURATION","Worker running or secret field supplied");}
