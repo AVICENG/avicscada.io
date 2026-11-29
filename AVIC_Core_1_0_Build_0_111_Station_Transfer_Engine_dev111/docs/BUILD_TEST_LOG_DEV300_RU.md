@@ -192,3 +192,19 @@ Workflow `.github/workflows/avic-core-ci.yml` переведён с глобал
 Проверка напрямую подтверждает существующую проверку generation в C Worker и связывает её с монотонным generation primitive Rust Supervisor. Тест не подменяет проверку BACnet network exchange и выполняется отдельно от Who-Is/ReadProperty simulator acceptance.
 
 **Статус:** тест написан, но ещё не исполнен в CI. Следующий run должен подтвердить фактический exit code и отсутствие ответа. Реальный BACnet simulator acceptance по-прежнему не подтверждён.
+
+
+## DEV308 — replay protection acceptance, 29.11.2026
+
+К DEV307 добавлен второй негативный сценарий на отдельном экземпляре C Worker:
+- корректный initialize с inbound sequence=1;
+- повторная команда configure также с sequence=1;
+- ожидается отказ процесса с exit code 3 и отсутствие IPC-ответа.
+
+Таким образом, acceptance проверяет две независимые границы IPC:
+- stale process generation (generation=8 вместо активного 9);
+- повтор/повторное воспроизведение sequence (sequence=1 после уже принятого sequence=1).
+
+Оба сценария используют настоящий C Worker, не mock и не Python-реализацию. Они не требуют запуска BACnet simulator и не изменяют read-only границу протокола.
+
+**Статус:** код тестов добавлен, CI run по текущей версии ожидает выполнения; pass пока не заявляется.
