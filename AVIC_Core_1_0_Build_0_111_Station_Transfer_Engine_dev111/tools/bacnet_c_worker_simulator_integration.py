@@ -169,7 +169,35 @@ def main() -> int:
                 raise RuntimeError(f"Device {property_name} is not a BACnet character string: {identity_value}")
             print(f"device_{property_name}={identity_value.get('value', '')}")
 
-        error = exchange(worker_process, scope, 9, "read", {
+        # BACnet array index 0 returns the array length; index 1 returns
+        # the first Object_Identifier. Both are read-only ReadProperty requests.
+        object_count = exchange(worker_process, scope, 9, "read", {
+            "host": local_ipv4, "device_instance": 123, "object_type": 8,
+            "object_instance": 123, "property_id": 76, "array_index": 0,
+            "timeout_ms": 3000,
+        })
+        if object_count["kind"] != "read_result":
+            raise RuntimeError(f"Device Object_List array length read failed: {object_count}")
+        count_value = object_count["payload"]["typed_value"]
+        if count_value.get("value_type") != "unsigned" or count_value.get("value", 0) < 1:
+            raise RuntimeError(f"invalid Device Object_List array length: {count_value}")
+        print(f"device_object_list_count={count_value['value']}")
+
+        first_object = exchange(worker_process, scope, 10, "read", {
+            "host": local_ipv4, "device_instance": 123, "object_type": 8,
+            "object_instance": 123, "property_id": 76, "array_index": 1,
+            "timeout_ms": 3000,
+        })
+        if first_object["kind"] != "read_result":
+            raise RuntimeError(f"Device Object_List[1] read failed: {first_object}")
+        object_value = first_object["payload"]["typed_value"]
+        if (object_value.get("value_type") != "object_identifier"
+                or object_value.get("value", {}).get("object_type") != 8
+                or object_value.get("value", {}).get("object_instance") != 123):
+            raise RuntimeError(f"unexpected first Device Object_List entry: {object_value}")
+        print("actual_c_worker_read_object_list_array=passed")
+
+        error = exchange(worker_process, scope, 11, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 511, "timeout_ms": 3000,
         })
@@ -177,7 +205,7 @@ def main() -> int:
             raise RuntimeError(f"actual C Worker did not preserve BACnet Error: {error}")
         print("actual_c_worker_read_property_error=passed")
 
-        stopped = exchange(worker_process, scope, 10, "shutdown", {})
+        stopped = exchange(worker_process, scope, 12, "shutdown", {})
         assert stopped["payload"]["shutdown"] is True, stopped
         worker_process.stdin.close()
         exit_code = worker_process.wait(timeout=5)
