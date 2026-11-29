@@ -2244,7 +2244,7 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                                      timeout=payload.timeout_seconds)
             raw = client.read_device_identification(read_code=1, max_objects=32)
             identity = DeviceIdentityResolver().resolve(protocol="modbus/tcp",
-                vendor_name=raw.get("0"), model_name=raw.get("1"),
+                vendor_name=raw.get("0"), product_code=raw.get("1"),
                 firmware_revision=raw.get("2"))
             return {"protocol": "Modbus TCP", "mode": "read_only", "write_enabled": False,
                 "manufacturer": identity.manufacturer, "model": identity.model,
@@ -2254,6 +2254,9 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                 "confidence": identity.confidence.value,
                 "manufacturer_confidence": identity.manufacturer_confidence.value,
                 "model_confidence": identity.model_confidence.value,
+                "product_code": identity.product_code,
+                "product_code_source": identity.product_code_source,
+                "product_code_confidence": identity.product_code_confidence.value,
                 "identity_evidence": identity.to_dict()["evidence"],
                 "objects": raw}
         except (ValueError, OSError, TimeoutError) as exc:
