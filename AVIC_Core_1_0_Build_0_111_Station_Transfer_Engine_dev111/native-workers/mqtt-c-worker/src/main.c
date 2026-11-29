@@ -55,7 +55,7 @@ typedef struct worker {
     char installation_id[129], project_id[129], station_id[129];
     char driver_instance_id[129], worker_id[37];
     uint64_t generation, incoming_sequence, outgoing_sequence;
-    int initialized, configured, started, stopping, connected, fatal;
+    int initialized, supervisor_handshake, configured, started, stopping, connected, fatal;
     char host[256], client_id[129], tls_ca_file[512];
     int port, keepalive, mqtt_version;
     binding_t bindings[MAX_BINDINGS];
@@ -448,10 +448,20 @@ static int process(worker_t *w,json_t *r,int *quit) {
         else{
             const char *driver_id=js(p,"driver_id");
             if(!driver_id||strcmp(driver_id,"mqtt"))out=err_payload("DRIVER_ID_MISMATCH","MQTT C Worker requires driver_id mqtt");
-            else{reply="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
+            else{w->supervisor_handshake=1;reply="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
                 "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
                 "capabilities",json_pack("[s,s,s]","point.read","telemetry.subscribe","diagnostics.read"));}
         }
+    }
+    else if(!strcmp(kind,"heartbeat")) {
+        json_t *heartbeat_version=json_object_get(p,"heartbeat_version");
+        json_t *nonce=json_object_get(p,"nonce");
+        const char *nonce_value=json_is_string(nonce)?json_string_value(nonce):NULL;
+        if(!w->supervisor_handshake||!json_is_integer(heartbeat_version)||
+           json_integer_value(heartbeat_version)!=1||!nonce_value||!nonce_value[0]||
+           json_string_length(nonce)>64)
+            out=err_payload("INVALID_HEARTBEAT","Heartbeat requires negotiated READY and a bounded nonce");
+        else{reply="heartbeat_ack";out=json_pack("{s:i,s:s}","heartbeat_version",1,"nonce",nonce_value);}
     }
     else if(!strcmp(kind,"configure")) {
         if(w->started||!configure(w,p))out=err_payload("INVALID_CONFIGURATION","MQTT C Worker accepts anonymous MQTT 3.1.1 only; TLS and credentials are disabled");
