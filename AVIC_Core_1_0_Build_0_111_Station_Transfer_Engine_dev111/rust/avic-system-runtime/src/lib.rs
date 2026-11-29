@@ -1109,13 +1109,11 @@ impl WorkerSupervisor {
             )
             .map_err(SupervisorError::Ipc)?;
         let now = Instant::now();
-        let expired: Vec<String> = worker
+        let has_expired = worker
             .outstanding_requests
-            .iter()
-            .filter(|(_, deadline)| **deadline <= now)
-            .map(|(message_id, _)| message_id.clone())
-            .collect();
-        if !expired.is_empty() {
+            .values()
+            .any(|deadline| *deadline <= now);
+        if has_expired {
             // Preserve the expired entries so watchdog_tick can fence and
             // recover this Worker even when send_frame observes the deadline first.
             return Err(SupervisorError::DeadlineExceeded);
