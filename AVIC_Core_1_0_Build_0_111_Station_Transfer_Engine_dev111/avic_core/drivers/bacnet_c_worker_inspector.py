@@ -47,6 +47,7 @@ class BacnetCWorkerInspector:
         timeout_seconds: float = 2.0, max_objects: int = 512,
         worker_factory: Callable[..., Any] = NativeDriverWorker,
         request_interval_seconds: float = 0.5,
+        operation_timeout_seconds: float = 120.0,
     ) -> None:
         if not worker_command:
             raise ValueError("BACnet C Worker executable is not registered")
@@ -65,8 +66,10 @@ class BacnetCWorkerInspector:
             raise ValueError("BACnet inspection timeout must be between 0.2 and 5 seconds")
         if isinstance(max_objects, bool) or not isinstance(max_objects, int) or not 1 <= max_objects <= 4096:
             raise ValueError("max_objects must be between 1 and 4096")
-        if not 0.0 <= float(request_interval_seconds) <= 5.0:
+        if isinstance(request_interval_seconds, bool) or not isinstance(request_interval_seconds, (int, float)) or not 0.0 <= float(request_interval_seconds) <= 5.0:
             raise ValueError("request interval must be between 0 and 5 seconds")
+        if isinstance(operation_timeout_seconds, bool) or not isinstance(operation_timeout_seconds, (int, float)) or not 0.1 <= float(operation_timeout_seconds) <= 900.0:
+            raise ValueError("operation timeout must be between 0.1 and 900 seconds")
         self.command = tuple(worker_command)
         self.installation_id = installation_id
         self.interface_name = interface_name
@@ -76,6 +79,7 @@ class BacnetCWorkerInspector:
         self.max_objects = max_objects
         self.worker_factory = worker_factory
         self.request_interval_seconds = float(request_interval_seconds)
+        self.operation_timeout_seconds = float(operation_timeout_seconds)
 
     @staticmethod
     def _local_udp_port(excluded_port: int) -> int:
@@ -111,7 +115,7 @@ class BacnetCWorkerInspector:
             self.command, installation_id=self.installation_id,
             project_id=str(uuid4()), station_id=str(uuid4()),
             driver_instance_id=str(uuid4()), generation=1,
-            timeout_seconds=max(8.0, self.timeout_ms / 1000.0 * 2.0 + 2.0),
+            timeout_seconds=max(1.0, self.timeout_ms / 1000.0 + 1.0),
         )
         config = {
             "protocol": "bacnet-ip", "host": self.target_ipv4,
@@ -119,13 +123,21 @@ class BacnetCWorkerInspector:
             "device_instance": self.device_instance, "timeout_ms": self.timeout_ms,
             "interface_name": self.interface_name, "interface_ipv4": self.interface_ipv4,
         }
+        deadline = time.monotonic() + self.operation_timeout_seconds
         last_request = 0.0
 
         def read(object_type: int, instance: int, property_id: int) -> Any:
             nonlocal last_request
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("BACnet point read operation deadline exceeded")
             delay = self.request_interval_seconds - (time.monotonic() - last_request)
             if last_request and delay > 0:
+                if delay >= remaining:
+                    raise TimeoutError("BACnet point read operation deadline exceeded")
                 time.sleep(delay)
+            if time.monotonic() >= deadline:
+                raise TimeoutError("BACnet point read operation deadline exceeded")
             try:
                 response = worker.read({
                     "host": self.target_ipv4, "device_instance": self.device_instance,
@@ -134,6 +146,8 @@ class BacnetCWorkerInspector:
                 })
             finally:
                 last_request = time.monotonic()
+            if time.monotonic() >= deadline:
+                raise TimeoutError("BACnet point read operation deadline exceeded")
             typed = response.get("typed_value") if isinstance(response, dict) else None
             if not isinstance(typed, dict) or "value_type" not in typed:
                 raise RuntimeError("BACnet C Worker returned malformed typed value")
@@ -142,7 +156,7 @@ class BacnetCWorkerInspector:
         try:
             worker.start(config)
             results = []
-            for point_id, object_type, instance, fallback_unit in normalized:
+            for point_index, (point_id, object_type, instance, fallback_unit) in enumerate(normalized):
                 try:
                     value = read(object_type, instance, 85)
                     try:
@@ -185,6 +199,14 @@ class BacnetCWorkerInspector:
                         "point_id": point_id, "ok": False, "quality": "COMM_LOST",
                         "error": f"{type(exc).__name__}: {exc}"[:512],
                     })
+                    if isinstance(exc, TimeoutError):
+                        for remaining_point_id, *_ in normalized[point_index + 1:]:
+                            results.append({
+                                "point_id": remaining_point_id, "ok": False,
+                                "quality": "COMM_LOST",
+                                "error": "TimeoutError: BACnet point read operation deadline exceeded",
+                            })
+                        break
             return results
         finally:
             worker.close()
@@ -203,14 +225,22 @@ class BacnetCWorkerInspector:
             "interface_name": self.interface_name,
             "interface_ipv4": self.interface_ipv4,
         }
+        deadline = time.monotonic() + self.operation_timeout_seconds
         last_request = 0.0
 
         def read(object_type: int, object_instance: int, property_id: int,
                  array_index: int | None = None) -> Any:
             nonlocal last_request
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("BACnet inspection operation deadline exceeded")
             delay = self.request_interval_seconds - (time.monotonic() - last_request)
             if last_request and delay > 0:
+                if delay >= remaining:
+                    raise TimeoutError("BACnet inspection operation deadline exceeded")
                 time.sleep(delay)
+            if time.monotonic() >= deadline:
+                raise TimeoutError("BACnet inspection operation deadline exceeded")
             request = {
                 "host": self.target_ipv4, "device_instance": self.device_instance,
                 "object_type": object_type, "object_instance": object_instance,
@@ -222,6 +252,8 @@ class BacnetCWorkerInspector:
                 response = worker.read(request)
             finally:
                 last_request = time.monotonic()
+            if time.monotonic() >= deadline:
+                raise TimeoutError("BACnet inspection operation deadline exceeded")
             typed = response.get("typed_value") if isinstance(response, dict) else None
             if not isinstance(typed, dict) or "value_type" not in typed:
                 raise RuntimeError("BACnet C Worker returned malformed typed value")
@@ -237,10 +269,28 @@ class BacnetCWorkerInspector:
                 except Exception as exc:
                     identity[name] = None
                     identity_errors[name] = f"{type(exc).__name__}: {exc}"[:512]
+                    if isinstance(exc, TimeoutError):
+                        break
             if identity_errors:
                 identity["property_errors"] = identity_errors
 
-            count = read(8, self.device_instance, 76, 0)
+            if time.monotonic() >= deadline:
+                return {
+                    "device_identity": identity, "objects": [],
+                    "point_snapshots": [], "warnings": ["Inspection deadline exceeded during device identity read"],
+                    "object_count": 0, "read_only": True,
+                    "complete": False, "timed_out": True,
+                }
+
+            try:
+                count = read(8, self.device_instance, 76, 0)
+            except TimeoutError as exc:
+                return {
+                    "device_identity": identity, "objects": [],
+                    "point_snapshots": [], "warnings": [str(exc)],
+                    "object_count": 0, "read_only": True,
+                    "complete": False, "timed_out": True,
+                }
             if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= self.max_objects:
                 raise ValueError(
                     f"Invalid or excessive BACnet Object_List count: {count!r}; limit={self.max_objects}"
@@ -249,7 +299,12 @@ class BacnetCWorkerInspector:
             objects: list[dict[str, Any]] = []
             snapshots: list[dict[str, Any]] = []
             warnings: list[str] = []
+            timed_out = False
             for index in range(1, count + 1):
+                if time.monotonic() >= deadline:
+                    warnings.append("Inspection deadline exceeded while reading Object_List")
+                    timed_out = True
+                    break
                 try:
                     oid = read(8, self.device_instance, 76, index)
                     if not isinstance(oid, dict):
@@ -262,6 +317,10 @@ class BacnetCWorkerInspector:
                         or not 0 <= instance <= 4_194_303):
                         raise ValueError("Object_List item contains an invalid ObjectIdentifier")
                 except Exception as exc:
+                    if isinstance(exc, TimeoutError):
+                        warnings.append(str(exc))
+                        timed_out = True
+                        break
                     raise ValueError(f"Invalid Object_List item at index {index}: {exc}") from exc
 
                 type_name = {
@@ -276,12 +335,16 @@ class BacnetCWorkerInspector:
                     object_name = read(object_type, instance, 77)
                 except Exception as exc:
                     warnings.append(f"{native_id}: Object_Name unavailable: {exc}")
+                    if isinstance(exc, TimeoutError):
+                        timed_out = True
                 objects.append({
                     "object_type": object_type, "type_name": type_name,
                     "instance": instance, "native_identity": native_id,
                     "object_name": object_name,
                 })
 
+                if timed_out:
+                    break
                 property_map = SCHEDULE_PROPERTIES if object_type == 17 else POINT_PROPERTIES
                 if object_type not in (0, 1, 2, 3, 4, 5, 17):
                     continue
@@ -292,6 +355,9 @@ class BacnetCWorkerInspector:
                         properties[name] = {"value": value, "error": None}
                     except Exception as exc:
                         properties[name] = {"value": None, "error": f"{type(exc).__name__}: {exc}"[:512]}
+                        if isinstance(exc, TimeoutError):
+                            timed_out = True
+                            break
                 pv = properties.get("present_value", {})
                 reliability = properties.get("reliability", {})
                 flags = properties.get("status_flags", {})
@@ -315,10 +381,14 @@ class BacnetCWorkerInspector:
                     "native_identity": native_id, "quality": quality,
                     "properties": properties,
                 })
+                if timed_out:
+                    warnings.append("Inspection deadline exceeded; returning a partial read-only snapshot")
+                    break
             return {
                 "device_identity": identity, "objects": objects,
                 "point_snapshots": snapshots, "warnings": warnings,
                 "object_count": len(objects), "read_only": True,
+                "complete": not timed_out, "timed_out": timed_out,
             }
         finally:
             worker.close()
