@@ -771,7 +771,9 @@ fn validate_spec(spec: &WorkerSpec) -> Result<(), SupervisorError> {
     {
         return Err(SupervisorError::InvalidExecutable);
     }
-    spec.expected_scope.validate().map_err(SupervisorError::Ipc)?;
+    spec.expected_scope
+        .validate()
+        .map_err(SupervisorError::Ipc)?;
     spec.restart.validate()?;
     Ok(())
 }
