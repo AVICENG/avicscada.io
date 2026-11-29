@@ -201,3 +201,10 @@
 - Он независимо запускает cargo fmt, cargo test --all-targets и cargo clippy --all-targets -- -D warnings на Ubuntu и Windows.
 - Отдельная concurrency group rust-supervisor-${{ github.ref }} не зависит от полной Python/C acceptance matrix. Полный repository CI остаётся обязательным и не заменяется этим быстрым контуром.
 - Результат первого запуска ожидается; до зелёного Linux/Windows CI DEV319.1 не принимается.
+
+
+## DEV319.1.5 — rustfmt correction from dedicated CI
+
+- Первый запуск отдельного Rust CI (#1, Linux/Windows) остановился на cargo fmt --check. Ошибок компиляции или тестов в этом запуске ещё не было: formatting gate завершился первым.
+- По фактическому rustfmt diff исправлены match-arm commas в lib.rs и все форматные расхождения process_host.rs (allowlist, Windows API imports, pipe handles, attribute list, argument quoting и Windows fixture path).
+- Следующий запуск отдельного Rust CI должен пройти formatting gate и перейти к compile/tests/Clippy. Production readiness не заявляется.
