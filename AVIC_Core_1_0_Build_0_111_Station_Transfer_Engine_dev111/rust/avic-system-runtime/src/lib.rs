@@ -1939,6 +1939,56 @@ mod tests {
     }
 
     #[test]
+    fn startup_deadline_fences_only_the_worker_that_never_reaches_ready() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec("startup-hung", true)).unwrap();
+        supervisor.start(fixture_spec("startup-healthy", true)).unwrap();
+
+        supervisor
+            .workers
+            .get_mut("startup-hung")
+            .unwrap()
+            .startup_deadline = Some(Instant::now() - Duration::from_millis(1));
+
+        let first = supervisor.watchdog_tick();
+        assert!(first.iter().any(|event| {
+            event.worker_id == "startup-hung"
+                && event.action == WatchdogAction::StartupTimedOut
+        }));
+        assert!(first.iter().any(|event| {
+            event.worker_id == "startup-hung"
+                && event.action == WatchdogAction::RestartScheduled
+        }));
+        assert_eq!(
+            supervisor.lifecycle_state("startup-hung").unwrap(),
+            WorkerLifecycleState::Backoff
+        );
+        assert_eq!(
+            supervisor.lifecycle_state("startup-healthy").unwrap(),
+            WorkerLifecycleState::Starting
+        );
+
+        thread::sleep(Duration::from_millis(20));
+        let second = supervisor.watchdog_tick();
+        assert!(second.iter().any(|event| {
+            event.worker_id == "startup-hung"
+                && event.action == WatchdogAction::ProcessSpawned
+        }));
+        assert_eq!(
+            supervisor.lifecycle_state("startup-hung").unwrap(),
+            WorkerLifecycleState::Starting
+        );
+        assert_eq!(supervisor.status("startup-hung").unwrap().restart_count, 1);
+        assert_eq!(
+            supervisor.lifecycle_state("startup-healthy").unwrap(),
+            WorkerLifecycleState::Starting
+        );
+
+        supervisor.stop("startup-hung").unwrap();
+        supervisor.stop("startup-healthy").unwrap();
+    }
+
+    #[test]
     fn starts_and_stops_child_process() {
         let mut supervisor = WorkerSupervisor::new();
         let status = supervisor.start(fixture_spec("fixture", true)).unwrap();
