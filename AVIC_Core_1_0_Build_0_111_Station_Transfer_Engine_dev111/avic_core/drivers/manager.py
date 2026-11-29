@@ -65,7 +65,7 @@ class DriverInstance:
 
 
 class DriverManagerService:
-    """Owns explicit read-only adapter sessions; no implicit field I/O at Core startup."""
+    """Owns protocol sessions under the AVIC C + Rust + Python boundary.\n\n    C workers execute all field protocols except KNX. Rust is the target\n    process supervisor; Python owns engineering/Core workflows and the\n    intentionally Python-based KNX adapter. C protocols fail closed: never\n    fall back to Python or Rust protocol implementations. No field I/O at startup.\n    """
 
     _SECRET_KEYS = {
         "password", "passwd", "secret", "token", "privatekey", "credential",
