@@ -8,7 +8,7 @@ Heartbeat нужен для обнаружения процесса, котор�
 
 ## Политика DEV334
 
-- Startup deadline до READY: 15 секунд по умолчанию; допустимый диапазон 250 мс..300 секунд.
+- Startup deadline до READY: 10 секунд по умолчанию; допустимый диапазон 250 мс..300 секунд.
 - Если READY не получен до deadline, процесс изолируется и проходит ограниченное восстановление. READY, пришедший после deadline, отвергается и ведёт к quarantine.
 - Heartbeat отправляется только после успешного READY.
 - Период по умолчанию: 5 секунд.
@@ -19,7 +19,15 @@ Heartbeat нужен для обнаружения процесса, котор�
 - Ping — обычный IPC v1 envelope с trusted scope, active generation, монотонным sequence, UUID message_id и UTC timestamp.
 - Pong обязан иметь correlation_id исходного ping, активный scope/generation и следующий входящий sequence.
 - Непарный, повторный или неверно коррелированный pong считается IPC fault.
-- Истечение lease или startup deadline оставляет отказ на независимый watchdog: процесс изолируется, старые запросы очищаются, generation увеличивается и запускается ограниченная политика восстановления.
+- Истечение lease или startup deadline оставляет отказ на независимый watchdog: процесс изолируется, старые запросы очищаются, generation увеличивается и запускается ограниченная политика восстановления. Единственный spawn path — `watchdog_tick()`; ручной `restart_if_exited()` только планирует backoff.
+
+## Единая Recovery Policy
+
+- Process exit, response timeout, startup timeout и resource exhaustion классифицируются как bounded restart.
+- Transport unavailable классифицируется как Degraded; конкретное reconnect состояние принадлежит протокольному C Worker.
+- Protocol/security violation и malformed IPC framing переводят Worker в Quarantined без автоматического retry.
+- Operator stop остаётся остановкой, а не аварийным restart.
+- Spawn публикуется как `ProcessSpawned`, не как `Restarted`; Worker остаётся `Starting` до нового READY.
 
 ## C Worker
 
