@@ -231,7 +231,7 @@ static void stop_stack(worker_t *w) {
 }
 static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
     json_int_t dev,obj,inst,prop,timeout,array_index=0;
-    json_t *array_index_value=json_object_get(p,\"array_index\");
+    json_t *array_index_value=json_object_get(p,"array_index");
     uint32_t requested_array_index=BACNET_ARRAY_ALL;
     BACNET_ADDRESS target={0};
     const char *host=strval(p,"host");
