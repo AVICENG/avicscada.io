@@ -1924,32 +1924,44 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
             raise HTTPException(status_code=400, detail="low_limit не может быть больше high_limit")
         try:
             adapter = get_interface(payload.interface_id)
-            config = BacnetIpNetworkConfig(payload.network_id, adapter["name"],
-                adapter["ipv4"], adapter["subnet_cidr"], udp_port=payload.udp_port)
-            policy = DiscoveryPolicy(request_timeout_seconds=payload.timeout_seconds)
-            with BacnetIpClient(config, policy) as client:
-                found = client.discover(payload.timeout_seconds, payload.low_limit, payload.high_limit)
-                diagnostics = dict(getattr(client, "last_discovery_diagnostics", {}))
-            diagnostics["interface_ipv4"] = adapter["ipv4"]
-            diagnostics["subnet_cidr"] = adapter["subnet_cidr"]
-            diagnostics["interface_mac"] = adapter.get("mac")
-            resolver = DeviceIdentityResolver()
+            native_result = app.state.driver_manager.discover_bacnet_network(
+                interface_name=adapter["name"], interface_ipv4=adapter["ipv4"],
+                udp_port=payload.udp_port, timeout_seconds=payload.timeout_seconds,
+                low_limit=payload.low_limit, high_limit=payload.high_limit, max_results=512,
+            )
+            found = native_result["devices"]
+            diagnostics = {
+                "response_count": native_result.get("response_count", len(found)),
+                "timeout_ms": native_result.get("timeout_ms"),
+                "interface_ipv4": adapter["ipv4"],
+                "subnet_cidr": adapter["subnet_cidr"],
+                "interface_mac": adapter.get("mac"),
+                "worker": "bacnet-c-worker",
+            }
             devices = []
-            for x in found:
-                identity = resolver.resolve(protocol="bacnet/ip", vendor_id=x.vendor_id)
-                devices.append({"device_instance": x.device_instance, "ip_address": x.source[0],
-                    "udp_port": x.source[1], "max_apdu": x.max_apdu, "segmentation": x.segmentation,
-                    "vendor_id": x.vendor_id, "manufacturer": identity.manufacturer,
-                    "manufacturer_source": identity.manufacturer_source,
-                    "identity_confidence": identity.confidence.value,
-                    "model_name": None, "model_status": "not_read"})
+            for item in found:
+                identity = item.get("identity", {}) if isinstance(item.get("identity"), dict) else {}
+                devices.append({
+                    "device_instance": item.get("device_instance"),
+                    "ip_address": item.get("ip"),
+                    "udp_port": item.get("port"),
+                    "max_apdu": item.get("max_apdu"),
+                    "segmentation": item.get("segmentation"),
+                    "vendor_id": item.get("vendor_id"),
+                    "manufacturer": identity.get("manufacturer", "UNKNOWN"),
+                    "manufacturer_source": identity.get("manufacturer_source", "unknown"),
+                    "identity_confidence": identity.get("confidence", "unknown"),
+                    "model_name": identity.get("model"),
+                    "model_status": "not_read" if not identity.get("model") else "resolved_from_evidence",
+                    "duplicate_device_instance": bool(item.get("duplicate_device_instance", False)),
+                })
             session = app.state.discovery_history.record_completed(network_id=payload.network_id,
                 protocol="BACnet/IP", devices=devices, diagnostics=diagnostics)
             return {"protocol": "BACnet/IP", "mode": "read_only", "write_enabled": False,
                 "interface": adapter, "count": len(found), "diagnostics": diagnostics, "devices": devices,
                 "session": {"session_id": session["session_id"], "state": session["state"],
                             "created_at": session["created_at"]}}
-        except (ValueError, OSError, TimeoutError) as exc:
+        except (ValueError, OSError, TimeoutError, RuntimeError) as exc:
             raise HTTPException(status_code=400, detail=f"BACnet Discovery не выполнен: {exc}") from exc
 
     @app.get("/api/network/discovery-sessions")
