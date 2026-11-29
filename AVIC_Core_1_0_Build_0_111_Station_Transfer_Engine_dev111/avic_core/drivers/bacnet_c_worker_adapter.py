@@ -12,6 +12,7 @@ import time
 from typing import Any, Callable
 
 from avic_core.drivers.native_worker import NativeDriverWorker
+from avic_core.network.identity import DeviceIdentityResolver
 
 
 class BacnetCWorkerConfigurationError(ValueError):
@@ -26,6 +27,7 @@ class BacnetCWorkerPointAdapter:
         bindings: list[dict[str, Any]], installation_id: str, project_id: str,
         station_id: str, generation: int = 1, timeout_seconds: float = 3.0,
         worker_factory: Callable[..., Any] = NativeDriverWorker,
+        identity_resolver: DeviceIdentityResolver | None = None,
     ) -> None:
         from avic_core.domain.models import PointQuality
 
@@ -47,6 +49,7 @@ class BacnetCWorkerPointAdapter:
         self.timeout_ms = max(100, min(30000, int(self.timeout_seconds * 1000)))
         self._PointQuality = PointQuality
         self._worker_factory = worker_factory
+        self.identity_resolver = identity_resolver or DeviceIdentityResolver()
         self.bindings = tuple(dict(item) for item in bindings)
         self._workers: dict[tuple[str, int, int], Any] = {}
         # Processes whose termination could not be proven remain fenced here.
@@ -376,7 +379,46 @@ class BacnetCWorkerPointAdapter:
         worker = next(iter(self._workers.values()), None)
         if worker is None:
             raise RuntimeError("BACnet C Worker adapter has no active worker")
-        return worker.discover(request)
+        result = worker.discover(request)
+        if not isinstance(result, dict):
+            raise RuntimeError("BACnet C Worker discovery returned a non-object response")
+        devices = result.get("devices")
+        if not isinstance(devices, list):
+            raise RuntimeError("BACnet C Worker discovery response has no devices array")
+        enriched = []
+        for item in devices:
+            if not isinstance(item, dict):
+                continue
+            device = dict(item)
+            vendor_id = device.get("vendor_id")
+            identity = self.identity_resolver.resolve(
+                protocol="bacnet/ip",
+                vendor_id=vendor_id if isinstance(vendor_id, (str, int))
+                and not isinstance(vendor_id, bool) else None,
+            )
+            device["identity"] = {
+                "manufacturer": identity.manufacturer,
+                "model": identity.model,
+                "device_type": identity.device_type,
+                "firmware_revision": identity.firmware_revision,
+                "manufacturer_source": identity.manufacturer_source,
+                "model_source": identity.model_source,
+                "confidence": identity.confidence.value,
+                "evidence": [
+                    {
+                        "field": evidence.field,
+                        "value": evidence.value,
+                        "source": evidence.source,
+                        "confidence": evidence.confidence.value,
+                        "protocol": evidence.protocol,
+                    }
+                    for evidence in identity.evidence
+                ],
+            }
+            enriched.append(device)
+        result = dict(result)
+        result["devices"] = enriched
+        return result
 
     def poll_once(self) -> dict:
         rows = []
