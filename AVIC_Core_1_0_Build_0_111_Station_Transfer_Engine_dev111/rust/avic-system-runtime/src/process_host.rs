@@ -15,7 +15,7 @@ const SAFE_ENVIRONMENT_KEYS: [&str; 8] = [
 fn safe_environment() -> Vec<(OsString, OsString)> {
     SAFE_ENVIRONMENT_KEYS
         .iter()
-        .filter_map(|key| std::env::var_os(key).map(|value| (OsString::from(key), value)))
+        .filter_map(|key| std::env::var_os(*key).map(|value| (OsString::from(*key), value)))
         .collect()
 }
 
