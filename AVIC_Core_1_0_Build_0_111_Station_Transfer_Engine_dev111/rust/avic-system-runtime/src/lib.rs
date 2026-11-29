@@ -492,15 +492,33 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         WorkerProcess::spawn(verified.path(), &spec.args).map_err(SupervisorError::Spawn)?;
     let mut stdin = match child.take_stdin() {
         Some(pipe) => pipe,
-        None => return Err(abort_spawned_child(child, containment, "worker stdin pipe was not created")),
+        None => {
+            return Err(abort_spawned_child(
+                child,
+                containment,
+                "worker stdin pipe was not created",
+            ))
+        },
     };
     let mut stdout = match child.take_stdout() {
         Some(pipe) => pipe,
-        None => return Err(abort_spawned_child(child, containment, "worker stdout pipe was not created")),
+        None => {
+            return Err(abort_spawned_child(
+                child,
+                containment,
+                "worker stdout pipe was not created",
+            ))
+        },
     };
     let mut stderr = match child.take_stderr() {
         Some(pipe) => pipe,
-        None => return Err(abort_spawned_child(child, containment, "worker stderr pipe was not created")),
+        None => {
+            return Err(abort_spawned_child(
+                child,
+                containment,
+                "worker stderr pipe was not created",
+            ))
+        },
     };
 
     // One writer owns stdin. Message count and aggregate bytes are bounded separately.
