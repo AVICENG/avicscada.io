@@ -864,9 +864,9 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let pid_file_text = pid_file.to_string_lossy().replace('\\'', "''");
+        let pid_file_text = pid_file.to_string_lossy().replace(char::from(39), "''");
         let script = format!(
-            "$child = Start-Process -FilePath \"$PSHOME\\\\powershell.exe\" -ArgumentList '-NoProfile -Command \\"Start-Sleep -Seconds 60\\"' -PassThru; [System.IO.File]::WriteAllText('{pid_file_text}', $child.Id.ToString()); while ($true) {{ Start-Sleep -Seconds 1 }}"
+            r#"$child = Start-Process -FilePath "$PSHOME\powershell.exe" -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 60"' -PassThru; [System.IO.File]::WriteAllText('{pid_file_text}', $child.Id.ToString()); while ($true) {{ Start-Sleep -Seconds 1 }}"#
         );
 
         let (mut worker, containment) = WorkerProcess::spawn(
