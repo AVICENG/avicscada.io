@@ -113,5 +113,6 @@ DeviceIdentityResolver остаётся общей функцией для пр�
 
 ### Дополнительные проверки качества inspection snapshot
 
-- Регрессионные тесты отдельно проверяют snapshot-качество при faulted Reliability, отсутствующей Reliability и malformed Status_Flags.
-- Ни один из этих случаев не должен выдавать good.
+- Inspection snapshot и batch point read используют одинаковую интерпретацию Status_Flags: IN_ALARM не понижает качество; FAULT → BAD_COMMUNICATION; OVERRIDDEN → UNCERTAIN; OUT_OF_SERVICE → DISABLED.
+- Reliability принимается как no-fault только при точном enum integer 0 или явной строке `no-fault-detected`; boolean `false` и другие типы не считаются enum 0.
+- Регрессионные тесты покрывают faulted/missing Reliability, malformed Status_Flags и все четыре бита статуса.
