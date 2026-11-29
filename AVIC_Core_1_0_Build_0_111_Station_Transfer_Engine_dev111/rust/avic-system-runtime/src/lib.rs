@@ -343,13 +343,15 @@ impl ManagedWorker {
             .validate_fence(self.generation.value(), self.inbound_sequence)
             .map_err(SupervisorError::Ipc)?;
         let now = Instant::now();
-        let pending_before_expiry = self.outstanding_requests.len();
-        self.outstanding_requests
-            .retain(|_, deadline| *deadline > now);
-        if self.outstanding_requests.len() != pending_before_expiry {
-            return Err(SupervisorError::Ipc(
-                "outstanding IPC response deadline expired; Worker must be fenced".to_owned(),
-            ));
+        if self
+            .outstanding_requests
+            .values()
+            .any(|deadline| *deadline <= now)
+        {
+            // Leave the expired request registered. The independent watchdog
+            // owns process fencing and recovery; the IPC reader must not turn
+            // this timeout into a permanent manual stop.
+            return Err(SupervisorError::DeadlineExceeded);
         }
         let outstanding_ids: std::collections::BTreeSet<String> =
             self.outstanding_requests.keys().cloned().collect();
@@ -1114,10 +1116,8 @@ impl WorkerSupervisor {
             .map(|(message_id, _)| message_id.clone())
             .collect();
         if !expired.is_empty() {
-            for message_id in expired {
-                worker.outstanding_requests.remove(&message_id);
-            }
-            let _ = worker.stop();
+            // Preserve the expired entries so watchdog_tick can fence and
+            // recover this Worker even when send_frame observes the deadline first.
             return Err(SupervisorError::DeadlineExceeded);
         }
         if worker.outstanding_requests.len() >= MAX_OUTSTANDING_REQUESTS {
@@ -1223,14 +1223,21 @@ impl WorkerSupervisor {
         };
         match inbound.recv_timeout(timeout) {
             Ok(Ok(frame)) => {
-                if let Err(error) = worker.accept_inbound_frame(&frame) {
-                    let detail = error.to_string();
-                    let _ = worker.stop();
-                    return Err(SupervisorError::Ipc(format!(
-                        "worker IPC protocol fault; worker stopped: {detail}"
-                    )));
+                match worker.accept_inbound_frame(&frame) {
+                    Ok(()) => Ok(Some(frame)),
+                    Err(SupervisorError::DeadlineExceeded) => {
+                        // Keep ownership with the watchdog so a response timeout
+                        // is recovered, not converted into a permanent stop.
+                        Err(SupervisorError::DeadlineExceeded)
+                    }
+                    Err(error) => {
+                        let detail = error.to_string();
+                        let _ = worker.stop();
+                        Err(SupervisorError::Ipc(format!(
+                            "worker IPC protocol fault; worker stopped: {detail}"
+                        )))
+                    }
                 }
-                Ok(Some(frame))
             }
             Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
             Err(RecvTimeoutError::Timeout) => Ok(None),
@@ -1788,6 +1795,35 @@ mod tests {
         assert_eq!(supervisor.status("watchdog-exit").unwrap().restart_count, 1);
         assert_eq!(supervisor.generation("watchdog-exit").unwrap(), 2);
         supervisor.stop("watchdog-exit").unwrap();
+    }
+
+    #[test]
+    fn send_deadline_detection_preserves_worker_for_watchdog_recovery() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("watchdog-send-timeout", true);
+        supervisor.start(spec.clone()).unwrap();
+        supervisor
+            .workers
+            .get_mut("watchdog-send-timeout")
+            .unwrap()
+            .outstanding_requests
+            .insert("expired-request".into(), Instant::now() - Duration::from_millis(1));
+
+        let frame = outbound_test_frame(&spec, "initialize", 1, 0);
+        assert!(matches!(
+            supervisor.send_frame("watchdog-send-timeout", &frame),
+            Err(SupervisorError::DeadlineExceeded)
+        ));
+        assert!(!supervisor.workers.get("watchdog-send-timeout").unwrap().stopped);
+
+        let events = supervisor.watchdog_tick();
+        assert!(events.iter().any(|event| {
+            event.action == WatchdogAction::ResponseDeadlineExpired
+        }));
+        thread::sleep(Duration::from_millis(20));
+        let events = supervisor.watchdog_tick();
+        assert!(events.iter().any(|event| event.action == WatchdogAction::Restarted));
+        supervisor.stop("watchdog-send-timeout").unwrap();
     }
 
     #[test]
