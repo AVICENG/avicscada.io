@@ -1,0 +1,40 @@
+name: AVIC Rust Supervisor CI
+
+on:
+  push:
+    branches:
+      - runtime/rust-supervisor-dev295
+    paths:
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
+      - '.github/workflows/rust-supervisor-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-supervisor-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-runtime:
+    name: Rust runtime / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check formatting
+        run: cargo fmt -- --check
+      - name: Run Rust tests
+        run: cargo test --all-targets
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
