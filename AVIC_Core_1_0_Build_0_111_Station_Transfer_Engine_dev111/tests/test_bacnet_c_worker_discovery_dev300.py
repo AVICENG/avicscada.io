@@ -77,7 +77,8 @@ def test_network_discovery_starts_standalone_worker_without_device_workers():
     assert result["response_count"] == 2
     assert result["devices"][0]["identity"]["manufacturer"] == "Trend Control Systems"
     assert result["devices"][0]["identity"]["model"] is None
-    assert result["devices"][1]["identity"]["manufacturer"] == "UNKNOWN"
+    assert result["devices"][1]["identity"]["manufacturer"] is None
+    assert result["devices"][1]["identity"]["confidence"] == "unknown"
     assert worker.closed is True
 
 
