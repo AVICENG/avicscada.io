@@ -22,7 +22,7 @@
 
 ## Тесты
 
-Добавлен интеграционный тест настоящего скомпилированного C Worker против локального Modbus TCP simulator. Симулятор выдаёт три объекта: vendor, product code и revision. Тест запускается в уже существующих Linux, Windows UCRT64 и ASan/UBSan/LSan native jobs через `AVIC_C_MODBUS_WORKER`.
+Добавлены интеграционные тесты настоящего скомпилированного C Worker против локального Modbus TCP simulator: Basic ID с тремя объектами, многостраничный ответ с continuation cursor и exception response. Тест запускается в уже существующих Linux, Windows UCRT64 и ASan/UBSan/LSan native jobs через `AVIC_C_MODBUS_WORKER`.
 
 **Результаты исполнения пока не получены.** В этой сессии локальные CMake/pytest не запускались. После открытия Draft PR ожидается полный GitHub Actions workflow. До результата CI нельзя считать реализацию принятой.
 
@@ -30,9 +30,9 @@
 
 - Нет аппаратного теста с реальным Modbus TCP устройством или RS-485 шлюзом.
 - Требуется проверить MEI RTU на PTY simulator, включая CRC, и на физическом RS-485.
-- Требуются negative tests: exception response, wrong Unit ID, truncated MBAP/RTU frame, malformed object length, duplicate IDs, invalid continuation cursor, timeout и multi-page response.
+- Остаются negative tests: wrong Unit ID, truncated MBAP/RTU frame, malformed object length, duplicate IDs, invalid continuation cursor, timeout и превышение лимита страниц.
 - Проверить end-to-end подключение результата к общему Manufacturer/Model Identity Resolver. В DEV293 пока возвращаются сырые подтверждённые object IDs/values; неизвестные значения не угадываются.
-- Проверить тайм-аут как единый deadline при частичном/медленном поступлении ответа.
+- Проверить единый deadline при частичном/медленном поступлении ответа и добавить RTU PTY MEI simulator.
 - Discovery и существующие UI/API маршруты пока не переведены на новый метод; это отдельный этап интеграции.
 - CI green не заменяет полевую приёмку.
 
