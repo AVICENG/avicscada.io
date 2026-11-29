@@ -379,7 +379,6 @@ fn abort_spawned_child(mut child: Child, detail: &str) -> SupervisorError {
     let _ = child.wait();
     SupervisorError::Ipc(detail.to_owned())
 }
-}
 
 fn validate_spec(spec: &WorkerSpec) -> Result<(), SupervisorError> {
     if spec.id.trim().is_empty() || spec.id.len() > 128 {
