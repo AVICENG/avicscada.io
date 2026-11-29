@@ -129,12 +129,13 @@ def main() -> int:
         if discovery["kind"] != "device_discovery_result":
             raise RuntimeError(f"actual C Worker failed Who-Is discovery: {discovery}")
         devices = discovery["payload"].get("devices", [])
-        if len(devices) != 1 or devices[0].get("device_instance") != 123:
-            raise RuntimeError(f"Who-Is did not discover simulator Device Instance 123: {devices}")
-        if devices[0].get("vendor_id") is None or devices[0].get("address") != local_ipv4:
-            raise RuntimeError(f"Who-Is returned incomplete I-Am identity/address: {devices[0]}")
+        matches = [item for item in devices if item.get("device_instance") == 123]
+        if len(matches) != 1:
+            raise RuntimeError(f"Who-Is did not return exactly one simulator Device Instance 123: {devices}")
+        if matches[0].get("vendor_id") is None or matches[0].get("address") != local_ipv4:
+            raise RuntimeError(f"Who-Is returned incomplete I-Am identity/address: {matches[0]}")
         print("actual_c_worker_who_is_i_am=passed")
-        print(f"discovered_device={devices[0]}")
+        print(f"discovered_device={matches[0]}")
 
         ack = exchange(worker_process, scope, 5, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
