@@ -2072,12 +2072,13 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                 raise ValueError("BACnet/IP endpoint должен быть IPv4")
             # A manually addressed device may be routed. Direct unicast uses the
             # OS routing table; broadcast discovery itself remains local-subnet only.
-            config = BacnetIpNetworkConfig(payload.network_id, adapter["name"], adapter["ipv4"], adapter["subnet_cidr"], udp_port=payload.udp_port)
-            policy = DiscoveryPolicy(request_timeout_seconds=payload.timeout_seconds, max_requests_per_second=2.0)
-            with BacnetIpClient(config, policy) as client:
-                result = BacnetDeviceInspector(client).inspect((payload.address, 47808), payload.device_instance,
-                    max_objects=payload.max_objects)
-            ident = result.device_identity
+            result = app.state.driver_manager.inspect_bacnet_device(
+                interface_name=adapter["name"], interface_ipv4=adapter["ipv4"],
+                target_ipv4=payload.address, udp_port=payload.udp_port,
+                device_instance=payload.device_instance, timeout_seconds=2.0,
+                max_objects=payload.max_objects,
+            )
+            ident = result["device_identity"]
             resolved = DeviceIdentityResolver().resolve(protocol="bacnet/ip", vendor_id=ident.get("vendor_id"),
                 vendor_name=ident.get("vendor_name"), model_name=ident.get("model_name"),
                 device_type="BACnet Device", firmware_revision=ident.get("firmware_revision"))
@@ -2089,13 +2090,13 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                         "firmware_revision": "BACnet Device.Firmware_Revision" if ident.get("firmware_revision") else ""}},
                 "objects": [{"type_name": x["type_name"], "instance": x["instance"],
                     "object_name": x["object_name"], "native_identity": x["native_identity"]}
-                    for x in result.objects if int(x["object_type"]) in {0, 1, 2, 3, 4, 5, 17}]}
+                    for x in result["objects"] if int(x["object_type"]) in {0, 1, 2, 3, 4, 5, 17}]}
             return app.state.device_import.import_bacnet(payload.station_id, inspection,
                 payload.selected_native_ids, payload.import_all, payload.engineering_description,
                 payload.interface_id, payload.udp_port)
         except EntityNotFound as exc:
             raise HTTPException(status_code=404, detail="Станция не найдена") from exc
-        except (ValueError, OSError, TimeoutError) as exc:
+        except (ValueError, OSError, TimeoutError, RuntimeError) as exc:
             raise HTTPException(status_code=400, detail=f"Импорт устройства не выполнен: {exc}") from exc
 
 
