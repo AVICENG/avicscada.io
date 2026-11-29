@@ -306,7 +306,7 @@ static void discovery_i_am_handler(uint8_t *service_request,
     uint16_t vendor_id = 0;
     int decoded = bacnet_iam_request_decode(service_request, service_len,
         &device_id, &max_apdu, &segmentation, &vendor_id);
-    if (decoded <= 0 || !src || src->mac_len != 6u || src->len != 0u
+    if (decoded <= 0 || !src || src->mac_len != 6u
         || device_id > BACNET_MAX_INSTANCE || max_apdu == 0
         || max_apdu > 65535u || segmentation < 0
         || segmentation >= MAX_BACNET_SEGMENTATION
