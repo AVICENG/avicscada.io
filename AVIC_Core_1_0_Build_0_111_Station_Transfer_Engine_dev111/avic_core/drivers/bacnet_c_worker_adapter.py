@@ -12,6 +12,7 @@ import time
 from typing import Any, Callable
 
 from avic_core.drivers.native_worker import NativeDriverWorker
+from avic_core.network.identity import DeviceIdentityResolver
 
 
 class BacnetCWorkerConfigurationError(ValueError):
@@ -26,6 +27,7 @@ class BacnetCWorkerPointAdapter:
         bindings: list[dict[str, Any]], installation_id: str, project_id: str,
         station_id: str, generation: int = 1, timeout_seconds: float = 3.0,
         worker_factory: Callable[..., Any] = NativeDriverWorker,
+        identity_resolver: DeviceIdentityResolver | None = None,
     ) -> None:
         from avic_core.domain.models import PointQuality
 
@@ -47,6 +49,7 @@ class BacnetCWorkerPointAdapter:
         self.timeout_ms = max(100, min(30000, int(self.timeout_seconds * 1000)))
         self._PointQuality = PointQuality
         self._worker_factory = worker_factory
+        self.identity_resolver = identity_resolver or DeviceIdentityResolver()
         self.bindings = tuple(dict(item) for item in bindings)
         self._workers: dict[tuple[str, int, int], Any] = {}
         # Processes whose termination could not be proven remain fenced here.
@@ -351,6 +354,71 @@ class BacnetCWorkerPointAdapter:
             return None
         except Exception as exc:
             return f"{type(exc).__name__}: {exc}"[:512]
+
+    def discover(self, *, timeout_ms: int | None = None, max_results: int = 128,
+                 low_limit: int | None = None, high_limit: int | None = None) -> dict:
+        """Discover BACnet/IP devices using a bounded Who-Is/I-Am exchange in C."""
+        if self._closed:
+            raise RuntimeError("BACnet C Worker adapter is closed")
+        duration = self.timeout_ms if timeout_ms is None else timeout_ms
+        if isinstance(duration, bool) or not isinstance(duration, int) or not 100 <= duration <= self.timeout_ms:
+            raise BacnetCWorkerConfigurationError(
+                f"Discovery timeout_ms must be between 100 and configured worker timeout ({self.timeout_ms})"
+            )
+        if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 512:
+            raise BacnetCWorkerConfigurationError("Discovery max_results must be between 1 and 512")
+        if (low_limit is None) != (high_limit is None):
+            raise BacnetCWorkerConfigurationError("BACnet discovery requires both low_limit and high_limit")
+        request = {"timeout_ms": duration, "max_results": max_results}
+        if low_limit is not None:
+            if (isinstance(low_limit, bool) or not isinstance(low_limit, int)
+                    or isinstance(high_limit, bool) or not isinstance(high_limit, int)
+                    or not 0 <= low_limit <= high_limit <= 4_194_303):
+                raise BacnetCWorkerConfigurationError("Invalid BACnet Device Instance discovery range")
+            request.update({"low_limit": low_limit, "high_limit": high_limit})
+        worker = next(iter(self._workers.values()), None)
+        if worker is None:
+            raise RuntimeError("BACnet C Worker adapter has no active worker")
+        result = worker.discover(request)
+        if not isinstance(result, dict):
+            raise RuntimeError("BACnet C Worker discovery returned a non-object response")
+        devices = result.get("devices")
+        if not isinstance(devices, list):
+            raise RuntimeError("BACnet C Worker discovery response has no devices array")
+        enriched = []
+        for item in devices:
+            if not isinstance(item, dict):
+                continue
+            device = dict(item)
+            vendor_id = device.get("vendor_id")
+            identity = self.identity_resolver.resolve(
+                protocol="bacnet/ip",
+                vendor_id=vendor_id if isinstance(vendor_id, (str, int))
+                and not isinstance(vendor_id, bool) else None,
+            )
+            device["identity"] = {
+                "manufacturer": identity.manufacturer,
+                "model": identity.model,
+                "device_type": identity.device_type,
+                "firmware_revision": identity.firmware_revision,
+                "manufacturer_source": identity.manufacturer_source,
+                "model_source": identity.model_source,
+                "confidence": identity.confidence.value,
+                "evidence": [
+                    {
+                        "field": evidence.field,
+                        "value": evidence.value,
+                        "source": evidence.source,
+                        "confidence": evidence.confidence.value,
+                        "protocol": evidence.protocol,
+                    }
+                    for evidence in identity.evidence
+                ],
+            }
+            enriched.append(device)
+        result = dict(result)
+        result["devices"] = enriched
+        return result
 
     def poll_once(self) -> dict:
         rows = []

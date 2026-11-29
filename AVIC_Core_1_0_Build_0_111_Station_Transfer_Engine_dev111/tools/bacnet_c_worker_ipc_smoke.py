@@ -98,18 +98,31 @@ def main() -> int:
         assert r["kind"] == "status" and r["payload"]["state"] == "RUNNING"
         r = exchange(process, scope, 6, "get_status", {})
         assert r["kind"] == "status" and r["payload"]["write_supported"] is False
-        r = exchange(process, scope, 7, "write", {})
+        r = exchange(process, scope, 7, "discover", {
+            "timeout_ms": 100, "max_results": 8, "low_limit": 900, "high_limit": 100,
+        })
+        assert r["kind"] == "read_error" and r["payload"]["code"] == "INVALID_DISCOVERY"
+
+        r = exchange(process, scope, 8, "discover", {
+            "timeout_ms": 100, "max_results": 8,
+        })
+        assert r["kind"] == "discovery_result"
+        assert r["payload"]["protocol"] == "bacnet-ip"
+        assert r["payload"]["response_count"] == len(r["payload"]["devices"])
+        assert r["payload"]["response_count"] <= 8
+
+        r = exchange(process, scope, 9, "write", {})
         assert r["kind"] == "error" and r["payload"]["code"] == "WRITE_DISABLED"
-        r = exchange(process, scope, 8, "stop", {})
+        r = exchange(process, scope, 10, "stop", {})
         assert r["kind"] == "status" and r["payload"]["state"] == "STOPPED"
-        r = exchange(process, scope, 9, "shutdown", {})
+        r = exchange(process, scope, 11, "shutdown", {})
         assert r["payload"]["shutdown"] is True
         process.stdin.close()
         code = process.wait(timeout=5)
         if code != 0:
             stderr = process.stderr.read().decode("utf-8", errors="replace") if process.stderr else ""
             raise RuntimeError(f"worker exited with {code}: {stderr[-2000:]}")
-        print("bacnet_c_worker_ipc_smoke=passed lifecycle=initialize/configure/start/status/stop/shutdown secret_rejected=1 invalid_ipv4_rejected=1 write_disabled=1")
+        print("bacnet_c_worker_ipc_smoke=passed lifecycle=initialize/configure/start/status/discover/stop/shutdown discovery_range_validation=1 secret_rejected=1 invalid_ipv4_rejected=1 write_disabled=1")
         return 0
     finally:
         if process.poll() is None:

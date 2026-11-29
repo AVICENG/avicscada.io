@@ -417,6 +417,21 @@ class NativeDriverWorker:
                 raise NativeWorkerError(f"unexpected worker response: {response.kind}")
             return response.payload
 
+    def discover(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Run bounded BACnet discovery through the native C Worker."""
+        with self._lifecycle_lock:
+            with self._lock:
+                if not self._started or self._reader_failed or self._closing:
+                    raise NativeWorkerError("Native worker is not started or IPC session has failed")
+            if not isinstance(request, dict):
+                raise TypeError("discovery request must be an object")
+            response = self._request("discover", request)
+            if response.kind == "read_error":
+                raise NativeWorkerError(str(response.payload.get("message", "protocol discovery failed")))
+            if response.kind != "discovery_result":
+                raise NativeWorkerError(f"unexpected worker response: {response.kind}")
+            return response.payload
+
     def diagnostics(self) -> dict[str, Any]:
         with self._lock:
             process = self._process

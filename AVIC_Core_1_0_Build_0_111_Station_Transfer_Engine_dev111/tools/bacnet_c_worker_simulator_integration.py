@@ -122,7 +122,24 @@ def main() -> int:
         r = exchange(worker_process, scope, 3, "start", {})
         assert r["kind"] == "status" and r["payload"]["state"] == "RUNNING", r
 
-        ack = exchange(worker_process, scope, 4, "read", {
+        discovered = exchange(worker_process, scope, 4, "discover", {
+            "timeout_ms": 1500, "max_results": 16,
+            "low_limit": 123, "high_limit": 123,
+        })
+        if discovered["kind"] != "discovery_result":
+            raise RuntimeError(f"BACnet C Worker Who-Is failed: {discovered}")
+        devices = discovered["payload"].get("devices", [])
+        target = next((item for item in devices if item.get("device_instance") == 123), None)
+        if target is None:
+            raise RuntimeError(f"bacserv Device Instance 123 not found by C Who-Is: {devices}")
+        if target.get("ip") != local_ipv4 or target.get("port") != 47808:
+            raise RuntimeError(f"Who-Is returned incorrect source endpoint: {target}")
+        if not isinstance(target.get("vendor_id"), int) or not 0 <= target["vendor_id"] <= 65535:
+            raise RuntimeError(f"Who-Is returned invalid Vendor ID: {target}")
+        print("actual_c_worker_who_is_i_am=passed")
+        print(f"discovered_device={target}")
+
+        ack = exchange(worker_process, scope, 5, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 77, "timeout_ms": 3000,
         })
@@ -134,7 +151,53 @@ def main() -> int:
         print("actual_c_worker_read_property_ack=passed")
         print(f"device_object_name={typed['value']}")
 
-        error = exchange(worker_process, scope, 5, "read", {
+        # Read the remaining standard Device Object identity fields through C.
+        for sequence, property_id, property_name in (
+            (6, 121, "vendor_name"),
+            (7, 70, "model_name"),
+            (8, 44, "firmware_revision"),
+        ):
+            identity = exchange(worker_process, scope, sequence, "read", {
+                "host": local_ipv4, "device_instance": 123, "object_type": 8,
+                "object_instance": 123, "property_id": property_id,
+                "timeout_ms": 3000,
+            })
+            if identity["kind"] != "read_result":
+                raise RuntimeError(f"Device {property_name} ReadProperty failed: {identity}")
+            identity_value = identity["payload"]["typed_value"]
+            if identity_value.get("value_type") != "character_string":
+                raise RuntimeError(f"Device {property_name} is not a BACnet character string: {identity_value}")
+            print(f"device_{property_name}={identity_value.get('value', '')}")
+
+        # BACnet array index 0 returns the array length; index 1 returns
+        # the first Object_Identifier. Both are read-only ReadProperty requests.
+        object_count = exchange(worker_process, scope, 9, "read", {
+            "host": local_ipv4, "device_instance": 123, "object_type": 8,
+            "object_instance": 123, "property_id": 76, "array_index": 0,
+            "timeout_ms": 3000,
+        })
+        if object_count["kind"] != "read_result":
+            raise RuntimeError(f"Device Object_List array length read failed: {object_count}")
+        count_value = object_count["payload"]["typed_value"]
+        if count_value.get("value_type") != "unsigned" or count_value.get("value", 0) < 1:
+            raise RuntimeError(f"invalid Device Object_List array length: {count_value}")
+        print(f"device_object_list_count={count_value['value']}")
+
+        first_object = exchange(worker_process, scope, 10, "read", {
+            "host": local_ipv4, "device_instance": 123, "object_type": 8,
+            "object_instance": 123, "property_id": 76, "array_index": 1,
+            "timeout_ms": 3000,
+        })
+        if first_object["kind"] != "read_result":
+            raise RuntimeError(f"Device Object_List[1] read failed: {first_object}")
+        object_value = first_object["payload"]["typed_value"]
+        if (object_value.get("value_type") != "object_identifier"
+                or object_value.get("value", {}).get("object_type") != 8
+                or object_value.get("value", {}).get("object_instance") != 123):
+            raise RuntimeError(f"unexpected first Device Object_List entry: {object_value}")
+        print("actual_c_worker_read_object_list_array=passed")
+
+        error = exchange(worker_process, scope, 11, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 511, "timeout_ms": 3000,
         })
@@ -142,7 +205,7 @@ def main() -> int:
             raise RuntimeError(f"actual C Worker did not preserve BACnet Error: {error}")
         print("actual_c_worker_read_property_error=passed")
 
-        stopped = exchange(worker_process, scope, 6, "shutdown", {})
+        stopped = exchange(worker_process, scope, 12, "shutdown", {})
         assert stopped["payload"]["shutdown"] is True, stopped
         worker_process.stdin.close()
         exit_code = worker_process.wait(timeout=5)

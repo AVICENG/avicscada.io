@@ -95,6 +95,12 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
             return typed_value("enumerated",
                 json_integer((json_int_t)decoded.type.Enumerated),
                 raw, raw_length);
+        case BACNET_APPLICATION_TAG_OBJECT_ID: {
+            json_t *value = json_pack("{s:i,s:i}",
+                "object_type", (int)decoded.type.Object_Id.type,
+                "object_instance", (int)decoded.type.Object_Id.instance);
+            return typed_value("object_identifier", value, raw, raw_length);
+        }
         case BACNET_APPLICATION_TAG_CHARACTER_STRING: {
             char *utf8 = characterstring_utf8_strdup(
                 &decoded.type.Character_String);
