@@ -38,3 +38,11 @@
 ## Дополнительная регрессия из-за строгого IPC чтения
 
 Первый полный Rust test run после включения watchdog dispatcher показал два отказа тестов восстановления. Причина не в Supervisor: старые child fixtures запускали Rust test harness с `--nocapture`, который печатал служебный текст в stdout. Dispatcher корректно трактовал этот текст как невалидный IPC и изолировал тестовый процесс. Фикстуры заменены на тихие OS sleep процессы (/bin/sleep и cmd.exe + ping с перенаправленным stdout); stdout теперь содержит только IPC. Удалены старые stdout-пишущие child test fixtures. Требуется повторный Linux/Windows Rust CI.
+
+
+## CI DEV337 — Linux/Windows test result и Clippy
+
+- На commit `ffd444e` Rust unit tests прошли: Linux 43/43, Windows 46/46.
+- Clippy остановил оба job на трёх одинаковых `manual_ok_err` предупреждениях в dispatcher receive branches.
+- Код упрощён до `recv_timeout(...).ok()` / `try_recv().ok()`; семантика bounded receive сохранена.
+- Нужен повторный Linux/Windows Rust CI на новом HEAD; полный AVIC Core CI всё ещё ожидает запуска.
