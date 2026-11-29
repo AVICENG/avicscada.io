@@ -133,3 +133,17 @@ Generation увеличивается на каждом новом процес�
 **Ограничения:** READY handshake пока не реализован; lifecycle не подтверждает готовность протокольного стека. Generation пока не добавлен в IPC framing со стороны Supervisor, не используется для отбрасывания входящих stale frames и не связан с heartbeat/watchdog. Native process containment и verified executable digest остаются отдельными задачами.
 
 **Тестовый статус:** тесты добавлены, но локально не запускались в этой среде. Требуется Linux + Windows CI: fmt, test, clippy и полная регрессия. DEV311–312 не считать принятыми до зелёного CI.
+
+
+## DEV313 — cross-platform rustfmt correction, 29.11.2026
+
+### Результат CI run 46258558365
+
+- Linux и Windows Rust jobs остановились на `cargo fmt --check`; компиляция, unit tests и Clippy не запускались.
+- Причина: импорт lifecycle был размещён ниже стандартных use; rustfmt перемещает его сразу после `pub mod lifecycle`. Также требовалось каноническое форматирование `transition_to()` и одного `assert_eq!`.
+- Внесено исправление в `rust/avic-system-runtime/src/lib.rs`: порядок import и два форматных участка приведены к rustfmt 1.100.1.
+- Остальные C jobs этого запуска прошли, включая Modbus Linux/Windows и ASan/UBSan/LSan; Python 3.11/3.12/3.13 jobs ещё выполнялись на момент сбора статуса.
+
+### Статус
+
+Исправление отправлено коммитом `ac943af3db0996095e34f32f466536b694f6c2d1`. Нужен новый Linux + Windows Rust run. Пока не заявляем, что rustfmt, cargo test или Clippy прошли; следующие реальные задачи — authenticated READY handshake, IPC generation fencing и OS process containment.
