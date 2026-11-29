@@ -17,7 +17,9 @@
 - Цикл приёма использует monotonic deadline, короткие интервалы приёма и обслуживание BACnet TSM/datalink timers.
 - Добавлен `NativeDriverWorker.discover()` и публичный метод `BacnetCWorkerPointAdapter.discover()`.
 - Обновлён native IPC smoke test: некорректный диапазон отклоняется; корректная ограниченная discovery команда возвращает структурированный список, не более заданного max_results.
-- Обновлён реальный simulator integration test с pinned Steve Karg bacserv: C Worker отправляет Who-Is с диапазоном одного Device Instance, собирает I-Am и проверяет фактические IP/UDP endpoint и Vendor ID перед дальнейшим ReadProperty.
+- Обновлён реальный simulator integration test с pinned Steve Karg bacserv: C Worker отправляет Who-Is с диапазоном одного Device Instance, собирает I-Am и проверяет фактические IP/UDP endpoint и Vendor ID.
+- После обнаружения тест выполняет ReadProperty Device Object для Object_Name, Vendor_Name, Model_Name и Firmware_Revision и проверяет BACnet character-string типы ответов.
+- Object_List пока не извлекается: текущий decoder рассчитан на одно application value, а массив/индексированное чтение требует отдельного контракта и безопасной обработки.
 
 ## Безопасность и ограничения
 
