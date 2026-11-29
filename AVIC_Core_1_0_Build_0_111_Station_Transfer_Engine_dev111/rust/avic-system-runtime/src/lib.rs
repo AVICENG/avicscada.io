@@ -8,9 +8,13 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+
+const IPC_QUEUE_CAPACITY: usize = 128;
 
 
 /// Maximum UTF-8 JSON body size for the stable avic.driver.ipc v1 wire format.
@@ -126,6 +130,7 @@ pub enum SupervisorError {
     Spawn(io::Error),
     Wait(io::Error),
     Stop(io::Error),
+    Ipc(String),
 }
 
 impl std::fmt::Display for SupervisorError {
@@ -141,6 +146,7 @@ impl std::fmt::Display for SupervisorError {
             Self::Spawn(e) => write!(f, "worker spawn failed: {e}"),
             Self::Wait(e) => write!(f, "worker wait failed: {e}"),
             Self::Stop(e) => write!(f, "worker stop failed: {e}"),
+            Self::Ipc(detail) => write!(f, "worker IPC failed: {detail}"),
         }
     }
 }
@@ -170,24 +176,22 @@ struct ManagedWorker {
     restart_count: u32,
     last_exit: Option<ExitStatus>,
     stopped: bool,
+    stdin: Arc<Mutex<ChildStdin>>,
+    inbound: Receiver<Result<Vec<u8>, String>>,
 }
 
 impl ManagedWorker {
     fn spawn(spec: WorkerSpec) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
-        let child = Command::new(&spec.executable)
-            .args(&spec.args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(SupervisorError::Spawn)?;
+        let (child, stdin, inbound) = spawn_child_io(&spec)?;
         Ok(Self {
             spec,
             child,
             restart_count: 0,
             last_exit: None,
             stopped: false,
+            stdin,
+            inbound,
         })
     }
 
@@ -259,17 +263,66 @@ impl ManagedWorker {
         }
         let delay = self.spec.restart.backoff(self.restart_count);
         thread::sleep(delay);
-        self.child = Command::new(&self.spec.executable)
-            .args(&self.spec.args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(SupervisorError::Spawn)?;
+        let (child, stdin, inbound) = spawn_child_io(&self.spec)?;
+        self.child = child;
+        self.stdin = stdin;
+        self.inbound = inbound;
         self.restart_count += 1;
         self.last_exit = None;
         self.status()
     }
+}
+
+
+/// Spawn a worker and immediately service both output pipes. stdout is parsed
+/// as framed IPC and delivered through a bounded queue; stderr is drained so
+/// diagnostics can never deadlock the protocol stream.
+fn spawn_child_io(
+    spec: &WorkerSpec,
+) -> Result<(Child, Arc<Mutex<ChildStdin>>, Receiver<Result<Vec<u8>, String>>), SupervisorError> {
+    let mut child = Command::new(&spec.executable)
+        .args(&spec.args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(SupervisorError::Spawn)?;
+    let stdin = child.stdin.take().ok_or_else(|| {
+        SupervisorError::Ipc("worker stdin pipe was not created".to_owned())
+    })?;
+    let mut stdout = child.stdout.take().ok_or_else(|| {
+        SupervisorError::Ipc("worker stdout pipe was not created".to_owned())
+    })?;
+    let mut stderr = child.stderr.take().ok_or_else(|| {
+        SupervisorError::Ipc("worker stderr pipe was not created".to_owned())
+    })?;
+    let (sender, receiver) = mpsc::sync_channel(IPC_QUEUE_CAPACITY);
+    thread::Builder::new()
+        .name(format!("avic-worker-{}-stdout", spec.id))
+        .spawn(move || {
+            loop {
+                match read_ipc_frame(&mut stdout) {
+                    Ok(Some(frame)) => {
+                        if sender.send(Ok(frame)).is_err() {
+                            break;
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(error) => {
+                        let _ = sender.send(Err(error.to_string()));
+                        break;
+                    }
+                }
+            }
+        })
+        .map_err(|error| SupervisorError::Ipc(format!("stdout reader spawn failed: {error}")))?;
+    thread::Builder::new()
+        .name(format!("avic-worker-{}-stderr", spec.id))
+        .spawn(move || {
+            let _ = io::copy(&mut stderr, &mut io::sink());
+        })
+        .map_err(|error| SupervisorError::Ipc(format!("stderr drainer spawn failed: {error}")))?;
+    Ok((child, Arc::new(Mutex::new(stdin)), receiver))
 }
 
 fn validate_spec(spec: &WorkerSpec) -> Result<(), SupervisorError> {
@@ -357,6 +410,36 @@ impl WorkerSupervisor {
             .iter_mut()
             .map(|(id, worker)| (id.clone(), worker.stop()))
             .collect()
+    }
+
+
+    /// Forward one already-encoded AVIC IPC JSON body to the native worker.
+    pub fn send_frame(&mut self, id: &str, body: &[u8]) -> Result<(), SupervisorError> {
+        let worker = self.workers.get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        if worker.stopped || worker.child.try_wait().map_err(SupervisorError::Wait)?.is_some() {
+            return Err(SupervisorError::Ipc("worker is not running".to_owned()));
+        }
+        let mut stdin = worker.stdin.lock()
+            .map_err(|_| SupervisorError::Ipc("worker stdin lock poisoned".to_owned()))?;
+        write_ipc_frame(&mut *stdin, body)
+            .map_err(|error| SupervisorError::Ipc(error.to_string()))
+    }
+
+    /// Receive one framed worker message. None means the bounded wait expired.
+    pub fn receive_frame(
+        &mut self,
+        id: &str,
+        timeout: Duration,
+    ) -> Result<Option<Vec<u8>>, SupervisorError> {
+        let worker = self.workers.get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        match worker.inbound.recv_timeout(timeout) {
+            Ok(Ok(frame)) => Ok(Some(frame)),
+            Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => Ok(None),
+        }
     }
 
     pub fn worker_count(&self) -> usize {
