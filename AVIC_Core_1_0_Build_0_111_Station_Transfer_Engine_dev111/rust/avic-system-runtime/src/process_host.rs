@@ -820,4 +820,30 @@ mod tests {
             io::ErrorKind::InvalidInput
         );
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_command_line_arguments_follow_windows_quoting_rules() {
+        use std::ffi::OsStr;
+
+        fn encode(value: &str) -> String {
+            let mut wide = Vec::new();
+            append_windows_arg(&mut wide, OsStr::new(value));
+            String::from_utf16(&wide).unwrap()
+        }
+
+        assert_eq!(encode("plain"), "plain");
+        assert_eq!(
+            encode("C:\\Program Files\\AVIC\\worker.exe"),
+            "\"C:\\Program Files\\AVIC\\worker.exe\""
+        );
+        assert_eq!(encode(""), "\"\"");
+        assert_eq!(encode("a\"b"), "\"a\\\"b\"");
+        assert_eq!(
+            encode("C:\\path with spaces\\"),
+            "\"C:\\path with spaces\\\\\""
+        );
+    }
+
+
 }
