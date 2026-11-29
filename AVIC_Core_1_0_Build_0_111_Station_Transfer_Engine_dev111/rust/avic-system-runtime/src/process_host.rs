@@ -9,7 +9,14 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 
 const SAFE_ENVIRONMENT_KEYS: [&str; 8] = [
-    "LANG", "LC_ALL", "PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "WINDIR",
+    "LANG",
+    "LC_ALL",
+    "PATH",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "WINDIR",
 ];
 
 fn safe_environment() -> Vec<(OsString, OsString)> {
@@ -44,7 +51,6 @@ fn windows_environment_block() -> Vec<u16> {
     block
 }
 
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedExecutable {
     canonical_path: PathBuf,
@@ -53,9 +59,7 @@ pub struct VerifiedExecutable {
 impl VerifiedExecutable {
     pub fn verify(path: &Path, expected_sha256: &str) -> io::Result<Self> {
         if expected_sha256.len() != 64
-            || !expected_sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
+            || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -207,9 +211,7 @@ impl WorkerProcess {
         #[cfg(windows)]
         unsafe {
             use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
-            use windows_sys::Win32::System::Threading::{
-                GetExitCodeProcess, WaitForSingleObject,
-            };
+            use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
 
             match WaitForSingleObject(self.process_handle, 0) {
                 WAIT_TIMEOUT => Ok(None),
@@ -264,8 +266,7 @@ impl WorkerProcess {
 
         #[cfg(windows)]
         unsafe {
-            if windows_sys::Win32::System::Threading::TerminateProcess(self.process_handle, 1)
-                == 0
+            if windows_sys::Win32::System::Threading::TerminateProcess(self.process_handle, 1) == 0
             {
                 let error = io::Error::last_os_error();
                 if self.try_wait()?.is_some() {
@@ -300,8 +301,7 @@ impl ProcessContainment {
     pub(crate) fn terminate(&self, child: &mut WorkerProcess) -> io::Result<()> {
         #[cfg(unix)]
         {
-            let result =
-                unsafe { libc::kill(-self.process_group_id, libc::SIGKILL) };
+            let result = unsafe { libc::kill(-self.process_group_id, libc::SIGKILL) };
             if result == 0 {
                 Ok(())
             } else {
@@ -347,18 +347,17 @@ fn windows_spawn(
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT};
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
     use windows_sys::Win32::System::JobObjects::{
-        CreateJobObjectW, IsProcessInJob, SetInformationJobObject,
-        JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        CreateJobObjectW, IsProcessInJob, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows_sys::Win32::System::Pipes::CreatePipe;
     use windows_sys::Win32::System::Threading::{
         CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
         ResumeThread, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
-        PROCESS_INFORMATION, STARTUPINFOEXW, STARTUPINFOW, STARTF_USESTDHANDLES,
         CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
-        PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-        PROC_THREAD_ATTRIBUTE_JOB_LIST,
+        PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+        STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
     };
 
     struct Owned(HANDLE);
@@ -423,7 +422,14 @@ fn windows_spawn(
         mut child_stdout,
         mut parent_stderr,
         mut child_stderr,
-    ) = (null_mut(), null_mut(), null_mut(), null_mut(), null_mut(), null_mut());
+    ) = (
+        null_mut(),
+        null_mut(),
+        null_mut(),
+        null_mut(),
+        null_mut(),
+        null_mut(),
+    );
 
     let create_pipe = |read: &mut HANDLE, write: &mut HANDLE| unsafe {
         CreatePipe(read, write, &security, 0) != 0
@@ -457,17 +463,9 @@ fn windows_spawn(
     let parent_stderr = Owned::new(parent_stderr)?;
     let child_stderr = Owned::new(child_stderr)?;
 
-    for handle in [
-        parent_stdin.raw(),
-        parent_stdout.raw(),
-        parent_stderr.raw(),
-    ] {
+    for handle in [parent_stdin.raw(), parent_stdout.raw(), parent_stderr.raw()] {
         if unsafe {
-            windows_sys::Win32::Foundation::SetHandleInformation(
-                handle,
-                HANDLE_FLAG_INHERIT,
-                0,
-            )
+            windows_sys::Win32::Foundation::SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0)
         } == 0
         {
             return Err(io::Error::last_os_error());
@@ -483,18 +481,10 @@ fn windows_spawn(
         return Err(io::Error::last_os_error());
     }
 
-    let mut attribute_storage =
-        vec![0usize; attribute_size.div_ceil(size_of::<usize>())];
+    let mut attribute_storage = vec![0usize; attribute_size.div_ceil(size_of::<usize>())];
     let attribute_list = attribute_storage.as_mut_ptr() as *mut core::ffi::c_void;
 
-    if unsafe {
-        InitializeProcThreadAttributeList(
-            attribute_list,
-            2,
-            0,
-            &mut attribute_size,
-        )
-    } == 0
+    if unsafe { InitializeProcThreadAttributeList(attribute_list, 2, 0, &mut attribute_size) } == 0
     {
         return Err(io::Error::last_os_error());
     }
@@ -511,11 +501,7 @@ fn windows_spawn(
 
     let _attribute_guard = AttributeGuard(attribute_list);
     let job_handle = job.raw();
-    let inherited_handles = [
-        child_stdin.raw(),
-        child_stdout.raw(),
-        child_stderr.raw(),
-    ];
+    let inherited_handles = [child_stdin.raw(), child_stdout.raw(), child_stderr.raw()];
 
     if unsafe {
         UpdateProcThreadAttribute(
@@ -651,11 +637,7 @@ fn append_windows_arg(out: &mut Vec<u16>, arg: &std::ffi::OsStr) {
     use std::os::windows::ffi::OsStrExt;
 
     let wide: Vec<u16> = arg.encode_wide().collect();
-    if !wide.is_empty()
-        && !wide.contains(&32)
-        && !wide.contains(&9)
-        && !wide.contains(&34)
-    {
+    if !wide.is_empty() && !wide.contains(&32) && !wide.contains(&9) && !wide.contains(&34) {
         out.extend(wide);
         return;
     }
@@ -767,8 +749,7 @@ mod tests {
     fn windows_worker_is_job_assigned_before_execution_and_killed_on_close() {
         use std::ffi::OsString;
 
-        let executable =
-            Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+        let executable = Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
         let (mut child, containment) = WorkerProcess::spawn(
             executable,
             &[
