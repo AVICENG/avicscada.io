@@ -177,7 +177,7 @@ struct ManagedWorker {
     last_exit: Option<ExitStatus>,
     stopped: bool,
     stdin: Arc<Mutex<ChildStdin>>,
-    inbound: Receiver<Result<Vec<u8>, String>>,
+    inbound: Option<Receiver<Result<Vec<u8>, String>>>,
 }
 
 impl ManagedWorker {
@@ -191,7 +191,7 @@ impl ManagedWorker {
             last_exit: None,
             stopped: false,
             stdin,
-            inbound,
+            inbound: Some(inbound),
         })
     }
 
@@ -240,6 +240,7 @@ impl ManagedWorker {
             self.child.kill().map_err(SupervisorError::Stop)?;
         }
         self.last_exit = self.child.wait().ok().or(self.last_exit);
+        self.inbound.take();
         self.stopped = true;
         Ok(())
     }
@@ -266,7 +267,7 @@ impl ManagedWorker {
         let (child, stdin, inbound) = spawn_child_io(&self.spec)?;
         self.child = child;
         self.stdin = stdin;
-        self.inbound = inbound;
+        self.inbound = Some(inbound);
         self.restart_count += 1;
         self.last_exit = None;
         self.status()
@@ -434,7 +435,10 @@ impl WorkerSupervisor {
     ) -> Result<Option<Vec<u8>>, SupervisorError> {
         let worker = self.workers.get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
-        match worker.inbound.recv_timeout(timeout) {
+        let Some(inbound) = worker.inbound.as_ref() else {
+            return Ok(None);
+        };
+        match inbound.recv_timeout(timeout) {
             Ok(Ok(frame)) => Ok(Some(frame)),
             Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
             Err(RecvTimeoutError::Timeout) => Ok(None),
