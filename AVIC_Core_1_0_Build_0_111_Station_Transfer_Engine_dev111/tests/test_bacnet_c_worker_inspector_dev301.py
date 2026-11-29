@@ -141,7 +141,7 @@ def test_read_points_once_uses_c_worker_and_status_flags_quality():
     assert results[0]["quality"] == "GOOD"
     assert results[1]["value"] is True
     assert results[1]["quality"] == "GOOD"
-    assert len(worker.requests) == 6
+    assert len(worker.requests) == 8
     assert worker.closed is True
 
 
@@ -184,4 +184,30 @@ def test_read_points_once_never_marks_bacnet_null_present_value_good():
     ])
     assert results[0]["ok"] is True
     assert results[0]["value"] is None
+    assert results[0]["quality"] == "UNCERTAIN"
+
+
+def test_read_points_once_downgrades_quality_when_reliability_is_missing_or_faulted():
+    class FaultedReliabilityWorker(FakeWorker):
+        def read(self, request):
+            if request["property_id"] == 103:
+                return {"typed_value": {"value_type": "enumerated", "value": 7}}
+            return super().read(request)
+
+    results = make_inspector(worker_factory=FaultedReliabilityWorker).read_points([
+        {"point_id": "point-1", "object_type": 0, "object_instance": 1},
+    ])
+    assert results[0]["ok"] is True
+    assert results[0]["quality"] == "UNCERTAIN"
+
+    class MissingReliabilityWorker(FakeWorker):
+        def read(self, request):
+            if request["property_id"] == 103:
+                raise RuntimeError("unsupported")
+            return super().read(request)
+
+    results = make_inspector(worker_factory=MissingReliabilityWorker).read_points([
+        {"point_id": "point-1", "object_type": 0, "object_instance": 1},
+    ])
+    assert results[0]["ok"] is True
     assert results[0]["quality"] == "UNCERTAIN"
