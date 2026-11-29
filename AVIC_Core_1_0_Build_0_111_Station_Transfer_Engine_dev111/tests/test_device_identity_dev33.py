@@ -53,7 +53,7 @@ def test_manufacturer_and_model_confidence_are_independent():
     assert identity.model is None
 
 
-def test_oui_can_provide_only_an_inferred_manufacturer():
+def test_oui_identifies_network_interface_not_device_manufacturer():
     from avic_core.network.identity import OuiRecord, OuiRegistry
 
     resolver = DeviceIdentityResolver(
@@ -63,11 +63,18 @@ def test_oui_can_provide_only_an_inferred_manufacturer():
     identity = resolver.resolve(
         protocol="modbus/tcp", mac_address="00-1A-2B-03-05-B2"
     )
-    assert identity.manufacturer == "Example Network Interface Vendor"
-    assert identity.manufacturer_source == "test-oui:001a2b"
-    assert identity.manufacturer_confidence == IdentityConfidence.INFERRED
+    assert identity.manufacturer is None
+    assert identity.manufacturer_source is None
+    assert identity.manufacturer_confidence == IdentityConfidence.UNKNOWN
     assert identity.model is None
     assert identity.model_confidence == IdentityConfidence.UNKNOWN
+    assert identity.confidence == IdentityConfidence.UNKNOWN
+    assert any(
+        item.field == "network_interface_vendor"
+        and item.value == "Example Network Interface Vendor"
+        and item.confidence == IdentityConfidence.INFERRED
+        for item in identity.evidence
+    )
 
 
 def test_protocol_vendor_id_has_precedence_over_oui_but_preserves_oui_evidence():
@@ -187,5 +194,11 @@ def test_oui_still_resolves_globally_administered_unicast_mac():
     identity = resolver.resolve(
         protocol="modbus/tcp", mac_address="00:1A:2B:03:05:B2"
     )
-    assert identity.manufacturer == "Example Vendor"
-    assert identity.manufacturer_confidence == IdentityConfidence.INFERRED
+    assert identity.manufacturer is None
+    assert identity.manufacturer_confidence == IdentityConfidence.UNKNOWN
+    assert any(
+        item.field == "network_interface_vendor"
+        and item.value == "Example Vendor"
+        and item.confidence == IdentityConfidence.INFERRED
+        for item in identity.evidence
+    )
