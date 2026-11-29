@@ -49,6 +49,8 @@ class BacnetCWorkerPointAdapter:
         self._worker_factory = worker_factory
         self.bindings = tuple(dict(item) for item in bindings)
         self._workers: dict[tuple[str, int, int], Any] = {}
+        # Processes whose termination could not be proven remain fenced here.
+        self._orphaned_workers: list[Any] = []
         self._worker_configs: dict[tuple[str, int, int], dict[str, Any]] = {}
         self._worker_generations: dict[tuple[str, int, int], int] = {}
         self._restart_attempts: dict[tuple[str, int, int], int] = {}
@@ -116,6 +118,18 @@ class BacnetCWorkerPointAdapter:
             self.close()
             raise
 
+    @staticmethod
+    def _worker_process_alive(worker: Any) -> bool:
+        """Fail closed unless diagnostics positively confirm process termination."""
+        diagnostics = getattr(worker, "diagnostics", None)
+        if not callable(diagnostics):
+            return True
+        try:
+            state = diagnostics()
+        except Exception:
+            return True
+        return not isinstance(state, dict) or bool(state.get("process_alive", True))
+
     def _spawn_worker(self, key: tuple[str, int, int], generation: int):
         worker = self._worker_factory(
             self.worker_command,
@@ -128,11 +142,21 @@ class BacnetCWorkerPointAdapter:
         )
         try:
             worker.start(dict(self._worker_configs[key]))
-        except Exception:
+        except Exception as start_error:
+            close_error = None
             try:
                 worker.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                close_error = exc
+            if self._worker_process_alive(worker):
+                # Retain a handle so shutdown can retry. Never let a failed
+                # startup silently orphan a process that may still own a socket.
+                self._orphaned_workers.append(worker)
+                detail = f"; close failed: {type(close_error).__name__}: {close_error}" if close_error else ""
+                raise RuntimeError(
+                    "BACnet C Worker startup failed and process termination "
+                    f"could not be confirmed; restart withheld{detail}"
+                ) from start_error
             raise
         return worker
 
@@ -148,10 +172,17 @@ class BacnetCWorkerPointAdapter:
             time.sleep(delay)
         previous = self._workers.get(key)
         if previous is not None:
+            close_error = None
             try:
                 previous.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                close_error = exc
+            if self._worker_process_alive(previous):
+                detail = f": {type(close_error).__name__}: {close_error}" if close_error else ""
+                raise RuntimeError(
+                    "BACnet C Worker previous process is still alive; "
+                    f"restart withheld{detail}"
+                )
         generation = self._worker_generations[key] + 1
         # Advance generation and consume the attempt before spawn: even a
         # failed spawn is fenced and cannot create an unbounded rapid retry loop.
@@ -431,12 +462,16 @@ class BacnetCWorkerPointAdapter:
         if self._closed:
             return
         errors = []
-        for worker in self._workers.values():
+        workers = list(self._workers.values()) + list(self._orphaned_workers)
+        for worker in workers:
             try:
                 worker.close()
             except Exception as exc:
                 errors.append(exc)
-        self._closed = not errors
+            if self._worker_process_alive(worker):
+                errors.append(RuntimeError(
+                    "BACnet C Worker process termination could not be confirmed"
+                ))
         for binding in self.bindings:
             try:
                 self.point_runtime.mark_quality(
@@ -445,6 +480,7 @@ class BacnetCWorkerPointAdapter:
                 )
             except Exception as exc:
                 errors.append(exc)
+        self._closed = not errors
         if errors:
             raise RuntimeError(
                 "BACnet C Worker shutdown/quality transition failed: "

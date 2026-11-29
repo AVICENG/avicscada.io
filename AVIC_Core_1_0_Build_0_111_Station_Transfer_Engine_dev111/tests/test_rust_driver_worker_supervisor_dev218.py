@@ -389,8 +389,12 @@ def test_worker_timeout_records_failure_and_termination_action():
             )
             write_frame(sys.stdout.buffer, response)
     """)
-    worker = make_worker(slow_worker, timeout=0.2)
+    # Process startup is not the timeout under test: Windows runners can
+    # legitimately need more than 200 ms to launch Python. Start with a
+    # bounded but startup-safe deadline, then tighten it for the stalled read.
+    worker = make_worker(slow_worker, timeout=5.0)
     worker.start({"protocol": "modbus-tcp"})
+    worker.timeout_seconds = 0.2
     with pytest.raises(NativeWorkerError, match="timed out"):
         worker.read({"protocol": "modbus-tcp"})
     diagnostics = worker.diagnostics()
