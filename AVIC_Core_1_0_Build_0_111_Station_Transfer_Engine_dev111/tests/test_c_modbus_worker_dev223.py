@@ -1037,3 +1037,95 @@ def test_compiled_c_worker_reads_modbus_rtu_mei_device_identification_over_linux
         os_module.close(slave_fd)
         os_module.close(master_fd)
 
+
+
+@pytest.mark.parametrize(
+    ("response_pdu", "expected_error"),
+    [
+        # Duplicate object identifiers must not silently overwrite identity data.
+        (b"\\x2b\\x0e\\x01\\x01\\x00\\x00\\x02"
+         b"\\x00\\x03ABC\\x00\\x03XYZ",
+         "Duplicate object identifier"),
+        # A continuation cursor must advance; otherwise a device can loop the scan.
+        (b"\\x2b\\x0e\\x01\\x01\\xff\\x00\\x01"
+         b"\\x00\\x03ABC",
+         "continuation cursor did not advance"),
+        # Object length must fit inside the received PDU.
+        (b"\\x2b\\x0e\\x01\\x01\\x00\\x00\\x01"
+         b"\\x00\\x08ABC",
+         "Truncated/excessive object data"),
+    ],
+)
+def test_compiled_c_worker_rejects_malformed_modbus_mei_object_pages_when_enabled(
+    response_pdu, expected_error
+):
+    import os
+    import socketserver
+    import threading
+    from pathlib import Path
+    import pytest
+    from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
+
+    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    if not worker_path:
+        pytest.skip("C Worker binary is supplied only by the native C build job")
+
+    def recv_exact(sock, size):
+        data = bytearray()
+        while len(data) < size:
+            chunk = sock.recv(size - len(data))
+            if not chunk:
+                raise ConnectionError("client closed malformed MEI test socket")
+            data.extend(chunk)
+        return bytes(data)
+
+    class MalformedMeiHandler(socketserver.BaseRequestHandler):
+        def handle(self):
+            try:
+                header = recv_exact(self.request, 7)
+                transaction_id, protocol_id = header[:2], header[2:4]
+                length, unit_id = int.from_bytes(header[4:6], "big"), header[6]
+                if protocol_id != b"\\x00\\x00" or length != 5:
+                    return
+                request_pdu = recv_exact(self.request, length - 1)
+                if request_pdu != b"\\x2b\\x0e\\x01\\x00":
+                    return
+                self.request.sendall(
+                    transaction_id + b"\\x00\\x00"
+                    + (len(response_pdu) + 1).to_bytes(2, "big")
+                    + bytes((unit_id,)) + response_pdu
+                )
+            except (OSError, ConnectionError):
+                return
+
+    class Server(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    with Server(("127.0.0.1", 0), MalformedMeiHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, port = server.server_address
+        worker = NativeDriverWorker(
+            [str(Path(worker_path).resolve())],
+            installation_id="install-mei-malformed",
+            project_id="project-mei-malformed",
+            station_id="station-mei-malformed",
+            driver_instance_id="driver-mei-malformed",
+            generation=1,
+            timeout_seconds=5.0,
+        )
+        try:
+            worker.start({
+                "protocol": "modbus-tcp", "host": host, "port": port,
+                "unit_id": 7, "timeout": 2.0,
+            })
+            with pytest.raises(NativeWorkerError, match=expected_error):
+                worker.read_device_identification({
+                    "protocol": "modbus-tcp", "host": host, "port": port,
+                    "unit_id": 7, "timeout_ms": 2000, "read_code": 1,
+                })
+        finally:
+            worker.close()
+            server.shutdown()
+            thread.join(timeout=2)
