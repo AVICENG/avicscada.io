@@ -697,7 +697,7 @@ class BacnetIpClient:
     @_serialized_io
     def read_device_identity(self, address: tuple[str, int], device_instance: int) -> dict[str, Any]:
         """Read standard Device object identity properties; unsupported properties are reported, not hidden."""
-        props = {"object_name": 77, "vendor_id": 118, "vendor_name": 119,
+        props = {"object_name": 77, "vendor_id": 120, "vendor_name": 121,
                  "model_name": 70, "firmware_revision": 44}
         result: dict[str, Any] = {"device_instance": device_instance}
         for name, property_id in props.items():
