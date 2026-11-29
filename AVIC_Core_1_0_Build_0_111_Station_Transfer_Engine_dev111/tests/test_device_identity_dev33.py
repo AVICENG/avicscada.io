@@ -202,3 +202,19 @@ def test_oui_still_resolves_globally_administered_unicast_mac():
         and item.confidence == IdentityConfidence.INFERRED
         for item in identity.evidence
     )
+
+
+def test_modbus_product_code_is_not_promoted_to_model():
+    identity = DeviceIdentityResolver().resolve(
+        protocol="modbus/tcp",
+        vendor_name="Example Controls",
+        product_code="EC-100",
+        firmware_revision="2.4",
+    )
+    assert identity.manufacturer == "Example Controls"
+    assert identity.model is None
+    assert identity.model_confidence == IdentityConfidence.UNKNOWN
+    assert identity.product_code == "EC-100"
+    assert identity.product_code_source == "modbus/tcp.product_code"
+    assert identity.product_code_confidence == IdentityConfidence.CONFIRMED
+    assert any(item.field == "product_code" for item in identity.evidence)
