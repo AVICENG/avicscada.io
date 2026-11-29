@@ -109,10 +109,13 @@ class MqttCWorkerPointAdapter:
 
     def _schedule_restart(self, detail: str) -> None:
         now = time.monotonic()
-        self._last_restart_error = detail[:1024]
-        self._connected = False
+        # Preserve the first actionable failure reason during an active backoff.
+        # Repeated health polls must not overwrite a more specific orphan/reap
+        # failure with the generic "process exited" observation.
         if self._next_restart_at > now:
             return
+        self._last_restart_error = detail[:1024]
+        self._connected = False
         self._mark_all(self._PointQuality.BAD_COMMUNICATION, self._last_restart_error)
         if self._restart_attempts >= self.MAX_RESTART_ATTEMPTS:
             self._circuit_open_until = now + self.CIRCUIT_BREAKER_COOLDOWN_SECONDS
