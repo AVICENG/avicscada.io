@@ -118,3 +118,12 @@
 - Новый CI на DEV318.1 прошёл formatting gate, но компиляция Rust unit tests остановилась на E0282: компилятор не мог вывести тип канала release_tx/release_rx в тесте io_thread_join_timeout_retains_handle_for_retry.
 - Указан явный тип сообщения канала `()`. Поведение теста не меняется: отправка данных не используется, закрытие sender освобождает receiver.
 - Linux/Windows компиляция, полный набор тестов и Clippy должны быть повторно подтверждены новым CI. S1 остаётся IN PROGRESS.
+
+## DEV319 — проектирование Windows creation-time Job assignment (перед реализацией)
+
+- Подтверждено, что текущая последовательность `Command::spawn() → AssignProcessToJobObject()` оставляет окно запуска до containment.
+- Выбрана целевая схема Windows 10+/Server 2016+: `CreateProcessW + STARTUPINFOEXW + PROC_THREAD_ATTRIBUTE_JOB_LIST + CREATE_SUSPENDED`, проверка `IsProcessInJob` до `ResumeThread`.
+- Child stdio handles будут передаваться только через `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`; parent-side handles остаются non-inheritable. Нужен Windows-specific launcher и общий процессный abstraction вместо прямого использования `std::process::Child` в ManagedWorker.
+- Небезопасный fallback на обычный spawn с последующим назначением Job запрещён; при недоступности creation-time assignment — fail-closed.
+- Учтено ограничение публичного API contract: подтверждено назначение Job до исполнения первичного потока, но не заявляется полная транзакционная гарантия при аварии создателя посреди CreateProcessW.
+- Это архитектурный план, не реализация. Код и Windows acceptance tests будут добавлены отдельным изменением после прохождения текущего CI DEV318.2.

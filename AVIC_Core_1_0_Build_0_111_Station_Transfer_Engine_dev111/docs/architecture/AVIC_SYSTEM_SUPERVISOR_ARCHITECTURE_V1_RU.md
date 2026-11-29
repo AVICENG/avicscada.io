@@ -119,6 +119,26 @@ Supervisor запускается менеджером служб ОС и не �
 - **Windows:** Job Object с KILL_ON_JOB_CLOSE, запретом breakaway, учётом всех потомков и применимыми resource limits.
 - **Linux:** отдельная session/process group; cgroup v2 или systemd scope для лимитов и контроля дерева, если доступны. Обычная process group не считается полной заменой cgroup для всех сценариев.
 
+### 4.1 Windows: безопасное создание процесса в Job Object
+
+Текущая схема `Command::spawn() → AssignProcessToJobObject()` не принимается как конечная: между созданием процесса и назначением Job существует окно, в котором первичный поток уже может исполняться вне требуемой containment boundary.
+
+Нормативная целевая последовательность для Windows 10 / Windows Server 2016 и новее:
+
+1. Создать Job Object до запуска Worker; включить `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, не разрешать breakaway и применить согласованные resource limits.
+2. Создать stdin/stdout/stderr anonymous pipes. Родительские концы сделать non-inheritable; наследовать только три child-side handles через `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`.
+3. Инициализировать `STARTUPINFOEXW` attribute list и добавить `PROC_THREAD_ATTRIBUTE_JOB_LIST` с заранее созданным Job handle и `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` с точным списком разрешённых child handles.
+4. Вызвать `CreateProcessW` с явным абсолютным `lpApplicationName`, корректно сформированной изменяемой UTF-16 command line, `EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED` и минимальным контролируемым environment. Не передавать путь через shell.
+5. Пока primary thread приостановлен, проверить `IsProcessInJob(process_handle, job_handle)`. Отсутствие подтверждения означает отказ запуска.
+6. Только после успешной проверки вызвать `ResumeThread(primary_thread_handle)`. Затем закрыть thread handle и все child-side pipe handles в родительском процессе; оставить у Supervisor только нужные process/job/parent-pipe handles.
+7. При любой ошибке после успешного CreateProcess сохранить исходную ошибку, вызвать `TerminateProcess`, дождаться завершения через process handle, закрыть thread/process/pipe handles и Job handle; ошибка cleanup должна быть отражена отдельно, а не скрыта.
+
+Для этого потребуется Windows-specific launcher и единая внутренняя абстракция процесса/stdio вместо прямой зависимости всего Supervisor от `std::process::Child`. Нельзя извлекать primary thread handle обходным поиском потоков по PID. На неподдерживаемой версии Windows или при невозможности применить creation-time Job assignment запуск должен завершаться fail-closed; небезопасный fallback запрещён.
+
+`PROC_THREAD_ATTRIBUTE_JOB_LIST` документирован как список Job handles для назначения создаваемому процессу и поддерживается начиная с Windows 10 / Windows Server 2016. Инженерное разъяснение Microsoft описывает назначение Job до допуска initial thread к исполнению. При этом публичная документация не даёт полной транзакционной гарантии на все сценарии аварийного завершения создателя посреди `CreateProcessW`; архитектура не должна заявлять такую гарантию без отдельного подтверждения Microsoft.
+
+Acceptance DEV319: реальный Worker fixture не исполняет entrypoint до проверки membership; после Resume запускается; после закрытия последнего Job handle завершаются Worker и потомки; все ошибочные пути закрывают handles и не оставляют работающих процессов; CI Windows компилирует и выполняет тесты.
+
 Supervisor обязан:
 - владеть process handle и всеми IPC handles;
 - не допускать непредусмотренного наследования handles;
