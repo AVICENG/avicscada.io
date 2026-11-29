@@ -29,7 +29,11 @@
 
 ## Проверки и ограничения
 
-- Rust CI Linux + Windows (fmt, cargo test, clippy) ожидается.
+- GitHub Actions Rust Supervisor CI run #33 / ID `46285680776` завершился **success** на Linux и Windows.
+- Linux: `cargo fmt -- --check` PASS; `cargo test --all-targets` — **26 passed, 0 failed, 2 ignored**; Clippy PASS.
+- Windows 2025: `cargo fmt -- --check` PASS; `cargo test --all-targets` — **29 passed, 0 failed, 2 ignored**; Clippy PASS.
+- Строгая проверка IPC envelope, malformed fields, UUID/timestamp/payload и generation/sequence fencing прошла на обеих платформах.
+- Полная AVIC Core Python/C CI run #33 / ID `46285680758` на момент обновления ещё pending; её результат не переносится из Rust CI.
 - Локальный cargo запуск в этой сессии не выполнялся.
 - Пока нет сравнения envelope scope с доверенным launch descriptor: WorkerSpec ещё не содержит полного ожидаемого scope/worker identity.
 - Correlation ID не сопоставляется с outstanding request registry; authenticated READY challenge/response отсутствует.

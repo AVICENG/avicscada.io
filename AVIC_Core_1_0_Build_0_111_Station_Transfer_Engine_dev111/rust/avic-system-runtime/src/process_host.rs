@@ -297,8 +297,16 @@ pub(crate) struct ProcessContainment {
     job: windows_sys::Win32::Foundation::HANDLE,
 }
 
+// SAFETY: the process-group identifier is an immutable integer. A Windows Job
+// handle supports concurrent TerminateJobObject calls; Arc ensures CloseHandle
+// runs only after the final reader/supervisor reference has been dropped.
+unsafe impl Send for ProcessContainment {}
+unsafe impl Sync for ProcessContainment {}
+
 impl ProcessContainment {
-    pub(crate) fn terminate(&self, child: &mut WorkerProcess) -> io::Result<()> {
+    /// Terminate every process in this worker's OS containment boundary.
+    /// This is safe to call from the stdout reader when backpressure is fatal.
+    pub(crate) fn terminate_tree(&self) -> io::Result<()> {
         #[cfg(unix)]
         {
             let result = unsafe { libc::kill(-self.process_group_id, libc::SIGKILL) };
@@ -307,7 +315,6 @@ impl ProcessContainment {
             } else {
                 let error = io::Error::last_os_error();
                 if error.raw_os_error() == Some(libc::ESRCH) {
-                    let _ = child.try_wait()?;
                     Ok(())
                 } else {
                     Err(error)
@@ -316,12 +323,23 @@ impl ProcessContainment {
         }
 
         #[cfg(windows)]
-        {
-            let _ = child;
-            // The caller drops this object immediately after terminate().
-            // Closing the last Job handle applies KILL_ON_JOB_CLOSE to the tree.
-            Ok(())
+        unsafe {
+            use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+            if TerminateJobObject(self.job, 1) == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
         }
+    }
+
+    pub(crate) fn terminate(&self, child: &mut WorkerProcess) -> io::Result<()> {
+        self.terminate_tree()?;
+        #[cfg(unix)]
+        let _ = child.try_wait()?;
+        #[cfg(windows)]
+        let _ = child;
+        Ok(())
     }
 }
 
@@ -755,7 +773,7 @@ mod tests {
             .parse()
             .unwrap();
 
-        containment.terminate(&mut child).unwrap();
+        containment.terminate_tree().unwrap();
         drop(containment);
         let _ = child.wait();
 
@@ -841,7 +859,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn windows_job_close_kills_worker_descendants() {
+    fn windows_terminate_job_kills_worker_descendants() {
         use std::ffi::OsString;
         use std::thread;
         use std::time::{Duration, Instant};
@@ -922,6 +940,7 @@ mod tests {
         );
         assert!(worker.try_wait().unwrap().is_none());
 
+        containment.terminate_tree().unwrap();
         drop(containment);
 
         let worker_deadline = Instant::now() + Duration::from_secs(5);
