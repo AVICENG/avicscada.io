@@ -148,6 +148,30 @@ Supervisor обязан:
 
 Если подтверждение очистки дерева невозможно, состояние остаётся fenced/error; повторный запуск запрещён до разрешения ситуации. PID сам по себе не доказывает идентичность процесса и не заменяет process handle/containment identity.
 
+### 4.2 Linux: cgroup v2 process-tree containment
+
+Текущая process group остаётся только базовым механизмом и не считается полной границей: потомок может создать новую session/process group. Для strict Worker profile обязательна отдельная cgroup v2 на каждое поколение Worker.
+
+Нормативная схема:
+
+1. Supervisor обнаруживает unified cgroup v2 mount, доступный delegated subtree и необходимые controllers. Не создавать cgroups под неделегированным системным корнем и не менять глобальные настройки хоста.
+2. Создать отдельный leaf cgroup с непрозрачным внутренним идентификатором installation/worker/generation; пользовательские ID нельзя напрямую вставлять в filesystem path.
+3. Настроить ресурсные лимиты до запуска: `memory.max`, `cpu.max`, `pids.max` по профилю Worker. Отсутствие обязательного controller или permission — отказ strict launch.
+4. Запускать процесс непосредственно внутри target cgroup через `clone3(CLONE_INTO_CGROUP)` с fd этой cgroup. Не использовать обычный spawn с последующим переносом PID: он оставляет период исполнения вне лимитов и containment.
+5. `CLONE_INTO_CGROUP` документирован с Linux 5.7. Для строгой остановки всего дерева требуется `cgroup.kill`, доступный в non-root cgroup с Linux 5.14+: запись `1` завершает процессы в cgroup и descendants, включая concurrent forks и защищая операцию от migration races.
+6. При stop/crash писать `1` в `cgroup.kill`, ждать `cgroup.events: populated=0`, затем reap leader и удалить leaf cgroup. STOPPED не публиковать, пока cgroup не опустела и leader не собран.
+7. Supervisor остаётся единственным владельцем права записи в `cgroup.kill`; этот интерфейс не делегируется Worker или драйверному пакету. Worker не получает write access к родительскому delegated subtree.
+
+Strict profile fail-closed, если отсутствуют unified cgroup v2, delegated permissions, clone3/CLONE_INTO_CGROUP или cgroup.kill. Process group SIGKILL не является скрытым fallback. Для нестрогого диагностического профиля process group может использоваться только при явной политике и без заявления production containment.
+
+Acceptance:
+- fixture запускается уже в отдельном cgroup до первого user instruction;
+- потомок вызывает setsid() и создаёт дополнительный fork; cgroup.kill завершает всё дерево;
+- конкурентный fork во время kill не оставляет живых потомков;
+- resource controller limits применяются до запуска и подтверждаются через cgroup files;
+- после stop populated=0, leader reaped, cgroup удалена;
+- отказ в delegation/permissions/ядре даёт понятную fail-closed ошибку.
+
 ## 5. Контракты IPC
 
 Есть два разных контракта. Их нельзя смешивать.

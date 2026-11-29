@@ -135,3 +135,11 @@
 - На момент записи завершены 24 из 27 jobs; ошибок нет. Оставались три Windows Python regression jobs (Python 3.11, 3.12, 3.13).
 - Это подтверждает исправление DEV318.2 на обеих Rust платформах, но ещё не означает завершение полной CI матрицы.
 - Следующий этап DEV319.1: Windows-specific process abstraction и запуск через suspended primary thread, Job Object assignment + handle allowlist до ResumeThread. До зелёного полного CI и повторной acceptance PR остаётся Draft.
+
+
+## DEV320 — Linux cgroup v2 containment design (проектирование)
+
+- Зафиксирована целевая строгая модель: отдельный leaf cgroup на generation; лимиты memory.max/cpu.max/pids.max до spawn; запуск непосредственно в cgroup через clone3(CLONE_INTO_CGROUP); завершение дерева через cgroup.kill; подтверждение populated=0 и reap до STOPPED.
+- CLONE_INTO_CGROUP поддерживается с Linux 5.7, cgroup.kill — с Linux 5.14. Strict profile требует оба механизма и delegated cgroup v2; иначе fail-closed. Обычный process-group kill не является production fallback.
+- Отдельно запрещено делегировать Worker право записи в cgroup.kill или родительский delegated subtree.
+- Это архитектурный design, не кодовая реализация. После Windows DEV319.1 — отдельный Linux implementation/acceptance этап с clone3 fixture, setsid descendant и concurrent fork tests.
