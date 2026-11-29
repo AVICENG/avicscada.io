@@ -110,7 +110,9 @@ impl RestartPolicy {
 
     pub fn backoff(self, restart_number: u32) -> Duration {
         let multiplier = 1u32.checked_shl(restart_number.min(31)).unwrap_or(u32::MAX);
-        self.initial_backoff.saturating_mul(multiplier).min(self.maximum_backoff)
+        self.initial_backoff
+            .saturating_mul(multiplier)
+            .min(self.maximum_backoff)
     }
 }
 
@@ -130,7 +132,9 @@ impl std::fmt::Display for SupervisorError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidId => write!(f, "worker id must be non-empty and <= 128 bytes"),
-            Self::InvalidExecutable => write!(f, "worker executable must be an existing absolute file"),
+            Self::InvalidExecutable => {
+                write!(f, "worker executable must be an existing absolute file")
+            }
             Self::InvalidPolicy => write!(f, "restart policy is outside safe bounds"),
             Self::DuplicateWorker(id) => write!(f, "worker already registered: {id}"),
             Self::UnknownWorker(id) => write!(f, "worker is not registered: {id}"),
@@ -208,7 +212,13 @@ impl ManagedWorker {
             )),
             Some(exit) => {
                 self.last_exit = Some(exit);
-                Ok(status_from(&self.spec.id, WorkerState::Exited, None, self.restart_count, self.last_exit))
+                Ok(status_from(
+                    &self.spec.id,
+                    WorkerState::Exited,
+                    None,
+                    self.restart_count,
+                    self.last_exit,
+                ))
             }
         }
     }
@@ -217,7 +227,12 @@ impl ManagedWorker {
         if self.stopped {
             return Ok(());
         }
-        if self.child.try_wait().map_err(SupervisorError::Wait)?.is_none() {
+        if self
+            .child
+            .try_wait()
+            .map_err(SupervisorError::Wait)?
+            .is_none()
+        {
             self.child.kill().map_err(SupervisorError::Stop)?;
         }
         self.last_exit = self.child.wait().ok().or(self.last_exit);
