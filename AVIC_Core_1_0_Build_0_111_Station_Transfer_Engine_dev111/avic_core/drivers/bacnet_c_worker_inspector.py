@@ -40,6 +40,10 @@ def _reliability_is_no_fault(value: Any) -> bool:
     """Accept only BACnet Reliability enum 0 or its explicit decoded label."""
     return (type(value) is int and value == 0) or value == "no-fault-detected"
 
+def _reliability_is_faulted(value: Any) -> bool:
+    """Recognize standard BACnet Reliability fault enumerations (1..23)."""
+    return type(value) is int and 1 <= value <= 23
+
 
 
 class BacnetCWorkerInspector:
@@ -394,7 +398,11 @@ class BacnetCWorkerInspector:
                         quality = "bad_communication"
                     elif flag_values[2]:
                         quality = "uncertain"
+                    elif _reliability_is_faulted(reliability.get("value")):
+                        quality = "unreliable"
                     elif not _reliability_is_no_fault(reliability.get("value")):
+                        # Missing, malformed, unsupported or unknown enum values
+                        # remain uncertain; only standard fault enums are unreliable.
                         quality = "uncertain"
                     else:
                         # IN_ALARM is an alarm state, not a data-quality fault.

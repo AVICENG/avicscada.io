@@ -57,7 +57,8 @@ Discovery и инспекция не изменяют конфигурацию �
 
 - GOOD присваивается только при корректном Present_Value, успешно прочитанных Status_Flags без fault/override/out-of-service и Reliability = no-fault-detected (enum 0).
 - Status_Flags или Reliability недоступны/некорректны — UNCERTAIN.
-- Fault — BAD_COMMUNICATION.
+- Стандартное ненулевое BACnet Reliability enum (1..23) в inspection snapshot — UNRELIABLE; неизвестное/вне диапазона значение остаётся UNCERTAIN.
+- Fault bit в Status_Flags — BAD_COMMUNICATION.
 - Overridden — UNCERTAIN.
 - Out_Of_Service — DISABLED.
 - Ошибка ReadProperty/IPC — COMM_LOST в результате ручного чтения; точка получает BAD_COMMUNICATION.
@@ -116,3 +117,12 @@ DeviceIdentityResolver остаётся общей функцией для пр�
 - Inspection snapshot и batch point read используют одинаковую интерпретацию Status_Flags: IN_ALARM не понижает качество; FAULT → BAD_COMMUNICATION; OVERRIDDEN → UNCERTAIN; OUT_OF_SERVICE → DISABLED.
 - Reliability принимается как no-fault только при точном enum integer 0 или явной строке `no-fault-detected`; boolean `false` и другие типы не считаются enum 0.
 - Регрессионные тесты покрывают faulted/missing Reliability, malformed Status_Flags и все четыре бита статуса.
+
+
+### DEV319.11 — различение faulted Reliability и неизвестного значения
+
+- Исправлено расхождение между regression test и inspection snapshot: стандартные BACnet Reliability enum 1..23 теперь дают качество `unreliable`, а не общее `uncertain`.
+- Enum 0 / явная строка `no-fault-detected` остаются единственными значениями, допускающими GOOD при корректных Status_Flags.
+- Отсутствующая, malformed, boolean, неизвестная строка и enum вне стандартного диапазона остаются UNCERTAIN; UNKNOWN не превращается в подтверждённую неисправность.
+- Status_Flags сохраняет приоритет: OUT_OF_SERVICE → DISABLED; FAULT → BAD_COMMUNICATION; OVERRIDDEN → UNCERTAIN; IN_ALARM само по себе качество не понижает.
+- Автоматическая регрессия на предыдущем HEAD выявила этот дефект в Linux Python 3.11 и 3.13; исправление ожидает повторного CI.
