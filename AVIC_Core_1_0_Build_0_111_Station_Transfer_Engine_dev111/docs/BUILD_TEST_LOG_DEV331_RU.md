@@ -2,7 +2,7 @@
 
 Дата: 29.11.2026  
 Ветка: `runtime/supervisor-watchdog-dev331`  
-Статус: реализация и корректировки по ревью внесены; Rust CI ожидается.
+Статус: Rust Supervisor CI PASS на Linux и Windows.
 
 ## Цель
 
@@ -26,7 +26,11 @@
 
 ## Проверки
 
-- Изменения отправлены в GitHub; Rust Supervisor CI Linux + Windows ожидается.
+- GitHub Actions Rust Supervisor CI run #? — **PASS** на Linux и Windows (run ID `46291997382`).
+- Linux: rustfmt PASS; `cargo test --all-targets` — **36 passed, 0 failed, 2 ignored**; Clippy PASS.
+- Windows 2025: rustfmt PASS; `cargo test --all-targets` — **39 passed, 0 failed, 2 ignored**; Clippy PASS.
+- Первый запуск CI выявил только нарушения rustfmt; форматирование исправлено до финального успешного прогона.
+- Полная AVIC Core CI run `46291997397` проверяется отдельно; её результат не подменяется Rust Supervisor CI.
 - Локальный cargo запуск в этой сессии не выполнялся.
 - Полная AVIC Core CI проверяется отдельно от Rust Supervisor CI.
 
