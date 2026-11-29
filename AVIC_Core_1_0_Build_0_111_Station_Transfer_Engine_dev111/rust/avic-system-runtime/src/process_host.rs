@@ -887,8 +887,8 @@ mod tests {
                 if let Some(mut pipe) = worker.take_stderr() {
                     let _ = pipe.read_to_string(&mut stderr);
                 }
-                let marker = std::fs::read_to_string(&pid_file)
-                    .unwrap_or_else(|_| "<missing>".to_owned());
+                let marker =
+                    std::fs::read_to_string(&pid_file).unwrap_or_else(|_| "<missing>".to_owned());
                 panic!(
                     "Worker exited before creating grandchild PID ({exit:?}); marker: {marker}; stderr: {stderr}"
                 );
