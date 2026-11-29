@@ -214,15 +214,26 @@ impl IpcEnvelope {
     ) -> Result<(), String> {
         let asynchronous = matches!(
             self.kind.as_str(),
-            "event" | "sample" | "device_discovered" | "point_discovered" | "fault" | "diagnostics" | "status"
+            "event"
+                | "sample"
+                | "device_discovered"
+                | "point_discovered"
+                | "fault"
+                | "diagnostics"
+                | "status"
         );
         match self.correlation_id.as_deref() {
             Some(correlation_id) => {
                 if asynchronous && self.kind != "status" {
-                    return Err("asynchronous IPC event must not have a correlation_id".to_owned());
+                    return Err(
+                        "asynchronous IPC event must not have a correlation_id".to_owned(),
+                    );
                 }
                 if !outstanding_ids.contains(correlation_id) {
-                    return Err("IPC response correlation_id is unknown, expired or already consumed".to_owned());
+                    return Err(
+                        "IPC response correlation_id is unknown, expired or already consumed"
+                            .to_owned(),
+                    );
                 }
                 Ok(())
             }
@@ -230,6 +241,7 @@ impl IpcEnvelope {
             None => Err("IPC response is missing correlation_id".to_owned()),
         }
     }
+
     /// Validate an outbound request before it crosses the process boundary.
     /// The first request must be initialize/sequence 1; subsequent requests
     /// must use a strictly increasing sequence and cannot reinitialize the stream.
