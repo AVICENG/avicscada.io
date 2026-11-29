@@ -154,7 +154,9 @@ class BacnetCWorkerInspector:
                         flags = read(object_type, instance, 111)
                     except Exception:
                         flags = None
-                    if not isinstance(flags, list) or len(flags) != 4 or any(
+                    if value is None:
+                        quality = "UNCERTAIN"
+                    elif not isinstance(flags, list) or len(flags) != 4 or any(
                         not isinstance(flag, bool) for flag in flags
                     ):
                         quality = "UNCERTAIN"
