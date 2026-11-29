@@ -1888,12 +1888,27 @@ mod tests {
     }
 
     fn fixture_spec(id: &str, hold: bool) -> WorkerSpec {
-        let test_name = if hold {
-            "tests::child_process_fixture_hold"
-        } else {
-            "tests::child_process_fixture_exit"
+        // Use a quiet OS sleep process rather than the Rust test harness. The
+        // harness writes status text to stdout, which is correctly treated as
+        // malformed IPC by the production inbound dispatcher.
+        #[cfg(windows)]
+        let (executable, args) = {
+            let executable = std::env::var_os("COMSPEC")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("C:\\Windows\\System32\\cmd.exe"));
+            let command = if hold {
+                "ping -n 10 127.0.0.1 > NUL"
+            } else {
+                "ping -n 2 127.0.0.1 > NUL"
+            };
+            (executable, vec!["/C".into(), command.into()])
         };
-        let executable = fixture();
+        #[cfg(unix)]
+        let (executable, args) = (
+            PathBuf::from("/bin/sleep"),
+            vec![if hold { "10" } else { "0.25" }.into()],
+        );
+
         let expected_executable_sha256 = {
             use sha2::{Digest, Sha256};
             let bytes = std::fs::read(&executable).unwrap();
@@ -1919,12 +1934,7 @@ mod tests {
                 ipc_contract_version: "1.0".into(),
                 capabilities: ["test.echo".to_owned()].into_iter().collect(),
             },
-            args: vec![
-                "--exact".into(),
-                test_name.into(),
-                "--ignored".into(),
-                "--nocapture".into(),
-            ],
+            args,
             restart: RestartPolicy {
                 max_restarts: 1,
                 initial_backoff: Duration::from_millis(10),
