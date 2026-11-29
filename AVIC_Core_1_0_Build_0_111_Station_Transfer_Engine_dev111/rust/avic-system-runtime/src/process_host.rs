@@ -861,8 +861,9 @@ mod tests {
                 .as_nanos()
         ));
         let pid_file_text = pid_file.to_string_lossy().replace(char::from(39), "''");
+        let executable_text = executable.to_string_lossy().replace(char::from(39), "''");
         let script = format!(
-            r#"$child = Start-Process -FilePath "$PSHOME\powershell.exe" -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 60"' -PassThru; [System.IO.File]::WriteAllText('{pid_file_text}', $child.Id.ToString()); while ($true) {{ Start-Sleep -Seconds 1 }}"#
+            r#"$ErrorActionPreference = 'Stop'; $child = Start-Process -FilePath '{executable_text}' -ArgumentList '-NoProfile -Command Start-Sleep -Seconds 60' -PassThru; [System.IO.File]::WriteAllText('{pid_file_text}', $child.Id.ToString()); while ($true) {{ Start-Sleep -Seconds 1 }}"#
         );
 
         let (mut worker, containment) = WorkerProcess::spawn(
@@ -877,10 +878,24 @@ mod tests {
 
         let start_deadline = Instant::now() + Duration::from_secs(5);
         while !pid_file.exists() {
-            assert!(
-                Instant::now() < start_deadline,
-                "Worker did not create grandchild PID file"
-            );
+            if let Some(exit) = worker.try_wait().unwrap() {
+                let mut stderr = String::new();
+                if let Some(mut pipe) = worker.take_stderr() {
+                    let _ = pipe.read_to_string(&mut stderr);
+                }
+                panic!(
+                    "Worker exited before creating grandchild PID file ({exit:?}); stderr: {stderr}"
+                );
+            }
+            if Instant::now() >= start_deadline {
+                drop(containment);
+                let _ = worker.wait();
+                let mut stderr = String::new();
+                if let Some(mut pipe) = worker.take_stderr() {
+                    let _ = pipe.read_to_string(&mut stderr);
+                }
+                panic!("Worker did not create grandchild PID file; stderr: {stderr}");
+            }
             thread::sleep(Duration::from_millis(10));
         }
 
