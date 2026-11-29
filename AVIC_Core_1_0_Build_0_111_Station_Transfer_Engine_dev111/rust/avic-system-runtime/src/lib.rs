@@ -25,6 +25,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
+use uuid::Uuid;
 
 const IPC_QUEUE_CAPACITY: usize = 128;
 const MAX_OUTSTANDING_REQUESTS: usize = 128;
@@ -119,6 +122,9 @@ pub struct RestartPolicy {
     pub max_restarts: u32,
     pub initial_backoff: Duration,
     pub maximum_backoff: Duration,
+    pub startup_timeout: Duration,
+    pub heartbeat_interval: Duration,
+    pub heartbeat_timeout: Duration,
 }
 
 impl Default for RestartPolicy {
@@ -127,6 +133,9 @@ impl Default for RestartPolicy {
             max_restarts: 3,
             initial_backoff: Duration::from_millis(250),
             maximum_backoff: Duration::from_secs(10),
+            startup_timeout: Duration::from_secs(10),
+            heartbeat_interval: Duration::from_secs(5),
+            heartbeat_timeout: Duration::from_secs(15),
         }
     }
 }
@@ -137,6 +146,12 @@ impl RestartPolicy {
             || self.maximum_backoff < self.initial_backoff
             || self.maximum_backoff > Duration::from_secs(300)
             || self.max_restarts > 100
+            || self.startup_timeout < Duration::from_millis(250)
+            || self.startup_timeout > Duration::from_secs(300)
+            || self.heartbeat_interval < Duration::from_millis(250)
+            || self.heartbeat_interval > Duration::from_secs(60)
+            || self.heartbeat_timeout <= self.heartbeat_interval
+            || self.heartbeat_timeout > Duration::from_secs(300)
         {
             return Err(SupervisorError::InvalidPolicy);
         }
@@ -228,6 +243,7 @@ impl std::error::Error for SupervisorError {}
 pub enum WorkerState {
     Starting,
     Ready,
+    #[deprecated(note = "use Starting or Ready; process existence is not readiness")]
     Running,
     Backoff,
     Quarantined,
@@ -289,6 +305,9 @@ struct ManagedWorker {
     outbound_sequence: u64,
     outstanding_requests: BTreeMap<String, Instant>,
     initialize_correlation_id: Option<String>,
+    heartbeat_pending: Option<String>,
+    last_heartbeat_at: Instant,
+    startup_deadline: Option<Instant>,
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
     lifecycle_state: WorkerLifecycleState,
     generation: WorkerGeneration,
@@ -302,6 +321,7 @@ impl ManagedWorker {
     ) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
         let io = spawn_child_io(&spec)?;
+        let startup_deadline = Instant::now() + spec.restart.startup_timeout;
         let mut worker = Self {
             spec,
             child: io.child,
@@ -320,6 +340,9 @@ impl ManagedWorker {
             outbound_sequence: 0,
             outstanding_requests: BTreeMap::new(),
             initialize_correlation_id: None,
+            heartbeat_pending: None,
+            last_heartbeat_at: Instant::now(),
+            startup_deadline: Some(startup_deadline),
             stderr_tail: io.stderr_tail,
             lifecycle_state: WorkerLifecycleState::Registered,
             generation: initial_generation,
@@ -346,6 +369,45 @@ impl ManagedWorker {
 
     fn generation(&self) -> WorkerGeneration {
         self.generation
+    }
+
+    fn heartbeat_due(&self, now: Instant) -> bool {
+        self.lifecycle_state == WorkerLifecycleState::Ready
+            && self.heartbeat_pending.is_none()
+            && self.outstanding_requests.is_empty()
+            && now.duration_since(self.last_heartbeat_at) >= self.spec.restart.heartbeat_interval
+    }
+
+    fn heartbeat_frame(&self) -> Result<Vec<u8>, SupervisorError> {
+        let sequence = self
+            .outbound_sequence
+            .checked_add(1)
+            .ok_or_else(|| SupervisorError::Ipc("outbound IPC sequence exhausted".to_owned()))?;
+        let sent_at = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .map_err(|error| {
+                SupervisorError::Ipc(format!("UTC timestamp formatting failed: {error}"))
+            })?;
+        let scope = &self.spec.expected_scope;
+        let raw = serde_json::json!({
+            "contract": "avic.driver.ipc",
+            "version": 1,
+            "message_id": Uuid::new_v4().to_string(),
+            "kind": "ping",
+            "installation_id": scope.installation_id,
+            "project_id": scope.project_id,
+            "station_id": scope.station_id,
+            "driver_instance_id": scope.driver_instance_id,
+            "worker_id": scope.worker_id,
+            "generation": self.generation.value(),
+            "sequence": sequence,
+            "sent_at": sent_at,
+            "correlation_id": null,
+            "payload": {"lease": true}
+        });
+        serde_json::to_vec(&raw).map_err(|error| {
+            SupervisorError::Ipc(format!("heartbeat envelope encoding failed: {error}"))
+        })
     }
 
     fn accept_inbound_frame(&mut self, frame: &[u8]) -> Result<(), SupervisorError> {
@@ -400,13 +462,41 @@ impl ManagedWorker {
                 .expected_identity
                 .verify_ready(&envelope.worker_id, &ready)
                 .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
+            if self
+                .startup_deadline
+                .is_some_and(|deadline| deadline <= now)
+            {
+                return Err(SupervisorError::HandshakeRejected(
+                    "READY arrived after startup deadline".to_owned(),
+                ));
+            }
             self.transition_to(WorkerLifecycleState::Ready)?;
+            self.startup_deadline = None;
+            self.last_heartbeat_at = now;
+            self.heartbeat_pending = None;
         } else if envelope.kind == "ready" {
             return Err(SupervisorError::HandshakeRejected(
                 "duplicate or unsolicited READY message".to_owned(),
             ));
         }
 
+        if envelope.kind == "pong" {
+            if envelope.correlation_id.as_deref() != self.heartbeat_pending.as_deref()
+                || self.heartbeat_pending.is_none()
+            {
+                return Err(SupervisorError::Ipc(
+                    "unsolicited or mismatched heartbeat pong".to_owned(),
+                ));
+            }
+            self.heartbeat_pending = None;
+            self.last_heartbeat_at = now;
+        } else if envelope.correlation_id.as_deref() == self.heartbeat_pending.as_deref()
+            && self.heartbeat_pending.is_some()
+        {
+            return Err(SupervisorError::Ipc(
+                "heartbeat request must be acknowledged with pong".to_owned(),
+            ));
+        }
         if let Some(correlation_id) = envelope.correlation_id.as_ref() {
             self.outstanding_requests.remove(correlation_id);
         }
@@ -525,19 +615,13 @@ impl ManagedWorker {
         if self.lifecycle_state == WorkerLifecycleState::Quarantined {
             return Ok(());
         }
-        if self
-            .child
-            .try_wait()
-            .map_err(SupervisorError::Wait)?
-            .is_none()
-        {
-            if let Some(containment) = self.containment.as_ref() {
-                containment
-                    .terminate(&mut self.child)
-                    .map_err(SupervisorError::Stop)?;
-            } else {
-                self.child.kill().map_err(SupervisorError::Stop)?;
-            }
+        let process_exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
+        if let Some(containment) = self.containment.as_ref() {
+            containment
+                .terminate(&mut self.child)
+                .map_err(SupervisorError::Stop)?;
+        } else if process_exit.is_none() {
+            self.child.kill().map_err(SupervisorError::Stop)?;
         }
         // Mark quarantine before joining I/O threads. Even if cleanup hits its
         // bounded join deadline, the watchdog must never restart an untrusted Worker.
@@ -546,6 +630,7 @@ impl ManagedWorker {
         self.containment.take();
         self.outstanding_requests.clear();
         self.initialize_correlation_id = None;
+        self.startup_deadline = None;
         self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
         self.close_io_threads()?;
         Ok(())
@@ -597,16 +682,18 @@ impl ManagedWorker {
             return Ok(None);
         }
 
+        let startup_expired = matches!(
+            self.lifecycle_state,
+            WorkerLifecycleState::Starting | WorkerLifecycleState::Recovering
+        ) && self
+            .startup_deadline
+            .is_some_and(|deadline| deadline <= now);
         let response_expired = self
             .outstanding_requests
             .values()
             .any(|deadline| *deadline <= now);
-        let exit = if response_expired {
-            None
-        } else {
-            self.child.try_wait().map_err(SupervisorError::Wait)?
-        };
-        if !response_expired && exit.is_none() {
+        let exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
+        if !startup_expired && !response_expired && exit.is_none() {
             return Ok(None);
         }
 
@@ -614,18 +701,25 @@ impl ManagedWorker {
             containment
                 .terminate(&mut self.child)
                 .map_err(SupervisorError::Stop)?;
+        } else if exit.is_none() {
+            self.child.kill().map_err(SupervisorError::Stop)?;
         }
         self.containment.take();
         self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
         self.close_io_threads()?;
         self.outstanding_requests.clear();
         self.initialize_correlation_id = None;
+        self.heartbeat_pending = None;
+        self.last_heartbeat_at = Instant::now();
         self.next_restart_at = None;
+        self.startup_deadline = None;
         if self.lifecycle_state != WorkerLifecycleState::Exited {
             self.transition_to(WorkerLifecycleState::Exited)?;
         }
 
-        Ok(Some(if response_expired {
+        Ok(Some(if startup_expired {
+            WatchdogAction::StartupTimedOut
+        } else if response_expired {
             WatchdogAction::ResponseDeadlineExpired
         } else {
             WatchdogAction::ProcessExited
@@ -686,10 +780,13 @@ impl ManagedWorker {
                 self.outbound_sequence = 0;
                 self.outstanding_requests.clear();
                 self.initialize_correlation_id = None;
+                self.heartbeat_pending = None;
+                self.last_heartbeat_at = Instant::now();
+                self.startup_deadline = Some(Instant::now() + self.spec.restart.startup_timeout);
                 self.stderr_tail = io.stderr_tail;
                 self.last_exit = None;
                 self.next_restart_at = None;
-                Ok(Some(WatchdogAction::Restarted))
+                Ok(Some(WatchdogAction::ProcessSpawned))
             }
             Err(error) => {
                 self.transition_to(WorkerLifecycleState::Exited)?;
@@ -700,26 +797,21 @@ impl ManagedWorker {
         }
     }
 
+    /// Compatibility API: record an exited process and schedule recovery.
+    /// Only watchdog_tick may perform the next spawn; this method never sleeps.
     fn restart(&mut self) -> Result<WorkerStatus, SupervisorError> {
+        if self.lifecycle_state == WorkerLifecycleState::Quarantined {
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::Quarantined,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
+        }
         if self.stopped {
             return Err(SupervisorError::UnknownWorker(self.spec.id.clone()));
         }
-        if self
-            .child
-            .try_wait()
-            .map_err(SupervisorError::Wait)?
-            .is_none()
-        {
-            return self.status();
-        }
-        self.last_exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
-        if let Some(containment) = self.containment.as_ref() {
-            containment
-                .terminate(&mut self.child)
-                .map_err(SupervisorError::Stop)?;
-        }
-        self.containment.take();
-        self.close_io_threads()?;
         if self.lifecycle_state == WorkerLifecycleState::FailedLockout {
             return Ok(status_from(
                 &self.spec.id,
@@ -729,11 +821,39 @@ impl ManagedWorker {
                 self.last_exit,
             ));
         }
+        if self.lifecycle_state == WorkerLifecycleState::Backoff {
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::Backoff,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
+        }
+        if self.child.try_wait().map_err(SupervisorError::Wait)?.is_none() {
+            return self.status();
+        }
+
+        self.last_exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
+        // Terminate the OS containment boundary even when the leader exited:
+        // descendants may still be alive in the process group/job object.
+        if let Some(containment) = self.containment.as_ref() {
+            containment
+                .terminate(&mut self.child)
+                .map_err(SupervisorError::Stop)?;
+        }
+        self.containment.take();
+        self.close_io_threads()?;
+        self.outstanding_requests.clear();
+        self.initialize_correlation_id = None;
+        self.heartbeat_pending = None;
+        self.startup_deadline = None;
         if self.lifecycle_state != WorkerLifecycleState::Exited {
             self.transition_to(WorkerLifecycleState::Exited)?;
         }
-        if self.restart_count >= self.spec.restart.max_restarts {
-            self.transition_to(WorkerLifecycleState::FailedLockout)?;
+
+        let action = self.schedule_watchdog_restart(Instant::now())?;
+        if action == WatchdogAction::RestartLimitReached {
             return Ok(status_from(
                 &self.spec.id,
                 WorkerState::RestartLimitReached,
@@ -742,43 +862,13 @@ impl ManagedWorker {
                 self.last_exit,
             ));
         }
-        self.transition_to(WorkerLifecycleState::Backoff)?;
-        let delay = self.spec.restart.backoff(self.restart_count);
-        thread::sleep(delay);
-        // The previous process tree and all of its I/O threads are now closed.
-        self.transition_to(WorkerLifecycleState::Starting)?;
-        self.generation = match self.generation.next() {
-            Some(generation) => generation,
-            None => {
-                self.transition_to(WorkerLifecycleState::FailedLockout)?;
-                return Err(SupervisorError::Ipc(
-                    "worker generation exhausted".to_owned(),
-                ));
-            }
-        };
-        let io = match spawn_child_io(&self.spec) {
-            Ok(io) => io,
-            Err(error) => {
-                self.transition_to(WorkerLifecycleState::FailedLockout)?;
-                return Err(error);
-            }
-        };
-        self.child = io.child;
-        self.containment = Some(io.containment);
-        self.outbound = Some(io.outbound);
-        self.outbound_bytes = io.outbound_bytes;
-        self.writer = Some(io.writer);
-        self.stdout_reader = Some(io.stdout_reader);
-        self.stderr_drainer = Some(io.stderr_drainer);
-        self.inbound = Some(io.inbound);
-        self.inbound_overflow = io.inbound_overflow;
-        self.inbound_sequence = 0;
-        self.outbound_sequence = 0;
-        self.outstanding_requests.clear();
-        self.stderr_tail = io.stderr_tail;
-        self.restart_count += 1;
-        self.last_exit = None;
-        self.status()
+        Ok(status_from(
+            &self.spec.id,
+            WorkerState::Backoff,
+            None,
+            self.restart_count,
+            self.last_exit,
+        ))
     }
 }
 
@@ -1057,14 +1147,55 @@ fn status_from(
     }
 }
 
+/// Typed failure classes for the common Supervisor recovery policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerFailureClass {
+    ProcessExit,
+    ResponseTimeout,
+    StartupTimeout,
+    TransportUnavailable,
+    ProtocolViolation,
+    SecurityViolation,
+    ResourceExhaustion,
+    OperatorStop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryDisposition {
+    RestartWithBackoff,
+    Quarantine,
+    MarkDegraded,
+    Stop,
+}
+
+pub fn recovery_disposition(failure: WorkerFailureClass) -> RecoveryDisposition {
+    match failure {
+        WorkerFailureClass::ProcessExit
+        | WorkerFailureClass::ResponseTimeout
+        | WorkerFailureClass::StartupTimeout
+        | WorkerFailureClass::ResourceExhaustion => RecoveryDisposition::RestartWithBackoff,
+        WorkerFailureClass::TransportUnavailable => RecoveryDisposition::MarkDegraded,
+        WorkerFailureClass::ProtocolViolation | WorkerFailureClass::SecurityViolation => {
+            RecoveryDisposition::Quarantine
+        }
+        WorkerFailureClass::OperatorStop => RecoveryDisposition::Stop,
+    }
+}
+
 /// Action emitted by the periodic Supervisor watchdog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WatchdogAction {
     ProcessExited,
     ResponseDeadlineExpired,
     RestartScheduled,
+    /// A process was spawned; it is not READY until the correlated handshake succeeds.
+    ProcessSpawned,
+    /// Legacy compatibility event; new code must emit ProcessSpawned.
+    #[deprecated(note = "use ProcessSpawned; spawn is not READY")]
     Restarted,
     RestartAttemptFailed,
+    HeartbeatSent,
+    StartupTimedOut,
     RestartLimitReached,
     Fault,
 }
@@ -1168,7 +1299,7 @@ impl WorkerSupervisor {
     /// Successful return means accepted by the local writer queue, not delivered
     /// to or acknowledged by the Worker.
     pub fn send_frame(&mut self, id: &str, body: &[u8]) -> Result<(), SupervisorError> {
-        self.enqueue_frame(id, body, DEFAULT_SEND_TIMEOUT)
+        self.enqueue_frame(id, body, DEFAULT_SEND_TIMEOUT, DEFAULT_RESPONSE_TIMEOUT)
             .map(|_| ())
     }
 
@@ -1180,10 +1311,15 @@ impl WorkerSupervisor {
         body: &[u8],
         timeout: Duration,
     ) -> Result<(), SupervisorError> {
-        let receipt = self.enqueue_frame(id, body, timeout)?;
+        let receipt = self.enqueue_frame(id, body, timeout, DEFAULT_RESPONSE_TIMEOUT)?;
         match receipt.result.recv_timeout(timeout) {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
+            Ok(Err(error)) => {
+                worker.quarantine()?;
+                Err(SupervisorError::Ipc(format!(
+                    "worker IPC framing violation; worker quarantined: {error}"
+                )))
+            },
             Err(RecvTimeoutError::Timeout) => {
                 let _ = receipt
                     .state
@@ -1200,7 +1336,8 @@ impl WorkerSupervisor {
         &mut self,
         id: &str,
         body: &[u8],
-        timeout: Duration,
+        send_timeout: Duration,
+        response_timeout: Duration,
     ) -> Result<QueuedFrameReceipt, SupervisorError> {
         if body.is_empty() || body.len() > MAX_IPC_FRAME_BYTES {
             return Err(SupervisorError::Ipc(
@@ -1276,7 +1413,7 @@ impl WorkerSupervisor {
         let state = Arc::new(AtomicU8::new(0));
         let item = OutboundFrame {
             bytes,
-            deadline: std::time::Instant::now() + timeout,
+            deadline: std::time::Instant::now() + send_timeout,
             state: Arc::clone(&state),
             completion,
         };
@@ -1294,9 +1431,12 @@ impl WorkerSupervisor {
                 if envelope.kind == "initialize" {
                     worker.initialize_correlation_id = Some(envelope.message_id.clone());
                 }
+                if envelope.kind == "ping" {
+                    worker.heartbeat_pending = Some(envelope.message_id.clone());
+                }
                 worker.outstanding_requests.insert(
                     envelope.message_id.clone(),
-                    Instant::now() + DEFAULT_RESPONSE_TIMEOUT,
+                    Instant::now() + response_timeout,
                 );
                 Ok(QueuedFrameReceipt { result, state })
             }
@@ -1349,10 +1489,9 @@ impl WorkerSupervisor {
                         Err(error)
                     }
                     Err(error) => {
-                        let detail = error.to_string();
-                        let _ = worker.stop();
+                        worker.quarantine()?;
                         Err(SupervisorError::Ipc(format!(
-                            "worker IPC protocol fault; worker stopped: {detail}"
+                            "worker IPC trust/protocol violation; worker quarantined: {error}"
                         )))
                     }
                 }
@@ -1450,7 +1589,7 @@ impl WorkerSupervisor {
 
             match worker.watchdog_start_if_due(Instant::now()) {
                 Ok(Some(action)) => events.push(WatchdogEvent {
-                    worker_id: id,
+                    worker_id: id.clone(),
                     action,
                     detail: None,
                 }),
@@ -1462,10 +1601,38 @@ impl WorkerSupervisor {
                         WatchdogAction::RestartAttemptFailed
                     };
                     events.push(WatchdogEvent {
-                        worker_id: id,
+                        worker_id: id.clone(),
                         action,
                         detail: Some(format!("Worker restart attempt failed: {error}")),
                     });
+                }
+            }
+
+            let heartbeat = self.workers.get(&id).and_then(|worker| {
+                if worker.heartbeat_due(Instant::now()) {
+                    Some((
+                        worker.heartbeat_frame(),
+                        worker.spec.restart.heartbeat_timeout,
+                    ))
+                } else {
+                    None
+                }
+            });
+            if let Some((frame, response_timeout)) = heartbeat {
+                match frame.and_then(|frame| {
+                    self.enqueue_frame(&id, &frame, DEFAULT_SEND_TIMEOUT, response_timeout)
+                        .map(|_| ())
+                }) {
+                    Ok(()) => events.push(WatchdogEvent {
+                        worker_id: id,
+                        action: WatchdogAction::HeartbeatSent,
+                        detail: None,
+                    }),
+                    Err(error) => events.push(WatchdogEvent {
+                        worker_id: id,
+                        action: WatchdogAction::Fault,
+                        detail: Some(format!("heartbeat enqueue failed: {error}")),
+                    }),
                 }
             }
         }
@@ -1759,6 +1926,31 @@ mod tests {
         serde_json::to_vec(&raw).unwrap()
     }
 
+    fn pong_test_frame(
+        spec: &WorkerSpec,
+        generation: u64,
+        sequence: u64,
+        correlation_id: &str,
+    ) -> Vec<u8> {
+        let raw = serde_json::json!({
+            "contract": "avic.driver.ipc",
+            "version": 1,
+            "message_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3e3",
+            "kind": "pong",
+            "installation_id": spec.expected_scope.installation_id,
+            "project_id": spec.expected_scope.project_id,
+            "station_id": spec.expected_scope.station_id,
+            "driver_instance_id": spec.expected_scope.driver_instance_id,
+            "worker_id": spec.expected_scope.worker_id,
+            "generation": generation,
+            "sequence": sequence,
+            "sent_at": "2026-11-29T16:40:00.123Z",
+            "correlation_id": correlation_id,
+            "payload": {"state": "READY"}
+        });
+        serde_json::to_vec(&raw).unwrap()
+    }
+
     fn fixture_spec(id: &str, hold: bool) -> WorkerSpec {
         let test_name = if hold {
             "tests::child_process_fixture_hold"
@@ -1766,6 +1958,7 @@ mod tests {
             "tests::child_process_fixture_exit"
         };
         let executable = fixture();
+        let worker_id = uuid::Uuid::new_v4().to_string();
         let expected_executable_sha256 = {
             use sha2::{Digest, Sha256};
             let bytes = std::fs::read(&executable).unwrap();
@@ -1780,10 +1973,10 @@ mod tests {
                 project_id: "test-project".into(),
                 station_id: "test-station".into(),
                 driver_instance_id: format!("test-driver-{id}"),
-                worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+                worker_id: worker_id.clone(),
             },
             expected_identity: WorkerIdentity {
-                worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+                worker_id: worker_id.clone(),
                 driver_id: format!("test-driver-{id}"),
                 package_version: "test-fixture-1.0".into(),
                 package_sha256: "a".repeat(64),
@@ -1801,6 +1994,9 @@ mod tests {
                 max_restarts: 1,
                 initial_backoff: Duration::from_millis(10),
                 maximum_backoff: Duration::from_millis(20),
+                startup_timeout: Duration::from_secs(5),
+                heartbeat_interval: Duration::from_millis(250),
+                heartbeat_timeout: Duration::from_millis(500),
             },
         }
     }
@@ -1870,6 +2066,284 @@ mod tests {
     }
 
     #[test]
+    fn watchdog_restarts_worker_that_never_completes_startup_handshake() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("startup-timeout-worker", true);
+        let initial = supervisor.start(spec).unwrap();
+        assert_eq!(initial.state, WorkerState::Starting);
+        supervisor
+            .workers
+            .get_mut("startup-timeout-worker")
+            .unwrap()
+            .startup_deadline = Some(Instant::now() - Duration::from_millis(1));
+
+        let failed = supervisor.watchdog_tick();
+        assert!(failed
+            .iter()
+            .any(|event| event.action == WatchdogAction::StartupTimedOut));
+        assert!(failed
+            .iter()
+            .any(|event| event.action == WatchdogAction::RestartScheduled));
+
+        thread::sleep(Duration::from_millis(20));
+        let restarted = supervisor.watchdog_tick();
+        assert!(restarted
+            .iter()
+            .any(|event| event.action == WatchdogAction::ProcessSpawned));
+        assert_eq!(supervisor.generation("startup-timeout-worker").unwrap(), 2);
+        assert_eq!(
+            supervisor.status("startup-timeout-worker").unwrap().state,
+            WorkerState::Starting
+        );
+        supervisor.stop("startup-timeout-worker").unwrap();
+    }
+
+    #[test]
+    fn watchdog_sends_correlated_heartbeat_only_after_ready_and_accepts_pong() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("heartbeat-worker", true);
+        supervisor.start(spec.clone()).unwrap();
+
+        let worker = supervisor.workers.get_mut("heartbeat-worker").unwrap();
+        let initialize_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d1";
+        worker.outbound_sequence = 1;
+        worker.initialize_correlation_id = Some(initialize_id.to_owned());
+        worker.outstanding_requests.insert(
+            initialize_id.to_owned(),
+            Instant::now() + Duration::from_secs(10),
+        );
+        let ready = ready_test_frame(
+            &spec,
+            1,
+            1,
+            initialize_id,
+            serde_json::json!({
+                "driver_id": spec.expected_identity.driver_id,
+                "package_version": spec.expected_identity.package_version,
+                "ipc_contract_version": spec.expected_identity.ipc_contract_version,
+                "capabilities": ["test.echo"]
+            }),
+        );
+        worker.accept_inbound_frame(&ready).unwrap();
+        worker.last_heartbeat_at = Instant::now() - Duration::from_secs(1);
+
+        let events = supervisor.watchdog_tick();
+        assert!(events
+            .iter()
+            .any(|event| event.action == WatchdogAction::HeartbeatSent));
+        let pending = supervisor
+            .workers
+            .get("heartbeat-worker")
+            .unwrap()
+            .heartbeat_pending
+            .clone()
+            .unwrap();
+        assert!(supervisor
+            .workers
+            .get("heartbeat-worker")
+            .unwrap()
+            .outstanding_requests
+            .contains_key(&pending));
+
+        let pong = pong_test_frame(&spec, 1, 2, &pending);
+        supervisor
+            .workers
+            .get_mut("heartbeat-worker")
+            .unwrap()
+            .accept_inbound_frame(&pong)
+            .unwrap();
+        let worker = supervisor.workers.get("heartbeat-worker").unwrap();
+        assert!(worker.heartbeat_pending.is_none());
+        assert!(worker.outstanding_requests.is_empty());
+        assert!(worker.last_heartbeat_at.elapsed() < Duration::from_secs(1));
+        supervisor.stop("heartbeat-worker").unwrap();
+    }
+
+    #[test]
+    fn watchdog_restarts_worker_when_heartbeat_lease_expires() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("heartbeat-timeout-worker", true);
+        supervisor.start(spec.clone()).unwrap();
+
+        let worker = supervisor
+            .workers
+            .get_mut("heartbeat-timeout-worker")
+            .unwrap();
+        let initialize_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4";
+        worker.outbound_sequence = 1;
+        worker.initialize_correlation_id = Some(initialize_id.to_owned());
+        worker.outstanding_requests.insert(
+            initialize_id.to_owned(),
+            Instant::now() + Duration::from_secs(10),
+        );
+        let ready = ready_test_frame(
+            &spec,
+            1,
+            1,
+            initialize_id,
+            serde_json::json!({
+                "driver_id": spec.expected_identity.driver_id,
+                "package_version": spec.expected_identity.package_version,
+                "ipc_contract_version": spec.expected_identity.ipc_contract_version,
+                "capabilities": ["test.echo"]
+            }),
+        );
+        worker.accept_inbound_frame(&ready).unwrap();
+        worker.last_heartbeat_at = Instant::now() - Duration::from_secs(1);
+
+        let sent = supervisor.watchdog_tick();
+        assert!(sent
+            .iter()
+            .any(|event| event.action == WatchdogAction::HeartbeatSent));
+        let pending = supervisor
+            .workers
+            .get("heartbeat-timeout-worker")
+            .unwrap()
+            .heartbeat_pending
+            .clone()
+            .unwrap();
+        supervisor
+            .workers
+            .get_mut("heartbeat-timeout-worker")
+            .unwrap()
+            .outstanding_requests
+            .insert(pending, Instant::now() - Duration::from_millis(1));
+
+        let failed = supervisor.watchdog_tick();
+        assert!(failed
+            .iter()
+            .any(|event| event.action == WatchdogAction::ResponseDeadlineExpired));
+        assert!(failed
+            .iter()
+            .any(|event| event.action == WatchdogAction::RestartScheduled));
+        thread::sleep(Duration::from_millis(20));
+        let restarted = supervisor.watchdog_tick();
+        assert!(restarted
+            .iter()
+            .any(|event| event.action == WatchdogAction::ProcessSpawned));
+        assert_eq!(
+            supervisor.generation("heartbeat-timeout-worker").unwrap(),
+            2
+        );
+        supervisor.stop("heartbeat-timeout-worker").unwrap();
+    }
+
+    #[test]
+    fn recovery_policy_classifies_process_transport_and_security_failures() {
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::ProcessExit),
+            RecoveryDisposition::RestartWithBackoff
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::ResponseTimeout),
+            RecoveryDisposition::RestartWithBackoff
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::StartupTimeout),
+            RecoveryDisposition::RestartWithBackoff
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::TransportUnavailable),
+            RecoveryDisposition::MarkDegraded
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::ProtocolViolation),
+            RecoveryDisposition::Quarantine
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::SecurityViolation),
+            RecoveryDisposition::Quarantine
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::OperatorStop),
+            RecoveryDisposition::Stop
+        );
+    }
+
+    #[test]
+    fn quarantined_worker_is_never_restarted_by_watchdog() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(fixture_spec("quarantine-policy", true))
+            .unwrap();
+        supervisor
+            .workers
+            .get_mut("quarantine-policy")
+            .unwrap()
+            .quarantine()
+            .unwrap();
+
+        assert_eq!(
+            supervisor.lifecycle_state("quarantine-policy").unwrap(),
+            WorkerLifecycleState::Quarantined
+        );
+        for _ in 0..3 {
+            let events = supervisor.watchdog_tick();
+            assert!(!events.iter().any(|event| {
+                event.worker_id == "quarantine-policy"
+                    && matches!(
+                        event.action,
+                        WatchdogAction::ProcessSpawned | WatchdogAction::RestartScheduled
+                    )
+            }));
+        }
+        assert_eq!(
+            supervisor.status("quarantine-policy").unwrap().restart_count,
+            0
+        );
+    }
+
+    #[test]
+    fn startup_timeout_isolated_to_one_worker_and_recovery_remains_starting() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(fixture_spec("startup-hung", true))
+            .unwrap();
+        supervisor
+            .start(fixture_spec("startup-healthy", true))
+            .unwrap();
+        supervisor
+            .workers
+            .get_mut("startup-hung")
+            .unwrap()
+            .startup_deadline = Some(Instant::now() - Duration::from_millis(1));
+
+        let first = supervisor.watchdog_tick();
+        assert!(first.iter().any(|event| {
+            event.worker_id == "startup-hung" && event.action == WatchdogAction::StartupTimedOut
+        }));
+        assert!(first.iter().any(|event| {
+            event.worker_id == "startup-hung" && event.action == WatchdogAction::RestartScheduled
+        }));
+        assert_eq!(
+            supervisor.lifecycle_state("startup-hung").unwrap(),
+            WorkerLifecycleState::Backoff
+        );
+        assert_eq!(
+            supervisor.lifecycle_state("startup-healthy").unwrap(),
+            WorkerLifecycleState::Starting
+        );
+
+        thread::sleep(Duration::from_millis(20));
+        let second = supervisor.watchdog_tick();
+        assert!(second.iter().any(|event| {
+            event.worker_id == "startup-hung" && event.action == WatchdogAction::ProcessSpawned
+        }));
+        assert_eq!(
+            supervisor.lifecycle_state("startup-hung").unwrap(),
+            WorkerLifecycleState::Starting
+        );
+        assert_eq!(supervisor.status("startup-hung").unwrap().restart_count, 1);
+        assert_eq!(supervisor.generation("startup-hung").unwrap(), 2);
+        assert_eq!(
+            supervisor.lifecycle_state("startup-healthy").unwrap(),
+            WorkerLifecycleState::Starting
+        );
+        supervisor.stop("startup-hung").unwrap();
+        supervisor.stop("startup-healthy").unwrap();
+    }
+
+    #[test]
     fn ready_payload_rejects_unknown_fields_duplicate_and_unbounded_capabilities() {
         let valid = serde_json::json!({
             "driver_id": "bacnet-ip",
@@ -1917,58 +2391,45 @@ mod tests {
     }
 
     #[test]
-    fn detects_exit_and_applies_bounded_restart_limit() {
-        let spec = fixture_spec("exits", false);
+    fn legacy_restart_api_schedules_only_the_watchdog_recovery_path() {
+        let mut spec = fixture_spec("exits", false);
         let mut supervisor = WorkerSupervisor::new();
-        supervisor.start(spec).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            let status = supervisor.status("exits").unwrap();
-            if status.state == WorkerState::Exited {
-                break;
-            }
-            assert!(Instant::now() < deadline, "child fixture did not exit");
-            thread::sleep(Duration::from_millis(10));
-        }
-        let restarted = supervisor.restart_if_exited("exits").unwrap();
-        assert_eq!(restarted.state, WorkerState::Starting);
-        assert_eq!(restarted.restart_count, 1);
-        assert_eq!(supervisor.generation("exits").unwrap(), 2);
-        assert_eq!(
-            supervisor.lifecycle_state("exits").unwrap(),
-            WorkerLifecycleState::Starting
-        );
+        supervisor.start(spec.clone()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             if supervisor.status("exits").unwrap().state == WorkerState::Exited {
                 break;
             }
-            assert!(
-                Instant::now() < deadline,
-                "restarted child fixture did not exit"
-            );
+            assert!(Instant::now() < deadline, "child fixture did not exit");
             thread::sleep(Duration::from_millis(10));
         }
-        let exhausted = supervisor.restart_if_exited("exits").unwrap();
-        assert_eq!(exhausted.state, WorkerState::RestartLimitReached);
-        assert_eq!(exhausted.restart_count, 1);
+
+        // The replacement process is held alive so the test can prove that
+        // only watchdog_tick performed the spawn and no second exit raced it.
+        spec.args = fixture_spec("exits", true).args;
+        supervisor.workers.get_mut("exits").unwrap().spec.args = spec.args;
+        let scheduled = supervisor.restart_if_exited("exits").unwrap();
+        assert_eq!(scheduled.state, WorkerState::Backoff);
+        assert_eq!(scheduled.restart_count, 0);
         assert_eq!(
             supervisor.lifecycle_state("exits").unwrap(),
-            WorkerLifecycleState::FailedLockout
+            WorkerLifecycleState::Backoff
         );
+
+        thread::sleep(Duration::from_millis(20));
+        let events = supervisor.watchdog_tick();
+        assert!(events
+            .iter()
+            .any(|event| event.action == WatchdogAction::ProcessSpawned));
         assert_eq!(
-            supervisor.status("exits").unwrap().state,
-            WorkerState::RestartLimitReached
+            supervisor.lifecycle_state("exits").unwrap(),
+            WorkerLifecycleState::Starting
         );
-        assert_eq!(
-            supervisor.restart_if_exited("exits").unwrap().state,
-            WorkerState::RestartLimitReached
-        );
-        assert_eq!(
-            supervisor.stop("exits").unwrap().state,
-            WorkerState::Stopped
-        );
+        assert_eq!(supervisor.status("exits").unwrap().restart_count, 1);
+        assert_eq!(supervisor.generation("exits").unwrap(), 2);
+        supervisor.stop("exits").unwrap();
     }
+
 
     #[test]
     fn send_to_non_reading_worker_returns_deadline_instead_of_blocking_control_thread() {
@@ -2028,7 +2489,7 @@ mod tests {
         while Instant::now() < deadline {
             let events = supervisor.watchdog_tick();
             restarted |= events.iter().any(|event| {
-                event.worker_id == "watchdog-exit" && event.action == WatchdogAction::Restarted
+                event.worker_id == "watchdog-exit" && event.action == WatchdogAction::ProcessSpawned
             });
             if restarted {
                 break;
@@ -2078,7 +2539,7 @@ mod tests {
         let events = supervisor.watchdog_tick();
         assert!(events
             .iter()
-            .any(|event| event.action == WatchdogAction::Restarted));
+            .any(|event| event.action == WatchdogAction::ProcessSpawned));
         supervisor.stop("watchdog-send-timeout").unwrap();
     }
 
@@ -2110,7 +2571,7 @@ mod tests {
         let second = supervisor.watchdog_tick();
         assert!(second
             .iter()
-            .any(|event| { event.action == WatchdogAction::Restarted }));
+            .any(|event| { event.action == WatchdogAction::ProcessSpawned }));
         assert_eq!(
             supervisor.status("watchdog-timeout").unwrap().restart_count,
             1
