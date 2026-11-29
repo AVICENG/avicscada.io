@@ -1,0 +1,1280 @@
+//! Protocol-agnostic process supervision for AVIC native workers.
+//!
+//! This crate owns process lifecycle only. It does not implement BACnet,
+//! Modbus, MQTT, OPC UA, S7, KNX, point semantics, or field control.
+//! Protocol IPC remains an explicit, separately versioned contract.
+
+pub mod lifecycle;
+mod process_host;
+
+use lifecycle::{transition_allowed, WorkerGeneration, WorkerLifecycleState};
+use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
+use std::collections::{BTreeMap, VecDeque};
+use std::ffi::OsString;
+use std::io::{self, Read, Write};
+use std::path::PathBuf;
+
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+const IPC_QUEUE_CAPACITY: usize = 128;
+const IPC_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
+const DEFAULT_SEND_TIMEOUT: Duration = Duration::from_secs(2);
+const STDERR_TAIL_CAPACITY: usize = 16 * 1024;
+
+/// Maximum UTF-8 JSON body size for the stable avic.driver.ipc v1 wire format.
+pub const MAX_IPC_FRAME_BYTES: usize = 1024 * 1024;
+
+/// Read one length-prefixed IPC body. The four-byte prefix is unsigned
+/// big-endian; the body is UTF-8 JSON validated by the Python Core contract.
+pub fn read_ipc_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
+    let mut header = [0u8; 4];
+    let mut received = 0usize;
+    while received < header.len() {
+        match reader.read(&mut header[received..])? {
+            0 if received == 0 => return Ok(None),
+            0 => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "truncated AVIC IPC frame header",
+                ))
+            }
+            count => received += count,
+        }
+    }
+
+    let length = u32::from_be_bytes(header) as usize;
+    if length == 0 || length > MAX_IPC_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "AVIC IPC frame length is outside allowed bounds",
+        ));
+    }
+
+    let mut body = vec![0u8; length];
+    reader.read_exact(&mut body).map_err(|error| {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "truncated AVIC IPC frame body",
+            )
+        } else {
+            error
+        }
+    })?;
+    std::str::from_utf8(&body).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "AVIC IPC frame body is not UTF-8",
+        )
+    })?;
+    Ok(Some(body))
+}
+
+/// Write one complete AVIC IPC v1 frame without changing its JSON payload.
+pub fn write_ipc_frame<W: Write>(writer: &mut W, body: &[u8]) -> io::Result<()> {
+    if body.is_empty() || body.len() > MAX_IPC_FRAME_BYTES || body.len() > u32::MAX as usize {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "AVIC IPC frame length is outside allowed bounds",
+        ));
+    }
+    std::str::from_utf8(body).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "AVIC IPC frame body is not UTF-8",
+        )
+    })?;
+    writer.write_all(&(body.len() as u32).to_be_bytes())?;
+    writer.write_all(body)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerSpec {
+    pub id: String,
+    pub executable: PathBuf,
+    /// SHA-256 pinned by the trusted Driver Manager launch descriptor.
+    pub expected_executable_sha256: String,
+    pub args: Vec<OsString>,
+    pub restart: RestartPolicy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RestartPolicy {
+    pub max_restarts: u32,
+    pub initial_backoff: Duration,
+    pub maximum_backoff: Duration,
+}
+
+impl Default for RestartPolicy {
+    fn default() -> Self {
+        Self {
+            max_restarts: 3,
+            initial_backoff: Duration::from_millis(250),
+            maximum_backoff: Duration::from_secs(10),
+        }
+    }
+}
+
+impl RestartPolicy {
+    pub fn validate(self) -> Result<Self, SupervisorError> {
+        if self.initial_backoff.is_zero()
+            || self.maximum_backoff < self.initial_backoff
+            || self.maximum_backoff > Duration::from_secs(300)
+            || self.max_restarts > 100
+        {
+            return Err(SupervisorError::InvalidPolicy);
+        }
+        Ok(self)
+    }
+
+    pub fn backoff(self, restart_number: u32) -> Duration {
+        let multiplier = 1u32.checked_shl(restart_number.min(31)).unwrap_or(u32::MAX);
+        self.initial_backoff
+            .saturating_mul(multiplier)
+            .min(self.maximum_backoff)
+    }
+}
+
+fn join_finished_thread(
+    handle: &mut Option<JoinHandle<()>>,
+    name: &str,
+    deadline: Instant,
+) -> Result<(), SupervisorError> {
+    loop {
+        let Some(join) = handle.as_ref() else {
+            return Ok(());
+        };
+        if join.is_finished() {
+            let Some(join) = handle.take() else {
+                return Err(SupervisorError::Ipc(format!(
+                    "worker {name} thread handle disappeared during join"
+                )));
+            };
+            return join
+                .join()
+                .map_err(|_| SupervisorError::Ipc(format!("worker {name} thread panicked")));
+        }
+        if Instant::now() >= deadline {
+            return Err(SupervisorError::IoThreadJoinTimeout(name.to_owned()));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[derive(Debug)]
+pub enum SupervisorError {
+    InvalidId,
+    InvalidExecutable,
+    InvalidPolicy,
+    DuplicateWorker(String),
+    UnknownWorker(String),
+    Spawn(io::Error),
+    Wait(io::Error),
+    Stop(io::Error),
+    Ipc(String),
+    QueueFull,
+    DeadlineExceeded,
+    IoThreadJoinTimeout(String),
+}
+
+impl std::fmt::Display for SupervisorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidId => write!(f, "worker id must be non-empty and <= 128 bytes"),
+            Self::InvalidExecutable => {
+                write!(f, "worker executable must be an existing absolute file")
+            }
+            Self::InvalidPolicy => write!(f, "restart policy is outside safe bounds"),
+            Self::DuplicateWorker(id) => write!(f, "worker already registered: {id}"),
+            Self::UnknownWorker(id) => write!(f, "worker is not registered: {id}"),
+            Self::Spawn(e) => write!(f, "worker spawn failed: {e}"),
+            Self::Wait(e) => write!(f, "worker wait failed: {e}"),
+            Self::Stop(e) => write!(f, "worker stop failed: {e}"),
+            Self::Ipc(detail) => write!(f, "worker IPC failed: {detail}"),
+            Self::QueueFull => write!(f, "worker IPC outgoing queue is full"),
+            Self::DeadlineExceeded => write!(f, "worker IPC send deadline exceeded"),
+            Self::IoThreadJoinTimeout(name) => {
+                write!(
+                    f,
+                    "worker {name} I/O thread did not stop before join deadline"
+                )
+            }
+        }
+    }
+}
+impl std::error::Error for SupervisorError {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerState {
+    Running,
+    Exited,
+    Stopped,
+    RestartLimitReached,
+}
+
+#[derive(Debug)]
+pub struct WorkerStatus {
+    pub id: String,
+    pub state: WorkerState,
+    pub pid: Option<u32>,
+    pub restart_count: u32,
+    pub last_exit_code: Option<i32>,
+    pub last_signal_termination: bool,
+}
+
+struct OutboundFrame {
+    bytes: Vec<u8>,
+    deadline: std::time::Instant,
+    state: Arc<AtomicU8>,
+    completion: mpsc::SyncSender<Result<(), String>>,
+}
+
+struct SpawnedWorkerIo {
+    child: WorkerProcess,
+    containment: ProcessContainment,
+    outbound: SyncSender<OutboundFrame>,
+    outbound_bytes: Arc<AtomicUsize>,
+    writer: thread::JoinHandle<()>,
+    stdout_reader: thread::JoinHandle<()>,
+    stderr_drainer: thread::JoinHandle<()>,
+    inbound: Receiver<Result<Vec<u8>, String>>,
+    stderr_tail: Arc<Mutex<VecDeque<u8>>>,
+}
+
+struct QueuedFrameReceipt {
+    result: Receiver<Result<(), String>>,
+    state: Arc<AtomicU8>,
+}
+
+struct ManagedWorker {
+    spec: WorkerSpec,
+    child: WorkerProcess,
+    containment: Option<ProcessContainment>,
+    restart_count: u32,
+    last_exit: Option<ProcessExit>,
+    stopped: bool,
+    outbound: Option<SyncSender<OutboundFrame>>,
+    outbound_bytes: Arc<AtomicUsize>,
+    writer: Option<thread::JoinHandle<()>>,
+    stdout_reader: Option<thread::JoinHandle<()>>,
+    stderr_drainer: Option<thread::JoinHandle<()>>,
+    inbound: Option<Receiver<Result<Vec<u8>, String>>>,
+    stderr_tail: Arc<Mutex<VecDeque<u8>>>,
+    lifecycle_state: WorkerLifecycleState,
+    generation: WorkerGeneration,
+}
+
+impl ManagedWorker {
+    fn spawn(spec: WorkerSpec) -> Result<Self, SupervisorError> {
+        validate_spec(&spec)?;
+        let io = spawn_child_io(&spec)?;
+        let mut worker = Self {
+            spec,
+            child: io.child,
+            containment: Some(io.containment),
+            restart_count: 0,
+            last_exit: None,
+            stopped: false,
+            outbound: Some(io.outbound),
+            outbound_bytes: io.outbound_bytes,
+            writer: Some(io.writer),
+            stdout_reader: Some(io.stdout_reader),
+            stderr_drainer: Some(io.stderr_drainer),
+            inbound: Some(io.inbound),
+            stderr_tail: io.stderr_tail,
+            lifecycle_state: WorkerLifecycleState::Registered,
+            generation: WorkerGeneration::INITIAL,
+        };
+        worker.transition_to(WorkerLifecycleState::Starting)?;
+        Ok(worker)
+    }
+
+    fn transition_to(&mut self, next: WorkerLifecycleState) -> Result<(), SupervisorError> {
+        if !transition_allowed(self.lifecycle_state, next) {
+            return Err(SupervisorError::Ipc(format!(
+                "invalid worker lifecycle transition: {:?} -> {:?}",
+                self.lifecycle_state, next
+            )));
+        }
+        self.lifecycle_state = next;
+        Ok(())
+    }
+
+    fn lifecycle_state(&self) -> WorkerLifecycleState {
+        self.lifecycle_state
+    }
+
+    fn generation(&self) -> WorkerGeneration {
+        self.generation
+    }
+
+    fn status(&mut self) -> Result<WorkerStatus, SupervisorError> {
+        let pid = self.child.id();
+        if self.stopped {
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::Stopped,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
+        }
+        if self.lifecycle_state == WorkerLifecycleState::FailedLockout {
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::RestartLimitReached,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
+        }
+        match self.child.try_wait().map_err(SupervisorError::Wait)? {
+            None => Ok(status_from(
+                &self.spec.id,
+                WorkerState::Running,
+                Some(pid),
+                self.restart_count,
+                self.last_exit,
+            )),
+            Some(exit) => {
+                if let Some(containment) = self.containment.as_ref() {
+                    containment
+                        .terminate(&mut self.child)
+                        .map_err(SupervisorError::Stop)?;
+                }
+                self.containment.take();
+                self.last_exit = Some(exit);
+                if self.lifecycle_state != WorkerLifecycleState::Exited {
+                    self.transition_to(WorkerLifecycleState::Exited)?;
+                }
+                Ok(status_from(
+                    &self.spec.id,
+                    WorkerState::Exited,
+                    None,
+                    self.restart_count,
+                    self.last_exit,
+                ))
+            }
+        }
+    }
+
+    fn close_io_threads(&mut self) -> Result<(), SupervisorError> {
+        // Release manager-owned channels before waiting for any I/O thread.
+        self.outbound.take();
+        self.inbound.take();
+
+        // One shared deadline bounds the total wait, not each thread separately.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        join_finished_thread(&mut self.writer, "stdin writer", deadline)?;
+        join_finished_thread(&mut self.stdout_reader, "stdout reader", deadline)?;
+        join_finished_thread(&mut self.stderr_drainer, "stderr drainer", deadline)?;
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<(), SupervisorError> {
+        if self.stopped {
+            return Ok(());
+        }
+        if self.lifecycle_state != WorkerLifecycleState::Stopping
+            && self.lifecycle_state != WorkerLifecycleState::Stopped
+        {
+            self.transition_to(WorkerLifecycleState::Stopping)?;
+        }
+        if let Some(containment) = self.containment.as_ref() {
+            containment
+                .terminate(&mut self.child)
+                .map_err(SupervisorError::Stop)?;
+        } else if self
+            .child
+            .try_wait()
+            .map_err(SupervisorError::Wait)?
+            .is_none()
+        {
+            self.child.kill().map_err(SupervisorError::Stop)?;
+        }
+        self.containment.take();
+        self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
+        self.close_io_threads()?;
+        self.stopped = true;
+        self.transition_to(WorkerLifecycleState::Stopped)?;
+        Ok(())
+    }
+
+    fn restart(&mut self) -> Result<WorkerStatus, SupervisorError> {
+        if self.stopped {
+            return Err(SupervisorError::UnknownWorker(self.spec.id.clone()));
+        }
+        if self
+            .child
+            .try_wait()
+            .map_err(SupervisorError::Wait)?
+            .is_none()
+        {
+            return self.status();
+        }
+        self.last_exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
+        if let Some(containment) = self.containment.as_ref() {
+            containment
+                .terminate(&mut self.child)
+                .map_err(SupervisorError::Stop)?;
+        }
+        self.containment.take();
+        self.close_io_threads()?;
+        if self.lifecycle_state == WorkerLifecycleState::FailedLockout {
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::RestartLimitReached,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
+        }
+        if self.lifecycle_state != WorkerLifecycleState::Exited {
+            self.transition_to(WorkerLifecycleState::Exited)?;
+        }
+        if self.restart_count >= self.spec.restart.max_restarts {
+            self.transition_to(WorkerLifecycleState::FailedLockout)?;
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::RestartLimitReached,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
+        }
+        self.transition_to(WorkerLifecycleState::Backoff)?;
+        let delay = self.spec.restart.backoff(self.restart_count);
+        thread::sleep(delay);
+        // The previous process tree and all of its I/O threads are now closed.
+        self.transition_to(WorkerLifecycleState::Starting)?;
+        self.generation = match self.generation.next() {
+            Some(generation) => generation,
+            None => {
+                self.transition_to(WorkerLifecycleState::FailedLockout)?;
+                return Err(SupervisorError::Ipc(
+                    "worker generation exhausted".to_owned(),
+                ));
+            }
+        };
+        let io = match spawn_child_io(&self.spec) {
+            Ok(io) => io,
+            Err(error) => {
+                self.transition_to(WorkerLifecycleState::FailedLockout)?;
+                return Err(error);
+            }
+        };
+        self.child = io.child;
+        self.containment = Some(io.containment);
+        self.outbound = Some(io.outbound);
+        self.outbound_bytes = io.outbound_bytes;
+        self.writer = Some(io.writer);
+        self.stdout_reader = Some(io.stdout_reader);
+        self.stderr_drainer = Some(io.stderr_drainer);
+        self.inbound = Some(io.inbound);
+        self.stderr_tail = io.stderr_tail;
+        self.restart_count += 1;
+        self.last_exit = None;
+        self.status()
+    }
+}
+
+/// Spawn a worker and immediately service both output pipes. stdout is parsed
+/// as framed IPC and delivered through a bounded queue; stderr is drained so
+/// diagnostics can never deadlock the protocol stream.
+fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError> {
+    let verified = VerifiedExecutable::verify(&spec.executable, &spec.expected_executable_sha256)
+        .map_err(|_| SupervisorError::InvalidExecutable)?;
+    let (mut child, containment) =
+        WorkerProcess::spawn(verified.path(), &spec.args).map_err(SupervisorError::Spawn)?;
+    let mut stdin = match child.take_stdin() {
+        Some(pipe) => pipe,
+        None => {
+            return Err(abort_spawned_child(
+                child,
+                containment,
+                "worker stdin pipe was not created",
+            ))
+        }
+    };
+    let mut stdout = match child.take_stdout() {
+        Some(pipe) => pipe,
+        None => {
+            return Err(abort_spawned_child(
+                child,
+                containment,
+                "worker stdout pipe was not created",
+            ))
+        }
+    };
+    let mut stderr = match child.take_stderr() {
+        Some(pipe) => pipe,
+        None => {
+            return Err(abort_spawned_child(
+                child,
+                containment,
+                "worker stderr pipe was not created",
+            ))
+        }
+    };
+
+    // One writer owns stdin. Message count and aggregate bytes are bounded separately.
+    let (outbound_sender, outbound_receiver) =
+        mpsc::sync_channel::<OutboundFrame>(IPC_QUEUE_CAPACITY);
+    let outbound_bytes = Arc::new(AtomicUsize::new(0));
+    let writer_bytes = Arc::clone(&outbound_bytes);
+    let writer = match thread::Builder::new()
+        .name(format!("avic-worker-{}-stdin", spec.id))
+        .spawn(move || {
+            while let Ok(item) = outbound_receiver.recv() {
+                let result =
+                    match item
+                        .state
+                        .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+                    {
+                        Err(2) => Err("send cancelled before write".to_owned()),
+                        Err(_) => Err("outgoing frame state is invalid".to_owned()),
+                        Ok(_) if std::time::Instant::now() >= item.deadline => {
+                            Err("send deadline expired before write".to_owned())
+                        }
+                        Ok(_) => stdin
+                            .write_all(&item.bytes)
+                            .map_err(|error| error.to_string()),
+                    };
+                writer_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
+                let _ = item.completion.send(result);
+            }
+        }) {
+        Ok(handle) => handle,
+        Err(error) => {
+            return Err(abort_spawned_child(
+                child,
+                containment,
+                &format!("stdin writer spawn failed: {error}"),
+            ))
+        }
+    };
+
+    let (sender, receiver) = mpsc::sync_channel(IPC_QUEUE_CAPACITY);
+    let stdout_reader = match thread::Builder::new()
+        .name(format!("avic-worker-{}-stdout", spec.id))
+        .spawn(move || loop {
+            match read_ipc_frame(&mut stdout) {
+                Ok(Some(frame)) => {
+                    if sender.send(Ok(frame)).is_err() {
+                        break;
+                    }
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    let _ = sender.send(Err(error.to_string()));
+                    break;
+                }
+            }
+        }) {
+        Ok(handle) => handle,
+        Err(error) => {
+            drop(outbound_sender);
+            let mut child = child;
+            let _ = containment.terminate(&mut child);
+            drop(containment);
+            let _ = child.wait();
+            let _ = writer.join();
+            return Err(SupervisorError::Ipc(format!(
+                "stdout reader spawn failed: {error}"
+            )));
+        }
+    };
+
+    let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_CAPACITY)));
+    let tail_writer = Arc::clone(&stderr_tail);
+    let stderr_drainer = match thread::Builder::new()
+        .name(format!("avic-worker-{}-stderr", spec.id))
+        .spawn(move || {
+            let mut chunk = [0u8; 1024];
+            loop {
+                match stderr.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(count) => {
+                        if let Ok(mut tail) = tail_writer.lock() {
+                            for byte in &chunk[..count] {
+                                if tail.len() == STDERR_TAIL_CAPACITY {
+                                    tail.pop_front();
+                                }
+                                tail.push_back(*byte);
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+        }) {
+        Ok(handle) => handle,
+        Err(error) => {
+            drop(outbound_sender);
+            drop(receiver);
+            let mut child = child;
+            let _ = containment.terminate(&mut child);
+            drop(containment);
+            let _ = child.wait();
+            let _ = writer.join();
+            let _ = stdout_reader.join();
+            return Err(SupervisorError::Ipc(format!(
+                "stderr drainer spawn failed: {error}"
+            )));
+        }
+    };
+    Ok(SpawnedWorkerIo {
+        child,
+        containment,
+        outbound: outbound_sender,
+        outbound_bytes,
+        writer,
+        stdout_reader,
+        stderr_drainer,
+        inbound: receiver,
+        stderr_tail,
+    })
+}
+
+/// A child must never be orphaned when its pipe setup is only partially
+/// successful. Killing it closes the pipes and lets any already-started
+/// reader thread observe EOF; wait reaps the process before returning.
+fn abort_spawned_child(
+    mut child: WorkerProcess,
+    containment: ProcessContainment,
+    detail: &str,
+) -> SupervisorError {
+    let _ = containment.terminate(&mut child);
+    drop(containment);
+    let _ = child.wait();
+    SupervisorError::Ipc(detail.to_owned())
+}
+
+fn validate_spec(spec: &WorkerSpec) -> Result<(), SupervisorError> {
+    if spec.id.trim().is_empty() || spec.id.len() > 128 {
+        return Err(SupervisorError::InvalidId);
+    }
+    if !spec.executable.is_absolute()
+        || !spec.executable.is_file()
+        || spec.expected_executable_sha256.len() != 64
+        || !spec
+            .expected_executable_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(SupervisorError::InvalidExecutable);
+    }
+    spec.restart.validate()?;
+    Ok(())
+}
+
+fn status_from(
+    id: &str,
+    state: WorkerState,
+    pid: Option<u32>,
+    restart_count: u32,
+    exit: Option<ProcessExit>,
+) -> WorkerStatus {
+    WorkerStatus {
+        id: id.to_owned(),
+        state,
+        pid,
+        restart_count,
+        last_exit_code: exit.and_then(|value| value.code()),
+        last_signal_termination: exit.map(|value| value.code().is_none()).unwrap_or(false),
+    }
+}
+
+/// Owns isolated child processes. It never interprets protocol payloads.
+#[derive(Default)]
+pub struct WorkerSupervisor {
+    workers: BTreeMap<String, ManagedWorker>,
+}
+
+impl WorkerSupervisor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
+        validate_spec(&spec)?;
+        if self.workers.contains_key(&spec.id) {
+            return Err(SupervisorError::DuplicateWorker(spec.id));
+        }
+        let id = spec.id.clone();
+        let mut worker = ManagedWorker::spawn(spec)?;
+        let status = worker.status()?;
+        self.workers.insert(id, worker);
+        Ok(status)
+    }
+
+    pub fn status(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        self.workers
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?
+            .status()
+    }
+
+    pub fn restart_if_exited(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        self.workers
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?
+            .restart()
+    }
+
+    pub fn stop(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        let worker = self
+            .workers
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        worker.stop()?;
+        Ok(status_from(
+            id,
+            WorkerState::Stopped,
+            None,
+            worker.restart_count,
+            worker.last_exit,
+        ))
+    }
+
+    pub fn stop_all(&mut self) -> Vec<(String, Result<(), SupervisorError>)> {
+        self.workers
+            .iter_mut()
+            .map(|(id, worker)| (id.clone(), worker.stop()))
+            .collect()
+    }
+
+    /// Enqueue one IPC frame and return immediately after bounded admission.
+    /// Successful return means accepted by the local writer queue, not delivered
+    /// to or acknowledged by the Worker.
+    pub fn send_frame(&mut self, id: &str, body: &[u8]) -> Result<(), SupervisorError> {
+        self.enqueue_frame(id, body, DEFAULT_SEND_TIMEOUT)
+            .map(|_| ())
+    }
+
+    /// Enqueue a frame and wait at most timeout for the pipe write to complete.
+    /// The supervisor's ordinary send_frame API does not wait for pipe I/O.
+    pub fn send_frame_with_timeout(
+        &mut self,
+        id: &str,
+        body: &[u8],
+        timeout: Duration,
+    ) -> Result<(), SupervisorError> {
+        let receipt = self.enqueue_frame(id, body, timeout)?;
+        match receipt.result.recv_timeout(timeout) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
+            Err(RecvTimeoutError::Timeout) => {
+                let _ = receipt
+                    .state
+                    .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
+                Err(SupervisorError::DeadlineExceeded)
+            }
+            Err(RecvTimeoutError::Disconnected) => Err(SupervisorError::Ipc(
+                "worker writer dropped completion".to_owned(),
+            )),
+        }
+    }
+
+    fn enqueue_frame(
+        &mut self,
+        id: &str,
+        body: &[u8],
+        timeout: Duration,
+    ) -> Result<QueuedFrameReceipt, SupervisorError> {
+        if body.is_empty() || body.len() > MAX_IPC_FRAME_BYTES {
+            return Err(SupervisorError::Ipc(
+                "IPC payload length is outside allowed bounds".to_owned(),
+            ));
+        }
+        std::str::from_utf8(body)
+            .map_err(|_| SupervisorError::Ipc("IPC payload is not UTF-8".to_owned()))?;
+        let worker = self
+            .workers
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        if worker.stopped
+            || worker
+                .child
+                .try_wait()
+                .map_err(SupervisorError::Wait)?
+                .is_some()
+        {
+            return Err(SupervisorError::Ipc("worker is not running".to_owned()));
+        }
+
+        let mut bytes = Vec::with_capacity(body.len() + 4);
+        bytes.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        bytes.extend_from_slice(body);
+        let frame_size = bytes.len();
+        let mut current = worker.outbound_bytes.load(Ordering::Acquire);
+        loop {
+            if current.saturating_add(frame_size) > IPC_QUEUE_MAX_BYTES {
+                return Err(SupervisorError::QueueFull);
+            }
+            match worker.outbound_bytes.compare_exchange_weak(
+                current,
+                current + frame_size,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(actual) => current = actual,
+            }
+        }
+
+        let (completion, result) = mpsc::sync_channel(1);
+        let state = Arc::new(AtomicU8::new(0));
+        let item = OutboundFrame {
+            bytes,
+            deadline: std::time::Instant::now() + timeout,
+            state: Arc::clone(&state),
+            completion,
+        };
+        let Some(sender) = worker.outbound.as_ref() else {
+            worker
+                .outbound_bytes
+                .fetch_sub(frame_size, Ordering::AcqRel);
+            return Err(SupervisorError::Ipc(
+                "worker writer is unavailable".to_owned(),
+            ));
+        };
+        match sender.try_send(item) {
+            Ok(()) => Ok(QueuedFrameReceipt { result, state }),
+            Err(mpsc::TrySendError::Full(item)) => {
+                worker
+                    .outbound_bytes
+                    .fetch_sub(item.bytes.len(), Ordering::AcqRel);
+                Err(SupervisorError::QueueFull)
+            }
+            Err(mpsc::TrySendError::Disconnected(item)) => {
+                worker
+                    .outbound_bytes
+                    .fetch_sub(item.bytes.len(), Ordering::AcqRel);
+                Err(SupervisorError::Ipc(
+                    "worker writer is disconnected".to_owned(),
+                ))
+            }
+        }
+    }
+
+    /// Receive one framed worker message. None means the bounded wait expired.
+    pub fn receive_frame(
+        &mut self,
+        id: &str,
+        timeout: Duration,
+    ) -> Result<Option<Vec<u8>>, SupervisorError> {
+        let worker = self
+            .workers
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        let Some(inbound) = worker.inbound.as_ref() else {
+            return Ok(None);
+        };
+        match inbound.recv_timeout(timeout) {
+            Ok(Ok(frame)) => Ok(Some(frame)),
+            Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => Ok(None),
+        }
+    }
+
+    /// Return the most recent bounded stderr output for diagnostics.
+    /// The tail is reset when the worker is restarted.
+    pub fn stderr_tail(&self, id: &str) -> Result<String, SupervisorError> {
+        let worker = self
+            .workers
+            .get(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        let tail = worker
+            .stderr_tail
+            .lock()
+            .map_err(|_| SupervisorError::Ipc("worker stderr tail lock poisoned".to_owned()))?;
+        let bytes: Vec<u8> = tail.iter().copied().collect();
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Return the policy lifecycle state. A live process remains STARTING until
+    /// a future authenticated READY handshake is integrated.
+    pub fn lifecycle_state(&self, id: &str) -> Result<WorkerLifecycleState, SupervisorError> {
+        self.workers
+            .get(id)
+            .map(ManagedWorker::lifecycle_state)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))
+    }
+
+    /// Return the monotonic process generation used by the future IPC fence.
+    pub fn generation(&self, id: &str) -> Result<u64, SupervisorError> {
+        self.workers
+            .get(id)
+            .map(|worker| worker.generation().value())
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))
+    }
+
+    pub fn worker_count(&self) -> usize {
+        self.workers.len()
+    }
+}
+
+impl Drop for WorkerSupervisor {
+    fn drop(&mut self) {
+        for worker in self.workers.values_mut() {
+            let _ = worker.stop();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use std::time::Instant;
+
+    #[test]
+    fn io_thread_join_timeout_retains_handle_for_retry() {
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let mut handle = Some(thread::spawn(move || {
+            let _ = release_rx.recv();
+        }));
+
+        let first_deadline = Instant::now() + Duration::from_millis(30);
+        assert!(matches!(
+            join_finished_thread(&mut handle, "blocked test thread", first_deadline),
+            Err(SupervisorError::IoThreadJoinTimeout(name))
+                if name == "blocked test thread"
+        ));
+        assert!(handle.is_some(), "timed-out JoinHandle must remain owned");
+
+        drop(release_tx);
+        join_finished_thread(
+            &mut handle,
+            "blocked test thread",
+            Instant::now() + Duration::from_secs(1),
+        )
+        .unwrap();
+        assert!(handle.is_none(), "completed JoinHandle must be consumed");
+    }
+
+    #[test]
+    fn ipc_frame_round_trip_preserves_utf8_json_bytes() {
+        let payload = br#"{"contract":"avic.driver.ipc","version":1,"kind":"read"}"#;
+        let mut encoded = Vec::new();
+        write_ipc_frame(&mut encoded, payload).unwrap();
+        assert_eq!(&encoded[..4], &(payload.len() as u32).to_be_bytes());
+        assert_eq!(
+            read_ipc_frame(&mut encoded.as_slice()).unwrap(),
+            Some(payload.to_vec())
+        );
+        assert_eq!(read_ipc_frame(&mut &b""[..]).unwrap(), None);
+    }
+
+    #[test]
+    fn ipc_frame_rejects_truncated_and_invalid_frames() {
+        assert_eq!(
+            read_ipc_frame(&mut &b"\x00\x00"[..]).unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        assert_eq!(
+            read_ipc_frame(&mut &b"\x00\x00\x00\x03{}"[..])
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        assert_eq!(
+            read_ipc_frame(&mut &b"\x00\x00\x00\x00"[..])
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            read_ipc_frame(&mut &b"\x00\x10\x00\x01"[..])
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        let mut invalid_utf8 = b"\x00\x00\x00\x01".to_vec();
+        invalid_utf8.push(0xff);
+        assert_eq!(
+            read_ipc_frame(&mut invalid_utf8.as_slice())
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn ipc_frame_writer_rejects_empty_and_non_utf8_payloads() {
+        assert_eq!(
+            write_ipc_frame(&mut Vec::new(), b"").unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            write_ipc_frame(&mut Vec::new(), b"\xff")
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
+
+    #[test]
+    #[ignore = "spawned as a child-process fixture by supervisor tests"]
+    fn child_process_fixture_hold() {
+        loop {
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    #[test]
+    #[ignore = "spawned as a child-process fixture by supervisor tests"]
+    fn child_process_fixture_exit() {
+        // Leave a deterministic observation window after spawn so the parent
+        // can observe Running before this fixture exits.
+        thread::sleep(Duration::from_millis(250));
+    }
+
+    fn fixture() -> PathBuf {
+        std::env::current_exe().expect("test executable")
+    }
+
+    fn fixture_spec(id: &str, hold: bool) -> WorkerSpec {
+        let test_name = if hold {
+            "tests::child_process_fixture_hold"
+        } else {
+            "tests::child_process_fixture_exit"
+        };
+        let executable = fixture();
+        let expected_executable_sha256 = {
+            use sha2::{Digest, Sha256};
+            let bytes = std::fs::read(&executable).unwrap();
+            format!("{:x}", Sha256::digest(bytes))
+        };
+        WorkerSpec {
+            id: id.into(),
+            executable,
+            expected_executable_sha256,
+            args: vec![
+                "--exact".into(),
+                test_name.into(),
+                "--ignored".into(),
+                "--nocapture".into(),
+            ],
+            restart: RestartPolicy {
+                max_restarts: 1,
+                initial_backoff: Duration::from_millis(10),
+                maximum_backoff: Duration::from_millis(20),
+            },
+        }
+    }
+
+    #[test]
+    fn starts_and_stops_child_process() {
+        let mut supervisor = WorkerSupervisor::new();
+        let status = supervisor.start(fixture_spec("fixture", true)).unwrap();
+        assert_eq!(status.state, WorkerState::Running);
+        assert!(status.pid.is_some());
+        assert_eq!(
+            supervisor.lifecycle_state("fixture").unwrap(),
+            WorkerLifecycleState::Starting
+        );
+        assert_eq!(supervisor.generation("fixture").unwrap(), 1);
+        let stopped = supervisor.stop("fixture").unwrap();
+        assert_eq!(stopped.state, WorkerState::Stopped);
+        assert_eq!(
+            supervisor.lifecycle_state("fixture").unwrap(),
+            WorkerLifecycleState::Stopped
+        );
+    }
+
+    #[test]
+    fn detects_exit_and_applies_bounded_restart_limit() {
+        let spec = fixture_spec("exits", false);
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(spec).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let status = supervisor.status("exits").unwrap();
+            if status.state == WorkerState::Exited {
+                break;
+            }
+            assert!(Instant::now() < deadline, "child fixture did not exit");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let restarted = supervisor.restart_if_exited("exits").unwrap();
+        assert_eq!(restarted.state, WorkerState::Running);
+        assert_eq!(restarted.restart_count, 1);
+        assert_eq!(supervisor.generation("exits").unwrap(), 2);
+        assert_eq!(
+            supervisor.lifecycle_state("exits").unwrap(),
+            WorkerLifecycleState::Starting
+        );
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if supervisor.status("exits").unwrap().state == WorkerState::Exited {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "restarted child fixture did not exit"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        let exhausted = supervisor.restart_if_exited("exits").unwrap();
+        assert_eq!(exhausted.state, WorkerState::RestartLimitReached);
+        assert_eq!(exhausted.restart_count, 1);
+        assert_eq!(
+            supervisor.lifecycle_state("exits").unwrap(),
+            WorkerLifecycleState::FailedLockout
+        );
+        assert_eq!(
+            supervisor.status("exits").unwrap().state,
+            WorkerState::RestartLimitReached
+        );
+        assert_eq!(
+            supervisor.restart_if_exited("exits").unwrap().state,
+            WorkerState::RestartLimitReached
+        );
+        assert_eq!(
+            supervisor.stop("exits").unwrap().state,
+            WorkerState::Stopped
+        );
+    }
+
+    #[test]
+    fn send_to_non_reading_worker_returns_deadline_instead_of_blocking_control_thread() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(fixture_spec("blocked-writer", true))
+            .unwrap();
+        let payload = vec![b'x'; MAX_IPC_FRAME_BYTES];
+        let started = Instant::now();
+        supervisor.send_frame("blocked-writer", &payload).unwrap();
+        assert!(started.elapsed() < Duration::from_millis(100));
+        let result = supervisor.send_frame_with_timeout(
+            "blocked-writer",
+            &payload,
+            Duration::from_millis(40),
+        );
+        assert!(matches!(result, Err(SupervisorError::DeadlineExceeded)));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        supervisor.stop("blocked-writer").unwrap();
+    }
+
+    #[test]
+    fn outgoing_queue_is_bounded_by_aggregate_bytes() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(fixture_spec("bounded-queue", true))
+            .unwrap();
+        let payload = vec![b'q'; MAX_IPC_FRAME_BYTES - 4];
+        for _ in 0..4 {
+            let result = supervisor.send_frame_with_timeout(
+                "bounded-queue",
+                &payload,
+                Duration::from_millis(15),
+            );
+            assert!(matches!(result, Err(SupervisorError::DeadlineExceeded)));
+        }
+        let overflow = supervisor.send_frame_with_timeout(
+            "bounded-queue",
+            &payload,
+            Duration::from_millis(15),
+        );
+        assert!(matches!(overflow, Err(SupervisorError::QueueFull)));
+        supervisor.stop("bounded-queue").unwrap();
+    }
+
+    #[test]
+    fn rejects_duplicate_and_unsafe_worker_specs() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("dup", false);
+        supervisor.start(spec.clone()).unwrap();
+        assert!(matches!(
+            supervisor.start(spec),
+            Err(SupervisorError::DuplicateWorker(_))
+        ));
+        let invalid = WorkerSpec {
+            id: "bad".into(),
+            executable: Path::new("relative-worker").to_path_buf(),
+            expected_executable_sha256: "0".repeat(64),
+            args: vec![],
+            restart: RestartPolicy::default(),
+        };
+        assert!(matches!(
+            supervisor.start(invalid),
+            Err(SupervisorError::InvalidExecutable)
+        ));
+        assert!(RestartPolicy {
+            max_restarts: 101,
+            ..RestartPolicy::default()
+        }
+        .validate()
+        .is_err());
+    }
+
+    #[test]
+    fn workers_have_independent_lifecycles_and_failures() {
+        let mut supervisor = WorkerSupervisor::new();
+
+        supervisor
+            .start(fixture_spec("independent-a", true))
+            .unwrap();
+        supervisor
+            .start(fixture_spec("independent-b", true))
+            .unwrap();
+        supervisor
+            .start(fixture_spec("independent-exit", false))
+            .unwrap();
+
+        assert_eq!(supervisor.worker_count(), 3);
+        assert_eq!(
+            supervisor.status("independent-a").unwrap().state,
+            WorkerState::Running
+        );
+        assert_eq!(
+            supervisor.status("independent-b").unwrap().state,
+            WorkerState::Running
+        );
+
+        // Stopping one process must not stop or mutate another worker.
+        assert_eq!(
+            supervisor.stop("independent-a").unwrap().state,
+            WorkerState::Stopped
+        );
+        assert_eq!(
+            supervisor.status("independent-b").unwrap().state,
+            WorkerState::Running
+        );
+
+        // A separate worker may exit independently while the second stays live.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if supervisor.status("independent-exit").unwrap().state == WorkerState::Exited {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "independent exit fixture did not exit"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        assert_eq!(
+            supervisor.status("independent-b").unwrap().state,
+            WorkerState::Running
+        );
+        assert_eq!(supervisor.worker_count(), 3);
+        assert_eq!(
+            supervisor.stop("independent-b").unwrap().state,
+            WorkerState::Stopped
+        );
+        assert_eq!(
+            supervisor.status("independent-exit").unwrap().state,
+            WorkerState::Exited
+        );
+    }
+}
