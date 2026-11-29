@@ -25,3 +25,11 @@
 - Supervisor daemon/control loop ещё должен регулярно вызывать `watchdog_tick()`.
 - Python NativeDriverWorker пока остаётся владельцем C Worker процессов.
 - Требуются Linux/Windows Rust CI и полный AVIC Core CI; локальный cargo запуск здесь не выполнялся.
+
+
+## CI DEV337 — промежуточный результат
+
+- Windows Rust CI выявил только несоответствие `rustfmt` в двух строках диспетчера; форматирование исправлено отдельным коммитом.
+- Из-за format gate тесты и Clippy в этом Windows job были пропущены; требуется новый прогон на актуальном HEAD.
+- Linux Rust job и AVIC Core matrix ещё не завершены.
+- Это не считается успешной приёмкой.
