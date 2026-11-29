@@ -965,7 +965,7 @@ impl WorkerSupervisor {
                     )));
                 }
                 Ok(Some(frame))
-            },
+            }
             Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
             Err(RecvTimeoutError::Timeout) => Ok(None),
             Err(RecvTimeoutError::Disconnected) => {
