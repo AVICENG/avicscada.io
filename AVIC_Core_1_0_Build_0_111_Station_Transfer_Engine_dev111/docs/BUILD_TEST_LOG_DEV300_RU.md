@@ -81,3 +81,7 @@
 - DEV302 дополнительно: перед передачей Present_Value/Units/Status_Flags в Point используется строгий общий typed-value decoder C BACnet adapter; некорректный тип/NaN/невалидное представление не публикуется как GOOD.
 - Обновлены legacy API regression tests DEV27 и DEV39: они больше не monkeypatch-ят Python BACnet client, а проверяют вызовы C-backed DriverManager. DEV92 routed inspection test также переведён на новый контракт.
 - Ограничение инспекции: BACnet расписания содержат constructed/context-specific значения. Текущий C value codec строго декодирует одиночные application values; сложные schedule структуры пока останутся с явными property errors до отдельного безопасного typed decoder.
+
+### DEV302 — исправление BACnet Property ID
+- Исправлены стандартные свойства Device Object: `Vendor_Identifier = 120`, `Vendor_Name = 121` в C Inspector, старом Python BACnet identity reader и каталоге `bacnet_properties.PROPERTY_IDS`.
+- Тесты C inspector переведены на корректные идентификаторы. Это устраняет риск читать соседние, не относящиеся к производителю свойства как Vendor ID/Name.
