@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from avic_core.drivers.bacnet_c_worker_inspector import BacnetCWorkerInspector
@@ -211,3 +213,49 @@ def test_read_points_once_downgrades_quality_when_reliability_is_missing_or_faul
     ])
     assert results[0]["ok"] is True
     assert results[0]["quality"] == "UNCERTAIN"
+
+
+def test_inspector_returns_explicit_partial_snapshot_at_operation_deadline():
+    class SlowWorker(FakeWorker):
+        def read(self, request):
+            time.sleep(0.04)
+            return super().read(request)
+
+    inspector = make_inspector(
+        worker_factory=SlowWorker,
+        operation_timeout_seconds=0.1,
+    )
+    result = inspector.inspect()
+    assert result["read_only"] is True
+    assert result["complete"] is False
+    assert result["timed_out"] is True
+    assert result["object_count"] == 0
+    assert result["warnings"]
+    assert SlowWorker.instances[-1].closed is True
+
+
+def test_point_batch_stops_at_operation_deadline_and_marks_remaining_points_lost():
+    class SlowWorker(FakeWorker):
+        def read(self, request):
+            time.sleep(0.04)
+            return super().read(request)
+
+    results = make_inspector(
+        worker_factory=SlowWorker,
+        operation_timeout_seconds=0.1,
+    ).read_points([
+        {"point_id": "point-1", "object_type": 0, "object_instance": 1},
+        {"point_id": "point-2", "object_type": 0, "object_instance": 2},
+    ])
+    assert len(results) == 2
+    assert results[0]["quality"] == "UNCERTAIN"
+    assert results[1]["ok"] is False
+    assert results[1]["quality"] == "COMM_LOST"
+    assert "deadline exceeded" in results[1]["error"]
+
+
+def test_inspector_rejects_invalid_operation_timeout_before_worker_creation():
+    FakeWorker.instances.clear()
+    with pytest.raises(ValueError, match="operation timeout"):
+        make_inspector(operation_timeout_seconds=0)
+    assert FakeWorker.instances == []
