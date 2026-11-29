@@ -13,8 +13,10 @@
 - Добавлен метод `NativeWorkerPointAdapter.read_device_identification()` с проверкой read code и RTU Unit ID allowlist.
 - Поддержаны Basic (1), Regular (2) и Extended (3) read codes.
 - Добавлен разбор страниц ответа с ограничением 16 страниц и 128 объектов, проверками дубликатов, печатного ASCII, границ буфера, continuation cursor и соответствия Unit ID.
-- Для TCP читается полный MBAP ADU с проверкой Protocol ID и transaction ID.
-- Для RTU читается полный переменный ответ, включая object tuples и CRC16.
+- Для TCP читается полный MBAP ADU с проверкой Protocol ID и transaction ID (raw-запрос libmodbus использует TID=0).
+- Для RTU читается полный переменный ответ, включая object tuples и CRC16; exception ADU имеет отдельный ограниченный разбор.
+- На весь ADU устанавливается единый monotonic deadline, который не сбрасывается при чтении очередного фрагмента.
+- Исправлена область видимости `conformity`, ранее использовавшаяся при сборке результата за пределами цикла.
 - Стандартный `modbus_receive_confirmation()` не используется для MEI: его generic confirmation parser трактует байт MEI Type как обычный byte count и не гарантирует полный разбор variable-length object list.
 - Все операции остаются read-only. Команды записи не добавлялись.
 
