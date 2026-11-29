@@ -481,6 +481,9 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
                     "capabilities", json_pack("[s,s]", "point.read", "diagnostics.read"));
             }
         }
+    } else if (strcmp(kind, "ping") == 0) {
+        response_kind = "pong";
+        response_payload = json_pack("{s:s}", "state", "READY");
     } else if (strcmp(kind, "configure") == 0) {
         if (w->started || contains_secret_key(payload)) {
             response_payload = error_payload("INVALID_CONFIGURATION", "Worker running or secret field present");
