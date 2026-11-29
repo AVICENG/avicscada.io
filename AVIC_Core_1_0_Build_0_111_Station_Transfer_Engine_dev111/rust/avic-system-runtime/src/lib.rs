@@ -964,7 +964,7 @@ impl WorkerSupervisor {
             Ok(()) => {
                 worker.outbound_sequence = envelope.sequence;
                 Ok(QueuedFrameReceipt { result, state })
-            },
+            }
             Err(mpsc::TrySendError::Full(item)) => {
                 worker
                     .outbound_bytes
@@ -1258,7 +1258,12 @@ mod tests {
         std::env::current_exe().expect("test executable")
     }
 
-    fn outbound_test_frame(spec: &WorkerSpec, kind: &str, sequence: u64, padding: usize) -> Vec<u8> {
+    fn outbound_test_frame(
+        spec: &WorkerSpec,
+        kind: &str,
+        sequence: u64,
+        padding: usize,
+    ) -> Vec<u8> {
         let raw = serde_json::json!({
             "contract": "avic.driver.ipc",
             "version": 1,
@@ -1277,6 +1282,7 @@ mod tests {
         });
         serde_json::to_vec(&raw).unwrap()
     }
+
     fn fixture_spec(id: &str, hold: bool) -> WorkerSpec {
         let test_name = if hold {
             "tests::child_process_fixture_hold"
@@ -1397,33 +1403,42 @@ mod tests {
         supervisor.send_frame("blocked-writer", &payload).unwrap();
         assert!(started.elapsed() < Duration::from_millis(100));
         let next = outbound_test_frame(&spec, "configure", 2, MAX_IPC_FRAME_BYTES - 600);
-        let result = supervisor.send_frame_with_timeout(
-            "blocked-writer", &next, Duration::from_millis(40),
-        );
+        let result =
+            supervisor.send_frame_with_timeout("blocked-writer", &next, Duration::from_millis(40));
         assert!(matches!(result, Err(SupervisorError::DeadlineExceeded)));
         assert!(started.elapsed() < Duration::from_secs(1));
         supervisor.stop("blocked-writer").unwrap();
     }
+
     #[test]
     fn outgoing_queue_is_bounded_by_aggregate_bytes() {
         let mut supervisor = WorkerSupervisor::new();
         let spec = fixture_spec("bounded-queue", true);
         supervisor.start(spec.clone()).unwrap();
         for sequence in 1..=4 {
-            let kind = if sequence == 1 { "initialize" } else { "configure" };
+            let kind = if sequence == 1 {
+                "initialize"
+            } else {
+                "configure"
+            };
             let payload = outbound_test_frame(&spec, kind, sequence, MAX_IPC_FRAME_BYTES - 600);
             let result = supervisor.send_frame_with_timeout(
-                "bounded-queue", &payload, Duration::from_millis(15),
+                "bounded-queue",
+                &payload,
+                Duration::from_millis(15),
             );
             assert!(matches!(result, Err(SupervisorError::DeadlineExceeded)));
         }
         let overflow = outbound_test_frame(&spec, "get_status", 5, MAX_IPC_FRAME_BYTES - 600);
         let result = supervisor.send_frame_with_timeout(
-            "bounded-queue", &overflow, Duration::from_millis(15),
+            "bounded-queue",
+            &overflow,
+            Duration::from_millis(15),
         );
         assert!(matches!(result, Err(SupervisorError::QueueFull)));
         supervisor.stop("bounded-queue").unwrap();
     }
+
     #[test]
     fn rejects_duplicate_and_unsafe_worker_specs() {
         let mut supervisor = WorkerSupervisor::new();
