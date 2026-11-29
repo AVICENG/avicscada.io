@@ -11,6 +11,14 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
@@ -401,6 +409,331 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
     return response;
 }
 
+
+
+static uint64_t modbus_monotonic_ms(void) {
+#ifdef _WIN32
+    return (uint64_t)GetTickCount64();
+#else
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+    return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
+#endif
+}
+
+static int modbus_socket_read_exact(int fd, uint8_t *buffer, size_t length,
+                                    uint64_t deadline_ms) {
+    size_t done = 0;
+    while (done < length) {
+        uint64_t now = modbus_monotonic_ms();
+        if (now == 0 || now >= deadline_ms) return 0;
+        uint64_t remaining = deadline_ms - now;
+        fd_set read_set;
+        FD_ZERO(&read_set);
+#ifdef _WIN32
+        SOCKET socket_fd = (SOCKET)(uintptr_t)fd;
+        FD_SET(socket_fd, &read_set);
+#else
+        FD_SET(fd, &read_set);
+#endif
+        struct timeval timeout = {
+            .tv_sec = (long)(remaining / 1000u),
+            .tv_usec = (long)((remaining % 1000u) * 1000u)
+        };
+#ifdef _WIN32
+        int ready = select(0, &read_set, NULL, NULL, &timeout);
+#else
+        int ready = select(fd + 1, &read_set, NULL, NULL, &timeout);
+#endif
+        if (ready <= 0) return 0;
+#ifdef _WIN32
+        int received = recv(socket_fd, (char *)buffer + done,
+                            (int)(length - done), 0);
+#else
+        ssize_t received = recv(fd, buffer + done, length - done, 0);
+#endif
+        if (received <= 0) return 0;
+        done += (size_t)received;
+    }
+    return 1;
+}
+
+static int modbus_rtu_read_exact(int fd, uint8_t *buffer, size_t length,
+                                uint64_t deadline_ms) {
+    size_t done = 0;
+#ifdef _WIN32
+    intptr_t raw_handle = _get_osfhandle(fd);
+    if (raw_handle == -1) return 0;
+    HANDLE serial_handle = (HANDLE)raw_handle;
+    while (done < length) {
+        uint64_t now = modbus_monotonic_ms();
+        if (now == 0 || now >= deadline_ms) return 0;
+        uint64_t remaining = deadline_ms - now;
+        COMMTIMEOUTS previous_timeouts;
+        if (!GetCommTimeouts(serial_handle, &previous_timeouts)) return 0;
+        COMMTIMEOUTS bounded_timeouts = previous_timeouts;
+        bounded_timeouts.ReadIntervalTimeout = MAXDWORD;
+        bounded_timeouts.ReadTotalTimeoutMultiplier = 0;
+        bounded_timeouts.ReadTotalTimeoutConstant =
+            (DWORD)(remaining > MAXDWORD - 1u ? MAXDWORD - 1u : remaining);
+        if (!SetCommTimeouts(serial_handle, &bounded_timeouts)) return 0;
+        DWORD received = 0;
+        BOOL read_ok = ReadFile(serial_handle, buffer + done,
+                                (DWORD)(length - done), &received, NULL);
+        (void)SetCommTimeouts(serial_handle, &previous_timeouts);
+        if (!read_ok || received == 0) return 0;
+        done += (size_t)received;
+    }
+#else
+    while (done < length) {
+        uint64_t now = modbus_monotonic_ms();
+        if (now == 0 || now >= deadline_ms) return 0;
+        uint64_t remaining = deadline_ms - now;
+        fd_set read_set;
+        FD_ZERO(&read_set);
+        FD_SET(fd, &read_set);
+        struct timeval timeout = {
+            .tv_sec = (long)(remaining / 1000u),
+            .tv_usec = (long)((remaining % 1000u) * 1000u)
+        };
+        int ready = select(fd + 1, &read_set, NULL, NULL, &timeout);
+        if (ready <= 0) return 0;
+        ssize_t received = read(fd, buffer + done, length - done);
+        if (received <= 0) return 0;
+        done += (size_t)received;
+    }
+#endif
+    return 1;
+}
+
+static uint16_t modbus_rtu_crc16(const uint8_t *data, size_t length) {
+    uint16_t crc = 0xFFFF;
+    for (size_t i = 0; i < length; ++i) {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; ++bit)
+            crc = (crc & 1u) ? (uint16_t)((crc >> 1) ^ 0xA001u)
+                             : (uint16_t)(crc >> 1);
+    }
+    return crc;
+}
+
+/* Receive one complete MEI response without libmodbus's fixed-length
+ * confirmation parser (which treats byte 2B/0E as a byte-count response). */
+static int receive_mei_response(worker_t *w, uint8_t *response,
+                                size_t capacity, int *response_length) {
+    int fd = modbus_get_socket(w->modbus);
+    if (fd < 0) return 0;
+    uint64_t now = modbus_monotonic_ms();
+    if (now == 0) return 0;
+    uint64_t deadline_ms = now + (uint64_t)w->timeout_ms;
+
+    if (strcmp(w->protocol, "modbus-tcp") == 0) {
+        uint8_t mbap[7];
+        if (!modbus_socket_read_exact(fd, mbap, sizeof(mbap), deadline_ms))
+            return 0;
+        uint16_t length = (uint16_t)(((uint16_t)mbap[4] << 8) | mbap[5]);
+        /* libmodbus raw requests use TID zero; validate it rather than
+           accepting a stale response from a previous transaction. */
+        if (mbap[0] != 0 || mbap[1] != 0 || mbap[2] != 0 || mbap[3] != 0
+            || length < 2 || length > capacity)
+            return 0;
+        response[0] = mbap[6];
+        if (!modbus_socket_read_exact(fd, response + 1, length - 1,
+                                      deadline_ms))
+            return 0;
+        *response_length = (int)length;
+        return 1;
+    }
+
+    /* Read the RTU function first to distinguish exception and MEI frames. */
+    if (capacity < 10 || !modbus_rtu_read_exact(fd, response, 2, deadline_ms))
+        return 0;
+    if (response[1] == 0xAB) {
+        if (!modbus_rtu_read_exact(fd, response + 2, 3, deadline_ms))
+            return 0;
+        uint16_t expected_crc = modbus_rtu_crc16(response, 3);
+        uint16_t actual_crc = (uint16_t)(response[3]
+                                | ((uint16_t)response[4] << 8));
+        if (expected_crc != actual_crc) return 0;
+        *response_length = 5;
+        return 1;
+    }
+    if (response[1] != 0x2B
+        || !modbus_rtu_read_exact(fd, response + 2, 6, deadline_ms))
+        return 0;
+
+    size_t used = 8;
+    uint8_t count = response[7];
+    for (uint8_t i = 0; i < count; ++i) {
+        if (used + 4u > capacity
+            || !modbus_rtu_read_exact(fd, response + used, 2, deadline_ms))
+            return 0;
+        uint8_t value_length = response[used + 1];
+        used += 2;
+        if (used + value_length + 2u > capacity
+            || !modbus_rtu_read_exact(fd, response + used, value_length,
+                                         deadline_ms))
+            return 0;
+        used += value_length;
+    }
+    if (!modbus_rtu_read_exact(fd, response + used, 2, deadline_ms))
+        return 0;
+    uint16_t expected_crc = modbus_rtu_crc16(response, used);
+    uint16_t actual_crc = (uint16_t)(response[used]
+                            | ((uint16_t)response[used + 1] << 8));
+    if (expected_crc != actual_crc) return 0;
+    used += 2;
+    *response_length = (int)used;
+    return 1;
+}
+
+/* Read-only Modbus Encapsulated Interface Transport: Read Device Identification. */
+static json_t *handle_device_identification(worker_t *w, json_t *payload,
+                                            const char **kind) {
+    json_int_t endpoint, unit, timeout, read_code;
+    const char *protocol = get_string(payload, "protocol");
+    if (!protocol || strcmp(protocol, w->protocol) != 0
+        || (strcmp(w->protocol, "modbus-tcp") != 0
+            && strcmp(w->protocol, "modbus-rtu") != 0))
+        return error_payload("PROTOCOL_SCOPE_MISMATCH", "Modbus transport mismatch");
+    if (strcmp(w->protocol, "modbus-tcp") == 0) {
+        const char *host = get_string(payload, "host");
+        if (!host || strcmp(host, w->host) != 0
+            || !get_int(payload, "port", &endpoint) || endpoint != w->port)
+            return error_payload("INVALID_DEVICE_IDENTIFICATION", "TCP endpoint mismatch");
+    } else {
+        const char *port_name = get_string(payload, "serial_port");
+        const char *parity = get_string(payload, "parity");
+        const char *rts = get_string(payload, "rts_mode");
+        if (!rts) rts = "none";
+        if (!port_name || strcmp(port_name, w->serial_port) != 0
+            || !get_int(payload, "baud_rate", &endpoint) || endpoint != w->baud_rate
+            || !parity || parity[0] != w->parity || parity[1] != '\0'
+            || !get_int(payload, "data_bits", &endpoint) || endpoint != w->data_bits
+            || !get_int(payload, "stop_bits", &endpoint) || endpoint != w->stop_bits
+            || strcmp(rts, w->rts_mode) != 0)
+            return error_payload("INVALID_DEVICE_IDENTIFICATION", "RTU serial configuration mismatch");
+    }
+    if (!get_int(payload, "unit_id", &unit) || unit < 0 || unit > 247
+        || (strcmp(w->protocol, "modbus-tcp") == 0 && unit != w->unit_id)
+        || (strcmp(w->protocol, "modbus-rtu") == 0 && !unit_id_allowed(w, (int)unit))
+        || !get_int(payload, "timeout_ms", &timeout) || timeout != w->timeout_ms
+        || !get_int(payload, "read_code", &read_code) || read_code < 1 || read_code > 3)
+        return error_payload("INVALID_DEVICE_IDENTIFICATION", "Invalid Unit ID, timeout or read code");
+    if (!connect_modbus(w)) {
+        close_modbus(w); *kind = "read_error";
+        return error_payload("CONNECTION_FAILED", "libmodbus connection failed");
+    }
+    if (modbus_set_slave(w->modbus, (int)unit) == -1) {
+        close_modbus(w); *kind = "read_error";
+        return error_payload("UNIT_ID_FAILED", "Cannot select Unit ID");
+    }
+
+    json_t *objects = json_array();
+    uint8_t cursor = 0;
+    int pages = 0;
+    int complete = 0;
+    uint8_t conformity = 0;
+    while (!complete && pages < 16) {
+        uint8_t request[5] = {(uint8_t)unit, 0x2B, 0x0E, (uint8_t)read_code, cursor};
+        uint8_t response[MODBUS_MAX_ADU_LENGTH];
+        if (modbus_send_raw_request(w->modbus, request, 5) < 0) {
+            int err = errno; close_modbus(w); json_decref(objects);
+            char message[128]; snprintf(message, sizeof(message), "MEI send failed (errno=%d)", err);
+            *kind = "read_error"; return error_payload("MODBUS_DEVICE_ID_FAILED", message);
+        }
+        int received = 0;
+        if (!receive_mei_response(w, response, sizeof(response), &received)) {
+            int err = errno; close_modbus(w); json_decref(objects);
+            char message[128]; snprintf(message, sizeof(message), "MEI full-frame receive/CRC failed (errno=%d)", err);
+            *kind = "read_error"; return error_payload("MODBUS_DEVICE_ID_FAILED", message);
+        }
+        int header = 1;
+        int end = received - (strcmp(w->protocol, "modbus-rtu") == 0 ? 2 : 0);
+        if (header < 1 || end < header + 2
+            || (response[header] != 0x2B && response[header] != 0xAB)) {
+            close_modbus(w); json_decref(objects); *kind = "read_error";
+            return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Invalid MEI frame or function");
+        }
+        if (response[header] == 0xAB) {
+            close_modbus(w); json_decref(objects); *kind = "read_error";
+            return error_payload("MODBUS_DEVICE_ID_UNSUPPORTED", "Device returned a Modbus exception for MEI 0x2B");
+        }
+        if (response[0] != (uint8_t)unit) {
+            close_modbus(w); json_decref(objects); *kind = "read_error";
+            return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Response Unit ID does not match request");
+        }
+        if (end < header + 7 || response[header + 1] != 0x0E
+            || response[header + 2] != (uint8_t)read_code) {
+            close_modbus(w); json_decref(objects); *kind = "read_error";
+            return error_payload("MODBUS_DEVICE_ID_MALFORMED", "MEI type/read code mismatch");
+        }
+        conformity = response[header + 3];
+        uint8_t more = response[header + 4];
+        uint8_t next_id = response[header + 5];
+        uint8_t count = response[header + 6];
+        if (more != 0 && more != 0xFF) {
+            close_modbus(w); json_decref(objects); *kind = "read_error";
+            return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Invalid more-follows flag");
+        }
+        size_t pos = (size_t)header + 7u;
+        for (uint8_t i = 0; i < count; ++i) {
+            if (pos + 2u > (size_t)end) {
+                close_modbus(w); json_decref(objects); *kind = "read_error";
+                return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Truncated object header");
+            }
+            uint8_t object_id = response[pos++];
+            uint8_t length = response[pos++];
+            if (pos + length > (size_t)end || json_array_size(objects) >= 128u) {
+                close_modbus(w); json_decref(objects); *kind = "read_error";
+                return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Truncated/excessive object data");
+            }
+            for (size_t j = 0; j < json_array_size(objects); ++j) {
+                json_t *prior = json_array_get(objects, j);
+                if (json_integer_value(json_object_get(prior, "object_id")) == object_id) {
+                    close_modbus(w); json_decref(objects); *kind = "read_error";
+                    return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Duplicate object identifier");
+                }
+            }
+            for (uint8_t j = 0; j < length; ++j) {
+                if (response[pos + j] < 0x20 || response[pos + j] > 0x7E) {
+                    close_modbus(w); json_decref(objects); *kind = "read_error";
+                    return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Non-printable object string");
+                }
+            }
+            json_t *item = json_pack("{s:i,s:s#}", "object_id", (int)object_id,
+                                     "value", (const char *)&response[pos], (size_t)length);
+            if (!item || json_array_append_new(objects, item) != 0) {
+                if (item) json_decref(item);
+                close_modbus(w); json_decref(objects); *kind = "read_error";
+                return error_payload("OUT_OF_MEMORY", "Cannot store MEI object");
+            }
+            pos += length;
+        }
+        if (pos != (size_t)end) {
+            close_modbus(w); json_decref(objects); *kind = "read_error";
+            return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Unexpected trailing MEI bytes");
+        }
+        ++pages;
+        if (more == 0) complete = 1;
+        else if (count == 0 || next_id <= cursor) {
+            close_modbus(w); json_decref(objects); *kind = "read_error";
+            return error_payload("MODBUS_DEVICE_ID_MALFORMED", "MEI continuation cursor did not advance");
+        } else cursor = next_id;
+    }
+    if (!complete) {
+        close_modbus(w); json_decref(objects); *kind = "read_error";
+        return error_payload("MODBUS_DEVICE_ID_LIMIT", "MEI response exceeded 16 pages");
+    }
+    json_t *result = json_pack("{s:i,s:i,s:i,s:i,s:o,s:s}",
+        "unit_id", (int)unit, "read_code", (int)read_code,
+        "conformity", (int)conformity, "pages", pages,
+        "objects", objects, "transport", w->protocol);
+    json_t *out = json_pack("{s:b,s:o}", "transport_ok", 1, "result", result);
+    *kind = "device_identification_result";
+    return out;
+}
+
 static json_t *make_response(worker_t *w, json_t *request, const char *kind, json_t *payload) {
     json_t *response = json_deep_copy(request);
     if (!response) return NULL;
@@ -520,6 +853,10 @@ configure_done:
         if (!w->started) response_payload = error_payload("DRIVER_NOT_RUNNING", "Worker is not running");
         else if (contains_secret_key(payload)) response_payload = error_payload("SECRET_IN_REQUEST", "Secret field rejected");
         else response_payload = handle_read(w, payload, &response_kind);
+    } else if (strcmp(kind, "read_device_identification") == 0) {
+        if (!w->started) response_payload = error_payload("DRIVER_NOT_RUNNING", "Worker is not running");
+        else if (contains_secret_key(payload)) response_payload = error_payload("SECRET_IN_REQUEST", "Secret field rejected");
+        else response_payload = handle_device_identification(w, payload, &response_kind);
     } else if (strcmp(kind, "stop") == 0) {
         w->started = 0; close_modbus(w); response_kind = "status";
         response_payload = json_pack("{s:s,s:b}", "state", "STOPPED", "write_supported", 0);

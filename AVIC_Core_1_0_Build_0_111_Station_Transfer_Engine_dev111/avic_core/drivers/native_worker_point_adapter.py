@@ -96,6 +96,39 @@ class NativeWorkerPointAdapter:
             timeout_seconds=self._worker_timeout,
         )
 
+    def read_device_identification(self, unit_id: int | None = None,
+                                   read_code: int = 1) -> dict[str, Any]:
+        """Read basic/regular/extended MEI 0x2B/0x0E identity via the C Worker."""
+        if isinstance(read_code, bool) or not isinstance(read_code, int) or read_code not in (1, 2, 3):
+            raise NativeWorkerConfigurationError("Modbus MEI read_code must be 1 (basic), 2 (regular), or 3 (extended)")
+        selected_unit = self._config.get("unit_id", 1) if unit_id is None else unit_id
+        if isinstance(selected_unit, bool) or not isinstance(selected_unit, int) or not 0 <= selected_unit <= 247:
+            raise NativeWorkerConfigurationError("Modbus Unit ID must be in range 0..247 for TCP or 1..247 for RTU")
+        if self.protocol == "modbus-rtu" and selected_unit not in set(self._config.get("unit_ids", [])):
+            raise NativeWorkerConfigurationError("Requested Unit ID is outside the configured RTU bus allowlist")
+        request = {
+            "protocol": self.protocol,
+            "unit_id": selected_unit,
+            "timeout_ms": int(float(self._config.get("timeout", 2.0)) * 1000),
+            "read_code": read_code,
+        }
+        if self.protocol == "modbus-tcp":
+            request.update({"host": self._config["host"], "port": int(self._config.get("port", 502))})
+        else:
+            request.update({
+                "serial_port": self._config["serial_port"],
+                "baud_rate": int(self._config["baud_rate"]),
+                "parity": self._config["parity"],
+                "data_bits": int(self._config.get("data_bits", 8)),
+                "stop_bits": int(self._config.get("stop_bits", 1)),
+                "rts_mode": self._config.get("rts_mode", "none"),
+            })
+        result = self._worker.read_device_identification(request)
+        payload = result.get("result")
+        if not isinstance(payload, dict) or not isinstance(payload.get("objects"), list):
+            raise NativeWorkerConfigurationError("C Worker returned an invalid Modbus MEI result")
+        return payload
+
     def _schedule_restart_retry(self, now: float) -> None:
         delays = (0.25, 0.5, 1.0)
         delay = delays[self._restart_attempts] if self._restart_attempts < len(delays) else 60.0
