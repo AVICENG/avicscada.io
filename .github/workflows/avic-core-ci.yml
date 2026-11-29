@@ -17,11 +17,12 @@ on:
 permissions:
   contents: read
 
-# One workflow run at a time across this repository.
-# Keep the active matrix running; newer commits replace only the pending run.
-# Matrix jobs inside the active run are capped at 20.
+# Isolate pull-request runs so independent C/Rust workstreams do not
+# cancel or indefinitely queue each other's acceptance matrices.
+# Push/manual runs remain grouped by ref; PR runs are grouped by PR number.
 concurrency:
-  group: avic-core-ci-global
+  group: avic-core-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   test-matrix:
