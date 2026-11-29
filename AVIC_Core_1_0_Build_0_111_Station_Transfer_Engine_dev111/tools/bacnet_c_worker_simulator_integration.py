@@ -90,7 +90,7 @@ def main() -> int:
     )
     worker_process = None
     try:
-        time.sleep(0.75)
+        time.sleep(1.5)
         if server_process.poll() is not None:
             output, _ = server_process.communicate()
             raise RuntimeError(f"bacserv failed to start: {output[-4000:]}")
@@ -117,6 +117,7 @@ def main() -> int:
             "protocol": "bacnet-ip", "host": local_ipv4, "port": 47808,
             "local_port": local_port, "device_instance": 123,
             "timeout_ms": 3000,
+            "interface_name": iface, "interface_ipv4": local_ipv4,
         })
         assert r["kind"] == "configured", r
         r = exchange(worker_process, scope, 3, "start", {})
