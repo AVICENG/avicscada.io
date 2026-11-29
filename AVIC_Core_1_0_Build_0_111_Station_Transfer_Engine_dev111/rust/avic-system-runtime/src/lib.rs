@@ -1943,9 +1943,10 @@ mod tests {
     #[test]
     fn startup_deadline_fences_only_the_worker_that_never_reaches_ready() {
         let mut supervisor = WorkerSupervisor::new();
-        supervisor
-            .start(fixture_spec("startup-hung", true))
-            .unwrap();
+        let mut hung_spec = fixture_spec("startup-hung", true);
+        hung_spec.restart.initial_backoff = Duration::from_millis(100);
+        hung_spec.restart.maximum_backoff = Duration::from_millis(200);
+        supervisor.start(hung_spec).unwrap();
         supervisor
             .start(fixture_spec("startup-healthy", true))
             .unwrap();
@@ -1972,7 +1973,7 @@ mod tests {
             WorkerLifecycleState::Starting
         );
 
-        thread::sleep(Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(120));
         let second = supervisor.watchdog_tick();
         assert!(second.iter().any(|event| {
             event.worker_id == "startup-hung" && event.action == WatchdogAction::ProcessSpawned
