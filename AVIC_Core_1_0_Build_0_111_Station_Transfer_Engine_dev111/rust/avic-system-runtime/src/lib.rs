@@ -1875,6 +1875,7 @@ mod tests {
         worker.accept_inbound_frame(&frame).unwrap();
 
         assert_eq!(worker.lifecycle_state(), WorkerLifecycleState::Ready);
+        assert!(worker.startup_deadline.is_none());
         assert!(worker.outstanding_requests.is_empty());
         assert_eq!(worker.status().unwrap().state, WorkerState::Ready);
         supervisor.stop("ready-worker").unwrap();
@@ -1985,6 +1986,13 @@ mod tests {
             WorkerLifecycleState::Starting
         );
         assert_eq!(supervisor.status("startup-hung").unwrap().restart_count, 1);
+        assert_eq!(supervisor.generation("startup-hung").unwrap(), 2);
+        assert!(supervisor
+            .workers
+            .get("startup-hung")
+            .unwrap()
+            .startup_deadline
+            .is_some_and(|deadline| deadline > Instant::now()));
         assert_eq!(
             supervisor.lifecycle_state("startup-healthy").unwrap(),
             WorkerLifecycleState::Starting
