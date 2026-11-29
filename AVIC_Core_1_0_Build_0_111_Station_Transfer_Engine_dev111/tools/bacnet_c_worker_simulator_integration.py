@@ -122,7 +122,24 @@ def main() -> int:
         r = exchange(worker_process, scope, 3, "start", {})
         assert r["kind"] == "status" and r["payload"]["state"] == "RUNNING", r
 
-        ack = exchange(worker_process, scope, 4, "read", {
+        discovered = exchange(worker_process, scope, 4, "discover", {
+            "timeout_ms": 1500, "max_results": 16,
+            "low_limit": 123, "high_limit": 123,
+        })
+        if discovered["kind"] != "discovery_result":
+            raise RuntimeError(f"BACnet C Worker Who-Is failed: {discovered}")
+        devices = discovered["payload"].get("devices", [])
+        target = next((item for item in devices if item.get("device_instance") == 123), None)
+        if target is None:
+            raise RuntimeError(f"bacserv Device Instance 123 not found by C Who-Is: {devices}")
+        if target.get("ip") != local_ipv4 or target.get("port") != 47808:
+            raise RuntimeError(f"Who-Is returned incorrect source endpoint: {target}")
+        if not isinstance(target.get("vendor_id"), int) or not 0 <= target["vendor_id"] <= 65535:
+            raise RuntimeError(f"Who-Is returned invalid Vendor ID: {target}")
+        print("actual_c_worker_who_is_i_am=passed")
+        print(f"discovered_device={target}")
+
+        ack = exchange(worker_process, scope, 5, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 77, "timeout_ms": 3000,
         })
@@ -142,7 +159,7 @@ def main() -> int:
             raise RuntimeError(f"actual C Worker did not preserve BACnet Error: {error}")
         print("actual_c_worker_read_property_error=passed")
 
-        stopped = exchange(worker_process, scope, 6, "shutdown", {})
+        stopped = exchange(worker_process, scope, 7, "shutdown", {})
         assert stopped["payload"]["shutdown"] is True, stopped
         worker_process.stdin.close()
         exit_code = worker_process.wait(timeout=5)
