@@ -24,6 +24,8 @@
 #include "bacnet/basic/service/h_iam.h"
 #include "bacnet/basic/service/h_apdu.h"
 #include "bacnet/basic/service/s_rp.h"
+#include "bacnet/basic/service/s_whois.h"
+#include "bacnet/iam.h"
 #include "bacnet/basic/tsm/tsm.h"
 #include "bacnet/basic/sys/mstimer.h"
 #include "bacnet/basic/npdu/h_npdu.h"
@@ -48,6 +50,49 @@ static int read_state;
 static uint8_t read_data[MAX_VALUE_BYTES];
 static unsigned read_data_length;
 static unsigned read_error_class, read_error_code, read_abort_reason, read_reject_reason;
+
+#define MAX_DISCOVERED_DEVICES 128u
+typedef struct {
+    uint32_t device_instance;
+    unsigned max_apdu;
+    int segmentation;
+    uint16_t vendor_id;
+    BACNET_ADDRESS address;
+} discovered_device_t;
+static discovered_device_t discovered_devices[MAX_DISCOVERED_DEVICES];
+static size_t discovered_count;
+static unsigned discovered_overflow;
+
+static void collect_i_am(uint8_t *service_request, uint16_t service_len, BACNET_ADDRESS *src) {
+    uint32_t device_instance = 0;
+    unsigned max_apdu = 0;
+    int segmentation = 0;
+    uint16_t vendor_id = 0;
+    if (!src || src->mac_len != 6u ||
+        bacnet_iam_request_decode(service_request, service_len, &device_instance,
+                                  &max_apdu, &segmentation, &vendor_id) <= 0) {
+        return;
+    }
+    for (size_t i = 0; i < discovered_count; ++i) {
+        if (discovered_devices[i].device_instance == device_instance) {
+            discovered_devices[i].max_apdu = max_apdu;
+            discovered_devices[i].segmentation = segmentation;
+            discovered_devices[i].vendor_id = vendor_id;
+            discovered_devices[i].address = *src;
+            return;
+        }
+    }
+    if (discovered_count >= MAX_DISCOVERED_DEVICES) {
+        discovered_overflow++;
+        return;
+    }
+    discovered_devices[discovered_count].device_instance = device_instance;
+    discovered_devices[discovered_count].max_apdu = max_apdu;
+    discovered_devices[discovered_count].segmentation = segmentation;
+    discovered_devices[discovered_count].vendor_id = vendor_id;
+    discovered_devices[discovered_count].address = *src;
+    discovered_count++;
+}
 
 static int read_exact(FILE *stream, uint8_t *buffer, size_t length) {
     size_t done = 0;
@@ -206,7 +251,7 @@ static int start_stack(worker_t *w) {
     if(setenv("BACNET_IP_PORT",port,1)!=0)return 0;
 #endif
     Device_Set_Object_Instance_Number(BACNET_MAX_INSTANCE); Device_Init(NULL); address_init();
-    apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_AM,handler_i_am_bind);
+    apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_AM,collect_i_am);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROPERTY,ack_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY,error_handler);
     apdu_set_abort_handler(abort_handler); apdu_set_reject_handler(reject_handler);
@@ -281,6 +326,76 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
     if(read_state==-5)return error_payload("BACNET_TSM_TIMEOUT","BACnet transaction timed out in TSM");
     return error_payload("BACNET_TIMEOUT_OR_MALFORMED_ACK","No valid ReadProperty ACK before deadline");
 }
+static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
+    json_int_t low = -1, high = -1, timeout = (json_int_t)w->timeout_ms;
+    json_int_t max_devices = (json_int_t)MAX_DISCOVERED_DEVICES;
+    if ((json_object_get(p, "low_limit") && !intval(p, "low_limit", &low)) ||
+        (json_object_get(p, "high_limit") && !intval(p, "high_limit", &high)) ||
+        (json_object_get(p, "timeout_ms") && !intval(p, "timeout_ms", &timeout)) ||
+        (json_object_get(p, "max_devices") && !intval(p, "max_devices", &max_devices)) ||
+        low < -1 || high < -1 ||
+        (low >= 0 && low > (json_int_t)BACNET_MAX_INSTANCE) ||
+        (high >= 0 && high > (json_int_t)BACNET_MAX_INSTANCE) ||
+        (low >= 0 && high >= 0 && low > high) ||
+        timeout < 100 || timeout > 30000 || max_devices < 1 ||
+        max_devices > (json_int_t)MAX_DISCOVERED_DEVICES ||
+        (unsigned)timeout != w->timeout_ms) {
+        *kind = "discovery_error";
+        return error_payload("INVALID_DISCOVERY", "Who-Is limits, timeout or max_devices are invalid");
+    }
+
+    discovered_count = 0;
+    discovered_overflow = 0;
+    Send_WhoIs((int32_t)low, (int32_t)high);
+
+    unsigned waits = (unsigned)((timeout + 99) / 100);
+    unsigned maintenance_ms = 0;
+    for (unsigned i = 0; i < waits; ++i) {
+        BACNET_ADDRESS source = {0};
+        uint8_t rx[MAX_MPDU] = {0};
+        uint16_t n = datalink_receive(&source, rx, MAX_MPDU, 100u);
+        if (n > 0) npdu_handler(&source, rx, n);
+        tsm_timer_milliseconds(100u);
+        maintenance_ms += 100u;
+        if (maintenance_ms >= 1000u) {
+            datalink_maintenance_timer((uint16_t)(maintenance_ms / 1000u));
+            maintenance_ms %= 1000u;
+        }
+        if (discovered_count >= (size_t)max_devices) break;
+    }
+
+    json_t *devices = json_array();
+    if (!devices) {
+        *kind = "discovery_error";
+        return error_payload("OUT_OF_MEMORY", "Could not allocate BACnet discovery result");
+    }
+    for (size_t i = 0; i < discovered_count; ++i) {
+        const discovered_device_t *d = &discovered_devices[i];
+        char address[32];
+        snprintf(address, sizeof(address), "%u.%u.%u.%u",
+                 d->address.mac[0], d->address.mac[1],
+                 d->address.mac[2], d->address.mac[3]);
+        unsigned port = ((unsigned)d->address.mac[4] << 8) | d->address.mac[5];
+        json_t *item = json_pack("{s:i,s:s,s:i,s:i,s:i,s:i}",
+            "device_instance", (int)d->device_instance,
+            "address", address, "port", (int)port,
+            "max_apdu", (int)d->max_apdu,
+            "segmentation", d->segmentation,
+            "vendor_id", (int)d->vendor_id);
+        if (!item || json_array_append_new(devices, item) != 0) {
+            if (item) json_decref(item);
+            json_decref(devices);
+            *kind = "discovery_error";
+            return error_payload("OUT_OF_MEMORY", "Could not build BACnet discovery result");
+        }
+    }
+    json_t *result = json_pack("{s:o,s:i,s:i}",
+        "devices", devices, "discovered_count", (int)discovered_count,
+        "overflow_count", (int)discovered_overflow);
+    *kind = "device_discovery_result";
+    return result;
+}
+
 static int process(worker_t *w,json_t *r,int *exit_after) {
     const char *kind=strval(r,"kind"),*contract=strval(r,"contract");
     json_int_t version,seq;json_t *p=json_object_get(r,"payload");
@@ -318,6 +433,10 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read(w,p,&out_kind);
+    } else if(!strcmp(kind,"discover")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_discover(w,p,&out_kind);
     } else if(!strcmp(kind,"stop")){if(w->started)stop_stack(w);w->started=0;out_kind="status";out=json_pack("{s:s,s:b}","state","STOPPED","write_supported",0);}
     else if(!strcmp(kind,"get_status")){out_kind="status";out=json_pack("{s:s,s:b,s:b}","state",w->started?"RUNNING":"STOPPED","configured",w->configured,"write_supported",0);}
     else if(!strcmp(kind,"shutdown")){if(w->started)stop_stack(w);w->started=0;*exit_after=1;out_kind="status";out=json_pack("{s:s,s:b}","state","STOPPED","shutdown",1);}
