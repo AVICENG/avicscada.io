@@ -830,6 +830,9 @@ pub struct WorkerSupervisor {
 }
 
 impl WorkerSupervisor {
+    /// Create an ephemeral Supervisor for tests and single-process embedding only.
+    /// Production hosts must use `new_with_state_dir` to prevent split ownership
+    /// and stale generation reuse after a process restart.
     pub fn new() -> Self {
         Self {
             workers: BTreeMap::new(),
