@@ -305,6 +305,7 @@ impl ManagedWorker {
                 if let Some(containment) = self.containment.as_ref() {
                     containment.terminate(&mut self.child).map_err(SupervisorError::Stop)?;
                 }
+                self.containment.take();
                 self.last_exit = Some(exit);
                 if self.lifecycle_state != WorkerLifecycleState::Exited {
                     self.transition_to(WorkerLifecycleState::Exited)?;
