@@ -56,6 +56,8 @@ Heartbeat ACK должен формироваться основным IPC comma
 - MQTT callback/writer thread не может самостоятельно продлевать lease. Он может продолжать сетевые callback-и, но heartbeat подтверждается только главным IPC loop.
 - Heartbeat разрешён только после успешного initialize/READY; до READY действует отдельный startup deadline.
 - Heartbeat не выполняет сетевой запрос к контроллеру, не меняет point quality и не выдаёт GOOD.
+- Rust scheduler отправляет heartbeat только когда нет обычных outstanding requests. Во время допустимой длительной protocol operation (например, BACnet ReadProperty с timeout до 30 s) отзывчивость контролируется её собственным response deadline; 15-секундный heartbeat lease не должен прерывать штатную операцию.
+- После завершения обычного request heartbeat scheduler возобновляет проверку IPC responsiveness. Heartbeat ACK, отправленный до следующей команды, принимается общим inbound dispatcher.
 
 Так мы различаем:
 1. процесс жив;
