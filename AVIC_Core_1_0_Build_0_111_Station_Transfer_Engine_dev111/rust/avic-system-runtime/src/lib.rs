@@ -613,6 +613,9 @@ impl ManagedWorker {
     }
 
     fn close_io_threads(&mut self) -> Result<(), SupervisorError> {
+        // Never expose buffered frames after stop, quarantine or generation teardown.
+        self.inbound_mailbox.clear();
+        self.inbound_mailbox_bytes = 0;
         // Release manager-owned channels before waiting for any I/O thread.
         self.outbound.take();
         self.inbound.take();
