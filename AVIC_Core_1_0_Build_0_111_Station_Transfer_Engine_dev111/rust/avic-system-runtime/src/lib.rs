@@ -841,8 +841,9 @@ impl WorkerSupervisor {
     /// Open an exclusive, durable Supervisor owner for one installation state directory.
     /// The lock remains held until this WorkerSupervisor is dropped.
     pub fn new_with_state_dir(state_dir: impl AsRef<Path>) -> Result<Self, SupervisorError> {
-        let lock = SupervisorEpochLock::acquire(state_dir.as_ref())
-            .map_err(|error| SupervisorError::Ipc(format!("Supervisor state lock/epoch failed: {error}")))?;
+        let lock = SupervisorEpochLock::acquire(state_dir.as_ref()).map_err(|error| {
+            SupervisorError::Ipc(format!("Supervisor state lock/epoch failed: {error}"))
+        })?;
         let supervisor_epoch = lock.epoch();
         Ok(Self {
             workers: BTreeMap::new(),
@@ -861,8 +862,11 @@ impl WorkerSupervisor {
             return Err(SupervisorError::DuplicateWorker(spec.id));
         }
         let id = spec.id.clone();
-        let initial_generation = WorkerGeneration::new(((self.supervisor_epoch as u64) << 32) | 1)
-            .ok_or_else(|| SupervisorError::Ipc("invalid initial worker generation".to_owned()))?;
+        let initial_generation =
+            WorkerGeneration::new(((self.supervisor_epoch as u64) << 32) | 1)
+                .ok_or_else(|| {
+                    SupervisorError::Ipc("invalid initial worker generation".to_owned())
+                })?;
         let mut worker = ManagedWorker::spawn(spec, initial_generation)?;
         let status = worker.status()?;
         self.workers.insert(id, worker);
