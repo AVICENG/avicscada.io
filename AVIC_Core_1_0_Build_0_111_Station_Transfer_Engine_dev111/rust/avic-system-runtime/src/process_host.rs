@@ -439,6 +439,8 @@ fn windows_spawn(
         || !create_pipe(&mut parent_stdout, &mut child_stdout)
         || !create_pipe(&mut parent_stderr, &mut child_stderr)
     {
+        // Capture the CreatePipe error before CloseHandle can overwrite it.
+        let error = io::Error::last_os_error();
         for handle in [
             child_stdin,
             parent_stdin,
@@ -453,7 +455,7 @@ fn windows_spawn(
                 }
             }
         }
-        return Err(io::Error::last_os_error());
+        return Err(error);
     }
 
     let child_stdin = Owned::new(child_stdin)?;
@@ -541,19 +543,7 @@ fn windows_spawn(
     startup.StartupInfo.hStdError = child_stderr.raw();
     startup.lpAttributeList = attribute_list;
 
-    let mut command_line: Vec<u16> = Vec::new();
-    append_windows_arg(&mut command_line, path.as_os_str());
-    for arg in args {
-        command_line.push(32);
-        append_windows_arg(&mut command_line, arg);
-    }
-    command_line.push(0);
-
-    let application: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let (application, mut command_line) = build_windows_command_line(path, args)?;
 
     let environment = windows_environment_block();
     let mut process_info: PROCESS_INFORMATION = unsafe { zeroed() };
@@ -582,15 +572,24 @@ fn windows_spawn(
     drop(child_stderr);
 
     let mut in_job = 0;
-    if unsafe { IsProcessInJob(process.raw(), job.raw(), &mut in_job) } == 0 || in_job == 0 {
+    let membership_result =
+        unsafe { IsProcessInJob(process.raw(), job.raw(), &mut in_job) };
+    let membership_error = if membership_result == 0 {
+        Some(io::Error::last_os_error())
+    } else if in_job == 0 {
+        Some(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Worker was not verified in Job Object before ResumeThread",
+        ))
+    } else {
+        None
+    };
+    if let Some(error) = membership_error {
         unsafe {
             TerminateProcess(process.raw(), 1);
             WaitForSingleObject(process.raw(), 5000);
         }
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Worker was not verified in Job Object before ResumeThread",
-        ));
+        return Err(error);
     }
 
     let previous_suspend_count = unsafe { ResumeThread(primary_thread.raw()) };
@@ -630,6 +629,49 @@ fn windows_spawn(
         },
         containment,
     ))
+}
+
+#[cfg(windows)]
+fn build_windows_command_line(
+    path: &Path,
+    args: &[OsString],
+) -> io::Result<(Vec<u16>, Vec<u16>)> {
+    use std::os::windows::ffi::OsStrExt;
+
+    const MAX_COMMAND_LINE_UNITS: usize = 32_767;
+
+    let mut application: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if application.contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "worker application path contains an embedded NUL",
+        ));
+    }
+
+    let mut command_line = Vec::new();
+    append_windows_arg(&mut command_line, path.as_os_str());
+    for arg in args {
+        if arg.encode_wide().any(|unit| unit == 0) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "worker argument contains an embedded NUL",
+            ));
+        }
+        command_line.push(32);
+        append_windows_arg(&mut command_line, arg);
+    }
+
+    // CreateProcessW's command line limit includes its terminating NUL.
+    if command_line.len() >= MAX_COMMAND_LINE_UNITS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "worker command line exceeds the Windows 32767 UTF-16 unit limit",
+        ));
+    }
+
+    application.push(0);
+    command_line.push(0);
+    Ok((application, command_line))
 }
 
 #[cfg(windows)]
@@ -796,6 +838,127 @@ mod tests {
         );
         assert_eq!(
             VerifiedExecutable::verify(&executable, "not-a-sha256")
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_job_close_kills_worker_descendants() {
+        use std::ffi::OsString;
+        use std::thread;
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+        };
+
+        let executable = Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+        let pid_file = std::env::temp_dir().join(format!(
+            "avic-supervisor-grandchild-{}-{}.pid",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let pid_file_text = pid_file.to_string_lossy().replace('\\'', "''");
+        let script = format!(
+            "$child = Start-Process -FilePath \"$PSHOME\\\\powershell.exe\" -ArgumentList '-NoProfile -Command \\"Start-Sleep -Seconds 60\\"' -PassThru; [System.IO.File]::WriteAllText('{pid_file_text}', $child.Id.ToString()); while ($true) {{ Start-Sleep -Seconds 1 }}"
+        );
+
+        let (mut worker, containment) = WorkerProcess::spawn(
+            executable,
+            &[
+                OsString::from("-NoProfile"),
+                OsString::from("-Command"),
+                OsString::from(script),
+            ],
+        )
+        .unwrap();
+
+        let start_deadline = Instant::now() + Duration::from_secs(5);
+        while !pid_file.exists() {
+            assert!(
+                Instant::now() < start_deadline,
+                "Worker did not create grandchild PID file"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        let grandchild_pid: u32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let grandchild = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, grandchild_pid) };
+        assert!(
+            !grandchild.is_null(),
+            "could not open Worker descendant process: {}",
+            io::Error::last_os_error()
+        );
+        assert_eq!(
+            unsafe { WaitForSingleObject(grandchild, 0) },
+            WAIT_TIMEOUT,
+            "grandchild exited before Job Object close"
+        );
+        assert!(worker.try_wait().unwrap().is_none());
+
+        drop(containment);
+
+        let worker_deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if worker.try_wait().unwrap().is_some() {
+                break;
+            }
+            assert!(
+                Instant::now() < worker_deadline,
+                "Worker survived closing the Job Object"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        let descendant_deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match unsafe { WaitForSingleObject(grandchild, 0) } {
+                WAIT_OBJECT_0 => break,
+                WAIT_TIMEOUT => assert!(
+                    Instant::now() < descendant_deadline,
+                    "Worker descendant survived closing the Job Object"
+                ),
+                _ => panic!(
+                    "WaitForSingleObject on Worker descendant failed: {}",
+                    io::Error::last_os_error()
+                ),
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        unsafe {
+            CloseHandle(grandchild);
+        }
+        let _ = std::fs::remove_file(pid_file);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_command_line_rejects_nul_and_overflow() {
+        use std::os::windows::ffi::OsStringExt;
+
+        let executable = Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+        let embedded_nul = OsString::from_wide(&[65, 0, 66]);
+        assert_eq!(
+            build_windows_command_line(executable, &[embedded_nul])
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+
+        let oversized = OsString::from("x".repeat(32_767));
+        assert_eq!(
+            build_windows_command_line(executable, &[oversized])
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::InvalidInput
