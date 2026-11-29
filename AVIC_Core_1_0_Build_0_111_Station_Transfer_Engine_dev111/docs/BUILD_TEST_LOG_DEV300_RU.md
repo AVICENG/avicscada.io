@@ -71,3 +71,9 @@
 - Добавлены тесты read-once: успешные значения, Status_Flags quality, недоступность диагностики → UNCERTAIN, дубликаты point IDs и предел 40 точек.
 - Локальный pytest и компиляция C в этой сессии не выполнялись. GitHub CI и simulator/hardware acceptance пока не подтверждены.
 - Нельзя объявлять DEV300–302 принятыми или удалять Python implementation до зелёного Windows/Linux CI, C simulator и реального контроллера.
+
+### DEV302 — дополнительная регрессия
+- Обновлён `test_network_api_dev27.py`: BACnet Discovery API тестирует DriverManager C Worker путь, а не Python `BacnetIpClient`.
+- Обновлён `test_engineering_tree_values_dev39.py`: ручное чтение точек тестируется через C-backed `read_bacnet_points_once`.
+- Обновлён routed-unicast тест DEV92 для C-backed инспекции.
+- В актуальном `avic_core/ui/app.py` прямых вызовов `BacnetIpClient`, `BacnetIpNetworkConfig`, `DiscoveryPolicy` и `BacnetDeviceInspector` не осталось. Legacy Python BACnet implementation, экспорт из network package и unit tests пока сохранены; удаление будет отдельным этапом после runtime consumer audit и CI.
