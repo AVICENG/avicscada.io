@@ -365,9 +365,15 @@ impl ManagedWorker {
         }
         let outstanding_ids: std::collections::BTreeSet<String> =
             self.outstanding_requests.keys().cloned().collect();
-        envelope
-            .validate_inbound_correlation(&outstanding_ids)
-            .map_err(SupervisorError::Ipc)?;
+        if let Err(error) = envelope.validate_inbound_correlation(&outstanding_ids) {
+            if self.lifecycle_state == WorkerLifecycleState::Starting
+                || self.lifecycle_state == WorkerLifecycleState::Recovering
+                || envelope.kind == "ready"
+            {
+                return Err(SupervisorError::HandshakeRejected(error));
+            }
+            return Err(SupervisorError::Ipc(error));
+        }
 
         if self.lifecycle_state == WorkerLifecycleState::Starting
             || self.lifecycle_state == WorkerLifecycleState::Recovering
@@ -513,22 +519,27 @@ impl ManagedWorker {
     }
 
     fn quarantine(&mut self) -> Result<(), SupervisorError> {
-        if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+        if self.lifecycle_state == WorkerLifecycleState::Quarantined {
+            return Ok(());
+        }
+        if self.child.try_wait().map_err(SupervisorError::Wait)?.is_none() {
             if let Some(containment) = self.containment.as_ref() {
                 containment
                     .terminate(&mut self.child)
                     .map_err(SupervisorError::Stop)?;
-            } else if self.child.try_wait().map_err(SupervisorError::Wait)?.is_none() {
+            } else {
                 self.child.kill().map_err(SupervisorError::Stop)?;
             }
-            self.containment.take();
-            self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
-            self.close_io_threads()?;
-            self.outstanding_requests.clear();
-            self.initialize_correlation_id = None;
-            self.stopped = true;
-            self.transition_to(WorkerLifecycleState::Quarantined)?;
         }
+        // Mark quarantine before joining I/O threads. Even if cleanup hits its
+        // bounded join deadline, the watchdog must never restart an untrusted Worker.
+        self.transition_to(WorkerLifecycleState::Quarantined)?;
+        self.stopped = true;
+        self.containment.take();
+        self.outstanding_requests.clear();
+        self.initialize_correlation_id = None;
+        self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
+        self.close_io_threads()?;
         Ok(())
     }
 
