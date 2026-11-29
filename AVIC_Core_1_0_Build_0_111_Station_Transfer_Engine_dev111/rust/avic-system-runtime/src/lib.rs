@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -302,6 +302,13 @@ impl ManagedWorker {
         }
         let delay = self.spec.restart.backoff(self.restart_count);
         thread::sleep(delay);
+        // The previous child has exited. Close its writer channel and join the
+        // writer before replacing process-owned resources.
+        self.outbound.take();
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+        self.inbound.take();
         let (child, outbound, outbound_bytes, writer, inbound, stderr_tail) =
             spawn_child_io(&self.spec)?;
         self.child = child;
@@ -798,6 +805,38 @@ mod tests {
         let exhausted = supervisor.restart_if_exited("exits").unwrap();
         assert_eq!(exhausted.state, WorkerState::RestartLimitReached);
         assert_eq!(exhausted.restart_count, 1);
+    }
+
+    #[test]
+    fn send_to_non_reading_worker_returns_deadline_instead_of_blocking_control_thread() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec("blocked-writer", true)).unwrap();
+        let payload = vec![b'x'; MAX_IPC_FRAME_BYTES];
+        let started = Instant::now();
+        let result = supervisor.send_frame_with_timeout(
+            "blocked-writer", &payload, Duration::from_millis(40)
+        );
+        assert!(matches!(result, Err(SupervisorError::DeadlineExceeded)));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        supervisor.stop("blocked-writer").unwrap();
+    }
+
+    #[test]
+    fn outgoing_queue_is_bounded_by_aggregate_bytes() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec("bounded-queue", true)).unwrap();
+        let payload = vec![b'q'; MAX_IPC_FRAME_BYTES];
+        for _ in 0..4 {
+            let result = supervisor.send_frame_with_timeout(
+                "bounded-queue", &payload, Duration::from_millis(15)
+            );
+            assert!(matches!(result, Err(SupervisorError::DeadlineExceeded)));
+        }
+        let overflow = supervisor.send_frame_with_timeout(
+            "bounded-queue", &payload, Duration::from_millis(15)
+        );
+        assert!(matches!(overflow, Err(SupervisorError::QueueFull)));
+        supervisor.stop("bounded-queue").unwrap();
     }
 
     #[test]
