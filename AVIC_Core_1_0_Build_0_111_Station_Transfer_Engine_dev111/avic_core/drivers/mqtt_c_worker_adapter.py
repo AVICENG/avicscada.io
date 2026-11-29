@@ -297,6 +297,13 @@ class MqttCWorkerPointAdapter:
                     or not diagnostics.get("started", True)
                     or diagnostics.get("reader_failed", False)
                     or self._reader_failure_seen):
+                # Do not push the retry deadline forward on every failed poll.
+                # Once the deadline expires, attempt recovery before scheduling
+                # another backoff interval.
+                if self._next_restart_at and time.monotonic() >= self._next_restart_at:
+                    self._restart_worker_if_due()
+                    next_health_check = time.monotonic() + 10.0
+                    continue
                 self._schedule_restart(diagnostics.get("failure_reason") or "MQTT Worker process exited or was fenced")
                 if self._stop.wait(min(0.25, max(0.0, self._next_restart_at - time.monotonic()))):
                     break
