@@ -105,3 +105,31 @@ CI run №1175 остановил Linux Rust job на `cargo fmt --check`. Пр�
 Добавлены явные переходы в `QUARANTINED` из STARTING, READY, DEGRADED, UNRESPONSIVE, RECOVERING и BACKOFF. Добавлен тест, проверяющий эти переходы и запрещающий выход из карантина напрямую в READY. Выход из карантина возможен только через DISABLED и отдельную последующую регистрацию.
 
 **Ограничение:** это по-прежнему policy graph. Он ещё не подключён к ManagedWorker, реальному READY handshake или обработчику identity mismatch. Код тестов добавлен, но пока не считается прошедшим до CI.
+
+
+## DEV311–DEV312 — подключение lifecycle policy к ManagedWorker, 29.11.2026
+
+### DEV311: runtime теперь отражает lifecycle и generation
+
+Ранее `lifecycle.rs` был отдельным policy-модулем. В DEV311 он подключён к фактическому `ManagedWorker`:
+- после spawn Worker переходит REGISTERED → STARTING;
+- успешный запуск процесса **не** переводит Worker в READY;
+- обнаружение завершения процесса фиксирует EXITED;
+- restart проходит через BACKOFF → STARTING;
+- штатная остановка проходит через STOPPING → STOPPED;
+- исчерпание restart budget фиксирует FAILED_LOCKOUT;
+- публичные методы `lifecycle_state()` и `generation()` позволяют прочитать эти значения.
+
+Generation увеличивается на каждом новом процессе и не допускает переполнения. Добавлены runtime-тесты для start/stop, restart, поколения 1 → 2 и lockout.
+
+### DEV312: terminal lockout
+
+Исправлены граничные сценарии:
+- FAILED_LOCKOUT стабилен при повторном status/restart request;
+- повторный restart не пытается незаконно перевести FAILED_LOCKOUT обратно в EXITED;
+- generation exhaustion переводит Worker в FAILED_LOCKOUT;
+- stop разрешён для EXITED, BACKOFF, FAILED_LOCKOUT и QUARANTINED.
+
+**Ограничения:** READY handshake пока не реализован; lifecycle не подтверждает готовность протокольного стека. Generation пока не добавлен в IPC framing со стороны Supervisor, не используется для отбрасывания входящих stale frames и не связан с heartbeat/watchdog. Native process containment и verified executable digest остаются отдельными задачами.
+
+**Тестовый статус:** тесты добавлены, но локально не запускались в этой среде. Требуется Linux + Windows CI: fmt, test, clippy и полная регрессия. DEV311–312 не считать принятыми до зелёного CI.
