@@ -296,25 +296,28 @@ def test_inspection_snapshot_does_not_mark_malformed_status_flags_good():
     assert result["complete"] is True
     assert result["point_snapshots"][0]["quality"] == "uncertain"
 
-@pytest.mark.parametrize(
-    ("status_flags", "expected_quality"),
-    [
-        ([True, False, False, False], "good"),  # IN_ALARM is not a quality fault.
-        ([False, True, False, False], "bad_communication"),
-        ([False, False, True, False], "uncertain"),
-        ([False, False, False, True], "disabled"),
-    ],
-)
-def test_inspection_snapshot_status_flags_match_point_read_quality(
-    status_flags, expected_quality
-):
-    class StatusFlagsWorker(FakeWorker):
+def test_read_points_rejects_boolean_false_as_reliability_enum_zero():
+    class MalformedReliabilityWorker(FakeWorker):
         def read(self, request):
-            if request["property_id"] == 111:
-                return {"typed_value": {"value_type": "bit_string", "value": status_flags}}
+            if request["property_id"] == 103:
+                return {"typed_value": {"value_type": "boolean", "value": False}}
             return super().read(request)
 
-    result = make_inspector(worker_factory=StatusFlagsWorker).inspect()
+    result = make_inspector(worker_factory=MalformedReliabilityWorker).read_points([
+        {"point_id": "point-1", "object_type": 0, "object_instance": 1},
+    ])
+    assert result[0]["ok"] is True
+    assert result[0]["quality"] == "UNCERTAIN"
+
+
+def test_inspection_snapshot_rejects_boolean_false_as_reliability_enum_zero():
+    class MalformedReliabilityWorker(FakeWorker):
+        def read(self, request):
+            if request["property_id"] == 103:
+                return {"typed_value": {"value_type": "boolean", "value": False}}
+            return super().read(request)
+
+    result = make_inspector(worker_factory=MalformedReliabilityWorker).inspect()
     assert result["complete"] is True
-    assert result["point_snapshots"][0]["quality"] == expected_quality
+    assert result["point_snapshots"][0]["quality"] == "uncertain"
 

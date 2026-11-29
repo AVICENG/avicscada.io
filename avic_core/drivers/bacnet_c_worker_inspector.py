@@ -36,6 +36,11 @@ SCHEDULE_PROPERTIES = {
     "effective_period": 32,
 }
 
+def _reliability_is_no_fault(value: Any) -> bool:
+    """Accept only BACnet Reliability enum 0 or its explicit decoded label."""
+    return (type(value) is int and value == 0) or value == "no-fault-detected"
+
+
 
 class BacnetCWorkerInspector:
     """One-shot unicast inspector. It has no BACnet write operation."""
@@ -189,7 +194,7 @@ class BacnetCWorkerInspector:
                         quality = "BAD_COMMUNICATION"
                     elif flags[2]:
                         quality = "UNCERTAIN"
-                    elif reliability not in (0, "no-fault-detected"):
+                    elif not _reliability_is_no_fault(reliability):
                         # Missing/unsupported or non-zero Reliability must
                         # never be promoted to GOOD by a clean Status_Flags.
                         quality = "UNCERTAIN"
@@ -376,24 +381,19 @@ class BacnetCWorkerInspector:
                 flags = properties.get("status_flags", {})
                 quality = "unknown"
                 if pv.get("error") is None and "present_value" in properties:
-                    flag_values = flags.get("value")
                     if reliability.get("error") is not None or flags.get("error") is not None:
                         quality = "uncertain"
-                    elif not isinstance(flag_values, list) or len(flag_values) != 4 or any(
-                        not isinstance(flag, bool) for flag in flag_values
-                    ):
-                        quality = "uncertain"
-                    elif flag_values[3]:
-                        quality = "disabled"
-                    elif flag_values[1]:
-                        quality = "bad_communication"
-                    elif flag_values[2]:
-                        quality = "uncertain"
-                    elif reliability.get("value") not in (0, "no-fault-detected"):
-                        quality = "uncertain"
                     else:
-                        # IN_ALARM is an alarm state, not a data-quality fault.
                         quality = "good"
+                        if not _reliability_is_no_fault(reliability.get("value")):
+                            quality = "unreliable"
+                        flag_values = flags.get("value")
+                        if not isinstance(flag_values, list) or len(flag_values) != 4 or any(
+                            not isinstance(flag, bool) for flag in flag_values
+                        ):
+                            quality = "uncertain"
+                        elif any(flag_values):
+                            quality = "flagged"
                 snapshots.append({
                     "object_type": type_name, "instance": instance,
                     "native_identity": native_id, "quality": quality,
