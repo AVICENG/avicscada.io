@@ -288,17 +288,29 @@ fn spawn_child_io(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(SupervisorError::Spawn)?;
-    let stdin = child.stdin.take().ok_or_else(|| {
-        SupervisorError::Ipc("worker stdin pipe was not created".to_owned())
-    })?;
-    let mut stdout = child.stdout.take().ok_or_else(|| {
-        SupervisorError::Ipc("worker stdout pipe was not created".to_owned())
-    })?;
-    let mut stderr = child.stderr.take().ok_or_else(|| {
-        SupervisorError::Ipc("worker stderr pipe was not created".to_owned())
-    })?;
+    let stdin = match child.stdin.take() {
+        Some(pipe) => pipe,
+        None => return Err(abort_spawned_child(
+            child,
+            "worker stdin pipe was not created",
+        )),
+    };
+    let mut stdout = match child.stdout.take() {
+        Some(pipe) => pipe,
+        None => return Err(abort_spawned_child(
+            child,
+            "worker stdout pipe was not created",
+        )),
+    };
+    let mut stderr = match child.stderr.take() {
+        Some(pipe) => pipe,
+        None => return Err(abort_spawned_child(
+            child,
+            "worker stderr pipe was not created",
+        )),
+    };
     let (sender, receiver) = mpsc::sync_channel(IPC_QUEUE_CAPACITY);
-    thread::Builder::new()
+    if let Err(error) = thread::Builder::new()
         .name(format!("avic-worker-{}-stdout", spec.id))
         .spawn(move || {
             loop {
@@ -316,14 +328,34 @@ fn spawn_child_io(
                 }
             }
         })
-        .map_err(|error| SupervisorError::Ipc(format!("stdout reader spawn failed: {error}")))?;
-    thread::Builder::new()
+    {
+        return Err(abort_spawned_child(
+            child,
+            &format!("stdout reader spawn failed: {error}"),
+        ));
+    }
+    if let Err(error) = thread::Builder::new()
         .name(format!("avic-worker-{}-stderr", spec.id))
         .spawn(move || {
             let _ = io::copy(&mut stderr, &mut io::sink());
         })
-        .map_err(|error| SupervisorError::Ipc(format!("stderr drainer spawn failed: {error}")))?;
+    {
+        return Err(abort_spawned_child(
+            child,
+            &format!("stderr drainer spawn failed: {error}"),
+        ));
+    }
     Ok((child, Arc::new(Mutex::new(stdin)), receiver))
+}
+
+/// A child must never be orphaned when its pipe setup is only partially
+/// successful. Killing it closes the pipes and lets any already-started
+/// reader thread observe EOF; wait reaps the process before returning.
+fn abort_spawned_child(mut child: Child, detail: &str) -> SupervisorError {
+    let _ = child.kill();
+    let _ = child.wait();
+    SupervisorError::Ipc(detail.to_owned())
+}
 }
 
 fn validate_spec(spec: &WorkerSpec) -> Result<(), SupervisorError> {
