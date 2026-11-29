@@ -93,7 +93,7 @@ def test_mqtt_paho_c_worker_negotiates_supervisor_ready_and_keeps_legacy_client(
         return response
 
     try:
-        ready = exchange("initialize", 1, {"handshake_version": 1})
+        ready = exchange("initialize", 1, {"handshake_version": 1, "driver_id": "mqtt"})
         assert ready.kind == "ready"
         assert ready.payload == {
             "driver_id": "mqtt",
