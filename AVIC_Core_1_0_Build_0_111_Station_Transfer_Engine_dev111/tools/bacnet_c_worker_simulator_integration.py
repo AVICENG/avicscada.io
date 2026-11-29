@@ -81,7 +81,7 @@ def main() -> int:
     server_env = os.environ.copy()
     server_env.update({
         "BACNET_IFACE": iface, "BACNET_IP_PORT": "47808",
-        "BACNET_IP_BROADCAST_PORT": "47808",
+        "BACNET_IP_BROADCAST_PORT": "47808", "BACNET_IP_DEBUG": "1",
     })
     server_process = subprocess.Popen(
         [str(server), "123", "AVIC-C-Worker-Integration"],
@@ -102,6 +102,7 @@ def main() -> int:
         worker_env.update({
             "BACNET_IFACE": iface,
             "BACNET_IP_BROADCAST_PORT": "47808",
+            "BACNET_IP_DEBUG": "1",
         })
         scope = {
             "installation_id": "install-bacnet-c-integration",
@@ -135,6 +136,13 @@ def main() -> int:
         devices = discovered["payload"].get("devices", [])
         target = next((item for item in devices if item.get("device_instance") == 123), None)
         if target is None:
+            if worker_process.poll() is None:
+                worker_process.terminate()
+            try:
+                _, worker_error = worker_process.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                worker_process.kill()
+                _, worker_error = worker_process.communicate(timeout=3)
             if server_process.poll() is None:
                 server_process.terminate()
             try:
@@ -142,10 +150,14 @@ def main() -> int:
             except subprocess.TimeoutExpired:
                 server_process.kill()
                 server_output, _ = server_process.communicate(timeout=3)
+            worker_diagnostics = (
+                worker_error.decode("utf-8", "replace") if worker_error else ""
+            )
             raise RuntimeError(
                 "bacserv Device Instance 123 not found by C Who-Is: "
                 f"{devices}; interface={iface}/{local_ipv4}; "
                 f"worker_local_port={local_port}; "
+                f"worker_bacnet_debug={worker_diagnostics[-3000:]}; "
                 f"bacserv_output={(server_output or '')[-3000:]}"
             )
         if target.get("ip") != local_ipv4 or target.get("port") != 47808:
