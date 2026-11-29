@@ -135,17 +135,18 @@ def main() -> int:
         devices = discovered["payload"].get("devices", [])
         target = next((item for item in devices if item.get("device_instance") == 123), None)
         if target is None:
-            server_output = ""
-            if server_process.stdout is not None:
-                try:
-                    server_output = server_process.stdout.read(4000)
-                except (OSError, ValueError):
-                    server_output = "<bacserv output unavailable>"
+            if server_process.poll() is None:
+                server_process.terminate()
+            try:
+                server_output, _ = server_process.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                server_process.kill()
+                server_output, _ = server_process.communicate(timeout=3)
             raise RuntimeError(
                 "bacserv Device Instance 123 not found by C Who-Is: "
                 f"{devices}; interface={iface}/{local_ipv4}; "
                 f"worker_local_port={local_port}; "
-                f"bacserv_output={server_output[-3000:]}"
+                f"bacserv_output={(server_output or '')[-3000:]}"
             )
         if target.get("ip") != local_ipv4 or target.get("port") != 47808:
             raise RuntimeError(f"Who-Is returned incorrect source endpoint: {target}")
