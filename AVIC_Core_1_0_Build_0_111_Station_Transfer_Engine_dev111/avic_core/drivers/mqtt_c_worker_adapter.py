@@ -21,6 +21,8 @@ class MqttCWorkerPointAdapter:
     """Read-only MQTT event consumer; no MQTT publish/control API is exposed."""
 
     MAX_PAYLOAD_BYTES = 262_144
+    MAX_RESTART_ATTEMPTS = 6
+    CIRCUIT_BREAKER_COOLDOWN_SECONDS = 300.0
 
     def __init__(
         self, *, worker_command, core, driver_instance_id: str,
@@ -66,6 +68,9 @@ class MqttCWorkerPointAdapter:
         self._worker_generation = int(generation)
         self._worker_timeout = float(timeout_seconds)
         self._worker = self._create_worker()
+        self._orphaned_workers: list[NativeDriverWorker] = []
+        self._reader_failure_seen = False
+        self._circuit_open_until = 0.0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.RLock()
@@ -90,28 +95,60 @@ class MqttCWorkerPointAdapter:
             timeout_seconds=self._worker_timeout,
         )
 
+    @staticmethod
+    def _worker_process_alive(worker: Any) -> bool:
+        """Fail closed unless diagnostics positively confirm process termination."""
+        diagnostics = getattr(worker, "diagnostics", None)
+        if not callable(diagnostics):
+            return True
+        try:
+            state = diagnostics()
+        except Exception:
+            return True
+        return not isinstance(state, dict) or bool(state.get("process_alive", True))
+
     def _schedule_restart(self, detail: str) -> None:
         now = time.monotonic()
-        self._last_restart_error = detail[:1024]
-        self._connected = False
+        # Preserve the first actionable failure reason during an active backoff.
+        # Repeated health polls must not overwrite a more specific orphan/reap
+        # failure with the generic "process exited" observation.
         if self._next_restart_at > now:
             return
+        self._last_restart_error = detail[:1024]
+        self._connected = False
         self._mark_all(self._PointQuality.BAD_COMMUNICATION, self._last_restart_error)
+        if self._restart_attempts >= self.MAX_RESTART_ATTEMPTS:
+            self._circuit_open_until = now + self.CIRCUIT_BREAKER_COOLDOWN_SECONDS
+            self._next_restart_at = self._circuit_open_until
+            self._last_restart_error = (
+                f"MQTT Worker circuit breaker open for {self.CIRCUIT_BREAKER_COOLDOWN_SECONDS:.0f}s: "
+                f"{detail}"
+            )[:1024]
+            return
         delay = min(60.0, float(2 ** min(self._restart_attempts, 6)))
         self._restart_attempts += 1
         self._next_restart_at = now + delay
 
     def _restart_worker_if_due(self) -> bool:
-        if self._stop.is_set() or time.monotonic() < self._next_restart_at:
+        now = time.monotonic()
+        if self._stop.is_set() or now < self._next_restart_at:
+            return False
+        self._orphaned_workers = [
+            worker for worker in self._orphaned_workers if self._worker_process_alive(worker)
+        ]
+        if self._orphaned_workers:
+            self._schedule_restart("orphan MQTT Worker process may still be alive; restart withheld")
             return False
         previous = self._worker
         try:
             previous.close()
         except Exception as exc:
-            if previous.diagnostics().get("process_alive", False):
-                self._schedule_restart(f"previous Worker could not be reaped; restart withheld: {type(exc).__name__}: {exc}")
+            if self._worker_process_alive(previous):
+                self._schedule_restart(
+                    f"previous Worker could not be reaped; restart withheld: {type(exc).__name__}: {exc}"
+                )
                 return False
-        if previous.diagnostics().get("process_alive", False):
+        if self._worker_process_alive(previous):
             self._schedule_restart("previous Worker process remains alive; restart withheld")
             return False
         self._worker_generation += 1
@@ -119,26 +156,50 @@ class MqttCWorkerPointAdapter:
         try:
             candidate.start(self._worker_config)
         except Exception as exc:
+            close_error = None
             try:
                 candidate.close()
-            except Exception:
-                pass
+            except Exception as close_exc:
+                close_error = close_exc
+            if self._worker_process_alive(candidate):
+                detail = f"; close failed: {type(close_error).__name__}: {close_error}" if close_error else ""
+                failure = (
+                    "Worker restart failed and candidate termination is unconfirmed; restart withheld: "
+                    f"{type(exc).__name__}: {exc}{detail}"
+                )
+                # Publish the actionable failure before exposing the orphan in
+                # diagnostics; readers must never observe orphan_count > 0 with
+                # only the earlier generic process-exit reason.
+                self._last_restart_error = failure[:1024]
+                self._orphaned_workers.append(candidate)
+                self._schedule_restart(failure)
+                return False
             self._schedule_restart(f"Worker restart failed: {type(exc).__name__}: {exc}")
             return False
         self._worker = candidate
+        self._reader_failure_seen = False
         self._restart_count += 1
         self._restart_attempts = 0
         self._next_restart_at = 0.0
+        self._circuit_open_until = 0.0
         self._last_restart_error = None
         self._last_restart_at = time.monotonic()
         self._connected = False
         return True
-
     def start(self) -> None:
         with self._lock:
             if self._started:
                 return
-            self._worker.start(self._worker_config)
+            try:
+                self._worker.start(self._worker_config)
+            except Exception:
+                try:
+                    self._worker.close()
+                except Exception:
+                    pass
+                if self._worker_process_alive(self._worker):
+                    self._orphaned_workers.append(self._worker)
+                raise
             self._stop.clear()
             self._thread = threading.Thread(
                 target=self._consume_events, name=f"avic-mqtt-c-{self.driver_instance_id[:8]}",
@@ -234,8 +295,23 @@ class MqttCWorkerPointAdapter:
     def _consume_events(self) -> None:
         next_health_check = time.monotonic() + 10.0
         while not self._stop.is_set():
-            diagnostics = self._worker.diagnostics()
-            if not diagnostics.get("process_alive", False) or not diagnostics.get("started", True):
+            try:
+                diagnostics = self._worker.diagnostics()
+            except Exception as exc:
+                diagnostics = {}
+                self._reader_failure_seen = True
+                self._schedule_restart(f"Worker diagnostics failed: {type(exc).__name__}: {exc}")
+            if (not diagnostics.get("process_alive", False)
+                    or not diagnostics.get("started", True)
+                    or diagnostics.get("reader_failed", False)
+                    or self._reader_failure_seen):
+                # Do not push the retry deadline forward on every failed poll.
+                # Once the deadline expires, attempt recovery before scheduling
+                # another backoff interval.
+                if self._next_restart_at and time.monotonic() >= self._next_restart_at:
+                    self._restart_worker_if_due()
+                    next_health_check = time.monotonic() + 10.0
+                    continue
                 self._schedule_restart(diagnostics.get("failure_reason") or "MQTT Worker process exited or was fenced")
                 if self._stop.wait(min(0.25, max(0.0, self._next_restart_at - time.monotonic()))):
                     break
@@ -245,6 +321,7 @@ class MqttCWorkerPointAdapter:
             try:
                 event = self._worker.next_event(timeout_seconds=0.25)
             except Exception as exc:
+                self._reader_failure_seen = True
                 self._schedule_restart(f"{type(exc).__name__}: {exc}")
                 continue
             if event is None:
@@ -261,6 +338,7 @@ class MqttCWorkerPointAdapter:
                             self._worker.close()
                         except Exception:
                             pass
+                        self._reader_failure_seen = True
                         self._schedule_restart(f"health probe failed: {type(exc).__name__}: {exc}")
                         continue
                     next_health_check = time.monotonic() + 10.0
@@ -305,7 +383,7 @@ class MqttCWorkerPointAdapter:
 
     def stop(self) -> None:
         with self._lock:
-            if not self._started:
+            if not self._started and not self._orphaned_workers:
                 return
             self._stop.set()
             thread = self._thread
@@ -314,13 +392,29 @@ class MqttCWorkerPointAdapter:
             thread.join(timeout=join_timeout)
             if thread.is_alive():
                 raise TimeoutError("MQTT C Worker event consumer did not stop within its bounded shutdown window")
-        self._worker.close()
+        errors = []
+        workers = [self._worker, *self._orphaned_workers]
+        for worker in workers:
+            try:
+                worker.close()
+            except Exception as exc:
+                errors.append(exc)
+            if self._worker_process_alive(worker):
+                errors.append(RuntimeError("MQTT C Worker process termination could not be confirmed"))
+        self._orphaned_workers = [
+            worker for worker in self._orphaned_workers if self._worker_process_alive(worker)
+        ]
+        if errors:
+            raise RuntimeError(
+                "MQTT C Worker shutdown failed: " + "; ".join(
+                    f"{type(exc).__name__}: {exc}" for exc in errors
+                )
+            )
         self._mark_all(self._PointQuality.STALE, "MQTT driver stopped")
         with self._lock:
             self._thread = None
             self._started = False
             self._connected = False
-
     def close(self) -> None:
         self.stop()
 
@@ -339,6 +433,10 @@ class MqttCWorkerPointAdapter:
                 "restart_attempts": self._restart_attempts,
                 "worker_generation": self._worker_generation,
                 "last_restart_error": self._last_restart_error,
+                "circuit_open": time.monotonic() < self._circuit_open_until,
+                "circuit_open_for_seconds": max(0.0, self._circuit_open_until - time.monotonic()),
+                "orphaned_worker_count": len(self._orphaned_workers),
+                "reader_failure_seen": self._reader_failure_seen,
                 "next_retry_in_seconds": max(0.0, self._next_restart_at - time.monotonic()),
             },
             "worker": self._worker.diagnostics(),

@@ -54,3 +54,17 @@ Linux job строит Worker и запускает Mosquitto round-trip до Po
 The DEV268o CI attempt exposed that a background Mosquitto process cannot be started in one workflow step and relied upon in a later step: GitHub-hosted runner cleanup terminates orphan processes between steps. Windows readiness passed, but the following TCP preflight failed with connection refused. Linux also could not open a broker config stored under the workspace path.
 
 The workflow now keeps broker startup, readiness checks, native Worker tests, log collection and broker shutdown in one step on both operating systems. Linux broker config is moved to `/etc/mosquitto/avic-ci.conf` with readable permissions. This is a CI harness correction, not a promotion of MQTT driver status. Reconnect, subscription rejection and soak/fault-injection gates remain open.
+
+
+## DEV291 — восстановление и отказобезопасность supervisor
+
+- Исправлен путь восстановления после IPC reader failure: отказ IPC reader учитывается отдельно от состояния ОС-процесса.
+- Повторный запуск разрешается только после подтверждения завершения предыдущего процесса.
+- Candidate Worker, завершение которого не подтверждено, удерживается как orphan; параллельный второй процесс не запускается.
+- Ошибка health probe переводит Worker в fenced recovery path.
+- Исправлено смещение retry deadline при повторном обнаружении одного отказа.
+- Добавлен circuit breaker: максимум шесть последовательных попыток, затем 300 секунд до пробной попытки.
+- Добавлены diagnostics: orphan worker count, reader failure, circuit breaker state.
+- Регрессионные тесты DEV291 покрывают reader failure, orphan fencing и circuit breaker.
+
+Статус этих изменений — **ожидает полного CI DEV291**. Это не закрывает TLS/SecretStore, queue-overflow fault injection и длительный broker soak.

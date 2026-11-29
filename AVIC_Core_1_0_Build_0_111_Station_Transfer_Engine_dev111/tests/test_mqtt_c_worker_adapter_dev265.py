@@ -18,6 +18,7 @@ class FakeWorker:
         self.started = False
         self.closed = False
         self.config = None
+        self.reader_failed = False
 
     def start(self, config):
         self.config = config
@@ -34,7 +35,7 @@ class FakeWorker:
         self.started = False
 
     def diagnostics(self):
-        return {"started": self.started, "process_alive": self.started}
+        return {"started": self.started, "process_alive": self.started, "reader_failed": self.reader_failed}
 
 
 class FakeRuntime:
@@ -282,3 +283,110 @@ def test_mqtt_worker_process_exit_is_restarted_with_new_generation(monkeypatch):
     assert workers[1].generation == workers[0].generation + 1
     assert workers[1].started is True
     adapter.stop()
+
+
+def test_mqtt_reader_failure_restarts_worker_even_while_process_is_alive(monkeypatch):
+    from avic_core.drivers import mqtt_c_worker_adapter as module
+    import time
+
+    workers = []
+
+    class ReaderFailedWorker(FakeWorker):
+        def next_event(self, timeout_seconds=0):
+            if not self.reader_failed:
+                self.reader_failed = True
+                raise RuntimeError("simulated IPC reader failure")
+            return super().next_event(timeout_seconds)
+
+    def factory(*args, **kwargs):
+        worker = ReaderFailedWorker() if not workers else FakeWorker()
+        workers.append(worker)
+        return worker
+
+    monkeypatch.setattr(module, "NativeDriverWorker", factory)
+    runtime = FakeRuntime()
+    adapter = MqttCWorkerPointAdapter(
+        worker_command=["/absolute/avic-mqtt-c-worker"],
+        core=SimpleNamespace(point_runtime=runtime),
+        driver_instance_id="driver-reader-failure",
+        config={"host": "broker.local", "port": 1883, "protocol": "3.1.1"},
+        bindings=[MqttPointBinding("point-1", "plant/ahu/temp", qos=1)],
+        installation_id="install-1", project_id="project-1",
+        station_id="station-1", generation=10,
+    )
+    adapter.start()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and adapter.diagnostics()["recovery"]["restart_count"] == 0:
+        time.sleep(0.02)
+
+    assert adapter.diagnostics()["recovery"]["restart_count"] == 1
+    assert len(workers) == 2
+    assert workers[0].closed is True
+    assert workers[1].started is True
+    assert adapter.diagnostics()["recovery"]["worker_generation"] == 11
+    adapter.stop()
+
+
+def test_mqtt_failed_restart_retains_live_orphan_and_withholds_next_generation(monkeypatch):
+    from avic_core.drivers import mqtt_c_worker_adapter as module
+    import time
+
+    workers = []
+
+    class OrphanCandidate(FakeWorker):
+        def start(self, config):
+            self.config = config
+            raise RuntimeError("simulated candidate startup failure")
+
+        def close(self):
+            raise RuntimeError("simulated candidate termination failure")
+
+        def diagnostics(self):
+            return {"started": False, "process_alive": True, "reader_failed": True}
+
+    def factory(*args, **kwargs):
+        worker = FakeWorker() if not workers else OrphanCandidate()
+        workers.append(worker)
+        return worker
+
+    monkeypatch.setattr(module, "NativeDriverWorker", factory)
+    runtime = FakeRuntime()
+    adapter = MqttCWorkerPointAdapter(
+        worker_command=["/absolute/avic-mqtt-c-worker"],
+        core=SimpleNamespace(point_runtime=runtime),
+        driver_instance_id="driver-orphan-fence",
+        config={"host": "broker.local", "port": 1883, "protocol": "3.1.1"},
+        bindings=[MqttPointBinding("point-1", "plant/ahu/temp", qos=1)],
+        installation_id="install-1", project_id="project-1",
+        station_id="station-1", generation=20,
+    )
+    adapter.start()
+    workers[0].started = False
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and adapter.diagnostics()["recovery"]["orphaned_worker_count"] == 0:
+        time.sleep(0.02)
+
+    assert len(workers) == 2
+    assert adapter.diagnostics()["recovery"]["orphaned_worker_count"] == 1
+    assert "termination is unconfirmed" in adapter.diagnostics()["recovery"]["last_restart_error"]
+
+    orphan = adapter._orphaned_workers[0]
+    orphan.close = lambda: setattr(orphan, "started", False)
+    orphan.diagnostics = lambda: {
+        "started": False, "process_alive": False, "reader_failed": True,
+    }
+    adapter.stop()
+    assert adapter.diagnostics()["recovery"]["orphaned_worker_count"] == 0
+
+
+def test_mqtt_restart_circuit_breaker_opens_after_bounded_attempts(monkeypatch):
+    adapter, worker, runtime = build_adapter(monkeypatch)
+    adapter._restart_attempts = adapter.MAX_RESTART_ATTEMPTS
+    adapter._next_restart_at = 0.0
+    adapter._schedule_restart("persistent worker failure")
+
+    recovery = adapter.diagnostics()["recovery"]
+    assert recovery["circuit_open"] is True
+    assert recovery["circuit_open_for_seconds"] >= 299
+    assert recovery["restart_attempts"] == adapter.MAX_RESTART_ATTEMPTS
+    assert recovery["next_retry_in_seconds"] >= 299
