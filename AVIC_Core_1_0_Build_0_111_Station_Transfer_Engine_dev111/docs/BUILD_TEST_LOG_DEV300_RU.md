@@ -139,3 +139,24 @@
 - Секреты SNMPv3 должны передаваться из SecretStore по защищённому локальному контракту; запрещено размещать их в argv и логах.
 - Каталог драйверов уточнён: SNMP остаётся PLANNED, не реализованным. Zabbix API/Connector явно исключён из текущего объёма.
 - Проверка: branch-aware чтение архитектурного документа и каталога; тесты и CI не запускались. Реализация SNMP Worker не заявляется.
+
+
+## DEV305 — диагностика Who-Is simulator и явная настройка broadcast port (29.11.2026)
+
+### Причина предыдущего CI failure
+
+Run №1153: Linux C Worker собрался, codec, IPC lifecycle/negative tests и sanitizer прошли. Но actual C Worker simulator acceptance остановился на Who-Is: bacserv Device Instance 123 не обнаружен (пустой список I-Am). Python 3.11/3.12/3.13 jobs на Linux/Windows прошли. Это реальный интеграционный блокер сетевого обмена, не ошибка компиляции.
+
+### Изменения
+
+- В start_stack() C Worker теперь явно задаёт BACNET_IP_BROADCAST_PORT из настроенного удалённого BACnet UDP port (w->port), отдельно от локального BACNET_IP_PORT (ephemeral port Worker). Это устраняет зависимость от неявного default broadcast port и делает endpoint-пару явной.
+- Simulator integration явно передаёт BACNET_IP_BROADCAST_PORT=47808 в окружении Worker.
+- При пустом Who-Is simulator test завершает bacserv и собирает его stdout/stderr вместе с выбранным интерфейсом, IPv4 и локальным портом Worker. Сбор диагностики не блокируется чтением stdout живого процесса.
+
+### Проверки
+
+Изменения C Worker и simulator script сохранены в commits 7fa1d94c19f303c3fd91667a5a863c29e075ca2a, eb79bd4f87a0013cf0cc69bb7fd973d31ef37c48, 32a5042c19971a63686ba55d14530578502bf75b. CI runs №1176/1177 созданы, но на момент записи ещё queued/pending. Исправление не объявляется подтверждённым: требуется actual simulator acceptance на Linux, Windows C build/IPC, Python matrix и sanitizers.
+
+### Следующий шаг
+
+Если Who-Is по-прежнему пустой, использовать сохранённый bacserv output и дополнить acceptance packet capture (UDP Who-Is broadcast и I-Am response), затем исправить конкретную причину интерфейса/адресации. Не ослаблять проверку до простого успешного запуска процесса и не считать BACnet Discovery готовым без реального I-Am.
