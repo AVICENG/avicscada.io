@@ -27,8 +27,8 @@ class FakeWorker:
         index = request.get("array_index")
         values = {
             (8, 1234, 77, None): ("character_string", "AHU Controller"),
-            (8, 1234, 118, None): ("unsigned", 91),
-            (8, 1234, 119, None): ("character_string", "Trend Control Systems"),
+            (8, 1234, 120, None): ("unsigned", 91),
+            (8, 1234, 121, None): ("character_string", "Trend Control Systems"),
             (8, 1234, 70, None): ("character_string", "IQ3"),
             (8, 1234, 44, None): ("character_string", "v4.2"),
             (8, 1234, 76, 0): ("unsigned", 2),
