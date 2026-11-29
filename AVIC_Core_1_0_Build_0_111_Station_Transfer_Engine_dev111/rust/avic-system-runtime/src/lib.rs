@@ -459,7 +459,7 @@ impl ManagedWorker {
                             Ok(item) => Some(item),
                             Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => {
                                 None
-                            },
+                            }
                         }
                     }
                 } else {
