@@ -1374,9 +1374,6 @@ impl WorkerSupervisor {
                         worker.quarantine()?;
                         Err(error)
                     }
-                    Err(SupervisorError::DeadlineExceeded) => {
-                        Err(SupervisorError::DeadlineExceeded)
-                    }
                     Err(error) => {
                         worker.quarantine()?;
                         Err(SupervisorError::Ipc(format!(
@@ -2131,11 +2128,10 @@ mod tests {
         let second = supervisor.watchdog_tick();
         assert!(second
             .iter()
-            .any(|event| { event.action == WatchdogAction::Restarted }));
-        assert_eq!(
-            supervisor.status("watchdog-timeout").unwrap().restart_count,
-            1
-        );
+            .any(|event| { event.action == WatchdogAction::ProcessSpawned }));
+        let status = supervisor.status("watchdog-timeout").unwrap();
+        assert_eq!(status.restart_count, 1);
+        assert_eq!(status.lifecycle, WorkerLifecycleState::Starting);
         supervisor.stop("watchdog-timeout").unwrap();
     }
 
