@@ -193,3 +193,11 @@
 - Это устраняет неоднозначность типов для Windows/Linux компилятора без изменения списка разрешённых переменных окружения.
 - Rustfmt test spacing нормализован; Windows argv regression остаётся в коде.
 - Проверка компиляции, cargo test и Clippy ожидает нового CI на актуальном HEAD.
+
+
+## DEV319.1.4 — отдельный быстрый Rust CI
+
+- Добавлен workflow rust-supervisor-ci.yml для push в runtime/rust-supervisor-dev295 при изменении Rust crate или самого workflow.
+- Он независимо запускает cargo fmt, cargo test --all-targets и cargo clippy --all-targets -- -D warnings на Ubuntu и Windows.
+- Отдельная concurrency group rust-supervisor-${{ github.ref }} не зависит от полной Python/C acceptance matrix. Полный repository CI остаётся обязательным и не заменяется этим быстрым контуром.
+- Результат первого запуска ожидается; до зелёного Linux/Windows CI DEV319.1 не принимается.
