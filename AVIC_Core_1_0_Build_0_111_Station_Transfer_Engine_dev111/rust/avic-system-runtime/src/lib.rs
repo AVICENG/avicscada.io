@@ -697,19 +697,17 @@ impl ManagedWorker {
             .outstanding_requests
             .values()
             .any(|deadline| *deadline <= now);
-        let exit = if response_expired {
-            None
-        } else {
-            self.child.try_wait().map_err(SupervisorError::Wait)?
-        };
+        let exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
         if !startup_expired && !response_expired && exit.is_none() {
             return Ok(None);
         }
 
-        if let Some(containment) = self.containment.as_ref() {
-            containment
-                .terminate(&mut self.child)
-                .map_err(SupervisorError::Stop)?;
+        if exit.is_none() {
+            if let Some(containment) = self.containment.as_ref() {
+                containment
+                    .terminate(&mut self.child)
+                    .map_err(SupervisorError::Stop)?;
+            }
         }
         self.containment.take();
         self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
