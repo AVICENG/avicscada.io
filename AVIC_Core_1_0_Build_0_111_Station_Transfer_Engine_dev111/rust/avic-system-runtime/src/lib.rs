@@ -206,6 +206,8 @@ struct SpawnedWorkerIo {
     outbound: SyncSender<OutboundFrame>,
     outbound_bytes: Arc<AtomicUsize>,
     writer: thread::JoinHandle<()>,
+    stdout_reader: thread::JoinHandle<()>,
+    stderr_drainer: thread::JoinHandle<()>,
     inbound: Receiver<Result<Vec<u8>, String>>,
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
 }
@@ -225,6 +227,8 @@ struct ManagedWorker {
     outbound: Option<SyncSender<OutboundFrame>>,
     outbound_bytes: Arc<AtomicUsize>,
     writer: Option<thread::JoinHandle<()>>,
+    stdout_reader: Option<thread::JoinHandle<()>>,
+    stderr_drainer: Option<thread::JoinHandle<()>>,
     inbound: Option<Receiver<Result<Vec<u8>, String>>>,
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
     lifecycle_state: WorkerLifecycleState,
@@ -245,6 +249,8 @@ impl ManagedWorker {
             outbound: Some(io.outbound),
             outbound_bytes: io.outbound_bytes,
             writer: Some(io.writer),
+            stdout_reader: Some(io.stdout_reader),
+            stderr_drainer: Some(io.stderr_drainer),
             inbound: Some(io.inbound),
             stderr_tail: io.stderr_tail,
             lifecycle_state: WorkerLifecycleState::Registered,
@@ -321,6 +327,24 @@ impl ManagedWorker {
         }
     }
 
+    fn close_io_threads(&mut self) -> Result<(), SupervisorError> {
+        // Drop manager-owned channels first to release blocked readers/writers.
+        self.outbound.take();
+        self.inbound.take();
+        for (name, handle) in [
+            ("stdin writer", self.writer.take()),
+            ("stdout reader", self.stdout_reader.take()),
+            ("stderr drainer", self.stderr_drainer.take()),
+        ] {
+            if let Some(handle) = handle {
+                handle.join().map_err(|_| {
+                    SupervisorError::Ipc(format!("worker {name} thread panicked"))
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     fn stop(&mut self) -> Result<(), SupervisorError> {
         if self.stopped {
             return Ok(());
@@ -335,13 +359,9 @@ impl ManagedWorker {
         } else if self.child.try_wait().map_err(SupervisorError::Wait)?.is_none() {
             self.child.kill().map_err(SupervisorError::Stop)?;
         }
-        self.last_exit = self.child.wait().ok().or(self.last_exit);
+        self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
         self.containment.take();
-        self.outbound.take();
-        self.inbound.take();
-        if let Some(writer) = self.writer.take() {
-            let _ = writer.join();
-        }
+        self.close_io_threads()?;
         self.stopped = true;
         self.transition_to(WorkerLifecycleState::Stopped)?;
         Ok(())
@@ -391,11 +411,7 @@ impl ManagedWorker {
         thread::sleep(delay);
         // The previous child has exited. Close its writer channel and join the
         // writer before replacing process-owned resources.
-        self.outbound.take();
-        if let Some(writer) = self.writer.take() {
-            let _ = writer.join();
-        }
-        self.inbound.take();
+        self.close_io_threads()?;
         self.transition_to(WorkerLifecycleState::Starting)?;
         self.generation = match self.generation.next() {
             Some(generation) => generation,
@@ -418,6 +434,8 @@ impl ManagedWorker {
         self.outbound = Some(io.outbound);
         self.outbound_bytes = io.outbound_bytes;
         self.writer = Some(io.writer);
+        self.stdout_reader = Some(io.stdout_reader);
+        self.stderr_drainer = Some(io.stderr_drainer);
         self.inbound = Some(io.inbound);
         self.stderr_tail = io.stderr_tail;
         self.restart_count += 1;
@@ -516,7 +534,7 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
     };
 
     let (sender, receiver) = mpsc::sync_channel(IPC_QUEUE_CAPACITY);
-    if let Err(error) = thread::Builder::new()
+    let stdout_reader = match thread::Builder::new()
         .name(format!("avic-worker-{}-stdout", spec.id))
         .spawn(move || loop {
             match read_ipc_frame(&mut stdout) {
@@ -531,22 +549,24 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
                     break;
                 }
             }
-        })
-    {
-        drop(outbound_sender);
-        let mut child = child;
-        let _ = containment.terminate(&mut child);
-        let _ = child.wait();
-        drop(containment);
-        let _ = writer.join();
-        return Err(SupervisorError::Ipc(format!(
-            "stdout reader spawn failed: {error}"
-        )));
+        }) {
+        Ok(handle) => handle,
+        Err(error) => {
+            drop(outbound_sender);
+            let mut child = child;
+            let _ = containment.terminate(&mut child);
+            let _ = child.wait();
+            drop(containment);
+            let _ = writer.join();
+            return Err(SupervisorError::Ipc(format!(
+                "stdout reader spawn failed: {error}"
+            )));
+        }
     }
 
     let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_CAPACITY)));
     let tail_writer = Arc::clone(&stderr_tail);
-    if let Err(error) = thread::Builder::new()
+    let stderr_drainer = match thread::Builder::new()
         .name(format!("avic-worker-{}-stderr", spec.id))
         .spawn(move || {
             let mut chunk = [0u8; 1024];
@@ -567,17 +587,21 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
                     }
                 }
             }
-        })
-    {
-        drop(outbound_sender);
-        let mut child = child;
-        let _ = containment.terminate(&mut child);
-        let _ = child.wait();
-        drop(containment);
-        let _ = writer.join();
-        return Err(SupervisorError::Ipc(format!(
-            "stderr drainer spawn failed: {error}"
-        )));
+        }) {
+        Ok(handle) => handle,
+        Err(error) => {
+            drop(outbound_sender);
+            drop(receiver);
+            let mut child = child;
+            let _ = containment.terminate(&mut child);
+            let _ = child.wait();
+            drop(containment);
+            let _ = writer.join();
+            let _ = stdout_reader.join();
+            return Err(SupervisorError::Ipc(format!(
+                "stderr drainer spawn failed: {error}"
+            )));
+        }
     }
     Ok(SpawnedWorkerIo {
         child,
@@ -585,6 +609,8 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         outbound: outbound_sender,
         outbound_bytes,
         writer,
+        stdout_reader,
+        stderr_drainer,
         inbound: receiver,
         stderr_tail,
     })
