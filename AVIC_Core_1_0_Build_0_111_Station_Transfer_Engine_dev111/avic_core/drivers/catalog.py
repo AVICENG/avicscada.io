@@ -98,7 +98,7 @@ BUILTIN_DRIVERS: tuple[DriverCatalogEntry, ...] = (
     DriverCatalogEntry(
         "knxnet-ip", "KNXnet/IP (EIB)", "KNXnet/IP",
         DriverLifecycle.READ_ONLY_TRANSPORT, True,
-        notes="Read-only KNXnet/IP tunnelling and passive GroupValue monitor with explicit group-address/DPT bindings; no GroupValueWrite transmit, ETS import or Routing yet. Python engine is retained; evaluate XKNX as the maintained protocol library before replacing the current transport implementation.",
+        notes="Explicit architecture exception: KNXnet/IP protocol engine remains Python. Read-only tunnelling and passive GroupValue monitor with explicit group-address/DPT bindings; no GroupValueWrite transmit, ETS import or Routing yet. XKNX may be evaluated as a Python library; do not migrate KNX to C/Rust without a separate architecture decision.",
         category=DriverCategory.BUILDING_AUTOMATION, license_feature="driver.knxnet-ip",
     ),
     DriverCatalogEntry(
