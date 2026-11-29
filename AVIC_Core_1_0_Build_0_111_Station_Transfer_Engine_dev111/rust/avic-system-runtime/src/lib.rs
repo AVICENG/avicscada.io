@@ -122,6 +122,7 @@ pub struct RestartPolicy {
     pub max_restarts: u32,
     pub initial_backoff: Duration,
     pub maximum_backoff: Duration,
+    pub startup_timeout: Duration,
     pub heartbeat_interval: Duration,
     pub heartbeat_timeout: Duration,
 }
@@ -132,6 +133,7 @@ impl Default for RestartPolicy {
             max_restarts: 3,
             initial_backoff: Duration::from_millis(250),
             maximum_backoff: Duration::from_secs(10),
+            startup_timeout: Duration::from_secs(15),
             heartbeat_interval: Duration::from_secs(5),
             heartbeat_timeout: Duration::from_secs(15),
         }
@@ -144,6 +146,8 @@ impl RestartPolicy {
             || self.maximum_backoff < self.initial_backoff
             || self.maximum_backoff > Duration::from_secs(300)
             || self.max_restarts > 100
+            || self.startup_timeout < Duration::from_millis(250)
+            || self.startup_timeout > Duration::from_secs(300)
             || self.heartbeat_interval < Duration::from_millis(250)
             || self.heartbeat_interval > Duration::from_secs(60)
             || self.heartbeat_timeout <= self.heartbeat_interval
@@ -302,6 +306,7 @@ struct ManagedWorker {
     initialize_correlation_id: Option<String>,
     heartbeat_pending: Option<String>,
     last_heartbeat_at: Instant,
+    startup_deadline: Option<Instant>,
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
     lifecycle_state: WorkerLifecycleState,
     generation: WorkerGeneration,
@@ -315,6 +320,7 @@ impl ManagedWorker {
     ) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
         let io = spawn_child_io(&spec)?;
+        let startup_deadline = Instant::now() + spec.restart.startup_timeout;
         let mut worker = Self {
             spec,
             child: io.child,
@@ -335,6 +341,7 @@ impl ManagedWorker {
             initialize_correlation_id: None,
             heartbeat_pending: None,
             last_heartbeat_at: Instant::now(),
+            startup_deadline: Some(startup_deadline),
             stderr_tail: io.stderr_tail,
             lifecycle_state: WorkerLifecycleState::Registered,
             generation: initial_generation,
@@ -454,7 +461,13 @@ impl ManagedWorker {
                 .expected_identity
                 .verify_ready(&envelope.worker_id, &ready)
                 .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
+            if self.startup_deadline.is_some_and(|deadline| deadline <= now) {
+                return Err(SupervisorError::HandshakeRejected(
+                    "READY arrived after startup deadline".to_owned(),
+                ));
+            }
             self.transition_to(WorkerLifecycleState::Ready)?;
+            self.startup_deadline = None;
             self.last_heartbeat_at = now;
             self.heartbeat_pending = None;
         } else if envelope.kind == "ready" {
@@ -619,6 +632,7 @@ impl ManagedWorker {
         self.containment.take();
         self.outstanding_requests.clear();
         self.initialize_correlation_id = None;
+        self.startup_deadline = None;
         self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
         self.close_io_threads()?;
         Ok(())
@@ -670,6 +684,10 @@ impl ManagedWorker {
             return Ok(None);
         }
 
+        let startup_expired = matches!(
+            self.lifecycle_state,
+            WorkerLifecycleState::Starting | WorkerLifecycleState::Recovering
+        ) && self.startup_deadline.is_some_and(|deadline| deadline <= now);
         let response_expired = self
             .outstanding_requests
             .values()
@@ -679,7 +697,7 @@ impl ManagedWorker {
         } else {
             self.child.try_wait().map_err(SupervisorError::Wait)?
         };
-        if !response_expired && exit.is_none() {
+        if !startup_expired && !response_expired && exit.is_none() {
             return Ok(None);
         }
 
@@ -696,11 +714,14 @@ impl ManagedWorker {
         self.heartbeat_pending = None;
         self.last_heartbeat_at = Instant::now();
         self.next_restart_at = None;
+        self.startup_deadline = None;
         if self.lifecycle_state != WorkerLifecycleState::Exited {
             self.transition_to(WorkerLifecycleState::Exited)?;
         }
 
-        Ok(Some(if response_expired {
+        Ok(Some(if startup_expired {
+            WatchdogAction::StartupDeadlineExpired
+        } else if response_expired {
             WatchdogAction::ResponseDeadlineExpired
         } else {
             WatchdogAction::ProcessExited
@@ -763,6 +784,7 @@ impl ManagedWorker {
                 self.initialize_correlation_id = None;
                 self.heartbeat_pending = None;
                 self.last_heartbeat_at = Instant::now();
+                self.startup_deadline = Some(Instant::now() + self.spec.restart.startup_timeout);
                 self.stderr_tail = io.stderr_tail;
                 self.last_exit = None;
                 self.next_restart_at = None;
@@ -1143,6 +1165,7 @@ pub enum WatchdogAction {
     Restarted,
     RestartAttemptFailed,
     HeartbeatSent,
+    StartupDeadlineExpired,
     RestartLimitReached,
     Fault,
 }
@@ -1936,6 +1959,7 @@ mod tests {
                 max_restarts: 1,
                 initial_backoff: Duration::from_millis(10),
                 maximum_backoff: Duration::from_millis(20),
+                startup_timeout: Duration::from_secs(5),
                 heartbeat_interval: Duration::from_millis(250),
                 heartbeat_timeout: Duration::from_millis(500),
             },
