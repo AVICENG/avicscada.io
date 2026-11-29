@@ -485,7 +485,10 @@ impl ManagedWorker {
         Ok(())
     }
 
-    fn watchdog_observe(&mut self, now: Instant) -> Result<Option<WatchdogAction>, SupervisorError> {
+    fn watchdog_observe(
+        &mut self,
+        now: Instant,
+    ) -> Result<Option<WatchdogAction>, SupervisorError> {
         if self.stopped
             || matches!(
                 self.lifecycle_state,
@@ -1805,22 +1808,33 @@ mod tests {
             .get_mut("watchdog-send-timeout")
             .unwrap()
             .outstanding_requests
-            .insert("expired-request".into(), Instant::now() - Duration::from_millis(1));
+            .insert(
+                "expired-request".into(),
+                Instant::now() - Duration::from_millis(1),
+            );
 
         let frame = outbound_test_frame(&spec, "initialize", 1, 0);
         assert!(matches!(
             supervisor.send_frame("watchdog-send-timeout", &frame),
             Err(SupervisorError::DeadlineExceeded)
         ));
-        assert!(!supervisor.workers.get("watchdog-send-timeout").unwrap().stopped);
+        assert!(
+            !supervisor
+                .workers
+                .get("watchdog-send-timeout")
+                .unwrap()
+                .stopped
+        );
 
         let events = supervisor.watchdog_tick();
-        assert!(events.iter().any(|event| {
-            event.action == WatchdogAction::ResponseDeadlineExpired
-        }));
+        assert!(events
+            .iter()
+            .any(|event| { event.action == WatchdogAction::ResponseDeadlineExpired }));
         thread::sleep(Duration::from_millis(20));
         let events = supervisor.watchdog_tick();
-        assert!(events.iter().any(|event| event.action == WatchdogAction::Restarted));
+        assert!(events
+            .iter()
+            .any(|event| event.action == WatchdogAction::Restarted));
         supervisor.stop("watchdog-send-timeout").unwrap();
     }
 
