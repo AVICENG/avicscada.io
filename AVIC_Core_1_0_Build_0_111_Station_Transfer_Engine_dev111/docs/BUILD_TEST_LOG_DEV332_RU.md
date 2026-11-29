@@ -2,7 +2,7 @@
 
 Дата: 29.11.2026  
 Ветка: `runtime/supervisor-ready-handshake-dev332`  
-Статус: Rust-реализация внесена; CI ожидается.
+Статус: Rust Supervisor CI PASS Linux/Windows; полная AVIC Core CI отдельно ожидается.
 
 ## Проверка коллизий перед началом
 
