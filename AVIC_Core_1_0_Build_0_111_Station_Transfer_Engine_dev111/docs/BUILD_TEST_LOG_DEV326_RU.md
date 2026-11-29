@@ -2,7 +2,7 @@
 
 Дата: 29.11.2026  
 Ветка: `runtime/supervisor-overflow-autokill-dev326`  
-Статус: implementation branch; CI ожидается.
+Статус: Rust Supervisor CI PASS на Linux + Windows; полная AVIC Core CI ожидается.
 
 ## Цель
 
@@ -21,9 +21,11 @@
 
 ## Проверки
 
-- Linux + Windows Rust CI ожидается.
+- GitHub Actions Rust Supervisor CI run #41 / ID `46286637443` — **success** на Linux и Windows.
+- Linux: rustfmt PASS; `cargo test --all-targets` — **27 passed, 0 failed, 2 ignored**; Clippy PASS.
+- Windows 2025: rustfmt PASS; `cargo test --all-targets` — **30 passed, 0 failed, 2 ignored**; Clippy PASS.
+- Полная AVIC Core CI run #1312 / ID `46286637506` на момент записи ещё pending; её результат не подменяется Rust CI.
 - Локальный cargo запуск в этой сессии не выполнялся.
-- CI должен подтвердить rustfmt, cargo test и Clippy; до этого acceptance не объявляется.
 
 ## Ограничения
 
