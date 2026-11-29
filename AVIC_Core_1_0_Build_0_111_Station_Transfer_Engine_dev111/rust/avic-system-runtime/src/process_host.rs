@@ -108,10 +108,8 @@ impl ProcessContainment {
             use std::os::windows::io::AsRawHandle;
             use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
             use windows_sys::Win32::System::JobObjects::{
-                CreateJobObjectW, SetInformationJobObject,
-                JobObjectExtendedLimitInformation,
-                JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             };
             use windows_sys::Win32::System::Threading::AssignProcessToJobObject;
 
@@ -121,8 +119,7 @@ impl ProcessContainment {
                     return Err(io::Error::last_os_error());
                 }
                 let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
-                limits.BasicLimitInformation.LimitFlags =
-                    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
                 let configured = SetInformationJobObject(
                     job,
                     JobObjectExtendedLimitInformation,
@@ -204,9 +201,10 @@ mod tests {
                 .as_nanos()
         ));
         let mut command = std::process::Command::new("sh");
-        command
-            .arg("-c")
-            .arg(format!("sleep 60 & echo $! > '{}' ; wait", pid_file.display()));
+        command.arg("-c").arg(format!(
+            "sleep 60 & echo $! > '{}' ; wait",
+            pid_file.display()
+        ));
         ProcessContainment::configure_command(&mut command);
         let mut child = command.spawn().unwrap();
         let containment = ProcessContainment::attach(&mut child).unwrap();
@@ -246,7 +244,6 @@ mod tests {
         let _ = std::fs::remove_file(pid_file);
     }
 
-
     #[cfg(windows)]
     #[test]
     fn windows_worker_is_assigned_to_kill_on_close_job_object() {
@@ -256,7 +253,11 @@ mod tests {
 
         let mut command = std::process::Command::new("powershell.exe");
         command
-            .args(["-NoProfile", "-Command", "while ($true) { [System.Threading.Thread]::Sleep(1000) }"])
+            .args([
+                "-NoProfile",
+                "-Command",
+                "while ($true) { [System.Threading.Thread]::Sleep(1000) }",
+            ])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -273,7 +274,10 @@ mod tests {
             )
         };
         assert_ne!(result, 0, "IsProcessInJob failed");
-        assert_ne!(in_job, 0, "Worker process was not assigned to its Job Object");
+        assert_ne!(
+            in_job, 0,
+            "Worker process was not assigned to its Job Object"
+        );
 
         // Closing the last job handle must terminate the process.
         drop(containment);

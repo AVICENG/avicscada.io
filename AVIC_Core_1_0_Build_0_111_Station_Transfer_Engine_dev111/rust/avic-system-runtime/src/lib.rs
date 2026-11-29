@@ -309,7 +309,9 @@ impl ManagedWorker {
             )),
             Some(exit) => {
                 if let Some(containment) = self.containment.as_ref() {
-                    containment.terminate(&mut self.child).map_err(SupervisorError::Stop)?;
+                    containment
+                        .terminate(&mut self.child)
+                        .map_err(SupervisorError::Stop)?;
                 }
                 self.containment.take();
                 self.last_exit = Some(exit);
@@ -337,9 +339,9 @@ impl ManagedWorker {
             ("stderr drainer", self.stderr_drainer.take()),
         ] {
             if let Some(handle) = handle {
-                handle.join().map_err(|_| {
-                    SupervisorError::Ipc(format!("worker {name} thread panicked"))
-                })?;
+                handle
+                    .join()
+                    .map_err(|_| SupervisorError::Ipc(format!("worker {name} thread panicked")))?;
             }
         }
         Ok(())
@@ -355,8 +357,15 @@ impl ManagedWorker {
             self.transition_to(WorkerLifecycleState::Stopping)?;
         }
         if let Some(containment) = self.containment.as_ref() {
-            containment.terminate(&mut self.child).map_err(SupervisorError::Stop)?;
-        } else if self.child.try_wait().map_err(SupervisorError::Wait)?.is_none() {
+            containment
+                        .terminate(&mut self.child)
+                        .map_err(SupervisorError::Stop)?;
+        } else if self
+            .child
+            .try_wait()
+            .map_err(SupervisorError::Wait)?
+            .is_none()
+        {
             self.child.kill().map_err(SupervisorError::Stop)?;
         }
         self.containment.take();
@@ -381,7 +390,9 @@ impl ManagedWorker {
         }
         self.last_exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
         if let Some(containment) = self.containment.as_ref() {
-            containment.terminate(&mut self.child).map_err(SupervisorError::Stop)?;
+            containment
+                        .terminate(&mut self.child)
+                        .map_err(SupervisorError::Stop)?;
         }
         self.containment.take();
         self.close_io_threads()?;
@@ -450,7 +461,8 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
     let verified = VerifiedExecutable::verify(&spec.executable, &spec.expected_executable_sha256)
         .map_err(|_| SupervisorError::InvalidExecutable)?;
     let mut command = Command::new(verified.path());
-    command.args(&spec.args)
+    command
+        .args(&spec.args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -636,7 +648,10 @@ fn validate_spec(spec: &WorkerSpec) -> Result<(), SupervisorError> {
     if !spec.executable.is_absolute()
         || !spec.executable.is_file()
         || spec.expected_executable_sha256.len() != 64
-        || !spec.expected_executable_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !spec
+            .expected_executable_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
     {
         return Err(SupervisorError::InvalidExecutable);
     }

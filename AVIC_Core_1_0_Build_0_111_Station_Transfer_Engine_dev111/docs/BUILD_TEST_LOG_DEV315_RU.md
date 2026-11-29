@@ -56,3 +56,10 @@
 - В ошибочном пути создания stderr drainer исправлен порядок завершения Windows Worker: Job Object закрывается до `child.wait()`, чтобы `KILL_ON_JOB_CLOSE` сработал до ожидания процесса.
 - Исправление узкое и не меняет протокол IPC или lifecycle policy.
 - Проверка: исходник и журнал обновлены одним коммитом; повторный CI обязателен. Локальный Rust toolchain в текущей среде отсутствует.
+
+
+## DEV317.1 — rustfmt correction
+
+- Первый повторный CI подтвердил, что синтаксические ошибки устранены, но cargo fmt --check обнаружил форматирующие расхождения в обоих Rust-файлах.
+- Применено форматирование rustfmt к lifecycle error paths, process spawn chain, validation predicate, Windows Job Object setup и platform tests.
+- Unit tests и Clippy в этом run не запускались, потому что workflow останавливается на formatting gate. Следующий CI должен пройти форматирование и перейти к реальной компиляции/тестам.
