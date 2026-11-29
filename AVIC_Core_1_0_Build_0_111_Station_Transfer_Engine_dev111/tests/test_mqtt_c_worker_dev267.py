@@ -117,7 +117,13 @@ def test_mqtt_paho_c_worker_negotiates_supervisor_ready_and_keeps_legacy_client(
             "heartbeat_version": 1, "nonce": "mqtt-heartbeat-1",
         }
 
-        stopped = exchange("shutdown", 3, {})
+        invalid_heartbeat = exchange(
+            "heartbeat", 3, {"heartbeat_version": 1, "nonce": "not a valid nonce"},
+        )
+        assert invalid_heartbeat.kind == "error"
+        assert invalid_heartbeat.payload["code"] == "INVALID_HEARTBEAT"
+
+        stopped = exchange("shutdown", 4, {})
         assert stopped.kind == "status" and stopped.payload["shutdown"] is True
         process.stdin.close()
         assert process.wait(timeout=5) == 0
