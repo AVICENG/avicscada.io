@@ -84,3 +84,24 @@
 ## Критерий завершения
 
 DEV308 не считается завершённым, пока READY handshake и generation fencing не работают end-to-end на Linux и Windows, тесты не проходят на обеих платформах, а Python/C regression остаётся зелёной. Unit tests чистой policy-модели — только фундамент, не доказательство runtime readiness.
+
+
+## Дополнение DEV309–DEV310 — 29.11.2026
+
+### DEV309: исправление rustfmt по результату CI
+
+CI run №1175 остановил Linux Rust job на `cargo fmt --check`. Причина — канонический перенос `match` в stdin writer и форматирование трёх выражений в `lifecycle.rs`; тесты и Clippy в этом run не запускались из-за последовательности шагов workflow.
+
+Исправления внесены в:
+- `rust/avic-system-runtime/src/lib.rs`;
+- `rust/avic-system-runtime/src/lifecycle.rs`.
+
+Новый CI run №1183 запущен для обновлённой ветки. На момент записи результата run ещё не завершён; DEV309 не принят до успешного Linux и Windows Rust matrix.
+
+### DEV310: доступность состояния QUARANTINED
+
+Проверка графа выявила важный пробел: состояние `QUARANTINED` было объявлено и имело выход только в `DISABLED`, но ни один переход не позволял реально войти в него. Это делало невозможным формальное отражение несовпадения identity/capabilities или другого нарушения доверия после запуска.
+
+Добавлены явные переходы в `QUARANTINED` из STARTING, READY, DEGRADED, UNRESPONSIVE, RECOVERING и BACKOFF. Добавлен тест, проверяющий эти переходы и запрещающий выход из карантина напрямую в READY. Выход из карантина возможен только через DISABLED и отдельную последующую регистрацию.
+
+**Ограничение:** это по-прежнему policy graph. Он ещё не подключён к ManagedWorker, реальному READY handshake или обработчику identity mismatch. Код тестов добавлен, но пока не считается прошедшим до CI.
