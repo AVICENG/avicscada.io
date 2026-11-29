@@ -15,6 +15,7 @@
 - Добавлен разбор страниц ответа с ограничением 16 страниц и 128 объектов, проверками дубликатов, печатного ASCII, границ буфера, continuation cursor и соответствия Unit ID.
 - Для TCP читается полный MBAP ADU с проверкой Protocol ID и transaction ID (raw-запрос libmodbus использует TID=0).
 - Для RTU читается полный переменный ответ, включая object tuples и CRC16; exception ADU имеет отдельный ограниченный разбор.
+- Первый реальный PTY прогон выявил `ENOTSOCK`: RTU serial descriptor ошибочно читался через `recv()`. Исправлено: TCP остаётся на `recv()`, RTU использует serial `read()` с тем же абсолютным deadline; Windows RTU использует `_get_osfhandle`/`ReadFile` с ограниченными COM timeouts.
 - На весь ADU устанавливается единый monotonic deadline, который не сбрасывается при чтении очередного фрагмента.
 - Исправлена область видимости `conformity`, ранее использовавшаяся при сборке результата за пределами цикла.
 - Стандартный `modbus_receive_confirmation()` не используется для MEI: его generic confirmation parser трактует байт MEI Type как обычный byte count и не гарантирует полный разбор variable-length object list.
@@ -29,7 +30,7 @@
 ## Известные ограничения / дальнейшая проверка
 
 - Нет аппаратного теста с реальным Modbus TCP устройством или RS-485 шлюзом.
-- Добавлен MEI RTU PTY test; ожидается его исполнение в Linux CI. Затем требуется физический RS-485 тест.
+- Добавлен MEI RTU PTY test; первый прогон поймал и локализовал ошибку транспорта `ENOTSOCK`, исправление внесено и ожидает повторного Linux CI. Затем требуется физический RS-485 тест.
 - Остаются negative tests: wrong Unit ID, truncated MBAP/RTU frame, malformed object length, duplicate IDs, invalid continuation cursor, timeout и превышение лимита страниц.
 - Проверить end-to-end подключение результата к общему Manufacturer/Model Identity Resolver. В DEV293 пока возвращаются сырые подтверждённые object IDs/values; неизвестные значения не угадываются.
 - Проверить единый deadline при частичном/медленном поступлении ответа ; RTU PTY MEI simulator добавлен, его исполнение ожидает CI.
