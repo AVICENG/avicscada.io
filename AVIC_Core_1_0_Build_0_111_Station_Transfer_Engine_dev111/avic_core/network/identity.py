@@ -38,6 +38,9 @@ class DeviceIdentity:
     evidence: tuple[IdentityEvidence, ...] = ()
     manufacturer_confidence: IdentityConfidence = IdentityConfidence.UNKNOWN
     model_confidence: IdentityConfidence = IdentityConfidence.UNKNOWN
+    product_code: str | None = None
+    product_code_source: str | None = None
+    product_code_confidence: IdentityConfidence = IdentityConfidence.UNKNOWN
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-safe identity snapshot with provenance per field."""
@@ -51,6 +54,9 @@ class DeviceIdentity:
             "confidence": self.confidence.value,
             "manufacturer_confidence": self.manufacturer_confidence.value,
             "model_confidence": self.model_confidence.value,
+            "product_code": self.product_code,
+            "product_code_source": self.product_code_source,
+            "product_code_confidence": self.product_code_confidence.value,
             "evidence": [
                 {
                     "field": item.field,
@@ -160,6 +166,7 @@ class DeviceIdentityResolver:
         vendor_id: str | int | None = None,
         vendor_name: str | None = None,
         model_name: str | None = None,
+        product_code: str | None = None,
         device_type: str | None = None,
         firmware_revision: str | None = None,
         mac_address: str | None = None,
@@ -211,6 +218,15 @@ class DeviceIdentityResolver:
                 "model", model, model_source or "", IdentityConfidence.CONFIRMED, p,
             ))
 
+        code = product_code.strip() if product_code and product_code.strip() else None
+        product_code_source = f"{p}.product_code" if code else None
+        product_code_confidence = IdentityConfidence.CONFIRMED if code else IdentityConfidence.UNKNOWN
+        if code:
+            evidence.append(IdentityEvidence(
+                "product_code", code, product_code_source or "",
+                IdentityConfidence.CONFIRMED, p,
+            ))
+
         dtype = device_type.strip() if device_type and device_type.strip() else None
         if dtype:
             evidence.append(IdentityEvidence(
@@ -244,6 +260,7 @@ class DeviceIdentityResolver:
         if (
             manufacturer_confidence == IdentityConfidence.CONFIRMED
             or model_confidence == IdentityConfidence.CONFIRMED
+            or product_code_confidence == IdentityConfidence.CONFIRMED
             or dtype
             or firmware
         ):
@@ -262,6 +279,9 @@ class DeviceIdentityResolver:
             evidence=tuple(evidence),
             manufacturer_confidence=manufacturer_confidence,
             model_confidence=model_confidence,
+            product_code=code,
+            product_code_source=product_code_source,
+            product_code_confidence=product_code_confidence,
         )
 
 
