@@ -333,10 +333,9 @@ static void discovery_i_am_handler(uint8_t *service_request,
         "vendor_id", (int)vendor_id, "identity_source", "bacnet_i_am",
         "duplicate_device_instance", duplicate_instance);
     if (!entry) return;
-    if (json_array_append_new(discovery_results, entry) != 0) {
-        json_decref(entry);
-        return;
-    }
+    int append_status = json_array_append(discovery_results, entry);
+    json_decref(entry);
+    if (append_status != 0) return;
     address_add_binding(device_id, max_apdu, src);
 }
 
