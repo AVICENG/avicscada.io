@@ -1207,7 +1207,7 @@ impl WorkerSupervisor {
     /// Successful return means accepted by the local writer queue, not delivered
     /// to or acknowledged by the Worker.
     pub fn send_frame(&mut self, id: &str, body: &[u8]) -> Result<(), SupervisorError> {
-        self.enqueue_frame(id, body, DEFAULT_SEND_TIMEOUT)
+        self.enqueue_frame(id, body, DEFAULT_SEND_TIMEOUT, DEFAULT_RESPONSE_TIMEOUT)
             .map(|_| ())
     }
 
@@ -1219,7 +1219,7 @@ impl WorkerSupervisor {
         body: &[u8],
         timeout: Duration,
     ) -> Result<(), SupervisorError> {
-        let receipt = self.enqueue_frame(id, body, timeout)?;
+        let receipt = self.enqueue_frame(id, body, timeout, DEFAULT_RESPONSE_TIMEOUT)?;
         match receipt.result.recv_timeout(timeout) {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
@@ -1239,7 +1239,8 @@ impl WorkerSupervisor {
         &mut self,
         id: &str,
         body: &[u8],
-        timeout: Duration,
+        send_timeout: Duration,
+        response_timeout: Duration,
     ) -> Result<QueuedFrameReceipt, SupervisorError> {
         if body.is_empty() || body.len() > MAX_IPC_FRAME_BYTES {
             return Err(SupervisorError::Ipc(
@@ -1315,7 +1316,7 @@ impl WorkerSupervisor {
         let state = Arc::new(AtomicU8::new(0));
         let item = OutboundFrame {
             bytes,
-            deadline: std::time::Instant::now() + timeout,
+            deadline: std::time::Instant::now() + send_timeout,
             state: Arc::clone(&state),
             completion,
         };
@@ -1333,9 +1334,12 @@ impl WorkerSupervisor {
                 if envelope.kind == "initialize" {
                     worker.initialize_correlation_id = Some(envelope.message_id.clone());
                 }
+                if envelope.kind == "ping" {
+                    worker.heartbeat_pending = Some(envelope.message_id.clone());
+                }
                 worker.outstanding_requests.insert(
                     envelope.message_id.clone(),
-                    Instant::now() + DEFAULT_RESPONSE_TIMEOUT,
+                    Instant::now() + response_timeout,
                 );
                 Ok(QueuedFrameReceipt { result, state })
             }
