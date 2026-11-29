@@ -89,11 +89,18 @@ pub struct WorkerReady {
 
 impl WorkerReady {
     pub fn parse(payload: &Value) -> Result<Self, IdentityError> {
-        let object = payload.as_object().ok_or(IdentityError::InvalidReadyPayload)?;
+        let object = payload
+            .as_object()
+            .ok_or(IdentityError::InvalidReadyPayload)?;
         if object.len() != 4
-            || !["driver_id", "package_version", "ipc_contract_version", "capabilities"]
-                .iter()
-                .all(|field| object.contains_key(*field))
+            || ![
+                "driver_id",
+                "package_version",
+                "ipc_contract_version",
+                "capabilities",
+            ]
+            .iter()
+            .all(|field| object.contains_key(*field))
         {
             return Err(IdentityError::InvalidReadyPayload);
         }
