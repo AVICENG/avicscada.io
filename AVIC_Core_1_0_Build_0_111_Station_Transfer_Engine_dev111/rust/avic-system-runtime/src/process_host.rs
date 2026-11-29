@@ -246,6 +246,41 @@ mod tests {
         let _ = std::fs::remove_file(pid_file);
     }
 
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_worker_is_assigned_to_kill_on_close_job_object() {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::{BOOL, HANDLE};
+        use windows_sys::Win32::System::Threading::IsProcessInJob;
+
+        let mut command = std::process::Command::new("cmd.exe");
+        command
+            .args(["/C", "ping -t 127.0.0.1 >NUL"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        ProcessContainment::configure_command(&mut command);
+        let mut child = command.spawn().unwrap();
+        let containment = ProcessContainment::attach(&mut child).unwrap();
+
+        let mut in_job: BOOL = 0;
+        let result = unsafe {
+            IsProcessInJob(
+                child.as_raw_handle() as HANDLE,
+                containment.job,
+                &mut in_job,
+            )
+        };
+        assert_ne!(result, 0, "IsProcessInJob failed");
+        assert_ne!(in_job, 0, "Worker process was not assigned to its Job Object");
+
+        // Closing the last job handle must terminate the process.
+        drop(containment);
+        let status = child.wait().unwrap();
+        assert!(!status.success());
+    }
+
     #[test]
     fn executable_verification_accepts_matching_digest_and_canonicalizes_path() {
         let executable = std::env::current_exe().unwrap();

@@ -1,0 +1,40 @@
+# AVIC System Supervisor — DEV315 Process Host
+
+Дата: 29.11.2026  
+Ветка: `runtime/rust-supervisor-dev295`  
+Этап: **S1 — Process Host (первый технический срез)**
+
+## Что изменено
+
+- Добавлен `process_host.rs`, отделяющий OS process containment от протокольной логики.
+- `WorkerSpec` теперь требует ожидаемый SHA-256 исполняемого файла. До spawn Supervisor канонизирует путь, вычисляет SHA-256 потоком и отказывает при несовпадении.
+- Unix Worker запускается в отдельной process group, назначенной до exec через `CommandExt::process_group(0)`. Остановка посылает SIGKILL всей группе, а не только PID лидера.
+- Windows Worker назначается в Job Object с `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Закрытие последнего handle завершает оставшихся членов Job Object.
+- При неожиданном выходе leader Supervisor закрывает containment boundary, чтобы завершить оставшихся потомков.
+- Добавлены тесты SHA-256: matching digest, mismatch и malformed digest.
+- Добавлен Linux integration test: Worker создаёт grandchild, затем проверяется прекращение всей process group.
+- Добавлен Windows integration test: проверяется членство Worker в Job Object и завершение при закрытии последнего handle.
+
+## Важные ограничения — S1 НЕ ЗАКРЫТ
+
+1. Windows Job Object пока назначается сразу после `Command::spawn()`. До завершения отдельного suspended-start пути остаётся короткое окно между запуском процесса и назначением Job Object. Это не production-grade гарантия от мгновенного spawn потомка.
+2. Linux process group защищает от обычных потомков, наследующих группу, но не является security sandbox: процесс с соответствующими полномочиями может создать новую session/group. Для строгого контроля требуется cgroup v2 или systemd scope.
+3. SHA-256 проверяется непосредственно перед spawn, но исполняемый файл запускается по пути. Полная защита от TOCTOU требует immutable active package directory/ACL и последующего усиления механизма запуска.
+4. Пока нет resource limits (CPU/memory/process count/handles), отдельной OS identity, полного bounded graceful stop и подтверждения всех reader/writer thread joins.
+5. Windows и Linux integration acceptance ещё ожидают CI. Локальный cargo/rustc в текущей рабочей среде отсутствует; результаты не объявляются заранее.
+
+## Проверки CI
+
+Новый workflow должен проверить:
+- `cargo fmt --check`;
+- `cargo test --all-targets` на Linux и Windows;
+- `cargo clippy --all-targets -- -D warnings`.
+
+До получения зелёных Linux и Windows jobs S1 остаётся в статусе **IN PROGRESS**.
+
+## Следующий шаг
+
+- Проверить CI, исправить compile/test/Clippy ошибки.
+- Устранить Windows suspended-start race и добавить проверку отсутствия orphan descendants на Windows.
+- Усилить Linux containment до cgroup v2/systemd scope с безопасным fallback-поведением.
+- Затем добавить resource limits и bounded stop/reap.
