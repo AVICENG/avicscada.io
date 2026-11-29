@@ -466,13 +466,20 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
             response_payload = error_payload("UNSUPPORTED_HANDSHAKE",
                                               "Unsupported Supervisor READY handshake version");
         } else {
-            response_kind = "ready";
-            response_payload = json_pack(
-                "{s:s,s:s,s:s,s:o}",
-                "driver_id", "modbus",
-                "package_version", "0.1.0",
-                "ipc_contract_version", "1.0",
-                "capabilities", json_pack("[s,s]", "point.read", "diagnostics.read"));
+            const char *driver_id = get_string(payload, "driver_id");
+            if (!driver_id || (strcmp(driver_id, "modbus-tcp") != 0
+                               && strcmp(driver_id, "modbus-rtu") != 0)) {
+                response_payload = error_payload("DRIVER_ID_MISMATCH",
+                                                  "Modbus C Worker supports modbus-tcp or modbus-rtu");
+            } else {
+                response_kind = "ready";
+                response_payload = json_pack(
+                    "{s:s,s:s,s:s,s:o}",
+                    "driver_id", driver_id,
+                    "package_version", "0.1.0",
+                    "ipc_contract_version", "1.0",
+                    "capabilities", json_pack("[s,s]", "point.read", "diagnostics.read"));
+            }
         }
     } else if (strcmp(kind, "configure") == 0) {
         if (w->started || contains_secret_key(payload)) {
