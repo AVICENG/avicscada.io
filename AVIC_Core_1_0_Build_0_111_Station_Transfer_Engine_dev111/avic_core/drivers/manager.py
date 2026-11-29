@@ -170,6 +170,7 @@ class DriverManagerService:
         return discovery.discover(
             low_limit=low_limit, high_limit=high_limit, max_results=max_results,
         )
+
     def register_mqtt_c_worker_command(self, executable: str) -> str:
         """Register the administrator-selected Paho MQTT C Worker binary."""
         from pathlib import Path
