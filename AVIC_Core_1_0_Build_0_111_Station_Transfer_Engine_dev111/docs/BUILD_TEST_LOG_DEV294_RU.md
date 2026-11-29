@@ -33,7 +33,7 @@
 
 ## Тесты
 
-В этой сессии локальные CMake/pytest не запускались. Native smoke test и bacserv integration обновлены, чтобы GitHub CI проверил IPC-команду на Linux/Windows native jobs и реальный I-Am ответ от BACnet server simulator. Итог CI ожидается; до него нельзя утверждать, что код компилируется или тест проходит.
+В этой сессии локальные CMake/pytest не запускались. Native smoke test и bacserv integration обновлены, чтобы GitHub CI проверил IPC-команду на Linux/Windows native jobs и реальный I-Am ответ от BACnet server simulator. Предыдущий CI обнаружил недостающий forward declaration callback; исправление внесено. Новый Linux/Windows build и simulator integration ожидают повторного CI запуска.
 
 ## Статус
 
