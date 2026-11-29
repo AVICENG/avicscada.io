@@ -358,8 +358,8 @@ impl ManagedWorker {
         }
         if let Some(containment) = self.containment.as_ref() {
             containment
-                        .terminate(&mut self.child)
-                        .map_err(SupervisorError::Stop)?;
+                .terminate(&mut self.child)
+                .map_err(SupervisorError::Stop)?;
         } else if self
             .child
             .try_wait()
@@ -391,8 +391,8 @@ impl ManagedWorker {
         self.last_exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
         if let Some(containment) = self.containment.as_ref() {
             containment
-                        .terminate(&mut self.child)
-                        .map_err(SupervisorError::Stop)?;
+                .terminate(&mut self.child)
+                .map_err(SupervisorError::Stop)?;
         }
         self.containment.take();
         self.close_io_threads()?;

@@ -63,3 +63,9 @@
 - Первый повторный CI подтвердил, что синтаксические ошибки устранены, но cargo fmt --check обнаружил форматирующие расхождения в обоих Rust-файлах.
 - Применено форматирование rustfmt к lifecycle error paths, process spawn chain, validation predicate, Windows Job Object setup и platform tests.
 - Unit tests и Clippy в этом run не запускались, потому что workflow останавливается на formatting gate. Следующий CI должен пройти форматирование и перейти к реальной компиляции/тестам.
+
+
+## DEV317.2 — выравнивание вложенных lifecycle chains
+
+- Повторная ручная сверка rustfmt diff выявила, что цепочки terminate в stop/restart имели лишний отступ после пакетной правки; status path был отформатирован корректно.
+- Исправлены оба вложенных блока с точным отступом rustfmt до повторного CI.
