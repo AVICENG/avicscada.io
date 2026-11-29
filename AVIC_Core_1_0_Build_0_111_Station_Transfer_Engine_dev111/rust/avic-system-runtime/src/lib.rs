@@ -280,6 +280,15 @@ impl ManagedWorker {
                 self.last_exit,
             ));
         }
+        if self.lifecycle_state == WorkerLifecycleState::FailedLockout {
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::RestartLimitReached,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
+        }
         match self.child.try_wait().map_err(SupervisorError::Wait)? {
             None => Ok(status_from(
                 &self.spec.id,
@@ -345,6 +354,15 @@ impl ManagedWorker {
             return self.status();
         }
         self.last_exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
+        if self.lifecycle_state == WorkerLifecycleState::FailedLockout {
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::RestartLimitReached,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
+        }
         if self.lifecycle_state != WorkerLifecycleState::Exited {
             self.transition_to(WorkerLifecycleState::Exited)?;
         }
@@ -369,10 +387,15 @@ impl ManagedWorker {
         }
         self.inbound.take();
         self.transition_to(WorkerLifecycleState::Starting)?;
-        self.generation = self
-            .generation
-            .next()
-            .ok_or_else(|| SupervisorError::Ipc("worker generation exhausted".to_owned()))?;
+        self.generation = match self.generation.next() {
+            Some(generation) => generation,
+            None => {
+                self.transition_to(WorkerLifecycleState::FailedLockout)?;
+                return Err(SupervisorError::Ipc(
+                    "worker generation exhausted".to_owned(),
+                ));
+            }
+        };
         let io = match spawn_child_io(&self.spec) {
             Ok(io) => io,
             Err(error) => {
