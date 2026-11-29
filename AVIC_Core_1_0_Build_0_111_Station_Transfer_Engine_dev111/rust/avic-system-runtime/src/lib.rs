@@ -336,7 +336,13 @@ impl ManagedWorker {
             .validate_fence(self.generation.value(), self.inbound_sequence)
             .map_err(SupervisorError::Ipc)?;
         let now = Instant::now();
+        let pending_before_expiry = self.outstanding_requests.len();
         self.outstanding_requests.retain(|_, deadline| *deadline > now);
+        if self.outstanding_requests.len() != pending_before_expiry {
+            return Err(SupervisorError::Ipc(
+                "outstanding IPC response deadline expired; Worker must be fenced".to_owned(),
+            ));
+        }
         let outstanding_ids: std::collections::BTreeSet<String> =
             self.outstanding_requests.keys().cloned().collect();
         envelope
@@ -940,6 +946,7 @@ impl WorkerSupervisor {
             for message_id in expired {
                 worker.outstanding_requests.remove(&message_id);
             }
+            let _ = worker.stop();
             return Err(SupervisorError::DeadlineExceeded);
         }
         if worker.outstanding_requests.len() >= MAX_OUTSTANDING_REQUESTS {
@@ -1479,6 +1486,28 @@ mod tests {
         supervisor.stop("bounded-queue").unwrap();
     }
 
+    #[test]
+    fn outstanding_request_registry_is_bounded_and_fails_closed() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("bounded-outstanding", true);
+        supervisor.start(spec.clone()).unwrap();
+        for sequence in 1..=MAX_OUTSTANDING_REQUESTS as u64 {
+            let kind = if sequence == 1 { "initialize" } else { "get_status" };
+            let frame = outbound_test_frame(&spec, kind, sequence, 0);
+            supervisor.send_frame("bounded-outstanding", &frame).unwrap();
+        }
+        let overflow = outbound_test_frame(
+            &spec,
+            "get_status",
+            MAX_OUTSTANDING_REQUESTS as u64 + 1,
+            0,
+        );
+        assert!(matches!(
+            supervisor.send_frame("bounded-outstanding", &overflow),
+            Err(SupervisorError::QueueFull)
+        ));
+        supervisor.stop("bounded-outstanding").unwrap();
+    }
     #[test]
     fn rejects_duplicate_and_unsafe_worker_specs() {
         let mut supervisor = WorkerSupervisor::new();
