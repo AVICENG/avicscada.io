@@ -1,0 +1,39 @@
+# AVIC Core 1.0 — DEV293: Modbus C Worker Device Identification
+
+Дата: 29.11.2026
+
+## Цель
+
+Добавить read-only чтение идентификационных объектов Modbus по MEI Type 14 (функция 0x2B/0x0E) в существующий C Worker для Modbus TCP и RTU. Не создавать Python/Rust протокольный fallback.
+
+## Изменения
+
+- Добавлена IPC-команда `read_device_identification` в C Worker.
+- Добавлен API `NativeDriverWorker.read_device_identification()`.
+- Добавлен метод `NativeWorkerPointAdapter.read_device_identification()` с проверкой read code и RTU Unit ID allowlist.
+- Поддержаны Basic (1), Regular (2) и Extended (3) read codes.
+- Добавлен разбор страниц ответа с ограничением 16 страниц и 128 объектов, проверками дубликатов, печатного ASCII, границ буфера, continuation cursor и соответствия Unit ID.
+- Для TCP читается полный MBAP ADU с проверкой Protocol ID и transaction ID.
+- Для RTU читается полный переменный ответ, включая object tuples и CRC16.
+- Стандартный `modbus_receive_confirmation()` не используется для MEI: его generic confirmation parser трактует байт MEI Type как обычный byte count и не гарантирует полный разбор variable-length object list.
+- Все операции остаются read-only. Команды записи не добавлялись.
+
+## Тесты
+
+Добавлен интеграционный тест настоящего скомпилированного C Worker против локального Modbus TCP simulator. Симулятор выдаёт три объекта: vendor, product code и revision. Тест запускается в уже существующих Linux, Windows UCRT64 и ASan/UBSan/LSan native jobs через `AVIC_C_MODBUS_WORKER`.
+
+**Результаты исполнения пока не получены.** В этой сессии локальные CMake/pytest не запускались. После открытия Draft PR ожидается полный GitHub Actions workflow. До результата CI нельзя считать реализацию принятой.
+
+## Известные ограничения / дальнейшая проверка
+
+- Нет аппаратного теста с реальным Modbus TCP устройством или RS-485 шлюзом.
+- Требуется проверить MEI RTU на PTY simulator, включая CRC, и на физическом RS-485.
+- Требуются negative tests: exception response, wrong Unit ID, truncated MBAP/RTU frame, malformed object length, duplicate IDs, invalid continuation cursor, timeout и multi-page response.
+- Проверить end-to-end подключение результата к общему Manufacturer/Model Identity Resolver. В DEV293 пока возвращаются сырые подтверждённые object IDs/values; неизвестные значения не угадываются.
+- Проверить тайм-аут как единый deadline при частичном/медленном поступлении ответа.
+- Discovery и существующие UI/API маршруты пока не переведены на новый метод; это отдельный этап интеграции.
+- CI green не заменяет полевую приёмку.
+
+## Статус
+
+**DEV293 — IN PROGRESS / NOT ACCEPTED.** Реализован первый проход C IPC/API и полный frame parser. Приёмка зависит от компиляции Linux/Windows, интеграционных и sanitizer тестов, negative tests и проверки с реальным устройством.
