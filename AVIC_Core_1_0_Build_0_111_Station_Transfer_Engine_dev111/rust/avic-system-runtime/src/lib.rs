@@ -4,7 +4,7 @@
 //! Modbus, MQTT, OPC UA, S7, KNX, point semantics, or field control.
 //! Protocol IPC remains an explicit, separately versioned contract.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
@@ -15,6 +15,7 @@ use std::thread;
 use std::time::Duration;
 
 const IPC_QUEUE_CAPACITY: usize = 128;
+const STDERR_TAIL_CAPACITY: usize = 16 * 1024;
 
 
 /// Maximum UTF-8 JSON body size for the stable avic.driver.ipc v1 wire format.
@@ -178,12 +179,13 @@ struct ManagedWorker {
     stopped: bool,
     stdin: Arc<Mutex<ChildStdin>>,
     inbound: Option<Receiver<Result<Vec<u8>, String>>>,
+    stderr_tail: Arc<Mutex<VecDeque<u8>>>,
 }
 
 impl ManagedWorker {
     fn spawn(spec: WorkerSpec) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
-        let (child, stdin, inbound) = spawn_child_io(&spec)?;
+        let (child, stdin, inbound, stderr_tail) = spawn_child_io(&spec)?;
         Ok(Self {
             spec,
             child,
@@ -192,6 +194,7 @@ impl ManagedWorker {
             stopped: false,
             stdin,
             inbound: Some(inbound),
+            stderr_tail,
         })
     }
 
@@ -264,10 +267,11 @@ impl ManagedWorker {
         }
         let delay = self.spec.restart.backoff(self.restart_count);
         thread::sleep(delay);
-        let (child, stdin, inbound) = spawn_child_io(&self.spec)?;
+        let (child, stdin, inbound, stderr_tail) = spawn_child_io(&self.spec)?;
         self.child = child;
         self.stdin = stdin;
         self.inbound = Some(inbound);
+        self.stderr_tail = stderr_tail;
         self.restart_count += 1;
         self.last_exit = None;
         self.status()
@@ -280,7 +284,7 @@ impl ManagedWorker {
 /// diagnostics can never deadlock the protocol stream.
 fn spawn_child_io(
     spec: &WorkerSpec,
-) -> Result<(Child, Arc<Mutex<ChildStdin>>, Receiver<Result<Vec<u8>, String>>), SupervisorError> {
+) -> Result<(Child, Arc<Mutex<ChildStdin>>, Receiver<Result<Vec<u8>, String>>, Arc<Mutex<VecDeque<u8>>>), SupervisorError> {
     let mut child = Command::new(&spec.executable)
         .args(&spec.args)
         .stdin(Stdio::piped())
@@ -334,10 +338,29 @@ fn spawn_child_io(
             &format!("stdout reader spawn failed: {error}"),
         ));
     }
+    let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_CAPACITY)));
+    let tail_writer = Arc::clone(&stderr_tail);
     if let Err(error) = thread::Builder::new()
         .name(format!("avic-worker-{}-stderr", spec.id))
         .spawn(move || {
-            let _ = io::copy(&mut stderr, &mut io::sink());
+            let mut chunk = [0u8; 1024];
+            loop {
+                match stderr.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(count) => {
+                        if let Ok(mut tail) = tail_writer.lock() {
+                            for byte in &chunk[..count] {
+                                if tail.len() == STDERR_TAIL_CAPACITY {
+                                    tail.pop_front();
+                                }
+                                tail.push_back(*byte);
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
         })
     {
         return Err(abort_spawned_child(
@@ -345,7 +368,7 @@ fn spawn_child_io(
             &format!("stderr drainer spawn failed: {error}"),
         ));
     }
-    Ok((child, Arc::new(Mutex::new(stdin)), receiver))
+    Ok((child, Arc::new(Mutex::new(stdin)), receiver, stderr_tail))
 }
 
 /// A child must never be orphaned when its pipe setup is only partially
@@ -476,6 +499,17 @@ impl WorkerSupervisor {
             Err(RecvTimeoutError::Timeout) => Ok(None),
             Err(RecvTimeoutError::Disconnected) => Ok(None),
         }
+    }
+
+    /// Return the most recent bounded stderr output for diagnostics.
+    /// The tail is reset when the worker is restarted.
+    pub fn stderr_tail(&self, id: &str) -> Result<String, SupervisorError> {
+        let worker = self.workers.get(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        let tail = worker.stderr_tail.lock()
+            .map_err(|_| SupervisorError::Ipc("worker stderr tail lock poisoned".to_owned()))?;
+        let bytes: Vec<u8> = tail.iter().copied().collect();
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     pub fn worker_count(&self) -> usize {
