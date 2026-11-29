@@ -1044,16 +1044,16 @@ def test_compiled_c_worker_reads_modbus_rtu_mei_device_identification_over_linux
     ("response_pdu", "expected_error"),
     [
         # Duplicate object identifiers must not silently overwrite identity data.
-        (b"\\x2b\\x0e\\x01\\x01\\x00\\x00\\x02"
-         b"\\x00\\x03ABC\\x00\\x03XYZ",
+        (b"\x2b\x0e\x01\x01\x00\x00\x02"
+         b"\x00\x03ABC\x00\x03XYZ",
          "Duplicate object identifier"),
         # A continuation cursor must advance; otherwise a device can loop the scan.
-        (b"\\x2b\\x0e\\x01\\x01\\xff\\x00\\x01"
-         b"\\x00\\x03ABC",
+        (b"\x2b\x0e\x01\x01\xff\x00\x01"
+         b"\x00\x03ABC",
          "continuation cursor did not advance"),
         # Object length must fit inside the received PDU.
-        (b"\\x2b\\x0e\\x01\\x01\\x00\\x00\\x01"
-         b"\\x00\\x08ABC",
+        (b"\x2b\x0e\x01\x01\x00\x00\x01"
+         b"\x00\x08ABC",
          "Truncated/excessive object data"),
     ],
 )
@@ -1086,13 +1086,13 @@ def test_compiled_c_worker_rejects_malformed_modbus_mei_object_pages_when_enable
                 header = recv_exact(self.request, 7)
                 transaction_id, protocol_id = header[:2], header[2:4]
                 length, unit_id = int.from_bytes(header[4:6], "big"), header[6]
-                if protocol_id != b"\\x00\\x00" or length != 5:
+                if protocol_id != b"\x00\x00" or length != 5:
                     return
                 request_pdu = recv_exact(self.request, length - 1)
-                if request_pdu != b"\\x2b\\x0e\\x01\\x00":
+                if request_pdu != b"\x2b\x0e\x01\x00":
                     return
                 self.request.sendall(
-                    transaction_id + b"\\x00\\x00"
+                    transaction_id + b"\x00\x00"
                     + (len(response_pdu) + 1).to_bytes(2, "big")
                     + bytes((unit_id,)) + response_pdu
                 )

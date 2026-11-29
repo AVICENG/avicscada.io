@@ -18,3 +18,11 @@
 ## Ограничения
 - Новые сценарии покрывают три malformed MEI response cases, но не исчерпывают повреждённый MBAP, неверный Unit ID, таймаут на каждой фазе, переполнение числа страниц и RTU CRC/error cases.
 - До зелёного CI и проверки реального оборудования DEV298 не считается принятым.
+
+
+## DEV318 — Modbus MEI malformed-frame test correction
+
+- Исправлен дефект тестового TCP simulator для malformed MEI страниц: Python byte literals содержали двойное экранирование `\\xNN`, из-за чего сервер отправлял ASCII-последовательности `\\xNN`, а не реальные байты Modbus.
+- Исправлены request validation bytes, MBAP protocol ID и все malformed response fixtures в одном acceptance test.
+- Предыдущие Linux/Windows jobs закономерно завершались таймаутом на receive/CRC, не доходя до проверки duplicate object ID / continuation cursor / object length. После исправления тест обязан подтвердить именно parser rejection.
+- Это исправление теста, не изменение поведения Modbus Worker. Повторная Linux/Windows/sanitizer CI обязательна.
