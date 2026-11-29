@@ -316,7 +316,7 @@ impl ManagedWorker {
     }
 
     fn isolate_inbound_overflow(&mut self) -> Result<bool, SupervisorError> {
-        if self.inbound_overflow.load(Ordering::Acquire) != 1 {
+        if self.stopped || self.inbound_overflow.load(Ordering::Acquire) != 1 {
             return Ok(false);
         }
         if !self.stopped && self.lifecycle_state != WorkerLifecycleState::Exited {
