@@ -4,6 +4,8 @@
 //! Modbus, MQTT, OPC UA, S7, KNX, point semantics, or field control.
 //! Protocol IPC remains an explicit, separately versioned contract.
 
+pub mod lifecycle;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
