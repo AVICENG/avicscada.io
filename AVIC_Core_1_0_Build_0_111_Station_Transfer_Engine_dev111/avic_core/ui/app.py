@@ -1942,6 +1942,9 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                     "vendor_id": x.vendor_id, "manufacturer": identity.manufacturer,
                     "manufacturer_source": identity.manufacturer_source,
                     "identity_confidence": identity.confidence.value,
+                    "manufacturer_confidence": identity.manufacturer_confidence.value,
+                    "model_confidence": identity.model_confidence.value,
+                    "identity_evidence": identity.to_dict()["evidence"],
                     "model_name": None, "model_status": "not_read"})
             session = app.state.discovery_history.record_completed(network_id=payload.network_id,
                 protocol="BACnet/IP", devices=devices, diagnostics=diagnostics)
@@ -2006,6 +2009,9 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                     "device_type": resolved.device_type, "firmware_revision": resolved.firmware_revision,
                     "manufacturer_source": resolved.manufacturer_source,
                     "model_source": resolved.model_source, "confidence": resolved.confidence.value,
+                    "manufacturer_confidence": resolved.manufacturer_confidence.value,
+                    "model_confidence": resolved.model_confidence.value,
+                    "identity_evidence": resolved.to_dict()["evidence"],
                     "property_errors": ident.get("property_errors", {})},
                 "objects": list(result.objects),
                 "point_snapshots": [{"object_type": x.object_identifier.type_name,
@@ -2246,6 +2252,9 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                 "manufacturer_source": identity.manufacturer_source,
                 "model_source": identity.model_source,
                 "confidence": identity.confidence.value,
+                "manufacturer_confidence": identity.manufacturer_confidence.value,
+                "model_confidence": identity.model_confidence.value,
+                "identity_evidence": identity.to_dict()["evidence"],
                 "objects": raw}
         except (ValueError, OSError, TimeoutError) as exc:
             raise HTTPException(status_code=400, detail=f"Modbus identification не выполнена: {exc}") from exc

@@ -27,7 +27,7 @@
 
 ## Текущее покрытие интеграции
 
-В DEV319 общий resolver улучшен как библиотечный контракт. На момент этой сборки он используется существующими BACnet discovery путями. Подключение Modbus, MQTT, OPC UA, ping/MAC inventory и других сетевых discovery flows должно выполняться отдельными адаптерами с сохранением protocol scope и evidence; DEV319 не объявляет эти интеграции завершёнными.
+В DEV319 общий resolver улучшен как библиотечный контракт. Он используется Python BACnet/IP discovery/inspection и Modbus MEI 0x0E identification. BACnet C Worker discovery из отдельной ветки также использует resolver, но ещё требует интеграции с этим обновлённым payload contract. Подключение MQTT, OPC UA, ping/MAC inventory и других сетевых discovery flows должно выполняться отдельными адаптерами; DEV319 не объявляет эти интеграции завершёнными.
 
 ## Безопасность данных
 

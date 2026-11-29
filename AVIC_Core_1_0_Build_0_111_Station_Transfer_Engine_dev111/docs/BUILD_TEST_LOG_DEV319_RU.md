@@ -25,3 +25,11 @@
 - Разрешены только явные разделители `:`, `-`, `.`; все остальные символы отклоняются.
 - Добавлены тесты на невалидный OUI prefix и MAC с посторонними символами.
 - CI повторно обязателен.
+
+
+## DEV319.2 — публикация provenance в API
+
+- Добавлен JSON-safe DeviceIdentity.to_dict(): manufacturer/model source, confidence по каждому полю и evidence list.
+- BACnet Discovery, BACnet Inspect и Modbus MEI Identify теперь возвращают раздельные manufacturer_confidence/model_confidence и identity_evidence.
+- BACnet discovery API test проверяет подтверждённый Vendor ID 91 и неизвестную модель; Modbus identify API test проверяет manufacturer/model/firmware provenance.
+- Локальный test run не выполнялся; требуется CI.

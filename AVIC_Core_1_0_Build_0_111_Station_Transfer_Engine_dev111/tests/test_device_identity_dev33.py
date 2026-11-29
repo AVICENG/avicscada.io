@@ -134,3 +134,15 @@ def test_mac_with_non_separator_characters_is_not_normalized_into_identity():
     )
     assert identity.manufacturer is None
     assert not any(item.field == "mac_address" for item in identity.evidence)
+
+
+def test_identity_payload_keeps_field_sources_and_confidence_separate():
+    identity = DeviceIdentityResolver().resolve(
+        protocol="bacnet/ip", vendor_id=91, model_name="IQ3"
+    )
+    payload = identity.to_dict()
+    assert payload["manufacturer_source"] == "bacnet/ip.vendor_id:91"
+    assert payload["model_source"] == "bacnet/ip.model_name"
+    assert payload["manufacturer_confidence"] == "confirmed"
+    assert payload["model_confidence"] == "confirmed"
+    assert payload["evidence"][0]["field"] == "manufacturer"

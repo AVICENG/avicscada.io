@@ -39,6 +39,30 @@ class DeviceIdentity:
     manufacturer_confidence: IdentityConfidence = IdentityConfidence.UNKNOWN
     model_confidence: IdentityConfidence = IdentityConfidence.UNKNOWN
 
+    def to_dict(self) -> dict[str, object]:
+        """Return a JSON-safe identity snapshot with provenance per field."""
+        return {
+            "manufacturer": self.manufacturer,
+            "model": self.model,
+            "device_type": self.device_type,
+            "firmware_revision": self.firmware_revision,
+            "manufacturer_source": self.manufacturer_source,
+            "model_source": self.model_source,
+            "confidence": self.confidence.value,
+            "manufacturer_confidence": self.manufacturer_confidence.value,
+            "model_confidence": self.model_confidence.value,
+            "evidence": [
+                {
+                    "field": item.field,
+                    "value": item.value,
+                    "source": item.source,
+                    "confidence": item.confidence.value,
+                    "protocol": item.protocol,
+                }
+                for item in self.evidence
+            ],
+        }
+
 
 @dataclass(frozen=True)
 class VendorRecord:
