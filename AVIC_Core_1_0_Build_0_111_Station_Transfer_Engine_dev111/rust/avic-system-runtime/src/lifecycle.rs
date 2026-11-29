@@ -84,7 +84,11 @@ impl WorkerIdentity {
         }
         validate_sha256("package_sha256", &self.package_sha256)?;
         validate_sha256("executable_sha256", &self.executable_sha256)?;
-        if self.capabilities.iter().any(|value| value.trim().is_empty()) {
+        if self
+            .capabilities
+            .iter()
+            .any(|value| value.trim().is_empty())
+        {
             return Err(IdentityError::InvalidCapability);
         }
         Ok(())
@@ -104,10 +108,16 @@ impl WorkerIdentity {
         if self.package_version != actual.package_version {
             return Err(IdentityError::IdentityMismatch("package_version"));
         }
-        if !self.package_sha256.eq_ignore_ascii_case(&actual.package_sha256) {
+        if !self
+            .package_sha256
+            .eq_ignore_ascii_case(&actual.package_sha256)
+        {
             return Err(IdentityError::IdentityMismatch("package_sha256"));
         }
-        if !self.executable_sha256.eq_ignore_ascii_case(&actual.executable_sha256) {
+        if !self
+            .executable_sha256
+            .eq_ignore_ascii_case(&actual.executable_sha256)
+        {
             return Err(IdentityError::IdentityMismatch("executable_sha256"));
         }
         if self.ipc_contract_version != actual.ipc_contract_version {
@@ -129,10 +139,7 @@ fn validate_sha256(field: &'static str, value: &str) -> Result<(), IdentityError
 
 /// Check one state transition. A successful process spawn is Starting, never
 /// Ready; only the future verified handshake path may request Ready.
-pub fn transition_allowed(
-    from: WorkerLifecycleState,
-    to: WorkerLifecycleState,
-) -> bool {
+pub fn transition_allowed(from: WorkerLifecycleState, to: WorkerLifecycleState) -> bool {
     use WorkerLifecycleState::*;
     matches!(
         (from, to),
