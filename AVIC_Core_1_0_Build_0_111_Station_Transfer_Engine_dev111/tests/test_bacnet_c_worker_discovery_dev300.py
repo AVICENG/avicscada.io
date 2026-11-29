@@ -68,6 +68,7 @@ def test_network_discovery_starts_standalone_worker_without_device_workers():
     assert worker.config["device_instance"] == 0
     assert worker.config["interface_name"] == "Ethernet"
     assert worker.config["interface_ipv4"] == "192.0.2.2"
+    assert 1 <= worker.config["local_port"] <= 65535
     assert worker.config["local_port"] != 47808
     assert worker.request == {
         "timeout_ms": 2500, "max_results": 64,
