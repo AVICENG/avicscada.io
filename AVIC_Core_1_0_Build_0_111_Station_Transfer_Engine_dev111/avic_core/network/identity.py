@@ -163,7 +163,15 @@ class DeviceIdentityResolver:
         mac_address: str | None = None,
     ) -> DeviceIdentity:
         p = protocol.strip().lower()
-        protocol_key = p.split("/")[0].split("-")[0]
+        protocol_aliases = {
+            "bacnet/ip": "bacnet",
+            "bacnet-ip": "bacnet",
+            "modbus/tcp": "modbus",
+            "modbus-tcp": "modbus",
+            "modbus/rtu": "modbus",
+            "modbus-rtu": "modbus",
+        }
+        protocol_key = protocol_aliases.get(p, p)
         evidence: list[IdentityEvidence] = []
         manufacturer = None
         manufacturer_source = None

@@ -36,3 +36,10 @@
 
 
 DEV319.2 test fixture correction: ModbusReadInput is shared by read/identify routes and requires address. The Modbus identify API test now supplies address=0, count=1, function=3 so it reaches the identity endpoint rather than failing Pydantic validation.
+
+
+## DEV319.3 — точные aliases протокольных семейств
+
+- Убрана общая обрезка строки protocol по дефису: она могла ошибочно превратить OPC-UA в OPC и потерять namespace Vendor ID.
+- Добавлена явная таблица aliases только для BACnet/IP, Modbus TCP и Modbus RTU; остальные protocol IDs сохраняются без изменений.
+- Добавлен регрессионный тест на OPC-UA и Modbus aliases.

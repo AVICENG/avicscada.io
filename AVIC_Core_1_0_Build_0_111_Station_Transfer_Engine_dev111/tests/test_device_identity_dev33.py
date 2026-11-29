@@ -146,3 +146,15 @@ def test_identity_payload_keeps_field_sources_and_confidence_separate():
     assert payload["manufacturer_confidence"] == "confirmed"
     assert payload["model_confidence"] == "confirmed"
     assert payload["evidence"][0]["field"] == "manufacturer"
+
+
+def test_protocol_family_aliases_do_not_truncate_unrelated_protocol_names():
+    registry = VendorRegistry([
+        VendorRecord("OPC UA Vendor", "opc-ua", "vendor-7"),
+        VendorRecord("Modbus Vendor", "modbus", "vendor-7"),
+    ])
+    resolver = DeviceIdentityResolver(registry)
+    opc = resolver.resolve(protocol="opc-ua", vendor_id="vendor-7")
+    modbus = resolver.resolve(protocol="modbus/tcp", vendor_id="vendor-7")
+    assert opc.manufacturer == "OPC UA Vendor"
+    assert modbus.manufacturer == "Modbus Vendor"
