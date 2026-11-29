@@ -383,13 +383,12 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
             "segmentation", d->segmentation,
             "vendor_id", (int)d->vendor_id);
         if (!item || json_array_append_new(devices, item) != 0) {
-            if (item) json_decref(item);
             json_decref(devices);
             *kind = "discovery_error";
             return error_payload("OUT_OF_MEMORY", "Could not build BACnet discovery result");
         }
     }
-    json_t *result = json_pack("{s:o,s:i,s:i}",
+    json_t *result = json_pack("{s:O,s:i,s:i}",
         "devices", devices, "discovered_count", (int)discovered_count,
         "overflow_count", (int)discovered_overflow);
     *kind = "device_discovery_result";
