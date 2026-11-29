@@ -23,6 +23,10 @@
 - Ошибка версии/nonce или попытка heartbeat до READY возвращает INVALID_HEARTBEAT.
 - При зависании основного Worker command loop ACK не формируется, что позволяет Supervisor обнаружить lease timeout.
 
+## Важное условие для Rust scheduler
+
+Найдено временное пересечение: BACnet ReadProperty может иметь штатный timeout до 30 s, тогда как начальный heartbeat lease — 15 s. Чтобы не перезапускать Worker во время допустимой операции, будущий scheduler отправляет heartbeat только при отсутствии обычных outstanding requests. Пока выполняется команда, действует её собственный response deadline; после её завершения heartbeat возобновляется. Это условие обязательно покрыть отдельными тестами.
+
 ## Не реализовано в DEV338
 
 - Rust Supervisor periodic heartbeat scheduler, nonce generation и ACK lease tracking.
