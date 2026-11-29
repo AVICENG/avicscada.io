@@ -426,6 +426,12 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
     app.state.engineering_tree = EngineeringTreeService(app.state.core)
     app.state.graphics = GraphicsService(app.state.core)
     app.state.driver_manager = app.state.core.driver_manager
+    bacnet_worker_executable = os.environ.get("AVIC_BACNET_C_WORKER", "").strip()
+    if bacnet_worker_executable:
+        try:
+            app.state.driver_manager.register_bacnet_c_worker_command(bacnet_worker_executable)
+        except (OSError, ValueError) as exc:
+            raise RuntimeError("AVIC_BACNET_C_WORKER is configured but is not a valid executable") from exc
     app.state.fbd = FBDService(app.state.core)
     app.state.fbd_execution = app.state.core.fbd_execution
     app.state.process_shutdown_callback = None
