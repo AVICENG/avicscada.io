@@ -158,3 +158,34 @@ def test_protocol_family_aliases_do_not_truncate_unrelated_protocol_names():
     modbus = resolver.resolve(protocol="modbus/tcp", vendor_id="vendor-7")
     assert opc.manufacturer == "OPC UA Vendor"
     assert modbus.manufacturer == "Modbus Vendor"
+
+
+def test_oui_does_not_attribute_locally_administered_or_multicast_mac_addresses():
+    from avic_core.network.identity import OuiRecord, OuiRegistry
+
+    resolver = DeviceIdentityResolver(
+        VendorRegistry([]),
+        OuiRegistry([OuiRecord("Example Vendor", "001A2B", "test-oui")]),
+    )
+    for mac in ("02:1A:2B:03:05:B2", "01:1A:2B:03:05:B2"):
+        identity = resolver.resolve(protocol="modbus/tcp", mac_address=mac)
+        assert identity.manufacturer is None
+        assert identity.manufacturer_confidence == IdentityConfidence.UNKNOWN
+        assert not any(
+            item.field in {"manufacturer", "network_interface_vendor"}
+            for item in identity.evidence
+        )
+
+
+def test_oui_still_resolves_globally_administered_unicast_mac():
+    from avic_core.network.identity import OuiRecord, OuiRegistry
+
+    resolver = DeviceIdentityResolver(
+        VendorRegistry([]),
+        OuiRegistry([OuiRecord("Example Vendor", "001A2B", "test-oui")]),
+    )
+    identity = resolver.resolve(
+        protocol="modbus/tcp", mac_address="00:1A:2B:03:05:B2"
+    )
+    assert identity.manufacturer == "Example Vendor"
+    assert identity.manufacturer_confidence == IdentityConfidence.INFERRED

@@ -58,3 +58,11 @@ DEV319.2 test fixture correction: ModbusReadInput is shared by read/identify rou
 - BACnet C Worker отмечен как частичная интеграция: требуется полный per-field provenance payload; aggregate confidence недостаточен.
 - Modbus MEI описан через стандартные identification objects; ProductCode не становится model без явного source.
 - Отдельно зафиксированы OUI source/signature и незакрытые protocol adapters. DEV319 не объявляется глобальным покрытием.
+
+
+## DEV319.4 — безопасная OUI-атрибуция MAC
+
+- Найден риск: текущая OUI lookup принимала любой 48-bit MAC, включая locally administered и multicast/group адреса. Для таких адресов глобальная OUI attribution некорректна.
+- OUI resolver теперь допускает только globally administered unicast MAC (I/G=0 и U/L=0 в первом octet). Локальные и multicast MAC остаются обычным MAC evidence, но не порождают manufacturer/network-interface vendor.
+- Добавлены positive/negative tests: global unicast разрешается; locally administered и multicast не дают vendor inference.
+- Это не меняет protocol Vendor ID precedence и не создаёт новые OUI records. Требуется повторный CI PR #34; hardware identity acceptance отдельно.

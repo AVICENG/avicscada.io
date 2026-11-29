@@ -131,7 +131,9 @@ class OuiRegistry:
 
     def resolve(self, mac_address: str | None) -> OuiRecord | None:
         normalized = _normalize_mac(mac_address)
-        if normalized is None:
+        if normalized is None or not _is_globally_administered_unicast_mac(normalized):
+            # Locally administered and multicast/group MACs do not carry a
+            # globally assigned IEEE OUI that can safely identify a vendor.
             return None
         for size in (9, 7, 6):
             record = self._records.get(normalized[:size])
@@ -285,6 +287,12 @@ def _normalize_mac(value: str | None) -> str | None:
     normalized = _normalize_hex(value)
     return normalized if len(normalized) == 12 else None
 
+
+
+def _is_globally_administered_unicast_mac(normalized: str) -> bool:
+    """Only globally administered unicast MACs are eligible for OUI lookup."""
+    first_octet = int(normalized[:2], 16)
+    return (first_octet & 0x03) == 0
 
 def _format_mac(value: str | None) -> str | None:
     normalized = _normalize_mac(value)
