@@ -363,6 +363,42 @@ impl ManagedWorker {
         self.generation
     }
 
+    fn heartbeat_due(&self, now: Instant) -> bool {
+        self.lifecycle_state == WorkerLifecycleState::Ready
+            && self.heartbeat_pending.is_none()
+            && self.outstanding_requests.is_empty()
+            && now.duration_since(self.last_heartbeat_at) >= self.spec.restart.heartbeat_interval
+    }
+
+    fn heartbeat_frame(&self) -> Result<Vec<u8>, SupervisorError> {
+        let sequence = self
+            .outbound_sequence
+            .checked_add(1)
+            .ok_or_else(|| SupervisorError::Ipc("outbound IPC sequence exhausted".to_owned()))?;
+        let sent_at = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .map_err(|error| SupervisorError::Ipc(format!("UTC timestamp formatting failed: {error}")))?;
+        let scope = &self.spec.expected_scope;
+        let raw = serde_json::json!({
+            "contract": "avic.driver.ipc",
+            "version": 1,
+            "message_id": Uuid::new_v4().to_string(),
+            "kind": "ping",
+            "installation_id": scope.installation_id,
+            "project_id": scope.project_id,
+            "station_id": scope.station_id,
+            "driver_instance_id": scope.driver_instance_id,
+            "worker_id": scope.worker_id,
+            "generation": self.generation.value(),
+            "sequence": sequence,
+            "sent_at": sent_at,
+            "correlation_id": null,
+            "payload": {"lease": true}
+        });
+        serde_json::to_vec(&raw)
+            .map_err(|error| SupervisorError::Ipc(format!("heartbeat envelope encoding failed: {error}")))
+    }
+
     fn accept_inbound_frame(&mut self, frame: &[u8]) -> Result<(), SupervisorError> {
         let envelope = IpcEnvelope::parse(frame).map_err(SupervisorError::Ipc)?;
         envelope
@@ -1493,7 +1529,7 @@ impl WorkerSupervisor {
 
             match worker.watchdog_start_if_due(Instant::now()) {
                 Ok(Some(action)) => events.push(WatchdogEvent {
-                    worker_id: id,
+                    worker_id: id.clone(),
                     action,
                     detail: None,
                 }),
@@ -1505,10 +1541,35 @@ impl WorkerSupervisor {
                         WatchdogAction::RestartAttemptFailed
                     };
                     events.push(WatchdogEvent {
-                        worker_id: id,
+                        worker_id: id.clone(),
                         action,
                         detail: Some(format!("Worker restart attempt failed: {error}")),
                     });
+                }
+            }
+
+            let heartbeat = self.workers.get(&id).and_then(|worker| {
+                if worker.heartbeat_due(Instant::now()) {
+                    Some((worker.heartbeat_frame(), worker.spec.restart.heartbeat_timeout))
+                } else {
+                    None
+                }
+            });
+            if let Some((frame, response_timeout)) = heartbeat {
+                match frame.and_then(|frame| {
+                    self.enqueue_frame(&id, &frame, DEFAULT_SEND_TIMEOUT, response_timeout)
+                        .map(|_| ())
+                }) {
+                    Ok(()) => events.push(WatchdogEvent {
+                        worker_id: id,
+                        action: WatchdogAction::HeartbeatSent,
+                        detail: None,
+                    }),
+                    Err(error) => events.push(WatchdogEvent {
+                        worker_id: id,
+                        action: WatchdogAction::Fault,
+                        detail: Some(format!("heartbeat enqueue failed: {error}")),
+                    }),
                 }
             }
         }
