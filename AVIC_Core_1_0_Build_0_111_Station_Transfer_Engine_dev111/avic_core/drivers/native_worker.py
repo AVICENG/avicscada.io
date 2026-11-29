@@ -425,6 +425,13 @@ class NativeDriverWorker:
                     raise NativeWorkerError("Native worker is not started or IPC session has failed")
             if not isinstance(request, dict):
                 raise TypeError("discovery request must be an object")
+            timeout_ms = request.get("timeout_ms")
+            if timeout_ms is not None and (
+                isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int)
+                or timeout_ms < 100
+                or timeout_ms > max(100, int((self.timeout_seconds - 0.5) * 1000))
+            ):
+                raise ValueError("discovery timeout exceeds the Native Worker IPC deadline")
             response = self._request("discover", request)
             if response.kind == "discovery_error":
                 raise NativeWorkerError(str(response.payload.get("message", "device discovery failed")))
