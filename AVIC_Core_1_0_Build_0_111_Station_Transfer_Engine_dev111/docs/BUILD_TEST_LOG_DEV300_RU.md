@@ -179,3 +179,16 @@ Workflow `.github/workflows/avic-core-ci.yml` переведён с глобал
 Это диагностическое изменение, а не ослабление теста: успешный I-Am, ReadProperty ACK, Object_List и BACnet Error по-прежнему обязательны.
 
 На момент записи CI run №1181 для исходного DEV305 commit остаётся в состоянии pending и ещё не создал jobs. Новый DEV306 commit запускает отдельный acceptance run; результат будет оцениваться только по фактическим Linux/Windows jobs и simulator output.
+
+
+## DEV307 — negative IPC acceptance: stale generation, 29.11.2026
+
+Добавлен отдельный негативный тест реального C Worker без запуска BACnet simulator:
+1. Запускается новый процесс Worker.
+2. Выполняется корректный initialize с generation=9.
+3. Следующая команда отправляется с теми же installation/project/station/driver/worker IDs, но generation=8.
+4. Worker обязан закрыть IPC с protocol error (exit code 3) и не выдавать ответ на stale frame.
+
+Проверка напрямую подтверждает существующую проверку generation в C Worker и связывает её с монотонным generation primitive Rust Supervisor. Тест не подменяет проверку BACnet network exchange и выполняется отдельно от Who-Is/ReadProperty simulator acceptance.
+
+**Статус:** тест написан, но ещё не исполнен в CI. Следующий run должен подтвердить фактический exit code и отсутствие ответа. Реальный BACnet simulator acceptance по-прежнему не подтверждён.
