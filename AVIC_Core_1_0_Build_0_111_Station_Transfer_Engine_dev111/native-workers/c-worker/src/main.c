@@ -27,7 +27,7 @@ typedef struct {
     uint64_t generation;
     uint64_t incoming_sequence;
     uint64_t outgoing_sequence;
-    int initialized, configured, started;
+    int initialized, supervisor_handshake, configured, started;
     char protocol[32];
     char host[256];
     char serial_port[256];
@@ -472,6 +472,7 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
                 response_payload = error_payload("DRIVER_ID_MISMATCH",
                                                   "Modbus C Worker supports modbus-tcp or modbus-rtu");
             } else {
+                w->supervisor_handshake = 1;
                 response_kind = "ready";
                 response_payload = json_pack(
                     "{s:s,s:s,s:s,s:o}",
@@ -480,6 +481,20 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
                     "ipc_contract_version", "1.0",
                     "capabilities", json_pack("[s,s]", "point.read", "diagnostics.read"));
             }
+        }
+    } else if (strcmp(kind, "heartbeat") == 0) {
+        json_t *heartbeat_version = json_object_get(payload, "heartbeat_version");
+        json_t *nonce = json_object_get(payload, "nonce");
+        const char *nonce_value = json_is_string(nonce) ? json_string_value(nonce) : NULL;
+        if (!w->supervisor_handshake || !json_is_integer(heartbeat_version)
+            || json_integer_value(heartbeat_version) != 1 || !nonce_value
+            || nonce_value[0] == '\0' || json_string_length(nonce) > 64) {
+            response_payload = error_payload("INVALID_HEARTBEAT",
+                                              "Heartbeat requires negotiated READY and a bounded nonce");
+        } else {
+            response_kind = "heartbeat_ack";
+            response_payload = json_pack("{s:i,s:s}", "heartbeat_version", 1,
+                                         "nonce", nonce_value);
         }
     } else if (strcmp(kind, "configure") == 0) {
         if (w->started || contains_secret_key(payload)) {
