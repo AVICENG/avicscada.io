@@ -333,3 +333,17 @@ No PR is merge-ready until all required jobs pass and acceptance evidence is att
    https://docs.industrial-operations-x.siemens.cloud/r/en-us/v26.09/industrial-edge-platform-operation-setup-operate-utilize/industrial-edge-device/utilize/global-device-health/understanding-device-health/application-health-vs.-resource-health
 
 Важно: это архитектурное заимствование принципов и открытой документации, не копирование закрытого кода или внутренних алгоритмов производителей.
+
+## 17. Реализационный статус DEV307 — bounded IPC writer
+
+DEV307 реализует первую часть Phase A:
+- отдельный stdin writer thread на каждый Worker;
+- bounded outgoing queue по количеству (128) и суммарному объёму (4 MiB);
+- non-blocking enqueue через try_send;
+- send deadline, cancellation до начала записи и явные QueueFull / DeadlineExceeded;
+- закрытие writer channel и join при stop; закрытие старого writer перед restart;
+- тесты на не читающий stdin Worker и исчерпание byte budget.
+
+Ограничение: если системный write уже заблокирован внутри ОС, пользовательский deadline не способен прервать его непосредственно. Для освобождения pipe требуется termination child; это должно быть проверено тестами Linux/Windows. DEV307 не закрывает end-to-end cancellation, приоритеты сообщений, lifecycle state machine, watchdog, generation fencing или OS process-tree containment.
+
+**Статус приёмки:** исходный код и тесты добавлены; считать этап пройденным только после зелёных cargo fmt, cargo test, cargo clippy на Linux и Windows и прохождения обязательной регрессии C/Python.
