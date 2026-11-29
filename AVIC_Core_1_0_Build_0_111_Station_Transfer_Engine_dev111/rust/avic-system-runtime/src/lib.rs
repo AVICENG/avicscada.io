@@ -1816,26 +1816,6 @@ mod tests {
         );
     }
 
-    #[test]
-    #[ignore = "spawned as a child-process fixture by supervisor tests"]
-    fn child_process_fixture_hold() {
-        loop {
-            thread::sleep(Duration::from_secs(1));
-        }
-    }
-
-    #[test]
-    #[ignore = "spawned as a child-process fixture by supervisor tests"]
-    fn child_process_fixture_exit() {
-        // Leave a deterministic observation window after spawn so the parent
-        // can observe Running before this fixture exits.
-        thread::sleep(Duration::from_millis(250));
-    }
-
-    fn fixture() -> PathBuf {
-        std::env::current_exe().expect("test executable")
-    }
-
     fn outbound_test_frame(
         spec: &WorkerSpec,
         kind: &str,
