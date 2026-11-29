@@ -1,0 +1,36 @@
+# AVIC Core 1.0 — DEV294: BACnet/IP C Worker Who-Is/I-Am Discovery
+
+Дата: 29.11.2026
+
+## Цель
+
+Перенести первичный BACnet/IP Discovery в C Worker на Steve Karg BACnet Stack. Не использовать Python BACnet protocol client как fallback.
+
+## Реализовано в первом проходе
+
+- C Worker регистрирует собственный I-Am handler вместо одного только `handler_i_am_bind`.
+- Handler разбирает I-Am через официальный `bacnet_iam_request_decode`.
+- Сохраняет подтверждённые поля: Device Instance, source IPv4, UDP port, Max APDU, segmentation и Vendor ID.
+- Добавляет найденный endpoint в BACnet address binding cache для последующего ReadProperty.
+- Обнаруживает повторяющиеся Device Instance с разных адресов и помечает конфликт; одинаковый Device Instance + endpoint дедуплицируется.
+- IPC команда `discover` отправляет Who-Is через официальный `Send_WhoIs`, поддерживает необязательный диапазон Device Instance, timeout 100..30000 ms и лимит 1..512 ответов.
+- Цикл приёма использует monotonic deadline, короткие интервалы приёма и обслуживание BACnet TSM/datalink timers.
+- Добавлен `NativeDriverWorker.discover()` и публичный метод `BacnetCWorkerPointAdapter.discover()`.
+- Обновлён native IPC smoke test: некорректный диапазон отклоняется; корректная ограниченная discovery команда возвращает структурированный список, не более заданного max_results.
+
+## Безопасность и ограничения
+
+- Who-Is — read-only discovery; write операции не добавлялись.
+- Ограничены timeout и число результатов; произвольные бесконечные сканирования запрещены.
+- Vendor ID возвращается как сырой подтверждённый протокольный идентификатор. Производитель не угадывается; перевод Vendor ID в название и общий Manufacturer/Model Identity Resolver — следующий шаг.
+- Сейчас discovery вызывается через один уже запущенный C Worker данного adapter instance. Нужна проверка на реальной сети, нескольких сетевых интерфейсах, VLAN/BBMD и маршрутизируемых BACnet сетях.
+- После I-Am ещё не выполняются автоматические Device Object ReadProperty для Object_Name, Vendor_Name, Model_Name, Firmware_Revision и Object_List. Это отдельный следующий этап.
+- Реальный контроллер/сегмент пока не проверен.
+
+## Тесты
+
+В этой сессии локальные CMake/pytest не запускались. Native smoke test обновлён, чтобы GitHub CI проверил IPC-команду на Linux/Windows native jobs. Итог CI ожидается; до него нельзя утверждать, что код компилируется или тест проходит.
+
+## Статус
+
+**DEV294 — IN PROGRESS / NOT ACCEPTED.** Реализован первый C Who-Is/I-Am Discovery API. Нужны компиляция Linux/Windows, native smoke, sanitizer, тест реальных I-Am ответов и последующее чтение Device Object identity/Object_List.
