@@ -323,6 +323,7 @@ class MqttCWorkerPointAdapter:
                             self._worker.close()
                         except Exception:
                             pass
+                        self._reader_failure_seen = True
                         self._schedule_restart(f"health probe failed: {type(exc).__name__}: {exc}")
                         continue
                     next_health_check = time.monotonic() + 10.0
