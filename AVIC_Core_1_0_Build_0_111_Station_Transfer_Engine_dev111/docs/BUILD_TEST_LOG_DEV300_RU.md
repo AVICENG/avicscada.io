@@ -77,3 +77,7 @@
 - Обновлён `test_engineering_tree_values_dev39.py`: ручное чтение точек тестируется через C-backed `read_bacnet_points_once`.
 - Обновлён routed-unicast тест DEV92 для C-backed инспекции.
 - В актуальном `avic_core/ui/app.py` прямых вызовов `BacnetIpClient`, `BacnetIpNetworkConfig`, `DiscoveryPolicy` и `BacnetDeviceInspector` не осталось. Legacy Python BACnet implementation, экспорт из network package и unit tests пока сохранены; удаление будет отдельным этапом после runtime consumer audit и CI.
+
+- DEV302 дополнительно: перед передачей Present_Value/Units/Status_Flags в Point используется строгий общий typed-value decoder C BACnet adapter; некорректный тип/NaN/невалидное представление не публикуется как GOOD.
+- Обновлены legacy API regression tests DEV27 и DEV39: они больше не monkeypatch-ят Python BACnet client, а проверяют вызовы C-backed DriverManager. DEV92 routed inspection test также переведён на новый контракт.
+- Ограничение инспекции: BACnet расписания содержат constructed/context-specific значения. Текущий C value codec строго декодирует одиночные application values; сложные schedule структуры пока останутся с явными property errors до отдельного безопасного typed decoder.
