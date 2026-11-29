@@ -61,6 +61,7 @@ typedef struct {
 } discovered_device_t;
 static discovered_device_t discovered_devices[MAX_DISCOVERED_DEVICES];
 static size_t discovered_count;
+static size_t discovered_limit = MAX_DISCOVERED_DEVICES;
 static unsigned discovered_overflow;
 
 static void collect_i_am(uint8_t *service_request, uint16_t service_len, BACNET_ADDRESS *src) {
@@ -82,7 +83,7 @@ static void collect_i_am(uint8_t *service_request, uint16_t service_len, BACNET_
             return;
         }
     }
-    if (discovered_count >= MAX_DISCOVERED_DEVICES) {
+    if (discovered_count >= discovered_limit) {
         discovered_overflow++;
         return;
     }
@@ -345,6 +346,7 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
     }
 
     discovered_count = 0;
+    discovered_limit = (size_t)max_devices;
     discovered_overflow = 0;
     Send_WhoIs((int32_t)low, (int32_t)high);
 
@@ -361,7 +363,6 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
             datalink_maintenance_timer((uint16_t)(maintenance_ms / 1000u));
             maintenance_ms %= 1000u;
         }
-        if (discovered_count >= (size_t)max_devices) break;
     }
 
     json_t *devices = json_array();
