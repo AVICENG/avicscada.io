@@ -358,3 +358,62 @@ DEV307 реализует первую часть Phase A:
 Модульность не должна вставлять динамическую загрузку или лишнюю сериализацию в цикл каждой точки. Driver Manager разрешает пакет при регистрации; C выполняет протокол; Rust обеспечивает процесс/IPC; Python пакетно нормализует результаты и обновляет Point Runtime. Скорость подтверждается измерениями p50/p95/p99, throughput, CPU, RSS и очередей на Windows/Linux — отдельно для C baseline, C+IPC/Supervisor и полного пути до Point Runtime. Пороговые бюджеты устанавливаются по воспроизводимому baseline до production-ready. Пока таких измерений нет, нулевые накладные расходы не заявляются.
 
 Это требование не означает, что plugin manager или hot update уже реализованы. Для их статуса необходимы код, документация и обязательная acceptance-матрица.
+
+
+## 19. Граница ответственности для Driver Plugin Architecture
+
+Политика пакетов и управление процессами намеренно разделены.
+
+### Python Driver Manager отвечает за
+- загрузку пакета в staging и атомарное помещение в content-addressed/версионированное хранилище;
+- проверку издателя, подписи, manifest, всех package hashes, зависимостей, лицензии и разрешений;
+- разрешение совместимости Driver SDK / IPC / Core;
+- выбор точного установленного артефакта и формирование проверенного launch descriptor;
+- install/activate/disable/remove, миграцию конфигурации, сохранение проектов/точек/истории, audit workflow и решение о rollback.
+
+### Rust Supervisor отвечает за
+- принимать только проверенный launch descriptor через аутентифицированный локальный control endpoint; не принимать произвольный путь от UI или пользователя;
+- независимо проверять, что executable находится в разрешённом защищённом каталоге, является обычным файлом, не подменён после проверки и соответствует ожидаемому digest;
+- проверять структурные ограничения Worker ID, аргументов, лимитов и допустимой версии IPC;
+- создавать процесс в OS containment и присваивать уникальную generation;
+- выполнять READY handshake и сверять фактические package ID/version, executable digest, IPC contract version и capabilities с descriptor;
+- управлять quiesce/drain/stop/start/restart, watchdog, process tree, deadlines, fencing и диагностикой;
+- подтверждать результат активации Driver Manager через versioned control API.
+
+Supervisor **не** загружает, распаковывает, подписывает, лицензирует, обновляет и удаляет пакеты; не меняет конфигурацию точек; не решает, можно ли удалять используемый драйвер; не загружает C-библиотеки внутрь себя или Python Core.
+
+### Проверенный launch descriptor
+
+Минимально содержит:
+- worker_id и driver_id;
+- package_version и immutable package digest;
+- абсолютный executable path внутри защищённого package store;
+- executable digest;
+- target OS/CPU architecture;
+- IPC contract version;
+- ожидаемый набор capabilities;
+- resource limits и restart policy profile;
+- конфигурационный revision ID (без секретов);
+- launch nonce / generation binding.
+
+Секреты и пользовательские протокольные credentials в descriptor не включаются. Они передаются отдельно через защищённый secret-delivery flow после аутентификации Worker.
+
+### Безопасная замена версии
+
+Supervisor предоставляет примитивы lifecycle, но не самостоятельно принимает бизнес-решение об обновлении. Driver Manager оркестрирует транзакцию:
+
+1. проверить новую версию и совместимость до затрагивания текущей;
+2. определить, допускает ли протокол/устройство параллельный запуск двух экземпляров;
+3. если допускает — запустить candidate изолированно, выполнить handshake/READY и health preflight; не направлять на него рабочий трафик до commit;
+4. если не допускает — выполнить quiesce/drain старого Worker, сохранить его проверенную версию и конфигурацию, затем остановить его в deadline и запустить candidate;
+5. после READY и проверки версии/capabilities переключить routing/config revision атомарно на стороне Core;
+6. подтвердить commit, затем завершить старое поколение, если оно ещё живо;
+7. при ошибке candidate — fence candidate и вернуть предыдущую версию. Для non-parallel-safe устройства восстановление может включать краткий контролируемый перерыв связи; обещать zero-downtime нельзя.
+
+Два Worker не могут одновременно владеть одним физическим интерфейсом, serial port, BACnet device session или другим эксклюзивным ресурсом без явного подтверждения протокольного драйвера и resource lease. Отсутствие подтверждения означает последовательную замену.
+
+Все сообщения/результаты содержат generation и package identity. После commit Core отвергает результаты старого поколения, а Supervisor отклоняет команды, адресованные отозванной generation.
+
+### Ограничение текущего DEV307
+
+Текущий crate пока не реализует package identity, launch descriptor, READY handshake, generation, authenticated Core endpoint, process containment или безопасную замену. Его текущий WorkerState (Running/Exited/Stopped/RestartLimitReached) — временный MVP и должен быть заменён расширенной state machine в DEV308. Не считать spawn success состоянием READY.
