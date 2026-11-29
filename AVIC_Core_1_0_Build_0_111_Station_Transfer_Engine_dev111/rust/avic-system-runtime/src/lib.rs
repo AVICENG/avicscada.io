@@ -248,24 +248,24 @@ impl Drop for WorkerSupervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
-
-    const FIXTURE_ENV: &str = "AVIC_SUPERVISOR_TEST_FIXTURE";
+    #[test]
+    #[ignore = "spawned as a child-process fixture by supervisor tests"]
+    fn child_process_fixture_hold() {
+        loop { thread::sleep(Duration::from_secs(1)); }
+    }
 
     #[test]
-    fn child_process_fixture() {
-        if std::env::var(FIXTURE_ENV).as_deref() == Ok("hold") {
-            loop { thread::sleep(Duration::from_secs(1)); }
-        }
-    }
+    #[ignore = "spawned as a child-process fixture by supervisor tests"]
+    fn child_process_fixture_exit() {}
 
     fn fixture() -> PathBuf { std::env::current_exe().expect("test executable") }
 
-    fn fixture_spec(id: &str, mode: &str) -> WorkerSpec {
+    fn fixture_spec(id: &str, hold: bool) -> WorkerSpec {
+        let test_name = if hold { "tests::child_process_fixture_hold" } else { "tests::child_process_fixture_exit" };
         WorkerSpec {
             id: id.into(),
             executable: fixture(),
-            args: vec!["--exact".into(), "child_process_fixture".into(), "--nocapture".into()],
+            args: vec!["--exact".into(), test_name.into(), "--ignored".into(), "--nocapture".into()],
             restart: RestartPolicy {
                 max_restarts: 1,
                 initial_backoff: Duration::from_millis(10),
@@ -274,28 +274,19 @@ mod tests {
         }
     }
 
-    fn spawn_fixture(mode: &str) -> WorkerSpec {
-        let mut spec = fixture_spec("fixture", mode);
-        spec.args.extend(Vec::<OsString>::new());
-        spec
-    }
-
     #[test]
     fn starts_and_stops_child_process() {
-        std::env::set_var(FIXTURE_ENV, "hold");
         let mut supervisor = WorkerSupervisor::new();
-        let status = supervisor.start(spawn_fixture("hold")).unwrap();
+        let status = supervisor.start(fixture_spec("fixture", true)).unwrap();
         assert_eq!(status.state, WorkerState::Running);
         assert!(status.pid.is_some());
         let stopped = supervisor.stop("fixture").unwrap();
         assert_eq!(stopped.state, WorkerState::Stopped);
-        std::env::remove_var(FIXTURE_ENV);
     }
 
     #[test]
     fn detects_exit_and_applies_bounded_restart_limit() {
-        let mut spec = fixture_spec("exits", "exit");
-        spec.id = "exits".into();
+        let spec = fixture_spec("exits", false);
         let mut supervisor = WorkerSupervisor::new();
         supervisor.start(spec).unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -322,7 +313,7 @@ mod tests {
     #[test]
     fn rejects_duplicate_and_unsafe_worker_specs() {
         let mut supervisor = WorkerSupervisor::new();
-        let spec = fixture_spec("dup", "exit");
+        let spec = fixture_spec("dup", false);
         supervisor.start(spec.clone()).unwrap();
         assert!(matches!(supervisor.start(spec), Err(SupervisorError::DuplicateWorker(_))));
         let invalid = WorkerSpec {
