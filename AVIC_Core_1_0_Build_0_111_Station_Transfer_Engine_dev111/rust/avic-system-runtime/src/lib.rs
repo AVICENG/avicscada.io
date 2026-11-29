@@ -1147,6 +1147,14 @@ impl WorkerSupervisor {
     }
 }
 
+/// Default creates an ephemeral instance for tests and embedding only.
+/// Production hosts must use `new_with_state_dir` for durable exclusive ownership.
+impl Default for WorkerSupervisor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Drop for WorkerSupervisor {
     fn drop(&mut self) {
         for worker in self.workers.values_mut() {
