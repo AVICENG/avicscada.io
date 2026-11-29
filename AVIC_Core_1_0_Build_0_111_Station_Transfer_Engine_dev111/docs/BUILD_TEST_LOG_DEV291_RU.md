@@ -46,3 +46,19 @@
 ## Статус
 
 **DEV291 — в разработке, CI pending.** Не считать MQTT production-ready: TLS и безопасная передача credentials через SecretStore, queue-overflow fault injection, soak и аппаратная приёмка остаются отдельными задачами.
+
+
+## Результат CI run 46232240381 и исправление
+
+Первый полный CI DEV291 завершился с 6 ошибками Python full-suite (Linux и Windows, Python 3.11–3.13); все нативные BACnet, Modbus, MQTT C Worker и OPC UA probe jobs завершились успешно.
+
+Единственная причина Python-падений — регрессия в тесте `test_mqtt_failed_restart_retains_live_orphan_and_withholds_next_generation`: после помещения не завершившегося candidate в orphan list последующие health polls перезаписывали подробную причину отказа общим сообщением `MQTT Worker process exited or was fenced`. Это была ошибка сохранения диагностики во время активного backoff, а не отказ C Worker или сетевого обмена.
+
+Исправление в `mqtt_c_worker_adapter.py`:
+- проверка активного `_next_restart_at` выполняется до изменения `_last_restart_error` и состояния соединения;
+- пока действует backoff, повторные наблюдения не перезаписывают исходную actionable-причину отказа;
+- после истечения backoff новая попытка может сформировать новую причину и новый интервал восстановления.
+
+Коммит исправления: `231d8fe7720b4b441cc0862c8c606f879bbdeed7`.
+
+Проверка после исправления ещё не выполнена. Требуется повторный полный CI на обновлённом head; до него DEV291 остаётся **не принят**.
