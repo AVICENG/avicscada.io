@@ -2245,7 +2245,7 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
             raw = client.read_device_identification(read_code=1, max_objects=32)
             identity = DeviceIdentityResolver().resolve(protocol="modbus/tcp",
                 vendor_name=raw.get("0"), model_name=raw.get("1"),
-                firmware_revision=raw.get("2"), device_type="Modbus device")
+                firmware_revision=raw.get("2"))
             return {"protocol": "Modbus TCP", "mode": "read_only", "write_enabled": False,
                 "manufacturer": identity.manufacturer, "model": identity.model,
                 "firmware_revision": identity.firmware_revision,

@@ -66,3 +66,12 @@ DEV319.2 test fixture correction: ModbusReadInput is shared by read/identify rou
 - OUI resolver теперь допускает только globally administered unicast MAC (I/G=0 и U/L=0 в первом octet). Локальные и multicast MAC остаются обычным MAC evidence, но не порождают manufacturer/network-interface vendor.
 - Добавлены positive/negative tests: global unicast разрешается; locally administered и multicast не дают vendor inference.
 - Это не меняет protocol Vendor ID precedence и не создаёт новые OUI records. Требуется повторный CI PR #34; hardware identity acceptance отдельно.
+
+
+## DEV319.5 — удалено синтетическое поле Modbus device_type
+
+- В API /api/network/modbus/identify обнаружено, что в resolver передавался константный device_type=Modbus device, которого устройство не сообщало.
+- Это создавало ложное CONFIRMED evidence и aggregate confidence=confirmed даже при пустом MEI ответе и неизвестных manufacturer/model.
+- Константа удалена. Device type теперь UNKNOWN, пока адаптер не получит реальное подтверждённое поле от устройства.
+- Добавлен API regression test: пустой MEI object map возвращает manufacturer/model null, per-field confidence UNKNOWN и пустой evidence list.
+- Требуется CI на новом HEAD; никаких предположений о производителе/модели по самому факту Modbus TCP не делается.

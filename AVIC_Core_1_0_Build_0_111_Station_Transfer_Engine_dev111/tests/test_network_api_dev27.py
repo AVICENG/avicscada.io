@@ -116,3 +116,26 @@ def test_modbus_identification_api_returns_separate_identity_provenance(monkeypa
         "manufacturer", "model", "firmware_revision"
     }
     assert payload["write_enabled"] is False
+
+
+def test_modbus_identification_does_not_invent_device_type_or_identity(monkeypatch, tmp_path):
+    class EmptyIdentityClient:
+        def __init__(self, host, port, unit_id, timeout):
+            pass
+
+        def read_device_identification(self, read_code, max_objects):
+            return {}
+
+    monkeypatch.setattr(ui_app, "ModbusTcpClient", EmptyIdentityClient)
+    client = TestClient(create_ui_app(data_dir=str(tmp_path)))
+    response = client.post("/api/network/modbus/identify", json={
+        "host": "192.168.1.20", "address": 0, "count": 1, "function": 3
+    })
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["manufacturer"] is None
+    assert payload["model"] is None
+    assert payload["confidence"] == "unknown"
+    assert payload["manufacturer_confidence"] == "unknown"
+    assert payload["model_confidence"] == "unknown"
+    assert payload["identity_evidence"] == []
