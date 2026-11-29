@@ -925,8 +925,17 @@ mod tests {
         let status = supervisor.start(fixture_spec("fixture", true)).unwrap();
         assert_eq!(status.state, WorkerState::Running);
         assert!(status.pid.is_some());
+        assert_eq!(
+            supervisor.lifecycle_state("fixture").unwrap(),
+            WorkerLifecycleState::Starting
+        );
+        assert_eq!(supervisor.generation("fixture").unwrap(), 1);
         let stopped = supervisor.stop("fixture").unwrap();
         assert_eq!(stopped.state, WorkerState::Stopped);
+        assert_eq!(
+            supervisor.lifecycle_state("fixture").unwrap(),
+            WorkerLifecycleState::Stopped
+        );
     }
 
     #[test]
@@ -946,6 +955,11 @@ mod tests {
         let restarted = supervisor.restart_if_exited("exits").unwrap();
         assert_eq!(restarted.state, WorkerState::Running);
         assert_eq!(restarted.restart_count, 1);
+        assert_eq!(supervisor.generation("exits").unwrap(), 2);
+        assert_eq!(
+            supervisor.lifecycle_state("exits").unwrap(),
+            WorkerLifecycleState::Starting
+        );
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             if supervisor.status("exits").unwrap().state == WorkerState::Exited {
@@ -960,6 +974,11 @@ mod tests {
         let exhausted = supervisor.restart_if_exited("exits").unwrap();
         assert_eq!(exhausted.state, WorkerState::RestartLimitReached);
         assert_eq!(exhausted.restart_count, 1);
+        assert_eq!(
+            supervisor.lifecycle_state("exits").unwrap(),
+            WorkerLifecycleState::FailedLockout
+        );
+        assert_eq!(supervisor.stop("exits").unwrap().state, WorkerState::Stopped);
     }
 
     #[test]
