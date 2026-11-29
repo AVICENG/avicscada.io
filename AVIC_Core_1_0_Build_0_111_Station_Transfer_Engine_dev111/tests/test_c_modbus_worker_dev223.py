@@ -720,3 +720,84 @@ def test_compiled_c_worker_rejects_duplicate_rtu_unit_ids_when_enabled():
             "unit_id": 7, "unit_ids": [7, 7], "timeout": 1.0,
         })
     worker.close()
+
+
+def test_compiled_c_worker_reads_modbus_mei_device_identification_when_enabled():
+    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    if not worker_path:
+        import pytest
+        pytest.skip("C Worker binary is supplied only by the native C build job")
+
+    def recv_exact(sock, size):
+        data = bytearray()
+        while len(data) < size:
+            chunk = sock.recv(size - len(data))
+            if not chunk:
+                raise ConnectionError("client closed Modbus MEI test socket")
+            data.extend(chunk)
+        return bytes(data)
+
+    class DeviceIdentificationHandler(socketserver.BaseRequestHandler):
+        def handle(self):
+            try:
+                header = recv_exact(self.request, 7)
+                tid, protocol_id = header[:2], header[2:4]
+                length, unit_id = int.from_bytes(header[4:6], "big"), header[6]
+                if protocol_id != b"\x00\x00" or length != 6:
+                    return
+                pdu = recv_exact(self.request, length - 1)
+                if pdu != b"\x2b\x0e\x01\x00":
+                    return
+                objects = (
+                    b"\x00\x0cACME Controls"
+                    b"\x01\x05AHU-42"
+                    b"\x02\x05v1.2.3"
+                )
+                response_pdu = b"\x2b\x0e\x01\x01\x00\x00\x03" + objects
+                response = (
+                    tid + b"\x00\x00"
+                    + (len(response_pdu) + 1).to_bytes(2, "big")
+                    + bytes((unit_id,)) + response_pdu
+                )
+                self.request.sendall(response)
+            except (OSError, ConnectionError):
+                return
+
+    class ModbusSimulator(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+        request_queue_size = 8
+
+    with ModbusSimulator(("127.0.0.1", 0), DeviceIdentificationHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, port = server.server_address
+        from pathlib import Path
+        from avic_core.drivers.native_worker import NativeDriverWorker
+        worker = NativeDriverWorker(
+            [str(Path(worker_path).resolve())],
+            installation_id="install-mei-test", project_id="project-mei-test",
+            station_id="station-mei-test", driver_instance_id="driver-mei-test",
+            generation=1, timeout_seconds=5.0,
+        )
+        try:
+            worker.start({
+                "protocol": "modbus-tcp", "host": host,
+                "port": port, "unit_id": 7, "timeout": 2.0,
+            })
+            result = worker.read_device_identification({
+                "protocol": "modbus-tcp", "host": host, "port": port,
+                "unit_id": 7, "timeout_ms": 2000, "read_code": 1,
+            })
+            assert result["unit_id"] == 7
+            assert result["read_code"] == 1
+            assert result["pages"] == 1
+            assert result["objects"] == [
+                {"object_id": 0, "value": "ACME Controls"},
+                {"object_id": 1, "value": "AHU-42"},
+                {"object_id": 2, "value": "v1.2.3"},
+            ]
+        finally:
+            worker.close()
+            server.shutdown()
+            thread.join(timeout=2)
