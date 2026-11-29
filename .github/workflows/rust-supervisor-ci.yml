@@ -7,6 +7,10 @@ on:
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
       - '.github/workflows/rust-supervisor-ci.yml'
+  pull_request:
+    paths:
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
+      - '.github/workflows/rust-supervisor-ci.yml'
 
 permissions:
   contents: read
