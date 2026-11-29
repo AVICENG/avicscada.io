@@ -237,7 +237,7 @@ struct OutboundFrame {
 
 struct SpawnedWorkerIo {
     child: WorkerProcess,
-    containment: ProcessContainment,
+    containment: Arc<ProcessContainment>,
     outbound: SyncSender<OutboundFrame>,
     outbound_bytes: Arc<AtomicUsize>,
     writer: thread::JoinHandle<()>,
@@ -256,7 +256,7 @@ struct QueuedFrameReceipt {
 struct ManagedWorker {
     spec: WorkerSpec,
     child: WorkerProcess,
-    containment: Option<ProcessContainment>,
+    containment: Option<Arc<ProcessContainment>>,
     restart_count: u32,
     last_exit: Option<ProcessExit>,
     stopped: bool,
@@ -536,6 +536,7 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         .map_err(|_| SupervisorError::InvalidExecutable)?;
     let (mut child, containment) =
         WorkerProcess::spawn(verified.path(), &spec.args).map_err(SupervisorError::Spawn)?;
+    let containment = Arc::new(containment);
     let mut stdin = match child.take_stdin() {
         Some(pipe) => pipe,
         None => {
@@ -607,12 +608,16 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
     let (sender, receiver) = mpsc::sync_channel(IPC_QUEUE_CAPACITY);
     let inbound_overflow = Arc::new(AtomicU8::new(0));
     let reader_overflow = Arc::clone(&inbound_overflow);
+    let reader_containment = Arc::clone(&containment);
     let stdout_reader = match thread::Builder::new()
         .name(format!("avic-worker-{}-stdout", spec.id))
         .spawn(move || loop {
             match read_ipc_frame(&mut stdout) {
                 Ok(Some(frame)) => {
                     if !try_deliver_inbound_frame(&sender, &reader_overflow, Ok(frame)) {
+                        if reader_overflow.load(Ordering::Acquire) == 1 {
+                            let _ = reader_containment.terminate_tree();
+                        }
                         break;
                     }
                 }
@@ -623,6 +628,9 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
                         &reader_overflow,
                         Err(error.to_string()),
                     );
+                    if reader_overflow.load(Ordering::Acquire) == 1 {
+                        let _ = reader_containment.terminate_tree();
+                    }
                     break;
                 }
             }
@@ -720,7 +728,7 @@ fn try_deliver_inbound_frame(
 /// reader thread observe EOF; wait reaps the process before returning.
 fn abort_spawned_child(
     mut child: WorkerProcess,
-    containment: ProcessContainment,
+    containment: Arc<ProcessContainment>,
     detail: &str,
 ) -> SupervisorError {
     let _ = containment.terminate(&mut child);
