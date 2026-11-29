@@ -1992,21 +1992,19 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
             adapter = get_interface(payload.interface_id)
             if payload.address != payload.address.strip():
                 raise ValueError("invalid device address")
-            config = BacnetIpNetworkConfig(payload.network_id, adapter["name"],
-                adapter["ipv4"], adapter["subnet_cidr"], udp_port=payload.udp_port)
             target_address = ipaddress.ip_address(payload.address)
             if target_address.version != 4:
                 raise ValueError("BACnet/IP endpoint должен быть IPv4")
             # Explicit unicast inspection may reach a routed subnet through the host
             # routing table. Broadcast discovery remains limited to the selected LAN.
             routed_target = target_address not in ipaddress.ip_network(adapter["subnet_cidr"], strict=False)
-            policy = DiscoveryPolicy(request_timeout_seconds=payload.timeout_seconds,
-                                     max_requests_per_second=2.0)
-            with BacnetIpClient(config, policy) as client:
-                inspector = BacnetDeviceInspector(client)
-                result = inspector.inspect((payload.address, payload.udp_port),
-                    payload.device_instance, max_objects=payload.max_objects)
-            ident = result.device_identity
+            result = app.state.driver_manager.inspect_bacnet_device(
+                interface_name=adapter["name"], interface_ipv4=adapter["ipv4"],
+                target_ipv4=payload.address, udp_port=payload.udp_port,
+                device_instance=payload.device_instance,
+                timeout_seconds=payload.timeout_seconds, max_objects=payload.max_objects,
+            )
+            ident = result["device_identity"]
             resolver = DeviceIdentityResolver()
             resolved = resolver.resolve(protocol="bacnet/ip", vendor_id=ident.get("vendor_id"),
                 vendor_name=ident.get("vendor_name"), model_name=ident.get("model_name"),
@@ -2025,13 +2023,10 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                     "manufacturer_source": resolved.manufacturer_source,
                     "model_source": resolved.model_source, "confidence": resolved.confidence.value,
                     "property_errors": ident.get("property_errors", {})},
-                "objects": list(result.objects),
-                "point_snapshots": [{"object_type": x.object_identifier.type_name,
-                    "instance": x.object_identifier.instance, "native_identity": x.native_identity,
-                    "quality": x.quality, "properties": {k: {"value": v.value, "error": v.error}
-                        for k, v in x.properties.items()}} for x in result.point_snapshots],
-                "warnings": list(result.warnings), "object_count": len(result.objects)}
-        except (ValueError, OSError, TimeoutError) as exc:
+                "objects": list(result["objects"]),
+                "point_snapshots": list(result["point_snapshots"]),
+                "warnings": list(result["warnings"]), "object_count": result["object_count"]}
+        except (ValueError, OSError, TimeoutError, RuntimeError) as exc:
             raise HTTPException(status_code=400, detail=f"BACnet Object Discovery не выполнен: {exc}") from exc
 
     @app.post("/api/stations/{station_id}/devices/import-preview")
