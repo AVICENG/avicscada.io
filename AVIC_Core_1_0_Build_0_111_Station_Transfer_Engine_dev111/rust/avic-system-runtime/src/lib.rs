@@ -1092,9 +1092,7 @@ mod tests {
         );
         #[cfg(windows)]
         let (executable, args) = (
-            std::path::PathBuf::from(
-                r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
-            ),
+            std::path::PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"),
             vec![
                 OsString::from("-NoProfile"),
                 OsString::from("-Command"),
