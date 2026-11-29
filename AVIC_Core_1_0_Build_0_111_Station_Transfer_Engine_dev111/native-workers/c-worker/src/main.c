@@ -469,13 +469,19 @@ static int modbus_rtu_read_exact(int fd, uint8_t *buffer, size_t length,
         uint64_t now = modbus_monotonic_ms();
         if (now == 0 || now >= deadline_ms) return 0;
         uint64_t remaining = deadline_ms - now;
-        DWORD wait_ms = (DWORD)(remaining > MAXDWORD - 1u ? MAXDWORD - 1u : remaining);
-        if (WaitForSingleObject(serial_handle, wait_ms) != WAIT_OBJECT_0)
-            return 0;
+        COMMTIMEOUTS previous_timeouts;
+        if (!GetCommTimeouts(serial_handle, &previous_timeouts)) return 0;
+        COMMTIMEOUTS bounded_timeouts = previous_timeouts;
+        bounded_timeouts.ReadIntervalTimeout = MAXDWORD;
+        bounded_timeouts.ReadTotalTimeoutMultiplier = 0;
+        bounded_timeouts.ReadTotalTimeoutConstant =
+            (DWORD)(remaining > MAXDWORD - 1u ? MAXDWORD - 1u : remaining);
+        if (!SetCommTimeouts(serial_handle, &bounded_timeouts)) return 0;
         DWORD received = 0;
-        if (!ReadFile(serial_handle, buffer + done,
-                      (DWORD)(length - done), &received, NULL) || received == 0)
-            return 0;
+        BOOL read_ok = ReadFile(serial_handle, buffer + done,
+                                (DWORD)(length - done), &received, NULL);
+        (void)SetCommTimeouts(serial_handle, &previous_timeouts);
+        if (!read_ok || received == 0) return 0;
         done += (size_t)received;
     }
 #else
