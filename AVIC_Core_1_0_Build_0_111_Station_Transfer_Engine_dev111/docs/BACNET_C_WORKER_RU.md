@@ -93,3 +93,11 @@ DeviceIdentityResolver остаётся общей функцией для пр�
 ## Архитектурное правило AVIC Core
 
 Общий нормативный документ: [`PROTOCOL_RUNTIME_ARCHITECTURE_RU.md`](PROTOCOL_RUNTIME_ARCHITECTURE_RU.md). BACnet protocol I/O исполняется только C Worker; Rust — целевой Supervisor процессов; Python — Core/инженерный слой. KNX является единственным утверждённым Python protocol-engine исключением. Автоматический Python fallback для BACnet запрещён.
+
+
+## DEV319.5 — BACnet Reliability в качестве точек
+
+- Point read теперь проверяет BACnet `Reliability` (property 103) наряду с `Present_Value` и `Status_Flags`.
+- Отсутствующая/неподдерживаемая Reliability или любое значение, отличное от `no-fault-detected` (enum 0), не позволяет присвоить качество `GOOD`; результат понижается до `UNCERTAIN`.
+- Существующие приоритеты `DISABLED`, `BAD_COMMUNICATION` и `UNCERTAIN` по Status_Flags сохранены.
+- Добавлены регрессионные тесты для faulted и отсутствующей Reliability. Подтверждение — после полного CI новой ревизии PR #33.
