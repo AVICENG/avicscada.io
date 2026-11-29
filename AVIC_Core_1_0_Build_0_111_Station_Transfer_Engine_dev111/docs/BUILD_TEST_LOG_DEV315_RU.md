@@ -30,7 +30,7 @@
 - `cargo test --all-targets` на Linux и Windows;
 - `cargo clippy --all-targets -- -D warnings`.
 
-До получения зелёных Linux и Windows jobs S1 остаётся в статусе **IN PROGRESS**.
+До получения зелёных Linux и Windows jobs S1 остаётся в статусе **IN PROGRESS**. Коммит среза: `38735eeaf873d3a461debf94450456278c5527ae`.
 
 ## Следующий шаг
 
