@@ -340,7 +340,6 @@ fn windows_spawn(
     args: &[std::ffi::OsString],
 ) -> io::Result<(WorkerProcess, ProcessContainment)> {
     use std::mem::{size_of, zeroed};
-    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{FromRawHandle, RawHandle};
     use std::ptr::{null, null_mut};
 
