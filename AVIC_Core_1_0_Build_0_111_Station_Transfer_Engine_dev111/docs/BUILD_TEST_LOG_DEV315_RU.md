@@ -218,3 +218,10 @@
 - В логах обоих jobs нет compiler warnings/errors. Проверены Windows creation-time Job assignment, restricted inherited stdio handles, Unicode allowlist environment, command-line quoting tests и существующие process/IPC regressions.
 - Это закрывает Rust crate compile/test/format/Clippy acceptance на двух ОС для текущего среза. Это **не** закрывает весь S1: Linux cgroup v2, resource limits, OS identity hardening, executable TOCTOU и отдельный Windows descendant acceptance остаются открытыми. Также ещё нет authenticated READY handshake и Local Core API.
 - Полный AVIC Python/C acceptance matrix остаётся обязательным отдельным gate. PR #32 остаётся Draft.
+
+## DEV319.1.9 — Windows descendant acceptance fixture correction
+
+- Повторный Windows CI выявил, что тестовый PowerShell сценарий не создаёт PID marker; это было зафиксировано как failure, а не как успешная containment acceptance.
+- Fixture упрощён и дополнен диагностикой stderr/раннего завершения процесса, чтобы отделить проблему запуска скрипта от проблемы Job Object.
+- Удалён неиспользуемый Windows-only import, выявленный компилятором.
+- Новый Windows/Linux CI обязателен; до его завершения descendant containment не считается принятым.
