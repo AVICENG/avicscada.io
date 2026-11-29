@@ -166,14 +166,10 @@ impl ProcessContainment {
         #[cfg(windows)]
         {
             let _ = child;
-            let result = unsafe {
-                windows_sys::Win32::System::JobObjects::TerminateJobObject(self.job, 1)
-            };
-            if result == 0 {
-                Err(io::Error::last_os_error())
-            } else {
-                Ok(())
-            }
+            // The caller immediately drops this containment object. Closing
+            // the last Job Object handle applies KILL_ON_JOB_CLOSE to every
+            // remaining member, including descendants after the leader exits.
+            Ok(())
         }
     }
 }
@@ -192,6 +188,63 @@ impl Drop for ProcessContainment {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn process_group_termination_kills_worker_descendants() {
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        let pid_file = std::env::temp_dir().join(format!(
+            "avic-supervisor-grandchild-{}-{}.pid",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut command = std::process::Command::new("sh");
+        command
+            .arg("-c")
+            .arg(format!("sleep 60 & echo $! > '{}' ; wait", pid_file.display()));
+        ProcessContainment::configure_command(&mut command);
+        let mut child = command.spawn().unwrap();
+        let containment = ProcessContainment::attach(&mut child).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !pid_file.exists() {
+            assert!(Instant::now() < deadline, "grandchild PID was not written");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let grandchild_pid: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+
+        containment.terminate(&mut child).unwrap();
+        drop(containment);
+        let _ = child.wait();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let proc_stat = std::fs::read_to_string(format!("/proc/{grandchild_pid}/stat"));
+            let terminated = match proc_stat {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+                Ok(stat) => stat.split_whitespace().nth(2) == Some("Z"),
+                Err(_) => false,
+            };
+            if terminated {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "grandchild process {grandchild_pid} survived process-group termination"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        let _ = std::fs::remove_file(pid_file);
+    }
 
     #[test]
     fn executable_verification_accepts_matching_digest_and_canonicalizes_path() {
