@@ -457,7 +457,9 @@ impl ManagedWorker {
                     } else {
                         match inbound.try_recv() {
                             Ok(item) => Some(item),
-                            Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => None,
+                            Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => {
+                                None
+                            },
                         }
                     }
                 } else {
@@ -471,7 +473,8 @@ impl ManagedWorker {
             let Some(item) = next else {
                 if self.isolate_inbound_overflow()? {
                     return Err(SupervisorError::Ipc(
-                        "worker inbound IPC queue overflow; worker process tree isolated".to_owned(),
+                        "worker inbound IPC queue overflow; worker process tree isolated"
+                            .to_owned(),
                     ));
                 }
                 break;
