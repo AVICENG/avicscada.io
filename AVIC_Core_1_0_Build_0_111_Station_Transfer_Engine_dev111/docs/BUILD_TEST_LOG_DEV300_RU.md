@@ -253,3 +253,12 @@ Workflow `.github/workflows/avic-core-ci.yml` переведён с глобал
 - Успешны Linux/Windows BACnet C Worker native build, simulator integration, Python 3.11/3.12/3.13 Linux/Windows regression и остальные native C checks.
 - Actual C Worker write-denial scenario прошёл: команда write отвергнута кодом WRITE_DISABLED, status подтвердил write_supported=false, shutdown завершился штатно.
 - Это подтверждает simulator/CI read-only acceptance; физическое BACnet hardware acceptance остаётся отдельным шагом. PR остаётся Draft.
+
+
+## DEV319.6 — общий deadline для BACnet inspection
+
+- В BACnet C Worker Inspector добавлен общий `operation_timeout_seconds` для полного inspection и batch point read; default 120 s, maximum 900 s.
+- `inspect()` возвращает явно неполный snapshot (`complete=false`, `timed_out=true`) при исчерпании срока, не продолжая опрос всех оставшихся объектов.
+- В batch point read оставшиеся bindings получают `COMM_LOST` с причиной deadline; не выдаются как GOOD и не подменяются кэшированными значениями.
+- Добавлены медленные FakeWorker regression tests и проверка валидации параметра.
+- Новый полный Linux/Windows CI PR #33 обязателен; локальная проверка не заявляется.
