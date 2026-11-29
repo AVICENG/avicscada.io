@@ -151,7 +151,25 @@ def main() -> int:
         print("actual_c_worker_read_property_ack=passed")
         print(f"device_object_name={typed['value']}")
 
-        error = exchange(worker_process, scope, 5, "read", {
+        # Read the remaining standard Device Object identity fields through C.
+        for sequence, property_id, property_name in (
+            (6, 121, "vendor_name"),
+            (7, 70, "model_name"),
+            (8, 44, "firmware_revision"),
+        ):
+            identity = exchange(worker_process, scope, sequence, "read", {
+                "host": local_ipv4, "device_instance": 123, "object_type": 8,
+                "object_instance": 123, "property_id": property_id,
+                "timeout_ms": 3000,
+            })
+            if identity["kind"] != "read_result":
+                raise RuntimeError(f"Device {property_name} ReadProperty failed: {identity}")
+            identity_value = identity["payload"]["typed_value"]
+            if identity_value.get("value_type") != "character_string":
+                raise RuntimeError(f"Device {property_name} is not a BACnet character string: {identity_value}")
+            print(f"device_{property_name}={identity_value.get('value', '')}")
+
+        error = exchange(worker_process, scope, 9, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 511, "timeout_ms": 3000,
         })
@@ -159,7 +177,7 @@ def main() -> int:
             raise RuntimeError(f"actual C Worker did not preserve BACnet Error: {error}")
         print("actual_c_worker_read_property_error=passed")
 
-        stopped = exchange(worker_process, scope, 7, "shutdown", {})
+        stopped = exchange(worker_process, scope, 10, "shutdown", {})
         assert stopped["payload"]["shutdown"] is True, stopped
         worker_process.stdin.close()
         exit_code = worker_process.wait(timeout=5)
