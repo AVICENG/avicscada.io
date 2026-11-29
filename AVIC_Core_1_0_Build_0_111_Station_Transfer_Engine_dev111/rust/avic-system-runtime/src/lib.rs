@@ -2035,6 +2035,39 @@ mod tests {
     }
 
     #[test]
+    fn watchdog_restarts_worker_that_never_completes_startup_handshake() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("startup-timeout-worker", true);
+        let initial = supervisor.start(spec).unwrap();
+        assert_eq!(initial.state, WorkerState::Starting);
+        supervisor
+            .workers
+            .get_mut("startup-timeout-worker")
+            .unwrap()
+            .startup_deadline = Some(Instant::now() - Duration::from_millis(1));
+
+        let failed = supervisor.watchdog_tick();
+        assert!(failed
+            .iter()
+            .any(|event| event.action == WatchdogAction::StartupDeadlineExpired));
+        assert!(failed
+            .iter()
+            .any(|event| event.action == WatchdogAction::RestartScheduled));
+
+        thread::sleep(Duration::from_millis(20));
+        let restarted = supervisor.watchdog_tick();
+        assert!(restarted
+            .iter()
+            .any(|event| event.action == WatchdogAction::Restarted));
+        assert_eq!(supervisor.generation("startup-timeout-worker").unwrap(), 2);
+        assert_eq!(
+            supervisor.status("startup-timeout-worker").unwrap().state,
+            WorkerState::Starting
+        );
+        supervisor.stop("startup-timeout-worker").unwrap();
+    }
+
+    #[test]
     fn watchdog_sends_correlated_heartbeat_only_after_ready_and_accepts_pong() {
         let mut supervisor = WorkerSupervisor::new();
         let spec = fixture_spec("heartbeat-worker", true);
