@@ -40,3 +40,11 @@
 ## Статус
 
 **DEV293 — IN PROGRESS / NOT ACCEPTED.** Реализован первый проход C IPC/API и полный frame parser. Приёмка зависит от компиляции Linux/Windows, интеграционных и sanitizer тестов, negative tests и проверки с реальным устройством.
+
+
+## Дополнение DEV293 — исправление Windows link
+
+- CI run `46239014034` подтвердил Linux BACnet C Worker build, BACnet sanitizers и большинство общих jobs, но job `C libmodbus Worker / Windows UCRT64` завершился ошибкой линковки: undefined reference к Winsock `select` и `recv`.
+- Причина: после добавления собственного TCP receive/deadline пути Windows target не линковался с системной библиотекой Winsock.
+- В `native-workers/c-worker/CMakeLists.txt` добавлена явная зависимость `ws2_32` для Windows рядом с `Rpcrt4`.
+- Исправление отправлено в ветку DEV293. Требуется новый полный Windows/Linux CI; успешной повторной линковки пока не заявляем.
