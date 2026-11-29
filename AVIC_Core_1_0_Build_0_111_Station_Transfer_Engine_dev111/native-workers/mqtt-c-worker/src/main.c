@@ -445,9 +445,13 @@ static int process(worker_t *w,json_t *r,int *quit) {
         json_t *handshake_version=json_object_get(p,"handshake_version");
         if(!handshake_version){reply="initialized";out=json_pack("{s:s,s:i,s:s}","protocol","avic.driver.ipc","version",1,"worker_version","0.1.0");}
         else if(!json_is_integer(handshake_version)||json_integer_value(handshake_version)!=1){out=err_payload("UNSUPPORTED_HANDSHAKE","Unsupported Supervisor READY handshake version");}
-        else{reply="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
-            "driver_id","mqtt","package_version","0.1.0","ipc_contract_version","1.0",
-            "capabilities",json_pack("[s,s,s]","point.read","telemetry.subscribe","diagnostics.read"));}
+        else{
+            const char *driver_id=js(p,"driver_id");
+            if(!driver_id||strcmp(driver_id,"mqtt"))out=err_payload("DRIVER_ID_MISMATCH","MQTT C Worker requires driver_id mqtt");
+            else{reply="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
+                "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
+                "capabilities",json_pack("[s,s,s]","point.read","telemetry.subscribe","diagnostics.read"));}
+        }
     }
     else if(!strcmp(kind,"configure")) {
         if(w->started||!configure(w,p))out=err_payload("INVALID_CONFIGURATION","MQTT C Worker accepts anonymous MQTT 3.1.1 only; TLS and credentials are disabled");
