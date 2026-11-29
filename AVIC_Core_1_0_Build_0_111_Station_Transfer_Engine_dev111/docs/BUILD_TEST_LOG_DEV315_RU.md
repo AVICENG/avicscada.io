@@ -127,3 +127,11 @@
 - Небезопасный fallback на обычный spawn с последующим назначением Job запрещён; при недоступности creation-time assignment — fail-closed.
 - Учтено ограничение публичного API contract: подтверждено назначение Job до исполнения первичного потока, но не заявляется полная транзакционная гарантия при аварии создателя посреди CreateProcessW.
 - Это архитектурный план, не реализация. Код и Windows acceptance tests будут добавлены отдельным изменением после прохождения текущего CI DEV318.2.
+
+
+## DEV318.3 — Rust gates зелёные; общая CI-матрица продолжается
+
+- CI run #1231 (run ID 46273421734) на HEAD `220fc3120e00ea1b60f5d78f4f126d7d73919123`: оба Rust System Runtime jobs завершились **success** — Linux и Windows; пройдены cargo fmt, supervisor unit tests и Clippy.
+- На момент записи завершены 24 из 27 jobs; ошибок нет. Оставались три Windows Python regression jobs (Python 3.11, 3.12, 3.13).
+- Это подтверждает исправление DEV318.2 на обеих Rust платформах, но ещё не означает завершение полной CI матрицы.
+- Следующий этап DEV319.1: Windows-specific process abstraction и запуск через suspended primary thread, Job Object assignment + handle allowlist до ResumeThread. До зелёного полного CI и повторной acceptance PR остаётся Draft.
