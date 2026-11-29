@@ -52,6 +52,8 @@ static uint8_t read_data[MAX_VALUE_BYTES];
 static json_t *discovery_results;
 static unsigned discovery_limit;
 static unsigned read_data_length;
+static void discovery_i_am_handler(uint8_t *service_request, uint16_t service_len, BACNET_ADDRESS *src);
+
 static unsigned read_error_class, read_error_code, read_abort_reason, read_reject_reason;
 
 static int read_exact(FILE *stream, uint8_t *buffer, size_t length) {
