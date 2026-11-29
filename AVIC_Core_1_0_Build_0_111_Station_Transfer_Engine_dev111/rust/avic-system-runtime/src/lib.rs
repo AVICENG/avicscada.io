@@ -4,9 +4,11 @@
 //! Modbus, MQTT, OPC UA, S7, KNX, point semantics, or field control.
 //! Protocol IPC remains an explicit, separately versioned contract.
 
+pub mod ipc;
 pub mod lifecycle;
 mod process_host;
 
+use ipc::IpcEnvelope;
 use lifecycle::{transition_allowed, WorkerGeneration, WorkerLifecycleState};
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
 use std::collections::{BTreeMap, VecDeque};
@@ -265,6 +267,7 @@ struct ManagedWorker {
     stderr_drainer: Option<thread::JoinHandle<()>>,
     inbound: Option<Receiver<Result<Vec<u8>, String>>>,
     inbound_overflow: Arc<AtomicU8>,
+    inbound_sequence: u64,
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
     lifecycle_state: WorkerLifecycleState,
     generation: WorkerGeneration,
@@ -288,6 +291,7 @@ impl ManagedWorker {
             stderr_drainer: Some(io.stderr_drainer),
             inbound: Some(io.inbound),
             inbound_overflow: io.inbound_overflow,
+            inbound_sequence: 0,
             stderr_tail: io.stderr_tail,
             lifecycle_state: WorkerLifecycleState::Registered,
             generation: WorkerGeneration::INITIAL,
@@ -313,6 +317,15 @@ impl ManagedWorker {
 
     fn generation(&self) -> WorkerGeneration {
         self.generation
+    }
+
+    fn accept_inbound_frame(&mut self, frame: &[u8]) -> Result<(), SupervisorError> {
+        let envelope = IpcEnvelope::parse(frame).map_err(SupervisorError::Ipc)?;
+        envelope
+            .validate_fence(self.generation.value(), self.inbound_sequence)
+            .map_err(SupervisorError::Ipc)?;
+        self.inbound_sequence = envelope.sequence;
+        Ok(())
     }
 
     fn isolate_inbound_overflow(&mut self) -> Result<bool, SupervisorError> {
@@ -507,6 +520,7 @@ impl ManagedWorker {
         self.stderr_drainer = Some(io.stderr_drainer);
         self.inbound = Some(io.inbound);
         self.inbound_overflow = io.inbound_overflow;
+        self.inbound_sequence = 0;
         self.stderr_tail = io.stderr_tail;
         self.restart_count += 1;
         self.last_exit = None;
@@ -942,7 +956,16 @@ impl WorkerSupervisor {
             return Ok(None);
         };
         match inbound.recv_timeout(timeout) {
-            Ok(Ok(frame)) => Ok(Some(frame)),
+            Ok(Ok(frame)) => {
+                if let Err(error) = worker.accept_inbound_frame(&frame) {
+                    let detail = error.to_string();
+                    let _ = worker.stop();
+                    return Err(SupervisorError::Ipc(format!(
+                        "worker IPC protocol fault; worker stopped: {detail}"
+                    )));
+                }
+                Ok(Some(frame))
+            }
             Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
             Err(RecvTimeoutError::Timeout) => Ok(None),
             Err(RecvTimeoutError::Disconnected) => {
