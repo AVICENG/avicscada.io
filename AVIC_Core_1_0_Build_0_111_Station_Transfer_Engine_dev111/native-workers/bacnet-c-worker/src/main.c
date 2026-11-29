@@ -303,6 +303,7 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
                 "capabilities",json_pack("[s,s]","point.read","diagnostics.read"));}
         }
     }
+    else if(!strcmp(kind,"ping")){out_kind="pong";out=json_pack("{s:s}","state","READY");}
     else if(!strcmp(kind,"configure")){
         if(w->started||has_secret(p)){out=error_payload("INVALID_CONFIGURATION","Worker running or secret field supplied");}
         else {const char *proto=strval(p,"protocol");const char *host=strval(p,"host");json_int_t port,local_port,dev,to;
