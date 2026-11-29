@@ -139,7 +139,6 @@ impl RestartPolicy {
     }
 }
 
-
 fn join_finished_thread(
     handle: &mut Option<JoinHandle<()>>,
     name: &str,
@@ -199,7 +198,10 @@ impl std::fmt::Display for SupervisorError {
             Self::QueueFull => write!(f, "worker IPC outgoing queue is full"),
             Self::DeadlineExceeded => write!(f, "worker IPC send deadline exceeded"),
             Self::IoThreadJoinTimeout(name) => {
-                write!(f, "worker {name} I/O thread did not stop before join deadline")
+                write!(
+                    f,
+                    "worker {name} I/O thread did not stop before join deadline"
+                )
             }
         }
     }

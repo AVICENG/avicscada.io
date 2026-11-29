@@ -105,3 +105,10 @@
 - Добавлен регрессионный тест: искусственно заблокированный поток вызывает bounded timeout, handle сохраняется; после освобождения блокировки повторный join завершается успешно и handle удаляется.
 - Локальный Rust toolchain в среде автора недоступен. Требуются GitHub Actions Linux + Windows: cargo fmt --check, cargo test --all-targets, cargo clippy --all-targets -- -D warnings.
 - S1 остаётся IN PROGRESS: bounded join закрывает один риск, но не решает Windows suspended-start race, Linux cgroup containment, resource limits, executable TOCTOU и descendant-held pipe handles.
+
+
+## DEV318.1 — rustfmt follow-up
+
+- Rust CI run 46270778973 остановился на первом gate cargo fmt --check: выявлены только форматирование helper join_finished_thread и перенос длинного write! в Display.
+- Исправлены оба rustfmt diff без изменения поведения.
+- Компиляция, unit tests и Clippy на DEV318 ещё не подтверждены; следующий Linux/Windows CI обязателен.
