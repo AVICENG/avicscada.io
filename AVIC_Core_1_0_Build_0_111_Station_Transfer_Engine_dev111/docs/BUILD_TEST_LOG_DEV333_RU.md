@@ -2,7 +2,7 @@
 
 Дата: 29.11.2026  
 Ветка: `runtime/c-worker-ready-compat-dev333`  
-Статус: C-код и native tests внесены; CI ожидается.
+Статус: C-код и native tests внесены; initial CI выявил только неверное ожидание driver_id в Modbus test; исправление внесено, повторный CI ожидается.
 
 ## Коллизия, которую закрываем
 
@@ -24,7 +24,9 @@ Python `NativeDriverWorker` сегодня требует `initialized` и `work
 - Добавлен Modbus C Worker test для READY v1; прежние тесты продолжают проверять legacy Python initialize.
 - BACnet IPC smoke расширен: сначала legacy lifecycle, затем новый отдельный процесс READY v1.
 - Добавлен MQTT C Worker test для READY v1; существующие NativeDriverWorker и Mosquitto tests сохраняют проверку legacy mode.
-- Ожидается CI Linux/Windows, C native builds и sanitizers.
+- DEV333 full Core CI run #1352 (`46295620566`) выявил одну ошибку теста: Modbus READY корректно вернул выбранный catalog ID `modbus-tcp`, а тест ошибочно ожидал обобщённый `modbus`. Исправлено в commit `5be99e4f404b846722263d64a92945f310c64dbc`; C-код не менялся.
+- В том же run BACnet и MQTT READY tests прошли; Rust System Runtime Linux/Windows также прошёл.
+- Повторный full Core CI run #1370 (`46297259214`) pending; он должен повторно прогнать Modbus native/sanitizer/Windows, BACnet, MQTT и Python regression.
 
 ## Collision audit
 
