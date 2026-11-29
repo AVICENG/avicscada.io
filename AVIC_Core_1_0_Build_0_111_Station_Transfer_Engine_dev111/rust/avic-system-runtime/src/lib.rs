@@ -23,6 +23,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const IPC_QUEUE_CAPACITY: usize = 128;
+const MAX_OUTSTANDING_REQUESTS: usize = 128;
+const DEFAULT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 const IPC_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const STDERR_TAIL_CAPACITY: usize = 16 * 1024;
@@ -271,6 +273,7 @@ struct ManagedWorker {
     inbound_overflow: Arc<AtomicU8>,
     inbound_sequence: u64,
     outbound_sequence: u64,
+    outstanding_requests: BTreeMap<String, Instant>,
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
     lifecycle_state: WorkerLifecycleState,
     generation: WorkerGeneration,
@@ -296,6 +299,7 @@ impl ManagedWorker {
             inbound_overflow: io.inbound_overflow,
             inbound_sequence: 0,
             outbound_sequence: 0,
+            outstanding_requests: BTreeMap::new(),
             stderr_tail: io.stderr_tail,
             lifecycle_state: WorkerLifecycleState::Registered,
             generation: WorkerGeneration::INITIAL,
@@ -331,6 +335,23 @@ impl ManagedWorker {
         envelope
             .validate_fence(self.generation.value(), self.inbound_sequence)
             .map_err(SupervisorError::Ipc)?;
+        let now = Instant::now();
+        let pending_before_expiry = self.outstanding_requests.len();
+        self.outstanding_requests
+            .retain(|_, deadline| *deadline > now);
+        if self.outstanding_requests.len() != pending_before_expiry {
+            return Err(SupervisorError::Ipc(
+                "outstanding IPC response deadline expired; Worker must be fenced".to_owned(),
+            ));
+        }
+        let outstanding_ids: std::collections::BTreeSet<String> =
+            self.outstanding_requests.keys().cloned().collect();
+        envelope
+            .validate_inbound_correlation(&outstanding_ids)
+            .map_err(SupervisorError::Ipc)?;
+        if let Some(correlation_id) = envelope.correlation_id.as_ref() {
+            self.outstanding_requests.remove(correlation_id);
+        }
         self.inbound_sequence = envelope.sequence;
         Ok(())
     }
@@ -529,6 +550,7 @@ impl ManagedWorker {
         self.inbound_overflow = io.inbound_overflow;
         self.inbound_sequence = 0;
         self.outbound_sequence = 0;
+        self.outstanding_requests.clear();
         self.stderr_tail = io.stderr_tail;
         self.restart_count += 1;
         self.last_exit = None;
@@ -914,6 +936,31 @@ impl WorkerSupervisor {
                 worker.outbound_sequence,
             )
             .map_err(SupervisorError::Ipc)?;
+        let now = Instant::now();
+        let expired: Vec<String> = worker
+            .outstanding_requests
+            .iter()
+            .filter(|(_, deadline)| **deadline <= now)
+            .map(|(message_id, _)| message_id.clone())
+            .collect();
+        if !expired.is_empty() {
+            for message_id in expired {
+                worker.outstanding_requests.remove(&message_id);
+            }
+            let _ = worker.stop();
+            return Err(SupervisorError::DeadlineExceeded);
+        }
+        if worker.outstanding_requests.len() >= MAX_OUTSTANDING_REQUESTS {
+            return Err(SupervisorError::QueueFull);
+        }
+        if worker
+            .outstanding_requests
+            .contains_key(&envelope.message_id)
+        {
+            return Err(SupervisorError::Ipc(
+                "outbound IPC message_id is already outstanding".to_owned(),
+            ));
+        }
         if worker.stopped
             || worker
                 .child
@@ -963,6 +1010,10 @@ impl WorkerSupervisor {
         match sender.try_send(item) {
             Ok(()) => {
                 worker.outbound_sequence = envelope.sequence;
+                worker.outstanding_requests.insert(
+                    envelope.message_id.clone(),
+                    Instant::now() + DEFAULT_RESPONSE_TIMEOUT,
+                );
                 Ok(QueuedFrameReceipt { result, state })
             }
             Err(mpsc::TrySendError::Full(item)) => {
@@ -1439,6 +1490,30 @@ mod tests {
         supervisor.stop("bounded-queue").unwrap();
     }
 
+    #[test]
+    fn outstanding_request_registry_is_bounded_and_fails_closed() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("bounded-outstanding", true);
+        supervisor.start(spec.clone()).unwrap();
+        for sequence in 1..=MAX_OUTSTANDING_REQUESTS as u64 {
+            let kind = if sequence == 1 {
+                "initialize"
+            } else {
+                "get_status"
+            };
+            let frame = outbound_test_frame(&spec, kind, sequence, 0);
+            supervisor
+                .send_frame("bounded-outstanding", &frame)
+                .unwrap();
+        }
+        let overflow =
+            outbound_test_frame(&spec, "get_status", MAX_OUTSTANDING_REQUESTS as u64 + 1, 0);
+        assert!(matches!(
+            supervisor.send_frame("bounded-outstanding", &overflow),
+            Err(SupervisorError::QueueFull)
+        ));
+        supervisor.stop("bounded-outstanding").unwrap();
+    }
     #[test]
     fn rejects_duplicate_and_unsafe_worker_specs() {
         let mut supervisor = WorkerSupervisor::new();

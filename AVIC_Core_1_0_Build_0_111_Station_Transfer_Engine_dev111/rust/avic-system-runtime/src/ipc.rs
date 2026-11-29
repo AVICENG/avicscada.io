@@ -3,6 +3,7 @@
 //! The Supervisor validates the transport envelope and generation/sequence
 //! fence only. Protocol payloads remain opaque to this crate.
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 const REQUIRED_FIELDS: [&str; 14] = [
     "contract",
@@ -205,6 +206,40 @@ impl IpcEnvelope {
         }
         Ok(())
     }
+    /// Accept only a response correlated to an outstanding request or a
+    /// recognized asynchronous event that intentionally has no correlation.
+    pub fn validate_inbound_correlation(
+        &self,
+        outstanding_ids: &BTreeSet<String>,
+    ) -> Result<(), String> {
+        let asynchronous = matches!(
+            self.kind.as_str(),
+            "event"
+                | "sample"
+                | "device_discovered"
+                | "point_discovered"
+                | "fault"
+                | "diagnostics"
+                | "status"
+        );
+        match self.correlation_id.as_deref() {
+            Some(correlation_id) => {
+                if asynchronous && self.kind != "status" {
+                    return Err("asynchronous IPC event must not have a correlation_id".to_owned());
+                }
+                if !outstanding_ids.contains(correlation_id) {
+                    return Err(
+                        "IPC response correlation_id is unknown, expired or already consumed"
+                            .to_owned(),
+                    );
+                }
+                Ok(())
+            }
+            None if asynchronous => Ok(()),
+            None => Err("IPC response is missing correlation_id".to_owned()),
+        }
+    }
+
     /// Validate an outbound request before it crosses the process boundary.
     /// The first request must be initialize/sequence 1; subsequent requests
     /// must use a strictly increasing sequence and cannot reinitialize the stream.
@@ -396,6 +431,45 @@ mod tests {
         expected.station_id = " ".into();
         assert!(expected.validate().is_err());
     }
+    #[test]
+    fn inbound_correlation_accepts_known_responses_and_unpaired_async_events_only() {
+        let mut raw = valid_envelope();
+        raw["kind"] = json!("sample");
+        raw["correlation_id"] = json!(null);
+        let sample = IpcEnvelope::parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
+        assert!(sample
+            .validate_inbound_correlation(&BTreeSet::new())
+            .is_ok());
+
+        raw["kind"] = json!("initialized");
+        let unpaired = IpcEnvelope::parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
+        assert!(unpaired
+            .validate_inbound_correlation(&BTreeSet::new())
+            .is_err());
+
+        raw["correlation_id"] = json!("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4");
+        let response = IpcEnvelope::parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
+        assert!(response
+            .validate_inbound_correlation(&BTreeSet::new())
+            .is_err());
+        let outstanding = ["f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4".to_owned()]
+            .into_iter()
+            .collect();
+        assert!(response.validate_inbound_correlation(&outstanding).is_ok());
+
+        raw["kind"] = json!("sample");
+        let correlated_sample = IpcEnvelope::parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
+        assert!(correlated_sample
+            .validate_inbound_correlation(&outstanding)
+            .is_err());
+
+        raw["kind"] = json!("status");
+        let correlated_status = IpcEnvelope::parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
+        assert!(correlated_status
+            .validate_inbound_correlation(&outstanding)
+            .is_ok());
+    }
+
     #[test]
     fn outbound_requests_require_trusted_scope_generation_and_initialize_first() {
         let mut raw = valid_envelope();
