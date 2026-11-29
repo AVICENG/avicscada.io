@@ -93,3 +93,15 @@
 - Документация Microsoft гарантирует завершение процессов при закрытии последнего handle с `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, но не задаёт для этого сценария конкретное значение exit code. Поэтому тест теперь проверяет, что Worker был жив до закрытия handle и завершился в пределах 5 секунд после закрытия; произвольное требование к коду возврата удалено.
 - Проверка членства процесса в Job Object через `IsProcessInJob` сохранена.
 - Это исправление теста, не ослабление политики containment. Повторный Windows/Linux CI обязателен; до его результата S1 остаётся IN PROGRESS.
+
+
+## DEV318 — bounded join для Worker I/O threads
+
+- Метод ManagedWorker::close_io_threads() теперь использует единый общий deadline 2 секунды на завершение трёх потоков: stdin writer, stdout reader и stderr drainer. Лимит общий, а не 2 секунды на каждый поток.
+- Сначала освобождаются manager-owned outbound/inbound channels, затем потоки проверяются через JoinHandle::is_finished(). Join выполняется только после фактического завершения потока.
+- При истечении deadline возвращается отдельная ошибка IoThreadJoinTimeout; незавершённый JoinHandle остаётся в ManagedWorker, поэтому последующая попытка stop может повторить ожидание и корректно собрать поток.
+- При panic потока возвращается явная IPC-ошибка; Worker не помечается STOPPED, поскольку stop() выставляет stopped=true и переходит в STOPPED только после успешного закрытия всех потоков.
+- Restart также не создаёт новое поколение, если закрытие старых потоков завершилось тайм-аутом.
+- Добавлен регрессионный тест: искусственно заблокированный поток вызывает bounded timeout, handle сохраняется; после освобождения блокировки повторный join завершается успешно и handle удаляется.
+- Локальный Rust toolchain в среде автора недоступен. Требуются GitHub Actions Linux + Windows: cargo fmt --check, cargo test --all-targets, cargo clippy --all-targets -- -D warnings.
+- S1 остаётся IN PROGRESS: bounded join закрывает один риск, но не решает Windows suspended-start race, Linux cgroup containment, resource limits, executable TOCTOU и descendant-held pipe handles.

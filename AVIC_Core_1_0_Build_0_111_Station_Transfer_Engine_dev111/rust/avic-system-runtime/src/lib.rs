@@ -17,8 +17,8 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 const IPC_QUEUE_CAPACITY: usize = 128;
 const IPC_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -139,6 +139,33 @@ impl RestartPolicy {
     }
 }
 
+
+fn join_finished_thread(
+    handle: &mut Option<JoinHandle<()>>,
+    name: &str,
+    deadline: Instant,
+) -> Result<(), SupervisorError> {
+    loop {
+        let Some(join) = handle.as_ref() else {
+            return Ok(());
+        };
+        if join.is_finished() {
+            let Some(join) = handle.take() else {
+                return Err(SupervisorError::Ipc(format!(
+                    "worker {name} thread handle disappeared during join"
+                )));
+            };
+            return join
+                .join()
+                .map_err(|_| SupervisorError::Ipc(format!("worker {name} thread panicked")));
+        }
+        if Instant::now() >= deadline {
+            return Err(SupervisorError::IoThreadJoinTimeout(name.to_owned()));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[derive(Debug)]
 pub enum SupervisorError {
     InvalidId,
@@ -152,6 +179,7 @@ pub enum SupervisorError {
     Ipc(String),
     QueueFull,
     DeadlineExceeded,
+    IoThreadJoinTimeout(String),
 }
 
 impl std::fmt::Display for SupervisorError {
@@ -170,6 +198,9 @@ impl std::fmt::Display for SupervisorError {
             Self::Ipc(detail) => write!(f, "worker IPC failed: {detail}"),
             Self::QueueFull => write!(f, "worker IPC outgoing queue is full"),
             Self::DeadlineExceeded => write!(f, "worker IPC send deadline exceeded"),
+            Self::IoThreadJoinTimeout(name) => {
+                write!(f, "worker {name} I/O thread did not stop before join deadline")
+            }
         }
     }
 }
@@ -330,20 +361,15 @@ impl ManagedWorker {
     }
 
     fn close_io_threads(&mut self) -> Result<(), SupervisorError> {
-        // Drop manager-owned channels first to release blocked readers/writers.
+        // Release manager-owned channels before waiting for any I/O thread.
         self.outbound.take();
         self.inbound.take();
-        for (name, handle) in [
-            ("stdin writer", self.writer.take()),
-            ("stdout reader", self.stdout_reader.take()),
-            ("stderr drainer", self.stderr_drainer.take()),
-        ] {
-            if let Some(handle) = handle {
-                handle
-                    .join()
-                    .map_err(|_| SupervisorError::Ipc(format!("worker {name} thread panicked")))?;
-            }
-        }
+
+        // One shared deadline bounds the total wait, not each thread separately.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        join_finished_thread(&mut self.writer, "stdin writer", deadline)?;
+        join_finished_thread(&mut self.stdout_reader, "stdout reader", deadline)?;
+        join_finished_thread(&mut self.stderr_drainer, "stderr drainer", deadline)?;
         Ok(())
     }
 
@@ -920,6 +946,31 @@ mod tests {
     use super::*;
     use std::path::Path;
     use std::time::Instant;
+
+    #[test]
+    fn io_thread_join_timeout_retains_handle_for_retry() {
+        let (release_tx, release_rx) = mpsc::channel();
+        let mut handle = Some(thread::spawn(move || {
+            let _ = release_rx.recv();
+        }));
+
+        let first_deadline = Instant::now() + Duration::from_millis(30);
+        assert!(matches!(
+            join_finished_thread(&mut handle, "blocked test thread", first_deadline),
+            Err(SupervisorError::IoThreadJoinTimeout(name))
+                if name == "blocked test thread"
+        ));
+        assert!(handle.is_some(), "timed-out JoinHandle must remain owned");
+
+        drop(release_tx);
+        join_finished_thread(
+            &mut handle,
+            "blocked test thread",
+            Instant::now() + Duration::from_secs(1),
+        )
+        .unwrap();
+        assert!(handle.is_none(), "completed JoinHandle must be consumed");
+    }
 
     #[test]
     fn ipc_frame_round_trip_preserves_utf8_json_bytes() {
