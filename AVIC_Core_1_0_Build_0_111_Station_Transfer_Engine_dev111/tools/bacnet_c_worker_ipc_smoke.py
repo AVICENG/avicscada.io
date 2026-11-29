@@ -61,7 +61,9 @@ def ready_handshake(executable: Path, scope: dict, env: dict) -> None:
             "ipc_contract_version": "1.0",
             "capabilities": ["point.read", "diagnostics.read"],
         }
-        stopped = exchange(process, scope, 2, "shutdown", {})
+        pong = exchange(process, scope, 2, "ping", {})
+        assert pong["kind"] == "pong" and pong["payload"]["state"] == "READY"
+        stopped = exchange(process, scope, 3, "shutdown", {})
         assert stopped["kind"] == "status" and stopped["payload"]["shutdown"] is True
         process.stdin.close()
         if process.wait(timeout=5) != 0:
