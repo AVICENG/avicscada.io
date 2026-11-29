@@ -531,7 +531,10 @@ impl ManagedWorker {
         }))
     }
 
-    fn schedule_watchdog_restart(&mut self, now: Instant) -> Result<WatchdogAction, SupervisorError> {
+    fn schedule_watchdog_restart(
+        &mut self,
+        now: Instant,
+    ) -> Result<WatchdogAction, SupervisorError> {
         if self.restart_count >= self.spec.restart.max_restarts {
             if self.lifecycle_state != WorkerLifecycleState::FailedLockout {
                 self.transition_to(WorkerLifecycleState::FailedLockout)?;
@@ -546,7 +549,10 @@ impl ManagedWorker {
         Ok(WatchdogAction::RestartScheduled)
     }
 
-    fn watchdog_start_if_due(&mut self, now: Instant) -> Result<Option<WatchdogAction>, SupervisorError> {
+    fn watchdog_start_if_due(
+        &mut self,
+        now: Instant,
+    ) -> Result<Option<WatchdogAction>, SupervisorError> {
         if self.lifecycle_state != WorkerLifecycleState::Backoff
             || self.next_restart_at.is_none_or(|deadline| deadline > now)
         {
@@ -1335,7 +1341,7 @@ impl WorkerSupervisor {
                         action,
                         detail: Some(format!("Worker restart attempt failed: {error}")),
                     });
-                },
+                }
             }
         }
         events
@@ -1761,7 +1767,9 @@ mod tests {
     #[test]
     fn watchdog_restarts_exited_worker_without_core_or_ipc_polling() {
         let mut supervisor = WorkerSupervisor::new();
-        supervisor.start(fixture_spec("watchdog-exit", false)).unwrap();
+        supervisor
+            .start(fixture_spec("watchdog-exit", false))
+            .unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut restarted = false;
@@ -1785,28 +1793,36 @@ mod tests {
     #[test]
     fn watchdog_fences_worker_when_response_deadline_expires() {
         let mut supervisor = WorkerSupervisor::new();
-        supervisor.start(fixture_spec("watchdog-timeout", true)).unwrap();
+        supervisor
+            .start(fixture_spec("watchdog-timeout", true))
+            .unwrap();
         supervisor
             .workers
             .get_mut("watchdog-timeout")
             .unwrap()
             .outstanding_requests
-            .insert("expired-request".into(), Instant::now() - Duration::from_millis(1));
+            .insert(
+                "expired-request".into(),
+                Instant::now() - Duration::from_millis(1),
+            );
 
         let first = supervisor.watchdog_tick();
-        assert!(first.iter().any(|event| {
-            event.action == WatchdogAction::ResponseDeadlineExpired
-        }));
-        assert!(first.iter().any(|event| {
-            event.action == WatchdogAction::RestartScheduled
-        }));
+        assert!(first
+            .iter()
+            .any(|event| { event.action == WatchdogAction::ResponseDeadlineExpired }));
+        assert!(first
+            .iter()
+            .any(|event| { event.action == WatchdogAction::RestartScheduled }));
 
         thread::sleep(Duration::from_millis(20));
         let second = supervisor.watchdog_tick();
-        assert!(second.iter().any(|event| {
-            event.action == WatchdogAction::Restarted
-        }));
-        assert_eq!(supervisor.status("watchdog-timeout").unwrap().restart_count, 1);
+        assert!(second
+            .iter()
+            .any(|event| { event.action == WatchdogAction::Restarted }));
+        assert_eq!(
+            supervisor.status("watchdog-timeout").unwrap().restart_count,
+            1
+        );
         supervisor.stop("watchdog-timeout").unwrap();
     }
 
