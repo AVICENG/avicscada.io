@@ -2,7 +2,7 @@
 
 Дата: 29.11.2026  
 Ветка: `runtime/supervisor-durable-epoch-dev330`  
-Статус: исправление Clippy внесено; повторный CI ожидается.
+Статус: Rust Supervisor CI и полная AVIC Core CI прошли на зафиксированном commit.
 
 ## Цель
 
@@ -24,9 +24,9 @@
 
 ## Проверки
 
-- Первичный Rust Supervisor CI: rustfmt PASS; тесты PASS (Linux 33 passed / 2 ignored; Windows 36 passed / 2 ignored); Clippy FAIL на обоих платформах из-за отсутствующего `Default`.
-- Исправление внесено отдельным commit `35a6f99e3cb8dd131ebe1461931ea1b23ba1f619`; повторный CI должен подтвердить исправление.
-- Полная AVIC Core CI ожидается отдельно.
+- Rust Supervisor CI run #56 (`46291276815`) — **PASS**: rustfmt, tests и Clippy на Linux и Windows.
+- Полная AVIC Core CI run #1327 (`46291276789`) — **PASS**.
+- Первичный Clippy finding `new_without_default` исправлен; финальный CI на актуальном head подтверждает исправление.
 - Локальный cargo запуск в этой сессии не выполнялся.
 
 ## Ограничения
