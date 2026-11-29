@@ -9,7 +9,8 @@
 - PR #45 DEV330 основан на DEV329.
 - PR #46 DEV331 основан на DEV330.
 - DEV332 основан на DEV331; общие изменения `lib.rs` идут по последовательной цепочке, а не параллельными конфликтующими ветками.
-- После актуализации журнала DEV330 его commit включён merge-коммитом в ветку DEV331. Сравнение DEV330 → DEV331: ahead 16 / behind 0; GitHub mergeable=true.
+- После актуализации журнала DEV330 его commit включён двухродительским merge-коммитом `8cbbcac2bc20740d81fcf457de3cba39c279e6fa` в ветку DEV331. Сравнение DEV330 → DEV331: ahead 16 / behind 0; GitHub mergeable=true.
+- DEV332 ответвлён от актуального DEV331; сравнение DEV331 → DEV332: ahead 5 / behind 0; четыре изменённых файла, все в пределах handshake contract/runtime/docs.
 - PR #38 SNMP design и PR #39 KNX/XKNX audit — независимые соседние ветки от DEV295; они не входят в Supervisor stack и не должны сливаться в него случайно.
 - Все PR #37–#46 остаются открытыми; объединять цепочку следует снизу вверх с проверкой CI каждого звена.
 
@@ -27,7 +28,9 @@
 
 ## Проверки
 
-- GitHub Actions Rust Supervisor CI Linux + Windows ожидается.
+- Первый Rust CI run #70 выявил только rustfmt diff; форматирование исправлено.
+- Повторный Rust Supervisor CI для актуального head `4f443ff466c7a8f26461b9b2dd0f1ce2eaa199f4` — run ID `46294809165`, ожидается на Linux и Windows.
+- Полная AVIC Core CI run ID `46294809151` ожидается отдельно.
 - Полная AVIC Core CI проверяется отдельно.
 - Локальный cargo запуск в этой сессии не выполнялся.
 
