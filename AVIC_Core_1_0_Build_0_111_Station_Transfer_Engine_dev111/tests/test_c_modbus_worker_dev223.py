@@ -138,7 +138,8 @@ def test_compiled_c_worker_negotiates_supervisor_ready_without_breaking_legacy_i
         ready = exchange("initialize", 1, {"handshake_version": 1, "driver_id": "modbus-tcp"})
         assert ready.kind == "ready"
         assert ready.payload == {
-            "driver_id": "modbus",
+            # READY reports the negotiated catalog ID, not a generic protocol alias.
+            "driver_id": "modbus-tcp",
             "package_version": "0.1.0",
             "ipc_contract_version": "1.0",
             "capabilities": ["point.read", "diagnostics.read"],

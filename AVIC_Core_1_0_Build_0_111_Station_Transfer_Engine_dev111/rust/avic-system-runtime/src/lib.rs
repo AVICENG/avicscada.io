@@ -33,6 +33,9 @@ const IPC_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const STDERR_TAIL_CAPACITY: usize = 16 * 1024;
 const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
+const INBOUND_MAILBOX_CAPACITY: usize = 128;
+const INBOUND_MAILBOX_MAX_BYTES: usize = 4 * 1024 * 1024;
+const INBOUND_DISPATCH_BATCH: usize = 64;
 
 /// Maximum UTF-8 JSON body size for the stable avic.driver.ipc v1 wire format.
 pub const MAX_IPC_FRAME_BYTES: usize = 1024 * 1024;
@@ -285,6 +288,9 @@ struct ManagedWorker {
     stdout_reader: Option<thread::JoinHandle<()>>,
     stderr_drainer: Option<thread::JoinHandle<()>>,
     inbound: Option<Receiver<Result<Vec<u8>, String>>>,
+    /// Single-consumer validated mailbox shared by watchdog and receive_frame.
+    inbound_mailbox: VecDeque<Vec<u8>>,
+    inbound_mailbox_bytes: usize,
     inbound_overflow: Arc<AtomicU8>,
     inbound_sequence: u64,
     outbound_sequence: u64,
@@ -317,6 +323,8 @@ impl ManagedWorker {
             stdout_reader: Some(io.stdout_reader),
             stderr_drainer: Some(io.stderr_drainer),
             inbound: Some(io.inbound),
+            inbound_mailbox: VecDeque::new(),
+            inbound_mailbox_bytes: 0,
             inbound_overflow: io.inbound_overflow,
             inbound_sequence: 0,
             outbound_sequence: 0,
@@ -418,6 +426,98 @@ impl ManagedWorker {
         Ok(())
     }
 
+    /// Drain the sole raw inbound receiver into a bounded, validated mailbox.
+    /// Both watchdog and public receive API use this dispatcher; neither reads
+    /// the raw pipe queue through a separate path.
+    fn dispatch_inbound(&mut self, wait: Option<Duration>) -> Result<(), SupervisorError> {
+        if self.isolate_inbound_overflow()? {
+            return Err(SupervisorError::Ipc(
+                "worker inbound IPC queue overflow; worker process tree isolated".to_owned(),
+            ));
+        }
+        if !self.inbound_mailbox.is_empty() && wait.is_some() {
+            return Ok(());
+        }
+
+        let mut received = 0usize;
+        loop {
+            if received >= INBOUND_DISPATCH_BATCH {
+                break;
+            }
+            let next = {
+                let Some(inbound) = self.inbound.as_ref() else {
+                    return Ok(());
+                };
+                if received == 0 {
+                    if let Some(timeout) = wait {
+                        inbound.recv_timeout(timeout).ok()
+                    } else {
+                        inbound.try_recv().ok()
+                    }
+                } else {
+                    inbound.try_recv().ok()
+                }
+            };
+
+            let Some(item) = next else {
+                if self.isolate_inbound_overflow()? {
+                    return Err(SupervisorError::Ipc(
+                        "worker inbound IPC queue overflow; worker process tree isolated"
+                            .to_owned(),
+                    ));
+                }
+                break;
+            };
+            received += 1;
+            let frame = match item {
+                Ok(frame) => frame,
+                Err(error) => {
+                    self.quarantine()?;
+                    return Err(SupervisorError::Ipc(format!(
+                        "worker IPC framing violation; worker quarantined: {error}"
+                    )));
+                }
+            };
+
+            match self.accept_inbound_frame(&frame) {
+                Ok(()) => {}
+                Err(SupervisorError::DeadlineExceeded) => {
+                    return Err(SupervisorError::DeadlineExceeded);
+                }
+                Err(error @ SupervisorError::HandshakeRejected(_)) => {
+                    self.quarantine()?;
+                    return Err(error);
+                }
+                Err(error) => {
+                    self.quarantine()?;
+                    return Err(SupervisorError::Ipc(format!(
+                        "worker IPC trust/protocol violation; worker quarantined: {error}"
+                    )));
+                }
+            }
+
+            if self.inbound_mailbox.len() >= INBOUND_MAILBOX_CAPACITY
+                || self.inbound_mailbox_bytes.saturating_add(frame.len())
+                    > INBOUND_MAILBOX_MAX_BYTES
+            {
+                // Consumer backpressure is resource exhaustion, not a trust fault.
+                // Use the established per-Worker containment/restart path.
+                self.inbound_overflow.store(1, Ordering::Release);
+                let _ = self.isolate_inbound_overflow()?;
+                return Err(SupervisorError::QueueFull);
+            }
+            self.inbound_mailbox_bytes += frame.len();
+            self.inbound_mailbox.push_back(frame);
+        }
+        Ok(())
+    }
+
+    fn take_dispatched_frame(&mut self) -> Option<Vec<u8>> {
+        let frame = self.inbound_mailbox.pop_front()?;
+        self.inbound_mailbox_bytes = self.inbound_mailbox_bytes.saturating_sub(frame.len());
+        Some(frame)
+    }
+
     fn isolate_inbound_overflow(&mut self) -> Result<bool, SupervisorError> {
         if self.stopped || self.inbound_overflow.load(Ordering::Acquire) != 1 {
             return Ok(false);
@@ -513,6 +613,9 @@ impl ManagedWorker {
     }
 
     fn close_io_threads(&mut self) -> Result<(), SupervisorError> {
+        // Never expose buffered frames after stop, quarantine or generation teardown.
+        self.inbound_mailbox.clear();
+        self.inbound_mailbox_bytes = 0;
         // Release manager-owned channels before waiting for any I/O thread.
         self.outbound.take();
         self.inbound.take();
@@ -692,6 +795,8 @@ impl ManagedWorker {
                 self.stdout_reader = Some(io.stdout_reader);
                 self.stderr_drainer = Some(io.stderr_drainer);
                 self.inbound = Some(io.inbound);
+                self.inbound_mailbox.clear();
+                self.inbound_mailbox_bytes = 0;
                 self.inbound_overflow = io.inbound_overflow;
                 self.inbound_sequence = 0;
                 self.outbound_sequence = 0;
@@ -1368,53 +1473,8 @@ impl WorkerSupervisor {
             .workers
             .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
-        if worker.isolate_inbound_overflow()? {
-            return Err(SupervisorError::Ipc(
-                "worker inbound IPC queue overflow; worker process tree isolated".to_owned(),
-            ));
-        }
-        let Some(inbound) = worker.inbound.as_ref() else {
-            return Ok(None);
-        };
-        match inbound.recv_timeout(timeout) {
-            Ok(Ok(frame)) => {
-                match worker.accept_inbound_frame(&frame) {
-                    Ok(()) => Ok(Some(frame)),
-                    Err(SupervisorError::DeadlineExceeded) => {
-                        // Keep ownership with the watchdog so a response timeout
-                        // is recovered, not converted into a permanent stop.
-                        Err(SupervisorError::DeadlineExceeded)
-                    }
-                    Err(error @ SupervisorError::HandshakeRejected(_)) => {
-                        worker.quarantine()?;
-                        Err(error)
-                    }
-                    Err(error) => {
-                        worker.quarantine()?;
-                        Err(SupervisorError::Ipc(format!(
-                            "worker IPC trust/protocol violation; worker quarantined: {error}"
-                        )))
-                    }
-                }
-            }
-            Ok(Err(error)) => {
-                worker.quarantine()?;
-                Err(SupervisorError::Ipc(format!(
-                    "worker IPC framing violation; worker quarantined: {error}"
-                )))
-            }
-            Err(RecvTimeoutError::Timeout) => Ok(None),
-            Err(RecvTimeoutError::Disconnected) => {
-                if worker.isolate_inbound_overflow()? {
-                    Err(SupervisorError::Ipc(
-                        "worker inbound IPC queue overflow; worker process tree isolated"
-                            .to_owned(),
-                    ))
-                } else {
-                    Ok(None)
-                }
-            }
-        }
+        worker.dispatch_inbound(Some(timeout))?;
+        Ok(worker.take_dispatched_frame())
     }
 
     /// Return the most recent bounded stderr output for diagnostics.
@@ -1461,6 +1521,18 @@ impl WorkerSupervisor {
             let Some(worker) = self.workers.get_mut(&id) else {
                 continue;
             };
+
+            // Watchdog and API consumers share one validated mailbox; there is
+            // no second reader competing for the raw inbound receiver.
+            if let Err(error) = worker.dispatch_inbound(None) {
+                if !matches!(error, SupervisorError::DeadlineExceeded) {
+                    events.push(WatchdogEvent {
+                        worker_id: id.clone(),
+                        action: WatchdogAction::Fault,
+                        detail: Some(format!("inbound dispatcher fault: {error}")),
+                    });
+                }
+            }
 
             match worker.watchdog_observe(now) {
                 Ok(Some(action)) => {
@@ -1733,26 +1805,6 @@ mod tests {
         );
     }
 
-    #[test]
-    #[ignore = "spawned as a child-process fixture by supervisor tests"]
-    fn child_process_fixture_hold() {
-        loop {
-            thread::sleep(Duration::from_secs(1));
-        }
-    }
-
-    #[test]
-    #[ignore = "spawned as a child-process fixture by supervisor tests"]
-    fn child_process_fixture_exit() {
-        // Leave a deterministic observation window after spawn so the parent
-        // can observe Running before this fixture exits.
-        thread::sleep(Duration::from_millis(250));
-    }
-
-    fn fixture() -> PathBuf {
-        std::env::current_exe().expect("test executable")
-    }
-
     fn outbound_test_frame(
         spec: &WorkerSpec,
         kind: &str,
@@ -1805,12 +1857,27 @@ mod tests {
     }
 
     fn fixture_spec(id: &str, hold: bool) -> WorkerSpec {
-        let test_name = if hold {
-            "tests::child_process_fixture_hold"
-        } else {
-            "tests::child_process_fixture_exit"
+        // Use a quiet OS sleep process rather than the Rust test harness. The
+        // harness writes status text to stdout, which is correctly treated as
+        // malformed IPC by the production inbound dispatcher.
+        #[cfg(windows)]
+        let (executable, args) = {
+            let executable = std::env::var_os("COMSPEC")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("C:\\Windows\\System32\\cmd.exe"));
+            let command = if hold {
+                "ping -n 10 127.0.0.1 > NUL"
+            } else {
+                "ping -n 2 127.0.0.1 > NUL"
+            };
+            (executable, vec!["/C".into(), command.into()])
         };
-        let executable = fixture();
+        #[cfg(unix)]
+        let (executable, args) = (
+            PathBuf::from("/bin/sleep"),
+            vec![if hold { "10" } else { "0.25" }.into()],
+        );
+
         let expected_executable_sha256 = {
             use sha2::{Digest, Sha256};
             let bytes = std::fs::read(&executable).unwrap();
@@ -1836,12 +1903,7 @@ mod tests {
                 ipc_contract_version: "1.0".into(),
                 capabilities: ["test.echo".to_owned()].into_iter().collect(),
             },
-            args: vec![
-                "--exact".into(),
-                test_name.into(),
-                "--ignored".into(),
-                "--nocapture".into(),
-            ],
+            args,
             restart: RestartPolicy {
                 max_restarts: 1,
                 initial_backoff: Duration::from_millis(10),
@@ -2000,6 +2062,45 @@ mod tests {
 
         supervisor.stop("startup-hung").unwrap();
         supervisor.stop("startup-healthy").unwrap();
+    }
+
+    #[test]
+    fn watchdog_dispatches_validated_inbound_frame_to_shared_mailbox() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("inbound-dispatch", true);
+        supervisor.start(spec.clone()).unwrap();
+
+        let (sender, receiver) = mpsc::sync_channel(4);
+        {
+            let worker = supervisor.workers.get_mut("inbound-dispatch").unwrap();
+            worker.inbound = Some(receiver);
+            worker.lifecycle_state = WorkerLifecycleState::Ready;
+            worker.startup_deadline = None;
+        }
+
+        let frame = outbound_test_frame(&spec, "sample", 1, 0);
+        sender.send(Ok(frame.clone())).unwrap();
+        let events = supervisor.watchdog_tick();
+        assert!(!events.iter().any(|event| {
+            event.worker_id == "inbound-dispatch" && event.action == WatchdogAction::Fault
+        }));
+
+        let received = supervisor
+            .receive_frame("inbound-dispatch", Duration::ZERO)
+            .unwrap()
+            .expect("watchdog-dispatched frame must be available to consumer");
+        assert_eq!(received, frame);
+        let worker = supervisor.workers.get("inbound-dispatch").unwrap();
+        assert!(worker.inbound_mailbox.is_empty());
+        assert_eq!(worker.inbound_mailbox_bytes, 0);
+
+        supervisor.stop("inbound-dispatch").unwrap();
+        assert!(supervisor
+            .workers
+            .get("inbound-dispatch")
+            .unwrap()
+            .inbound_mailbox
+            .is_empty());
     }
 
     #[test]
