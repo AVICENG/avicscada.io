@@ -1,0 +1,335 @@
+//! Protocol-agnostic process supervision for AVIC native workers.
+//!
+//! This crate owns process lifecycle only. It does not implement BACnet,
+//! Modbus, MQTT, OPC UA, S7, KNX, point semantics, or field control.
+//! Protocol IPC remains an explicit, separately versioned contract.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerSpec {
+    pub id: String,
+    pub executable: PathBuf,
+    pub args: Vec<OsString>,
+    pub restart: RestartPolicy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RestartPolicy {
+    pub max_restarts: u32,
+    pub initial_backoff: Duration,
+    pub maximum_backoff: Duration,
+}
+
+impl Default for RestartPolicy {
+    fn default() -> Self {
+        Self {
+            max_restarts: 3,
+            initial_backoff: Duration::from_millis(250),
+            maximum_backoff: Duration::from_secs(10),
+        }
+    }
+}
+
+impl RestartPolicy {
+    pub fn validate(self) -> Result<Self, SupervisorError> {
+        if self.initial_backoff.is_zero()
+            || self.maximum_backoff < self.initial_backoff
+            || self.maximum_backoff > Duration::from_secs(300)
+            || self.max_restarts > 100
+        {
+            return Err(SupervisorError::InvalidPolicy);
+        }
+        Ok(self)
+    }
+
+    pub fn backoff(self, restart_number: u32) -> Duration {
+        let multiplier = 1u32.checked_shl(restart_number.min(31)).unwrap_or(u32::MAX);
+        self.initial_backoff.saturating_mul(multiplier).min(self.maximum_backoff)
+    }
+}
+
+#[derive(Debug)]
+pub enum SupervisorError {
+    InvalidId,
+    InvalidExecutable,
+    InvalidPolicy,
+    DuplicateWorker(String),
+    UnknownWorker(String),
+    Spawn(io::Error),
+    Wait(io::Error),
+    Stop(io::Error),
+}
+
+impl std::fmt::Display for SupervisorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidId => write!(f, "worker id must be non-empty and <= 128 bytes"),
+            Self::InvalidExecutable => write!(f, "worker executable must be an existing absolute file"),
+            Self::InvalidPolicy => write!(f, "restart policy is outside safe bounds"),
+            Self::DuplicateWorker(id) => write!(f, "worker already registered: {id}"),
+            Self::UnknownWorker(id) => write!(f, "worker is not registered: {id}"),
+            Self::Spawn(e) => write!(f, "worker spawn failed: {e}"),
+            Self::Wait(e) => write!(f, "worker wait failed: {e}"),
+            Self::Stop(e) => write!(f, "worker stop failed: {e}"),
+        }
+    }
+}
+impl std::error::Error for SupervisorError {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerState {
+    Running,
+    Exited,
+    Stopped,
+    RestartLimitReached,
+}
+
+#[derive(Debug)]
+pub struct WorkerStatus {
+    pub id: String,
+    pub state: WorkerState,
+    pub pid: Option<u32>,
+    pub restart_count: u32,
+    pub last_exit_code: Option<i32>,
+    pub last_signal_termination: bool,
+}
+
+struct ManagedWorker {
+    spec: WorkerSpec,
+    child: Child,
+    restart_count: u32,
+    last_exit: Option<ExitStatus>,
+    stopped: bool,
+}
+
+impl ManagedWorker {
+    fn spawn(spec: WorkerSpec) -> Result<Self, SupervisorError> {
+        validate_spec(&spec)?;
+        let child = Command::new(&spec.executable)
+            .args(&spec.args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(SupervisorError::Spawn)?;
+        Ok(Self { spec, child, restart_count: 0, last_exit: None, stopped: false })
+    }
+
+    fn status(&mut self) -> Result<WorkerStatus, SupervisorError> {
+        let pid = self.child.id();
+        if self.stopped {
+            return Ok(status_from(&self.spec.id, WorkerState::Stopped, None, self.restart_count, self.last_exit));
+        }
+        match self.child.try_wait().map_err(SupervisorError::Wait)? {
+            None => Ok(status_from(&self.spec.id, WorkerState::Running, Some(pid), self.restart_count, self.last_exit)),
+            Some(exit) => {
+                self.last_exit = Some(exit);
+                Ok(status_from(&self.spec.id, WorkerState::Exited, None, self.restart_count, self.last_exit))
+            }
+        }
+    }
+
+    fn stop(&mut self) -> Result<(), SupervisorError> {
+        if self.stopped { return Ok(()); }
+        if self.child.try_wait().map_err(SupervisorError::Wait)?.is_none() {
+            self.child.kill().map_err(SupervisorError::Stop)?;
+        }
+        self.last_exit = self.child.wait().ok().or(self.last_exit);
+        self.stopped = true;
+        Ok(())
+    }
+
+    fn restart(&mut self) -> Result<WorkerStatus, SupervisorError> {
+        if self.stopped {
+            return Err(SupervisorError::UnknownWorker(self.spec.id.clone()));
+        }
+        if self.child.try_wait().map_err(SupervisorError::Wait)?.is_none() {
+            return self.status();
+        }
+        self.last_exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
+        if self.restart_count >= self.spec.restart.max_restarts {
+            return Ok(status_from(&self.spec.id, WorkerState::RestartLimitReached, None, self.restart_count, self.last_exit));
+        }
+        let delay = self.spec.restart.backoff(self.restart_count);
+        thread::sleep(delay);
+        self.child = Command::new(&self.spec.executable)
+            .args(&self.spec.args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(SupervisorError::Spawn)?;
+        self.restart_count += 1;
+        self.last_exit = None;
+        self.status()
+    }
+}
+
+fn validate_spec(spec: &WorkerSpec) -> Result<(), SupervisorError> {
+    if spec.id.trim().is_empty() || spec.id.len() > 128 { return Err(SupervisorError::InvalidId); }
+    if !spec.executable.is_absolute() || !spec.executable.is_file() {
+        return Err(SupervisorError::InvalidExecutable);
+    }
+    spec.restart.validate()?;
+    Ok(())
+}
+
+fn status_from(id: &str, state: WorkerState, pid: Option<u32>, restart_count: u32, exit: Option<ExitStatus>) -> WorkerStatus {
+    WorkerStatus {
+        id: id.to_owned(),
+        state,
+        pid,
+        restart_count,
+        last_exit_code: exit.and_then(|value| value.code()),
+        last_signal_termination: exit.map(|value| value.code().is_none()).unwrap_or(false),
+    }
+}
+
+/// Owns isolated child processes. It never interprets protocol payloads.
+#[derive(Default)]
+pub struct WorkerSupervisor {
+    workers: BTreeMap<String, ManagedWorker>,
+}
+
+impl WorkerSupervisor {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
+        validate_spec(&spec)?;
+        if self.workers.contains_key(&spec.id) {
+            return Err(SupervisorError::DuplicateWorker(spec.id));
+        }
+        let id = spec.id.clone();
+        let mut worker = ManagedWorker::spawn(spec)?;
+        let status = worker.status()?;
+        self.workers.insert(id, worker);
+        Ok(status)
+    }
+
+    pub fn status(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        self.workers.get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?
+            .status()
+    }
+
+    pub fn restart_if_exited(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        self.workers.get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?
+            .restart()
+    }
+
+    pub fn stop(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        let worker = self.workers.get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        worker.stop()?;
+        Ok(status_from(id, WorkerState::Stopped, None, worker.restart_count, worker.last_exit))
+    }
+
+    pub fn stop_all(&mut self) -> Vec<(String, Result<(), SupervisorError>)> {
+        self.workers.iter_mut().map(|(id, worker)| (id.clone(), worker.stop())).collect()
+    }
+
+    pub fn worker_count(&self) -> usize { self.workers.len() }
+}
+
+impl Drop for WorkerSupervisor {
+    fn drop(&mut self) {
+        for worker in self.workers.values_mut() { let _ = worker.stop(); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    const FIXTURE_ENV: &str = "AVIC_SUPERVISOR_TEST_FIXTURE";
+
+    #[test]
+    fn child_process_fixture() {
+        if std::env::var(FIXTURE_ENV).as_deref() == Ok("hold") {
+            loop { thread::sleep(Duration::from_secs(1)); }
+        }
+    }
+
+    fn fixture() -> PathBuf { std::env::current_exe().expect("test executable") }
+
+    fn fixture_spec(id: &str, mode: &str) -> WorkerSpec {
+        WorkerSpec {
+            id: id.into(),
+            executable: fixture(),
+            args: vec!["--exact".into(), "child_process_fixture".into(), "--nocapture".into()],
+            restart: RestartPolicy {
+                max_restarts: 1,
+                initial_backoff: Duration::from_millis(10),
+                maximum_backoff: Duration::from_millis(20),
+            },
+        }
+    }
+
+    fn spawn_fixture(mode: &str) -> WorkerSpec {
+        let mut spec = fixture_spec("fixture", mode);
+        spec.args.extend(Vec::<OsString>::new());
+        spec
+    }
+
+    #[test]
+    fn starts_and_stops_child_process() {
+        std::env::set_var(FIXTURE_ENV, "hold");
+        let mut supervisor = WorkerSupervisor::new();
+        let status = supervisor.start(spawn_fixture("hold")).unwrap();
+        assert_eq!(status.state, WorkerState::Running);
+        assert!(status.pid.is_some());
+        let stopped = supervisor.stop("fixture").unwrap();
+        assert_eq!(stopped.state, WorkerState::Stopped);
+        std::env::remove_var(FIXTURE_ENV);
+    }
+
+    #[test]
+    fn detects_exit_and_applies_bounded_restart_limit() {
+        let mut spec = fixture_spec("exits", "exit");
+        spec.id = "exits".into();
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(spec).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let status = supervisor.status("exits").unwrap();
+            if status.state == WorkerState::Exited { break; }
+            assert!(Instant::now() < deadline, "child fixture did not exit");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let restarted = supervisor.restart_if_exited("exits").unwrap();
+        assert_eq!(restarted.state, WorkerState::Running);
+        assert_eq!(restarted.restart_count, 1);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if supervisor.status("exits").unwrap().state == WorkerState::Exited { break; }
+            assert!(Instant::now() < deadline, "restarted child fixture did not exit");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let exhausted = supervisor.restart_if_exited("exits").unwrap();
+        assert_eq!(exhausted.state, WorkerState::RestartLimitReached);
+        assert_eq!(exhausted.restart_count, 1);
+    }
+
+    #[test]
+    fn rejects_duplicate_and_unsafe_worker_specs() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("dup", "exit");
+        supervisor.start(spec.clone()).unwrap();
+        assert!(matches!(supervisor.start(spec), Err(SupervisorError::DuplicateWorker(_))));
+        let invalid = WorkerSpec {
+            id: "bad".into(), executable: Path::new("relative-worker").to_path_buf(),
+            args: vec![], restart: RestartPolicy::default(),
+        };
+        assert!(matches!(supervisor.start(invalid), Err(SupervisorError::InvalidExecutable)));
+        assert!(RestartPolicy { max_restarts: 101, ..RestartPolicy::default() }.validate().is_err());
+    }
+}
