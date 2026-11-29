@@ -26,13 +26,12 @@
 
 ## Проверки
 
-- GitHub Actions Rust Supervisor CI run #63 — **PASS** на Linux и Windows (run ID `46291997382`).
+- GitHub Actions Rust Supervisor CI run #66 — **PASS** на Linux и Windows (run ID `46292262278`).
 - Linux: rustfmt PASS; `cargo test --all-targets` — **36 passed, 0 failed, 2 ignored**; Clippy PASS.
 - Windows 2025: rustfmt PASS; `cargo test --all-targets` — **39 passed, 0 failed, 2 ignored**; Clippy PASS.
 - Первый запуск CI выявил только нарушения rustfmt; форматирование исправлено до финального успешного прогона.
-- Полная AVIC Core CI проверяется отдельно (run #1336); на момент обновления журнала результат ещё не получен. Её результат не подменяется Rust Supervisor CI.
+- Полная AVIC Core CI run #1337 (`46292262315`) выполняется отдельно; результат ожидается.
 - Локальный cargo запуск в этой сессии не выполнялся.
-- Полная AVIC Core CI проверяется отдельно от Rust Supervisor CI.
 
 ## Ограничения
 
