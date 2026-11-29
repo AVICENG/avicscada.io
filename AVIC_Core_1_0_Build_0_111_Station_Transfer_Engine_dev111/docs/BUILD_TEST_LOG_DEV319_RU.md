@@ -49,3 +49,12 @@ DEV319.2 test fixture correction: ModbusReadInput is shared by read/identify rou
 
 - Добавлен пример создания VendorRegistry/OuiRegistry и вызова DeviceIdentityResolver.
 - Документирован JSON-safe DeviceIdentity.to_dict() и API consumers.
+
+
+## DEV319.3 — матрица интеграции общей идентификации
+
+- Добавлена русская матрица источников manufacturer/model и фактического покрытия адаптеров.
+- Ping, DNS и TCP diagnostics отделены от identity: reachability, hostname и port не являются manufacturer evidence.
+- BACnet C Worker отмечен как частичная интеграция: требуется полный per-field provenance payload; aggregate confidence недостаточен.
+- Modbus MEI описан через стандартные identification objects; ProductCode не становится model без явного source.
+- Отдельно зафиксированы OUI source/signature и незакрытые protocol adapters. DEV319 не объявляется глобальным покрытием.
