@@ -2,7 +2,7 @@
 
 Дата: 29.11.2026  
 Ветка: `runtime/supervisor-scope-fence-dev327`  
-Статус: implementation; CI ожидается.
+Статус: Rust Supervisor CI PASS на Linux + Windows; полная AVIC Core CI ожидается.
 
 ## Цель
 
@@ -19,8 +19,10 @@
 
 ## Проверки
 
-- Rust CI Linux + Windows (fmt, cargo test, Clippy) ожидается.
-- Полная AVIC Core CI ожидается отдельно.
+- GitHub Actions Rust Supervisor CI run #45 / ID `46286935819` — **success** на Linux и Windows.
+- Linux: rustfmt PASS; `cargo test --all-targets` — **29 passed, 0 failed, 2 ignored**; Clippy PASS.
+- Windows 2025: rustfmt PASS; `cargo test --all-targets` — **32 passed, 0 failed, 2 ignored**; Clippy PASS.
+- Полная AVIC Core CI run #1316 / ID `46286935856` на момент записи ещё pending; её результат не подменяется Rust CI.
 - Локальный cargo запуск в этой сессии не выполнялся.
 
 ## Границы текущей реализации
