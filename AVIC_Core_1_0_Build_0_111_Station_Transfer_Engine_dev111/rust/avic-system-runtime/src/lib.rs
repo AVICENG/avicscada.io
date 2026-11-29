@@ -243,6 +243,7 @@ impl std::error::Error for SupervisorError {}
 pub enum WorkerState {
     Starting,
     Ready,
+    #[deprecated(note = "use Starting or Ready; process existence is not readiness")]
     Running,
     Backoff,
     Quarantined,
@@ -1190,6 +1191,7 @@ pub enum WatchdogAction {
     /// A process was spawned; it is not READY until the correlated handshake succeeds.
     ProcessSpawned,
     /// Legacy compatibility event; new code must emit ProcessSpawned.
+    #[deprecated(note = "use ProcessSpawned; spawn is not READY")]
     Restarted,
     RestartAttemptFailed,
     HeartbeatSent,
