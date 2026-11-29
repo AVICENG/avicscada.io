@@ -37,7 +37,7 @@ typedef struct {
     char installation_id[129], project_id[129], station_id[129];
     char driver_instance_id[129], worker_id[37];
     uint64_t generation, incoming_sequence, outgoing_sequence;
-    int initialized, configured, started;
+    int initialized, supervisor_handshake, configured, started;
     char host[64];
     unsigned port, local_port, device_instance, timeout_ms;
 } worker_t;
@@ -298,10 +298,20 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
         else{
             const char *driver_id=strval(p,"driver_id");
             if(!driver_id||strcmp(driver_id,"bacnet-ip"))out=error_payload("DRIVER_ID_MISMATCH","BACnet C Worker requires driver_id bacnet-ip");
-            else{out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
+            else{w->supervisor_handshake=1;out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
                 "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
                 "capabilities",json_pack("[s,s]","point.read","diagnostics.read"));}
         }
+    }
+    else if(!strcmp(kind,"heartbeat")){
+        json_t *heartbeat_version=json_object_get(p,"heartbeat_version");
+        json_t *nonce=json_object_get(p,"nonce");
+        const char *nonce_value=json_is_string(nonce)?json_string_value(nonce):NULL;
+        if(!w->supervisor_handshake||!json_is_integer(heartbeat_version)||
+           json_integer_value(heartbeat_version)!=1||!nonce_value||!nonce_value[0]||
+           json_string_length(nonce)>64)
+            out=error_payload("INVALID_HEARTBEAT","Heartbeat requires negotiated READY and a bounded nonce");
+        else{out_kind="heartbeat_ack";out=json_pack("{s:i,s:s}","heartbeat_version",1,"nonce",nonce_value);}
     }
     else if(!strcmp(kind,"configure")){
         if(w->started||has_secret(p)){out=error_payload("INVALID_CONFIGURATION","Worker running or secret field supplied");}
