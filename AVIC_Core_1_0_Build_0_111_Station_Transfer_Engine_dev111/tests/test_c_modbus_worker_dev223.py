@@ -143,7 +143,9 @@ def test_compiled_c_worker_negotiates_supervisor_ready_without_breaking_legacy_i
             "ipc_contract_version": "1.0",
             "capabilities": ["point.read", "diagnostics.read"],
         }
-        stopped = exchange("shutdown", 2, {})
+        pong = exchange("ping", 2, {})
+        assert pong.kind == "pong" and pong.payload["state"] == "READY"
+        stopped = exchange("shutdown", 3, {})
         assert stopped.kind == "status" and stopped.payload["shutdown"] is True
         process.stdin.close()
         assert process.wait(timeout=3) == 0
