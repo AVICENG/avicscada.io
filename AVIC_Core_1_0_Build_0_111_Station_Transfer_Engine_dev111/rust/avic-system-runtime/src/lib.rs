@@ -4,14 +4,14 @@
 //! Modbus, MQTT, OPC UA, S7, KNX, point semantics, or field control.
 //! Protocol IPC remains an explicit, separately versioned contract.
 
+mod epoch;
 pub mod ipc;
 pub mod lifecycle;
-mod epoch;
 mod process_host;
 
+use epoch::SupervisorEpochLock;
 use ipc::{IpcEnvelope, WorkerScope};
 use lifecycle::{transition_allowed, WorkerGeneration, WorkerLifecycleState};
-use epoch::SupervisorEpochLock;
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
@@ -282,7 +282,10 @@ struct ManagedWorker {
 }
 
 impl ManagedWorker {
-    fn spawn(spec: WorkerSpec, initial_generation: WorkerGeneration) -> Result<Self, SupervisorError> {
+    fn spawn(
+        spec: WorkerSpec,
+        initial_generation: WorkerGeneration,
+    ) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
         let io = spawn_child_io(&spec)?;
         let mut worker = Self {
@@ -865,11 +868,8 @@ impl WorkerSupervisor {
             return Err(SupervisorError::DuplicateWorker(spec.id));
         }
         let id = spec.id.clone();
-        let initial_generation =
-            WorkerGeneration::new(((self.supervisor_epoch as u64) << 32) | 1)
-                .ok_or_else(|| {
-                    SupervisorError::Ipc("invalid initial worker generation".to_owned())
-                })?;
+        let initial_generation = WorkerGeneration::new(((self.supervisor_epoch as u64) << 32) | 1)
+            .ok_or_else(|| SupervisorError::Ipc("invalid initial worker generation".to_owned()))?;
         let mut worker = ManagedWorker::spawn(spec, initial_generation)?;
         let status = worker.status()?;
         self.workers.insert(id, worker);
@@ -1164,7 +1164,10 @@ mod tests {
     #[test]
     fn durable_epoch_excludes_parallel_supervisors_and_fences_restarted_processes() {
         use std::time::{SystemTime, UNIX_EPOCH};
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let state_dir = std::env::temp_dir().join(format!(
             "avic-supervisor-epoch-{}-{nonce}",
             std::process::id()
