@@ -161,3 +161,11 @@
 - Исправлено поле ManagedWorker: прямой Child заменён на WorkerProcess (SpawnedWorkerIo уже использовал WorkerProcess).
 - ResumeThread теперь требует предыдущий suspend count ровно 1; значение 0 или неожиданное значение приводит к TerminateProcess и отказу запуска, а не к предположению, что процесс оставался suspended.
 - Следующий CI проверит rustfmt, Linux/Windows compile/tests и Clippy. До результата реализация не объявляется принятой.
+
+
+## DEV319.1.2 — rustfmt и исправление Windows fixture path
+
+- Rust CI run #1240 выявил только formatting gate на первом срезе DEV319.1; процессная логика ещё не компилировалась и не тестировалась.
+- process_host.rs приведён к rustfmt style до повторного CI.
+- Исправлен Windows fixture executable path: предыдущая JS-экранировка превратила обратные слеши и последовательность \\v в управляющий символ; теперь используется корректный Rust raw string.
+- Windows/Linux compile, tests и Clippy ожидают повторной проверки. Код не считается принятым до полного CI.
