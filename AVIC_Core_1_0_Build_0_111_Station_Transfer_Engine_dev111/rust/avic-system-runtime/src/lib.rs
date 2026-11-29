@@ -242,6 +242,7 @@ struct SpawnedWorkerIo {
     stdout_reader: thread::JoinHandle<()>,
     stderr_drainer: thread::JoinHandle<()>,
     inbound: Receiver<Result<Vec<u8>, String>>,
+    inbound_overflow: Arc<AtomicU8>,
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
 }
 
@@ -263,6 +264,7 @@ struct ManagedWorker {
     stdout_reader: Option<thread::JoinHandle<()>>,
     stderr_drainer: Option<thread::JoinHandle<()>>,
     inbound: Option<Receiver<Result<Vec<u8>, String>>>,
+    inbound_overflow: Arc<AtomicU8>,
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
     lifecycle_state: WorkerLifecycleState,
     generation: WorkerGeneration,
@@ -285,6 +287,7 @@ impl ManagedWorker {
             stdout_reader: Some(io.stdout_reader),
             stderr_drainer: Some(io.stderr_drainer),
             inbound: Some(io.inbound),
+            inbound_overflow: io.inbound_overflow,
             stderr_tail: io.stderr_tail,
             lifecycle_state: WorkerLifecycleState::Registered,
             generation: WorkerGeneration::INITIAL,
@@ -312,8 +315,36 @@ impl ManagedWorker {
         self.generation
     }
 
+    fn isolate_inbound_overflow(&mut self) -> Result<bool, SupervisorError> {
+        if self.stopped || self.inbound_overflow.load(Ordering::Acquire) != 1 {
+            return Ok(false);
+        }
+        if !self.stopped && self.lifecycle_state != WorkerLifecycleState::Exited {
+            if let Some(containment) = self.containment.as_ref() {
+                containment
+                    .terminate(&mut self.child)
+                    .map_err(SupervisorError::Stop)?;
+            }
+            self.containment.take();
+            self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
+            self.close_io_threads()?;
+            self.transition_to(WorkerLifecycleState::Exited)?;
+        }
+        self.inbound_overflow.store(2, Ordering::Release);
+        Ok(true)
+    }
+
     fn status(&mut self) -> Result<WorkerStatus, SupervisorError> {
         let pid = self.child.id();
+        if self.isolate_inbound_overflow()? {
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::Exited,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
+        }
         if self.stopped {
             return Ok(status_from(
                 &self.spec.id,
@@ -475,6 +506,7 @@ impl ManagedWorker {
         self.stdout_reader = Some(io.stdout_reader);
         self.stderr_drainer = Some(io.stderr_drainer);
         self.inbound = Some(io.inbound);
+        self.inbound_overflow = io.inbound_overflow;
         self.stderr_tail = io.stderr_tail;
         self.restart_count += 1;
         self.last_exit = None;
@@ -559,18 +591,24 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
     };
 
     let (sender, receiver) = mpsc::sync_channel(IPC_QUEUE_CAPACITY);
+    let inbound_overflow = Arc::new(AtomicU8::new(0));
+    let reader_overflow = Arc::clone(&inbound_overflow);
     let stdout_reader = match thread::Builder::new()
         .name(format!("avic-worker-{}-stdout", spec.id))
         .spawn(move || loop {
             match read_ipc_frame(&mut stdout) {
                 Ok(Some(frame)) => {
-                    if sender.send(Ok(frame)).is_err() {
+                    if !try_deliver_inbound_frame(&sender, &reader_overflow, Ok(frame)) {
                         break;
                     }
                 }
                 Ok(None) => break,
                 Err(error) => {
-                    let _ = sender.send(Err(error.to_string()));
+                    let _ = try_deliver_inbound_frame(
+                        &sender,
+                        &reader_overflow,
+                        Err(error.to_string()),
+                    );
                     break;
                 }
             }
@@ -637,8 +675,30 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         stdout_reader,
         stderr_drainer,
         inbound: receiver,
+        inbound_overflow,
         stderr_tail,
     })
+}
+
+/// Deliver stdout frames without ever blocking the pipe-draining thread.
+/// A full queue is a worker fault: the caller will fence and terminate that
+/// worker tree instead of allowing unbounded buffering or pipe deadlock.
+fn try_deliver_inbound_frame(
+    sender: &SyncSender<Result<Vec<u8>, String>>,
+    overflow: &AtomicU8,
+    frame: Result<Vec<u8>, String>,
+) -> bool {
+    if overflow.load(Ordering::Acquire) != 0 {
+        return false;
+    }
+    match sender.try_send(frame) {
+        Ok(()) => true,
+        Err(mpsc::TrySendError::Full(_)) => {
+            overflow.store(1, Ordering::Release);
+            false
+        }
+        Err(mpsc::TrySendError::Disconnected(_)) => false,
+    }
 }
 
 /// A child must never be orphaned when its pipe setup is only partially
@@ -873,6 +933,11 @@ impl WorkerSupervisor {
             .workers
             .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        if worker.isolate_inbound_overflow()? {
+            return Err(SupervisorError::Ipc(
+                "worker inbound IPC queue overflow; worker process tree isolated".to_owned(),
+            ));
+        }
         let Some(inbound) = worker.inbound.as_ref() else {
             return Ok(None);
         };
@@ -880,7 +945,16 @@ impl WorkerSupervisor {
             Ok(Ok(frame)) => Ok(Some(frame)),
             Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
             Err(RecvTimeoutError::Timeout) => Ok(None),
-            Err(RecvTimeoutError::Disconnected) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => {
+                if worker.isolate_inbound_overflow()? {
+                    Err(SupervisorError::Ipc(
+                        "worker inbound IPC queue overflow; worker process tree isolated"
+                            .to_owned(),
+                    ))
+                } else {
+                    Ok(None)
+                }
+            }
         }
     }
 
@@ -958,6 +1032,34 @@ mod tests {
         )
         .unwrap();
         assert!(handle.is_none(), "completed JoinHandle must be consumed");
+    }
+
+    #[test]
+    fn inbound_queue_overflow_is_nonblocking_and_marks_worker_fault() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let overflow = AtomicU8::new(0);
+
+        assert!(try_deliver_inbound_frame(
+            &sender,
+            &overflow,
+            Ok(br#"{"sequence":1}"#.to_vec()),
+        ));
+        assert!(!try_deliver_inbound_frame(
+            &sender,
+            &overflow,
+            Ok(br#"{"sequence":2}"#.to_vec()),
+        ));
+        assert_eq!(overflow.load(Ordering::Acquire), 1);
+        assert_eq!(
+            receiver.recv().unwrap().unwrap(),
+            br#"{"sequence":1}"#.to_vec()
+        );
+        assert!(!try_deliver_inbound_frame(
+            &sender,
+            &overflow,
+            Ok(br#"{"sequence":3}"#.to_vec()),
+        ));
+        assert_eq!(overflow.load(Ordering::Acquire), 1);
     }
 
     #[test]
