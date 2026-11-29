@@ -29,3 +29,26 @@
 - Проверить реальное связывание `BACNET_IFACE` в Windows и Linux на нескольких NIC и проверить, что ephemeral port получает I-Am ответы в реальной сети.
 - Проверить конфликт Device Instance: неоднозначный endpoint должен быть виден в Discovery, но не должен допускаться к ReadProperty / импорту без явного разрешения конфликта.
 - Следующий шаг: C-backed one-shot device inspection (Device Object properties + bounded Object_List pagination), затем миграция оставшихся Python protocol execution paths и только после этого их удаление.
+
+## DEV301 — C-backed Device Inspection (29.11.2026)
+
+### Реализовано
+- Добавлен `BacnetCWorkerInspector`: отдельный одноразовый C Worker для unicast-инспекции устройства; не требует предварительного импорта контроллера.
+- Через C IPC `ReadProperty` читаются Device Object identity: Object_Name, Vendor_ID, Vendor_Name, Model_Name, Firmware_Revision.
+- `Device.Object_List` читается через array index 0 (count) и элементы 1..N. Каждая запись проверяется как BACnet ObjectIdentifier; лимит жёстко ограничен `max_objects` (1..4096).
+- Для поддерживаемых аналоговых/дискретных объектов и Schedule читаются Object_Name, Description, Present_Value, Units, Status_Flags, Reliability, Out_Of_Service и свойства расписаний. Ошибка отдельного свойства сохраняется рядом со значением, а не скрывается.
+- Качество не объявляется GOOD, если Present_Value или диагностические Status_Flags/Reliability не удалось прочитать; в таком случае возвращается UNKNOWN/UNCERTAIN либо диагностический статус.
+- Сохранён rate limit 2 ReadProperty/сек по умолчанию. Инспекция не содержит BACnet write services.
+- DriverManager предоставляет fail-closed `inspect_bacnet_device`; отсутствие C executable не включает Python fallback.
+- Маршруты `/api/network/bacnet/inspect` и повторная инспекция в `/api/projects/stations/devices/import` переведены на C Worker. API-ответ инспекции сохраняет поля identity, objects, point_snapshots, warnings и object_count.
+- Обновлён тест routed-unicast API: он проверяет вызов DriverManager, а не Python BACnet client.
+- Добавлены unit tests на чтение identity/Object_List/каталога, превышение Object_List cap, некорректный ObjectIdentifier и обязательное закрытие процесса.
+
+### Остаток Python-протокольного исполнения
+- В UI API ещё остаётся один прямой Python BACnet read path для ручного чтения значений точек устройства (ограничение 40 точек). Это следующий перенос DEV302.
+- После миграции этого пути проверить тесты всех network safety/read-only flows и только тогда удалять `BacnetIpClient` из runtime/API. Не удалять Python domain parser/models, если они нужны для совместимости данных и тестов.
+
+### Проверки
+- Локальный pytest и сборка C в этой сессии не запускались; новые тесты добавлены, но не объявляются пройденными.
+- Нужны CI Linux/Windows, C simulator ReadProperty (включая Array Index 0/1, malformed ObjectIdentifier, Error/Abort/Reject/timeout), sanitizer и реальная проверка на Trend BACnet controller.
+- DEV301 не принят до зелёного CI и проверки оборудования.
