@@ -401,6 +401,142 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
     return response;
 }
 
+
+/* Read-only Modbus Encapsulated Interface Transport: Read Device Identification. */
+static json_t *handle_device_identification(worker_t *w, json_t *payload,
+                                            const char **kind) {
+    json_int_t endpoint, unit, timeout, read_code;
+    const char *protocol = get_string(payload, "protocol");
+    if (!protocol || strcmp(protocol, w->protocol) != 0
+        || (strcmp(w->protocol, "modbus-tcp") != 0
+            && strcmp(w->protocol, "modbus-rtu") != 0))
+        return error_payload("PROTOCOL_SCOPE_MISMATCH", "Modbus transport mismatch");
+    if (strcmp(w->protocol, "modbus-tcp") == 0) {
+        const char *host = get_string(payload, "host");
+        if (!host || strcmp(host, w->host) != 0
+            || !get_int(payload, "port", &endpoint) || endpoint != w->port)
+            return error_payload("INVALID_DEVICE_IDENTIFICATION", "TCP endpoint mismatch");
+    } else {
+        const char *port_name = get_string(payload, "serial_port");
+        const char *parity = get_string(payload, "parity");
+        const char *rts = get_string(payload, "rts_mode");
+        if (!rts) rts = "none";
+        if (!port_name || strcmp(port_name, w->serial_port) != 0
+            || !get_int(payload, "baud_rate", &endpoint) || endpoint != w->baud_rate
+            || !parity || parity[0] != w->parity || parity[1] != '\0'
+            || !get_int(payload, "data_bits", &endpoint) || endpoint != w->data_bits
+            || !get_int(payload, "stop_bits", &endpoint) || endpoint != w->stop_bits
+            || strcmp(rts, w->rts_mode) != 0)
+            return error_payload("INVALID_DEVICE_IDENTIFICATION", "RTU serial configuration mismatch");
+    }
+    if (!get_int(payload, "unit_id", &unit) || unit < 0 || unit > 247
+        || (strcmp(w->protocol, "modbus-tcp") == 0 && unit != w->unit_id)
+        || (strcmp(w->protocol, "modbus-rtu") == 0 && !unit_id_allowed(w, (int)unit))
+        || !get_int(payload, "timeout_ms", &timeout) || timeout != w->timeout_ms
+        || !get_int(payload, "read_code", &read_code) || read_code < 1 || read_code > 3)
+        return error_payload("INVALID_DEVICE_IDENTIFICATION", "Invalid Unit ID, timeout or read code");
+    if (!connect_modbus(w)) {
+        close_modbus(w); *kind = "read_error";
+        return error_payload("CONNECTION_FAILED", "libmodbus connection failed");
+    }
+    if (modbus_set_slave(w->modbus, (int)unit) == -1) {
+        close_modbus(w); *kind = "read_error";
+        return error_payload("UNIT_ID_FAILED", "Cannot select Unit ID");
+    }
+
+    json_t *objects = json_array();
+    uint8_t cursor = 0;
+    int pages = 0;
+    int complete = 0;
+    while (!complete && pages < 16) {
+        uint8_t request[5] = {(uint8_t)unit, 0x2B, 0x0E, (uint8_t)read_code, cursor};
+        uint8_t response[MODBUS_MAX_ADU_LENGTH];
+        if (modbus_send_raw_request(w->modbus, request, 5) < 0) {
+            int err = errno; close_modbus(w); json_decref(objects);
+            char message[128]; snprintf(message, sizeof(message), "MEI send failed (errno=%d)", err);
+            *kind = "read_error"; return error_payload("MODBUS_DEVICE_ID_FAILED", message);
+        }
+        int received = modbus_receive_confirmation(w->modbus, response);
+        if (received < 0) {
+            int err = errno; close_modbus(w); json_decref(objects);
+            char message[128]; snprintf(message, sizeof(message), "MEI receive failed (errno=%d)", err);
+            *kind = "read_error"; return error_payload("MODBUS_DEVICE_ID_FAILED", message);
+        }
+        int header = modbus_get_header_length(w->modbus);
+        int end = received - (strcmp(w->protocol, "modbus-rtu") == 0 ? 2 : 0);
+        if (header < 1 || end < header + 2 || response[header] != 0x2B) {
+            close_modbus(w); json_decref(objects); *kind = "read_error";
+            return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Invalid MEI frame or function");
+        }
+        if (end < header + 7 || response[header + 1] != 0x0E
+            || response[header + 2] != (uint8_t)read_code) {
+            close_modbus(w); json_decref(objects); *kind = "read_error";
+            return error_payload("MODBUS_DEVICE_ID_MALFORMED", "MEI type/read code mismatch");
+        }
+        uint8_t more = response[header + 4];
+        uint8_t next_id = response[header + 5];
+        uint8_t count = response[header + 6];
+        if (more != 0 && more != 0xFF) {
+            close_modbus(w); json_decref(objects); *kind = "read_error";
+            return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Invalid more-follows flag");
+        }
+        size_t pos = (size_t)header + 7u;
+        for (uint8_t i = 0; i < count; ++i) {
+            if (pos + 2u > (size_t)end) {
+                close_modbus(w); json_decref(objects); *kind = "read_error";
+                return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Truncated object header");
+            }
+            uint8_t object_id = response[pos++];
+            uint8_t length = response[pos++];
+            if (pos + length > (size_t)end || json_array_size(objects) >= 128u) {
+                close_modbus(w); json_decref(objects); *kind = "read_error";
+                return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Truncated/excessive object data");
+            }
+            for (size_t j = 0; j < json_array_size(objects); ++j) {
+                json_t *prior = json_array_get(objects, j);
+                if (json_integer_value(json_object_get(prior, "object_id")) == object_id) {
+                    close_modbus(w); json_decref(objects); *kind = "read_error";
+                    return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Duplicate object identifier");
+                }
+            }
+            for (uint8_t j = 0; j < length; ++j) {
+                if (response[pos + j] < 0x20 || response[pos + j] > 0x7E) {
+                    close_modbus(w); json_decref(objects); *kind = "read_error";
+                    return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Non-printable object string");
+                }
+            }
+            json_t *item = json_pack("{s:i,s:s#}", "object_id", (int)object_id,
+                                     "value", (const char *)&response[pos], (size_t)length);
+            if (!item || json_array_append_new(objects, item) != 0) {
+                if (item) json_decref(item);
+                close_modbus(w); json_decref(objects); *kind = "read_error";
+                return error_payload("OUT_OF_MEMORY", "Cannot store MEI object");
+            }
+            pos += length;
+        }
+        if (pos != (size_t)end) {
+            close_modbus(w); json_decref(objects); *kind = "read_error";
+            return error_payload("MODBUS_DEVICE_ID_MALFORMED", "Unexpected trailing MEI bytes");
+        }
+        ++pages;
+        if (more == 0) complete = 1;
+        else if (count == 0 || next_id <= cursor) {
+            close_modbus(w); json_decref(objects); *kind = "read_error";
+            return error_payload("MODBUS_DEVICE_ID_MALFORMED", "MEI continuation cursor did not advance");
+        } else cursor = next_id;
+    }
+    if (!complete) {
+        close_modbus(w); json_decref(objects); *kind = "read_error";
+        return error_payload("MODBUS_DEVICE_ID_LIMIT", "MEI response exceeded 16 pages");
+    }
+    json_t *result = json_pack("{s:i,s:i,s:i,s:o,s:s}",
+        "unit_id", (int)unit, "read_code", (int)read_code, "pages", pages,
+        "objects", objects, "transport", w->protocol);
+    json_t *out = json_pack("{s:b,s:o}", "transport_ok", 1, "result", result);
+    *kind = "device_identification_result";
+    return out;
+}
+
 static json_t *make_response(worker_t *w, json_t *request, const char *kind, json_t *payload) {
     json_t *response = json_deep_copy(request);
     if (!response) return NULL;
@@ -520,6 +656,10 @@ configure_done:
         if (!w->started) response_payload = error_payload("DRIVER_NOT_RUNNING", "Worker is not running");
         else if (contains_secret_key(payload)) response_payload = error_payload("SECRET_IN_REQUEST", "Secret field rejected");
         else response_payload = handle_read(w, payload, &response_kind);
+    } else if (strcmp(kind, "read_device_identification") == 0) {
+        if (!w->started) response_payload = error_payload("DRIVER_NOT_RUNNING", "Worker is not running");
+        else if (contains_secret_key(payload)) response_payload = error_payload("SECRET_IN_REQUEST", "Secret field rejected");
+        else response_payload = handle_device_identification(w, payload, &response_kind);
     } else if (strcmp(kind, "stop") == 0) {
         w->started = 0; close_modbus(w); response_kind = "status";
         response_payload = json_pack("{s:s,s:b}", "state", "STOPPED", "write_supported", 0);
