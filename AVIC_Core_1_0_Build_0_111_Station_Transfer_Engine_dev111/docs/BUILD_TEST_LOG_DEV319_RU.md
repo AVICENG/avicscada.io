@@ -33,3 +33,6 @@
 - BACnet Discovery, BACnet Inspect и Modbus MEI Identify теперь возвращают раздельные manufacturer_confidence/model_confidence и identity_evidence.
 - BACnet discovery API test проверяет подтверждённый Vendor ID 91 и неизвестную модель; Modbus identify API test проверяет manufacturer/model/firmware provenance.
 - Локальный test run не выполнялся; требуется CI.
+
+
+DEV319.2 test fixture correction: ModbusReadInput is shared by read/identify routes and requires address. The Modbus identify API test now supplies address=0, count=1, function=3 so it reaches the identity endpoint rather than failing Pydantic validation.

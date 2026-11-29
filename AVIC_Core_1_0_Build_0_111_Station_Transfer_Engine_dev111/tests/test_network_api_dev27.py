@@ -102,7 +102,7 @@ def test_modbus_identification_api_returns_separate_identity_provenance(monkeypa
     monkeypatch.setattr(ui_app, "ModbusTcpClient", FakeClient)
     client = TestClient(create_ui_app(data_dir=str(tmp_path)))
     response = client.post("/api/network/modbus/identify", json={
-        "host": "192.168.1.20"
+        "host": "192.168.1.20", "address": 0, "count": 1, "function": 3
     })
     assert response.status_code == 200
     payload = response.json()
