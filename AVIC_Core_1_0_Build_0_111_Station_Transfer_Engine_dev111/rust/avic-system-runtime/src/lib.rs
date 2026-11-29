@@ -450,23 +450,12 @@ impl ManagedWorker {
                 };
                 if received == 0 {
                     if let Some(timeout) = wait {
-                        match inbound.recv_timeout(timeout) {
-                            Ok(item) => Some(item),
-                            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => None,
-                        }
+                        inbound.recv_timeout(timeout).ok()
                     } else {
-                        match inbound.try_recv() {
-                            Ok(item) => Some(item),
-                            Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => {
-                                None
-                            }
-                        }
+                        inbound.try_recv().ok()
                     }
                 } else {
-                    match inbound.try_recv() {
-                        Ok(item) => Some(item),
-                        Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => None,
-                    }
+                    inbound.try_recv().ok()
                 }
             };
 
