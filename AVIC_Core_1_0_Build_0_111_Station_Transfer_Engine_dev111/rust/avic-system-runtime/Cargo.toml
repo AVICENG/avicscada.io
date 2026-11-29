@@ -1,0 +1,15 @@
+[package]
+name = "avic-system-runtime"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "AVIC protocol-agnostic system runtime and native worker supervisor"
+
+[lib]
+name = "avic_system_runtime"
+path = "src/lib.rs"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
