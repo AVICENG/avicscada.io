@@ -169,3 +169,12 @@
 - process_host.rs приведён к rustfmt style до повторного CI.
 - Исправлен Windows fixture executable path: предыдущая JS-экранировка превратила обратные слеши и последовательность \\v в управляющий символ; теперь используется корректный Rust raw string.
 - Windows/Linux compile, tests и Clippy ожидают повторной проверки. Код не считается принятым до полного CI.
+
+
+## DEV319.1.3 — изоляция окружения Worker
+
+- Сверка с действующим Python NativeDriverWorker показала, что он передавал C Worker только allowlist PATH/SYSTEMROOT/WINDIR/TEMP/TMP/TMPDIR/LANG/LC_ALL. Первый Rust launcher не должен расширять этот доступ до полного окружения Supervisor.
+- Unix launch теперь выполняет env_clear() и передаёт только те allowlist переменные, которые реально существуют.
+- Windows launch строит отсортированный UTF-16 environment block, передаёт CREATE_UNICODE_ENVIRONMENT и тот же allowlist; секреты и произвольные переменные Core не наследуются.
+- Добавлен regression test, проверяющий исключение произвольной переменной AVIC_SUPERVISOR_TEST_SECRET из Worker environment.
+- Текущий CI DEV319.1 должен повторно подтвердить fmt/compile/tests/Clippy на обеих платформах.

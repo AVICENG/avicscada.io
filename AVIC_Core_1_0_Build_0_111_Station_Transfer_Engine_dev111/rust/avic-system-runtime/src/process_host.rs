@@ -1,11 +1,49 @@
 //! OS process containment and executable integrity checks for native workers.
 
 use sha2::{Digest, Sha256};
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::Child;
+
+const SAFE_ENVIRONMENT_KEYS: [&str; 8] = [
+    "LANG", "LC_ALL", "PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "WINDIR",
+];
+
+fn safe_environment() -> Vec<(OsString, OsString)> {
+    SAFE_ENVIRONMENT_KEYS
+        .iter()
+        .filter_map(|key| std::env::var_os(key).map(|value| (OsString::from(key), value)))
+        .collect()
+}
+
+#[cfg(windows)]
+fn windows_environment_block() -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let mut entries = safe_environment();
+    entries.sort_by(|(left, _), (right, _)| {
+        left.to_string_lossy()
+            .to_ascii_uppercase()
+            .cmp(&right.to_string_lossy().to_ascii_uppercase())
+    });
+
+    let mut block = Vec::new();
+    for (key, value) in entries {
+        block.extend(key.as_os_str().encode_wide());
+        block.push(61);
+        block.extend(value.as_os_str().encode_wide());
+        block.push(0);
+    }
+    block.push(0);
+    if block.len() == 1 {
+        block.push(0);
+    }
+    block
+}
+
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedExecutable {
@@ -97,6 +135,7 @@ impl WorkerProcess {
             use std::process::{Command, Stdio};
 
             let mut command = Command::new(path);
+            command.env_clear().envs(safe_environment());
             command
                 .args(args)
                 .stdin(Stdio::piped())
@@ -317,7 +356,8 @@ fn windows_spawn(
         CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
         ResumeThread, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
         PROCESS_INFORMATION, STARTUPINFOEXW, STARTUPINFOW, STARTF_USESTDHANDLES,
-        CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+        CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+        PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
         PROC_THREAD_ATTRIBUTE_JOB_LIST,
     };
 
@@ -529,6 +569,7 @@ fn windows_spawn(
         .chain(std::iter::once(0))
         .collect();
 
+    let environment = windows_environment_block();
     let mut process_info: PROCESS_INFORMATION = unsafe { zeroed() };
     if unsafe {
         CreateProcessW(
@@ -537,8 +578,8 @@ fn windows_spawn(
             null(),
             null(),
             1,
-            CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
-            null(),
+            CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+            environment.as_ptr() as *const core::ffi::c_void,
             null(),
             &startup as *const STARTUPINFOEXW as *const STARTUPINFOW,
             &mut process_info,
@@ -643,6 +684,23 @@ fn append_windows_arg(out: &mut Vec<u16>, arg: &std::ffi::OsStr) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_environment_uses_only_the_explicit_allowlist() {
+        let secret_key = OsString::from(format!(
+            "AVIC_SUPERVISOR_TEST_SECRET_{}",
+            std::process::id()
+        ));
+        std::env::set_var(&secret_key, "must-not-reach-worker");
+
+        let environment = safe_environment();
+        assert!(
+            !environment.iter().any(|(key, _)| key == &secret_key),
+            "unapproved parent environment variable leaked into Worker environment"
+        );
+
+        std::env::remove_var(secret_key);
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
