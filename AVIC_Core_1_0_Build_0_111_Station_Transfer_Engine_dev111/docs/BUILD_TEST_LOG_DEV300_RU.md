@@ -208,3 +208,25 @@ Workflow `.github/workflows/avic-core-ci.yml` переведён с глобал
 Оба сценария используют настоящий C Worker, не mock и не Python-реализацию. Они не требуют запуска BACnet simulator и не изменяют read-only границу протокола.
 
 **Статус:** код тестов добавлен, CI run по текущей версии ожидает выполнения; pass пока не заявляется.
+
+
+## DEV313 — защита IPC stdout от диагностики BACnet Stack
+
+Дата: 29.11.2026
+
+### Причина сбоя CI
+
+- В CI run 46258643307 сборка BACnet C Worker под Linux завершилась на реальном simulator integration с ошибкой `invalid IPC response length 1112951875`.
+- Значение заголовка `0x42564C43` соответствует ASCII `BVLC`: в поток stdout C Worker попали диагностические байты BACnet/IP stack, а stdout одновременно является бинарным length-prefixed IPC каналом AVIC.
+- В тестовом окружении переменная `BACNET_IP_DEBUG=1` включалась и для bacserv, и для C Worker. Диагностика сервера полезна, но включение отладочного вывода upstream stack в Worker нарушает framing IPC.
+
+### Исправление
+
+- `BACNET_IP_DEBUG=1` оставлена только для bacserv.
+- Для C Worker удалено включение stack debug. Добавлен комментарий, фиксирующий инвариант: stdout Worker зарезервирован исключительно для IPC; диагностический вывод не должен попадать в него.
+- Отрицательные тесты stale generation и replay sequence уже прошли в том же CI run; теперь повторно проверяем полный simulator обмен Who-Is/I-Am, ReadProperty и Object_List.
+
+### Статус
+
+- Исправление отправлено в ветку PR #33 коммитом `f567ebdea705881d108a59f3938171e19772a356`.
+- Требуется повторный полный CI. Исправление пока не считается подтверждённым.
