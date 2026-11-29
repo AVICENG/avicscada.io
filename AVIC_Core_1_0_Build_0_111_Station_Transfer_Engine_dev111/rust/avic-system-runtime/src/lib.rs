@@ -133,7 +133,7 @@ impl Default for RestartPolicy {
             max_restarts: 3,
             initial_backoff: Duration::from_millis(250),
             maximum_backoff: Duration::from_secs(10),
-            startup_timeout: Duration::from_secs(15),
+            startup_timeout: Duration::from_secs(10),
             heartbeat_interval: Duration::from_secs(5),
             heartbeat_timeout: Duration::from_secs(15),
         }
@@ -1956,6 +1956,7 @@ mod tests {
             "tests::child_process_fixture_exit"
         };
         let executable = fixture();
+        let worker_id = uuid::Uuid::new_v4().to_string();
         let expected_executable_sha256 = {
             use sha2::{Digest, Sha256};
             let bytes = std::fs::read(&executable).unwrap();
@@ -1970,10 +1971,10 @@ mod tests {
                 project_id: "test-project".into(),
                 station_id: "test-station".into(),
                 driver_instance_id: format!("test-driver-{id}"),
-                worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+                worker_id: worker_id.clone(),
             },
             expected_identity: WorkerIdentity {
-                worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+                worker_id: worker_id.clone(),
                 driver_id: format!("test-driver-{id}"),
                 package_version: "test-fixture-1.0".into(),
                 package_sha256: "a".repeat(64),
@@ -2077,7 +2078,7 @@ mod tests {
         let failed = supervisor.watchdog_tick();
         assert!(failed
             .iter()
-            .any(|event| event.action == WatchdogAction::StartupDeadlineExpired));
+            .any(|event| event.action == WatchdogAction::StartupTimedOut));
         assert!(failed
             .iter()
             .any(|event| event.action == WatchdogAction::RestartScheduled));
@@ -2226,6 +2227,121 @@ mod tests {
     }
 
     #[test]
+    fn recovery_policy_classifies_process_transport_and_security_failures() {
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::ProcessExit),
+            RecoveryDisposition::RestartWithBackoff
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::ResponseTimeout),
+            RecoveryDisposition::RestartWithBackoff
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::StartupTimeout),
+            RecoveryDisposition::RestartWithBackoff
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::TransportUnavailable),
+            RecoveryDisposition::MarkDegraded
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::ProtocolViolation),
+            RecoveryDisposition::Quarantine
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::SecurityViolation),
+            RecoveryDisposition::Quarantine
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::OperatorStop),
+            RecoveryDisposition::Stop
+        );
+    }
+
+    #[test]
+    fn quarantined_worker_is_never_restarted_by_watchdog() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(fixture_spec("quarantine-policy", true))
+            .unwrap();
+        supervisor
+            .workers
+            .get_mut("quarantine-policy")
+            .unwrap()
+            .quarantine()
+            .unwrap();
+
+        assert_eq!(
+            supervisor.lifecycle_state("quarantine-policy").unwrap(),
+            WorkerLifecycleState::Quarantined
+        );
+        for _ in 0..3 {
+            let events = supervisor.watchdog_tick();
+            assert!(!events.iter().any(|event| {
+                event.worker_id == "quarantine-policy"
+                    && matches!(
+                        event.action,
+                        WatchdogAction::ProcessSpawned | WatchdogAction::RestartScheduled
+                    )
+            }));
+        }
+        assert_eq!(
+            supervisor.status("quarantine-policy").unwrap().restart_count,
+            0
+        );
+    }
+
+    #[test]
+    fn startup_timeout_isolated_to_one_worker_and_recovery_remains_starting() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(fixture_spec("startup-hung", true))
+            .unwrap();
+        supervisor
+            .start(fixture_spec("startup-healthy", true))
+            .unwrap();
+        supervisor
+            .workers
+            .get_mut("startup-hung")
+            .unwrap()
+            .startup_deadline = Some(Instant::now() - Duration::from_millis(1));
+
+        let first = supervisor.watchdog_tick();
+        assert!(first.iter().any(|event| {
+            event.worker_id == "startup-hung" && event.action == WatchdogAction::StartupTimedOut
+        }));
+        assert!(first.iter().any(|event| {
+            event.worker_id == "startup-hung" && event.action == WatchdogAction::RestartScheduled
+        }));
+        assert_eq!(
+            supervisor.lifecycle_state("startup-hung").unwrap(),
+            WorkerLifecycleState::Backoff
+        );
+        assert_eq!(
+            supervisor.lifecycle_state("startup-healthy").unwrap(),
+            WorkerLifecycleState::Starting
+        );
+
+        thread::sleep(Duration::from_millis(20));
+        let second = supervisor.watchdog_tick();
+        assert!(second.iter().any(|event| {
+            event.worker_id == "startup-hung" && event.action == WatchdogAction::ProcessSpawned
+        }));
+        assert_eq!(
+            supervisor.lifecycle_state("startup-hung").unwrap(),
+            WorkerLifecycleState::Starting
+        );
+        assert_eq!(supervisor.status("startup-hung").unwrap().restart_count, 1);
+        assert_eq!(supervisor.generation("startup-hung").unwrap(), 2);
+        assert_eq!(
+            supervisor.lifecycle_state("startup-healthy").unwrap(),
+            WorkerLifecycleState::Starting
+        );
+        supervisor.stop("startup-hung").unwrap();
+        supervisor.stop("startup-healthy").unwrap();
+    }
+
+    #[test]
     fn ready_payload_rejects_unknown_fields_duplicate_and_unbounded_capabilities() {
         let valid = serde_json::json!({
             "driver_id": "bacnet-ip",
@@ -2273,58 +2389,45 @@ mod tests {
     }
 
     #[test]
-    fn detects_exit_and_applies_bounded_restart_limit() {
-        let spec = fixture_spec("exits", false);
+    fn legacy_restart_api_schedules_only_the_watchdog_recovery_path() {
+        let mut spec = fixture_spec("exits", false);
         let mut supervisor = WorkerSupervisor::new();
-        supervisor.start(spec).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            let status = supervisor.status("exits").unwrap();
-            if status.state == WorkerState::Exited {
-                break;
-            }
-            assert!(Instant::now() < deadline, "child fixture did not exit");
-            thread::sleep(Duration::from_millis(10));
-        }
-        let restarted = supervisor.restart_if_exited("exits").unwrap();
-        assert_eq!(restarted.state, WorkerState::Starting);
-        assert_eq!(restarted.restart_count, 1);
-        assert_eq!(supervisor.generation("exits").unwrap(), 2);
-        assert_eq!(
-            supervisor.lifecycle_state("exits").unwrap(),
-            WorkerLifecycleState::Starting
-        );
+        supervisor.start(spec.clone()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             if supervisor.status("exits").unwrap().state == WorkerState::Exited {
                 break;
             }
-            assert!(
-                Instant::now() < deadline,
-                "restarted child fixture did not exit"
-            );
+            assert!(Instant::now() < deadline, "child fixture did not exit");
             thread::sleep(Duration::from_millis(10));
         }
-        let exhausted = supervisor.restart_if_exited("exits").unwrap();
-        assert_eq!(exhausted.state, WorkerState::RestartLimitReached);
-        assert_eq!(exhausted.restart_count, 1);
+
+        // The replacement process is held alive so the test can prove that
+        // only watchdog_tick performed the spawn and no second exit raced it.
+        spec.args = fixture_spec("exits", true).args;
+        supervisor.workers.get_mut("exits").unwrap().spec.args = spec.args;
+        let scheduled = supervisor.restart_if_exited("exits").unwrap();
+        assert_eq!(scheduled.state, WorkerState::Backoff);
+        assert_eq!(scheduled.restart_count, 0);
         assert_eq!(
             supervisor.lifecycle_state("exits").unwrap(),
-            WorkerLifecycleState::FailedLockout
+            WorkerLifecycleState::Backoff
         );
+
+        thread::sleep(Duration::from_millis(20));
+        let events = supervisor.watchdog_tick();
+        assert!(events
+            .iter()
+            .any(|event| event.action == WatchdogAction::ProcessSpawned));
         assert_eq!(
-            supervisor.status("exits").unwrap().state,
-            WorkerState::RestartLimitReached
+            supervisor.lifecycle_state("exits").unwrap(),
+            WorkerLifecycleState::Starting
         );
-        assert_eq!(
-            supervisor.restart_if_exited("exits").unwrap().state,
-            WorkerState::RestartLimitReached
-        );
-        assert_eq!(
-            supervisor.stop("exits").unwrap().state,
-            WorkerState::Stopped
-        );
+        assert_eq!(supervisor.status("exits").unwrap().restart_count, 1);
+        assert_eq!(supervisor.generation("exits").unwrap(), 2);
+        supervisor.stop("exits").unwrap();
     }
+
 
     #[test]
     fn send_to_non_reading_worker_returns_deadline_instead_of_blocking_control_thread() {
