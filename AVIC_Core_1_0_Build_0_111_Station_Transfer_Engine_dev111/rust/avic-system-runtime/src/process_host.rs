@@ -572,8 +572,7 @@ fn windows_spawn(
     drop(child_stderr);
 
     let mut in_job = 0;
-    let membership_result =
-        unsafe { IsProcessInJob(process.raw(), job.raw(), &mut in_job) };
+    let membership_result = unsafe { IsProcessInJob(process.raw(), job.raw(), &mut in_job) };
     let membership_error = if membership_result == 0 {
         Some(io::Error::last_os_error())
     } else if in_job == 0 {
@@ -632,10 +631,7 @@ fn windows_spawn(
 }
 
 #[cfg(windows)]
-fn build_windows_command_line(
-    path: &Path,
-    args: &[OsString],
-) -> io::Result<(Vec<u16>, Vec<u16>)> {
+fn build_windows_command_line(path: &Path, args: &[OsString]) -> io::Result<(Vec<u16>, Vec<u16>)> {
     use std::os::windows::ffi::OsStrExt;
 
     const MAX_COMMAND_LINE_UNITS: usize = 32_767;
