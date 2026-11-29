@@ -99,7 +99,10 @@ def main() -> int:
             udp.bind(("0.0.0.0", 0))
             local_port = udp.getsockname()[1]
         worker_env = os.environ.copy()
-        worker_env.update({"BACNET_IFACE": iface})
+        worker_env.update({
+            "BACNET_IFACE": iface,
+            "BACNET_IP_BROADCAST_PORT": "47808",
+        })
         scope = {
             "installation_id": "install-bacnet-c-integration",
             "project_id": "project-bacnet-c-integration",
@@ -132,7 +135,18 @@ def main() -> int:
         devices = discovered["payload"].get("devices", [])
         target = next((item for item in devices if item.get("device_instance") == 123), None)
         if target is None:
-            raise RuntimeError(f"bacserv Device Instance 123 not found by C Who-Is: {devices}")
+            server_output = ""
+            if server_process.stdout is not None:
+                try:
+                    server_output = server_process.stdout.read(4000)
+                except (OSError, ValueError):
+                    server_output = "<bacserv output unavailable>"
+            raise RuntimeError(
+                "bacserv Device Instance 123 not found by C Who-Is: "
+                f"{devices}; interface={iface}/{local_ipv4}; "
+                f"worker_local_port={local_port}; "
+                f"bacserv_output={server_output[-3000:]}"
+            )
         if target.get("ip") != local_ipv4 or target.get("port") != 47808:
             raise RuntimeError(f"Who-Is returned incorrect source endpoint: {target}")
         if not isinstance(target.get("vendor_id"), int) or not 0 <= target["vendor_id"] <= 65535:
