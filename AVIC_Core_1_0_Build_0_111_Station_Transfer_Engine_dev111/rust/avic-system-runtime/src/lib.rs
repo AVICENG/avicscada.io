@@ -252,7 +252,7 @@ struct QueuedFrameReceipt {
 
 struct ManagedWorker {
     spec: WorkerSpec,
-    child: Child,
+    child: WorkerProcess,
     containment: Option<ProcessContainment>,
     restart_count: u32,
     last_exit: Option<ProcessExit>,

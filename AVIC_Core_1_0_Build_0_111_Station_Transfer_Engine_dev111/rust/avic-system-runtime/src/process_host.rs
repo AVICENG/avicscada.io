@@ -151,8 +151,15 @@ fn windows_spawn(path:&Path,args:&[std::ffi::OsString])->io::Result<(WorkerProce
         unsafe{TerminateProcess(process.raw(),1);WaitForSingleObject(process.raw(),5000);}
         return Err(io::Error::new(io::ErrorKind::PermissionDenied,"Worker was not verified in Job Object before ResumeThread"));
     }
-    if unsafe{ResumeThread(thread.raw())}==u32::MAX{
-        let e=io::Error::last_os_error();unsafe{TerminateProcess(process.raw(),1);WaitForSingleObject(process.raw(),5000);}return Err(e);
+    let previous_suspend_count = unsafe { ResumeThread(thread.raw()) };
+    if previous_suspend_count != 1 {
+        let error = if previous_suspend_count == u32::MAX {
+            io::Error::last_os_error()
+        } else {
+            io::Error::new(io::ErrorKind::PermissionDenied, "Worker primary thread was not suspended exactly once")
+        };
+        unsafe { TerminateProcess(process.raw(), 1); WaitForSingleObject(process.raw(), 5000); }
+        return Err(error);
     }
     drop(thread);
     let ph=process.into_raw();let containment=ProcessContainment{job:job.into_raw()};

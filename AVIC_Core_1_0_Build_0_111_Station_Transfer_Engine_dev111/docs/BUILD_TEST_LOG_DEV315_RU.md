@@ -154,3 +154,10 @@
 - windows-sys feature Win32_System_Pipes добавлен для CreatePipe.
 - Ограничение: environment пока наследуется от Supervisor (lpEnvironment=NULL); минимальный allowlist environment и current-directory policy остаются следующими security-hardening задачами. Полная транзакционная гарантия на аварийное завершение creator посреди CreateProcessW не заявляется.
 - Локальный Rust toolchain отсутствует. Обязательны GitHub Actions fmt/test/Clippy на Linux и Windows. S1 остаётся IN PROGRESS до зелёного CI и полного acceptance.
+
+
+## DEV319.1.1 — process abstraction correction
+
+- Исправлено поле ManagedWorker: прямой Child заменён на WorkerProcess (SpawnedWorkerIo уже использовал WorkerProcess).
+- ResumeThread теперь требует предыдущий suspend count ровно 1; значение 0 или неожиданное значение приводит к TerminateProcess и отказу запуска, а не к предположению, что процесс оставался suspended.
+- Следующий CI проверит rustfmt, Linux/Windows compile/tests и Clippy. До результата реализация не объявляется принятой.
