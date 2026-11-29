@@ -352,6 +352,32 @@ class BacnetCWorkerPointAdapter:
         except Exception as exc:
             return f"{type(exc).__name__}: {exc}"[:512]
 
+    def discover(self, *, timeout_ms: int | None = None, max_results: int = 128,
+                 low_limit: int | None = None, high_limit: int | None = None) -> dict:
+        """Discover BACnet/IP devices using a bounded Who-Is/I-Am exchange in C."""
+        if self._closed:
+            raise RuntimeError("BACnet C Worker adapter is closed")
+        duration = self.timeout_ms if timeout_ms is None else timeout_ms
+        if isinstance(duration, bool) or not isinstance(duration, int) or not 100 <= duration <= self.timeout_ms:
+            raise BacnetCWorkerConfigurationError(
+                f"Discovery timeout_ms must be between 100 and configured worker timeout ({self.timeout_ms})"
+            )
+        if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 512:
+            raise BacnetCWorkerConfigurationError("Discovery max_results must be between 1 and 512")
+        if (low_limit is None) != (high_limit is None):
+            raise BacnetCWorkerConfigurationError("BACnet discovery requires both low_limit and high_limit")
+        request = {"timeout_ms": duration, "max_results": max_results}
+        if low_limit is not None:
+            if (isinstance(low_limit, bool) or not isinstance(low_limit, int)
+                    or isinstance(high_limit, bool) or not isinstance(high_limit, int)
+                    or not 0 <= low_limit <= high_limit <= 4_194_303):
+                raise BacnetCWorkerConfigurationError("Invalid BACnet Device Instance discovery range")
+            request.update({"low_limit": low_limit, "high_limit": high_limit})
+        worker = next(iter(self._workers.values()), None)
+        if worker is None:
+            raise RuntimeError("BACnet C Worker adapter has no active worker")
+        return worker.discover(request)
+
     def poll_once(self) -> dict:
         rows = []
         if self._closed:
