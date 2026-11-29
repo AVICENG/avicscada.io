@@ -2075,6 +2075,45 @@ mod tests {
     }
 
     #[test]
+    fn watchdog_dispatches_validated_inbound_frame_to_shared_mailbox() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("inbound-dispatch", true);
+        supervisor.start(spec.clone()).unwrap();
+
+        let (sender, receiver) = mpsc::sync_channel(4);
+        {
+            let worker = supervisor.workers.get_mut("inbound-dispatch").unwrap();
+            worker.inbound = Some(receiver);
+            worker.lifecycle_state = WorkerLifecycleState::Ready;
+            worker.startup_deadline = None;
+        }
+
+        let frame = outbound_test_frame(&spec, "sample", 1, 0);
+        sender.send(Ok(frame.clone())).unwrap();
+        let events = supervisor.watchdog_tick();
+        assert!(!events.iter().any(|event| {
+            event.worker_id == "inbound-dispatch" && event.action == WatchdogAction::Fault
+        }));
+
+        let received = supervisor
+            .receive_frame("inbound-dispatch", Duration::ZERO)
+            .unwrap()
+            .expect("watchdog-dispatched frame must be available to consumer");
+        assert_eq!(received, frame);
+        let worker = supervisor.workers.get("inbound-dispatch").unwrap();
+        assert!(worker.inbound_mailbox.is_empty());
+        assert_eq!(worker.inbound_mailbox_bytes, 0);
+
+        supervisor.stop("inbound-dispatch").unwrap();
+        assert!(supervisor
+            .workers
+            .get("inbound-dispatch")
+            .unwrap()
+            .inbound_mailbox
+            .is_empty());
+    }
+
+    #[test]
     fn starts_and_stops_child_process() {
         let mut supervisor = WorkerSupervisor::new();
         let status = supervisor.start(fixture_spec("fixture", true)).unwrap();
