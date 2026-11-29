@@ -17,7 +17,6 @@ use std::time::Duration;
 const IPC_QUEUE_CAPACITY: usize = 128;
 const STDERR_TAIL_CAPACITY: usize = 16 * 1024;
 
-
 /// Maximum UTF-8 JSON body size for the stable avic.driver.ipc v1 wire format.
 pub const MAX_IPC_FRAME_BYTES: usize = 1024 * 1024;
 
@@ -50,13 +49,19 @@ pub fn read_ipc_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
     let mut body = vec![0u8; length];
     reader.read_exact(&mut body).map_err(|error| {
         if error.kind() == io::ErrorKind::UnexpectedEof {
-            io::Error::new(io::ErrorKind::UnexpectedEof, "truncated AVIC IPC frame body")
+            io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "truncated AVIC IPC frame body",
+            )
         } else {
             error
         }
     })?;
     std::str::from_utf8(&body).map_err(|_| {
-        io::Error::new(io::ErrorKind::InvalidData, "AVIC IPC frame body is not UTF-8")
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "AVIC IPC frame body is not UTF-8",
+        )
     })?;
     Ok(Some(body))
 }
@@ -70,7 +75,10 @@ pub fn write_ipc_frame<W: Write>(writer: &mut W, body: &[u8]) -> io::Result<()> 
         ));
     }
     std::str::from_utf8(body).map_err(|_| {
-        io::Error::new(io::ErrorKind::InvalidInput, "AVIC IPC frame body is not UTF-8")
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "AVIC IPC frame body is not UTF-8",
+        )
     })?;
     writer.write_all(&(body.len() as u32).to_be_bytes())?;
     writer.write_all(body)
@@ -252,7 +260,12 @@ impl ManagedWorker {
         if self.stopped {
             return Err(SupervisorError::UnknownWorker(self.spec.id.clone()));
         }
-        if self.child.try_wait().map_err(SupervisorError::Wait)?.is_none() {
+        if self
+            .child
+            .try_wait()
+            .map_err(SupervisorError::Wait)?
+            .is_none()
+        {
             return self.status();
         }
         self.last_exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
@@ -278,13 +291,20 @@ impl ManagedWorker {
     }
 }
 
-
 /// Spawn a worker and immediately service both output pipes. stdout is parsed
 /// as framed IPC and delivered through a bounded queue; stderr is drained so
 /// diagnostics can never deadlock the protocol stream.
 fn spawn_child_io(
     spec: &WorkerSpec,
-) -> Result<(Child, Arc<Mutex<ChildStdin>>, Receiver<Result<Vec<u8>, String>>, Arc<Mutex<VecDeque<u8>>>), SupervisorError> {
+) -> Result<
+    (
+        Child,
+        Arc<Mutex<ChildStdin>>,
+        Receiver<Result<Vec<u8>, String>>,
+        Arc<Mutex<VecDeque<u8>>>,
+    ),
+    SupervisorError,
+> {
     let mut child = Command::new(&spec.executable)
         .args(&spec.args)
         .stdin(Stdio::piped())
@@ -294,41 +314,45 @@ fn spawn_child_io(
         .map_err(SupervisorError::Spawn)?;
     let stdin = match child.stdin.take() {
         Some(pipe) => pipe,
-        None => return Err(abort_spawned_child(
-            child,
-            "worker stdin pipe was not created",
-        )),
+        None => {
+            return Err(abort_spawned_child(
+                child,
+                "worker stdin pipe was not created",
+            ))
+        }
     };
     let mut stdout = match child.stdout.take() {
         Some(pipe) => pipe,
-        None => return Err(abort_spawned_child(
-            child,
-            "worker stdout pipe was not created",
-        )),
+        None => {
+            return Err(abort_spawned_child(
+                child,
+                "worker stdout pipe was not created",
+            ))
+        }
     };
     let mut stderr = match child.stderr.take() {
         Some(pipe) => pipe,
-        None => return Err(abort_spawned_child(
-            child,
-            "worker stderr pipe was not created",
-        )),
+        None => {
+            return Err(abort_spawned_child(
+                child,
+                "worker stderr pipe was not created",
+            ))
+        }
     };
     let (sender, receiver) = mpsc::sync_channel(IPC_QUEUE_CAPACITY);
     if let Err(error) = thread::Builder::new()
         .name(format!("avic-worker-{}-stdout", spec.id))
-        .spawn(move || {
-            loop {
-                match read_ipc_frame(&mut stdout) {
-                    Ok(Some(frame)) => {
-                        if sender.send(Ok(frame)).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(None) => break,
-                    Err(error) => {
-                        let _ = sender.send(Err(error.to_string()));
+        .spawn(move || loop {
+            match read_ipc_frame(&mut stdout) {
+                Ok(Some(frame)) => {
+                    if sender.send(Ok(frame)).is_err() {
                         break;
                     }
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    let _ = sender.send(Err(error.to_string()));
+                    break;
                 }
             }
         })
@@ -467,18 +491,26 @@ impl WorkerSupervisor {
             .collect()
     }
 
-
     /// Forward one already-encoded AVIC IPC JSON body to the native worker.
     pub fn send_frame(&mut self, id: &str, body: &[u8]) -> Result<(), SupervisorError> {
-        let worker = self.workers.get_mut(id)
+        let worker = self
+            .workers
+            .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
-        if worker.stopped || worker.child.try_wait().map_err(SupervisorError::Wait)?.is_some() {
+        if worker.stopped
+            || worker
+                .child
+                .try_wait()
+                .map_err(SupervisorError::Wait)?
+                .is_some()
+        {
             return Err(SupervisorError::Ipc("worker is not running".to_owned()));
         }
-        let mut stdin = worker.stdin.lock()
+        let mut stdin = worker
+            .stdin
+            .lock()
             .map_err(|_| SupervisorError::Ipc("worker stdin lock poisoned".to_owned()))?;
-        write_ipc_frame(&mut *stdin, body)
-            .map_err(|error| SupervisorError::Ipc(error.to_string()))
+        write_ipc_frame(&mut *stdin, body).map_err(|error| SupervisorError::Ipc(error.to_string()))
     }
 
     /// Receive one framed worker message. None means the bounded wait expired.
@@ -503,9 +535,13 @@ impl WorkerSupervisor {
     /// Return the most recent bounded stderr output for diagnostics.
     /// The tail is reset when the worker is restarted.
     pub fn stderr_tail(&self, id: &str) -> Result<String, SupervisorError> {
-        let worker = self.workers.get(id)
+        let worker = self
+            .workers
+            .get(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
-        let tail = worker.stderr_tail.lock()
+        let tail = worker
+            .stderr_tail
+            .lock()
             .map_err(|_| SupervisorError::Ipc("worker stderr tail lock poisoned".to_owned()))?;
         let bytes: Vec<u8> = tail.iter().copied().collect();
         Ok(String::from_utf8_lossy(&bytes).into_owned())
@@ -530,14 +566,16 @@ mod tests {
     use std::path::Path;
     use std::time::Instant;
 
-
     #[test]
     fn ipc_frame_round_trip_preserves_utf8_json_bytes() {
         let payload = br#"{"contract":"avic.driver.ipc","version":1,"kind":"read"}"#;
         let mut encoded = Vec::new();
         write_ipc_frame(&mut encoded, payload).unwrap();
         assert_eq!(&encoded[..4], &(payload.len() as u32).to_be_bytes());
-        assert_eq!(read_ipc_frame(&mut encoded.as_slice()).unwrap(), Some(payload.to_vec()));
+        assert_eq!(
+            read_ipc_frame(&mut encoded.as_slice()).unwrap(),
+            Some(payload.to_vec())
+        );
         assert_eq!(read_ipc_frame(&mut &b""[..]).unwrap(), None);
     }
 
@@ -548,21 +586,29 @@ mod tests {
             io::ErrorKind::UnexpectedEof
         );
         assert_eq!(
-            read_ipc_frame(&mut &b"\x00\x00\x00\x03{}"[..]).unwrap_err().kind(),
+            read_ipc_frame(&mut &b"\x00\x00\x00\x03{}"[..])
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::UnexpectedEof
         );
         assert_eq!(
-            read_ipc_frame(&mut &b"\x00\x00\x00\x00"[..]).unwrap_err().kind(),
+            read_ipc_frame(&mut &b"\x00\x00\x00\x00"[..])
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::InvalidData
         );
         assert_eq!(
-            read_ipc_frame(&mut &b"\x00\x10\x00\x01"[..]).unwrap_err().kind(),
+            read_ipc_frame(&mut &b"\x00\x10\x00\x01"[..])
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::InvalidData
         );
         let mut invalid_utf8 = b"\x00\x00\x00\x01".to_vec();
         invalid_utf8.push(0xff);
         assert_eq!(
-            read_ipc_frame(&mut invalid_utf8.as_slice()).unwrap_err().kind(),
+            read_ipc_frame(&mut invalid_utf8.as_slice())
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::InvalidData
         );
     }
@@ -574,7 +620,9 @@ mod tests {
             io::ErrorKind::InvalidInput
         );
         assert_eq!(
-            write_ipc_frame(&mut Vec::new(), b"\xff").unwrap_err().kind(),
+            write_ipc_frame(&mut Vec::new(), b"\xff")
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::InvalidInput
         );
     }
