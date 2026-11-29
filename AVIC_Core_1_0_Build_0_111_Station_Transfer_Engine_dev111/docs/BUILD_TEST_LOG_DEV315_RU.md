@@ -112,3 +112,9 @@
 - Rust CI run 46270778973 остановился на первом gate cargo fmt --check: выявлены только форматирование helper join_finished_thread и перенос длинного write! в Display.
 - Исправлены оба rustfmt diff без изменения поведения.
 - Компиляция, unit tests и Clippy на DEV318 ещё не подтверждены; следующий Linux/Windows CI обязателен.
+
+## DEV318.2 — исправление вывода типа в регрессионном тесте bounded join
+
+- Новый CI на DEV318.1 прошёл formatting gate, но компиляция Rust unit tests остановилась на E0282: компилятор не мог вывести тип канала release_tx/release_rx в тесте io_thread_join_timeout_retains_handle_for_retry.
+- Указан явный тип сообщения канала `()`. Поведение теста не меняется: отправка данных не используется, закрытие sender освобождает receiver.
+- Linux/Windows компиляция, полный набор тестов и Clippy должны быть повторно подтверждены новым CI. S1 остаётся IN PROGRESS.

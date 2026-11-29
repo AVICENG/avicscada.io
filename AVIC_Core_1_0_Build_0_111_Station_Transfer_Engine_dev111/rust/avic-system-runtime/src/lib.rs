@@ -951,7 +951,7 @@ mod tests {
 
     #[test]
     fn io_thread_join_timeout_retains_handle_for_retry() {
-        let (release_tx, release_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
         let mut handle = Some(thread::spawn(move || {
             let _ = release_rx.recv();
         }));
