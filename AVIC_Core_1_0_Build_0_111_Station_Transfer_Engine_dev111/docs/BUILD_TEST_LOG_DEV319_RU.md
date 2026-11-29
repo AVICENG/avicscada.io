@@ -83,3 +83,12 @@ DEV319.2 test fixture correction: ModbusReadInput is shared by read/identify rou
 - OUI формирует только `network_interface_vendor` со статусом `INFERRED`; manufacturer и его confidence остаются UNKNOWN без независимого подтверждения от протокола/устройства.
 - Добавлены/изменены регрессионные тесты на оба случая.
 - CI PR #34 для новой ревизии должен подтвердить Python 3.11–3.13 на Linux и Windows; до результата статус проверки — ожидается.
+
+
+## DEV319.6 — Modbus ProductCode не является Model
+
+- Исправлена семантика Modbus MEI 0x0E Basic Device Identification: object 1 ProductCode больше не подменяет поле model.
+- ProductCode добавлен как самостоятельное поле DeviceIdentity с source/confidence и отдельным evidence.
+- Modbus API теперь возвращает model=null / UNKNOWN, если ModelName object 5 не был прочитан; ProductCode доступен отдельно.
+- Обновлены API/resolver regression tests и русские документы интеграционной матрицы/идентификации.
+- Требуется новый полный CI PR #34; до завершения не заявлять тесты пройденными.
