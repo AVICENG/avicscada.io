@@ -349,15 +349,30 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         .map_err(SupervisorError::Spawn)?;
     let mut stdin = match child.stdin.take() {
         Some(pipe) => pipe,
-        None => return Err(abort_spawned_child(child, "worker stdin pipe was not created")),
+        None => {
+            return Err(abort_spawned_child(
+                child,
+                "worker stdin pipe was not created",
+            ))
+        }
     };
     let mut stdout = match child.stdout.take() {
         Some(pipe) => pipe,
-        None => return Err(abort_spawned_child(child, "worker stdout pipe was not created")),
+        None => {
+            return Err(abort_spawned_child(
+                child,
+                "worker stdout pipe was not created",
+            ))
+        }
     };
     let mut stderr = match child.stderr.take() {
         Some(pipe) => pipe,
-        None => return Err(abort_spawned_child(child, "worker stderr pipe was not created")),
+        None => {
+            return Err(abort_spawned_child(
+                child,
+                "worker stderr pipe was not created",
+            ))
+        }
     };
 
     // One writer owns stdin. Message count and aggregate bytes are bounded separately.
@@ -369,22 +384,24 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         .name(format!("avic-worker-{}-stdin", spec.id))
         .spawn(move || {
             while let Ok(item) = outbound_receiver.recv() {
-                let result = match item
-                    .state
-                    .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
-                {
+                let result =
+                    match item
+                        .state
+                        .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+                    {
                     Err(2) => Err("send cancelled before write".to_owned()),
                     Err(_) => Err("outgoing frame state is invalid".to_owned()),
                     Ok(_) if std::time::Instant::now() >= item.deadline => {
                         Err("send deadline expired before write".to_owned())
                     }
-                    Ok(_) => stdin.write_all(&item.bytes).map_err(|error| error.to_string()),
+                    Ok(_) => stdin
+                            .write_all(&item.bytes)
+                            .map_err(|error| error.to_string()),
                 };
                 writer_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
                 let _ = item.completion.send(result);
             }
-        })
-    {
+        }) {
         Ok(handle) => handle,
         Err(error) => {
             return Err(abort_spawned_child(
@@ -416,7 +433,9 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         let _ = child.kill();
         let _ = child.wait();
         let _ = writer.join();
-        return Err(SupervisorError::Ipc(format!("stdout reader spawn failed: {error}")));
+        return Err(SupervisorError::Ipc(format!(
+            "stdout reader spawn failed: {error}"
+        )));
     }
 
     let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_CAPACITY)));
@@ -448,7 +467,9 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         let _ = child.kill();
         let _ = child.wait();
         let _ = writer.join();
-        return Err(SupervisorError::Ipc(format!("stderr drainer spawn failed: {error}")));
+        return Err(SupervisorError::Ipc(format!(
+            "stderr drainer spawn failed: {error}"
+        )));
     }
     Ok(SpawnedWorkerIo {
         child,
@@ -560,7 +581,8 @@ impl WorkerSupervisor {
     /// Successful return means accepted by the local writer queue, not delivered
     /// to or acknowledged by the Worker.
     pub fn send_frame(&mut self, id: &str, body: &[u8]) -> Result<(), SupervisorError> {
-        self.enqueue_frame(id, body, DEFAULT_SEND_TIMEOUT).map(|_| ())
+        self.enqueue_frame(id, body, DEFAULT_SEND_TIMEOUT)
+            .map(|_| ())
     }
 
     /// Enqueue a frame and wait at most timeout for the pipe write to complete.
@@ -581,9 +603,9 @@ impl WorkerSupervisor {
                     .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
                 Err(SupervisorError::DeadlineExceeded)
             }
-            Err(RecvTimeoutError::Disconnected) => {
-                Err(SupervisorError::Ipc("worker writer dropped completion".to_owned()))
-            }
+            Err(RecvTimeoutError::Disconnected) => Err(SupervisorError::Ipc(
+                "worker writer dropped completion".to_owned(),
+            )),
         }
     }
 
@@ -611,9 +633,7 @@ impl WorkerSupervisor {
                 .map_err(SupervisorError::Wait)?
                 .is_some()
         {
-            return Err(SupervisorError::Ipc(
-                "worker is not running".to_owned(),
-            ));
+            return Err(SupervisorError::Ipc("worker is not running".to_owned()));
         }
 
         let mut bytes = Vec::with_capacity(body.len() + 4);
@@ -626,7 +646,10 @@ impl WorkerSupervisor {
                 return Err(SupervisorError::QueueFull);
             }
             match worker.outbound_bytes.compare_exchange_weak(
-                current, current + frame_size, Ordering::AcqRel, Ordering::Acquire
+                current,
+                current + frame_size,
+                Ordering::AcqRel,
+                Ordering::Acquire,
             ) {
                 Ok(_) => break,
                 Err(actual) => current = actual,
@@ -642,7 +665,9 @@ impl WorkerSupervisor {
             completion,
         };
         let Some(sender) = worker.outbound.as_ref() else {
-            worker.outbound_bytes.fetch_sub(frame_size, Ordering::AcqRel);
+            worker
+                .outbound_bytes
+                .fetch_sub(frame_size, Ordering::AcqRel);
             return Err(SupervisorError::Ipc(
                 "worker writer is unavailable".to_owned(),
             ));
@@ -650,11 +675,15 @@ impl WorkerSupervisor {
         match sender.try_send(item) {
             Ok(()) => Ok(QueuedFrameReceipt { result, state }),
             Err(mpsc::TrySendError::Full(item)) => {
-                worker.outbound_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
+                worker
+                    .outbound_bytes
+                    .fetch_sub(item.bytes.len(), Ordering::AcqRel);
                 Err(SupervisorError::QueueFull)
             }
             Err(mpsc::TrySendError::Disconnected(item)) => {
-                worker.outbound_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
+                worker
+                    .outbound_bytes
+                    .fetch_sub(item.bytes.len(), Ordering::AcqRel);
                 Err(SupervisorError::Ipc(
                     "worker writer is disconnected".to_owned(),
                 ))
@@ -863,13 +892,17 @@ mod tests {
     #[test]
     fn send_to_non_reading_worker_returns_deadline_instead_of_blocking_control_thread() {
         let mut supervisor = WorkerSupervisor::new();
-        supervisor.start(fixture_spec("blocked-writer", true)).unwrap();
+        supervisor
+            .start(fixture_spec("blocked-writer", true))
+            .unwrap();
         let payload = vec![b'x'; MAX_IPC_FRAME_BYTES];
         let started = Instant::now();
         supervisor.send_frame("blocked-writer", &payload).unwrap();
         assert!(started.elapsed() < Duration::from_millis(100));
         let result = supervisor.send_frame_with_timeout(
-            "blocked-writer", &payload, Duration::from_millis(40)
+            "blocked-writer",
+            &payload,
+            Duration::from_millis(40),
         );
         assert!(matches!(result, Err(SupervisorError::DeadlineExceeded)));
         assert!(started.elapsed() < Duration::from_secs(1));
@@ -879,16 +912,22 @@ mod tests {
     #[test]
     fn outgoing_queue_is_bounded_by_aggregate_bytes() {
         let mut supervisor = WorkerSupervisor::new();
-        supervisor.start(fixture_spec("bounded-queue", true)).unwrap();
+        supervisor
+            .start(fixture_spec("bounded-queue", true))
+            .unwrap();
         let payload = vec![b'q'; MAX_IPC_FRAME_BYTES - 4];
         for _ in 0..4 {
             let result = supervisor.send_frame_with_timeout(
-                "bounded-queue", &payload, Duration::from_millis(15)
+                "bounded-queue",
+                &payload,
+                Duration::from_millis(15),
             );
             assert!(matches!(result, Err(SupervisorError::DeadlineExceeded)));
         }
         let overflow = supervisor.send_frame_with_timeout(
-            "bounded-queue", &payload, Duration::from_millis(15)
+            "bounded-queue",
+            &payload,
+            Duration::from_millis(15),
         );
         assert!(matches!(overflow, Err(SupervisorError::QueueFull)));
         supervisor.stop("bounded-queue").unwrap();
