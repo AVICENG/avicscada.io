@@ -485,7 +485,7 @@ impl ManagedWorker {
                     self.restart_count,
                     self.last_exit,
                 ))
-            },
+            }
             Some(exit) => {
                 if let Some(containment) = self.containment.as_ref() {
                     containment
@@ -1844,9 +1844,10 @@ mod tests {
         let worker = supervisor.workers.get_mut("spoofed-ready-worker").unwrap();
         let correlation = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d2";
         worker.initialize_correlation_id = Some(correlation.to_owned());
-        worker
-            .outstanding_requests
-            .insert(correlation.to_owned(), Instant::now() + Duration::from_secs(10));
+        worker.outstanding_requests.insert(
+            correlation.to_owned(),
+            Instant::now() + Duration::from_secs(10),
+        );
 
         let payload = serde_json::json!({
             "driver_id": spec.expected_identity.driver_id,
