@@ -163,3 +163,20 @@ Windows и Linux:
 ## 12. Запрет на ложную готовность
 
 Этот документ фиксирует целевую архитектуру, а не заявляет, что менеджер пакетов, подписи, горячая замена, rollback, SDK или performance acceptance уже реализованы. Каждый пункт получает статус реализовано только после кода, тестов, документации и прохождения acceptance. Нельзя считать один успешный install test доказательством безопасного обновления или промышленной производительности.
+
+
+## 13. Разделение package manager и process supervisor
+
+Python Driver Manager владеет пакетами: staging, signature/manifest/hash verification, dependency and license checks, immutable package store, compatibility resolution, activation transaction, configuration migration, audit и rollback decision.
+
+Rust Supervisor не устанавливает и не удаляет пакеты. Он принимает только аутентифицированный проверенный launch descriptor, независимо проверяет разрешённый защищённый путь и executable digest, запускает конкретную версию в OS containment, проверяет READY identity/capabilities и управляет процессом, IPC, generation fencing и watchdog.
+
+Supervisor не должен принимать произвольный executable path от UI или конфигурации. Проверка подписи издателя остаётся ответственностью Driver Manager; проверка исполняемого файла непосредственно перед запуском — дополнительная защита Supervisor от подмены/TOCTOU.
+
+## 14. Безопасная замена Worker
+
+Обновление — транзакция Driver Manager с использованием lifecycle-примитивов Supervisor. Сначала проверяются новая версия и совместимость. Параллельный candidate допускается только если драйвер явно подтверждает безопасное сосуществование экземпляров и владение ресурсами. Для эксклюзивного интерфейса/устройства применяется последовательная замена quiesce → drain → stop → start candidate → READY → commit; это может требовать короткого перерыва связи, поэтому zero-downtime не обещается для каждого протокола.
+
+Routing и выбор активной package/config revision переключаются атомарно на стороне Core только после READY и проверки package identity, executable digest, IPC contract и capabilities. При сбое candidate Driver Manager инициирует rollback на предыдущую неизменяемую версию. Supervisor отзывает старую generation при переключении и не допускает поздние сообщения/команды старого поколения.
+
+Supervisor не принимает решение об удалении точек, истории или графических ссылок. Эти данные принадлежат Core и сохраняются независимо от наличия установленного пакета.
