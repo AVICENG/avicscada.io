@@ -96,13 +96,20 @@ def main() -> int:
 
         r = exchange(process, scope, 5, "start", {})
         assert r["kind"] == "status" and r["payload"]["state"] == "RUNNING"
-        r = exchange(process, scope, 6, "get_status", {})
+        r = exchange(process, scope, 6, "discover", {
+            "low_limit": 123, "high_limit": 122,
+            "timeout_ms": 1000, "max_devices": 8,
+        })
+        assert r["kind"] == "discovery_error"
+        assert r["payload"]["code"] == "INVALID_DISCOVERY"
+
+        r = exchange(process, scope, 7, "get_status", {})
         assert r["kind"] == "status" and r["payload"]["write_supported"] is False
-        r = exchange(process, scope, 7, "write", {})
+        r = exchange(process, scope, 8, "write", {})
         assert r["kind"] == "error" and r["payload"]["code"] == "WRITE_DISABLED"
-        r = exchange(process, scope, 8, "stop", {})
+        r = exchange(process, scope, 9, "stop", {})
         assert r["kind"] == "status" and r["payload"]["state"] == "STOPPED"
-        r = exchange(process, scope, 9, "shutdown", {})
+        r = exchange(process, scope, 10, "shutdown", {})
         assert r["payload"]["shutdown"] is True
         process.stdin.close()
         code = process.wait(timeout=5)

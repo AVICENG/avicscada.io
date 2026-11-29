@@ -417,6 +417,28 @@ class NativeDriverWorker:
                 raise NativeWorkerError(f"unexpected worker response: {response.kind}")
             return response.payload
 
+    def discover_devices(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Run a bounded read-only device discovery command in the native Worker."""
+        with self._lifecycle_lock:
+            with self._lock:
+                if not self._started or self._reader_failed or self._closing:
+                    raise NativeWorkerError("Native worker is not started or IPC session has failed")
+            if not isinstance(request, dict):
+                raise TypeError("discovery request must be an object")
+            timeout_ms = request.get("timeout_ms")
+            if timeout_ms is not None and (
+                isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int)
+                or timeout_ms < 100
+                or timeout_ms > max(100, int((self.timeout_seconds - 0.5) * 1000))
+            ):
+                raise ValueError("discovery timeout exceeds the Native Worker IPC deadline")
+            response = self._request("discover", request)
+            if response.kind == "discovery_error":
+                raise NativeWorkerError(str(response.payload.get("message", "device discovery failed")))
+            if response.kind != "device_discovery_result":
+                raise NativeWorkerError(f"unexpected worker discovery response: {response.kind}")
+            return response.payload
+
     def diagnostics(self) -> dict[str, Any]:
         with self._lock:
             process = self._process
