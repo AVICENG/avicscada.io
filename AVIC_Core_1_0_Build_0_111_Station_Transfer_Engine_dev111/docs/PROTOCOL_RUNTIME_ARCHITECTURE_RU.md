@@ -13,7 +13,7 @@
 
 ## 2. Обязательные правила
 
-1. BACnet, Modbus TCP/RTU, MQTT и каждый следующий полевой/сетевой протокол реализуются на C. Это относится и к новым драйверам, если отдельное решение явно не устанавливает исключение.
+1. BACnet, Modbus TCP/RTU, MQTT, SNMP и каждый следующий полевой/сетевой протокол реализуются на C. Это относится и к новым драйверам, если отдельное решение явно не устанавливает исключение.
 2. Rust запускает, контролирует и изолирует C workers; Rust не становится вторым протокольным исполнителем.
 3. Python управляет инженерными сценариями и Point Runtime, но не заменяет C Worker при ошибке или отсутствии бинарного файла.
 4. Для C-драйвера отсутствие/неисправность worker означает fail-closed: понятная ошибка, диагностика и журнал. Запрещены автоматический fallback, двойное исполнение и незаметное переключение на Python/Rust protocol stack.
@@ -29,11 +29,11 @@
 | BACnet/IP | C Worker | Read-only Discovery/ReadProperty и one-shot чтение точек; Linux simulator acceptance и аппаратная проверка ещё не закрыты |
 | Modbus TCP | C Worker (libmodbus) | Read-only FC01/02/03/04; расширенные негативные тесты и аппаратная проверка остаются |
 | Modbus RTU | C Worker (libmodbus) | Read-only; расширенные негативные тесты и физическая RS-485 проверка остаются |
-| MQTT | C Worker (Eclipse Paho C) | Subscribe-only; TLS, MQTT 5.0 и эксплуатационная приёмка остаются |
+| MQTT | C Worker (Eclipse Paho C) | Subscribe-only; TLS, MQTT 5.0 и эксплуатационная приёмка остаются |\n| SNMP v1/v2c/v3 | C Worker (план) | Ещё не реализован. Целевой профиль: read-only GET/GETNEXT/GETBULK/WALK, SNMPv3 authPriv, Trap/Inform receiver, MIB/OID mapping, Discovery и импорт точек; Windows/Linux build, simulator и hardware acceptance обязательны |
 | KNXnet/IP | Python | Read-only tunnelling/passive monitor; намеренно сохранён Python |
 | OPC UA, S7, LonWorks, M-Bus и остальные | C target | Planned/не считать реализованными, пока C worker не включён в Driver Manager и не пройдёт приёмку |
 
-## 4. Архитектурный маршрут выполнения
+## 4. SNMP — обязательный C-драйвер дорожной карты\n\nSNMP явно закреплён в архитектуре AVIC как C protocol worker. Это не Zabbix-интеграция: Zabbix API/Connector в текущий объём не входит.\n\n- Целевые версии: SNMPv1/v2c для совместимости и SNMPv3; основной безопасный режим — SNMPv3 authPriv (аутентификация и шифрование).\n- Read-only операции первого этапа: GET, GETNEXT, GETBULK, WALK. SNMP SET не реализовывать в первом этапе; любые записи требуют отдельного safety/security ADR.\n- Асинхронные уведомления: Trap и Inform receiver с ограничением частоты, дедупликацией, timestamp/source validation и аудитом.\n- MIB/OID: загрузка/разбор MIB, Browser, числовые OID, типизация значений и единицы измерения; неизвестные OID не интерпретировать догадками.\n- Инженерный путь: безопасный Discovery → идентификация устройства → выбор OID/MIB → импорт в Point Manager → Point Runtime/quality/history/alarm.\n- Начальные классы оборудования: коммутаторы/маршрутизаторы, серверы, ИБП и устройства с подтверждённым SNMP agent.\n- Секреты SNMPv3 передавать из Python SecretStore по защищённому локальному контракту; не помещать community/auth/privacy secrets в argv, журналы или диагностические дампы.\n- Реализация считается готовой только после C worker integration через Rust Supervisor, fail-closed tests, Windows/Linux CI, simulator/negative tests, sanitizer и аппаратной приёмки.\n\n## 5. Архитектурный маршрут выполнения
 
 1. C Worker реализует транспортный протокол и ограниченный IPC контракт.
 2. Rust Supervisor становится владельцем процесса C Worker, его stdin/stdout/stderr, дедлайнов, перезапуска и изоляции.
@@ -41,7 +41,7 @@
 4. Python Core нормализует данные, разрешает identity, обновляет Point Runtime, качество, историю и аудит.
 5. Любая команда, которая может изменить оборудование, по умолчанию отсутствует/запрещена до отдельного safety review.
 
-## 5. Запреты на ложную готовность
+## 6. Запреты на ложную готовность
 
 - Не считать драйвер реализованным по одному каталогу, профилю, parser или тестовому probe.
 - Не удалять legacy Python BACnet/Modbus модули до аудита всех runtime consumers и успешной C приёмки; после миграции они не должны оставаться активным fallback.
@@ -49,7 +49,7 @@
 - Не считать simulator acceptance заменой проверки с реальными контроллерами и физическими интерфейсами.
 - В каждом build journal отдельно указывать: unit tests, integration/simulator, Windows, Linux, hardware и незакрытые ограничения.
 
-## 6. Контроль архитектурных изменений
+## 7. Контроль архитектурных изменений
 
 Любое изменение языка протокольного исполнителя или исключение из правила C + Rust + Python требует:
 - записи ADR/архитектурного решения;
