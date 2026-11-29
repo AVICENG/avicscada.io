@@ -232,20 +232,13 @@ class DeviceIdentityResolver:
                 IdentityConfidence.CONFIRMED, p,
             ))
         if oui_record is not None:
+            # IEEE OUI identifies the network-interface vendor, not the
+            # controller/device OEM. Never promote it into manufacturer.
             oui_source = f"{oui_record.source}:{oui_record.prefix}"
-            if manufacturer is None:
-                manufacturer = oui_record.name
-                manufacturer_source = oui_source
-                manufacturer_confidence = IdentityConfidence.INFERRED
-                evidence.append(IdentityEvidence(
-                    "manufacturer", manufacturer, oui_source,
-                    IdentityConfidence.INFERRED, p,
-                ))
-            else:
-                evidence.append(IdentityEvidence(
-                    "network_interface_vendor", oui_record.name, oui_source,
-                    IdentityConfidence.INFERRED, p,
-                ))
+            evidence.append(IdentityEvidence(
+                "network_interface_vendor", oui_record.name, oui_source,
+                IdentityConfidence.INFERRED, p,
+            ))
 
         confidence = IdentityConfidence.UNKNOWN
         if (
