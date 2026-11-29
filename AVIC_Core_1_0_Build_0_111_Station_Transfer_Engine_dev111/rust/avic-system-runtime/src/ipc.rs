@@ -3,7 +3,6 @@
 //! The Supervisor validates the transport envelope and generation/sequence
 //! fence only. Protocol payloads remain opaque to this crate.
 use serde_json::Value;
-use std::collections::BTreeSet;
 
 const REQUIRED_FIELDS: [&str; 14] = [
     "contract",
