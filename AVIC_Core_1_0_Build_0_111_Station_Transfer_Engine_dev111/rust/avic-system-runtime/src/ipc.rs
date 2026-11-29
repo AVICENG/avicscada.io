@@ -41,7 +41,9 @@ impl WorkerScope {
             ("driver_instance_id", self.driver_instance_id.as_str()),
         ] {
             if value.trim().is_empty() || value.len() > 128 {
-                return Err(format!("trusted worker scope {field} must contain 1..128 bytes"));
+                return Err(format!(
+                    "trusted worker scope {field} must contain 1..128 bytes"
+                ));
             }
         }
         if !is_uuid(&self.worker_id) {
@@ -171,11 +173,31 @@ impl IpcEnvelope {
     pub fn validate_scope(&self, expected: &WorkerScope) -> Result<(), String> {
         expected.validate()?;
         for (field, actual, trusted) in [
-            ("installation_id", self.installation_id.as_str(), expected.installation_id.as_str()),
-            ("project_id", self.project_id.as_str(), expected.project_id.as_str()),
-            ("station_id", self.station_id.as_str(), expected.station_id.as_str()),
-            ("driver_instance_id", self.driver_instance_id.as_str(), expected.driver_instance_id.as_str()),
-            ("worker_id", self.worker_id.as_str(), expected.worker_id.as_str()),
+            (
+                "installation_id",
+                self.installation_id.as_str(),
+                expected.installation_id.as_str(),
+            ),
+            (
+                "project_id",
+                self.project_id.as_str(),
+                expected.project_id.as_str(),
+            ),
+            (
+                "station_id",
+                self.station_id.as_str(),
+                expected.station_id.as_str(),
+            ),
+            (
+                "driver_instance_id",
+                self.driver_instance_id.as_str(),
+                expected.driver_instance_id.as_str(),
+            ),
+            (
+                "worker_id",
+                self.worker_id.as_str(),
+                expected.worker_id.as_str(),
+            ),
         ] {
             if actual != trusted {
                 return Err(format!("IPC trusted scope mismatch: {field}"));
