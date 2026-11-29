@@ -8,6 +8,7 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from avic_core.drivers.native_worker import NativeDriverWorker
+from avic_core.drivers.bacnet_c_worker_adapter import BacnetCWorkerPointAdapter
 
 
 DEVICE_PROPERTIES = {
@@ -136,7 +137,7 @@ class BacnetCWorkerInspector:
             typed = response.get("typed_value") if isinstance(response, dict) else None
             if not isinstance(typed, dict) or "value_type" not in typed:
                 raise RuntimeError("BACnet C Worker returned malformed typed value")
-            return typed.get("value")
+            return BacnetCWorkerPointAdapter._decode_typed_value(typed)
 
         try:
             worker.start(config)
