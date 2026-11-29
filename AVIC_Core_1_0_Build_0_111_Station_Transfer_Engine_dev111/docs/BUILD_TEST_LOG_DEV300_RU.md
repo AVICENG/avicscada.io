@@ -238,3 +238,10 @@ Workflow `.github/workflows/avic-core-ci.yml` переведён с глобал
 - Это не только проверка Python wrapper или FakeWorker: отказ проверяется на реальном C Worker process через framing IPC.
 - При ошибке Worker не должен молча принять write и не должен завершаться/терять IPC после отказа.
 - Linux/Windows build и simulator acceptance должны повторно пройти CI PR #33; аппаратные BACnet writes по-прежнему не добавляются.
+
+
+## DEV319.5 — проверка BACnet Reliability при чтении точек
+
+- `read_points` теперь читает свойство Reliability (103) и не выставляет `GOOD` при отсутствующем/неподдерживаемом свойстве или при значении, отличном от `no-fault-detected` (0).
+- Существующие правила Status_Flags сохранены; неисправность Reliability понижает качество до `UNCERTAIN`.
+- Добавлены тесты для отсутствующей и faulted Reliability; ожидается повторный полный CI PR #33.
