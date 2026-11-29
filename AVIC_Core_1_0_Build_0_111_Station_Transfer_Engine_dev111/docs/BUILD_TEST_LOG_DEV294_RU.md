@@ -27,7 +27,8 @@
 - Ограничены timeout и число результатов; произвольные бесконечные сканирования запрещены.
 - Vendor ID возвращается как сырой подтверждённый протокольный идентификатор. Производитель не угадывается; перевод Vendor ID в название и общий Manufacturer/Model Identity Resolver — следующий шаг.
 - Сейчас discovery вызывается через один уже запущенный C Worker данного adapter instance. Нужна проверка на реальной сети, нескольких сетевых интерфейсах, VLAN/BBMD и маршрутизируемых BACnet сетях.
-- После I-Am ещё не выполняются автоматические Device Object ReadProperty для Object_Name, Vendor_Name, Model_Name, Firmware_Revision и Object_List. Это отдельный следующий этап.
+- После I-Am интеграционный сценарий теперь читает Object_Name, Vendor_Name, Model_Name и Firmware_Revision. Object_List пока не извлекается: нужен безопасный array-index/array response контракт.
+- CI предыдущего прохода выявил ошибку порядка объявления callback: `start_stack()` использовал `discovery_i_am_handler` до его объявления. Добавлен forward declaration; новая Linux/Windows сборка ожидается.
 - Реальный контроллер/сегмент пока не проверен.
 
 ## Тесты
@@ -36,4 +37,4 @@
 
 ## Статус
 
-**DEV294 — IN PROGRESS / NOT ACCEPTED.** Реализован первый C Who-Is/I-Am Discovery API. Нужны компиляция Linux/Windows, native smoke, sanitizer, тест реальных I-Am ответов и последующее чтение Device Object identity/Object_List.
+**DEV294 — IN PROGRESS / NOT ACCEPTED.** Реализован первый C Who-Is/I-Am Discovery API. Нужны компиляция Linux/Windows, native smoke, sanitizer, тест реальных I-Am ответов и повторная компиляция Linux/Windows, проверка реальных I-Am ответов и отдельная реализация Object_List array-index чтения.
