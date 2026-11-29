@@ -707,20 +707,45 @@ impl ManagedWorker {
             return Err(SupervisorError::UnknownWorker(self.spec.id.clone()));
         }
         if self.lifecycle_state == WorkerLifecycleState::Quarantined {
-            return Ok(status_from(&self.spec.id, WorkerState::Quarantined, None, self.restart_count, self.last_exit));
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::Quarantined,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
         }
         if self.lifecycle_state == WorkerLifecycleState::FailedLockout {
-            return Ok(status_from(&self.spec.id, WorkerState::RestartLimitReached, None, self.restart_count, self.last_exit));
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::RestartLimitReached,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
         }
         if self.lifecycle_state == WorkerLifecycleState::Backoff {
-            return Ok(status_from(&self.spec.id, WorkerState::Backoff, None, self.restart_count, self.last_exit));
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::Backoff,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
         }
-        if self.child.try_wait().map_err(SupervisorError::Wait)?.is_none() {
+        if self
+            .child
+            .try_wait()
+            .map_err(SupervisorError::Wait)?
+            .is_none()
+        {
             return self.status();
         }
         self.last_exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
         if let Some(containment) = self.containment.as_ref() {
-            containment.terminate(&mut self.child).map_err(SupervisorError::Stop)?;
+            containment
+                .terminate(&mut self.child)
+                .map_err(SupervisorError::Stop)?;
         }
         self.containment.take();
         self.close_io_threads()?;
@@ -729,9 +754,21 @@ impl ManagedWorker {
         }
         let action = self.schedule_watchdog_restart(Instant::now())?;
         if action == WatchdogAction::RestartLimitReached {
-            return Ok(status_from(&self.spec.id, WorkerState::RestartLimitReached, None, self.restart_count, self.last_exit));
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::RestartLimitReached,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
         }
-        Ok(status_from(&self.spec.id, WorkerState::Backoff, None, self.restart_count, self.last_exit))
+        Ok(status_from(
+            &self.spec.id,
+            WorkerState::Backoff,
+            None,
+            self.restart_count,
+            self.last_exit,
+        ))
     }
 
 }
@@ -1033,11 +1070,13 @@ pub enum RecoveryDisposition {
 
 pub fn recovery_disposition(failure: WorkerFailureClass) -> RecoveryDisposition {
     match failure {
-        WorkerFailureClass::ProcessExit | WorkerFailureClass::ResponseTimeout
+        WorkerFailureClass::ProcessExit
+        | WorkerFailureClass::ResponseTimeout
         | WorkerFailureClass::ResourceExhaustion => RecoveryDisposition::RestartWithBackoff,
         WorkerFailureClass::TransportUnavailable => RecoveryDisposition::MarkDegraded,
-        WorkerFailureClass::ProtocolViolation | WorkerFailureClass::SecurityViolation =>
-            RecoveryDisposition::Quarantine,
+        WorkerFailureClass::ProtocolViolation | WorkerFailureClass::SecurityViolation => {
+            RecoveryDisposition::Quarantine
+        }
         WorkerFailureClass::OperatorStop => RecoveryDisposition::Stop,
     }
 }
@@ -1336,7 +1375,9 @@ impl WorkerSupervisor {
                         worker.quarantine()?;
                         Err(error)
                     }
-                    Err(SupervisorError::DeadlineExceeded) => Err(SupervisorError::DeadlineExceeded),
+                    Err(SupervisorError::DeadlineExceeded) => {
+                        Err(SupervisorError::DeadlineExceeded)
+                    }
                     Err(error) => {
                         worker.quarantine()?;
                         Err(SupervisorError::Ipc(format!(
@@ -1350,7 +1391,7 @@ impl WorkerSupervisor {
                 Err(SupervisorError::Ipc(format!(
                     "worker IPC framing violation; worker quarantined: {error}"
                 )))
-            },
+            }
             Err(RecvTimeoutError::Timeout) => Ok(None),
             Err(RecvTimeoutError::Disconnected) => {
                 if worker.isolate_inbound_overflow()? {
@@ -1916,30 +1957,40 @@ mod tests {
         supervisor.start(spec).unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
-            if supervisor.status("exits").unwrap().state == WorkerState::Exited { break; }
+            if supervisor.status("exits").unwrap().state == WorkerState::Exited {
+                break;
+            }
             assert!(Instant::now() < deadline, "child fixture did not exit");
             thread::sleep(Duration::from_millis(10));
         }
         let scheduled = supervisor.restart_if_exited("exits").unwrap();
         assert_eq!(scheduled.state, WorkerState::Backoff);
         assert_eq!(scheduled.restart_count, 0);
-        assert_eq!(supervisor.lifecycle_state("exits").unwrap(), WorkerLifecycleState::Backoff);
+        assert_eq!(
+            supervisor.lifecycle_state("exits").unwrap(),
+            WorkerLifecycleState::Backoff
+        );
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut spawned = false;
         while Instant::now() < deadline {
             let events = supervisor.watchdog_tick();
-            spawned |= events.iter().any(|event| event.worker_id == "exits"
-                && event.action == WatchdogAction::ProcessSpawned);
-            if spawned { break; }
+            spawned |= events.iter().any(|event| {
+                event.worker_id == "exits" && event.action == WatchdogAction::ProcessSpawned
+            });
+            if spawned {
+                break;
+            }
             thread::sleep(Duration::from_millis(10));
         }
         assert!(spawned, "watchdog did not spawn the scheduled process");
-        assert_eq!(supervisor.status("exits").unwrap().state, WorkerState::Starting);
+        assert_eq!(
+            supervisor.status("exits").unwrap().state,
+            WorkerState::Starting
+        );
         assert_eq!(supervisor.status("exits").unwrap().restart_count, 1);
         assert_eq!(supervisor.generation("exits").unwrap(), 2);
         supervisor.stop("exits").unwrap();
     }
-
 
     #[test]
     fn send_to_non_reading_worker_returns_deadline_instead_of_blocking_control_thread() {
@@ -2115,23 +2166,53 @@ mod tests {
     }
     #[test]
     fn recovery_policy_quarantines_protocol_and_security_faults() {
-        assert_eq!(recovery_disposition(WorkerFailureClass::ProtocolViolation), RecoveryDisposition::Quarantine);
-        assert_eq!(recovery_disposition(WorkerFailureClass::SecurityViolation), RecoveryDisposition::Quarantine);
-        assert_eq!(recovery_disposition(WorkerFailureClass::ProcessExit), RecoveryDisposition::RestartWithBackoff);
-        assert_eq!(recovery_disposition(WorkerFailureClass::TransportUnavailable), RecoveryDisposition::MarkDegraded);
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::ProtocolViolation),
+            RecoveryDisposition::Quarantine
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::SecurityViolation),
+            RecoveryDisposition::Quarantine
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::ProcessExit),
+            RecoveryDisposition::RestartWithBackoff
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::TransportUnavailable),
+            RecoveryDisposition::MarkDegraded
+        );
     }
 
     #[test]
     fn quarantine_is_not_restarted_by_watchdog() {
         let mut supervisor = WorkerSupervisor::new();
-        supervisor.start(fixture_spec("quarantine-policy", true)).unwrap();
-        supervisor.workers.get_mut("quarantine-policy").unwrap().quarantine().unwrap();
-        assert_eq!(supervisor.lifecycle_state("quarantine-policy").unwrap(), WorkerLifecycleState::Quarantined);
-        assert_eq!(supervisor.status("quarantine-policy").unwrap().state, WorkerState::Quarantined);
+        supervisor
+            .start(fixture_spec("quarantine-policy", true))
+            .unwrap();
+        supervisor
+            .workers
+            .get_mut("quarantine-policy")
+            .unwrap()
+            .quarantine()
+            .unwrap();
+        assert_eq!(
+            supervisor.lifecycle_state("quarantine-policy").unwrap(),
+            WorkerLifecycleState::Quarantined
+        );
+        assert_eq!(
+            supervisor.status("quarantine-policy").unwrap().state,
+            WorkerState::Quarantined
+        );
         for _ in 0..3 {
             let events = supervisor.watchdog_tick();
-            assert!(!events.iter().any(|event| event.worker_id == "quarantine-policy"
-                && matches!(event.action, WatchdogAction::ProcessSpawned | WatchdogAction::RestartScheduled)));
+            assert!(!events
+                .iter()
+                .any(|event| event.worker_id == "quarantine-policy"
+                    && matches!(
+                        event.action,
+                        WatchdogAction::ProcessSpawned | WatchdogAction::RestartScheduled
+                    )));
         }
         assert_eq!(supervisor.status("quarantine-policy").unwrap().restart_count, 0);
     }
