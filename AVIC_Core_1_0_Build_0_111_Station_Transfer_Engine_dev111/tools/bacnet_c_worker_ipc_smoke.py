@@ -53,7 +53,7 @@ def ready_handshake(executable: Path, scope: dict, env: dict) -> None:
         stderr=subprocess.PIPE, bufsize=0, shell=False, env=env,
     )
     try:
-        response = exchange(process, scope, 1, "initialize", {"handshake_version": 1})
+        response = exchange(process, scope, 1, "initialize", {"handshake_version": 1, "driver_id": "bacnet-ip"})
         assert response["kind"] == "ready"
         assert response["payload"] == {
             "driver_id": "bacnet-ip",
