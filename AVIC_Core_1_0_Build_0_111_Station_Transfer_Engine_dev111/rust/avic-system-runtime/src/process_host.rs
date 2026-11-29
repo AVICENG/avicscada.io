@@ -254,9 +254,9 @@ mod tests {
         use windows_sys::Win32::Foundation::{BOOL, HANDLE};
         use windows_sys::Win32::System::Threading::IsProcessInJob;
 
-        let mut command = std::process::Command::new("cmd.exe");
+        let mut command = std::process::Command::new("powershell.exe");
         command
-            .args(["/C", "ping -t 127.0.0.1 >NUL"])
+            .args(["-NoProfile", "-Command", "while ($true) { [System.Threading.Thread]::Sleep(1000) }"])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
