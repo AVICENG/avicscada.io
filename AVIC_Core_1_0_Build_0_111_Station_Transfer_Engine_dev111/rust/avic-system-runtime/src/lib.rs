@@ -6,6 +6,7 @@
 
 pub mod lifecycle;
 
+use lifecycle::{transition_allowed, WorkerGeneration, WorkerLifecycleState};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
@@ -16,7 +17,6 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-use lifecycle::{transition_allowed, WorkerGeneration, WorkerLifecycleState};
 
 const IPC_QUEUE_CAPACITY: usize = 128;
 const IPC_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -247,10 +247,7 @@ impl ManagedWorker {
         Ok(worker)
     }
 
-    fn transition_to(
-        &mut self,
-        next: WorkerLifecycleState,
-    ) -> Result<(), SupervisorError> {
+    fn transition_to(&mut self, next: WorkerLifecycleState) -> Result<(), SupervisorError> {
         if !transition_allowed(self.lifecycle_state, next) {
             return Err(SupervisorError::Ipc(format!(
                 "invalid worker lifecycle transition: {:?} -> {:?}",
@@ -1009,7 +1006,10 @@ mod tests {
             supervisor.restart_if_exited("exits").unwrap().state,
             WorkerState::RestartLimitReached
         );
-        assert_eq!(supervisor.stop("exits").unwrap().state, WorkerState::Stopped);
+        assert_eq!(
+            supervisor.stop("exits").unwrap().state,
+            WorkerState::Stopped
+        );
     }
 
     #[test]
