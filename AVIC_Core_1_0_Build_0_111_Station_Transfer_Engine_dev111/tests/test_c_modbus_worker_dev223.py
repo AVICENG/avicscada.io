@@ -824,17 +824,17 @@ def test_compiled_c_worker_reads_multi_page_modbus_mei_identification_when_enabl
                     header = recv_exact(self.request, 7)
                     tid, proto = header[:2], header[2:4]
                     length, unit = int.from_bytes(header[4:6], "big"), header[6]
-                    if proto != b"\\x00\\x00" or length != 5:
+                    if proto != b"\x00\x00" or length != 5:
                         return
                     pdu = recv_exact(self.request, length - 1)
                     cursor = 0 if page == 0 else 1
                     if pdu != bytes((0x2B, 0x0E, 0x01, cursor)):
                         return
                     if page == 0:
-                        body = b"\\x2b\\x0e\\x01\\x01\\xff\\x01\\x01\\x00\\x0dACME Controls"
+                        body = b"\x2b\x0e\x01\x01\xff\x01\x01\x00\x0dACME Controls"
                     else:
-                        body = b"\\x2b\\x0e\\x01\\x01\\x00\\x00\\x02\\x01\\x06AHU-42\\x02\\x06v1.2.3"
-                    self.request.sendall(tid + b"\\x00\\x00" +
+                        body = b"\x2b\x0e\x01\x01\x00\x00\x02\x01\x06AHU-42\x02\x06v1.2.3"
+                    self.request.sendall(tid + b"\x00\x00" +
                         (len(body) + 1).to_bytes(2, "big") + bytes((unit,)) + body)
             except (OSError, ConnectionError):
                 return
@@ -894,13 +894,13 @@ def test_compiled_c_worker_classifies_modbus_mei_exception_when_enabled():
                 header = recv_exact(self.request, 7)
                 tid, proto = header[:2], header[2:4]
                 length, unit = int.from_bytes(header[4:6], "big"), header[6]
-                if proto != b"\\x00\\x00" or length != 5:
+                if proto != b"\x00\x00" or length != 5:
                     return
                 pdu = recv_exact(self.request, length - 1)
-                if pdu != b"\\x2b\\x0e\\x01\\x00":
+                if pdu != b"\x2b\x0e\x01\x00":
                     return
-                body = b"\\xab\\x01"
-                self.request.sendall(tid + b"\\x00\\x00" +
+                body = b"\xab\x01"
+                self.request.sendall(tid + b"\x00\x00" +
                     (len(body) + 1).to_bytes(2, "big") + bytes((unit,)) + body)
             except (OSError, ConnectionError):
                 return
