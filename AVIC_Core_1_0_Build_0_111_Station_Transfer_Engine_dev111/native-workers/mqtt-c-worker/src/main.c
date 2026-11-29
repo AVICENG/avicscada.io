@@ -453,6 +453,7 @@ static int process(worker_t *w,json_t *r,int *quit) {
                 "capabilities",json_pack("[s,s,s]","point.read","telemetry.subscribe","diagnostics.read"));}
         }
     }
+    else if(!strcmp(kind,"ping")){reply="pong";out=json_pack("{s:s,s:b}","state","READY","connected",get_connected(w));}
     else if(!strcmp(kind,"configure")) {
         if(w->started||!configure(w,p))out=err_payload("INVALID_CONFIGURATION","MQTT C Worker accepts anonymous MQTT 3.1.1 only; TLS and credentials are disabled");
         else {w->configured=1;reply="configured";out=json_pack("{s:b,s:s,s:b}","configured",1,"protocol","mqtt","write_supported",0);}
