@@ -602,7 +602,9 @@ impl ManagedWorker {
         }
 
         let startup_expired = self.lifecycle_state == WorkerLifecycleState::Starting
-            && self.startup_deadline.is_some_and(|deadline| deadline <= now);
+            && self
+                .startup_deadline
+                .is_some_and(|deadline| deadline <= now);
         let response_expired = self
             .outstanding_requests
             .values()
@@ -1941,8 +1943,12 @@ mod tests {
     #[test]
     fn startup_deadline_fences_only_the_worker_that_never_reaches_ready() {
         let mut supervisor = WorkerSupervisor::new();
-        supervisor.start(fixture_spec("startup-hung", true)).unwrap();
-        supervisor.start(fixture_spec("startup-healthy", true)).unwrap();
+        supervisor
+            .start(fixture_spec("startup-hung", true))
+            .unwrap();
+        supervisor
+            .start(fixture_spec("startup-healthy", true))
+            .unwrap();
 
         supervisor
             .workers
@@ -1952,12 +1958,10 @@ mod tests {
 
         let first = supervisor.watchdog_tick();
         assert!(first.iter().any(|event| {
-            event.worker_id == "startup-hung"
-                && event.action == WatchdogAction::StartupTimedOut
+            event.worker_id == "startup-hung" && event.action == WatchdogAction::StartupTimedOut
         }));
         assert!(first.iter().any(|event| {
-            event.worker_id == "startup-hung"
-                && event.action == WatchdogAction::RestartScheduled
+            event.worker_id == "startup-hung" && event.action == WatchdogAction::RestartScheduled
         }));
         assert_eq!(
             supervisor.lifecycle_state("startup-hung").unwrap(),
@@ -1971,8 +1975,7 @@ mod tests {
         thread::sleep(Duration::from_millis(20));
         let second = supervisor.watchdog_tick();
         assert!(second.iter().any(|event| {
-            event.worker_id == "startup-hung"
-                && event.action == WatchdogAction::ProcessSpawned
+            event.worker_id == "startup-hung" && event.action == WatchdogAction::ProcessSpawned
         }));
         assert_eq!(
             supervisor.lifecycle_state("startup-hung").unwrap(),
