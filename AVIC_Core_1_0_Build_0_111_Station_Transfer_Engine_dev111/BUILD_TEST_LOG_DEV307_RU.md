@@ -1,0 +1,54 @@
+# AVIC Core — журнал DEV307: IPC backpressure и bounded writer
+
+Дата: 29.11.2026  
+Ветка: `runtime/rust-supervisor-dev295`  
+Статус: исходный код и регрессионные тесты добавлены; Linux/Windows CI ожидается. До завершения CI этап не считается принятым.
+
+## Цель
+
+Исключить блокировку управляющего потока Rust Supervisor при записи в stdin зависшего или перегруженного C Worker. Сохранить существующий wire format AVIC Driver IPC v1: 4-byte big-endian length + UTF-8 JSON body. Не переносить протокольную логику из C в Rust.
+
+## Изменения
+
+- stdin каждого Worker теперь принадлежит отдельному writer thread; остальные потоки не пишут непосредственно в pipe.
+- Добавлена ограниченная outgoing очередь: максимум 128 сообщений.
+- Добавлен отдельный лимит суммарного размера очереди и in-flight кадра: 4 MiB.
+- Добавлена атомарная byte reservation, чтобы ограничение памяти не зависело только от числа сообщений.
+- Отправка использует try_send: при переполнении возвращается QueueFull, ожидания свободного места в управляющем потоке нет.
+- Добавлен send_frame_with_timeout и двухсекундный default timeout для send_frame.
+- Кадр имеет deadline и cancellation marker; writer отбрасывает просроченный/отменённый кадр, если запись ещё не началась.
+- Добавлены структурированные ошибки QueueFull и DeadlineExceeded.
+- При штатной остановке сначала завершается дочерний процесс, затем закрывается writer channel и выполняется join writer thread.
+- При рестарте ресурсы writer и IPC предыдущего поколения закрываются до создания нового процесса.
+- Ошибки создания reader/drainer приводят к завершению и reap уже запущенного child.
+
+## Новые регрессионные тесты
+
+1. Worker fixture не читает stdin: отправка максимального IPC кадра должна вернуть DeadlineExceeded в ограниченное время, а stop должен завершить процесс и writer.
+2. Заполнение byte budget: четыре кадра по 1 MiB занимают 4 MiB лимита; следующий кадр должен получить QueueFull.
+3. Существующие codec, lifecycle, restart-limit и validation tests сохранены.
+
+## Проверки
+
+Обязательны GitHub Actions на Linux и Windows:
+- cargo fmt --check;
+- cargo test --all-targets;
+- cargo clippy --all-targets -- -D warnings;
+- полный обязательный Python и C regression matrix PR.
+
+На момент создания журнала проверки не объявляются пройденными. Локальный Rust toolchain в текущей среде отсутствует, поэтому локальный cargo test не выполнялся.
+
+## Ограничения, оставшиеся после DEV307
+
+- Если ОС уже заблокировала writer thread внутри системного pipe write, deadline ограничивает ожидание вызывающего API, но не может прервать системный write сам по себе. Завершение child при stop/recovery должно освободить pipe; это поведение требует CI acceptance.
+- Пока нет request/response correlation manager, end-to-end cancellation и приоритетной очереди для lifecycle-команд.
+- Пока нет полноценной lifecycle state machine, heartbeat/progress watchdog, generation fencing, Windows Job Objects и Linux process-group/cgroup containment.
+- Rust Supervisor пока не подключён к Python DriverManager через Named Pipe/UDS; Python launcher migration не выполнена.
+- Hardware acceptance не выполнялась.
+
+## Следующий этап
+
+После зелёного Linux/Windows CI:
+1. исправить все найденные ошибки и повторить полный matrix;
+2. добавить отдельный тест, подтверждающий отсутствие зависших writer threads и child processes при stop/restart;
+3. перейти к DEV308: формальная lifecycle state machine, readiness handshake и generation fencing.
