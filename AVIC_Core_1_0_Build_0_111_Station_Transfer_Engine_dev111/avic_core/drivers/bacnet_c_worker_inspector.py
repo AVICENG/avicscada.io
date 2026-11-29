@@ -124,19 +124,23 @@ class BacnetCWorkerInspector:
             "interface_name": self.interface_name, "interface_ipv4": self.interface_ipv4,
         }
         deadline = time.monotonic() + self.operation_timeout_seconds
+        deadline_exceeded = False
         last_request = 0.0
 
         def read(object_type: int, instance: int, property_id: int) -> Any:
-            nonlocal last_request
+            nonlocal last_request, deadline_exceeded
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                deadline_exceeded = True
                 raise TimeoutError("BACnet point read operation deadline exceeded")
             delay = self.request_interval_seconds - (time.monotonic() - last_request)
             if last_request and delay > 0:
                 if delay >= remaining:
+                    deadline_exceeded = True
                     raise TimeoutError("BACnet point read operation deadline exceeded")
                 time.sleep(delay)
             if time.monotonic() >= deadline:
+                deadline_exceeded = True
                 raise TimeoutError("BACnet point read operation deadline exceeded")
             try:
                 response = worker.read({
@@ -147,6 +151,7 @@ class BacnetCWorkerInspector:
             finally:
                 last_request = time.monotonic()
             if time.monotonic() >= deadline:
+                deadline_exceeded = True
                 raise TimeoutError("BACnet point read operation deadline exceeded")
             typed = response.get("typed_value") if isinstance(response, dict) else None
             if not isinstance(typed, dict) or "value_type" not in typed:
@@ -194,6 +199,14 @@ class BacnetCWorkerInspector:
                         "point_id": point_id, "ok": True, "value": value,
                         "unit": unit, "quality": quality,
                     })
+                    if deadline_exceeded:
+                        for remaining_point_id, *_ in normalized[point_index + 1:]:
+                            results.append({
+                                "point_id": remaining_point_id, "ok": False,
+                                "quality": "COMM_LOST",
+                                "error": "TimeoutError: BACnet point read operation deadline exceeded",
+                            })
+                        break
                 except Exception as exc:
                     results.append({
                         "point_id": point_id, "ok": False, "quality": "COMM_LOST",
@@ -216,7 +229,7 @@ class BacnetCWorkerInspector:
             self.command, installation_id=self.installation_id,
             project_id=str(uuid4()), station_id=str(uuid4()),
             driver_instance_id=str(uuid4()), generation=1,
-            timeout_seconds=max(8.0, self.timeout_ms / 1000.0 * 2.0 + 2.0),
+            timeout_seconds=max(1.0, self.timeout_ms / 1000.0 + 1.0),
         )
         config = {
             "protocol": "bacnet-ip", "host": self.target_ipv4,
