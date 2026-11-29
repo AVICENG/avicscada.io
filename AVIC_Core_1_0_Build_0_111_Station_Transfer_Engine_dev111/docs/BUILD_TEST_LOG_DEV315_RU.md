@@ -38,3 +38,13 @@
 - Устранить Windows suspended-start race и добавить проверку отсутствия orphan descendants на Windows.
 - Усилить Linux containment до cgroup v2/systemd scope с безопасным fallback-поведением.
 - Затем добавить resource limits и bounded stop/reap.
+
+
+## DEV316 — владение I/O потоками и корректный stop order
+
+- `ManagedWorker` сохраняет JoinHandle для stdin writer, stdout reader и stderr drainer.
+- На stop/restart закрываются manager-owned IPC каналы, затем выполняется join всех трёх потоков.
+- Ошибка `Child::wait()` больше не игнорируется и не превращается в ложный STOPPED.
+- Исправлен Windows порядок: Job Object закрывается до ожидания Child, иначе KILL_ON_JOB_CLOSE не срабатывает до входа в wait.
+
+Ограничение: join сейчас блокирующий без отдельного deadline. В следующем подэтапе добавляется bounded join; STOPPED нельзя фиксировать при незавершённом потоке. Проверка CI ещё не завершена.
