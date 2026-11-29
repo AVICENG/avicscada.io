@@ -1064,6 +1064,7 @@ fn status_from(
 pub enum WorkerFailureClass {
     ProcessExit,
     ResponseTimeout,
+    StartupTimeout,
     TransportUnavailable,
     ProtocolViolation,
     SecurityViolation,
@@ -1083,6 +1084,7 @@ pub fn recovery_disposition(failure: WorkerFailureClass) -> RecoveryDisposition 
     match failure {
         WorkerFailureClass::ProcessExit
         | WorkerFailureClass::ResponseTimeout
+        | WorkerFailureClass::StartupTimeout
         | WorkerFailureClass::ResourceExhaustion => RecoveryDisposition::RestartWithBackoff,
         WorkerFailureClass::TransportUnavailable => RecoveryDisposition::MarkDegraded,
         WorkerFailureClass::ProtocolViolation | WorkerFailureClass::SecurityViolation => {
@@ -2239,6 +2241,10 @@ mod tests {
         );
         assert_eq!(
             recovery_disposition(WorkerFailureClass::ProcessExit),
+            RecoveryDisposition::RestartWithBackoff
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::StartupTimeout),
             RecoveryDisposition::RestartWithBackoff
         );
         assert_eq!(
