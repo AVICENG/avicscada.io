@@ -1726,7 +1726,7 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                 interface_name=adapter["name"], interface_ipv4=adapter["ipv4"],
                 target_ipv4=address, udp_port=int(cfg.get("udp_port", 47808)),
                 device_instance=device_instance, bindings=bindings, timeout_seconds=1.5,
-             if bindings else []
+            ) if bindings else []
             by_point_id = {row["entity_id"]: row for row in points}
             for result in results:
                 row = by_point_id[result["point_id"]]
