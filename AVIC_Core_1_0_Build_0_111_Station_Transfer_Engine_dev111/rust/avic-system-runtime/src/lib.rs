@@ -377,7 +377,9 @@ impl ManagedWorker {
             .ok_or_else(|| SupervisorError::Ipc("outbound IPC sequence exhausted".to_owned()))?;
         let sent_at = OffsetDateTime::now_utc()
             .format(&Rfc3339)
-            .map_err(|error| SupervisorError::Ipc(format!("UTC timestamp formatting failed: {error}")))?;
+            .map_err(|error| {
+                SupervisorError::Ipc(format!("UTC timestamp formatting failed: {error}"))
+            })?;
         let scope = &self.spec.expected_scope;
         let raw = serde_json::json!({
             "contract": "avic.driver.ipc",
@@ -395,8 +397,9 @@ impl ManagedWorker {
             "correlation_id": null,
             "payload": {"lease": true}
         });
-        serde_json::to_vec(&raw)
-            .map_err(|error| SupervisorError::Ipc(format!("heartbeat envelope encoding failed: {error}")))
+        serde_json::to_vec(&raw).map_err(|error| {
+            SupervisorError::Ipc(format!("heartbeat envelope encoding failed: {error}"))
+        })
     }
 
     fn accept_inbound_frame(&mut self, frame: &[u8]) -> Result<(), SupervisorError> {
@@ -1550,7 +1553,10 @@ impl WorkerSupervisor {
 
             let heartbeat = self.workers.get(&id).and_then(|worker| {
                 if worker.heartbeat_due(Instant::now()) {
-                    Some((worker.heartbeat_frame(), worker.spec.restart.heartbeat_timeout))
+                    Some((
+                        worker.heartbeat_frame(),
+                        worker.spec.restart.heartbeat_timeout,
+                    ))
                 } else {
                     None
                 }
@@ -2010,9 +2016,10 @@ mod tests {
         let initialize_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d1";
         worker.outbound_sequence = 1;
         worker.initialize_correlation_id = Some(initialize_id.to_owned());
-        worker
-            .outstanding_requests
-            .insert(initialize_id.to_owned(), Instant::now() + Duration::from_secs(10));
+        worker.outstanding_requests.insert(
+            initialize_id.to_owned(),
+            Instant::now() + Duration::from_secs(10),
+        );
         let ready = ready_test_frame(
             &spec,
             1,
@@ -2029,11 +2036,22 @@ mod tests {
         worker.last_heartbeat_at = Instant::now() - Duration::from_secs(1);
 
         let events = supervisor.watchdog_tick();
-        assert!(events.iter().any(|event| event.action == WatchdogAction::HeartbeatSent));
-        let pending = supervisor.workers.get("heartbeat-worker").unwrap()
-            .heartbeat_pending.clone().unwrap();
-        assert!(supervisor.workers.get("heartbeat-worker").unwrap()
-            .outstanding_requests.contains_key(&pending));
+        assert!(events
+            .iter()
+            .any(|event| event.action == WatchdogAction::HeartbeatSent));
+        let pending = supervisor
+            .workers
+            .get("heartbeat-worker")
+            .unwrap()
+            .heartbeat_pending
+            .clone()
+            .unwrap();
+        assert!(supervisor
+            .workers
+            .get("heartbeat-worker")
+            .unwrap()
+            .outstanding_requests
+            .contains_key(&pending));
 
         let pong = pong_test_frame(&spec, 1, 2, &pending);
         supervisor.workers.get_mut("heartbeat-worker").unwrap()
@@ -2051,7 +2069,10 @@ mod tests {
         let spec = fixture_spec("heartbeat-timeout-worker", true);
         supervisor.start(spec.clone()).unwrap();
 
-        let worker = supervisor.workers.get_mut("heartbeat-timeout-worker").unwrap();
+        let worker = supervisor
+            .workers
+            .get_mut("heartbeat-timeout-worker")
+            .unwrap();
         let initialize_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4";
         worker.outbound_sequence = 1;
         worker.initialize_correlation_id = Some(initialize_id.to_owned());
@@ -2074,11 +2095,22 @@ mod tests {
         worker.last_heartbeat_at = Instant::now() - Duration::from_secs(1);
 
         let sent = supervisor.watchdog_tick();
-        assert!(sent.iter().any(|event| event.action == WatchdogAction::HeartbeatSent));
-        let pending = supervisor.workers.get("heartbeat-timeout-worker").unwrap()
-            .heartbeat_pending.clone().unwrap();
-        supervisor.workers.get_mut("heartbeat-timeout-worker").unwrap()
-            .outstanding_requests.insert(pending, Instant::now() - Duration::from_millis(1));
+        assert!(sent
+            .iter()
+            .any(|event| event.action == WatchdogAction::HeartbeatSent));
+        let pending = supervisor
+            .workers
+            .get("heartbeat-timeout-worker")
+            .unwrap()
+            .heartbeat_pending
+            .clone()
+            .unwrap();
+        supervisor
+            .workers
+            .get_mut("heartbeat-timeout-worker")
+            .unwrap()
+            .outstanding_requests
+            .insert(pending, Instant::now() - Duration::from_millis(1));
 
         let failed = supervisor.watchdog_tick();
         assert!(failed.iter().any(|event| event.action == WatchdogAction::ResponseDeadlineExpired));
