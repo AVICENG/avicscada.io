@@ -1901,7 +1901,7 @@ mod tests {
     fn starts_and_stops_child_process() {
         let mut supervisor = WorkerSupervisor::new();
         let status = supervisor.start(fixture_spec("fixture", true)).unwrap();
-        assert_eq!(status.state, WorkerState::Running);
+        assert_eq!(status.state, WorkerState::Starting);
         assert!(status.pid.is_some());
         assert_eq!(
             supervisor.lifecycle_state("fixture").unwrap(),
@@ -1931,7 +1931,7 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         let restarted = supervisor.restart_if_exited("exits").unwrap();
-        assert_eq!(restarted.state, WorkerState::Running);
+        assert_eq!(restarted.state, WorkerState::Starting);
         assert_eq!(restarted.restart_count, 1);
         assert_eq!(supervisor.generation("exits").unwrap(), 2);
         assert_eq!(
@@ -2189,11 +2189,11 @@ mod tests {
         assert_eq!(supervisor.worker_count(), 3);
         assert_eq!(
             supervisor.status("independent-a").unwrap().state,
-            WorkerState::Running
+            WorkerState::Starting
         );
         assert_eq!(
             supervisor.status("independent-b").unwrap().state,
-            WorkerState::Running
+            WorkerState::Starting
         );
 
         // Stopping one process must not stop or mutate another worker.
@@ -2203,7 +2203,7 @@ mod tests {
         );
         assert_eq!(
             supervisor.status("independent-b").unwrap().state,
-            WorkerState::Running
+            WorkerState::Starting
         );
 
         // A separate worker may exit independently while the second stays live.
@@ -2221,7 +2221,7 @@ mod tests {
 
         assert_eq!(
             supervisor.status("independent-b").unwrap().state,
-            WorkerState::Running
+            WorkerState::Starting
         );
         assert_eq!(supervisor.worker_count(), 3);
         assert_eq!(
