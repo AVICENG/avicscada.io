@@ -230,7 +230,9 @@ static void stop_stack(worker_t *w) {
     (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0;
 }
 static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
-    json_int_t dev,obj,inst,prop,timeout;
+    json_int_t dev,obj,inst,prop,timeout,array_index=0;
+    json_t *array_index_value=json_object_get(p,\"array_index\");
+    uint32_t requested_array_index=BACNET_ARRAY_ALL;
     BACNET_ADDRESS target={0};
     const char *host=strval(p,"host");
     if(!host||strcmp(host,w->host)||!intval(p,"device_instance",&dev)||dev!=(json_int_t)w->device_instance||
@@ -238,15 +240,19 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
        !intval(p,"object_instance",&inst)||inst<0||inst>BACNET_MAX_INSTANCE||
        !intval(p,"property_id",&prop)||prop<0||prop>=MAX_BACNET_PROPERTY_ID||
        !intval(p,"timeout_ms",&timeout)||timeout<100||timeout>30000||(unsigned)timeout!=w->timeout_ms||
+       (array_index_value && (!json_is_integer(array_index_value) ||
+          (array_index=json_integer_value(array_index_value))<0 ||
+          (uint64_t)array_index>BACNET_MAX_INSTANCE))||
        !parse_ipv4(w->host,w->port,&target)){
         *kind="read_error";return error_payload("INVALID_READ","BACnet ReadProperty parameters are invalid or outside worker scope");
     }
+    if(array_index_value) requested_array_index=(uint32_t)array_index;
     read_target=target; read_state=0; read_data_length=0; read_invoke_id=0;
     read_error_class=read_error_code=read_abort_reason=read_reject_reason=0;
     address_add(w->device_instance,MAX_APDU,&target);
     address_set_device_TTL(w->device_instance,0u,true);
     read_invoke_id=Send_Read_Property_Request(w->device_instance,(BACNET_OBJECT_TYPE)obj,
-        (uint32_t)inst,(BACNET_PROPERTY_ID)prop,BACNET_ARRAY_ALL);
+        (uint32_t)inst,(BACNET_PROPERTY_ID)prop,requested_array_index);
     if(!read_invoke_id){*kind="read_error";return error_payload("SEND_FAILED","BACnet stack could not allocate or send ReadProperty");}
     unsigned waits=(unsigned)((timeout+99)/100);
     unsigned maintenance_ms=0;
@@ -276,6 +282,8 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
             "object_instance",(int)inst,"property_id",(int)prop,
             "application_data_length",(int)read_data_length,
             "typed_value",decoded);
+        if (v && array_index_value)
+            json_object_set_new(v,"array_index",json_integer(array_index));
         *kind="read_result";
         if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
         read_invoke_id=0;return v;
