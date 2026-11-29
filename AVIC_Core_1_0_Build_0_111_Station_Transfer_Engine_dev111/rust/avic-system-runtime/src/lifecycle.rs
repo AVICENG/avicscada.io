@@ -42,6 +42,10 @@ impl WorkerGeneration {
     }
 
     pub fn next(self) -> Option<Self> {
+        let counter = self.0 & u32::MAX as u64;
+        if counter == u32::MAX as u64 {
+            return None;
+        }
         self.0.checked_add(1).map(Self)
     }
 
