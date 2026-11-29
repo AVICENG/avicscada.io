@@ -37,7 +37,7 @@ from avic_core.commands import CommandManagerService, CommandRejected
 from avic_core.scheduling import ScheduleConflict, ScheduleError, ScheduleNotFound
 from fastapi.responses import HTMLResponse, Response
 from fastapi.encoders import jsonable_encoder
-from avic_core.network import (BacnetIpNetworkConfig, BacnetIpClient, DiscoveryPolicy, ModbusTcpClient, decode_registers, DeviceIdentityResolver)
+from avic_core.network import (ModbusTcpClient, decode_registers, DeviceIdentityResolver)
 from avic_core.network.interfaces import list_ipv4_interfaces, get_interface
 from avic_core.network import DiscoveryHistory, NetworkPlan, assess_deployment_binding, ping_ipv4
 
