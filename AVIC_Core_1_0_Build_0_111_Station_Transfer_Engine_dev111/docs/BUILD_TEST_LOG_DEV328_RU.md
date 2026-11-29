@@ -2,7 +2,7 @@
 
 Дата: 29.11.2026  
 Ветка: `runtime/supervisor-outbound-ipc-dev328`  
-Статус: implementation; CI ожидается.
+Статус: Rust Supervisor CI PASS на Linux + Windows; полная AVIC Core CI ожидается.
 
 ## Цель
 
@@ -21,8 +21,10 @@
 
 ## Проверки
 
-- Rust Supervisor CI Linux + Windows (fmt, cargo test, Clippy) ожидается.
-- Полная AVIC Core CI ожидается отдельно.
+- GitHub Actions Rust Supervisor CI run #48 / ID `46287391902` — **success** на Linux и Windows.
+- Linux: rustfmt PASS; `cargo test --all-targets` — **30 passed, 0 failed, 2 ignored**; Clippy PASS.
+- Windows 2025: rustfmt PASS; `cargo test --all-targets` — **33 passed, 0 failed, 2 ignored**; Clippy PASS.
+- Полная AVIC Core CI run #1319 / ID `46287391887` на момент записи ещё pending; её результат не подменяется Rust CI.
 - Локальный cargo запуск в этой сессии не выполнялся.
 
 ## Границы текущей реализации
