@@ -32,3 +32,29 @@
 ## Безопасность данных
 
 Не использовать MAC OUI как доказательство модели или как безусловное доказательство производителя контроллера. Не подменять неизвестные поля эвристическими значениями. Сохранять исходные source/confidence для аудита.
+## Пример использования
+
+```python
+from avic_core.network.identity import (
+    DeviceIdentityResolver,
+    OuiRecord,
+    OuiRegistry,
+    VendorRegistry,
+)
+
+resolver = DeviceIdentityResolver(
+    registry=VendorRegistry(),
+    oui_registry=OuiRegistry([
+        OuiRecord("Network Interface Vendor", "001A2B", "approved-oui-pack-v1"),
+    ]),
+)
+identity = resolver.resolve(
+    protocol="modbus/tcp",
+    vendor_name="Controller Manufacturer",
+    model_name="Controller Model",
+    mac_address="00:1A:2B:03:05:B2",
+)
+api_payload = identity.to_dict()
+```
+
+Метод to_dict() формирует JSON-safe snapshot с отдельными source/confidence для производителя и модели, а также полным evidence list. Этот контракт используется BACnet Discovery/Inspect и Modbus MEI Identify API.

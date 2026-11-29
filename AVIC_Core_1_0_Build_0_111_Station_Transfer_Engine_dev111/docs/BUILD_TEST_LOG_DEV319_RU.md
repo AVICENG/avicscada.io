@@ -43,3 +43,9 @@ DEV319.2 test fixture correction: ModbusReadInput is shared by read/identify rou
 - Убрана общая обрезка строки protocol по дефису: она могла ошибочно превратить OPC-UA в OPC и потерять namespace Vendor ID.
 - Добавлена явная таблица aliases только для BACnet/IP, Modbus TCP и Modbus RTU; остальные protocol IDs сохраняются без изменений.
 - Добавлен регрессионный тест на OPC-UA и Modbus aliases.
+
+
+## DEV319.3 — usage documentation
+
+- Добавлен пример создания VendorRegistry/OuiRegistry и вызова DeviceIdentityResolver.
+- Документирован JSON-safe DeviceIdentity.to_dict() и API consumers.
