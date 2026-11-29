@@ -135,7 +135,7 @@ def test_compiled_c_worker_negotiates_supervisor_ready_without_breaking_legacy_i
         return response
 
     try:
-        ready = exchange("initialize", 1, {"handshake_version": 1})
+        ready = exchange("initialize", 1, {"handshake_version": 1, "driver_id": "modbus-tcp"})
         assert ready.kind == "ready"
         assert ready.payload == {
             "driver_id": "modbus",
