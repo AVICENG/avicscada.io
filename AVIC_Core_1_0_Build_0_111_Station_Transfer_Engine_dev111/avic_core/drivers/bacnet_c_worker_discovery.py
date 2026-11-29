@@ -95,7 +95,8 @@ class BacnetCWorkerDiscovery:
             "local_port": self._local_udp_port(),
             "device_instance": 0,
             "timeout_ms": max(100, min(30000, int(self.timeout_seconds * 1000))),
-            "interface": self.interface_name,
+            "interface_name": self.interface_name,
+            "interface_ipv4": self.interface_ipv4,
         }
         try:
             worker.start(config)
