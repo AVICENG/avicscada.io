@@ -1276,4 +1276,5 @@ mod tests {
             supervisor.status("independent-exit").unwrap().state,
             WorkerState::Exited
         );
-    }}
+     }
+}
