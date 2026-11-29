@@ -767,7 +767,7 @@ mod tests {
             .parse()
             .unwrap();
 
-        containment.terminate(&mut child).unwrap();
+        containment.terminate_tree().unwrap();
         drop(containment);
         let _ = child.wait();
 
@@ -853,7 +853,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn windows_job_close_kills_worker_descendants() {
+    fn windows_terminate_job_kills_worker_descendants() {
         use std::ffi::OsString;
         use std::thread;
         use std::time::{Duration, Instant};
@@ -934,6 +934,7 @@ mod tests {
         );
         assert!(worker.try_wait().unwrap().is_none());
 
+        containment.terminate_tree().unwrap();
         drop(containment);
 
         let worker_deadline = Instant::now() + Duration::from_secs(5);
