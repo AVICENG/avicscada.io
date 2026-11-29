@@ -1001,6 +1001,14 @@ mod tests {
             supervisor.lifecycle_state("exits").unwrap(),
             WorkerLifecycleState::FailedLockout
         );
+        assert_eq!(
+            supervisor.status("exits").unwrap().state,
+            WorkerState::RestartLimitReached
+        );
+        assert_eq!(
+            supervisor.restart_if_exited("exits").unwrap().state,
+            WorkerState::RestartLimitReached
+        );
         assert_eq!(supervisor.stop("exits").unwrap().state, WorkerState::Stopped);
     }
 
