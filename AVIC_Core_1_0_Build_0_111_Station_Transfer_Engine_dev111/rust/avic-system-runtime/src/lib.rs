@@ -2146,9 +2146,10 @@ mod tests {
         let initialize_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4";
         worker.outbound_sequence = 1;
         worker.initialize_correlation_id = Some(initialize_id.to_owned());
-        worker
-            .outstanding_requests
-            .insert(initialize_id.to_owned(), Instant::now() + Duration::from_secs(10));
+        worker.outstanding_requests.insert(
+            initialize_id.to_owned(),
+            Instant::now() + Duration::from_secs(10),
+        );
         let ready = ready_test_frame(
             &spec,
             1,
