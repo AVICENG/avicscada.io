@@ -53,3 +53,12 @@
 1. исправить все найденные ошибки и повторить полный matrix;
 2. добавить отдельный тест, подтверждающий отсутствие зависших writer threads и child processes при stop/restart;
 3. перейти к DEV308: формальная lifecycle state machine, readiness handshake и generation fencing.
+
+
+## Дополнение после CI DEV307
+
+Первый Linux/Windows CI run для коммита `d986d265685a5d4bd6d7e21ca9dd2a6de753cf61` выявил только formatting gate на `cargo fmt --check`; Rust tests и Clippy были пропущены из-за fail-fast последовательности шагов. Оба Rust jobs остановились на форматировании `rust/src/lib.rs`. Исправления rustfmt внесены отдельным коммитом `2f22a9d42d7804dad07ada0e36575f5a0a9d3884`. До повторного CI этап DEV307 не принят. Остальные завершившиеся C и Linux Python jobs этого run прошли; часть Windows Python regression jobs ещё выполнялась на момент проверки.
+
+## Зафиксированное архитектурное требование
+
+Добавлена спецификация `docs/architecture/AVIC_DRIVER_PLUGIN_ARCHITECTURE_RU.md`: драйверы подключаются отдельными подписанными пакетами и используют стабильные версионированные контракты без пересборки AVIC Core. В ней также зафиксированы безопасность пакетов, транзакционная активация/rollback, независимый lifecycle, fail-closed и обязательные performance measurements. Это архитектурное решение, не реализованная функциональность.
