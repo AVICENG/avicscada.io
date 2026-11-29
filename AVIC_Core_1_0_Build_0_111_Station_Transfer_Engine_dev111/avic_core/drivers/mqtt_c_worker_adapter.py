@@ -162,12 +162,17 @@ class MqttCWorkerPointAdapter:
             except Exception as close_exc:
                 close_error = close_exc
             if self._worker_process_alive(candidate):
-                self._orphaned_workers.append(candidate)
                 detail = f"; close failed: {type(close_error).__name__}: {close_error}" if close_error else ""
-                self._schedule_restart(
+                failure = (
                     "Worker restart failed and candidate termination is unconfirmed; restart withheld: "
                     f"{type(exc).__name__}: {exc}{detail}"
                 )
+                # Publish the actionable failure before exposing the orphan in
+                # diagnostics; readers must never observe orphan_count > 0 with
+                # only the earlier generic process-exit reason.
+                self._last_restart_error = failure[:1024]
+                self._orphaned_workers.append(candidate)
+                self._schedule_restart(failure)
                 return False
             self._schedule_restart(f"Worker restart failed: {type(exc).__name__}: {exc}")
             return False
