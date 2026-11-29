@@ -17,6 +17,7 @@ from avic_core.drivers.binding_contracts import (
     MqttPointBinding,
 )
 from avic_core.drivers.bacnet_c_worker_adapter import BacnetCWorkerPointAdapter
+from avic_core.drivers.bacnet_c_worker_discovery import BacnetCWorkerDiscovery
 from avic_core.drivers.knx_adapter import KnxPointAdapter, KnxPointBinding
 from avic_core.drivers.mqtt_c_worker_adapter import MqttCWorkerPointAdapter
 from avic_core.network.knx_tunneling import KnxTunnelingSession
@@ -141,6 +142,33 @@ class DriverManagerService:
             self._bacnet_c_worker_command = resolved
         return resolved
 
+    def discover_bacnet_network(
+        self, *, interface_name: str, interface_ipv4: str, udp_port: int = 47808,
+        timeout_seconds: float = 3.0, low_limit: int | None = None,
+        high_limit: int | None = None, max_results: int = 512,
+    ) -> dict:
+        """Run one explicitly requested network-scoped BACnet C discovery.
+
+        No Python BACnet protocol fallback is permitted. If the native worker
+        is not registered, fail closed and preserve the discovery history.
+        """
+        with self._lock:
+            command = self._bacnet_c_worker_command
+        if not command:
+            raise RuntimeError(
+                "BACnet C Worker is not registered; Python protocol fallback is disabled"
+            )
+        discovery = BacnetCWorkerDiscovery(
+            worker_command=[command],
+            installation_id=str(self.core.paths.root.resolve()),
+            interface_name=interface_name,
+            interface_ipv4=interface_ipv4,
+            udp_port=udp_port,
+            timeout_seconds=timeout_seconds,
+        )
+        return discovery.discover(
+            low_limit=low_limit, high_limit=high_limit, max_results=max_results,
+        )
     def register_mqtt_c_worker_command(self, executable: str) -> str:
         """Register the administrator-selected Paho MQTT C Worker binary."""
         from pathlib import Path
