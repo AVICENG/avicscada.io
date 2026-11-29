@@ -122,7 +122,21 @@ def main() -> int:
         r = exchange(worker_process, scope, 3, "start", {})
         assert r["kind"] == "status" and r["payload"]["state"] == "RUNNING", r
 
-        ack = exchange(worker_process, scope, 4, "read", {
+        discovery = exchange(worker_process, scope, 4, "discover", {
+            "low_limit": 123, "high_limit": 123,
+            "timeout_ms": 1500, "max_devices": 8,
+        })
+        if discovery["kind"] != "device_discovery_result":
+            raise RuntimeError(f"actual C Worker failed Who-Is discovery: {discovery}")
+        devices = discovery["payload"].get("devices", [])
+        if len(devices) != 1 or devices[0].get("device_instance") != 123:
+            raise RuntimeError(f"Who-Is did not discover simulator Device Instance 123: {devices}")
+        if devices[0].get("vendor_id") is None or devices[0].get("address") != local_ipv4:
+            raise RuntimeError(f"Who-Is returned incomplete I-Am identity/address: {devices[0]}")
+        print("actual_c_worker_who_is_i_am=passed")
+        print(f"discovered_device={devices[0]}")
+
+        ack = exchange(worker_process, scope, 5, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 77, "timeout_ms": 3000,
         })
@@ -134,7 +148,7 @@ def main() -> int:
         print("actual_c_worker_read_property_ack=passed")
         print(f"device_object_name={typed['value']}")
 
-        error = exchange(worker_process, scope, 5, "read", {
+        error = exchange(worker_process, scope, 6, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 511, "timeout_ms": 3000,
         })
@@ -142,7 +156,7 @@ def main() -> int:
             raise RuntimeError(f"actual C Worker did not preserve BACnet Error: {error}")
         print("actual_c_worker_read_property_error=passed")
 
-        stopped = exchange(worker_process, scope, 6, "shutdown", {})
+        stopped = exchange(worker_process, scope, 7, "shutdown", {})
         assert stopped["payload"]["shutdown"] is True, stopped
         worker_process.stdin.close()
         exit_code = worker_process.wait(timeout=5)
