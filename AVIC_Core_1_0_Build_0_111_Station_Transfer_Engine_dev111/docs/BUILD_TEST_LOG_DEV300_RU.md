@@ -113,3 +113,19 @@
 - Не удалять эти экспорты и реализацию на данном этапе: поиск по GitHub default-branch индексу показывает устаревшие результаты и не является доказательством текущей PR-ветки. Нужен полный branch-aware аудит всех модулей, entry points, background services и импортов. Python domain contracts/parsers сохранять, если они нужны для нормализации и совместимости.
 - DEV303 аудит UI API завершён; глобальное удаление Python protocol execution ещё не принято.
 
+
+
+## DEV303 — закрепление общей архитектуры драйверов
+
+- Добавлен нормативный документ `docs/PROTOCOL_RUNTIME_ARCHITECTURE_RU.md`: C исполняет протоколы, Rust управляет C workers, Python остаётся AVIC Core/engineering. KNXnet/IP прямо закреплён как единственное Python protocol-engine исключение.
+- В `DriverManagerService` добавлена явная документация языковой границы и запрета fallback.
+- В каталоге драйверов KNX помечен как постоянное архитектурное исключение; XKNX допускается оценивать только как Python-библиотеку, не как повод переносить KNX в C/Rust.
+- Сверка текущего DriverManager: BACnet Discovery/Inspector/Point adapter используют C Worker; Modbus TCP/RTU используют C/libmodbus Worker; MQTT использует Eclipse Paho C Worker; KNX использует Python `KnxTunnelingSession` + `KnxPointAdapter`.
+- В каталоге BACnet/Modbus/MQTT отмечены только фактически заявленные read-only возможности; запланированные драйверы (например S7, OPC UA, LonWorks, M-Bus) не считаются готовыми до C Worker интеграции и приёмки.
+- Важно: Rust Supervisor пока не подтверждён как владелец процессов. Текущие C workers ещё запускаются через Python NativeDriverWorker/DriverManager. Это следующий этап миграции, а не завершённая функция.
+
+### Проверки DEV303 архитектуры
+- Выполнена branch-aware инспекция `DriverManagerService`, `drivers/catalog.py`, `drivers/__init__.py`, `network/__init__.py`, `ui/app.py` и эксплуатационной документации.
+- В `ui/app.py` прямые вызовы старого Python BACnet executor отсутствуют.
+- Python BACnet implementation всё ещё экспортируется из `network` как legacy API; не удалять до аудита runtime consumers и завершения C acceptance.
+- Кодовые изменения DEV303 и документация зафиксированы в Git. Локальные pytest/C/Rust сборки в этой сессии не выполнялись; новый CI для последних изменений ещё не подтверждён.
