@@ -346,7 +346,10 @@ static void discovery_i_am_handler(uint8_t *service_request,
     int append_status = json_array_append(discovery_results, entry);
     json_decref(entry);
     if (append_status != 0) return;
-    address_add_binding(device_id, max_apdu, src);
+    /* A duplicate Device Instance at another endpoint is ambiguous. Keep the
+       conflict visible in discovery, but never overwrite the existing binding
+       with an untrusted competing address. */
+    if (!duplicate_instance) address_add_binding(device_id, max_apdu, src);
 }
 
 static json_t *do_discover(worker_t *w, json_t *payload, const char **kind) {
