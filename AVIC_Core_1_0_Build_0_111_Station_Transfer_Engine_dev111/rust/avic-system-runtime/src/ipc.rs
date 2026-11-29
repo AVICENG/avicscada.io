@@ -205,6 +205,28 @@ impl IpcEnvelope {
         }
         Ok(())
     }
+    /// Validate an outbound request before it crosses the process boundary.
+    /// The first request must be initialize/sequence 1; subsequent requests
+    /// must use a strictly increasing sequence and cannot reinitialize the stream.
+    pub fn validate_outbound_request(
+        &self,
+        expected_scope: &WorkerScope,
+        expected_generation: u64,
+        previous_sequence: u64,
+    ) -> Result<(), String> {
+        self.validate_scope(expected_scope)?;
+        self.validate_fence(expected_generation, previous_sequence)?;
+        if self.correlation_id.is_some() {
+            return Err("outbound IPC request must not carry a correlation_id".to_owned());
+        }
+        if previous_sequence == 0 && (self.sequence != 1 || self.kind != "initialize") {
+            return Err("first outbound IPC request must be initialize with sequence 1".to_owned());
+        }
+        if previous_sequence > 0 && self.kind == "initialize" {
+            return Err("initialize may only be sent once per Worker generation".to_owned());
+        }
+        Ok(())
+    }
     /// Validate the process generation and monotonically increasing stream sequence.
     pub fn validate_fence(
         &self,
@@ -373,6 +395,31 @@ mod tests {
         expected.worker_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into();
         expected.station_id = " ".into();
         assert!(expected.validate().is_err());
+    }
+    #[test]
+    fn outbound_requests_require_trusted_scope_generation_and_initialize_first() {
+        let mut raw = valid_envelope();
+        raw["kind"] = json!("initialize");
+        raw["sequence"] = json!(1);
+        let envelope = IpcEnvelope::parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
+        let scope = WorkerScope {
+            installation_id: "installation-1".into(),
+            project_id: "project-1".into(),
+            station_id: "station-1".into(),
+            driver_instance_id: "driver-1".into(),
+            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+        };
+        assert!(envelope.validate_outbound_request(&scope, 3, 0).is_ok());
+        assert!(envelope.validate_outbound_request(&scope, 2, 0).is_err());
+        assert!(envelope.validate_outbound_request(&scope, 3, 1).is_err());
+        let mut wrong_first = raw.clone();
+        wrong_first["kind"] = json!("configure");
+        let wrong_first = IpcEnvelope::parse(&serde_json::to_vec(&wrong_first).unwrap()).unwrap();
+        assert!(wrong_first.validate_outbound_request(&scope, 3, 0).is_err());
+        let mut correlated = raw;
+        correlated["correlation_id"] = json!("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6");
+        let correlated = IpcEnvelope::parse(&serde_json::to_vec(&correlated).unwrap()).unwrap();
+        assert!(correlated.validate_outbound_request(&scope, 3, 0).is_err());
     }
     #[test]
     fn generation_and_sequence_fence_rejects_stale_or_replayed_messages() {
