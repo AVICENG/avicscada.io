@@ -8,12 +8,12 @@ pub mod lifecycle;
 mod process_host;
 
 use lifecycle::{transition_allowed, WorkerGeneration, WorkerLifecycleState};
-use process_host::{ProcessContainment, VerifiedExecutable};
+use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
+
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -234,7 +234,7 @@ struct OutboundFrame {
 }
 
 struct SpawnedWorkerIo {
-    child: Child,
+    child: WorkerProcess,
     containment: ProcessContainment,
     outbound: SyncSender<OutboundFrame>,
     outbound_bytes: Arc<AtomicUsize>,
@@ -255,7 +255,7 @@ struct ManagedWorker {
     child: Child,
     containment: Option<ProcessContainment>,
     restart_count: u32,
-    last_exit: Option<ExitStatus>,
+    last_exit: Option<ProcessExit>,
     stopped: bool,
     outbound: Option<SyncSender<OutboundFrame>>,
     outbound_bytes: Arc<AtomicUsize>,
@@ -488,51 +488,19 @@ impl ManagedWorker {
 fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError> {
     let verified = VerifiedExecutable::verify(&spec.executable, &spec.expected_executable_sha256)
         .map_err(|_| SupervisorError::InvalidExecutable)?;
-    let mut command = Command::new(verified.path());
-    command
-        .args(&spec.args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    ProcessContainment::configure_command(&mut command);
-    let mut child = command.spawn().map_err(SupervisorError::Spawn)?;
-    let containment = match ProcessContainment::attach(&mut child) {
-        Ok(containment) => containment,
-        Err(error) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(SupervisorError::Spawn(error));
-        }
-    };
-    let mut stdin = match child.stdin.take() {
+    let (mut child, containment) =
+        WorkerProcess::spawn(verified.path(), &spec.args).map_err(SupervisorError::Spawn)?;
+    let mut stdin = match child.take_stdin() {
         Some(pipe) => pipe,
-        None => {
-            return Err(abort_spawned_child(
-                child,
-                containment,
-                "worker stdin pipe was not created",
-            ))
-        }
+        None => return Err(abort_spawned_child(child, containment, "worker stdin pipe was not created")),
     };
-    let mut stdout = match child.stdout.take() {
+    let mut stdout = match child.take_stdout() {
         Some(pipe) => pipe,
-        None => {
-            return Err(abort_spawned_child(
-                child,
-                containment,
-                "worker stdout pipe was not created",
-            ))
-        }
+        None => return Err(abort_spawned_child(child, containment, "worker stdout pipe was not created")),
     };
-    let mut stderr = match child.stderr.take() {
+    let mut stderr = match child.take_stderr() {
         Some(pipe) => pipe,
-        None => {
-            return Err(abort_spawned_child(
-                child,
-                containment,
-                "worker stderr pipe was not created",
-            ))
-        }
+        None => return Err(abort_spawned_child(child, containment, "worker stderr pipe was not created")),
     };
 
     // One writer owns stdin. Message count and aggregate bytes are bounded separately.
@@ -659,7 +627,7 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
 /// successful. Killing it closes the pipes and lets any already-started
 /// reader thread observe EOF; wait reaps the process before returning.
 fn abort_spawned_child(
-    mut child: Child,
+    mut child: WorkerProcess,
     containment: ProcessContainment,
     detail: &str,
 ) -> SupervisorError {
@@ -692,7 +660,7 @@ fn status_from(
     state: WorkerState,
     pid: Option<u32>,
     restart_count: u32,
-    exit: Option<ExitStatus>,
+    exit: Option<ProcessExit>,
 ) -> WorkerStatus {
     WorkerStatus {
         id: id.to_owned(),

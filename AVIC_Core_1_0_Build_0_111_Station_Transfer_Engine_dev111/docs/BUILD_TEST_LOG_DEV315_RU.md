@@ -143,3 +143,14 @@
 - CLONE_INTO_CGROUP поддерживается с Linux 5.7, cgroup.kill — с Linux 5.14. Strict profile требует оба механизма и delegated cgroup v2; иначе fail-closed. Обычный process-group kill не является production fallback.
 - Отдельно запрещено делегировать Worker право записи в cgroup.kill или родительский delegated subtree.
 - Это архитектурный design, не кодовая реализация. После Windows DEV319.1 — отдельный Linux implementation/acceptance этап с clone3 fixture, setsid descendant и concurrent fork tests.
+
+
+## DEV319.1 — Windows suspended-start launcher (первый интеграционный срез)
+
+- ManagedWorker переведён с прямого владения std::process::Child на платформенный WorkerProcess; IPC writer/reader/drainer сохраняют прежние ограниченные очереди и framing.
+- Windows создаёт Job Object до запуска, устанавливает KILL_ON_JOB_CLOSE, готовит три anonymous pipes; parent ends non-inheritable, PROC_THREAD_ATTRIBUTE_HANDLE_LIST разрешает наследование только child stdio handles.
+- PROC_THREAD_ATTRIBUTE_JOB_LIST назначает Job при CreateProcessW; первичный поток создаётся CREATE_SUSPENDED. IsProcessInJob проверяется до ResumeThread. Небезопасного fallback на обычный spawn нет.
+- Windows integration test проверяет suspended-start containment и завершение по закрытию Job. Linux process-group test переведён на WorkerProcess abstraction.
+- windows-sys feature Win32_System_Pipes добавлен для CreatePipe.
+- Ограничение: environment пока наследуется от Supervisor (lpEnvironment=NULL); минимальный allowlist environment и current-directory policy остаются следующими security-hardening задачами. Полная транзакционная гарантия на аварийное завершение creator посреди CreateProcessW не заявляется.
+- Локальный Rust toolchain отсутствует. Обязательны GitHub Actions fmt/test/Clippy на Linux и Windows. S1 остаётся IN PROGRESS до зелёного CI и полного acceptance.
