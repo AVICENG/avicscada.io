@@ -749,9 +749,9 @@ def test_compiled_c_worker_reads_modbus_mei_device_identification_when_enabled()
                 if pdu != b"\x2b\x0e\x01\x00":
                     return
                 objects = (
-                    b"\x00\x0cACME Controls"
-                    b"\x01\x05AHU-42"
-                    b"\x02\x05v1.2.3"
+                    b"\x00\x0dACME Controls"
+                    b"\x01\x06AHU-42"
+                    b"\x02\x06v1.2.3"
                 )
                 response_pdu = b"\x2b\x0e\x01\x01\x00\x00\x03" + objects
                 response = (
