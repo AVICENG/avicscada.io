@@ -52,3 +52,22 @@
 - Локальный pytest и сборка C в этой сессии не запускались; новые тесты добавлены, но не объявляются пройденными.
 - Нужны CI Linux/Windows, C simulator ReadProperty (включая Array Index 0/1, malformed ObjectIdentifier, Error/Abort/Reject/timeout), sanitizer и реальная проверка на Trend BACnet controller.
 - DEV301 не принят до зелёного CI и проверки оборудования.
+
+## DEV302 — C-backed ручное чтение значений точек (29.11.2026)
+
+### Реализовано
+- Добавлен bounded `read_points()` в C-backed BACnet inspector для явного ручного чтения до 40 точек одного устройства.
+- Для каждой точки C Worker читает Present_Value, Units и Status_Flags. При отсутствии/ошибке Status_Flags качество понижается до UNCERTAIN; Out_Of_Service → DISABLED; Fault → BAD_COMMUNICATION; Overridden → UNCERTAIN.
+- Сохранено ограничение 40 точек на один запрос, проверка Native Identity, unique point IDs и rate limit 2 запроса/сек.
+- DriverManager предоставляет fail-closed `read_bacnet_points_once`.
+- Ручной API чтения значений переведён на C Worker; значения и качество записываются в существующий repository Point, аудит сохраняется. Пустой список точек не запускает процесс.
+- Из UI API удалены импорты `BacnetIpClient`, `BacnetIpNetworkConfig` и `DiscoveryPolicy`. В `app.py` больше нет прямых вызовов Python BACnet protocol client.
+
+### Оставшиеся работы
+- Python BACnet implementation и старые unit/integration tests пока остаются в репозитории как legacy/test oracle. Перед удалением требуется поиск всех runtime consumers за пределами UI API, миграция сетевых safety workflows и проверка пакетных entry points.
+- Следующий этап: инвентаризация всех импортов/вызовов `BacnetIpClient` в runtime (не тестовых файлов), удаление или изоляция неиспользуемого Python executor, проверка конфликтов Device Instance при чтении/импорте и интеграция C worker под Rust Supervisor, когда локальный Rust endpoint будет готов.
+
+### Проверки
+- Добавлены тесты read-once: успешные значения, Status_Flags quality, недоступность диагностики → UNCERTAIN, дубликаты point IDs и предел 40 точек.
+- Локальный pytest и компиляция C в этой сессии не выполнялись. GitHub CI и simulator/hardware acceptance пока не подтверждены.
+- Нельзя объявлять DEV300–302 принятыми или удалять Python implementation до зелёного Windows/Linux CI, C simulator и реального контроллера.
