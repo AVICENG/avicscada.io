@@ -279,6 +279,7 @@ struct ManagedWorker {
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
     lifecycle_state: WorkerLifecycleState,
     generation: WorkerGeneration,
+    next_restart_at: Option<Instant>,
 }
 
 impl ManagedWorker {
@@ -308,6 +309,7 @@ impl ManagedWorker {
             stderr_tail: io.stderr_tail,
             lifecycle_state: WorkerLifecycleState::Registered,
             generation: initial_generation,
+            next_restart_at: None,
         };
         worker.transition_to(WorkerLifecycleState::Starting)?;
         Ok(worker)
@@ -479,6 +481,115 @@ impl ManagedWorker {
         self.stopped = true;
         self.transition_to(WorkerLifecycleState::Stopped)?;
         Ok(())
+    }
+
+    fn watchdog_observe(&mut self, now: Instant) -> Result<Option<WatchdogAction>, SupervisorError> {
+        if self.stopped
+            || matches!(
+                self.lifecycle_state,
+                WorkerLifecycleState::Backoff
+                    | WorkerLifecycleState::FailedLockout
+                    | WorkerLifecycleState::Stopped
+                    | WorkerLifecycleState::Disabled
+                    | WorkerLifecycleState::Quarantined
+            )
+        {
+            return Ok(None);
+        }
+
+        let response_expired = self
+            .outstanding_requests
+            .values()
+            .any(|deadline| *deadline <= now);
+        let exit = if response_expired {
+            None
+        } else {
+            self.child.try_wait().map_err(SupervisorError::Wait)?
+        };
+        if !response_expired && exit.is_none() {
+            return Ok(None);
+        }
+
+        if let Some(containment) = self.containment.as_ref() {
+            containment
+                .terminate(&mut self.child)
+                .map_err(SupervisorError::Stop)?;
+        }
+        self.containment.take();
+        self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
+        self.close_io_threads()?;
+        self.outstanding_requests.clear();
+        self.next_restart_at = None;
+        if self.lifecycle_state != WorkerLifecycleState::Exited {
+            self.transition_to(WorkerLifecycleState::Exited)?;
+        }
+
+        Ok(Some(if response_expired {
+            WatchdogAction::ResponseDeadlineExpired
+        } else {
+            WatchdogAction::ProcessExited
+        }))
+    }
+
+    fn schedule_watchdog_restart(&mut self, now: Instant) -> Result<WatchdogAction, SupervisorError> {
+        if self.restart_count >= self.spec.restart.max_restarts {
+            if self.lifecycle_state != WorkerLifecycleState::FailedLockout {
+                self.transition_to(WorkerLifecycleState::FailedLockout)?;
+            }
+            self.next_restart_at = None;
+            return Ok(WatchdogAction::RestartLimitReached);
+        }
+        if self.lifecycle_state != WorkerLifecycleState::Backoff {
+            self.transition_to(WorkerLifecycleState::Backoff)?;
+        }
+        self.next_restart_at = Some(now + self.spec.restart.backoff(self.restart_count));
+        Ok(WatchdogAction::RestartScheduled)
+    }
+
+    fn watchdog_start_if_due(&mut self, now: Instant) -> Result<Option<WatchdogAction>, SupervisorError> {
+        if self.lifecycle_state != WorkerLifecycleState::Backoff
+            || self.next_restart_at.is_none_or(|deadline| deadline > now)
+        {
+            return Ok(None);
+        }
+
+        self.transition_to(WorkerLifecycleState::Starting)?;
+        self.generation = match self.generation.next() {
+            Some(generation) => generation,
+            None => {
+                self.transition_to(WorkerLifecycleState::FailedLockout)?;
+                self.next_restart_at = None;
+                return Ok(Some(WatchdogAction::RestartLimitReached));
+            }
+        };
+        self.restart_count += 1;
+
+        match spawn_child_io(&self.spec) {
+            Ok(io) => {
+                self.child = io.child;
+                self.containment = Some(io.containment);
+                self.outbound = Some(io.outbound);
+                self.outbound_bytes = io.outbound_bytes;
+                self.writer = Some(io.writer);
+                self.stdout_reader = Some(io.stdout_reader);
+                self.stderr_drainer = Some(io.stderr_drainer);
+                self.inbound = Some(io.inbound);
+                self.inbound_overflow = io.inbound_overflow;
+                self.inbound_sequence = 0;
+                self.outbound_sequence = 0;
+                self.outstanding_requests.clear();
+                self.stderr_tail = io.stderr_tail;
+                self.last_exit = None;
+                self.next_restart_at = None;
+                Ok(Some(WatchdogAction::Restarted))
+            }
+            Err(error) => {
+                self.transition_to(WorkerLifecycleState::Exited)?;
+                self.next_restart_at = None;
+                let _ = self.schedule_watchdog_restart(Instant::now())?;
+                Err(error)
+            }
+        }
     }
 
     fn restart(&mut self) -> Result<WorkerStatus, SupervisorError> {
@@ -825,6 +936,24 @@ fn status_from(
     }
 }
 
+/// Action emitted by the periodic Supervisor watchdog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WatchdogAction {
+    ProcessExited,
+    ResponseDeadlineExpired,
+    RestartScheduled,
+    Restarted,
+    RestartLimitReached,
+}
+
+/// A bounded, per-Worker observation from one watchdog cycle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WatchdogEvent {
+    pub worker_id: String,
+    pub action: WatchdogAction,
+    pub detail: Option<String>,
+}
+
 /// Owns isolated child processes. It never interprets protocol payloads.
 pub struct WorkerSupervisor {
     workers: BTreeMap<String, ManagedWorker>,
@@ -1140,6 +1269,67 @@ impl WorkerSupervisor {
             .get(id)
             .map(|worker| worker.generation().value())
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))
+    }
+
+    /// Run one non-blocking watchdog cycle. The Supervisor daemon must call this
+    /// from its own periodic control loop; it does not depend on Core polling or
+    /// Worker IPC receive calls. One Worker entering backoff never sleeps this loop.
+    pub fn watchdog_tick(&mut self) -> Vec<WatchdogEvent> {
+        let now = Instant::now();
+        let ids: Vec<String> = self.workers.keys().cloned().collect();
+        let mut events = Vec::new();
+
+        for id in ids {
+            let Some(worker) = self.workers.get_mut(&id) else {
+                continue;
+            };
+
+            match worker.watchdog_observe(now) {
+                Ok(Some(action)) => {
+                    events.push(WatchdogEvent {
+                        worker_id: id.clone(),
+                        action,
+                        detail: None,
+                    });
+                    match worker.schedule_watchdog_restart(now) {
+                        Ok(action) => events.push(WatchdogEvent {
+                            worker_id: id.clone(),
+                            action,
+                            detail: None,
+                        }),
+                        Err(error) => events.push(WatchdogEvent {
+                            worker_id: id.clone(),
+                            action: WatchdogAction::RestartLimitReached,
+                            detail: Some(error.to_string()),
+                        }),
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    events.push(WatchdogEvent {
+                        worker_id: id.clone(),
+                        action: WatchdogAction::RestartLimitReached,
+                        detail: Some(format!("watchdog observation failed: {error}")),
+                    });
+                    continue;
+                }
+            }
+
+            match worker.watchdog_start_if_due(Instant::now()) {
+                Ok(Some(action)) => events.push(WatchdogEvent {
+                    worker_id: id,
+                    action,
+                    detail: None,
+                }),
+                Ok(None) => {}
+                Err(error) => events.push(WatchdogEvent {
+                    worker_id: id,
+                    action: WatchdogAction::RestartScheduled,
+                    detail: Some(format!("Worker restart attempt failed; retry remains scheduled: {error}")),
+                }),
+            }
+        }
+        events
     }
 
     pub fn worker_count(&self) -> usize {
@@ -1557,6 +1747,58 @@ mod tests {
         );
         assert!(matches!(result, Err(SupervisorError::QueueFull)));
         supervisor.stop("bounded-queue").unwrap();
+    }
+
+    #[test]
+    fn watchdog_restarts_exited_worker_without_core_or_ipc_polling() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec("watchdog-exit", false)).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut restarted = false;
+        while Instant::now() < deadline {
+            let events = supervisor.watchdog_tick();
+            restarted |= events.iter().any(|event| {
+                event.worker_id == "watchdog-exit" && event.action == WatchdogAction::Restarted
+            });
+            if restarted {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        assert!(restarted, "watchdog did not restart an exited Worker");
+        assert_eq!(supervisor.status("watchdog-exit").unwrap().restart_count, 1);
+        assert_eq!(supervisor.generation("watchdog-exit").unwrap(), 2);
+        supervisor.stop("watchdog-exit").unwrap();
+    }
+
+    #[test]
+    fn watchdog_fences_worker_when_response_deadline_expires() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec("watchdog-timeout", true)).unwrap();
+        supervisor
+            .workers
+            .get_mut("watchdog-timeout")
+            .unwrap()
+            .outstanding_requests
+            .insert("expired-request".into(), Instant::now() - Duration::from_millis(1));
+
+        let first = supervisor.watchdog_tick();
+        assert!(first.iter().any(|event| {
+            event.action == WatchdogAction::ResponseDeadlineExpired
+        }));
+        assert!(first.iter().any(|event| {
+            event.action == WatchdogAction::RestartScheduled
+        }));
+
+        thread::sleep(Duration::from_millis(20));
+        let second = supervisor.watchdog_tick();
+        assert!(second.iter().any(|event| {
+            event.action == WatchdogAction::Restarted
+        }));
+        assert_eq!(supervisor.status("watchdog-timeout").unwrap().restart_count, 1);
+        supervisor.stop("watchdog-timeout").unwrap();
     }
 
     #[test]
