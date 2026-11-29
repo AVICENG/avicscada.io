@@ -707,6 +707,8 @@ impl ManagedWorker {
                 containment
                     .terminate(&mut self.child)
                     .map_err(SupervisorError::Stop)?;
+            } else {
+                self.child.kill().map_err(SupervisorError::Stop)?;
             }
         }
         self.containment.take();
