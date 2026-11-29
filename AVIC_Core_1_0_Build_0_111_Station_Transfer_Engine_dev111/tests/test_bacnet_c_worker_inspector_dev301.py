@@ -259,3 +259,39 @@ def test_inspector_rejects_invalid_operation_timeout_before_worker_creation():
     with pytest.raises(ValueError, match="operation timeout"):
         make_inspector(operation_timeout_seconds=0)
     assert FakeWorker.instances == []
+
+
+def test_inspection_snapshot_does_not_mark_faulted_reliability_good():
+    class FaultedReliabilityWorker(FakeWorker):
+        def read(self, request):
+            if request["property_id"] == 103:
+                return {"typed_value": {"value_type": "enumerated", "value": 7}}
+            return super().read(request)
+
+    result = make_inspector(worker_factory=FaultedReliabilityWorker).inspect()
+    assert result["complete"] is True
+    assert result["point_snapshots"][0]["quality"] == "unreliable"
+
+
+def test_inspection_snapshot_does_not_mark_missing_reliability_good():
+    class MissingReliabilityWorker(FakeWorker):
+        def read(self, request):
+            if request["property_id"] == 103:
+                raise RuntimeError("unsupported")
+            return super().read(request)
+
+    result = make_inspector(worker_factory=MissingReliabilityWorker).inspect()
+    assert result["complete"] is True
+    assert result["point_snapshots"][0]["quality"] == "uncertain"
+
+
+def test_inspection_snapshot_does_not_mark_malformed_status_flags_good():
+    class MalformedFlagsWorker(FakeWorker):
+        def read(self, request):
+            if request["property_id"] == 111:
+                return {"typed_value": {"value_type": "bit_string", "value": [False, False]}}
+            return super().read(request)
+
+    result = make_inspector(worker_factory=MalformedFlagsWorker).inspect()
+    assert result["complete"] is True
+    assert result["point_snapshots"][0]["quality"] == "uncertain"
