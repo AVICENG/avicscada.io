@@ -171,3 +171,17 @@ def test_read_points_once_rejects_duplicate_ids_and_more_than_40_points():
             {"point_id": f"p-{i}", "object_type": 0, "object_instance": i}
             for i in range(41)
         ])
+
+def test_read_points_once_never_marks_bacnet_null_present_value_good():
+    class NullPresentValueWorker(FakeWorker):
+        def read(self, request):
+            if request["property_id"] == 85:
+                return {"typed_value": {"value_type": "null", "value": None}}
+            return super().read(request)
+
+    results = make_inspector(worker_factory=NullPresentValueWorker).read_points([
+        {"point_id": "point-1", "object_type": 0, "object_instance": 1},
+    ])
+    assert results[0]["ok"] is True
+    assert results[0]["value"] is None
+    assert results[0]["quality"] == "UNCERTAIN"
