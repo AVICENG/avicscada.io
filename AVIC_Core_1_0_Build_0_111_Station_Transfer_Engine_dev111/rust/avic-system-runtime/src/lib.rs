@@ -32,6 +32,7 @@ const DEFAULT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 const IPC_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const STDERR_TAIL_CAPACITY: usize = 16 * 1024;
+const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Maximum UTF-8 JSON body size for the stable avic.driver.ipc v1 wire format.
 pub const MAX_IPC_FRAME_BYTES: usize = 1024 * 1024;
@@ -293,6 +294,7 @@ struct ManagedWorker {
     lifecycle_state: WorkerLifecycleState,
     generation: WorkerGeneration,
     next_restart_at: Option<Instant>,
+    startup_deadline: Option<Instant>,
 }
 
 impl ManagedWorker {
@@ -324,6 +326,7 @@ impl ManagedWorker {
             lifecycle_state: WorkerLifecycleState::Registered,
             generation: initial_generation,
             next_restart_at: None,
+            startup_deadline: Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT),
         };
         worker.transition_to(WorkerLifecycleState::Starting)?;
         Ok(worker)
@@ -401,6 +404,7 @@ impl ManagedWorker {
                 .verify_ready(&envelope.worker_id, &ready)
                 .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
             self.transition_to(WorkerLifecycleState::Ready)?;
+            self.startup_deadline = None;
         } else if envelope.kind == "ready" {
             return Err(SupervisorError::HandshakeRejected(
                 "duplicate or unsolicited READY message".to_owned(),
@@ -597,16 +601,20 @@ impl ManagedWorker {
             return Ok(None);
         }
 
+        let startup_expired = self.lifecycle_state == WorkerLifecycleState::Starting
+            && self
+                .startup_deadline
+                .is_some_and(|deadline| deadline <= now);
         let response_expired = self
             .outstanding_requests
             .values()
             .any(|deadline| *deadline <= now);
-        let exit = if response_expired {
+        let exit = if startup_expired || response_expired {
             None
         } else {
             self.child.try_wait().map_err(SupervisorError::Wait)?
         };
-        if !response_expired && exit.is_none() {
+        if !startup_expired && !response_expired && exit.is_none() {
             return Ok(None);
         }
 
@@ -621,11 +629,14 @@ impl ManagedWorker {
         self.outstanding_requests.clear();
         self.initialize_correlation_id = None;
         self.next_restart_at = None;
+        self.startup_deadline = None;
         if self.lifecycle_state != WorkerLifecycleState::Exited {
             self.transition_to(WorkerLifecycleState::Exited)?;
         }
 
-        Ok(Some(if response_expired {
+        Ok(Some(if startup_expired {
+            WatchdogAction::StartupTimedOut
+        } else if response_expired {
             WatchdogAction::ResponseDeadlineExpired
         } else {
             WatchdogAction::ProcessExited
@@ -689,6 +700,7 @@ impl ManagedWorker {
                 self.stderr_tail = io.stderr_tail;
                 self.last_exit = None;
                 self.next_restart_at = None;
+                self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
                 Ok(Some(WatchdogAction::ProcessSpawned))
             }
             Err(error) => {
@@ -1052,6 +1064,7 @@ fn status_from(
 pub enum WorkerFailureClass {
     ProcessExit,
     ResponseTimeout,
+    StartupTimeout,
     TransportUnavailable,
     ProtocolViolation,
     SecurityViolation,
@@ -1071,6 +1084,7 @@ pub fn recovery_disposition(failure: WorkerFailureClass) -> RecoveryDisposition 
     match failure {
         WorkerFailureClass::ProcessExit
         | WorkerFailureClass::ResponseTimeout
+        | WorkerFailureClass::StartupTimeout
         | WorkerFailureClass::ResourceExhaustion => RecoveryDisposition::RestartWithBackoff,
         WorkerFailureClass::TransportUnavailable => RecoveryDisposition::MarkDegraded,
         WorkerFailureClass::ProtocolViolation | WorkerFailureClass::SecurityViolation => {
@@ -1085,6 +1099,7 @@ pub fn recovery_disposition(failure: WorkerFailureClass) -> RecoveryDisposition 
 pub enum WatchdogAction {
     ProcessExited,
     ResponseDeadlineExpired,
+    StartupTimedOut,
     RestartScheduled,
     /// A process was spawned; this is not READY.
     ProcessSpawned,
@@ -1860,6 +1875,7 @@ mod tests {
         worker.accept_inbound_frame(&frame).unwrap();
 
         assert_eq!(worker.lifecycle_state(), WorkerLifecycleState::Ready);
+        assert!(worker.startup_deadline.is_none());
         assert!(worker.outstanding_requests.is_empty());
         assert_eq!(worker.status().unwrap().state, WorkerState::Ready);
         supervisor.stop("ready-worker").unwrap();
@@ -1925,6 +1941,65 @@ mod tests {
             "capabilities": ["device.read", "device.read"]
         });
         assert!(WorkerReady::parse(&duplicate).is_err());
+    }
+
+    #[test]
+    fn startup_deadline_fences_only_the_worker_that_never_reaches_ready() {
+        let mut supervisor = WorkerSupervisor::new();
+        let mut hung_spec = fixture_spec("startup-hung", true);
+        hung_spec.restart.initial_backoff = Duration::from_millis(100);
+        hung_spec.restart.maximum_backoff = Duration::from_millis(200);
+        supervisor.start(hung_spec).unwrap();
+        supervisor
+            .start(fixture_spec("startup-healthy", true))
+            .unwrap();
+
+        supervisor
+            .workers
+            .get_mut("startup-hung")
+            .unwrap()
+            .startup_deadline = Some(Instant::now() - Duration::from_millis(1));
+
+        let first = supervisor.watchdog_tick();
+        assert!(first.iter().any(|event| {
+            event.worker_id == "startup-hung" && event.action == WatchdogAction::StartupTimedOut
+        }));
+        assert!(first.iter().any(|event| {
+            event.worker_id == "startup-hung" && event.action == WatchdogAction::RestartScheduled
+        }));
+        assert_eq!(
+            supervisor.lifecycle_state("startup-hung").unwrap(),
+            WorkerLifecycleState::Backoff
+        );
+        assert_eq!(
+            supervisor.lifecycle_state("startup-healthy").unwrap(),
+            WorkerLifecycleState::Starting
+        );
+
+        thread::sleep(Duration::from_millis(120));
+        let second = supervisor.watchdog_tick();
+        assert!(second.iter().any(|event| {
+            event.worker_id == "startup-hung" && event.action == WatchdogAction::ProcessSpawned
+        }));
+        assert_eq!(
+            supervisor.lifecycle_state("startup-hung").unwrap(),
+            WorkerLifecycleState::Starting
+        );
+        assert_eq!(supervisor.status("startup-hung").unwrap().restart_count, 1);
+        assert_eq!(supervisor.generation("startup-hung").unwrap(), 2);
+        assert!(supervisor
+            .workers
+            .get("startup-hung")
+            .unwrap()
+            .startup_deadline
+            .is_some_and(|deadline| deadline > Instant::now()));
+        assert_eq!(
+            supervisor.lifecycle_state("startup-healthy").unwrap(),
+            WorkerLifecycleState::Starting
+        );
+
+        supervisor.stop("startup-hung").unwrap();
+        supervisor.stop("startup-healthy").unwrap();
     }
 
     #[test]
@@ -2174,6 +2249,10 @@ mod tests {
         );
         assert_eq!(
             recovery_disposition(WorkerFailureClass::ProcessExit),
+            RecoveryDisposition::RestartWithBackoff
+        );
+        assert_eq!(
+            recovery_disposition(WorkerFailureClass::StartupTimeout),
             RecoveryDisposition::RestartWithBackoff
         );
         assert_eq!(
