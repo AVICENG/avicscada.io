@@ -291,7 +291,18 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
     if ((uint64_t)seq <= w->incoming_sequence) return 0;
     w->incoming_sequence = (uint64_t)seq;
     const char *out_kind="error";json_t *out=NULL;
-    if(!strcmp(kind,"initialize")){out_kind="initialized";out=json_pack("{s:s,s:i,s:s}","protocol","avic.driver.ipc","version",1,"worker_version","0.1.0");}
+    if(!strcmp(kind,"initialize")){
+        json_t *handshake_version=json_object_get(p,"handshake_version");
+        if(!handshake_version){out_kind="initialized";out=json_pack("{s:s,s:i,s:s}","protocol","avic.driver.ipc","version",1,"worker_version","0.1.0");}
+        else if(!json_is_integer(handshake_version)||json_integer_value(handshake_version)!=1){out=error_payload("UNSUPPORTED_HANDSHAKE","Unsupported Supervisor READY handshake version");}
+        else{
+            const char *driver_id=strval(p,"driver_id");
+            if(!driver_id||strcmp(driver_id,"bacnet-ip"))out=error_payload("DRIVER_ID_MISMATCH","BACnet C Worker requires driver_id bacnet-ip");
+            else{out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
+                "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
+                "capabilities",json_pack("[s,s]","point.read","diagnostics.read"));}
+        }
+    }
     else if(!strcmp(kind,"configure")){
         if(w->started||has_secret(p)){out=error_payload("INVALID_CONFIGURATION","Worker running or secret field supplied");}
         else {const char *proto=strval(p,"protocol");const char *host=strval(p,"host");json_int_t port,local_port,dev,to;

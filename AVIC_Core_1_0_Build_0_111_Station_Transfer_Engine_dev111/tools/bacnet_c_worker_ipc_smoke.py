@@ -47,6 +47,32 @@ def exchange(process: subprocess.Popen[bytes], scope: dict, sequence: int,
     return response
 
 
+def ready_handshake(executable: Path, scope: dict, env: dict) -> None:
+    process = subprocess.Popen(
+        [str(executable)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, bufsize=0, shell=False, env=env,
+    )
+    try:
+        response = exchange(process, scope, 1, "initialize", {"handshake_version": 1, "driver_id": "bacnet-ip"})
+        assert response["kind"] == "ready"
+        assert response["payload"] == {
+            "driver_id": "bacnet-ip",
+            "package_version": "0.1.0",
+            "ipc_contract_version": "1.0",
+            "capabilities": ["point.read", "diagnostics.read"],
+        }
+        stopped = exchange(process, scope, 2, "shutdown", {})
+        assert stopped["kind"] == "status" and stopped["payload"]["shutdown"] is True
+        process.stdin.close()
+        if process.wait(timeout=5) != 0:
+            stderr = process.stderr.read().decode("utf-8", errors="replace") if process.stderr else ""
+            raise RuntimeError(f"READY Worker exited unexpectedly: {stderr[-2000:]}")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         raise SystemExit("usage: bacnet_c_worker_ipc_smoke.py WORKER")
@@ -109,7 +135,8 @@ def main() -> int:
         if code != 0:
             stderr = process.stderr.read().decode("utf-8", errors="replace") if process.stderr else ""
             raise RuntimeError(f"worker exited with {code}: {stderr[-2000:]}")
-        print("bacnet_c_worker_ipc_smoke=passed lifecycle=initialize/configure/start/status/stop/shutdown secret_rejected=1 invalid_ipv4_rejected=1 write_disabled=1")
+        ready_handshake(executable, scope, env)
+        print("bacnet_c_worker_ipc_smoke=passed lifecycle=legacy+READY/configure/start/status/stop/shutdown secret_rejected=1 invalid_ipv4_rejected=1 write_disabled=1")
         return 0
     finally:
         if process.poll() is None:

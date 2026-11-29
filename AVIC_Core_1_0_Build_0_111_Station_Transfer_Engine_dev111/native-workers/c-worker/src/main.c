@@ -455,9 +455,32 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
     const char *response_kind = "error";
     json_t *response_payload = NULL;
     if (strcmp(kind, "initialize") == 0) {
-        response_kind = "initialized";
-        response_payload = json_pack("{s:s,s:i,s:s}", "protocol", "avic.driver.ipc",
-                                     "version", 1, "worker_version", "0.1.0");
+        json_t *handshake_version = json_object_get(payload, "handshake_version");
+        if (!handshake_version) {
+            /* Legacy Python DriverManager compatibility during staged migration. */
+            response_kind = "initialized";
+            response_payload = json_pack("{s:s,s:i,s:s}", "protocol", "avic.driver.ipc",
+                                         "version", 1, "worker_version", "0.1.0");
+        } else if (!json_is_integer(handshake_version)
+                   || json_integer_value(handshake_version) != 1) {
+            response_payload = error_payload("UNSUPPORTED_HANDSHAKE",
+                                              "Unsupported Supervisor READY handshake version");
+        } else {
+            const char *driver_id = get_string(payload, "driver_id");
+            if (!driver_id || (strcmp(driver_id, "modbus-tcp") != 0
+                               && strcmp(driver_id, "modbus-rtu") != 0)) {
+                response_payload = error_payload("DRIVER_ID_MISMATCH",
+                                                  "Modbus C Worker supports modbus-tcp or modbus-rtu");
+            } else {
+                response_kind = "ready";
+                response_payload = json_pack(
+                    "{s:s,s:s,s:s,s:o}",
+                    "driver_id", driver_id,
+                    "package_version", "0.1.0",
+                    "ipc_contract_version", "1.0",
+                    "capabilities", json_pack("[s,s]", "point.read", "diagnostics.read"));
+            }
+        }
     } else if (strcmp(kind, "configure") == 0) {
         if (w->started || contains_secret_key(payload)) {
             response_payload = error_payload("INVALID_CONFIGURATION", "Worker running or secret field present");
