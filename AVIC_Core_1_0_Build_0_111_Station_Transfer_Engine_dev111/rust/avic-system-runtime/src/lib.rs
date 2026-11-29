@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -189,7 +189,7 @@ pub struct WorkerStatus {
 struct OutboundFrame {
     bytes: Vec<u8>,
     deadline: std::time::Instant,
-    cancelled: Arc<AtomicBool>,
+    state: Arc<AtomicU8>,
     completion: mpsc::SyncSender<Result<(), String>>,
 }
 
@@ -367,12 +367,15 @@ fn spawn_child_io(
         .name(format!("avic-worker-{}-stdin", spec.id))
         .spawn(move || {
             while let Ok(item) = outbound_receiver.recv() {
-                let result = if item.cancelled.load(Ordering::Acquire) {
-                    Err("send cancelled before write".to_owned())
-                } else if std::time::Instant::now() >= item.deadline {
-                    Err("send deadline expired before write".to_owned())
-                } else {
-                    stdin.write_all(&item.bytes).map_err(|error| error.to_string())
+                let result = match item.state.compare_exchange(
+                    0, 1, Ordering::AcqRel, Ordering::Acquire
+                ) {
+                    Err(2) => Err("send cancelled before write".to_owned()),
+                    Err(_) => Err("outgoing frame state is invalid".to_owned()),
+                    Ok(_) if std::time::Instant::now() >= item.deadline => {
+                        Err("send deadline expired before write".to_owned())
+                    }
+                    Ok(_) => stdin.write_all(&item.bytes).map_err(|error| error.to_string()),
                 };
                 writer_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
                 let _ = item.completion.send(result);
@@ -536,7 +539,7 @@ impl WorkerSupervisor {
     /// Successful return means accepted by the local writer queue, not delivered
     /// to or acknowledged by the Worker.
     pub fn send_frame(&mut self, id: &str, body: &[u8]) -> Result<(), SupervisorError> {
-        self.enqueue_frame(id, body).map(|_| ())
+        self.enqueue_frame(id, body, DEFAULT_SEND_TIMEOUT).map(|_| ())
     }
 
     /// Enqueue a frame and wait at most timeout for the pipe write to complete.
@@ -547,12 +550,12 @@ impl WorkerSupervisor {
         body: &[u8],
         timeout: Duration,
     ) -> Result<(), SupervisorError> {
-        let (result, cancelled) = self.enqueue_frame(id, body)?;
+        let (result, state) = self.enqueue_frame(id, body, timeout)?;
         match result.recv_timeout(timeout) {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
             Err(RecvTimeoutError::Timeout) => {
-                cancelled.store(true, Ordering::Release);
+                let _ = state.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
                 Err(SupervisorError::DeadlineExceeded)
             }
             Err(RecvTimeoutError::Disconnected) => {
@@ -565,7 +568,8 @@ impl WorkerSupervisor {
         &mut self,
         id: &str,
         body: &[u8],
-    ) -> Result<(Receiver<Result<(), String>>, Arc<AtomicBool>), SupervisorError> {
+        timeout: Duration,
+    ) -> Result<(Receiver<Result<(), String>>, Arc<AtomicU8>), SupervisorError> {
         if body.is_empty() || body.len() > MAX_IPC_FRAME_BYTES {
             return Err(SupervisorError::Ipc("IPC payload length is outside allowed bounds".to_owned()));
         }
@@ -595,17 +599,17 @@ impl WorkerSupervisor {
         }
 
         let (completion, result) = mpsc::sync_channel(1);
-        let cancelled = Arc::new(AtomicBool::new(false));
+        let state = Arc::new(AtomicU8::new(0));
         let item = OutboundFrame {
-            bytes, deadline: std::time::Instant::now() + DEFAULT_SEND_TIMEOUT,
-            cancelled: Arc::clone(&cancelled), completion,
+            bytes, deadline: std::time::Instant::now() + timeout,
+            state: Arc::clone(&state), completion,
         };
         let Some(sender) = worker.outbound.as_ref() else {
             worker.outbound_bytes.fetch_sub(frame_size, Ordering::AcqRel);
             return Err(SupervisorError::Ipc("worker writer is unavailable".to_owned()));
         };
         match sender.try_send(item) {
-            Ok(()) => Ok((result, cancelled)),
+            Ok(()) => Ok((result, state)),
             Err(mpsc::TrySendError::Full(item)) => {
                 worker.outbound_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
                 Err(SupervisorError::QueueFull)
@@ -835,7 +839,7 @@ mod tests {
     fn outgoing_queue_is_bounded_by_aggregate_bytes() {
         let mut supervisor = WorkerSupervisor::new();
         supervisor.start(fixture_spec("bounded-queue", true)).unwrap();
-        let payload = vec![b'q'; MAX_IPC_FRAME_BYTES];
+        let payload = vec![b'q'; MAX_IPC_FRAME_BYTES - 4];
         for _ in 0..4 {
             let result = supervisor.send_frame_with_timeout(
                 "bounded-queue", &payload, Duration::from_millis(15)
