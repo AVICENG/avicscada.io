@@ -614,23 +614,23 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         .spawn(move || loop {
             match read_ipc_frame(&mut stdout) {
                 Ok(Some(frame)) => {
-                    if !try_deliver_inbound_frame(&sender, &reader_overflow, Ok(frame)) {
-                        if reader_overflow.load(Ordering::Acquire) == 1 {
-                            let _ = reader_containment.terminate_tree();
-                        }
+                    if !deliver_inbound_frame(
+                        &sender,
+                        &reader_overflow,
+                        &reader_containment,
+                        Ok(frame),
+                    ) {
                         break;
                     }
                 }
                 Ok(None) => break,
                 Err(error) => {
-                    let _ = try_deliver_inbound_frame(
+                    let _ = deliver_inbound_frame(
                         &sender,
                         &reader_overflow,
+                        &reader_containment,
                         Err(error.to_string()),
                     );
-                    if reader_overflow.load(Ordering::Acquire) == 1 {
-                        let _ = reader_containment.terminate_tree();
-                    }
                     break;
                 }
             }
@@ -705,6 +705,21 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
 /// Deliver stdout frames without ever blocking the pipe-draining thread.
 /// A full queue is a worker fault: the caller will fence and terminate that
 /// worker tree instead of allowing unbounded buffering or pipe deadlock.
+fn deliver_inbound_frame(
+    sender: &SyncSender<Result<Vec<u8>, String>>,
+    overflow: &AtomicU8,
+    containment: &ProcessContainment,
+    frame: Result<Vec<u8>, String>,
+) -> bool {
+    let delivered = try_deliver_inbound_frame(sender, overflow, frame);
+    if !delivered && overflow.load(Ordering::Acquire) == 1 {
+        // Do not wait for a future API poll: stop the process tree now so a
+        // blocked Worker cannot fill the OS pipe and deadlock its own control path.
+        let _ = containment.terminate_tree();
+    }
+    delivered
+}
+
 fn try_deliver_inbound_frame(
     sender: &SyncSender<Result<Vec<u8>, String>>,
     overflow: &AtomicU8,
@@ -1063,6 +1078,55 @@ mod tests {
         )
         .unwrap();
         assert!(handle.is_none(), "completed JoinHandle must be consumed");
+    }
+
+    #[test]
+    fn inbound_queue_overflow_immediately_terminates_worker_process_tree() {
+        use std::ffi::OsString;
+        use std::time::{Duration, Instant};
+
+        #[cfg(unix)]
+        let (executable, args) = (
+            std::path::PathBuf::from("/bin/sh"),
+            vec![OsString::from("-c"), OsString::from("sleep 60")],
+        );
+        #[cfg(windows)]
+        let (executable, args) = (
+            std::path::PathBuf::from(
+                r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+            ),
+            vec![
+                OsString::from("-NoProfile"),
+                OsString::from("-Command"),
+                OsString::from("Start-Sleep -Seconds 60"),
+            ],
+        );
+
+        let (mut child, containment) = WorkerProcess::spawn(&executable, &args).unwrap();
+        let (sender, _receiver) = mpsc::sync_channel(1);
+        sender.send(Ok(br#"{"sequence":1}"#.to_vec())).unwrap();
+        let overflow = AtomicU8::new(0);
+
+        assert!(!deliver_inbound_frame(
+            &sender,
+            &overflow,
+            &containment,
+            Ok(br#"{"sequence":2}"#.to_vec()),
+        ));
+        assert_eq!(overflow.load(Ordering::Acquire), 1);
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Worker process survived inbound IPC queue overflow"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(containment);
     }
 
     #[test]
