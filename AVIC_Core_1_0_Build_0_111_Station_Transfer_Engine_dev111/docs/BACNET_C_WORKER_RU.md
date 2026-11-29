@@ -49,14 +49,14 @@ export AVIC_BACNET_C_WORKER=/opt/avic/bin/avic-bacnet-c-worker
 | Who-Is / I-Am | `POST /api/network/bacnet/discover` | timeout 1–10 с на уровне API; до 512 устройств; необязательный диапазон Device Instance |
 | Device inspection | `POST /api/network/bacnet/inspect` | IPv4 unicast; Object_List cap 1–4096; чтение без записи |
 | Повторная инспекция перед импортом | `POST /api/projects/stations/devices/import` | повторное чтение через C Worker до импорта |
-| Ручное чтение точек | `POST /api/engineering/devices/{device_id}/read-values` | не более 40 точек за вызов; Present_Value, Units, Status_Flags |
+| Ручное чтение точек | `POST /api/engineering/devices/{device_id}/read-values` | не более 40 точек за вызов; Present_Value, Units, Status_Flags, Reliability |
 
 Discovery и инспекция не изменяют конфигурацию контроллера. Успешное чтение значения не означает разрешение на управление.
 
 ## Качество точек
 
-- GOOD присваивается только при корректном Present_Value и успешно прочитанных Status_Flags без fault/override/out-of-service.
-- Status_Flags недоступен или некорректен — UNCERTAIN.
+- GOOD присваивается только при корректном Present_Value, успешно прочитанных Status_Flags без fault/override/out-of-service и Reliability = no-fault-detected (enum 0).
+- Status_Flags или Reliability недоступны/некорректны — UNCERTAIN.
 - Fault — BAD_COMMUNICATION.
 - Overridden — UNCERTAIN.
 - Out_Of_Service — DISABLED.
@@ -109,3 +109,9 @@ DeviceIdentityResolver остаётся общей функцией для пр�
 - При истечении срока `inspect()` возвращает частичный read-only snapshot с `complete=false`, `timed_out=true` и диагностикой, а не продолжает опрос неопределённо долго.
 - Пакетное чтение точек также соблюдает общий deadline; необработанные остаточные точки помечаются `COMM_LOST`, а не получают старые/предположительные значения.
 - Межзапросная пауза не может бесконечно отодвигать deadline. Один уже начатый IPC/ReadProperty запрос может завершиться в пределах своего отдельного timeout.
+
+
+### Дополнительные проверки качества inspection snapshot
+
+- Регрессионные тесты отдельно проверяют snapshot-качество при faulted Reliability, отсутствующей Reliability и malformed Status_Flags.
+- Ни один из этих случаев не должен выдавать good.
