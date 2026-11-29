@@ -33,3 +33,12 @@
 - Исправление зафиксировано коммитом `c174120a19e789c2baf2d33ac5aea3281c132a2d`.
 - Новый CI для этого коммита ещё не появился в GitHub Actions; rustfmt/cargo test локально не запускались в этой среде. Не объявлять Rust CI исправленным до повторного workflow.
 - Архитектурные пробелы не закрыты: локальный Python control endpoint отсутствует, Python всё ещё сам запускает C Worker, end-to-end write deadline отсутствует, Windows Job Object/Linux process-group containment отсутствует, watchdog/generation fencing отсутствуют.
+
+
+## DEV304 — точечное исправление rustfmt
+
+- Повторно изучен CI run `46253151658` для PR #32: Linux и Windows Rust jobs оба завершились на `cargo fmt --check`; тесты и Clippy были пропущены.
+- Фактический rustfmt diff указывал на единственный оставшийся участок в `receive_frame()`: цепочка `self.workers.get_mut(id)` должна быть разнесена на несколько строк.
+- Исправление внесено в `rust/avic-system-runtime/src/lib.rs`, commit `d3a2c5c19e42eb5419a05b1ac2e37c4b69966abc`.
+- На момент записи повторный CI для DEV304 ещё не подтверждён. Не считать rustfmt, cargo test или Clippy пройденными до завершения нового workflow.
+- Это только исправление форматирования; блокировки `send_frame`, отсутствие Python↔Rust endpoint, process-tree containment, watchdog и generation fencing остаются открытыми.
