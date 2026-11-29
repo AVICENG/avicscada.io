@@ -105,7 +105,7 @@ DEV336 implementation нельзя считать завершённым, пок
 ## DEV338 — реализация heartbeat в C Workers
 
 В трёх C Workers добавлен общий IPC command contract:
-- request: `kind=heartbeat`, payload `{heartbeat_version: 1, nonce: <1..64 chars>}`;
+- request: `kind=heartbeat`, payload `{heartbeat_version: 1, nonce: <1..64 ASCII chars [A-Za-z0-9_-]>}`;
 - response: `kind=heartbeat_ack`, correlation_id равен message_id запроса, payload echo `heartbeat_version` и nonce;
 - обработка выполняется главным IPC command loop каждого процесса, а не отдельным heartbeat thread;
 - heartbeat разрешён только после успешного Supervisor READY negotiation (`handshake_version=1` и допустимый catalog driver_id);
