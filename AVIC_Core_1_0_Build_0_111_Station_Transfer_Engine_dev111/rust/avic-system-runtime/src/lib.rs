@@ -1863,6 +1863,31 @@ mod tests {
         serde_json::to_vec(&raw).unwrap()
     }
 
+    fn pong_test_frame(
+        spec: &WorkerSpec,
+        generation: u64,
+        sequence: u64,
+        correlation_id: &str,
+    ) -> Vec<u8> {
+        let raw = serde_json::json!({
+            "contract": "avic.driver.ipc",
+            "version": 1,
+            "message_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3e3",
+            "kind": "pong",
+            "installation_id": spec.expected_scope.installation_id,
+            "project_id": spec.expected_scope.project_id,
+            "station_id": spec.expected_scope.station_id,
+            "driver_instance_id": spec.expected_scope.driver_instance_id,
+            "worker_id": spec.expected_scope.worker_id,
+            "generation": generation,
+            "sequence": sequence,
+            "sent_at": "2026-11-29T16:40:00.123Z",
+            "correlation_id": correlation_id,
+            "payload": {"state": "READY"}
+        });
+        serde_json::to_vec(&raw).unwrap()
+    }
+
     fn fixture_spec(id: &str, hold: bool) -> WorkerSpec {
         let test_name = if hold {
             "tests::child_process_fixture_hold"
@@ -1973,6 +1998,96 @@ mod tests {
             WorkerState::Quarantined
         );
         assert!(supervisor.watchdog_tick().is_empty());
+    }
+
+    #[test]
+    fn watchdog_sends_correlated_heartbeat_only_after_ready_and_accepts_pong() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("heartbeat-worker", true);
+        supervisor.start(spec.clone()).unwrap();
+
+        let worker = supervisor.workers.get_mut("heartbeat-worker").unwrap();
+        let initialize_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d1";
+        worker.outbound_sequence = 1;
+        worker.initialize_correlation_id = Some(initialize_id.to_owned());
+        worker
+            .outstanding_requests
+            .insert(initialize_id.to_owned(), Instant::now() + Duration::from_secs(10));
+        let ready = ready_test_frame(
+            &spec,
+            1,
+            1,
+            initialize_id,
+            serde_json::json!({
+                "driver_id": spec.expected_identity.driver_id,
+                "package_version": spec.expected_identity.package_version,
+                "ipc_contract_version": spec.expected_identity.ipc_contract_version,
+                "capabilities": ["test.echo"]
+            }),
+        );
+        worker.accept_inbound_frame(&ready).unwrap();
+        worker.last_heartbeat_at = Instant::now() - Duration::from_secs(1);
+
+        let events = supervisor.watchdog_tick();
+        assert!(events.iter().any(|event| event.action == WatchdogAction::HeartbeatSent));
+        let pending = supervisor.workers.get("heartbeat-worker").unwrap()
+            .heartbeat_pending.clone().unwrap();
+        assert!(supervisor.workers.get("heartbeat-worker").unwrap()
+            .outstanding_requests.contains_key(&pending));
+
+        let pong = pong_test_frame(&spec, 1, 2, &pending);
+        supervisor.workers.get_mut("heartbeat-worker").unwrap()
+            .accept_inbound_frame(&pong).unwrap();
+        let worker = supervisor.workers.get("heartbeat-worker").unwrap();
+        assert!(worker.heartbeat_pending.is_none());
+        assert!(worker.outstanding_requests.is_empty());
+        assert!(worker.last_heartbeat_at.elapsed() < Duration::from_secs(1));
+        supervisor.stop("heartbeat-worker").unwrap();
+    }
+
+    #[test]
+    fn watchdog_restarts_worker_when_heartbeat_lease_expires() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("heartbeat-timeout-worker", true);
+        supervisor.start(spec.clone()).unwrap();
+
+        let worker = supervisor.workers.get_mut("heartbeat-timeout-worker").unwrap();
+        let initialize_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4";
+        worker.outbound_sequence = 1;
+        worker.initialize_correlation_id = Some(initialize_id.to_owned());
+        worker
+            .outstanding_requests
+            .insert(initialize_id.to_owned(), Instant::now() + Duration::from_secs(10));
+        let ready = ready_test_frame(
+            &spec,
+            1,
+            1,
+            initialize_id,
+            serde_json::json!({
+                "driver_id": spec.expected_identity.driver_id,
+                "package_version": spec.expected_identity.package_version,
+                "ipc_contract_version": spec.expected_identity.ipc_contract_version,
+                "capabilities": ["test.echo"]
+            }),
+        );
+        worker.accept_inbound_frame(&ready).unwrap();
+        worker.last_heartbeat_at = Instant::now() - Duration::from_secs(1);
+
+        let sent = supervisor.watchdog_tick();
+        assert!(sent.iter().any(|event| event.action == WatchdogAction::HeartbeatSent));
+        let pending = supervisor.workers.get("heartbeat-timeout-worker").unwrap()
+            .heartbeat_pending.clone().unwrap();
+        supervisor.workers.get_mut("heartbeat-timeout-worker").unwrap()
+            .outstanding_requests.insert(pending, Instant::now() - Duration::from_millis(1));
+
+        let failed = supervisor.watchdog_tick();
+        assert!(failed.iter().any(|event| event.action == WatchdogAction::ResponseDeadlineExpired));
+        assert!(failed.iter().any(|event| event.action == WatchdogAction::RestartScheduled));
+        thread::sleep(Duration::from_millis(20));
+        let restarted = supervisor.watchdog_tick();
+        assert!(restarted.iter().any(|event| event.action == WatchdogAction::Restarted));
+        assert_eq!(supervisor.generation("heartbeat-timeout-worker").unwrap(), 2);
+        supervisor.stop("heartbeat-timeout-worker").unwrap();
     }
 
     #[test]
