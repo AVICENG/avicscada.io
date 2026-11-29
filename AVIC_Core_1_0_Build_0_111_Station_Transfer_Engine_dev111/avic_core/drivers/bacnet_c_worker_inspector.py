@@ -194,11 +194,19 @@ class BacnetCWorkerInspector:
                 flags = properties.get("status_flags", {})
                 quality = "unknown"
                 if pv.get("error") is None and "present_value" in properties:
-                    quality = "good"
-                    if reliability.get("error") is None and reliability.get("value") not in (None, 0, "no-fault-detected"):
-                        quality = "unreliable"
-                    if flags.get("error") is None and flags.get("value") not in (None, [False, False, False, False]):
-                        quality = "flagged"
+                    if reliability.get("error") is not None or flags.get("error") is not None:
+                        quality = "uncertain"
+                    else:
+                        quality = "good"
+                        if reliability.get("value") not in (0, "no-fault-detected"):
+                            quality = "unreliable"
+                        flag_values = flags.get("value")
+                        if not isinstance(flag_values, list) or len(flag_values) != 4 or any(
+                            not isinstance(flag, bool) for flag in flag_values
+                        ):
+                            quality = "uncertain"
+                        elif any(flag_values):
+                            quality = "flagged"
                 snapshots.append({
                     "object_type": type_name, "instance": instance,
                     "native_identity": native_id, "quality": quality,
