@@ -44,7 +44,6 @@ impl VerifiedExecutable {
     pub fn path(&self) -> &Path {
         &self.canonical_path
     }
-
 }
 
 fn sha256_file(path: &Path) -> io::Result<String> {
@@ -101,10 +100,10 @@ impl ProcessContainment {
             use std::os::windows::io::AsRawHandle;
             use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
             use windows_sys::Win32::System::JobObjects::{
-                CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
-                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+                SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             };
-            use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
 
             unsafe {
                 let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());

@@ -77,3 +77,11 @@
 - ProcessContainment теперь реализует Drop на всех платформах (Windows закрывает Job handle; Unix Drop пустой), поэтому явное освобождение containment не вызывает Clippy drop_non_drop и сохраняет требуемую семантику Windows.
 - Удалено неиспользуемое хранение/чтение SHA-256 из VerifiedExecutable; digest по-прежнему проверяется до запуска, а canonical path остаётся результатом проверки.
 - Предыдущий CI выявил эти compile/lint ошибки; исправление ожидает повторного Linux/Windows CI. Никакие warnings не подавлялись.
+
+## DEV317.4 — точная коррекция rustfmt после повторного CI
+
+- Повторный CI на DEV317.3 подтвердил, что Linux и Windows Rust jobs останавливаются на первом gate `cargo fmt --check`.
+- По фактическому diff workflow исправлены лишняя пустая строка в `VerifiedExecutable::path` и порядок импорта `AssignProcessToJobObject` в Windows Job Object блоке.
+- Это исключительно форматная коррекция; логика запуска и containment не менялась.
+- Linux и Windows Python regression jobs продолжают выполняться независимо; Rust unit tests/Clippy пока не подтверждены, так как formatting gate завершился с ошибкой.
+- Следующий CI обязателен. S1 остаётся **IN PROGRESS** до успешного fmt, test и Clippy на обеих платформах.
