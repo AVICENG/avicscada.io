@@ -225,3 +225,9 @@
 - Fixture упрощён и дополнен диагностикой stderr/раннего завершения процесса, чтобы отделить проблему запуска скрипта от проблемы Job Object.
 - Удалён неиспользуемый Windows-only import, выявленный компилятором.
 - Новый Windows/Linux CI обязателен; до его завершения descendant containment не считается принятым.
+
+## DEV319.1.10 — rustfmt после диагностики Windows descendant fixture
+
+- На новом Rust CI Linux обнаружен единственный formatting diff в диагностике PID marker; форматирование исправлено по фактическому rustfmt выводу.
+- Это formatting-only correction; логика запуска Worker/Job Object не менялась.
+- Требуется новый Linux/Windows Rust CI; предыдущий Linux job остановился на cargo fmt gate, поэтому тесты и Clippy на этой ревизии ещё не подтверждены.
