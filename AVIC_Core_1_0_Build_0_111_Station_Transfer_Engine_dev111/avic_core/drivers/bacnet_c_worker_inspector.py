@@ -13,8 +13,8 @@ from avic_core.drivers.bacnet_c_worker_adapter import BacnetCWorkerPointAdapter
 
 DEVICE_PROPERTIES = {
     "object_name": 77,
-    "vendor_id": 118,
-    "vendor_name": 119,
+    "vendor_id": 120,
+    "vendor_name": 121,
     "model_name": 70,
     "firmware_revision": 44,
 }
