@@ -6,7 +6,8 @@
 
 ## Изменения
 
-- В `RestartPolicy` добавлены heartbeat interval и response lease с проверкой безопасных границ.
+- В `RestartPolicy` добавлены startup timeout, heartbeat interval и response lease с проверкой безопасных границ.
+- Процесс обязан перейти из `Starting` в `Ready` до startup deadline (15 секунд по умолчанию); просроченный или запоздалый READY отвергается.
 - После READY Supervisor начинает периодически отправлять ping только при отсутствии других незавершённых запросов.
 - Ping использует UUID v4, UTC RFC3339 timestamp, trusted scope, active generation и следующий IPC sequence.
 - Для heartbeat применяется отдельный response timeout; он не смешивается с timeout записи в stdin.
@@ -14,7 +15,7 @@
 - При получении pong сбрасывается lease; непарный или неверно коррелированный pong считается IPC fault.
 - При истечении lease срабатывает уже существующий Watchdog: process containment, bounded backoff, новый generation, независимое восстановление.
 - C BACnet, Modbus и MQTT Workers отвечают correlated `pong`.
-- Добавлены тесты отправки heartbeat только после READY, принятия pong и рестарта после истечения lease.
+- Добавлены тесты отправки heartbeat только после READY, принятия pong, рестарта после истечения lease и рестарта процесса, который не завершил startup handshake.
 - Добавлены native round-trip ping/pong проверки в Modbus, BACnet и MQTT тестах.
 
 ## Предварительные границы и коллизии
@@ -32,7 +33,7 @@
 
 ## Ограничения
 
-- Startup deadline до READY ещё не добавлен.
+- Startup deadline реализован; безопасный повтор initialize/configure/start после рестарта ещё не реализован.
 - После рестарта Supervisor поднимает новый процесс в `Starting`, но не переотправляет initialize/configure/start и не восстанавливает безопасный runtime config.
 - Не реализованы daemon/service, Control API, DriverManager migration и полный C→Rust→Python E2E.
 - Heartbeat проверяет отзывчивость IPC, а не гарантирует сетевую доступность полевого устройства.
