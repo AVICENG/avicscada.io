@@ -21,6 +21,37 @@ const REQUIRED_FIELDS: [&str; 14] = [
     "payload",
 ];
 
+/// Trusted scope copied from the verified Supervisor launch descriptor.
+/// Every inbound envelope must match this immutable identity exactly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerScope {
+    pub installation_id: String,
+    pub project_id: String,
+    pub station_id: String,
+    pub driver_instance_id: String,
+    pub worker_id: String,
+}
+
+impl WorkerScope {
+    pub fn validate(&self) -> Result<(), String> {
+        for (field, value) in [
+            ("installation_id", self.installation_id.as_str()),
+            ("project_id", self.project_id.as_str()),
+            ("station_id", self.station_id.as_str()),
+            ("driver_instance_id", self.driver_instance_id.as_str()),
+        ] {
+            if value.trim().is_empty() || value.len() > 128 {
+                return Err(format!(
+                    "trusted worker scope {field} must contain 1..128 bytes"
+                ));
+            }
+        }
+        if !is_uuid(&self.worker_id) {
+            return Err("trusted worker scope worker_id must be a UUID".to_owned());
+        }
+        Ok(())
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct IpcEnvelope {
     pub message_id: String,
@@ -138,6 +169,42 @@ impl IpcEnvelope {
         })
     }
 
+    /// Reject messages whose scope differs from the immutable launch descriptor.
+    pub fn validate_scope(&self, expected: &WorkerScope) -> Result<(), String> {
+        expected.validate()?;
+        for (field, actual, trusted) in [
+            (
+                "installation_id",
+                self.installation_id.as_str(),
+                expected.installation_id.as_str(),
+            ),
+            (
+                "project_id",
+                self.project_id.as_str(),
+                expected.project_id.as_str(),
+            ),
+            (
+                "station_id",
+                self.station_id.as_str(),
+                expected.station_id.as_str(),
+            ),
+            (
+                "driver_instance_id",
+                self.driver_instance_id.as_str(),
+                expected.driver_instance_id.as_str(),
+            ),
+            (
+                "worker_id",
+                self.worker_id.as_str(),
+                expected.worker_id.as_str(),
+            ),
+        ] {
+            if actual != trusted {
+                return Err(format!("IPC trusted scope mismatch: {field}"));
+            }
+        }
+        Ok(())
+    }
     /// Validate the process generation and monotonically increasing stream sequence.
     pub fn validate_fence(
         &self,
@@ -265,6 +332,48 @@ mod tests {
         }
     }
 
+    #[test]
+    fn trusted_scope_rejects_cross_install_project_station_driver_and_worker_messages() {
+        let envelope = IpcEnvelope::parse(&serde_json::to_vec(&valid_envelope()).unwrap()).unwrap();
+        let expected = WorkerScope {
+            installation_id: "installation-1".into(),
+            project_id: "project-1".into(),
+            station_id: "station-1".into(),
+            driver_instance_id: "driver-1".into(),
+            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+        };
+        assert!(envelope.validate_scope(&expected).is_ok());
+        let mut changed = expected.clone();
+        changed.station_id = "other-station".into();
+        assert!(envelope.validate_scope(&changed).is_err());
+        changed = expected.clone();
+        changed.worker_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into();
+        assert!(envelope.validate_scope(&changed).is_err());
+        changed = expected.clone();
+        changed.project_id = "other-project".into();
+        assert!(envelope.validate_scope(&changed).is_err());
+        changed = expected.clone();
+        changed.installation_id = "other-installation".into();
+        assert!(envelope.validate_scope(&changed).is_err());
+        changed = expected.clone();
+        changed.driver_instance_id = "other-driver".into();
+        assert!(envelope.validate_scope(&changed).is_err());
+    }
+
+    #[test]
+    fn trusted_scope_rejects_invalid_worker_identity_and_empty_scope() {
+        let mut expected = WorkerScope {
+            installation_id: "installation-1".into(),
+            project_id: "project-1".into(),
+            station_id: "station-1".into(),
+            driver_instance_id: "driver-1".into(),
+            worker_id: "not-a-uuid".into(),
+        };
+        assert!(expected.validate().is_err());
+        expected.worker_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into();
+        expected.station_id = " ".into();
+        assert!(expected.validate().is_err());
+    }
     #[test]
     fn generation_and_sequence_fence_rejects_stale_or_replayed_messages() {
         let envelope = IpcEnvelope::parse(&serde_json::to_vec(&valid_envelope()).unwrap()).unwrap();
