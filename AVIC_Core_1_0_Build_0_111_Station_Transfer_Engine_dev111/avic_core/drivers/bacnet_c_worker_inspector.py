@@ -86,6 +86,98 @@ class BacnetCWorkerInspector:
                 return candidate
         raise OSError("Unable to reserve a BACnet inspection UDP port")
 
+    def read_points(self, bindings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Read up to 40 explicit point bindings through one C worker; never write."""
+        if not isinstance(bindings, list) or not 1 <= len(bindings) <= 40:
+            raise ValueError("BACnet point read requires 1..40 bindings")
+        normalized = []
+        seen = set()
+        for item in bindings:
+            if not isinstance(item, dict):
+                raise ValueError("BACnet point binding must be an object")
+            point_id = str(item.get("point_id", "")).strip()
+            object_type, instance = item.get("object_type"), item.get("object_instance")
+            if not point_id or point_id in seen:
+                raise ValueError("BACnet point bindings require unique point IDs")
+            if (isinstance(object_type, bool) or not isinstance(object_type, int)
+                or not 0 <= object_type < 1024 or isinstance(instance, bool)
+                or not isinstance(instance, int) or not 0 <= instance <= 4_194_303):
+                raise ValueError(f"Invalid BACnet object binding for point {point_id}")
+            seen.add(point_id)
+            normalized.append((point_id, object_type, instance, str(item.get("unit", ""))))
+
+        worker = self.worker_factory(
+            self.command, installation_id=self.installation_id,
+            project_id=str(uuid4()), station_id=str(uuid4()),
+            driver_instance_id=str(uuid4()), generation=1,
+            timeout_seconds=max(8.0, self.timeout_ms / 1000.0 * 2.0 + 2.0),
+        )
+        config = {
+            "protocol": "bacnet-ip", "host": self.target_ipv4,
+            "port": self.udp_port, "local_port": self._local_udp_port(self.udp_port),
+            "device_instance": self.device_instance, "timeout_ms": self.timeout_ms,
+            "interface_name": self.interface_name, "interface_ipv4": self.interface_ipv4,
+        }
+        last_request = 0.0
+
+        def read(object_type: int, instance: int, property_id: int) -> Any:
+            nonlocal last_request
+            delay = self.request_interval_seconds - (time.monotonic() - last_request)
+            if last_request and delay > 0:
+                time.sleep(delay)
+            try:
+                response = worker.read({
+                    "host": self.target_ipv4, "device_instance": self.device_instance,
+                    "object_type": object_type, "object_instance": instance,
+                    "property_id": property_id, "timeout_ms": self.timeout_ms,
+                })
+            finally:
+                last_request = time.monotonic()
+            typed = response.get("typed_value") if isinstance(response, dict) else None
+            if not isinstance(typed, dict) or "value_type" not in typed:
+                raise RuntimeError("BACnet C Worker returned malformed typed value")
+            return typed.get("value")
+
+        try:
+            worker.start(config)
+            results = []
+            for point_id, object_type, instance, fallback_unit in normalized:
+                try:
+                    value = read(object_type, instance, 85)
+                    try:
+                        unit_code = read(object_type, instance, 117)
+                        unit = {62: "°C", 64: "°F", 98: "%"}.get(unit_code, fallback_unit)
+                    except Exception:
+                        unit = fallback_unit
+                    try:
+                        flags = read(object_type, instance, 111)
+                    except Exception:
+                        flags = None
+                    if not isinstance(flags, list) or len(flags) != 4 or any(
+                        not isinstance(flag, bool) for flag in flags
+                    ):
+                        quality = "UNCERTAIN"
+                    elif flags[3]:
+                        quality = "DISABLED"
+                    elif flags[1]:
+                        quality = "BAD_COMMUNICATION"
+                    elif flags[2]:
+                        quality = "UNCERTAIN"
+                    else:
+                        quality = "GOOD"
+                    results.append({
+                        "point_id": point_id, "ok": True, "value": value,
+                        "unit": unit, "quality": quality,
+                    })
+                except Exception as exc:
+                    results.append({
+                        "point_id": point_id, "ok": False, "quality": "COMM_LOST",
+                        "error": f"{type(exc).__name__}: {exc}"[:512],
+                    })
+            return results
+        finally:
+            worker.close()
+
     def inspect(self) -> dict[str, Any]:
         worker = self.worker_factory(
             self.command, installation_id=self.installation_id,
