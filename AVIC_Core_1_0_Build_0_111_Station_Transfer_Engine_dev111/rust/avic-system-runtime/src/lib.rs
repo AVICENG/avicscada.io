@@ -461,7 +461,10 @@ impl ManagedWorker {
                 .expected_identity
                 .verify_ready(&envelope.worker_id, &ready)
                 .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
-            if self.startup_deadline.is_some_and(|deadline| deadline <= now) {
+            if self
+                .startup_deadline
+                .is_some_and(|deadline| deadline <= now)
+            {
                 return Err(SupervisorError::HandshakeRejected(
                     "READY arrived after startup deadline".to_owned(),
                 ));
@@ -687,7 +690,9 @@ impl ManagedWorker {
         let startup_expired = matches!(
             self.lifecycle_state,
             WorkerLifecycleState::Starting | WorkerLifecycleState::Recovering
-        ) && self.startup_deadline.is_some_and(|deadline| deadline <= now);
+        ) && self
+            .startup_deadline
+            .is_some_and(|deadline| deadline <= now);
         let response_expired = self
             .outstanding_requests
             .values()
@@ -2115,8 +2120,12 @@ mod tests {
             .contains_key(&pending));
 
         let pong = pong_test_frame(&spec, 1, 2, &pending);
-        supervisor.workers.get_mut("heartbeat-worker").unwrap()
-            .accept_inbound_frame(&pong).unwrap();
+        supervisor
+            .workers
+            .get_mut("heartbeat-worker")
+            .unwrap()
+            .accept_inbound_frame(&pong)
+            .unwrap();
         let worker = supervisor.workers.get("heartbeat-worker").unwrap();
         assert!(worker.heartbeat_pending.is_none());
         assert!(worker.outstanding_requests.is_empty());
@@ -2174,12 +2183,21 @@ mod tests {
             .insert(pending, Instant::now() - Duration::from_millis(1));
 
         let failed = supervisor.watchdog_tick();
-        assert!(failed.iter().any(|event| event.action == WatchdogAction::ResponseDeadlineExpired));
-        assert!(failed.iter().any(|event| event.action == WatchdogAction::RestartScheduled));
+        assert!(failed
+            .iter()
+            .any(|event| event.action == WatchdogAction::ResponseDeadlineExpired));
+        assert!(failed
+            .iter()
+            .any(|event| event.action == WatchdogAction::RestartScheduled));
         thread::sleep(Duration::from_millis(20));
         let restarted = supervisor.watchdog_tick();
-        assert!(restarted.iter().any(|event| event.action == WatchdogAction::Restarted));
-        assert_eq!(supervisor.generation("heartbeat-timeout-worker").unwrap(), 2);
+        assert!(restarted
+            .iter()
+            .any(|event| event.action == WatchdogAction::Restarted));
+        assert_eq!(
+            supervisor.generation("heartbeat-timeout-worker").unwrap(),
+            2
+        );
         supervisor.stop("heartbeat-timeout-worker").unwrap();
     }
 
