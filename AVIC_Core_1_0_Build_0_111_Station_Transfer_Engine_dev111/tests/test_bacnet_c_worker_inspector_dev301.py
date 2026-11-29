@@ -127,3 +127,47 @@ def test_inspector_rejects_malformed_object_identifier():
     with pytest.raises(ValueError, match="Object_List item"):
         inspector.inspect()
     assert MalformedWorker.instances[-1].closed is True
+
+def test_read_points_once_uses_c_worker_and_status_flags_quality():
+    FakeWorker.instances.clear()
+    results = make_inspector().read_points([
+        {"point_id": "point-1", "object_type": 0, "object_instance": 1, "unit": "°C"},
+        {"point_id": "point-2", "object_type": 3, "object_instance": 2, "unit": ""},
+    ])
+    worker = FakeWorker.instances[-1]
+    assert results[0]["ok"] is True
+    assert results[0]["value"] == 21.5
+    assert results[0]["unit"] == "°C"
+    assert results[0]["quality"] == "GOOD"
+    assert results[1]["value"] is True
+    assert results[1]["quality"] == "GOOD"
+    assert len(worker.requests) == 6
+    assert worker.closed is True
+
+
+def test_read_points_once_downgrades_quality_when_status_flags_cannot_be_read():
+    class MissingFlagsWorker(FakeWorker):
+        def read(self, request):
+            if request["property_id"] == 111:
+                raise RuntimeError("unsupported")
+            return super().read(request)
+
+    results = make_inspector(worker_factory=MissingFlagsWorker).read_points([
+        {"point_id": "point-1", "object_type": 0, "object_instance": 1},
+    ])
+    assert results[0]["ok"] is True
+    assert results[0]["quality"] == "UNCERTAIN"
+
+
+def test_read_points_once_rejects_duplicate_ids_and_more_than_40_points():
+    inspector = make_inspector()
+    with pytest.raises(ValueError, match="unique"):
+        inspector.read_points([
+            {"point_id": "same", "object_type": 0, "object_instance": 1},
+            {"point_id": "same", "object_type": 0, "object_instance": 2},
+        ])
+    with pytest.raises(ValueError, match="1..40"):
+        inspector.read_points([
+            {"point_id": f"p-{i}", "object_type": 0, "object_instance": i}
+            for i in range(41)
+        ])
