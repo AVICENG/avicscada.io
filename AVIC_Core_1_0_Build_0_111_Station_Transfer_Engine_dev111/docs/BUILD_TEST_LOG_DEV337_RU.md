@@ -45,4 +45,5 @@
 - На commit `ffd444e` Rust unit tests прошли: Linux 43/43, Windows 46/46.
 - Clippy остановил оба job на трёх одинаковых `manual_ok_err` предупреждениях в dispatcher receive branches.
 - Код упрощён до `recv_timeout(...).ok()` / `try_recv().ok()`; семантика bounded receive сохранена.
-- Нужен повторный Linux/Windows Rust CI на новом HEAD; полный AVIC Core CI всё ещё ожидает запуска.
+- После упрощения receive branches Rust CI прошёл на Linux и Windows: Linux 43/43 теста, Windows 46/46 тестов; rustfmt и Clippy прошли на обеих платформах.
+- Полный AVIC Core CI по-прежнему pending; приёмка DEV337 остаётся условной до его завершения.
