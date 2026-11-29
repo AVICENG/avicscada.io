@@ -165,3 +165,17 @@ Run №1153: Linux C Worker собрался, codec, IPC lifecycle/negative test
 ### DEV305 — независимые CI линии
 
 Workflow `.github/workflows/avic-core-ci.yml` переведён с глобальной блокировки всего репозитория на отдельную concurrency group для каждого PR (`pull_request.number`), без отмены активной матрицы. Это позволяет PR #32 (Rust Supervisor) и PR #33 (BACnet C Worker) проходить acceptance параллельно; изменения не меняют протоколы и не влияют на runtime. Новый PR #33 CI run №1179 создан для commit `7bd187049d9a1036dc73f242b9a9a588e1799eee`; после него workflow concurrency также обновлён в commit `acdd06ba2b3ebc294965f85ebcf8da9585ae4ac5`, поэтому требуется CI по текущему HEAD. Проверки ещё ожидаются.
+
+
+## DEV306 — диагностика BACnet/IP simulator acceptance, 29.11.2026
+
+Предыдущий реальный обмен C Worker с upstream `bacserv` завершился без обнаруженного I-Am. DEV305 уже разделил локальный UDP bind port и broadcast destination port через `BACNET_IP_PORT` и `BACNET_IP_BROADCAST_PORT`; pinned BACnet Stack revision поддерживает оба параметра независимо. Но пока нет успешного повторного acceptance, считать это исправлением нельзя.
+
+Для следующего прогона добавлена диагностическая телеметрия:
+- `BACNET_IP_DEBUG=1` для C Worker и `bacserv`;
+- при отсутствии Device Instance 123 тест завершает оба процесса штатным terminate/kill fallback и собирает stderr C Worker и журнал bacserv;
+- в ошибку включаются выбранный интерфейс/IP, локальный UDP port Worker, диагностические send/receive строки и вывод simulator.
+
+Это диагностическое изменение, а не ослабление теста: успешный I-Am, ReadProperty ACK, Object_List и BACnet Error по-прежнему обязательны.
+
+На момент записи CI run №1181 для исходного DEV305 commit остаётся в состоянии pending и ещё не создал jobs. Новый DEV306 commit запускает отдельный acceptance run; результат будет оцениваться только по фактическим Linux/Windows jobs и simulator output.
