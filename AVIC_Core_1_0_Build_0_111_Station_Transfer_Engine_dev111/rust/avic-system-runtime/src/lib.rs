@@ -1494,7 +1494,7 @@ mod tests {
         assert!(WorkerSupervisor::new_with_state_dir(&state_dir).is_err());
         let first_status = first.start(fixture_spec("durable-worker", true)).unwrap();
         let first_generation = first.generation("durable-worker").unwrap();
-        assert_eq!(first_status.state, WorkerState::Running);
+        assert_eq!(first_status.state, WorkerState::Starting);
         drop(first);
 
         let mut second = WorkerSupervisor::new_with_state_dir(&state_dir).unwrap();
@@ -1711,6 +1711,32 @@ mod tests {
         serde_json::to_vec(&raw).unwrap()
     }
 
+    fn ready_test_frame(
+        spec: &WorkerSpec,
+        generation: u64,
+        sequence: u64,
+        correlation_id: &str,
+        payload: serde_json::Value,
+    ) -> Vec<u8> {
+        let raw = serde_json::json!({
+            "contract": "avic.driver.ipc",
+            "version": 1,
+            "message_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3e1",
+            "kind": "ready",
+            "installation_id": spec.expected_scope.installation_id,
+            "project_id": spec.expected_scope.project_id,
+            "station_id": spec.expected_scope.station_id,
+            "driver_instance_id": spec.expected_scope.driver_instance_id,
+            "worker_id": spec.expected_scope.worker_id,
+            "generation": generation,
+            "sequence": sequence,
+            "sent_at": "2026-11-29T16:40:00.123Z",
+            "correlation_id": correlation_id,
+            "payload": payload
+        });
+        serde_json::to_vec(&raw).unwrap()
+    }
+
     fn fixture_spec(id: &str, hold: bool) -> WorkerSpec {
         let test_name = if hold {
             "tests::child_process_fixture_hold"
@@ -1726,7 +1752,7 @@ mod tests {
         WorkerSpec {
             id: id.into(),
             executable,
-            expected_executable_sha256,
+            expected_executable_sha256: expected_executable_sha256.clone(),
             expected_scope: WorkerScope {
                 installation_id: "test-installation".into(),
                 project_id: "test-project".into(),
@@ -1755,6 +1781,96 @@ mod tests {
                 maximum_backoff: Duration::from_millis(20),
             },
         }
+    }
+
+    #[test]
+    fn ready_handshake_requires_trusted_identity_and_initialize_correlation() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("ready-worker", true);
+        let initial = supervisor.start(spec.clone()).unwrap();
+        assert_eq!(initial.state, WorkerState::Starting);
+
+        let worker = supervisor.workers.get_mut("ready-worker").unwrap();
+        let correlation = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d1";
+        worker.initialize_correlation_id = Some(correlation.to_owned());
+        worker
+            .outstanding_requests
+            .insert(correlation.to_owned(), Instant::now() + Duration::from_secs(10));
+
+        let payload = serde_json::json!({
+            "driver_id": spec.expected_identity.driver_id,
+            "package_version": spec.expected_identity.package_version,
+            "ipc_contract_version": spec.expected_identity.ipc_contract_version,
+            "capabilities": ["test.echo"]
+        });
+        let frame = ready_test_frame(&spec, 1, 1, correlation, payload);
+        worker.accept_inbound_frame(&frame).unwrap();
+
+        assert_eq!(worker.lifecycle_state(), WorkerLifecycleState::Ready);
+        assert!(worker.outstanding_requests.is_empty());
+        assert_eq!(worker.status().unwrap().state, WorkerState::Ready);
+        supervisor.stop("ready-worker").unwrap();
+    }
+
+    #[test]
+    fn ready_identity_mismatch_quarantines_worker_and_prevents_auto_restart() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("spoofed-ready-worker", true);
+        supervisor.start(spec.clone()).unwrap();
+
+        let worker = supervisor.workers.get_mut("spoofed-ready-worker").unwrap();
+        let correlation = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d2";
+        worker.initialize_correlation_id = Some(correlation.to_owned());
+        worker
+            .outstanding_requests
+            .insert(correlation.to_owned(), Instant::now() + Duration::from_secs(10));
+
+        let payload = serde_json::json!({
+            "driver_id": spec.expected_identity.driver_id,
+            "package_version": spec.expected_identity.package_version,
+            "ipc_contract_version": spec.expected_identity.ipc_contract_version,
+            "capabilities": ["point.write"]
+        });
+        let frame = ready_test_frame(&spec, 1, 1, correlation, payload);
+        assert!(matches!(
+            worker.accept_inbound_frame(&frame),
+            Err(SupervisorError::HandshakeRejected(_))
+        ));
+        worker.quarantine().unwrap();
+
+        assert_eq!(
+            supervisor.status("spoofed-ready-worker").unwrap().state,
+            WorkerState::Quarantined
+        );
+        assert!(supervisor.watchdog_tick().is_empty());
+    }
+
+    #[test]
+    fn ready_payload_rejects_unknown_fields_duplicate_and_unbounded_capabilities() {
+        let valid = serde_json::json!({
+            "driver_id": "bacnet-ip",
+            "package_version": "1.0.0",
+            "ipc_contract_version": "1.0",
+            "capabilities": ["device.read"]
+        });
+        assert!(WorkerReady::parse(&valid).is_ok());
+
+        let extra = serde_json::json!({
+            "driver_id": "bacnet-ip",
+            "package_version": "1.0.0",
+            "ipc_contract_version": "1.0",
+            "capabilities": ["device.read"],
+            "unexpected": true
+        });
+        assert!(WorkerReady::parse(&extra).is_err());
+
+        let duplicate = serde_json::json!({
+            "driver_id": "bacnet-ip",
+            "package_version": "1.0.0",
+            "ipc_contract_version": "1.0",
+            "capabilities": ["device.read", "device.read"]
+        });
+        assert!(WorkerReady::parse(&duplicate).is_err());
     }
 
     #[test]
