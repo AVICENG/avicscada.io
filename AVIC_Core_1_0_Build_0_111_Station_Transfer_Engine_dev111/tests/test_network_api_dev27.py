@@ -107,13 +107,16 @@ def test_modbus_identification_api_returns_separate_identity_provenance(monkeypa
     assert response.status_code == 200
     payload = response.json()
     assert payload["manufacturer"] == "Example Controls"
-    assert payload["model"] == "EC-100"
+    assert payload["model"] is None
+    assert payload["product_code"] == "EC-100"
     assert payload["manufacturer_confidence"] == "confirmed"
-    assert payload["model_confidence"] == "confirmed"
+    assert payload["model_confidence"] == "unknown"
+    assert payload["product_code_confidence"] == "confirmed"
     assert payload["manufacturer_source"] == "modbus/tcp.vendor_name"
-    assert payload["model_source"] == "modbus/tcp.model_name"
+    assert payload["model_source"] is None
+    assert payload["product_code_source"] == "modbus/tcp.product_code"
     assert {item["field"] for item in payload["identity_evidence"]} >= {
-        "manufacturer", "model", "firmware_revision"
+        "manufacturer", "product_code", "firmware_revision"
     }
     assert payload["write_enabled"] is False
 
@@ -138,4 +141,6 @@ def test_modbus_identification_does_not_invent_device_type_or_identity(monkeypat
     assert payload["confidence"] == "unknown"
     assert payload["manufacturer_confidence"] == "unknown"
     assert payload["model_confidence"] == "unknown"
+    assert payload["product_code"] is None
+    assert payload["product_code_confidence"] == "unknown"
     assert payload["identity_evidence"] == []
