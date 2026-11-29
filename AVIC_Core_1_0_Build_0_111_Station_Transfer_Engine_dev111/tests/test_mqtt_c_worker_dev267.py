@@ -101,7 +101,23 @@ def test_mqtt_paho_c_worker_negotiates_supervisor_ready_and_keeps_legacy_client(
             "ipc_contract_version": "1.0",
             "capabilities": ["point.read", "telemetry.subscribe", "diagnostics.read"],
         }
-        stopped = exchange("shutdown", 2, {})
+        heartbeat_id = str(uuid4())
+        heartbeat = DriverEnvelope(
+            contract="avic.driver.ipc", version=1, message_id=heartbeat_id,
+            kind="heartbeat", **scope, sequence=2,
+            sent_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            correlation_id=None, payload={"heartbeat_version": 1, "nonce": "mqtt-heartbeat-1"},
+        )
+        process.stdin.write(encode_frame(heartbeat))
+        process.stdin.flush()
+        heartbeat_ack = read_frame(process.stdout)
+        assert heartbeat_ack is not None and heartbeat_ack.kind == "heartbeat_ack"
+        assert heartbeat_ack.correlation_id == heartbeat_id
+        assert heartbeat_ack.payload == {
+            "heartbeat_version": 1, "nonce": "mqtt-heartbeat-1",
+        }
+
+        stopped = exchange("shutdown", 3, {})
         assert stopped.kind == "status" and stopped.payload["shutdown"] is True
         process.stdin.close()
         assert process.wait(timeout=5) == 0
