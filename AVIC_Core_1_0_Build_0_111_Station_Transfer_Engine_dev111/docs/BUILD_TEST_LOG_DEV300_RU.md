@@ -85,3 +85,22 @@
 ### DEV302 — исправление BACnet Property ID
 - Исправлены стандартные свойства Device Object: `Vendor_Identifier = 120`, `Vendor_Name = 121` в C Inspector, старом Python BACnet identity reader и каталоге `bacnet_properties.PROPERTY_IDS`.
 - Тесты C inspector переведены на корректные идентификаторы. Это устраняет риск читать соседние, не относящиеся к производителю свойства как Vendor ID/Name.
+
+
+## DEV303 — разбор фактического CI (29.11.2026)
+
+### Обнаруженные блокеры по run 46249800589 / commit `0c78e335`
+- Python 3.11/3.12/3.13 на Linux и Windows: один и тот же тест `test_network_discovery_starts_standalone_worker_without_device_workers` ожидал строку `UNKNOWN`, тогда как общий `DeviceIdentityResolver` по контракту возвращает `manufacturer=None` и `confidence=unknown` для неизвестного Vendor ID. Исправлен тест: неизвестный производитель остаётся отсутствующим, достоверность явно `unknown`; фиктивная строка не вводится.
+- Linux actual C Worker + bacserv simulator: Who-Is завершился пустым списком (`Device Instance 123 not found`). Компиляция Linux C Worker, IPC lifecycle/negative tests и sanitizer job прошли; но реальный C Worker simulator acceptance провалился до ReadProperty ACK. Это самостоятельный сетевой блокер.
+- Windows UCRT64 C Worker build и IPC lifecycle/negative tests прошли. Это не доказывает Windows BACnet/IP обмен с контроллером.
+- BACnet ASan/UBSan/LSan job прошёл; Python regression suite содержит ровно один повторяющийся assertion failure на всех матрицах. Остальные Python тесты: 31 579–31 582 passed в зависимости от матрицы и числа skipped.
+
+### DEV303 корректировки
+- Тест unknown identity приведён к контракту `DeviceIdentityResolver`: manufacturer/model остаются `None`, confidence=`unknown`.
+- В simulator integration configure IPC теперь передаёт выбранную пару `interface_name/interface_ipv4` явно, а не полагается только на унаследованную переменную окружения. Задержка старта bacserv увеличена до 1.5 секунды для устранения возможной гонки готовности процесса.
+- Это диагностическая корректировка, а не доказанное исправление пустого Who-Is. Требуется новый CI run; если Who-Is снова пустой, следующий шаг — снять и сохранить stdout/stderr bacserv, интерфейс/адрес/порт и трассу UDP (Who-Is и I-Am) в CI, затем исправлять конкретную причину.
+
+### Статус
+- PR остаётся Draft, не сливать.
+- Новый CI для DEV303 ещё не выполнен; локальные pytest/C build не запускались.
+- Нельзя считать BACnet discovery принятой до прохождения actual C Worker simulator на Linux и подтверждения Windows/Linux + Trend hardware acceptance.
