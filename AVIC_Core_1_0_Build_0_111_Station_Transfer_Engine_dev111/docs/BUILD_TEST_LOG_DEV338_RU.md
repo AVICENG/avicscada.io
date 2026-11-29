@@ -10,7 +10,7 @@
 2. Modbus TCP/RTU C Worker: добавлен тот же общий IPC heartbeat handler.
 3. MQTT C Worker: добавлен тот же общий IPC heartbeat handler.
 4. Все три Worker требуют `handshake_version=1` и успешный driver catalog identity до heartbeat.
-5. Проверяется `heartbeat_version=1`, nonce обязателен и ограничен 1..64 символами.
+5. Проверяется `heartbeat_version=1`, nonce обязателен, ограничен 1..64 ASCII символами `[A-Za-z0-9_-]`; embedded NUL, пробелы и управляющие символы отклоняются.
 6. ACK использует стандартный response builder: correlation_id ссылается на request message_id, scope/generation и sequence сохраняются.
 7. Обработка идёт в основном IPC command loop. Отдельного thread, который мог бы подтверждать heartbeat при зависшем основном loop, нет.
 8. Добавлены smoke assertions для ACK, nonce echo и correlation в Modbus, BACnet и MQTT.
