@@ -104,3 +104,12 @@
 - PR остаётся Draft, не сливать.
 - Новый CI для DEV303 ещё не выполнен; локальные pytest/C build не запускались.
 - Нельзя считать BACnet discovery принятой до прохождения actual C Worker simulator на Linux и подтверждения Windows/Linux + Trend hardware acceptance.
+
+
+## DEV303 — аудит runtime consumers (дополнение)
+
+- Проверена актуальная PR-версия `avic_core/ui/app.py`: в файле нет ссылок на `BacnetIpClient`, `BacnetDeviceInspector`, `BacnetIpNetworkConfig`, `DiscoveryPolicy` или `BacnetDeviceInspection`. Значит, три перенесённых UI/API операции (Discovery, Inspect, ручное чтение точек) больше не вызывают старый Python BACnet executor напрямую.
+- `avic_core/network/__init__.py` всё ещё публично экспортирует `BacnetIpClient`, `BacnetDeviceInspector` и BACnet contracts; `avic_core/network/bacnet_ip.py` содержит реализацию Python UDP/BACnet клиента. Это пока совместимость/legacy API, а не доказательство отсутствия всех runtime consumers в проекте.
+- Не удалять эти экспорты и реализацию на данном этапе: поиск по GitHub default-branch индексу показывает устаревшие результаты и не является доказательством текущей PR-ветки. Нужен полный branch-aware аудит всех модулей, entry points, background services и импортов. Python domain contracts/parsers сохранять, если они нужны для нормализации и совместимости.
+- DEV303 аудит UI API завершён; глобальное удаление Python protocol execution ещё не принято.
+
