@@ -2,7 +2,7 @@
 
 Дата: 29.11.2026  
 Ветка: `runtime/supervisor-heartbeat-dev334`  
-Статус: Rust Supervisor CI PASS Linux/Windows; полная AVIC Core CI и C native matrix ожидают выполнения.
+Статус: Rust Supervisor CI PASS Linux/Windows для heartbeat/startup; единый recovery path и quarantine исправления внесены после collision audit; повторный CI ожидается.
 
 ## Изменения
 
@@ -13,9 +13,13 @@
 - Для heartbeat применяется отдельный response timeout; он не смешивается с timeout записи в stdin.
 - Pong принимается только при совпадении с текущим heartbeat correlation ID.
 - При получении pong сбрасывается lease; непарный или неверно коррелированный pong считается IPC fault.
-- При истечении lease срабатывает уже существующий Watchdog: process containment, bounded backoff, новый generation, независимое восстановление.
+- При истечении lease или startup deadline срабатывает Watchdog: process containment, bounded backoff, новый generation, независимое восстановление.
+- Startup timeout по умолчанию 10 секунд, настраивается в RestartPolicy.
+- Устранён второй blocking restart path: `restart_if_exited()` только планирует backoff, spawn выполняет только `watchdog_tick()`.
+- Событие после spawn называется `ProcessSpawned`; оно не означает READY.
+- Добавлены типизированные `WorkerFailureClass` и `RecoveryDisposition`; протокольные/security/framing нарушения переводят Worker в Quarantined, а не в auto-restart.
 - C BACnet, Modbus и MQTT Workers отвечают correlated `pong`.
-- Добавлены тесты отправки heartbeat только после READY, принятия pong, рестарта после истечения lease и рестарта процесса, который не завершил startup handshake.
+- Добавлены тесты отправки heartbeat только после READY, принятия pong, рестарта после истечения lease, рестарта процесса без READY, единственного неблокирующего recovery path, классификации отказов, quarantine и изоляции соседнего Worker.
 - Добавлены native round-trip ping/pong проверки в Modbus, BACnet и MQTT тестах.
 
 ## Предварительные границы и коллизии
@@ -27,11 +31,9 @@
 
 ## Проверки
 
-- GitHub Actions Rust Supervisor CI run #93 (`46296910753`) — **PASS** Linux и Windows.
-- Linux: rustfmt PASS; 42 passed, 0 failed, 2 ignored; Clippy PASS.
-- Windows 2025: rustfmt PASS; 45 passed, 0 failed, 2 ignored; Clippy PASS.
-- Полная AVIC Core CI run #1368 (`46296910710`) ещё pending; она отдельно проверяет C native builds, Python suites и общий runtime.
-- Отдельная DEV333 full Core CI run #1352 (`46295620566`) остаётся queued; native BACnet/Modbus/MQTT acceptance ещё не подтверждена.
+- Предыдущий Rust Supervisor CI run #93 (`46296910753`) подтвердил базовый heartbeat/startup код: Linux 42 passed / 2 ignored, Windows 45 passed / 2 ignored; rustfmt и Clippy PASS.
+- После интеграции единого recovery path, quarantine и orphan process-tree correction требуется новый Rust CI Linux/Windows.
+- Полная AVIC Core CI и C native builds должны пройти повторно после последнего commit; старые run results не считаются подтверждением нового head.
 - Локальные cargo/pytest запуски в этой сессии не выполнялись.
 
 ## Ограничения
