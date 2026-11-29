@@ -2,7 +2,7 @@
 
 Дата: 29.11.2026  
 Ветка: `runtime/supervisor-heartbeat-dev334`  
-Статус: Rust и C изменения внесены; CI ожидается.
+Статус: Rust Supervisor CI PASS Linux/Windows; полная AVIC Core CI и C native matrix ожидают выполнения.
 
 ## Изменения
 
@@ -27,8 +27,11 @@
 
 ## Проверки
 
-- GitHub Actions Rust Supervisor CI и полная AVIC Core CI ожидаются.
-- C native builds, Linux/Windows и sanitizers являются обязательными acceptance gates.
+- GitHub Actions Rust Supervisor CI run #93 (`46296910753`) — **PASS** Linux и Windows.
+- Linux: rustfmt PASS; 42 passed, 0 failed, 2 ignored; Clippy PASS.
+- Windows 2025: rustfmt PASS; 45 passed, 0 failed, 2 ignored; Clippy PASS.
+- Полная AVIC Core CI run #1368 (`46296910710`) ещё pending; она отдельно проверяет C native builds, Python suites и общий runtime.
+- Отдельная DEV333 full Core CI run #1352 (`46295620566`) остаётся queued; native BACnet/Modbus/MQTT acceptance ещё не подтверждена.
 - Локальные cargo/pytest запуски в этой сессии не выполнялись.
 
 ## Ограничения
