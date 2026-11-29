@@ -359,8 +359,8 @@ impl ManagedWorker {
         } else if self.child.try_wait().map_err(SupervisorError::Wait)?.is_none() {
             self.child.kill().map_err(SupervisorError::Stop)?;
         }
-        self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
         self.containment.take();
+        self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
         self.close_io_threads()?;
         self.stopped = true;
         self.transition_to(WorkerLifecycleState::Stopped)?;
@@ -384,6 +384,7 @@ impl ManagedWorker {
             containment.terminate(&mut self.child).map_err(SupervisorError::Stop)?;
         }
         self.containment.take();
+        self.close_io_threads()?;
         if self.lifecycle_state == WorkerLifecycleState::FailedLockout {
             return Ok(status_from(
                 &self.spec.id,
@@ -409,9 +410,7 @@ impl ManagedWorker {
         self.transition_to(WorkerLifecycleState::Backoff)?;
         let delay = self.spec.restart.backoff(self.restart_count);
         thread::sleep(delay);
-        // The previous child has exited. Close its writer channel and join the
-        // writer before replacing process-owned resources.
-        self.close_io_threads()?;
+        // The previous process tree and all of its I/O threads are now closed.
         self.transition_to(WorkerLifecycleState::Starting)?;
         self.generation = match self.generation.next() {
             Some(generation) => generation,
@@ -555,8 +554,8 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
             drop(outbound_sender);
             let mut child = child;
             let _ = containment.terminate(&mut child);
-            let _ = child.wait();
             drop(containment);
+            let _ = child.wait();
             let _ = writer.join();
             return Err(SupervisorError::Ipc(format!(
                 "stdout reader spawn failed: {error}"
@@ -625,8 +624,8 @@ fn abort_spawned_child(
     detail: &str,
 ) -> SupervisorError {
     let _ = containment.terminate(&mut child);
-    let _ = child.wait();
     drop(containment);
+    let _ = child.wait();
     SupervisorError::Ipc(detail.to_owned())
 }
 
