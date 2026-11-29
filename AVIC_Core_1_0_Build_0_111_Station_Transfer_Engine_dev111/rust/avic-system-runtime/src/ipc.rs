@@ -40,14 +40,16 @@ pub struct IpcEnvelope {
 impl IpcEnvelope {
     /// Parse and validate one complete UTF-8 JSON envelope.
     pub fn parse(body: &[u8]) -> Result<Self, String> {
-        let value: Value = serde_json::from_slice(body)
-            .map_err(|error| format!("invalid IPC JSON: {error}"))?;
+        let value: Value =
+            serde_json::from_slice(body).map_err(|error| format!("invalid IPC JSON: {error}"))?;
         let object = value
             .as_object()
             .ok_or_else(|| "IPC envelope must be a JSON object".to_owned())?;
 
         if object.len() != REQUIRED_FIELDS.len()
-            || REQUIRED_FIELDS.iter().any(|field| !object.contains_key(*field))
+            || REQUIRED_FIELDS
+                .iter()
+                .any(|field| !object.contains_key(*field))
         {
             return Err("IPC envelope fields do not match v1 schema".to_owned());
         }
@@ -107,7 +109,10 @@ impl IpcEnvelope {
         if !is_uuid(&message_id) || !is_uuid(&worker_id) {
             return Err("IPC message_id and worker_id must be UUIDs".to_owned());
         }
-        if correlation_id.as_deref().is_some_and(|value| !is_uuid(value)) {
+        if correlation_id
+            .as_deref()
+            .is_some_and(|value| !is_uuid(value))
+        {
             return Err("IPC correlation_id must be a UUID".to_owned());
         }
         if generation == 0 || sequence == 0 {
@@ -262,10 +267,7 @@ mod tests {
 
     #[test]
     fn generation_and_sequence_fence_rejects_stale_or_replayed_messages() {
-        let envelope = IpcEnvelope::parse(
-            &serde_json::to_vec(&valid_envelope()).unwrap(),
-        )
-        .unwrap();
+        let envelope = IpcEnvelope::parse(&serde_json::to_vec(&valid_envelope()).unwrap()).unwrap();
         assert!(envelope.validate_fence(3, 7).is_ok());
         assert!(envelope.validate_fence(2, 7).is_err());
         assert!(envelope.validate_fence(3, 8).is_err());
