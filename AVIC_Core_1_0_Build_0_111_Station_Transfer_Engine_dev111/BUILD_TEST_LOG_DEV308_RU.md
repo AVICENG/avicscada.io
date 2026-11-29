@@ -1,0 +1,86 @@
+# AVIC Core — журнал DEV308: lifecycle policy, identity и generation foundation
+
+Дата: 29.11.2026  
+Ветка: `runtime/rust-supervisor-dev295`  
+Статус: первый изолированный слой policy primitives добавлен; runtime integration и CI acceptance не выполнены. Не считать DEV308 готовым.
+
+## Цель этапа
+
+Начать переход от DEV307 process MVP к Supervisor, который различает запуск процесса и готовность Worker, проверяет идентичность исполняемой версии и отклоняет сообщения от старых поколений. Сохранить разделение: Python Driver Manager управляет пакетами и транзакциями, Rust Supervisor — процессами/IPC, C Worker — протоколами; KNX остаётся согласованным Python-исключением.
+
+## Изменения в коде
+
+Добавлен модуль `rust/avic-system-runtime/src/lifecycle.rs` и экспортирован через `pub mod lifecycle`.
+
+### Lifecycle policy
+
+- Введены состояния: REGISTERED, STARTING, READY, DEGRADED, UNRESPONSIVE, STOPPING, STOPPED, EXITED, BACKOFF, RECOVERING, FAILED_LOCKOUT, DISABLED, QUARANTINED.
+- Добавлена чистая функция `transition_allowed(from, to)` с явным графом допустимых переходов.
+- Граф не разрешает REGISTERED → READY и STARTING → STOPPED: пропустить startup/handshake нельзя.
+- Предусмотрены отдельные ветки деградации, потери heartbeat, восстановления, backoff, lockout и disable.
+
+### Worker identity
+
+Добавлен неизменяемый `WorkerIdentity`:
+- worker_id;
+- driver_id;
+- package_version;
+- package_sha256;
+- executable_sha256;
+- ipc_contract_version;
+- полный набор capabilities.
+
+Проверка:
+- обязательные строковые поля не пусты;
+- оба digest имеют строгий формат SHA-256 (64 hex символа);
+- capabilities не содержат пустых значений;
+- handshake identity сравнивает все поля и полный набор capabilities; частичное совпадение не принимается.
+
+### Generation foundation
+
+- Добавлен `WorkerGeneration`, начиная с generation 1.
+- Следующее поколение только монотонно увеличивается.
+- Переполнение u64 возвращает отказ, а не wrap-around.
+- `accepts()` принимает только точное совпадение активной generation, поэтому позднее сообщение старого процесса может быть отвергнуто.
+
+## Тесты, добавленные в исходный код
+
+1. Lifecycle happy path и recovery.
+2. Запрет пропуска STARTING/READY и запрещённых переходов.
+3. Отказ от старой generation.
+4. Отказ при переполнении generation.
+5. Успешная сверка полной identity/capabilities и отказ при несовпадении package version/capabilities.
+6. Отказ от malformed SHA-256 и пустого capability.
+
+**Фактический статус тестов:** тесты написаны, но пока не запускались ни локально, ни в GitHub Actions. Не заявлять, что они прошли.
+
+## Границы реализации — что ещё НЕ сделано
+
+- Текущий `WorkerSupervisor::start()` всё ещё использует прежний WorkerState и сообщает Running после spawn.
+- Новый lifecycle graph пока не подключён к ManagedWorker/WorkerSupervisor.
+- READY handshake через stdin/stdout IPC ещё не реализован; новый WorkerIdentity пока не сериализуется и не обменивается с C Worker.
+- Launch descriptor и повторная проверка executable digest перед spawn не реализованы.
+- Реальный generation ещё не назначается child process и не включён в IPC envelope.
+- Нет runtime rejection late frames/messages по generation.
+- Нет аутентифицированного Python Core ↔ Rust control endpoint.
+- Нет heartbeat/progress watchdog и полноценного restart circuit breaker.
+- Нет Windows Job Objects / Linux process-group+cgroup containment.
+- Нет safe replacement, candidate preflight, atomic routing switch и rollback orchestration.
+- Нет performance baseline и hardware acceptance.
+
+## CI / регрессия
+
+После исправления cross-platform rustfmt создан CI run №1169 (commit `0c2b1c524155e4730298432b396d5c56e1da9ed5`). На момент начала DEV308 run оставался в pending и jobs ещё не были опубликованы. До проверки Windows и Linux `cargo fmt`, `cargo test --all-targets`, `cargo clippy --all-targets -- -D warnings`, Python regression и обязательных C jobs acceptance DEV307 не закрыта.
+
+## Следующие шаги DEV308
+
+1. Дождаться и разобрать CI DEV307; исправить все format/test/clippy ошибки.
+2. Подключить state transitions к реальному ManagedWorker, не меняя READY на spawn success.
+3. Реализовать bounded READY handshake с deadline и строгой сверкой WorkerIdentity.
+4. Назначать generation до запуска и включить её в каждый IPC envelope; отклонять stale generation до передачи данных в Core.
+5. Добавить тесты fake Worker: корректный handshake, неверная версия/хэш/capabilities, timeout, malformed frame, позднее сообщение предыдущей generation.
+6. После этого переходить к OS process containment и safe replacement.
+
+## Критерий завершения
+
+DEV308 не считается завершённым, пока READY handshake и generation fencing не работают end-to-end на Linux и Windows, тесты не проходят на обеих платформах, а Python/C regression остаётся зелёной. Unit tests чистой policy-модели — только фундамент, не доказательство runtime readiness.
