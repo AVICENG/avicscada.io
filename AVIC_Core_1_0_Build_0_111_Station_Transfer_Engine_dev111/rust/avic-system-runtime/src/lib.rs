@@ -32,6 +32,7 @@ const DEFAULT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 const IPC_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const STDERR_TAIL_CAPACITY: usize = 16 * 1024;
+const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Maximum UTF-8 JSON body size for the stable avic.driver.ipc v1 wire format.
 pub const MAX_IPC_FRAME_BYTES: usize = 1024 * 1024;
@@ -293,6 +294,7 @@ struct ManagedWorker {
     lifecycle_state: WorkerLifecycleState,
     generation: WorkerGeneration,
     next_restart_at: Option<Instant>,
+    startup_deadline: Option<Instant>,
 }
 
 impl ManagedWorker {
@@ -324,6 +326,7 @@ impl ManagedWorker {
             lifecycle_state: WorkerLifecycleState::Registered,
             generation: initial_generation,
             next_restart_at: None,
+            startup_deadline: Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT),
         };
         worker.transition_to(WorkerLifecycleState::Starting)?;
         Ok(worker)
@@ -401,6 +404,7 @@ impl ManagedWorker {
                 .verify_ready(&envelope.worker_id, &ready)
                 .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
             self.transition_to(WorkerLifecycleState::Ready)?;
+            self.startup_deadline = None;
         } else if envelope.kind == "ready" {
             return Err(SupervisorError::HandshakeRejected(
                 "duplicate or unsolicited READY message".to_owned(),
@@ -597,16 +601,18 @@ impl ManagedWorker {
             return Ok(None);
         }
 
+        let startup_expired = self.lifecycle_state == WorkerLifecycleState::Starting
+            && self.startup_deadline.is_some_and(|deadline| deadline <= now);
         let response_expired = self
             .outstanding_requests
             .values()
             .any(|deadline| *deadline <= now);
-        let exit = if response_expired {
+        let exit = if startup_expired || response_expired {
             None
         } else {
             self.child.try_wait().map_err(SupervisorError::Wait)?
         };
-        if !response_expired && exit.is_none() {
+        if !startup_expired && !response_expired && exit.is_none() {
             return Ok(None);
         }
 
@@ -621,11 +627,14 @@ impl ManagedWorker {
         self.outstanding_requests.clear();
         self.initialize_correlation_id = None;
         self.next_restart_at = None;
+        self.startup_deadline = None;
         if self.lifecycle_state != WorkerLifecycleState::Exited {
             self.transition_to(WorkerLifecycleState::Exited)?;
         }
 
-        Ok(Some(if response_expired {
+        Ok(Some(if startup_expired {
+            WatchdogAction::StartupTimedOut
+        } else if response_expired {
             WatchdogAction::ResponseDeadlineExpired
         } else {
             WatchdogAction::ProcessExited
@@ -689,6 +698,7 @@ impl ManagedWorker {
                 self.stderr_tail = io.stderr_tail;
                 self.last_exit = None;
                 self.next_restart_at = None;
+                self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
                 Ok(Some(WatchdogAction::ProcessSpawned))
             }
             Err(error) => {
@@ -1085,6 +1095,7 @@ pub fn recovery_disposition(failure: WorkerFailureClass) -> RecoveryDisposition 
 pub enum WatchdogAction {
     ProcessExited,
     ResponseDeadlineExpired,
+    StartupTimedOut,
     RestartScheduled,
     /// A process was spawned; this is not READY.
     ProcessSpawned,
