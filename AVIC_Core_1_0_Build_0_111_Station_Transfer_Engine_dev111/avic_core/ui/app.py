@@ -37,7 +37,7 @@ from avic_core.commands import CommandManagerService, CommandRejected
 from avic_core.scheduling import ScheduleConflict, ScheduleError, ScheduleNotFound
 from fastapi.responses import HTMLResponse, Response
 from fastapi.encoders import jsonable_encoder
-from avic_core.network import (BacnetIpNetworkConfig, BacnetIpClient, DiscoveryPolicy, ModbusTcpClient, decode_registers, DeviceIdentityResolver, BacnetDeviceInspector)
+from avic_core.network import (ModbusTcpClient, decode_registers, DeviceIdentityResolver)
 from avic_core.network.interfaces import list_ipv4_interfaces, get_interface
 from avic_core.network import DiscoveryHistory, NetworkPlan, assess_deployment_binding, ping_ipv4
 
@@ -426,6 +426,12 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
     app.state.engineering_tree = EngineeringTreeService(app.state.core)
     app.state.graphics = GraphicsService(app.state.core)
     app.state.driver_manager = app.state.core.driver_manager
+    bacnet_worker_executable = os.environ.get("AVIC_BACNET_C_WORKER", "").strip()
+    if bacnet_worker_executable:
+        try:
+            app.state.driver_manager.register_bacnet_c_worker_command(bacnet_worker_executable)
+        except (OSError, ValueError) as exc:
+            raise RuntimeError("AVIC_BACNET_C_WORKER is configured but is not a valid executable") from exc
     app.state.fbd = FBDService(app.state.core)
     app.state.fbd_execution = app.state.core.fbd_execution
     app.state.process_shutdown_callback = None
@@ -1702,40 +1708,42 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                       if r.get("payload", {}).get("device_id") == device_id]
             if len(points) > 40:
                 raise ValueError("Опрос ограничен 40 точками за один запуск. Разбейте устройство на группы")
-            config = BacnetIpNetworkConfig(str(device.get("network_id") or "workbench-lan"),
-                adapter["name"], adapter["ipv4"], adapter["subnet_cidr"], udp_port=int(cfg.get("udp_port", 47808)))
-            results = []
-            with BacnetIpClient(config, DiscoveryPolicy(request_timeout_seconds=1.5, max_requests_per_second=2.0)) as client:
-                for row in points:
-                    payload = row.get("payload", {})
-                    native_point = str(payload.get("native_identity", ""))
-                    try:
-                        prefix, object_type, instance = native_point.split(":")[-3:]
-                        if prefix != "object":
-                            raise ValueError("unsupported native identity")
-                        obj_type, obj_instance = int(object_type), int(instance)
-                        value = client.read_property((address, int(cfg.get("udp_port", 47808))), device_instance,
-                            obj_type, obj_instance, 85, timeout_seconds=1.5)
-                        try:
-                            unit_code = client.read_property((address, int(cfg.get("udp_port", 47808))), device_instance,
-                                obj_type, obj_instance, 117, timeout_seconds=1.0)
-                            unit = {62: "°C", 64: "°F", 98: "%"}.get(unit_code, payload.get("unit", ""))
-                        except Exception:
-                            unit = payload.get("unit", "")
-                        point, version = app.state.core.repository.get(row["entity_id"], Point)
-                        point.unit = unit or point.unit
-                        point.update_value(value, PointQuality.GOOD)
-                        app.state.core.repository.save(point, expected_version=version)
-                        results.append({"point_id": point.id, "value": value, "unit": point.unit, "quality": "GOOD"})
-                    except Exception as exc:
-                        try:
-                            point, version = app.state.core.repository.get(row["entity_id"], Point)
-                            point.quality = PointQuality.BAD_COMMUNICATION
-                            point.timestamp = point.timestamp
-                            app.state.core.repository.save(point, expected_version=version)
-                        except Exception:
-                            pass
-                        results.append({"point_id": row["entity_id"], "quality": "COMM_LOST", "error": str(exc)})
+            bindings = []
+            for row in points:
+                point_payload = row.get("payload", {})
+                native_point = str(point_payload.get("native_identity", ""))
+                try:
+                    prefix, object_type, instance = native_point.split(":")[-3:]
+                    if prefix != "object":
+                        raise ValueError("unsupported native identity")
+                    bindings.append({
+                        "point_id": row["entity_id"], "object_type": int(object_type),
+                        "object_instance": int(instance), "unit": point_payload.get("unit", ""),
+                    })
+                except (IndexError, TypeError, ValueError) as exc:
+                    raise ValueError(f"Invalid BACnet point identity {native_point!r}: {exc}") from exc
+            results = app.state.driver_manager.read_bacnet_points_once(
+                interface_name=adapter["name"], interface_ipv4=adapter["ipv4"],
+                target_ipv4=address, udp_port=int(cfg.get("udp_port", 47808)),
+                device_instance=device_instance, bindings=bindings, timeout_seconds=1.5,
+            ) if bindings else []
+            by_point_id = {row["entity_id"]: row for row in points}
+            for result in results:
+                row = by_point_id[result["point_id"]]
+                try:
+                    point, version = app.state.core.repository.get(row["entity_id"], Point)
+                    if result.get("ok"):
+                        point.unit = result.get("unit") or point.unit
+                        quality = PointQuality(result.get("quality", "UNCERTAIN"))
+                        point.update_value(result.get("value"), quality)
+                        result["unit"] = point.unit
+                    else:
+                        point.quality = PointQuality.BAD_COMMUNICATION
+                    app.state.core.repository.save(point, expected_version=version)
+                except Exception as exc:
+                    result["ok"] = False
+                    result["quality"] = "COMM_LOST"
+                    result["error"] = f"{type(exc).__name__}: {exc}"[:512]
             app.state.core.audit.append(actor_id="local-engineer", action="device.point_values.read",
                 resource_type="device", resource_id=device_id,
                 details={"read_only": True, "points_read": sum(1 for x in results if x.get("quality") == "GOOD"),
@@ -1743,7 +1751,7 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
             return {"device_id": device_id, "mode": "read_only", "write_enabled": False, "results": results}
         except EntityNotFound as exc:
             raise HTTPException(status_code=404, detail="Устройство или драйвер не найдены") from exc
-        except (ValueError, OSError, TimeoutError) as exc:
+        except (ValueError, OSError, TimeoutError, RuntimeError) as exc:
             raise HTTPException(status_code=400, detail=f"Опрос значений не выполнен: {exc}") from exc
 
     @app.post("/api/projects", status_code=201)
@@ -1924,32 +1932,44 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
             raise HTTPException(status_code=400, detail="low_limit не может быть больше high_limit")
         try:
             adapter = get_interface(payload.interface_id)
-            config = BacnetIpNetworkConfig(payload.network_id, adapter["name"],
-                adapter["ipv4"], adapter["subnet_cidr"], udp_port=payload.udp_port)
-            policy = DiscoveryPolicy(request_timeout_seconds=payload.timeout_seconds)
-            with BacnetIpClient(config, policy) as client:
-                found = client.discover(payload.timeout_seconds, payload.low_limit, payload.high_limit)
-                diagnostics = dict(getattr(client, "last_discovery_diagnostics", {}))
-            diagnostics["interface_ipv4"] = adapter["ipv4"]
-            diagnostics["subnet_cidr"] = adapter["subnet_cidr"]
-            diagnostics["interface_mac"] = adapter.get("mac")
-            resolver = DeviceIdentityResolver()
+            native_result = app.state.driver_manager.discover_bacnet_network(
+                interface_name=adapter["name"], interface_ipv4=adapter["ipv4"],
+                udp_port=payload.udp_port, timeout_seconds=payload.timeout_seconds,
+                low_limit=payload.low_limit, high_limit=payload.high_limit, max_results=512,
+            )
+            found = native_result["devices"]
+            diagnostics = {
+                "response_count": native_result.get("response_count", len(found)),
+                "timeout_ms": native_result.get("timeout_ms"),
+                "interface_ipv4": adapter["ipv4"],
+                "subnet_cidr": adapter["subnet_cidr"],
+                "interface_mac": adapter.get("mac"),
+                "worker": "bacnet-c-worker",
+            }
             devices = []
-            for x in found:
-                identity = resolver.resolve(protocol="bacnet/ip", vendor_id=x.vendor_id)
-                devices.append({"device_instance": x.device_instance, "ip_address": x.source[0],
-                    "udp_port": x.source[1], "max_apdu": x.max_apdu, "segmentation": x.segmentation,
-                    "vendor_id": x.vendor_id, "manufacturer": identity.manufacturer,
-                    "manufacturer_source": identity.manufacturer_source,
-                    "identity_confidence": identity.confidence.value,
-                    "model_name": None, "model_status": "not_read"})
+            for item in found:
+                identity = item.get("identity", {}) if isinstance(item.get("identity"), dict) else {}
+                devices.append({
+                    "device_instance": item.get("device_instance"),
+                    "ip_address": item.get("ip"),
+                    "udp_port": item.get("port"),
+                    "max_apdu": item.get("max_apdu"),
+                    "segmentation": item.get("segmentation"),
+                    "vendor_id": item.get("vendor_id"),
+                    "manufacturer": identity.get("manufacturer", "UNKNOWN"),
+                    "manufacturer_source": identity.get("manufacturer_source", "unknown"),
+                    "identity_confidence": identity.get("confidence", "unknown"),
+                    "model_name": identity.get("model"),
+                    "model_status": "not_read" if not identity.get("model") else "resolved_from_evidence",
+                    "duplicate_device_instance": bool(item.get("duplicate_device_instance", False)),
+                })
             session = app.state.discovery_history.record_completed(network_id=payload.network_id,
                 protocol="BACnet/IP", devices=devices, diagnostics=diagnostics)
             return {"protocol": "BACnet/IP", "mode": "read_only", "write_enabled": False,
                 "interface": adapter, "count": len(found), "diagnostics": diagnostics, "devices": devices,
                 "session": {"session_id": session["session_id"], "state": session["state"],
                             "created_at": session["created_at"]}}
-        except (ValueError, OSError, TimeoutError) as exc:
+        except (ValueError, OSError, TimeoutError, RuntimeError) as exc:
             raise HTTPException(status_code=400, detail=f"BACnet Discovery не выполнен: {exc}") from exc
 
     @app.get("/api/network/discovery-sessions")
@@ -1974,21 +1994,19 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
             adapter = get_interface(payload.interface_id)
             if payload.address != payload.address.strip():
                 raise ValueError("invalid device address")
-            config = BacnetIpNetworkConfig(payload.network_id, adapter["name"],
-                adapter["ipv4"], adapter["subnet_cidr"], udp_port=payload.udp_port)
             target_address = ipaddress.ip_address(payload.address)
             if target_address.version != 4:
                 raise ValueError("BACnet/IP endpoint должен быть IPv4")
             # Explicit unicast inspection may reach a routed subnet through the host
             # routing table. Broadcast discovery remains limited to the selected LAN.
             routed_target = target_address not in ipaddress.ip_network(adapter["subnet_cidr"], strict=False)
-            policy = DiscoveryPolicy(request_timeout_seconds=payload.timeout_seconds,
-                                     max_requests_per_second=2.0)
-            with BacnetIpClient(config, policy) as client:
-                inspector = BacnetDeviceInspector(client)
-                result = inspector.inspect((payload.address, payload.udp_port),
-                    payload.device_instance, max_objects=payload.max_objects)
-            ident = result.device_identity
+            result = app.state.driver_manager.inspect_bacnet_device(
+                interface_name=adapter["name"], interface_ipv4=adapter["ipv4"],
+                target_ipv4=payload.address, udp_port=payload.udp_port,
+                device_instance=payload.device_instance,
+                timeout_seconds=payload.timeout_seconds, max_objects=payload.max_objects,
+            )
+            ident = result["device_identity"]
             resolver = DeviceIdentityResolver()
             resolved = resolver.resolve(protocol="bacnet/ip", vendor_id=ident.get("vendor_id"),
                 vendor_name=ident.get("vendor_name"), model_name=ident.get("model_name"),
@@ -2007,13 +2025,10 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                     "manufacturer_source": resolved.manufacturer_source,
                     "model_source": resolved.model_source, "confidence": resolved.confidence.value,
                     "property_errors": ident.get("property_errors", {})},
-                "objects": list(result.objects),
-                "point_snapshots": [{"object_type": x.object_identifier.type_name,
-                    "instance": x.object_identifier.instance, "native_identity": x.native_identity,
-                    "quality": x.quality, "properties": {k: {"value": v.value, "error": v.error}
-                        for k, v in x.properties.items()}} for x in result.point_snapshots],
-                "warnings": list(result.warnings), "object_count": len(result.objects)}
-        except (ValueError, OSError, TimeoutError) as exc:
+                "objects": list(result["objects"]),
+                "point_snapshots": list(result["point_snapshots"]),
+                "warnings": list(result["warnings"]), "object_count": result["object_count"]}
+        except (ValueError, OSError, TimeoutError, RuntimeError) as exc:
             raise HTTPException(status_code=400, detail=f"BACnet Object Discovery не выполнен: {exc}") from exc
 
     @app.post("/api/stations/{station_id}/devices/import-preview")
@@ -2059,12 +2074,13 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                 raise ValueError("BACnet/IP endpoint должен быть IPv4")
             # A manually addressed device may be routed. Direct unicast uses the
             # OS routing table; broadcast discovery itself remains local-subnet only.
-            config = BacnetIpNetworkConfig(payload.network_id, adapter["name"], adapter["ipv4"], adapter["subnet_cidr"], udp_port=payload.udp_port)
-            policy = DiscoveryPolicy(request_timeout_seconds=payload.timeout_seconds, max_requests_per_second=2.0)
-            with BacnetIpClient(config, policy) as client:
-                result = BacnetDeviceInspector(client).inspect((payload.address, 47808), payload.device_instance,
-                    max_objects=payload.max_objects)
-            ident = result.device_identity
+            result = app.state.driver_manager.inspect_bacnet_device(
+                interface_name=adapter["name"], interface_ipv4=adapter["ipv4"],
+                target_ipv4=payload.address, udp_port=payload.udp_port,
+                device_instance=payload.device_instance, timeout_seconds=2.0,
+                max_objects=payload.max_objects,
+            )
+            ident = result["device_identity"]
             resolved = DeviceIdentityResolver().resolve(protocol="bacnet/ip", vendor_id=ident.get("vendor_id"),
                 vendor_name=ident.get("vendor_name"), model_name=ident.get("model_name"),
                 device_type="BACnet Device", firmware_revision=ident.get("firmware_revision"))
@@ -2076,13 +2092,13 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                         "firmware_revision": "BACnet Device.Firmware_Revision" if ident.get("firmware_revision") else ""}},
                 "objects": [{"type_name": x["type_name"], "instance": x["instance"],
                     "object_name": x["object_name"], "native_identity": x["native_identity"]}
-                    for x in result.objects if int(x["object_type"]) in {0, 1, 2, 3, 4, 5, 17}]}
+                    for x in result["objects"] if int(x["object_type"]) in {0, 1, 2, 3, 4, 5, 17}]}
             return app.state.device_import.import_bacnet(payload.station_id, inspection,
                 payload.selected_native_ids, payload.import_all, payload.engineering_description,
                 payload.interface_id, payload.udp_port)
         except EntityNotFound as exc:
             raise HTTPException(status_code=404, detail="Станция не найдена") from exc
-        except (ValueError, OSError, TimeoutError) as exc:
+        except (ValueError, OSError, TimeoutError, RuntimeError) as exc:
             raise HTTPException(status_code=400, detail=f"Импорт устройства не выполнен: {exc}") from exc
 
 

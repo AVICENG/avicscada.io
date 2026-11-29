@@ -21,8 +21,8 @@ PROPERTY_IDS = {
     "reliability": 103,
     "status_flags": 111,
     "units": 117,
-    "vendor_id": 118,
-    "vendor_name": 119,
+    "vendor_id": 120,
+    "vendor_name": 121,
     "weekly_schedule": 123,
 }
 

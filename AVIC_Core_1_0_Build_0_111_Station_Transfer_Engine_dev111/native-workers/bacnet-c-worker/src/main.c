@@ -40,7 +40,7 @@ typedef struct {
     char driver_instance_id[129], worker_id[37];
     uint64_t generation, incoming_sequence, outgoing_sequence;
     int initialized, configured, started;
-    char host[64];
+    char host[64], interface_name[128], interface_ipv4[16];
     unsigned port, local_port, device_instance, timeout_ms;
 } worker_t;
 
@@ -206,11 +206,17 @@ static void reject_handler(BACNET_ADDRESS *src,uint8_t invoke,uint8_t reason) {
     if(address_match(&read_target,src)&&invoke==read_invoke_id){read_reject_reason=reason;read_state=-4;}
 }
 static int start_stack(worker_t *w) {
-    char port[16]; snprintf(port,sizeof(port),"%u",w->local_port);
+    char port[16], broadcast_port[16];
+    snprintf(port, sizeof(port), "%u", w->local_port);
+    snprintf(broadcast_port, sizeof(broadcast_port), "%u", w->port);
 #ifdef _WIN32
-    if(_putenv_s("BACNET_IP_PORT",port)!=0)return 0;
+    if (_putenv_s("BACNET_IP_PORT", port) != 0) return 0;
+    if (_putenv_s("BACNET_IP_BROADCAST_PORT", broadcast_port) != 0) return 0;
+    if (w->interface_ipv4[0] && _putenv_s("BACNET_IFACE", w->interface_ipv4) != 0) return 0;
 #else
-    if(setenv("BACNET_IP_PORT",port,1)!=0)return 0;
+    if (setenv("BACNET_IP_PORT", port, 1) != 0) return 0;
+    if (setenv("BACNET_IP_BROADCAST_PORT", broadcast_port, 1) != 0) return 0;
+    if (w->interface_name[0] && setenv("BACNET_IFACE", w->interface_name, 1) != 0) return 0;
 #endif
     Device_Set_Object_Instance_Number(BACNET_MAX_INSTANCE); Device_Init(NULL); address_init();
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_AM,discovery_i_am_handler);
@@ -433,18 +439,28 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
     if(!strcmp(kind,"initialize")){out_kind="initialized";out=json_pack("{s:s,s:i,s:s}","protocol","avic.driver.ipc","version",1,"worker_version","0.1.0");}
     else if(!strcmp(kind,"configure")){
         if(w->started||has_secret(p)){out=error_payload("INVALID_CONFIGURATION","Worker running or secret field supplied");}
-        else {const char *proto=strval(p,"protocol");const char *host=strval(p,"host");json_int_t port,local_port,dev,to;
+        else {const char *proto=strval(p,"protocol");const char *host=strval(p,"host");
+            const char *interface_name=strval(p,"interface_name");
+            const char *interface_ipv4=strval(p,"interface_ipv4");
+            json_int_t port,local_port,dev,to;
             if(!proto||strcmp(proto,"bacnet-ip")||!host||strlen(host)>=sizeof(w->host)||
+               (interface_name && strlen(interface_name)>=sizeof(w->interface_name))||
+               (interface_ipv4 && strlen(interface_ipv4)>=sizeof(w->interface_ipv4))||
+               ((interface_name==NULL)!=(interface_ipv4==NULL))||
                !intval(p,"port",&port)||port<1||port>65535||
                !intval(p,"local_port",&local_port)||local_port<1||local_port>65535||
                !intval(p,"device_instance",&dev)||dev<0||dev>BACNET_MAX_INSTANCE||
                !intval(p,"timeout_ms",&to)||to<100||to>30000){
-                out=error_payload("INVALID_CONFIGURATION","Expected bacnet-ip, IPv4 endpoint, remote port, local_port, device_instance and timeout_ms 100..30000");
+                out=error_payload("INVALID_CONFIGURATION","Expected bacnet-ip endpoint, local_port, device_instance, timeout_ms and optional interface pair");
             }else{BACNET_ADDRESS endpoint={0};
-                if (!parse_ipv4(host,(unsigned)port,&endpoint)) {
-                    out=error_payload("INVALID_CONFIGURATION","BACnet/IP host must be a valid IPv4 address");
+                if (!parse_ipv4(host,(unsigned)port,&endpoint) ||
+                    (interface_ipv4 && !parse_ipv4(interface_ipv4, (unsigned)port, &endpoint))) {
+                    out=error_payload("INVALID_CONFIGURATION","BACnet/IP host and interface_ipv4 must be valid IPv4 addresses");
                 } else {
-                    strcpy(w->host,host);w->port=(unsigned)port;w->local_port=(unsigned)local_port;w->device_instance=(unsigned)dev;w->timeout_ms=(unsigned)to;w->configured=1;
+                    strcpy(w->host,host);
+                    if (interface_name) strcpy(w->interface_name,interface_name);
+                    if (interface_ipv4) strcpy(w->interface_ipv4,interface_ipv4);
+                    w->port=(unsigned)port;w->local_port=(unsigned)local_port;w->device_instance=(unsigned)dev;w->timeout_ms=(unsigned)to;w->configured=1;
                     out_kind="configured";out=json_pack("{s:b,s:s}","configured",1,"protocol","bacnet-ip");
                 }
             }

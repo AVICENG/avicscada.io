@@ -5,28 +5,35 @@ from avic_core.ui import create_ui_app
 
 
 def test_bacnet_discovery_is_explicit_and_read_only(monkeypatch, tmp_path):
-    class FakeClient:
-        def __init__(self, config, policy):
-            assert config.udp_port == 47808
-            assert policy.allow_writes is False
-            self.last_discovery_diagnostics = {"received_udp_packets": 1, "valid_iam_packets": 1}
-        def __enter__(self): return self
-        def __exit__(self, *_): pass
-        def discover(self, timeout, low, high):
-            return [SimpleNamespace(device_instance=1001, source=("192.168.1.50", 47808),
-                                    max_apdu=1476, segmentation=3, vendor_id=5)]
-    monkeypatch.setattr(ui_app, "BacnetIpClient", FakeClient)
-    monkeypatch.setattr(ui_app, "get_interface", lambda name: {"id": "Ethernet", "name": "Ethernet", "ipv4": "192.168.1.10", "subnet_cidr": "192.168.1.0/24", "mac": "00:11:22:33:44:55"})
+    def fake_discover(self, **kwargs):
+        assert kwargs["interface_name"] == "Ethernet"
+        assert kwargs["interface_ipv4"] == "192.168.1.10"
+        return {
+            "response_count": 1, "timeout_ms": 3000,
+            "devices": [{
+                "device_instance": 1001, "ip": "192.168.1.50", "port": 47808,
+                "max_apdu": 1476, "segmentation": 3, "vendor_id": 5,
+                "duplicate_device_instance": False,
+                "identity": {"manufacturer": "Trend", "manufacturer_source": "bacnet_vendor_id",
+                    "model": None, "confidence": "high"},
+            }],
+        }
+
+    monkeypatch.setattr(ui_app.DriverManagerService, "discover_bacnet_network", fake_discover)
+    monkeypatch.setattr(ui_app, "get_interface", lambda name: {
+        "id": "Ethernet", "name": "Ethernet", "ipv4": "192.168.1.10",
+        "subnet_cidr": "192.168.1.0/24", "mac": "00:11:22:33:44:55",
+    })
     client = TestClient(create_ui_app(data_dir=str(tmp_path)))
     response = client.post("/api/network/bacnet/discover", json={
         "network_id": "lan1", "interface_id": "Ethernet"
     })
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     data = response.json()
     assert data["write_enabled"] is False
     assert data["devices"][0]["device_instance"] == 1001
-    assert data["diagnostics"]["valid_iam_packets"] == 1
-
+    assert data["diagnostics"]["response_count"] == 1
+    assert data["devices"][0]["manufacturer"] == "Trend"
 
 def test_modbus_api_performs_single_read_only_request(monkeypatch, tmp_path):
     class FakeClient:

@@ -98,7 +98,7 @@ BUILTIN_DRIVERS: tuple[DriverCatalogEntry, ...] = (
     DriverCatalogEntry(
         "knxnet-ip", "KNXnet/IP (EIB)", "KNXnet/IP",
         DriverLifecycle.READ_ONLY_TRANSPORT, True,
-        notes="Read-only KNXnet/IP tunnelling and passive GroupValue monitor with explicit group-address/DPT bindings; no GroupValueWrite transmit, ETS import or Routing yet. Python engine is retained; evaluate XKNX as the maintained protocol library before replacing the current transport implementation.",
+        notes="Explicit architecture exception: KNXnet/IP protocol engine remains Python. Read-only tunnelling and passive GroupValue monitor with explicit group-address/DPT bindings; no GroupValueWrite transmit, ETS import or Routing yet. XKNX may be evaluated as a Python library; do not migrate KNX to C/Rust without a separate architecture decision.",
         category=DriverCategory.BUILDING_AUTOMATION, license_feature="driver.knxnet-ip",
     ),
     DriverCatalogEntry(
@@ -135,7 +135,7 @@ BUILTIN_DRIVERS: tuple[DriverCatalogEntry, ...] = (
     _planned(
         "snmp", "SNMP", "SNMP v1/v2c/v3",
         DriverCategory.INDUSTRIAL,
-        "Read-only monitoring first; v3 authentication/privacy and trap/inform handling planned.",
+        "Planned C Worker (not implemented). SNMPv1/v2c compatibility and SNMPv3 authPriv; read-only GET/GETNEXT/GETBULK/WALK; Trap/Inform receiver; MIB/OID Browser and typed OID-to-Point import. No SNMP SET in first phase. Must run under Rust Supervisor with Windows/Linux CI, simulator, negative tests, sanitizers and hardware acceptance. Zabbix API is out of scope.",
     ),
     _planned(
         "haystack", "Project Haystack", "Haystack tagging/API",

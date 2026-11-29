@@ -5,30 +5,19 @@ from avic_core.ui import app as ui_module
 from avic_core.ui.app import create_ui_app
 
 
-class FakeBacnetClient:
-    def __init__(self, config, policy):
-        self.config = config
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return False
-
-    def read_property(self, address, device_instance, object_type, object_instance,
-                      property_id, timeout_seconds=None, array_index=None):
-        if property_id == 85:
-            return 22.75
-        if property_id == 117:
-            return 62
-        raise AssertionError(f"unexpected property id: {property_id}")
-
-
 def test_explicit_bacnet_read_updates_point_value_quality_and_timestamp(tmp_path, monkeypatch):
     monkeypatch.setattr(ui_module, "get_interface", lambda interface_id: {
         "name": "Ethernet", "ipv4": "10.10.10.100", "subnet_cidr": "10.10.10.0/24"
     })
-    monkeypatch.setattr(ui_module, "BacnetIpClient", FakeBacnetClient)
+    def fake_read_once(self, **kwargs):
+        assert kwargs["target_ipv4"] == "10.10.10.2"
+        assert kwargs["device_instance"] == 1001
+        assert kwargs["bindings"][0]["object_type"] == 0
+        assert kwargs["bindings"][0]["object_instance"] == 1
+        return [{"point_id": kwargs["bindings"][0]["point_id"], "ok": True,
+                 "value": 22.75, "unit": "°C", "quality": "GOOD"}]
+
+    monkeypatch.setattr(ui_module.DriverManagerService, "read_bacnet_points_once", fake_read_once)
     app = create_ui_app(data_dir=str(tmp_path))
     with TestClient(app) as client:
         project = client.post('/api/projects', json={'name': 'P'}).json()
