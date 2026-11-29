@@ -934,3 +934,106 @@ def test_compiled_c_worker_classifies_modbus_mei_exception_when_enabled():
             thread.join(timeout=2)
 
 
+
+
+def test_compiled_c_worker_reads_modbus_rtu_mei_device_identification_over_linux_pty_when_enabled():
+    import pytest
+    if os.name == "nt":
+        pytest.skip("Linux PTY MEI round-trip is exercised by the Linux native C job")
+    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    if not worker_path:
+        pytest.skip("C Worker binary is supplied only by the native C build job")
+
+    import os as os_module
+    import pty
+    import select
+    import time
+    import tty
+    from pathlib import Path
+    from avic_core.drivers.native_worker import NativeDriverWorker
+
+    master_fd, slave_fd = pty.openpty()
+    serial_port = os_module.ttyname(slave_fd)
+    tty.setraw(slave_fd)
+
+    def crc16(data: bytes) -> int:
+        crc = 0xFFFF
+        for byte in data:
+            crc ^= byte
+            for _ in range(8):
+                crc = (crc >> 1) ^ (0xA001 if crc & 1 else 0)
+        return crc
+
+    simulator_error = []
+
+    def simulator():
+        try:
+            ready, _, _ = select.select([master_fd], [], [], 5.0)
+            if not ready:
+                raise TimeoutError("RTU MEI simulator did not receive a request")
+            request = bytearray()
+            while len(request) < 7:
+                ready, _, _ = select.select([master_fd], [], [], 2.0)
+                if not ready:
+                    raise TimeoutError("RTU MEI request frame was truncated")
+                request.extend(os_module.read(master_fd, 7 - len(request)))
+            if (request[:5] != bytes((7, 0x2B, 0x0E, 1, 0))
+                    or crc16(request[:-2]) != int.from_bytes(request[-2:], "little")):
+                raise AssertionError(f"invalid RTU MEI request/CRC: {bytes(request).hex()}")
+
+            # Unit, function, MEI type, read code, conformity, more-follows,
+            # next-object-id, object-count, then object-id/length/value tuples.
+            body = (bytes((7, 0x2B, 0x0E, 1, 1, 0, 0, 3))
+                    + b"\x00\x0dACME Controls"
+                    + b"\x01\x06AHU-42"
+                    + b"\x02\x06v1.2.3")
+            response = body + crc16(body).to_bytes(2, "little")
+            time.sleep(0.05)
+            os_module.write(master_fd, response)
+        except Exception as exc:
+            simulator_error.append(exc)
+
+    thread = threading.Thread(target=simulator, daemon=True)
+    thread.start()
+    worker = NativeDriverWorker(
+        [str(Path(worker_path).resolve())],
+        installation_id="install-mei-rtu-pty", project_id="project-mei-rtu-pty",
+        station_id="station-mei-rtu-pty", driver_instance_id="driver-mei-rtu-pty",
+        generation=1, timeout_seconds=5.0,
+    )
+    try:
+        worker.start({
+            "protocol": "modbus-rtu", "serial_port": serial_port,
+            "baud_rate": 9600, "parity": "N", "data_bits": 8,
+            "stop_bits": 1, "unit_id": 7, "unit_ids": [7], "timeout": 1.5,
+        })
+        read_error = None
+        result = None
+        try:
+            result = worker.read_device_identification({
+                "protocol": "modbus-rtu", "serial_port": serial_port,
+                "baud_rate": 9600, "parity": "N", "data_bits": 8,
+                "stop_bits": 1, "unit_id": 7, "timeout_ms": 1500,
+                "read_code": 1,
+            })
+        except Exception as exc:
+            read_error = exc
+        thread.join(timeout=3.5)
+        assert not thread.is_alive(), "RTU MEI simulator did not terminate"
+        assert not simulator_error, f"RTU MEI simulator rejected traffic: {simulator_error!r}"
+        if read_error is not None:
+            raise read_error
+        assert result is not None
+        assert result["result"]["unit_id"] == 7
+        assert result["result"]["pages"] == 1
+        assert result["result"]["objects"] == [
+            {"object_id": 0, "value": "ACME Controls"},
+            {"object_id": 1, "value": "AHU-42"},
+            {"object_id": 2, "value": "v1.2.3"},
+        ]
+    finally:
+        worker.close()
+        thread.join(timeout=1.0)
+        os_module.close(slave_fd)
+        os_module.close(master_fd)
+
