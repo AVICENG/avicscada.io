@@ -12,6 +12,7 @@
 4. Mailbox ограничен 128 кадрами и 4 MiB; переполнение приводит к изоляции только соответствующего Worker.
 5. При restart mailbox и счётчик байтов очищаются, чтобы кадры предыдущей generation не попадали потребителям.
 6. Обработка тайм-аута оставлена watchdog recovery path; malformed/untrusted IPC переводит Worker в quarantine.
+7. Добавлен тест: watchdog принимает валидный async sample, сохраняет его в общий mailbox, `receive_frame` получает тот же кадр; teardown очищает mailbox.
 
 ## Важные границы
 
