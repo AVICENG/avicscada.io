@@ -38,3 +38,8 @@
 ## Проверки DEV335
 
 Ожидаемые CI: rustfmt, Rust tests, Clippy на Linux и Windows; полный AVIC Core CI.
+
+
+## Дополнительная регрессия Modbus READY
+
+В AVIC Core CI обнаружен устаревший ожидаемый идентификатор в native C Modbus READY тесте: тест ожидал `modbus`, тогда как negotiated catalog ID TCP-драйвера — `modbus-tcp` (RTU использует `modbus-rtu`). Тест исправлен на конкретный catalog ID; поведение Worker не менялось. Требуется повторный прогон упавших C libmodbus jobs.
