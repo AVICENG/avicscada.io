@@ -18,10 +18,10 @@
 
 ## Проверки
 
-- Изменение внесено в Rust Supervisor crate.
-- GitHub Actions для нового commit обязателен: Linux + Windows, `cargo fmt --check`, `cargo test --all-targets`, `cargo clippy --all-targets -- -D warnings`.
-- Полная AVIC Core Python/C regression matrix также обязательна.
-- На момент записи журнала CI для commit ещё не подтверждён. Успешное прохождение теста не заявляется.
+- GitHub Actions Rust Supervisor CI run #31 / ID `46283740095` на commit `e91e2b66bcb5d81cb70e26c07cd92d788e532ae9` завершился **success** на Linux и Windows.
+- Linux: `cargo fmt --check` PASS; `cargo test --all-targets` — **21 passed, 0 failed, 2 ignored**; Clippy PASS.
+- Windows 2025: `cargo fmt --check` PASS; `cargo test --all-targets` — **24 passed, 0 failed, 2 ignored**; Clippy PASS.
+- Полная AVIC Core Python/C regression matrix run #1300 / ID `46283740127` запущена отдельно и на момент обновления журнала ещё ожидает выполнения. Её результат не переносится из Rust CI.
 
 ## Ограничения
 
