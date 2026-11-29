@@ -743,7 +743,7 @@ def test_compiled_c_worker_reads_modbus_mei_device_identification_when_enabled()
                 header = recv_exact(self.request, 7)
                 tid, protocol_id = header[:2], header[2:4]
                 length, unit_id = int.from_bytes(header[4:6], "big"), header[6]
-                if protocol_id != b"\x00\x00" or length != 6:
+                if protocol_id != b"\x00\x00" or length != 5:
                     return
                 pdu = recv_exact(self.request, length - 1)
                 if pdu != b"\x2b\x0e\x01\x00":
