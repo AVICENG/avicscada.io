@@ -19,6 +19,7 @@ from avic_core.drivers.binding_contracts import (
 )
 from avic_core.drivers.bacnet_c_worker_adapter import BacnetCWorkerPointAdapter
 from avic_core.drivers.bacnet_c_worker_discovery import BacnetCWorkerDiscovery
+from avic_core.drivers.bacnet_c_worker_inspector import BacnetCWorkerInspector
 from avic_core.drivers.knx_adapter import KnxPointAdapter, KnxPointBinding
 from avic_core.drivers.mqtt_c_worker_adapter import MqttCWorkerPointAdapter
 from avic_core.network.knx_tunneling import KnxTunnelingSession
@@ -170,6 +171,28 @@ class DriverManagerService:
         return discovery.discover(
             low_limit=low_limit, high_limit=high_limit, max_results=max_results,
         )
+
+    def inspect_bacnet_device(
+        self, *, interface_name: str, interface_ipv4: str, target_ipv4: str,
+        udp_port: int, device_instance: int, timeout_seconds: float = 2.0,
+        max_objects: int = 512,
+    ) -> dict:
+        """Read BACnet device identity/Object_List through C; never write."""
+        with self._lock:
+            command = self._bacnet_c_worker_command
+        if not command:
+            raise RuntimeError(
+                "BACnet C Worker is not registered; Python protocol fallback is disabled"
+            )
+        inspector = BacnetCWorkerInspector(
+            worker_command=[command],
+            installation_id=sha256(str(self.core.paths.root.resolve()).encode("utf-8")).hexdigest(),
+            interface_name=interface_name, interface_ipv4=interface_ipv4,
+            target_ipv4=target_ipv4, udp_port=udp_port,
+            device_instance=device_instance, timeout_seconds=timeout_seconds,
+            max_objects=max_objects,
+        )
+        return inspector.inspect()
 
     def register_mqtt_c_worker_command(self, executable: str) -> str:
         """Register the administrator-selected Paho MQTT C Worker binary."""
