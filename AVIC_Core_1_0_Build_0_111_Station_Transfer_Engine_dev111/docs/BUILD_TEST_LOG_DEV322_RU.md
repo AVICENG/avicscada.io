@@ -21,8 +21,12 @@ PR: #37
 
 - Изменение записано в commit `fac7111e6d35b30ce8e4a07bb84d0adc2c3d93e5`.
 - PR #37 открыт как Draft.
-- Обязательные Rust CI Linux + Windows (fmt, cargo test, clippy) ожидаются; до получения результатов тесты не объявляются пройденными.
-- Локальный cargo запуск из этой сессии не выполнялся.
+- GitHub Actions Rust Supervisor CI run #32 / ID `46285258053` завершился **success** на Linux и Windows.
+- Linux: `cargo fmt -- --check` PASS; `cargo test --all-targets` — **22 passed, 0 failed, 2 ignored**; Clippy PASS.
+- Windows 2025: `cargo fmt -- --check` PASS; `cargo test --all-targets` — **25 passed, 0 failed, 2 ignored**; Clippy PASS.
+- Новый regression test `inbound_queue_overflow_is_nonblocking_and_marks_worker_fault` прошёл на обеих платформах.
+- Полная AVIC Core Python/C CI run #32 / ID `46285258050` на момент обновления ещё pending; её результат не подменяется результатом Rust CI.
+- Локальный cargo запуск из этой сессии не выполнялся; использованы именно GitHub Actions результаты.
 
 ## Ограничения и следующие шаги
 
