@@ -614,19 +614,13 @@ impl ManagedWorker {
         if self.lifecycle_state == WorkerLifecycleState::Quarantined {
             return Ok(());
         }
-        if self
-            .child
-            .try_wait()
-            .map_err(SupervisorError::Wait)?
-            .is_none()
-        {
-            if let Some(containment) = self.containment.as_ref() {
-                containment
-                    .terminate(&mut self.child)
-                    .map_err(SupervisorError::Stop)?;
-            } else {
-                self.child.kill().map_err(SupervisorError::Stop)?;
-            }
+        let process_exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
+        if let Some(containment) = self.containment.as_ref() {
+            containment
+                .terminate(&mut self.child)
+                .map_err(SupervisorError::Stop)?;
+        } else if process_exit.is_none() {
+            self.child.kill().map_err(SupervisorError::Stop)?;
         }
         // Mark quarantine before joining I/O threads. Even if cleanup hits its
         // bounded join deadline, the watchdog must never restart an untrusted Worker.
@@ -702,14 +696,12 @@ impl ManagedWorker {
             return Ok(None);
         }
 
-        if exit.is_none() {
-            if let Some(containment) = self.containment.as_ref() {
-                containment
-                    .terminate(&mut self.child)
-                    .map_err(SupervisorError::Stop)?;
-            } else {
-                self.child.kill().map_err(SupervisorError::Stop)?;
-            }
+        if let Some(containment) = self.containment.as_ref() {
+            containment
+                .terminate(&mut self.child)
+                .map_err(SupervisorError::Stop)?;
+        } else if exit.is_none() {
+            self.child.kill().map_err(SupervisorError::Stop)?;
         }
         self.containment.take();
         self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
