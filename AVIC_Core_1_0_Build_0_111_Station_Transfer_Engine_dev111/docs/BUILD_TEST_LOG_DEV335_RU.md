@@ -13,7 +13,7 @@
 1. Добавлен ограниченный startup deadline — 10 секунд от запуска процесса.
 2. Таймер устанавливается как при первом старте, так и после каждого watchdog spawn.
 3. Только корректный READY, прошедший проверку identity, capabilities, generation, sequence и correlation, снимает startup deadline и переводит Worker в Ready.
-4. При истечении срока watchdog изолирует дерево процесса, закрывает I/O, фиксирует `StartupTimedOut` и планирует bounded backoff через единый recovery path.
+4. При истечении срока watchdog изолирует дерево процесса, закрывает I/O, фиксирует `StartupTimedOut`; `WorkerFailureClass::StartupTimeout` классифицируется как `RestartWithBackoff` и проходит через единый bounded recovery path.
 5. После повторного запуска Worker снова находится в Starting и обязан пройти новый READY handshake.
 6. Добавлен тест: зависший Worker восстанавливается отдельно, соседний Worker не затрагивается и остаётся Starting.
 
