@@ -11,6 +11,13 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
@@ -402,6 +409,105 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
 }
 
 
+
+static int modbus_socket_read_exact(int fd, uint8_t *buffer, size_t length,
+                                    int timeout_ms) {
+    size_t done = 0;
+    while (done < length) {
+        fd_set read_set;
+        FD_ZERO(&read_set);
+#ifdef _WIN32
+        SOCKET socket_fd = (SOCKET)(uintptr_t)fd;
+        FD_SET(socket_fd, &read_set);
+#else
+        FD_SET(fd, &read_set);
+#endif
+        struct timeval timeout = {
+            .tv_sec = timeout_ms / 1000,
+            .tv_usec = (timeout_ms % 1000) * 1000
+        };
+#ifdef _WIN32
+        int ready = select(0, &read_set, NULL, NULL, &timeout);
+#else
+        int ready = select(fd + 1, &read_set, NULL, NULL, &timeout);
+#endif
+        if (ready <= 0) return 0;
+#ifdef _WIN32
+        int received = recv(socket_fd, (char *)buffer + done,
+                            (int)(length - done), 0);
+#else
+        ssize_t received = recv(fd, buffer + done, length - done, 0);
+#endif
+        if (received <= 0) return 0;
+        done += (size_t)received;
+    }
+    return 1;
+}
+
+static uint16_t modbus_rtu_crc16(const uint8_t *data, size_t length) {
+    uint16_t crc = 0xFFFF;
+    for (size_t i = 0; i < length; ++i) {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; ++bit)
+            crc = (crc & 1u) ? (uint16_t)((crc >> 1) ^ 0xA001u)
+                             : (uint16_t)(crc >> 1);
+    }
+    return crc;
+}
+
+/* Receive one complete MEI response without libmodbus's fixed-length
+ * confirmation parser (which treats byte 2B/0E as a byte-count response). */
+static int receive_mei_response(worker_t *w, uint8_t *response,
+                                size_t capacity, int *response_length) {
+    int fd = modbus_get_socket(w->modbus);
+    if (fd < 0) return 0;
+    if (strcmp(w->protocol, "modbus-tcp") == 0) {
+        uint8_t mbap[7];
+        if (!modbus_socket_read_exact(fd, mbap, sizeof(mbap), w->timeout_ms))
+            return 0;
+        uint16_t length = (uint16_t)(((uint16_t)mbap[4] << 8) | mbap[5]);
+        if (mbap[2] != 0 || mbap[3] != 0 || length < 2
+            || length > capacity || mbap[0] != 0 || mbap[1] != 0)
+            return 0;
+        response[0] = mbap[6];
+        if (!modbus_socket_read_exact(fd, response + 1, length - 1,
+                                      w->timeout_ms))
+            return 0;
+        *response_length = (int)length;
+        return 1;
+    }
+
+    /* RTU MEI fixed header is unit/function/MEI/read-code/conformity/
+       more-follows/next-object/object-count, followed by object tuples + CRC. */
+    if (capacity < 10 || !modbus_socket_read_exact(fd, response, 8,
+                                                   w->timeout_ms))
+        return 0;
+    size_t used = 8;
+    uint8_t count = response[7];
+    for (uint8_t i = 0; i < count; ++i) {
+        if (used + 2u + 2u > capacity
+            || !modbus_socket_read_exact(fd, response + used, 2,
+                                         w->timeout_ms))
+            return 0;
+        uint8_t value_length = response[used + 1];
+        used += 2;
+        if (used + value_length + 2u > capacity
+            || !modbus_socket_read_exact(fd, response + used, value_length,
+                                         w->timeout_ms))
+            return 0;
+        used += value_length;
+    }
+    if (!modbus_socket_read_exact(fd, response + used, 2, w->timeout_ms))
+        return 0;
+    uint16_t expected_crc = modbus_rtu_crc16(response, used);
+    uint16_t actual_crc = (uint16_t)(response[used]
+                            | ((uint16_t)response[used + 1] << 8));
+    if (expected_crc != actual_crc) return 0;
+    used += 2;
+    *response_length = (int)used;
+    return 1;
+}
+
 /* Read-only Modbus Encapsulated Interface Transport: Read Device Identification. */
 static json_t *handle_device_identification(worker_t *w, json_t *payload,
                                             const char **kind) {
@@ -456,13 +562,13 @@ static json_t *handle_device_identification(worker_t *w, json_t *payload,
             char message[128]; snprintf(message, sizeof(message), "MEI send failed (errno=%d)", err);
             *kind = "read_error"; return error_payload("MODBUS_DEVICE_ID_FAILED", message);
         }
-        int received = modbus_receive_confirmation(w->modbus, response);
-        if (received < 0) {
+        int received = 0;
+        if (!receive_mei_response(w, response, sizeof(response), &received)) {
             int err = errno; close_modbus(w); json_decref(objects);
-            char message[128]; snprintf(message, sizeof(message), "MEI receive failed (errno=%d)", err);
+            char message[128]; snprintf(message, sizeof(message), "MEI full-frame receive/CRC failed (errno=%d)", err);
             *kind = "read_error"; return error_payload("MODBUS_DEVICE_ID_FAILED", message);
         }
-        int header = modbus_get_header_length(w->modbus);
+        int header = 1;
         int end = received - (strcmp(w->protocol, "modbus-rtu") == 0 ? 2 : 0);
         if (header < 1 || end < header + 2 || response[header] != 0x2B) {
             close_modbus(w); json_decref(objects); *kind = "read_error";
