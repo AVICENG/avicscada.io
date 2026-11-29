@@ -75,3 +75,11 @@ DEV319.2 test fixture correction: ModbusReadInput is shared by read/identify rou
 - Константа удалена. Device type теперь UNKNOWN, пока адаптер не получит реальное подтверждённое поле от устройства.
 - Добавлен API regression test: пустой MEI object map возвращает manufacturer/model null, per-field confidence UNKNOWN и пустой evidence list.
 - Требуется CI на новом HEAD; никаких предположений о производителе/модели по самому факту Modbus TCP не делается.
+
+
+## DEV319.5 — OUI не подменяет производителя устройства
+
+- Исправлено: совпадение IEEE OUI больше не присваивает имя производителя сетевого интерфейса полю производителя контроллера.
+- OUI формирует только `network_interface_vendor` со статусом `INFERRED`; manufacturer и его confidence остаются UNKNOWN без независимого подтверждения от протокола/устройства.
+- Добавлены/изменены регрессионные тесты на оба случая.
+- CI PR #34 для новой ревизии должен подтвердить Python 3.11–3.13 на Linux и Windows; до результата статус проверки — ожидается.
