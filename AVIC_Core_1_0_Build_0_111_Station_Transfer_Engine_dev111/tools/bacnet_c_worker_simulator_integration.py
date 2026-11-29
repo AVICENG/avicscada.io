@@ -111,6 +111,48 @@ def assert_worker_rejects_stale_generation(worker: Path) -> None:
             process.wait(timeout=5)
 
 
+def assert_worker_rejects_replayed_sequence(worker: Path) -> None:
+    """The C Worker must reject duplicate inbound sequence numbers."""
+    scope = {
+        "installation_id": "install-sequence-negative",
+        "project_id": "project-sequence-negative",
+        "station_id": "station-sequence-negative",
+        "driver_instance_id": "driver-sequence-negative",
+        "worker_id": str(uuid4()),
+        "generation": 1,
+    }
+    process = subprocess.Popen(
+        [str(worker)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, bufsize=0,
+    )
+    try:
+        initialized = exchange(process, scope, 1, "initialize", {})
+        if initialized.get("kind") != "initialized":
+            raise RuntimeError(f"sequence fixture failed to initialize: {initialized}")
+        replay = {
+            "contract": "avic.driver.ipc", "version": 1,
+            "message_id": str(uuid4()), "kind": "configure", "sequence": 1,
+            "correlation_id": None, **scope, "payload": {},
+        }
+        body = json.dumps(replay, separators=(",", ":")).encode("utf-8")
+        assert process.stdin is not None
+        process.stdin.write(struct.pack(">I", len(body)) + body)
+        process.stdin.flush()
+        process.stdin.close()
+        exit_code = process.wait(timeout=5)
+        if exit_code != 3:
+            stderr = process.stderr.read().decode("utf-8", "replace") if process.stderr else ""
+            raise RuntimeError(
+                f"replayed sequence was not rejected (exit={exit_code}): {stderr[-2000:]}"
+            )
+        if process.stdout is not None and process.stdout.read():
+            raise RuntimeError("C Worker emitted a response to a replayed IPC sequence")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--server", required=True, type=Path)
@@ -122,6 +164,8 @@ def main() -> int:
 
     assert_worker_rejects_stale_generation(worker)
     print("actual_c_worker_stale_generation_rejection=passed")
+    assert_worker_rejects_replayed_sequence(worker)
+    print("actual_c_worker_replayed_sequence_rejection=passed")
 
     iface, local_ipv4 = local_interface()
     server_env = os.environ.copy()
