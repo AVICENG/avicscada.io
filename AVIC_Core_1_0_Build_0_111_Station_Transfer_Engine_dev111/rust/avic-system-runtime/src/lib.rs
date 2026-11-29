@@ -943,7 +943,9 @@ pub enum WatchdogAction {
     ResponseDeadlineExpired,
     RestartScheduled,
     Restarted,
+    RestartAttemptFailed,
     RestartLimitReached,
+    Fault,
 }
 
 /// A bounded, per-Worker observation from one watchdog cycle.
@@ -1308,7 +1310,7 @@ impl WorkerSupervisor {
                 Err(error) => {
                     events.push(WatchdogEvent {
                         worker_id: id.clone(),
-                        action: WatchdogAction::RestartLimitReached,
+                        action: WatchdogAction::Fault,
                         detail: Some(format!("watchdog observation failed: {error}")),
                     });
                     continue;
@@ -1322,11 +1324,18 @@ impl WorkerSupervisor {
                     detail: None,
                 }),
                 Ok(None) => {}
-                Err(error) => events.push(WatchdogEvent {
-                    worker_id: id,
-                    action: WatchdogAction::RestartScheduled,
-                    detail: Some(format!("Worker restart attempt failed; retry remains scheduled: {error}")),
-                }),
+                Err(error) => {
+                    let action = if worker.lifecycle_state == WorkerLifecycleState::FailedLockout {
+                        WatchdogAction::RestartLimitReached
+                    } else {
+                        WatchdogAction::RestartAttemptFailed
+                    };
+                    events.push(WatchdogEvent {
+                        worker_id: id,
+                        action,
+                        detail: Some(format!("Worker restart attempt failed: {error}")),
+                    });
+                },
             }
         }
         events
