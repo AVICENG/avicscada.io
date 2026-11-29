@@ -98,3 +98,16 @@ DEV336 implementation нельзя считать завершённым, пок
 ## Текущая реализация и ограничения
 
 Это архитектурный аудит и решение по контракту, а не реализация heartbeat. В DEV335 heartbeat отсутствует. Текущий Python `NativeDriverWorker` по-прежнему владеет реальными C Worker процессами; Rust Supervisor пока не интегрирован в DriverManager. Не заявлять production readiness.
+
+
+## DEV338 — реализация heartbeat в C Workers
+
+В трёх C Workers добавлен общий IPC command contract:
+- request: `kind=heartbeat`, payload `{heartbeat_version: 1, nonce: <1..64 chars>}`;
+- response: `kind=heartbeat_ack`, correlation_id равен message_id запроса, payload echo `heartbeat_version` и nonce;
+- обработка выполняется главным IPC command loop каждого процесса, а не отдельным heartbeat thread;
+- heartbeat разрешён только после успешного Supervisor READY negotiation (`handshake_version=1` и допустимый catalog driver_id);
+- legacy Python initialize не включает heartbeat и не получает ложное подтверждение;
+- heartbeat не выполняет сетевые операции к контроллеру/брокеру, не меняет point quality и не подтверждает доступность устройства.
+
+Реализация DEV338 пока только на стороне C Workers и smoke tests. Rust Supervisor ещё не формирует heartbeat request, не планирует период и не ведёт lease. Поэтому end-to-end heartbeat пока НЕ включён.
