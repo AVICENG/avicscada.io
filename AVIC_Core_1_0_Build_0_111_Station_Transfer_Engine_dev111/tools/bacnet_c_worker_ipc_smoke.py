@@ -72,7 +72,13 @@ def ready_handshake(executable: Path, scope: dict, env: dict) -> None:
         assert heartbeat_ack["payload"] == {
             "heartbeat_version": 1, "nonce": "bacnet-heartbeat-1",
         }
-        stopped = exchange(process, scope, 3, "shutdown", {})
+        invalid_heartbeat = exchange(
+            process, scope, 3, "heartbeat",
+            {"heartbeat_version": 1, "nonce": "not a valid nonce"},
+        )
+        assert invalid_heartbeat["kind"] == "error"
+        assert invalid_heartbeat["payload"]["code"] == "INVALID_HEARTBEAT"
+        stopped = exchange(process, scope, 4, "shutdown", {})
         assert stopped["kind"] == "status" and stopped["payload"]["shutdown"] is True
         process.stdin.close()
         if process.wait(timeout=5) != 0:
