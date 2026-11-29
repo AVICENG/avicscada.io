@@ -1,0 +1,213 @@
+"""Bounded read-only BACnet device inspection through the native C Worker."""
+from __future__ import annotations
+
+import ipaddress
+import socket
+import time
+from typing import Any, Callable
+from uuid import uuid4
+
+from avic_core.drivers.native_worker import NativeDriverWorker
+
+
+DEVICE_PROPERTIES = {
+    "object_name": 77,
+    "vendor_id": 118,
+    "vendor_name": 119,
+    "model_name": 70,
+    "firmware_revision": 44,
+}
+POINT_PROPERTIES = {
+    "object_name": 77,
+    "description": 28,
+    "present_value": 85,
+    "units": 117,
+    "status_flags": 111,
+    "reliability": 103,
+    "out_of_service": 81,
+}
+SCHEDULE_PROPERTIES = {
+    "object_name": 77,
+    "description": 28,
+    "present_value": 85,
+    "weekly_schedule": 123,
+    "exception_schedule": 38,
+    "effective_period": 32,
+}
+
+
+class BacnetCWorkerInspector:
+    """One-shot unicast inspector. It has no BACnet write operation."""
+
+    def __init__(
+        self, *, worker_command: list[str] | tuple[str, ...],
+        installation_id: str, interface_name: str, interface_ipv4: str,
+        target_ipv4: str, udp_port: int, device_instance: int,
+        timeout_seconds: float = 2.0, max_objects: int = 512,
+        worker_factory: Callable[..., Any] = NativeDriverWorker,
+        request_interval_seconds: float = 0.5,
+    ) -> None:
+        if not worker_command:
+            raise ValueError("BACnet C Worker executable is not registered")
+        try:
+            self.interface_ipv4 = str(ipaddress.IPv4Address(interface_ipv4))
+            self.target_ipv4 = str(ipaddress.IPv4Address(target_ipv4))
+        except ipaddress.AddressValueError as exc:
+            raise ValueError("BACnet inspection requires valid IPv4 addresses") from exc
+        if not interface_name or not installation_id:
+            raise ValueError("Installation and network interface are required")
+        if isinstance(udp_port, bool) or not isinstance(udp_port, int) or not 1 <= udp_port <= 65535:
+            raise ValueError("BACnet UDP port must be between 1 and 65535")
+        if isinstance(device_instance, bool) or not isinstance(device_instance, int) or not 0 <= device_instance <= 4_194_303:
+            raise ValueError("Invalid BACnet Device Instance")
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or not 0.2 <= float(timeout_seconds) <= 5.0:
+            raise ValueError("BACnet inspection timeout must be between 0.2 and 5 seconds")
+        if isinstance(max_objects, bool) or not isinstance(max_objects, int) or not 1 <= max_objects <= 4096:
+            raise ValueError("max_objects must be between 1 and 4096")
+        if not 0.0 <= float(request_interval_seconds) <= 5.0:
+            raise ValueError("request interval must be between 0 and 5 seconds")
+        self.command = tuple(worker_command)
+        self.installation_id = installation_id
+        self.interface_name = interface_name
+        self.udp_port = udp_port
+        self.device_instance = device_instance
+        self.timeout_ms = int(float(timeout_seconds) * 1000)
+        self.max_objects = max_objects
+        self.worker_factory = worker_factory
+        self.request_interval_seconds = float(request_interval_seconds)
+
+    @staticmethod
+    def _local_udp_port(excluded_port: int) -> int:
+        for _ in range(8):
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.bind(("0.0.0.0", 0))
+                candidate = int(sock.getsockname()[1])
+            if candidate != excluded_port:
+                return candidate
+        raise OSError("Unable to reserve a BACnet inspection UDP port")
+
+    def inspect(self) -> dict[str, Any]:
+        worker = self.worker_factory(
+            self.command, installation_id=self.installation_id,
+            project_id=str(uuid4()), station_id=str(uuid4()),
+            driver_instance_id=str(uuid4()), generation=1,
+            timeout_seconds=max(8.0, self.timeout_ms / 1000.0 * 2.0 + 2.0),
+        )
+        config = {
+            "protocol": "bacnet-ip", "host": self.target_ipv4,
+            "port": self.udp_port, "local_port": self._local_udp_port(self.udp_port),
+            "device_instance": self.device_instance, "timeout_ms": self.timeout_ms,
+            "interface_name": self.interface_name,
+            "interface_ipv4": self.interface_ipv4,
+        }
+        last_request = 0.0
+
+        def read(object_type: int, object_instance: int, property_id: int,
+                 array_index: int | None = None) -> Any:
+            nonlocal last_request
+            delay = self.request_interval_seconds - (time.monotonic() - last_request)
+            if last_request and delay > 0:
+                time.sleep(delay)
+            request = {
+                "host": self.target_ipv4, "device_instance": self.device_instance,
+                "object_type": object_type, "object_instance": object_instance,
+                "property_id": property_id, "timeout_ms": self.timeout_ms,
+            }
+            if array_index is not None:
+                request["array_index"] = array_index
+            try:
+                response = worker.read(request)
+            finally:
+                last_request = time.monotonic()
+            typed = response.get("typed_value") if isinstance(response, dict) else None
+            if not isinstance(typed, dict) or "value_type" not in typed:
+                raise RuntimeError("BACnet C Worker returned malformed typed value")
+            return typed.get("value")
+
+        try:
+            worker.start(config)
+            identity: dict[str, Any] = {"device_instance": self.device_instance}
+            identity_errors: dict[str, str] = {}
+            for name, property_id in DEVICE_PROPERTIES.items():
+                try:
+                    identity[name] = read(8, self.device_instance, property_id)
+                except Exception as exc:
+                    identity[name] = None
+                    identity_errors[name] = f"{type(exc).__name__}: {exc}"[:512]
+            if identity_errors:
+                identity["property_errors"] = identity_errors
+
+            count = read(8, self.device_instance, 76, 0)
+            if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= self.max_objects:
+                raise ValueError(
+                    f"Invalid or excessive BACnet Object_List count: {count!r}; limit={self.max_objects}"
+                )
+
+            objects: list[dict[str, Any]] = []
+            snapshots: list[dict[str, Any]] = []
+            warnings: list[str] = []
+            for index in range(1, count + 1):
+                try:
+                    oid = read(8, self.device_instance, 76, index)
+                    if not isinstance(oid, dict):
+                        raise ValueError("Object_List item is not an ObjectIdentifier")
+                    object_type = oid.get("object_type")
+                    instance = oid.get("object_instance")
+                    if (isinstance(object_type, bool) or not isinstance(object_type, int)
+                        or not 0 <= object_type < 1024
+                        or isinstance(instance, bool) or not isinstance(instance, int)
+                        or not 0 <= instance <= 4_194_303):
+                        raise ValueError("Object_List item contains an invalid ObjectIdentifier")
+                except Exception as exc:
+                    raise ValueError(f"Invalid Object_List item at index {index}: {exc}") from exc
+
+                type_name = {
+                    0: "analog-input", 1: "analog-output", 2: "analog-value",
+                    3: "binary-input", 4: "binary-output", 5: "binary-value",
+                    8: "device", 13: "multi-state-input", 14: "multi-state-output",
+                    17: "schedule", 19: "trend-log",
+                }.get(object_type, f"unknown-{object_type}")
+                native_id = f"bacnet:object:{object_type}:{instance}"
+                object_name = None
+                try:
+                    object_name = read(object_type, instance, 77)
+                except Exception as exc:
+                    warnings.append(f"{native_id}: Object_Name unavailable: {exc}")
+                objects.append({
+                    "object_type": object_type, "type_name": type_name,
+                    "instance": instance, "native_identity": native_id,
+                    "object_name": object_name,
+                })
+
+                property_map = SCHEDULE_PROPERTIES if object_type == 17 else POINT_PROPERTIES
+                if object_type not in (0, 1, 2, 3, 4, 5, 17):
+                    continue
+                properties: dict[str, dict[str, Any]] = {}
+                for name, property_id in property_map.items():
+                    try:
+                        value = object_name if name == "object_name" else read(object_type, instance, property_id)
+                        properties[name] = {"value": value, "error": None}
+                    except Exception as exc:
+                        properties[name] = {"value": None, "error": f"{type(exc).__name__}: {exc}"[:512]}
+                pv = properties.get("present_value", {})
+                reliability = properties.get("reliability", {})
+                flags = properties.get("status_flags", {})
+                quality = "unknown"
+                if pv.get("error") is None and "present_value" in properties:
+                    quality = "good"
+                    if reliability.get("error") is None and reliability.get("value") not in (None, 0, "no-fault-detected"):
+                        quality = "unreliable"
+                    if flags.get("error") is None and flags.get("value") not in (None, [False, False, False, False]):
+                        quality = "flagged"
+                snapshots.append({
+                    "object_type": type_name, "instance": instance,
+                    "native_identity": native_id, "quality": quality,
+                    "properties": properties,
+                })
+            return {
+                "device_identity": identity, "objects": objects,
+                "point_snapshots": snapshots, "warnings": warnings,
+                "object_count": len(objects), "read_only": True,
+            }
+        finally:
+            worker.close()
