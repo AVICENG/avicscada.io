@@ -150,7 +150,9 @@ pub fn transition_allowed(from: WorkerLifecycleState, to: WorkerLifecycleState) 
             | (Starting, Stopping)
             | (Starting, Exited)
             | (Starting, FailedLockout)
+            | (Starting, Quarantined)
             | (Ready, Degraded)
+            | (Ready, Quarantined)
             | (Ready, Unresponsive)
             | (Ready, Stopping)
             | (Ready, Exited)
@@ -158,7 +160,9 @@ pub fn transition_allowed(from: WorkerLifecycleState, to: WorkerLifecycleState) 
             | (Degraded, Unresponsive)
             | (Degraded, Stopping)
             | (Degraded, Exited)
+            | (Degraded, Quarantined)
             | (Unresponsive, Recovering)
+            | (Unresponsive, Quarantined)
             | (Unresponsive, Stopping)
             | (Unresponsive, Exited)
             | (Unresponsive, FailedLockout)
@@ -167,6 +171,7 @@ pub fn transition_allowed(from: WorkerLifecycleState, to: WorkerLifecycleState) 
             | (Recovering, Backoff)
             | (Recovering, FailedLockout)
             | (Recovering, Exited)
+            | (Recovering, Quarantined)
             | (Stopping, Stopped)
             | (Stopping, Exited)
             | (Stopped, Starting)
@@ -177,6 +182,7 @@ pub fn transition_allowed(from: WorkerLifecycleState, to: WorkerLifecycleState) 
             | (Backoff, Starting)
             | (Backoff, FailedLockout)
             | (Backoff, Disabled)
+            | (Backoff, Quarantined)
             | (FailedLockout, Recovering)
             | (FailedLockout, Disabled)
             | (Disabled, Registered)
@@ -223,6 +229,19 @@ mod tests {
         assert!(!transition_allowed(Starting, Stopped));
         assert!(!transition_allowed(Disabled, Ready));
         assert!(!transition_allowed(Quarantined, Starting));
+    }
+
+    #[test]
+    fn lifecycle_graph_allows_security_quarantine_from_untrusted_runtime_states() {
+        use WorkerLifecycleState::*;
+        assert!(transition_allowed(Starting, Quarantined));
+        assert!(transition_allowed(Ready, Quarantined));
+        assert!(transition_allowed(Degraded, Quarantined));
+        assert!(transition_allowed(Unresponsive, Quarantined));
+        assert!(transition_allowed(Recovering, Quarantined));
+        assert!(transition_allowed(Backoff, Quarantined));
+        assert!(transition_allowed(Quarantined, Disabled));
+        assert!(!transition_allowed(Quarantined, Ready));
     }
 
     #[test]
