@@ -469,6 +469,11 @@ impl ManagedWorker {
             };
 
             let Some(item) = next else {
+                if self.isolate_inbound_overflow()? {
+                    return Err(SupervisorError::Ipc(
+                        "worker inbound IPC queue overflow; worker process tree isolated".to_owned(),
+                    ));
+                }
                 break;
             };
             received += 1;
@@ -503,7 +508,10 @@ impl ManagedWorker {
                 || self.inbound_mailbox_bytes.saturating_add(frame.len())
                     > INBOUND_MAILBOX_MAX_BYTES
             {
-                self.quarantine()?;
+                // Consumer backpressure is resource exhaustion, not a trust fault.
+                // Use the established per-Worker containment/restart path.
+                self.inbound_overflow.store(1, Ordering::Release);
+                let _ = self.isolate_inbound_overflow()?;
                 return Err(SupervisorError::QueueFull);
             }
             self.inbound_mailbox_bytes += frame.len();
