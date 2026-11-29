@@ -12,6 +12,7 @@
 - Worker получает отдельный ephemeral local UDP port, чтобы не занимать BACnet/IP порт 47808 и не конфликтовать с другим экземпляром AVIC.
 - В C Worker добавлена поддержка пары `interface_name/interface_ipv4`; Linux получает имя интерфейса, Windows — выбранный IPv4 адрес через стандартную переменную Steve Karg `BACNET_IFACE`.
 - C Worker продолжает ограничивать timeout и max_results, использует read-only Who-Is/I-Am и не добавляет write команды.
+- Путь к native executable задаётся администратором через `AVIC_BACNET_C_WORKER`; если переменная задана неверно, приложение не стартует, а если не задана — Discovery завершается fail-closed без Python fallback.
 - DriverManager предоставляет публичный fail-closed метод `discover_bacnet_network`. Если C executable не зарегистрирован, Python protocol fallback не запускается.
 - API `POST /api/network/bacnet/discover` переведён на новый C Worker путь. Формат основных полей ответа сохранён; добавлен флаг конфликта Device Instance.
 - Сохранены DiscoveryHistory, выбранный интерфейс, MAC, subnet и общий DeviceIdentityResolver. Vendor ID 91 разрешается в Trend Control Systems; неизвестный Vendor ID остаётся UNKNOWN, модель не угадывается.
