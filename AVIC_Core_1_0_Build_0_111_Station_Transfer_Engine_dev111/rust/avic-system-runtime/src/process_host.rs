@@ -844,6 +844,4 @@ mod tests {
             "\"C:\\path with spaces\\\\\""
         );
     }
-
-
 }
