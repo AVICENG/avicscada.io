@@ -192,8 +192,12 @@ def main() -> int:
         worker_env.update({
             "BACNET_IFACE": iface,
             "BACNET_IP_BROADCAST_PORT": "47808",
-            "BACNET_IP_DEBUG": "1",
         })
+        # Worker stdout is the length-prefixed AVIC IPC channel. The upstream
+        # BACnet/IP debug printer writes BVLC diagnostics to stdout on Linux;
+        # enabling it here corrupts the next IPC frame header (e.g. "BVLC").
+        # Keep packet diagnostics on bacserv only; never enable stack debug in
+        # the supervised Worker process. Worker errors remain available on stderr.
         scope = {
             "installation_id": "install-bacnet-c-integration",
             "project_id": "project-bacnet-c-integration",
