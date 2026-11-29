@@ -2131,7 +2131,10 @@ mod tests {
             .any(|event| { event.action == WatchdogAction::ProcessSpawned }));
         let status = supervisor.status("watchdog-timeout").unwrap();
         assert_eq!(status.restart_count, 1);
-        assert_eq!(status.lifecycle, WorkerLifecycleState::Starting);
+        assert_eq!(
+            supervisor.lifecycle_state("watchdog-timeout").unwrap(),
+            WorkerLifecycleState::Starting
+        );
         supervisor.stop("watchdog-timeout").unwrap();
     }
 
