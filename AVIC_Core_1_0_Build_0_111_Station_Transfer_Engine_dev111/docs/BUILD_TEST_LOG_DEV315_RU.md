@@ -85,3 +85,11 @@
 - Это исключительно форматная коррекция; логика запуска и containment не менялась.
 - Linux и Windows Python regression jobs продолжают выполняться независимо; Rust unit tests/Clippy пока не подтверждены, так как formatting gate завершился с ошибкой.
 - Следующий CI обязателен. S1 остаётся **IN PROGRESS** до успешного fmt, test и Clippy на обеих платформах.
+
+## DEV317.5 — исправлена семантика Windows Job Object acceptance test
+
+- Linux Rust job на DEV317.4 прошёл: 18 тестов успешно, 2 child-fixture теста намеренно ignored; Clippy с `-D warnings` успешно.
+- Windows fmt прошёл, компиляция прошла, но тест `windows_worker_is_assigned_to_kill_on_close_job_object` ошибочно требовал ненулевой exit code после закрытия Job Object.
+- Документация Microsoft гарантирует завершение процессов при закрытии последнего handle с `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, но не задаёт для этого сценария конкретное значение exit code. Поэтому тест теперь проверяет, что Worker был жив до закрытия handle и завершился в пределах 5 секунд после закрытия; произвольное требование к коду возврата удалено.
+- Проверка членства процесса в Job Object через `IsProcessInJob` сохранена.
+- Это исправление теста, не ослабление политики containment. Повторный Windows/Linux CI обязателен; до его результата S1 остаётся IN PROGRESS.

@@ -271,10 +271,25 @@ mod tests {
             "Worker process was not assigned to its Job Object"
         );
 
-        // Closing the last job handle must terminate the process.
+        // Closing the last job handle must terminate the process. Windows does
+        // not promise a particular exit code for KILL_ON_JOB_CLOSE, so assert
+        // bounded process exit rather than assuming a non-zero status.
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "Worker exited before the Job Object was closed"
+        );
         drop(containment);
-        let status = child.wait().unwrap();
-        assert!(!status.success());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Worker survived closing the last KILL_ON_JOB_CLOSE Job Object handle"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     #[test]
