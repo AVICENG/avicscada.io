@@ -89,3 +89,7 @@ DeviceIdentityResolver остаётся общей функцией для пр�
 7. отсутствие write services и Python protocol fallback;
 8. реальная проверка на Trend BACnet controller;
 9. зелёный CI и актуальный русский build/test journal.
+
+## Архитектурное правило AVIC Core
+
+Общий нормативный документ: [`PROTOCOL_RUNTIME_ARCHITECTURE_RU.md`](PROTOCOL_RUNTIME_ARCHITECTURE_RU.md). BACnet protocol I/O исполняется только C Worker; Rust — целевой Supervisor процессов; Python — Core/инженерный слой. KNX является единственным утверждённым Python protocol-engine исключением. Автоматический Python fallback для BACnet запрещён.
