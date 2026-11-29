@@ -135,7 +135,7 @@ BUILTIN_DRIVERS: tuple[DriverCatalogEntry, ...] = (
     _planned(
         "snmp", "SNMP", "SNMP v1/v2c/v3",
         DriverCategory.INDUSTRIAL,
-        "Read-only monitoring first; v3 authentication/privacy and trap/inform handling planned.",
+        "Planned C Worker (not implemented). SNMPv1/v2c compatibility and SNMPv3 authPriv; read-only GET/GETNEXT/GETBULK/WALK; Trap/Inform receiver; MIB/OID Browser and typed OID-to-Point import. No SNMP SET in first phase. Must run under Rust Supervisor with Windows/Linux CI, simulator, negative tests, sanitizers and hardware acceptance. Zabbix API is out of scope.",
     ),
     _planned(
         "haystack", "Project Haystack", "Haystack tagging/API",
