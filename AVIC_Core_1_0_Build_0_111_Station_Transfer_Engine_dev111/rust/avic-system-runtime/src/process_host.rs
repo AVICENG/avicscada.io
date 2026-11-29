@@ -11,7 +11,6 @@ use std::process::{Child, Command};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedExecutable {
     canonical_path: PathBuf,
-    sha256: String,
 }
 
 impl VerifiedExecutable {
@@ -39,19 +38,13 @@ impl VerifiedExecutable {
                 "worker executable SHA-256 does not match the trusted launch descriptor",
             ));
         }
-        Ok(Self {
-            canonical_path,
-            sha256: actual,
-        })
+        Ok(Self { canonical_path })
     }
 
     pub fn path(&self) -> &Path {
         &self.canonical_path
     }
 
-    pub fn sha256(&self) -> &str {
-        &self.sha256
-    }
 }
 
 fn sha256_file(path: &Path) -> io::Result<String> {
@@ -111,7 +104,7 @@ impl ProcessContainment {
                 CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
                 JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             };
-            use windows_sys::Win32::System::Threading::AssignProcessToJobObject;
+            use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
 
             unsafe {
                 let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
@@ -171,11 +164,11 @@ impl ProcessContainment {
     }
 }
 
-#[cfg(windows)]
 impl Drop for ProcessContainment {
     fn drop(&mut self) {
         // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE guarantees any remaining members
         // are terminated when the last owning handle is closed.
+        #[cfg(windows)]
         unsafe {
             windows_sys::Win32::Foundation::CloseHandle(self.job);
         }
@@ -249,7 +242,7 @@ mod tests {
     fn windows_worker_is_assigned_to_kill_on_close_job_object() {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Foundation::{BOOL, HANDLE};
-        use windows_sys::Win32::System::Threading::IsProcessInJob;
+        use windows_sys::Win32::System::JobObjects::IsProcessInJob;
 
         let mut command = std::process::Command::new("powershell.exe");
         command
@@ -291,7 +284,7 @@ mod tests {
         let digest = sha256_file(&executable).unwrap();
         let verified = VerifiedExecutable::verify(&executable, &digest).unwrap();
         assert!(verified.path().is_absolute());
-        assert_eq!(verified.sha256(), digest);
+        assert!(verified.path().is_file());
     }
 
     #[test]

@@ -69,3 +69,11 @@
 
 - Повторная ручная сверка rustfmt diff выявила, что цепочки terminate в stop/restart имели лишний отступ после пакетной правки; status path был отформатирован корректно.
 - Исправлены оба вложенных блока с точным отступом rustfmt до повторного CI.
+
+
+## DEV317.3 — исправления Rust CI по Windows/Linux
+
+- Исправлены Windows API imports для Job Objects: CreateJobObjectW, AssignProcessToJobObject и IsProcessInJob используют Win32::System::JobObjects; добавлен feature Win32_Security.
+- ProcessContainment теперь реализует Drop на всех платформах (Windows закрывает Job handle; Unix Drop пустой), поэтому явное освобождение containment не вызывает Clippy drop_non_drop и сохраняет требуемую семантику Windows.
+- Удалено неиспользуемое хранение/чтение SHA-256 из VerifiedExecutable; digest по-прежнему проверяется до запуска, а canonical path остаётся результатом проверки.
+- Предыдущий CI выявил эти compile/lint ошибки; исправление ожидает повторного Linux/Windows CI. Никакие warnings не подавлялись.
