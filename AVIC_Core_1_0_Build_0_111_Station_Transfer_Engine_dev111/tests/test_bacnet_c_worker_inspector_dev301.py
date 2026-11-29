@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+import pytest
+
+from avic_core.drivers.bacnet_c_worker_inspector import BacnetCWorkerInspector
+
+
+class FakeWorker:
+    instances = []
+
+    def __init__(self, command, **scope):
+        self.command = command
+        self.scope = scope
+        self.config = None
+        self.requests = []
+        self.closed = False
+        self.instances.append(self)
+
+    def start(self, config):
+        self.config = dict(config)
+
+    def read(self, request):
+        self.requests.append(dict(request))
+        obj_type = request["object_type"]
+        obj_inst = request["object_instance"]
+        prop = request["property_id"]
+        index = request.get("array_index")
+        values = {
+            (8, 1234, 77, None): ("character_string", "AHU Controller"),
+            (8, 1234, 118, None): ("unsigned", 91),
+            (8, 1234, 119, None): ("character_string", "Trend Control Systems"),
+            (8, 1234, 70, None): ("character_string", "IQ3"),
+            (8, 1234, 44, None): ("character_string", "v4.2"),
+            (8, 1234, 76, 0): ("unsigned", 2),
+            (8, 1234, 76, 1): ("object_identifier", {"object_type": 0, "object_instance": 1}),
+            (8, 1234, 76, 2): ("object_identifier", {"object_type": 3, "object_instance": 2}),
+            (0, 1, 77, None): ("character_string", "Supply Air Temperature"),
+            (0, 1, 28, None): ("character_string", "AHU supply temperature"),
+            (0, 1, 85, None): ("real", 21.5),
+            (0, 1, 117, None): ("enumerated", 62),
+            (0, 1, 111, None): ("bit_string", [False, False, False, False]),
+            (0, 1, 103, None): ("enumerated", 0),
+            (0, 1, 81, None): ("boolean", False),
+            (3, 2, 77, None): ("character_string", "Fan Status"),
+            (3, 2, 28, None): ("character_string", "Fan run feedback"),
+            (3, 2, 85, None): ("boolean", True),
+            (3, 2, 117, None): ("enumerated", 95),
+            (3, 2, 111, None): ("bit_string", [False, False, False, False]),
+            (3, 2, 103, None): ("enumerated", 0),
+            (3, 2, 81, None): ("boolean", False),
+        }
+        kind, value = values[(obj_type, obj_inst, prop, index)]
+        return {"typed_value": {"value_type": kind, "value": value}}
+
+    def close(self):
+        self.closed = True
+
+
+def make_inspector(**overrides):
+    args = {
+        "worker_command": ["/absolute/test/bacnet-worker"],
+        "installation_id": "test-installation",
+        "interface_name": "Ethernet",
+        "interface_ipv4": "192.0.2.2",
+        "target_ipv4": "192.0.2.10",
+        "udp_port": 47808,
+        "device_instance": 1234,
+        "timeout_seconds": 1.0,
+        "max_objects": 16,
+        "worker_factory": FakeWorker,
+        "request_interval_seconds": 0,
+    }
+    args.update(overrides)
+    return BacnetCWorkerInspector(**args)
+
+
+def test_inspector_reads_identity_object_list_and_catalog_without_writes():
+    FakeWorker.instances.clear()
+    result = make_inspector().inspect()
+    worker = FakeWorker.instances[-1]
+
+    assert result["device_identity"]["vendor_id"] == 91
+    assert result["device_identity"]["model_name"] == "IQ3"
+    assert result["object_count"] == 2
+    assert result["objects"][0]["native_identity"] == "bacnet:object:0:1"
+    assert result["point_snapshots"][0]["properties"]["present_value"]["value"] == 21.5
+    assert result["point_snapshots"][0]["quality"] == "good"
+    assert result["point_snapshots"][1]["properties"]["present_value"]["value"] is True
+    assert worker.config["host"] == "192.0.2.10"
+    assert worker.config["interface_name"] == "Ethernet"
+    assert worker.config["interface_ipv4"] == "192.0.2.2"
+    assert any(req.get("array_index") == 0 for req in worker.requests)
+    assert any(req.get("array_index") == 2 for req in worker.requests)
+    assert worker.closed is True
+
+
+def test_inspector_rejects_object_list_over_limit_and_still_closes_worker():
+    class ExcessiveWorker(FakeWorker):
+        def read(self, request):
+            if request["property_id"] == 76 and request.get("array_index") == 0:
+                return {"typed_value": {"value_type": "unsigned", "value": 100}}
+            return super().read(request)
+
+    inspector = make_inspector(worker_factory=ExcessiveWorker, max_objects=4)
+    with pytest.raises(ValueError, match="excessive"):
+        inspector.inspect()
+    assert ExcessiveWorker.instances[-1].closed is True
+
+
+def test_inspector_rejects_invalid_inputs_before_worker_creation():
+    FakeWorker.instances.clear()
+    with pytest.raises(ValueError, match="IPv4"):
+        make_inspector(target_ipv4="bad")
+    with pytest.raises(ValueError, match="max_objects"):
+        make_inspector(max_objects=0)
+    assert FakeWorker.instances == []
+
+
+def test_inspector_rejects_malformed_object_identifier():
+    class MalformedWorker(FakeWorker):
+        def read(self, request):
+            if request["property_id"] == 76 and request.get("array_index") == 1:
+                return {"typed_value": {"value_type": "object_identifier", "value": {"object_type": 0}}}
+            return super().read(request)
+
+    inspector = make_inspector(worker_factory=MalformedWorker)
+    with pytest.raises(ValueError, match="Object_List item"):
+        inspector.inspect()
+    assert MalformedWorker.instances[-1].closed is True
