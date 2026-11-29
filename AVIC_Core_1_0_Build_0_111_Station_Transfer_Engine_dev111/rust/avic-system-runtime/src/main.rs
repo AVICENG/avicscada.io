@@ -10,6 +10,7 @@ use std::time::Duration;
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
+#[cfg(windows)]
 const SERVICE_NAME: &str = "AVICSupervisor";
 const WATCHDOG_TICK: Duration = Duration::from_millis(100);
 
@@ -202,7 +203,11 @@ windows_service::define_windows_service!(ffi_service_main, windows_service_main)
 #[cfg(windows)]
 fn windows_service_main(_service_arguments: Vec<OsString>) {
     if let Err(error) = run_windows_service() {
-        let _ = error;
+        if let Ok(cli) = parse_cli(std::env::args_os().skip(1)) {
+            if let Some(state_dir) = cli.state_dir {
+                let _ = append_log(&state_dir, &format!("service=fatal error={error}"));
+            }
+        }
     }
 }
 
