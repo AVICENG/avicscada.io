@@ -1091,6 +1091,49 @@ mod tests {
     }
 
     #[test]
+    fn workers_have_independent_lifecycles_and_failures() {
+        let mut supervisor = WorkerSupervisor::new();
+
+        supervisor
+            .start(fixture_spec("independent-a", true))
+            .unwrap();
+        supervisor
+            .start(fixture_spec("independent-b", true))
+            .unwrap();
+
+        // Stopping one protocol worker must not stop another worker.
+        supervisor.stop("independent-a").unwrap();
+        assert_eq!(
+            supervisor.status("independent-b").unwrap().state,
+            WorkerState::Running
+        );
+
+        // A third worker may exit independently while the second keeps running.
+        supervisor
+            .start(fixture_spec("independent-crasher", false))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if supervisor.status("independent-crasher").unwrap().state == WorkerState::Exited {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "independent crashing worker did not exit"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        assert_eq!(
+            supervisor.status("independent-b").unwrap().state,
+            WorkerState::Running,
+            "one worker exit must not affect a different worker"
+        );
+        assert_eq!(supervisor.worker_count(), 3);
+        supervisor.stop("independent-b").unwrap();
+    }
+
+    #[test]
     fn detects_exit_and_applies_bounded_restart_limit() {
         let spec = fixture_spec("exits", false);
         let mut supervisor = WorkerSupervisor::new();
