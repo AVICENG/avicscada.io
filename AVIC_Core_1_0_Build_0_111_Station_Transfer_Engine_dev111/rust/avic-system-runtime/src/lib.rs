@@ -11,7 +11,9 @@ mod process_host;
 
 use epoch::SupervisorEpochLock;
 use ipc::{IpcEnvelope, WorkerScope};
-use lifecycle::{transition_allowed, WorkerGeneration, WorkerIdentity, WorkerLifecycleState, WorkerReady};
+use lifecycle::{
+    transition_allowed, WorkerGeneration, WorkerIdentity, WorkerLifecycleState, WorkerReady,
+};
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
@@ -206,7 +208,9 @@ impl std::fmt::Display for SupervisorError {
             Self::Wait(e) => write!(f, "worker wait failed: {e}"),
             Self::Stop(e) => write!(f, "worker stop failed: {e}"),
             Self::Ipc(detail) => write!(f, "worker IPC failed: {detail}"),
-            Self::HandshakeRejected(detail) => write!(f, "worker READY handshake rejected: {detail}"),
+            Self::HandshakeRejected(detail) => {
+                write!(f, "worker READY handshake rejected: {detail}")
+            }
             Self::QueueFull => write!(f, "worker IPC outgoing queue is full"),
             Self::DeadlineExceeded => write!(f, "worker IPC send deadline exceeded"),
             Self::IoThreadJoinTimeout(name) => {
@@ -383,8 +387,7 @@ impl ManagedWorker {
                     "Worker sent application traffic before READY".to_owned(),
                 ));
             }
-            if envelope.correlation_id.as_deref()
-                != self.initialize_correlation_id.as_deref()
+            if envelope.correlation_id.as_deref() != self.initialize_correlation_id.as_deref()
                 || self.initialize_correlation_id.is_none()
             {
                 return Err(SupervisorError::HandshakeRejected(
@@ -522,7 +525,12 @@ impl ManagedWorker {
         if self.lifecycle_state == WorkerLifecycleState::Quarantined {
             return Ok(());
         }
-        if self.child.try_wait().map_err(SupervisorError::Wait)?.is_none() {
+        if self
+            .child
+            .try_wait()
+            .map_err(SupervisorError::Wait)?
+            .is_none()
+        {
             if let Some(containment) = self.containment.as_ref() {
                 containment
                     .terminate(&mut self.child)
@@ -1019,7 +1027,10 @@ fn validate_spec(spec: &WorkerSpec) -> Result<(), SupervisorError> {
         .validate()
         .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
     if spec.expected_identity.worker_id != spec.expected_scope.worker_id
-        || !spec.expected_identity.executable_sha256.eq_ignore_ascii_case(&spec.expected_executable_sha256)
+        || !spec
+            .expected_identity
+            .executable_sha256
+            .eq_ignore_ascii_case(&spec.expected_executable_sha256)
     {
         return Err(SupervisorError::HandshakeRejected(
             "trusted identity does not match worker scope or executable digest".to_owned(),
@@ -1804,9 +1815,10 @@ mod tests {
         let worker = supervisor.workers.get_mut("ready-worker").unwrap();
         let correlation = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d1";
         worker.initialize_correlation_id = Some(correlation.to_owned());
-        worker
-            .outstanding_requests
-            .insert(correlation.to_owned(), Instant::now() + Duration::from_secs(10));
+        worker.outstanding_requests.insert(
+            correlation.to_owned(),
+            Instant::now() + Duration::from_secs(10),
+        );
 
         let payload = serde_json::json!({
             "driver_id": spec.expected_identity.driver_id,
