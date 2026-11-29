@@ -153,6 +153,45 @@ def assert_worker_rejects_replayed_sequence(worker: Path) -> None:
             process.wait(timeout=5)
 
 
+def assert_worker_rejects_write_commands(worker: Path) -> None:
+    """An actual C Worker must reject writes and remain alive/read-only."""
+    scope = {
+        "installation_id": "install-write-negative",
+        "project_id": "project-write-negative",
+        "station_id": "station-write-negative",
+        "driver_instance_id": "driver-write-negative",
+        "worker_id": str(uuid4()),
+        "generation": 1,
+    }
+    process = subprocess.Popen(
+        [str(worker)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, bufsize=0,
+    )
+    try:
+        initialized = exchange(process, scope, 1, "initialize", {})
+        if initialized.get("kind") != "initialized":
+            raise RuntimeError(f"write-negative fixture failed to initialize: {initialized}")
+        denied = exchange(process, scope, 2, "write", {
+            "point_id": "supply-air-temperature",
+            "value": 22.0,
+        })
+        if denied.get("kind") != "error" or denied.get("payload", {}).get("code") != "WRITE_DISABLED":
+            raise RuntimeError(f"C Worker did not fail closed on write: {denied}")
+        status = exchange(process, scope, 3, "get_status", {})
+        if status.get("kind") != "status" or status.get("payload", {}).get("write_supported") is not False:
+            raise RuntimeError(f"C Worker status did not preserve read-only contract: {status}")
+        stopped = exchange(process, scope, 4, "shutdown", {})
+        if stopped.get("kind") != "status" or stopped.get("payload", {}).get("shutdown") is not True:
+            raise RuntimeError(f"C Worker failed controlled shutdown after denied write: {stopped}")
+        if process.wait(timeout=5) != 0:
+            stderr = process.stderr.read().decode("utf-8", "replace") if process.stderr else ""
+            raise RuntimeError(f"C Worker did not exit cleanly after shutdown: {stderr[-2000:]}")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--server", required=True, type=Path)
@@ -166,6 +205,8 @@ def main() -> int:
     print("actual_c_worker_stale_generation_rejection=passed")
     assert_worker_rejects_replayed_sequence(worker)
     print("actual_c_worker_replayed_sequence_rejection=passed")
+    assert_worker_rejects_write_commands(worker)
+    print("actual_c_worker_write_disabled=passed")
 
     iface, local_ipv4 = local_interface()
     server_env = os.environ.copy()

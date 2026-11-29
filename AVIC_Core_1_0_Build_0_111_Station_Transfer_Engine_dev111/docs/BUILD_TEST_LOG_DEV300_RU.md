@@ -230,3 +230,11 @@ Workflow `.github/workflows/avic-core-ci.yml` переведён с глобал
 
 - Исправление отправлено в ветку PR #33 коммитом `f567ebdea705881d108a59f3938171e19772a356`.
 - Требуется повторный полный CI. Исправление пока не считается подтверждённым.
+
+
+## DEV319.4 — фактическая C acceptance read-only
+
+- В actual BACnet C Worker simulator integration добавлен сценарий, который запускает собранный C executable, отправляет IPC `write`, требует `WRITE_DISABLED`, проверяет `get_status.write_supported=false`, затем выполняет штатный shutdown.
+- Это не только проверка Python wrapper или FakeWorker: отказ проверяется на реальном C Worker process через framing IPC.
+- При ошибке Worker не должен молча принять write и не должен завершаться/терять IPC после отказа.
+- Linux/Windows build и simulator acceptance должны повторно пройти CI PR #33; аппаратные BACnet writes по-прежнему не добавляются.
