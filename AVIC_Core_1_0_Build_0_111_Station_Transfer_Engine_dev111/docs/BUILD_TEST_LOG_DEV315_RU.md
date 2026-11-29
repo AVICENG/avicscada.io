@@ -195,7 +195,7 @@
 - Проверка компиляции, cargo test и Clippy ожидает нового CI на актуальном HEAD.
 
 
-## DEV319.1.4 — отдельный быстрый Rust CI
+## DEV319.1.6 — отдельный быстрый Rust CI
 
 - Добавлен workflow rust-supervisor-ci.yml для push в runtime/rust-supervisor-dev295 при изменении Rust crate или самого workflow.
 - Он независимо запускает cargo fmt, cargo test --all-targets и cargo clippy --all-targets -- -D warnings на Ubuntu и Windows.
@@ -203,8 +203,18 @@
 - Результат первого запуска ожидается; до зелёного Linux/Windows CI DEV319.1 не принимается.
 
 
-## DEV319.1.5 — rustfmt correction from dedicated CI
+## DEV319.1.7 — rustfmt correction from dedicated CI
 
 - Первый запуск отдельного Rust CI (#1, Linux/Windows) остановился на cargo fmt --check. Ошибок компиляции или тестов в этом запуске ещё не было: formatting gate завершился первым.
 - По фактическому rustfmt diff исправлены match-arm commas в lib.rs и все форматные расхождения process_host.rs (allowlist, Windows API imports, pipe handles, attribute list, argument quoting и Windows fixture path).
 - Следующий запуск отдельного Rust CI должен пройти formatting gate и перейти к compile/tests/Clippy. Production readiness не заявляется.
+
+
+## DEV319.1.8 — отдельный Rust CI прошёл Linux и Windows
+
+- Dedicated workflow run #5 / ID `46277064468` на актуальном code HEAD `1112521c0d8deb070d4056c81ffd8f7d9d7c6b17` завершился **success на Linux и Windows**.
+- Ubuntu: `cargo fmt -- --check` — PASS; `cargo test --all-targets` — **20 passed, 2 ignored, 0 failed**; Clippy `-D warnings` — PASS.
+- Windows 2025: `cargo fmt -- --check` — PASS; `cargo test --all-targets` — **21 passed, 2 ignored, 0 failed**; Clippy `-D warnings` — PASS.
+- В логах обоих jobs нет compiler warnings/errors. Проверены Windows creation-time Job assignment, restricted inherited stdio handles, Unicode allowlist environment, command-line quoting tests и существующие process/IPC regressions.
+- Это закрывает Rust crate compile/test/format/Clippy acceptance на двух ОС для текущего среза. Это **не** закрывает весь S1: Linux cgroup v2, resource limits, OS identity hardening, executable TOCTOU и отдельный Windows descendant acceptance остаются открытыми. Также ещё нет authenticated READY handshake и Local Core API.
+- Полный AVIC Python/C acceptance matrix остаётся обязательным отдельным gate. PR #32 остаётся Draft.
