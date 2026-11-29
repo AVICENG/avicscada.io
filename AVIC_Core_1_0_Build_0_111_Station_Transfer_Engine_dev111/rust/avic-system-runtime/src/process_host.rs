@@ -3,6 +3,7 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Child;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
