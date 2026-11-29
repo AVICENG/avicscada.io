@@ -1708,40 +1708,42 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                       if r.get("payload", {}).get("device_id") == device_id]
             if len(points) > 40:
                 raise ValueError("Опрос ограничен 40 точками за один запуск. Разбейте устройство на группы")
-            config = BacnetIpNetworkConfig(str(device.get("network_id") or "workbench-lan"),
-                adapter["name"], adapter["ipv4"], adapter["subnet_cidr"], udp_port=int(cfg.get("udp_port", 47808)))
-            results = []
-            with BacnetIpClient(config, DiscoveryPolicy(request_timeout_seconds=1.5, max_requests_per_second=2.0)) as client:
-                for row in points:
-                    payload = row.get("payload", {})
-                    native_point = str(payload.get("native_identity", ""))
-                    try:
-                        prefix, object_type, instance = native_point.split(":")[-3:]
-                        if prefix != "object":
-                            raise ValueError("unsupported native identity")
-                        obj_type, obj_instance = int(object_type), int(instance)
-                        value = client.read_property((address, int(cfg.get("udp_port", 47808))), device_instance,
-                            obj_type, obj_instance, 85, timeout_seconds=1.5)
-                        try:
-                            unit_code = client.read_property((address, int(cfg.get("udp_port", 47808))), device_instance,
-                                obj_type, obj_instance, 117, timeout_seconds=1.0)
-                            unit = {62: "°C", 64: "°F", 98: "%"}.get(unit_code, payload.get("unit", ""))
-                        except Exception:
-                            unit = payload.get("unit", "")
-                        point, version = app.state.core.repository.get(row["entity_id"], Point)
-                        point.unit = unit or point.unit
-                        point.update_value(value, PointQuality.GOOD)
-                        app.state.core.repository.save(point, expected_version=version)
-                        results.append({"point_id": point.id, "value": value, "unit": point.unit, "quality": "GOOD"})
-                    except Exception as exc:
-                        try:
-                            point, version = app.state.core.repository.get(row["entity_id"], Point)
-                            point.quality = PointQuality.BAD_COMMUNICATION
-                            point.timestamp = point.timestamp
-                            app.state.core.repository.save(point, expected_version=version)
-                        except Exception:
-                            pass
-                        results.append({"point_id": row["entity_id"], "quality": "COMM_LOST", "error": str(exc)})
+            bindings = []
+            for row in points:
+                point_payload = row.get("payload", {})
+                native_point = str(point_payload.get("native_identity", ""))
+                try:
+                    prefix, object_type, instance = native_point.split(":")[-3:]
+                    if prefix != "object":
+                        raise ValueError("unsupported native identity")
+                    bindings.append({
+                        "point_id": row["entity_id"], "object_type": int(object_type),
+                        "object_instance": int(instance), "unit": point_payload.get("unit", ""),
+                    })
+                except (IndexError, TypeError, ValueError) as exc:
+                    raise ValueError(f"Invalid BACnet point identity {native_point!r}: {exc}") from exc
+            results = app.state.driver_manager.read_bacnet_points_once(
+                interface_name=adapter["name"], interface_ipv4=adapter["ipv4"],
+                target_ipv4=address, udp_port=int(cfg.get("udp_port", 47808)),
+                device_instance=device_instance, bindings=bindings, timeout_seconds=1.5,
+            )
+            by_point_id = {row["entity_id"]: row for row in points}
+            for result in results:
+                row = by_point_id[result["point_id"]]
+                try:
+                    point, version = app.state.core.repository.get(row["entity_id"], Point)
+                    if result.get("ok"):
+                        point.unit = result.get("unit") or point.unit
+                        quality = PointQuality(result.get("quality", "UNCERTAIN"))
+                        point.update_value(result.get("value"), quality)
+                        result["unit"] = point.unit
+                    else:
+                        point.quality = PointQuality.BAD_COMMUNICATION
+                    app.state.core.repository.save(point, expected_version=version)
+                except Exception as exc:
+                    result["ok"] = False
+                    result["quality"] = "COMM_LOST"
+                    result["error"] = f"{type(exc).__name__}: {exc}"[:512]
             app.state.core.audit.append(actor_id="local-engineer", action="device.point_values.read",
                 resource_type="device", resource_id=device_id,
                 details={"read_only": True, "points_read": sum(1 for x in results if x.get("quality") == "GOOD"),
@@ -1749,7 +1751,7 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
             return {"device_id": device_id, "mode": "read_only", "write_enabled": False, "results": results}
         except EntityNotFound as exc:
             raise HTTPException(status_code=404, detail="Устройство или драйвер не найдены") from exc
-        except (ValueError, OSError, TimeoutError) as exc:
+        except (ValueError, OSError, TimeoutError, RuntimeError) as exc:
             raise HTTPException(status_code=400, detail=f"Опрос значений не выполнен: {exc}") from exc
 
     @app.post("/api/projects", status_code=201)
