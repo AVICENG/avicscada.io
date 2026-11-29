@@ -129,3 +129,13 @@
 - В `ui/app.py` прямые вызовы старого Python BACnet executor отсутствуют.
 - Python BACnet implementation всё ещё экспортируется из `network` как legacy API; не удалять до аудита runtime consumers и завершения C acceptance.
 - Кодовые изменения DEV303 и документация зафиксированы в Git. Локальные pytest/C/Rust сборки в этой сессии не выполнялись; новый CI для последних изменений ещё не подтверждён.
+
+
+## DEV304 — SNMP закреплён в обязательной архитектуре (29.11.2026)
+
+- SNMP v1/v2c/v3 явно добавлен в нормативную матрицу протокольных исполнителей как будущий C Worker.
+- Уточнён обязательный профиль: read-only GET/GETNEXT/GETBULK/WALK, SNMPv3 authPriv, Trap/Inform receiver, MIB/OID Browser, Discovery и импорт OID в Point Manager.
+- SNMP SET исключён из первого этапа; запись в оборудование потребует отдельного safety/security ADR.
+- Секреты SNMPv3 должны передаваться из SecretStore по защищённому локальному контракту; запрещено размещать их в argv и логах.
+- Каталог драйверов уточнён: SNMP остаётся PLANNED, не реализованным. Zabbix API/Connector явно исключён из текущего объёма.
+- Проверка: branch-aware чтение архитектурного документа и каталога; тесты и CI не запускались. Реализация SNMP Worker не заявляется.
