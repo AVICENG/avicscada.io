@@ -6,11 +6,70 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::Duration;
+
+
+/// Maximum UTF-8 JSON body size for the stable avic.driver.ipc v1 wire format.
+pub const MAX_IPC_FRAME_BYTES: usize = 1024 * 1024;
+
+/// Read one length-prefixed IPC body. The four-byte prefix is unsigned
+/// big-endian; the body is UTF-8 JSON validated by the Python Core contract.
+pub fn read_ipc_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
+    let mut header = [0u8; 4];
+    let mut received = 0usize;
+    while received < header.len() {
+        match reader.read(&mut header[received..])? {
+            0 if received == 0 => return Ok(None),
+            0 => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "truncated AVIC IPC frame header",
+                ))
+            }
+            count => received += count,
+        }
+    }
+
+    let length = u32::from_be_bytes(header) as usize;
+    if length == 0 || length > MAX_IPC_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "AVIC IPC frame length is outside allowed bounds",
+        ));
+    }
+
+    let mut body = vec![0u8; length];
+    reader.read_exact(&mut body).map_err(|error| {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            io::Error::new(io::ErrorKind::UnexpectedEof, "truncated AVIC IPC frame body")
+        } else {
+            error
+        }
+    })?;
+    std::str::from_utf8(&body).map_err(|_| {
+        io::Error::new(io::ErrorKind::InvalidData, "AVIC IPC frame body is not UTF-8")
+    })?;
+    Ok(Some(body))
+}
+
+/// Write one complete AVIC IPC v1 frame without changing its JSON payload.
+pub fn write_ipc_frame<W: Write>(writer: &mut W, body: &[u8]) -> io::Result<()> {
+    if body.is_empty() || body.len() > MAX_IPC_FRAME_BYTES || body.len() > u32::MAX as usize {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "AVIC IPC frame length is outside allowed bounds",
+        ));
+    }
+    std::str::from_utf8(body).map_err(|_| {
+        io::Error::new(io::ErrorKind::InvalidInput, "AVIC IPC frame body is not UTF-8")
+    })?;
+    writer.write_all(&(body.len() as u32).to_be_bytes())?;
+    writer.write_all(body)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkerSpec {
@@ -303,6 +362,55 @@ mod tests {
     use super::*;
     use std::path::Path;
     use std::time::Instant;
+
+
+    #[test]
+    fn ipc_frame_round_trip_preserves_utf8_json_bytes() {
+        let payload = br#"{"contract":"avic.driver.ipc","version":1,"kind":"read"}"#;
+        let mut encoded = Vec::new();
+        write_ipc_frame(&mut encoded, payload).unwrap();
+        assert_eq!(&encoded[..4], &(payload.len() as u32).to_be_bytes());
+        assert_eq!(read_ipc_frame(&mut encoded.as_slice()).unwrap(), Some(payload.to_vec()));
+        assert_eq!(read_ipc_frame(&mut &b""[..]).unwrap(), None);
+    }
+
+    #[test]
+    fn ipc_frame_rejects_truncated_and_invalid_frames() {
+        assert_eq!(
+            read_ipc_frame(&mut &b"\x00\x00"[..]).unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        assert_eq!(
+            read_ipc_frame(&mut &b"\x00\x00\x00\x03{}"[..]).unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        assert_eq!(
+            read_ipc_frame(&mut &b"\x00\x00\x00\x00"[..]).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            read_ipc_frame(&mut &b"\x00\x10\x00\x01"[..]).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        let mut invalid_utf8 = b"\x00\x00\x00\x01".to_vec();
+        invalid_utf8.push(0xff);
+        assert_eq!(
+            read_ipc_frame(&mut invalid_utf8.as_slice()).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn ipc_frame_writer_rejects_empty_and_non_utf8_payloads() {
+        assert_eq!(
+            write_ipc_frame(&mut Vec::new(), b"").unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            write_ipc_frame(&mut Vec::new(), b"\xff").unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
 
     #[test]
     #[ignore = "spawned as a child-process fixture by supervisor tests"]
