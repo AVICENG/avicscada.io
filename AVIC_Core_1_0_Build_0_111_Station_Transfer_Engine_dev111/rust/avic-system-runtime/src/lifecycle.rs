@@ -27,13 +27,22 @@ pub enum WorkerLifecycleState {
 /// A generation is monotonically increased whenever a process instance is
 /// replaced. Zero is reserved as an invalid/uninitialized generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct WorkerGeneration(pub u64);
+pub struct WorkerGeneration(u64);
 
 impl WorkerGeneration {
     pub const INITIAL: Self = Self(1);
 
+    /// Construct a generation; zero is rejected and cannot be represented.
+    pub fn new(value: u64) -> Option<Self> {
+        (value != 0).then_some(Self(value))
+    }
+
+    pub fn value(self) -> u64 {
+        self.0
+    }
+
     pub fn next(self) -> Option<Self> {
-        self.0.checked_add(1).filter(|value| *value != 0).map(Self)
+        self.0.checked_add(1).map(Self)
     }
 
     pub fn accepts(self, message_generation: Self) -> bool {
@@ -215,13 +224,14 @@ mod tests {
         let active = old.next().unwrap();
         assert!(active.accepts(active));
         assert!(!active.accepts(old));
-        assert_eq!(old.0, 1);
-        assert_eq!(active.0, 2);
+        assert_eq!(old.value(), 1);
+        assert_eq!(active.value(), 2);
+        assert_eq!(WorkerGeneration::new(0), None);
     }
 
     #[test]
     fn generation_cannot_wrap() {
-        assert_eq!(WorkerGeneration(u64::MAX).next(), None);
+        assert_eq!(WorkerGeneration::new(u64::MAX).unwrap().next(), None);
     }
 
     #[test]
