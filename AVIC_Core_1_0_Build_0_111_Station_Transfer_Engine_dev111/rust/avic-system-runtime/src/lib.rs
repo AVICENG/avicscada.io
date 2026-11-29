@@ -9,8 +9,8 @@ use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -361,16 +361,18 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
     };
 
     // One writer owns stdin. Message count and aggregate bytes are bounded separately.
-    let (outbound_sender, outbound_receiver) = mpsc::sync_channel::<OutboundFrame>(IPC_QUEUE_CAPACITY);
+    let (outbound_sender, outbound_receiver) =
+        mpsc::sync_channel::<OutboundFrame>(IPC_QUEUE_CAPACITY);
     let outbound_bytes = Arc::new(AtomicUsize::new(0));
     let writer_bytes = Arc::clone(&outbound_bytes);
     let writer = match thread::Builder::new()
         .name(format!("avic-worker-{}-stdin", spec.id))
         .spawn(move || {
             while let Ok(item) = outbound_receiver.recv() {
-                let result = match item.state.compare_exchange(
-                    0, 1, Ordering::AcqRel, Ordering::Acquire
-                ) {
+                let result = match item
+                    .state
+                    .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+                {
                     Err(2) => Err("send cancelled before write".to_owned()),
                     Err(_) => Err("outgoing frame state is invalid".to_owned()),
                     Ok(_) if std::time::Instant::now() >= item.deadline => {
@@ -384,7 +386,12 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         })
     {
         Ok(handle) => handle,
-        Err(error) => return Err(abort_spawned_child(child, &format!("stdin writer spawn failed: {error}"))),
+        Err(error) => {
+            return Err(abort_spawned_child(
+                child,
+                &format!("stdin writer spawn failed: {error}"),
+            ))
+        }
     };
 
     let (sender, receiver) = mpsc::sync_channel(IPC_QUEUE_CAPACITY);
@@ -393,7 +400,9 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         .spawn(move || loop {
             match read_ipc_frame(&mut stdout) {
                 Ok(Some(frame)) => {
-                    if sender.send(Ok(frame)).is_err() { break; }
+                    if sender.send(Ok(frame)).is_err() {
+                        break;
+                    }
                 }
                 Ok(None) => break,
                 Err(error) => {
@@ -422,10 +431,14 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
                     Ok(count) => {
                         if let Ok(mut tail) = tail_writer.lock() {
                             for byte in &chunk[..count] {
-                                if tail.len() == STDERR_TAIL_CAPACITY { tail.pop_front(); }
+                                if tail.len() == STDERR_TAIL_CAPACITY {
+                                    tail.pop_front();
+                                }
                                 tail.push_back(*byte);
                             }
-                        } else { break; }
+                        } else {
+                            break;
+                        }
                     }
                 }
             }
@@ -563,7 +576,9 @@ impl WorkerSupervisor {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
             Err(RecvTimeoutError::Timeout) => {
-                let _ = receipt.state.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
+                let _ = receipt
+                    .state
+                    .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
                 Err(SupervisorError::DeadlineExceeded)
             }
             Err(RecvTimeoutError::Disconnected) => {
@@ -579,14 +594,26 @@ impl WorkerSupervisor {
         timeout: Duration,
     ) -> Result<QueuedFrameReceipt, SupervisorError> {
         if body.is_empty() || body.len() > MAX_IPC_FRAME_BYTES {
-            return Err(SupervisorError::Ipc("IPC payload length is outside allowed bounds".to_owned()));
+            return Err(SupervisorError::Ipc(
+                "IPC payload length is outside allowed bounds".to_owned(),
+            ));
         }
         std::str::from_utf8(body)
             .map_err(|_| SupervisorError::Ipc("IPC payload is not UTF-8".to_owned()))?;
-        let worker = self.workers.get_mut(id)
+        let worker = self
+            .workers
+            .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
-        if worker.stopped || worker.child.try_wait().map_err(SupervisorError::Wait)?.is_some() {
-            return Err(SupervisorError::Ipc("worker is not running".to_owned()));
+        if worker.stopped
+            || worker
+                .child
+                .try_wait()
+                .map_err(SupervisorError::Wait)?
+                .is_some()
+        {
+            return Err(SupervisorError::Ipc(
+                "worker is not running".to_owned(),
+            ));
         }
 
         let mut bytes = Vec::with_capacity(body.len() + 4);
@@ -609,12 +636,16 @@ impl WorkerSupervisor {
         let (completion, result) = mpsc::sync_channel(1);
         let state = Arc::new(AtomicU8::new(0));
         let item = OutboundFrame {
-            bytes, deadline: std::time::Instant::now() + timeout,
-            state: Arc::clone(&state), completion,
+            bytes,
+            deadline: std::time::Instant::now() + timeout,
+            state: Arc::clone(&state),
+            completion,
         };
         let Some(sender) = worker.outbound.as_ref() else {
             worker.outbound_bytes.fetch_sub(frame_size, Ordering::AcqRel);
-            return Err(SupervisorError::Ipc("worker writer is unavailable".to_owned()));
+            return Err(SupervisorError::Ipc(
+                "worker writer is unavailable".to_owned(),
+            ));
         };
         match sender.try_send(item) {
             Ok(()) => Ok(QueuedFrameReceipt { result, state }),
@@ -624,7 +655,9 @@ impl WorkerSupervisor {
             }
             Err(mpsc::TrySendError::Disconnected(item)) => {
                 worker.outbound_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
-                Err(SupervisorError::Ipc("worker writer is disconnected".to_owned()))
+                Err(SupervisorError::Ipc(
+                    "worker writer is disconnected".to_owned(),
+                ))
             }
         }
     }
