@@ -129,3 +129,17 @@ Worker обязан отклонять replay/out-of-order sequence, чужие 
 ## Правило миграции
 
 Старые реализации не удалять и не менять default engine на C до успешных parity tests, регрессии всех запусков, подтверждённого quality mapping и аппаратной приёмки. Ни один отказ C Worker не должен незаметно переключать драйвер на другой протокольный runtime.
+
+
+### DEV293 — BACnet/IP Who-Is / I-Am в C Worker
+
+- В BACnet C Worker добавлен IPC command `discover`; сетевой Who-Is отправляется библиотекой Steve Karg BACnet Stack через `Send_WhoIs`.
+- I-Am принимает собственный bounded collector вместо cache-only `handler_i_am_bind`. Для каждого ответа проверяются BACnet I-Am поля, фиксируются Device Instance, Vendor ID, Max APDU, segmentation и фактический IPv4:UDP source endpoint.
+- Результаты дедуплицируются по Device Instance; массив ограничен 128 устройствами. IPC-запрос ограничивает Device Instance range, timeout и max_devices. Ошибочные границы/таймауты отклоняются до отправки сетевого запроса.
+- Новый вызов `NativeDriverWorker.discover_devices()` использует тот же IPC scope, correlation, sequence и process supervisor. Протокольный обмен остаётся внутри C Worker.
+- Добавлена интеграция с upstream `bacserv`: C Worker должен обнаружить Device Instance 123 через Who-Is/I-Am, вернуть endpoint и Vendor ID, после чего существующие ReadProperty ACK и BACnet Error проверки продолжаются в той же сессии.
+- IPC smoke дополняется негативной проверкой некорректного диапазона Who-Is.
+- Это bounded request/response discovery, не постоянный asynchronous event stream. Автоматическое создание Devices/Points в Network Manager и миграция старого Python discovery клиента ещё не выполнены.
+- Windows native build должен подтвердить компиляцию нового обработчика; реальный simulator integration запускается Linux CI. Аппаратное обнаружение на BACnet сети ещё не проверено.
+
+**Политика движков:** все полевые протоколы реализуются на C; KNX — единственное исключение (Python/xknx). Python discovery clients для BACnet/Modbus не являются разрешённым runtime fallback и подлежат миграции на C Worker с сохранением UI/API возможностей.
