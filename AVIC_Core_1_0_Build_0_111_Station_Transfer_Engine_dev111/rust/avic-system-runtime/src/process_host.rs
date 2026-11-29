@@ -863,7 +863,7 @@ mod tests {
         let pid_file_text = pid_file.to_string_lossy().replace(char::from(39), "''");
         let executable_text = executable.to_string_lossy().replace(char::from(39), "''");
         let script = format!(
-            r#"$ErrorActionPreference = 'Stop'; $child = Start-Process -FilePath '{executable_text}' -ArgumentList '-NoProfile -Command Start-Sleep -Seconds 60' -PassThru; [System.IO.File]::WriteAllText('{pid_file_text}', $child.Id.ToString()); while ($true) {{ Start-Sleep -Seconds 1 }}"#
+            r#"$ErrorActionPreference = 'Stop'; [System.IO.File]::WriteAllText('{pid_file_text}', 'starting'); $psi = [System.Diagnostics.ProcessStartInfo]::new(); $psi.FileName = '{executable_text}'; $psi.Arguments = '-NoProfile -Command Start-Sleep -Seconds 60'; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $child = [System.Diagnostics.Process]::Start($psi); [System.IO.File]::WriteAllText('{pid_file_text}', $child.Id.ToString()); while ($true) {{ Start-Sleep -Seconds 1 }}"#
         );
 
         let (mut worker, containment) = WorkerProcess::spawn(
@@ -877,14 +877,21 @@ mod tests {
         .unwrap();
 
         let start_deadline = Instant::now() + Duration::from_secs(5);
-        while !pid_file.exists() {
+        let grandchild_pid = loop {
+            if let Ok(contents) = std::fs::read_to_string(&pid_file) {
+                if let Ok(pid) = contents.trim().parse::<u32>() {
+                    break pid;
+                }
+            }
             if let Some(exit) = worker.try_wait().unwrap() {
                 let mut stderr = String::new();
                 if let Some(mut pipe) = worker.take_stderr() {
                     let _ = pipe.read_to_string(&mut stderr);
                 }
+                let marker = std::fs::read_to_string(&pid_file)
+                    .unwrap_or_else(|_| "<missing>".to_owned());
                 panic!(
-                    "Worker exited before creating grandchild PID file ({exit:?}); stderr: {stderr}"
+                    "Worker exited before creating grandchild PID ({exit:?}); marker: {marker}; stderr: {stderr}"
                 );
             }
             if Instant::now() >= start_deadline {
@@ -894,16 +901,15 @@ mod tests {
                 if let Some(mut pipe) = worker.take_stderr() {
                     let _ = pipe.read_to_string(&mut stderr);
                 }
-                panic!("Worker did not create grandchild PID file; stderr: {stderr}");
+                let marker = std::fs::read_to_string(&pid_file)
+                    .unwrap_or_else(|_| "<missing>".to_owned());
+                panic!(
+                    "Worker did not create grandchild PID before deadline; marker: {marker}; stderr: {stderr}"
+                );
             }
             thread::sleep(Duration::from_millis(10));
-        }
+        };
 
-        let grandchild_pid: u32 = std::fs::read_to_string(&pid_file)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
         let grandchild = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, grandchild_pid) };
         assert!(
             !grandchild.is_null(),
