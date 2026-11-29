@@ -1942,6 +1942,9 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                     "vendor_id": x.vendor_id, "manufacturer": identity.manufacturer,
                     "manufacturer_source": identity.manufacturer_source,
                     "identity_confidence": identity.confidence.value,
+                    "manufacturer_confidence": identity.manufacturer_confidence.value,
+                    "model_confidence": identity.model_confidence.value,
+                    "identity_evidence": identity.to_dict()["evidence"],
                     "model_name": None, "model_status": "not_read"})
             session = app.state.discovery_history.record_completed(network_id=payload.network_id,
                 protocol="BACnet/IP", devices=devices, diagnostics=diagnostics)
@@ -2006,6 +2009,9 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                     "device_type": resolved.device_type, "firmware_revision": resolved.firmware_revision,
                     "manufacturer_source": resolved.manufacturer_source,
                     "model_source": resolved.model_source, "confidence": resolved.confidence.value,
+                    "manufacturer_confidence": resolved.manufacturer_confidence.value,
+                    "model_confidence": resolved.model_confidence.value,
+                    "identity_evidence": resolved.to_dict()["evidence"],
                     "property_errors": ident.get("property_errors", {})},
                 "objects": list(result.objects),
                 "point_snapshots": [{"object_type": x.object_identifier.type_name,
@@ -2238,14 +2244,20 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                                      timeout=payload.timeout_seconds)
             raw = client.read_device_identification(read_code=1, max_objects=32)
             identity = DeviceIdentityResolver().resolve(protocol="modbus/tcp",
-                vendor_name=raw.get("0"), model_name=raw.get("1"),
-                firmware_revision=raw.get("2"), device_type="Modbus device")
+                vendor_name=raw.get("0"), product_code=raw.get("1"),
+                firmware_revision=raw.get("2"))
             return {"protocol": "Modbus TCP", "mode": "read_only", "write_enabled": False,
                 "manufacturer": identity.manufacturer, "model": identity.model,
                 "firmware_revision": identity.firmware_revision,
                 "manufacturer_source": identity.manufacturer_source,
                 "model_source": identity.model_source,
                 "confidence": identity.confidence.value,
+                "manufacturer_confidence": identity.manufacturer_confidence.value,
+                "model_confidence": identity.model_confidence.value,
+                "product_code": identity.product_code,
+                "product_code_source": identity.product_code_source,
+                "product_code_confidence": identity.product_code_confidence.value,
+                "identity_evidence": identity.to_dict()["evidence"],
                 "objects": raw}
         except (ValueError, OSError, TimeoutError) as exc:
             raise HTTPException(status_code=400, detail=f"Modbus identification не выполнена: {exc}") from exc
