@@ -13,7 +13,7 @@
 
 ## Ограничения
 - Default OUI database намеренно пустая; authoritative OUI data source / signed vendor pack ещё не подключён.
-- Общий resolver на этой стадии используется существующими BACnet paths; подключение остальных протоколов не заявляется как завершённое.
+- Общий resolver подключён к Python BACnet/IP discovery/inspection и Modbus MEI 0x0E Identify API. BACnet C Worker branch также использует resolver, но ещё требует синхронизации payload contract. MQTT, OPC UA и дополнительные network inventory sources пока не интегрированы.
 - Локальный Python test run в текущей среде не выполнялся; требуется CI.
 
 ## Статус
