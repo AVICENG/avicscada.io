@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from hashlib import sha256
 from datetime import datetime, timezone
 import ipaddress
 from threading import RLock
@@ -160,7 +161,7 @@ class DriverManagerService:
             )
         discovery = BacnetCWorkerDiscovery(
             worker_command=[command],
-            installation_id=str(self.core.paths.root.resolve()),
+            installation_id=sha256(str(self.core.paths.root.resolve()).encode("utf-8")).hexdigest(),
             interface_name=interface_name,
             interface_ipv4=interface_ipv4,
             udp_port=udp_port,
