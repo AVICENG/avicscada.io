@@ -262,3 +262,10 @@ Workflow `.github/workflows/avic-core-ci.yml` переведён с глобал
 - В batch point read оставшиеся bindings получают `COMM_LOST` с причиной deadline; не выдаются как GOOD и не подменяются кэшированными значениями.
 - Добавлены медленные FakeWorker regression tests и проверка валидации параметра.
 - Новый полный Linux/Windows CI PR #33 обязателен; локальная проверка не заявляется.
+
+
+## DEV319.7 — BACnet inspection snapshot quality regression
+
+- Добавлены тесты, подтверждающие, что snapshot не получает good при faulted Reliability, отсутствующей Reliability или некорректных Status_Flags.
+- Уточнены пользовательские критерии качества: GOOD требует корректного Present_Value, Status_Flags и Reliability = no-fault-detected.
+- Изменения пока не проверены новым CI; acceptance ожидается на актуальном HEAD PR #33.
