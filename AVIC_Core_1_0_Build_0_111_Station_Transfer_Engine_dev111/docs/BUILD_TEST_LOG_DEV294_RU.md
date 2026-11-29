@@ -56,3 +56,10 @@
 ## Статус
 
 **DEV294 — IN PROGRESS / NOT ACCEPTED.** Реализован первый C Who-Is/I-Am Discovery API. Нужны компиляция Linux/Windows, native smoke, sanitizer, тест реальных I-Am ответов и повторная компиляция Linux/Windows, проверка реальных I-Am ответов и отдельная реализация Object_List array-index чтения и полного перечисления.
+
+
+## CI finding — BACnet simulator did not return I-Am
+
+- CI run `46241239622`: Linux BACnet C Worker and sanitizer builds passed; simulator integration failed because bounded Who-Is returned an empty device list for bacserv Device Instance 123.
+- Анализ I-Am callback показал лишнее условие `src->len == 0`. Для прямого BACnet/IP источника достаточно валидного 6-байтового datalink MAC; длина routed ADR не должна отбрасывать пакет. Условие удалено, сохранена строгая проверка `mac_len == 6`, Device Instance, APDU, segmentation и result limit.
+- Это диагностическая гипотеза, не подтверждённое исправление. Нужен новый Linux simulator integration run; если I-Am всё ещё отсутствует, следующим шагом будут трассировка UDP source/destination и диагностика DCC/broadcast/interface без ослабления проверки Device Instance.
