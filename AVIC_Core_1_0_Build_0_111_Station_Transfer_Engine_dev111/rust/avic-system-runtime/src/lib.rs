@@ -384,19 +384,18 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         .name(format!("avic-worker-{}-stdin", spec.id))
         .spawn(move || {
             while let Ok(item) = outbound_receiver.recv() {
-                let result =
-                    match item
-                        .state
-                        .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
-                    {
+                let result = match item
+                    .state
+                    .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+                {
                     Err(2) => Err("send cancelled before write".to_owned()),
                     Err(_) => Err("outgoing frame state is invalid".to_owned()),
                     Ok(_) if std::time::Instant::now() >= item.deadline => {
                         Err("send deadline expired before write".to_owned())
                     }
                     Ok(_) => stdin
-                            .write_all(&item.bytes)
-                            .map_err(|error| error.to_string()),
+                        .write_all(&item.bytes)
+                        .map_err(|error| error.to_string()),
                 };
                 writer_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
                 let _ = item.completion.send(result);
