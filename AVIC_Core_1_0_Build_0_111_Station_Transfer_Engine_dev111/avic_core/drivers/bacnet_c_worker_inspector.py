@@ -154,6 +154,10 @@ class BacnetCWorkerInspector:
                         flags = read(object_type, instance, 111)
                     except Exception:
                         flags = None
+                    try:
+                        reliability = read(object_type, instance, 103)
+                    except Exception:
+                        reliability = None
                     if value is None:
                         quality = "UNCERTAIN"
                     elif not isinstance(flags, list) or len(flags) != 4 or any(
@@ -165,6 +169,10 @@ class BacnetCWorkerInspector:
                     elif flags[1]:
                         quality = "BAD_COMMUNICATION"
                     elif flags[2]:
+                        quality = "UNCERTAIN"
+                    elif reliability not in (0, "no-fault-detected"):
+                        # Missing/unsupported or non-zero Reliability must
+                        # never be promoted to GOOD by a clean Status_Flags.
                         quality = "UNCERTAIN"
                     else:
                         quality = "GOOD"
