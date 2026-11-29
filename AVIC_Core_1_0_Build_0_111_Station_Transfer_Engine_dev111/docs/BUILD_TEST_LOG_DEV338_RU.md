@@ -1,7 +1,7 @@
 # DEV338 — IPC heartbeat в BACnet, Modbus и MQTT C Workers
 
 Дата: 29.11.2026  
-Ветка: `drivers/c-worker-heartbeat-dev338`  
+Ветка: `drivers/c-worker-heartbeat-dev338-rebased`  
 База: DEV337 inbound dispatcher, commit `b44e657bb4ba65d7ccb5d363af36a12a616a69b6`.
 
 ## Реализовано
