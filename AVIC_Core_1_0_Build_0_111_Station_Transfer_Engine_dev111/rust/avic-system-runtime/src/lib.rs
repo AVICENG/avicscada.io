@@ -770,7 +770,6 @@ impl ManagedWorker {
             self.last_exit,
         ))
     }
-
 }
 
 /// Spawn a worker and immediately service both output pipes. stdout is parsed
@@ -2214,7 +2213,13 @@ mod tests {
                         WatchdogAction::ProcessSpawned | WatchdogAction::RestartScheduled
                     )));
         }
-        assert_eq!(supervisor.status("quarantine-policy").unwrap().restart_count, 0);
+        assert_eq!(
+            supervisor
+                .status("quarantine-policy")
+                .unwrap()
+                .restart_count,
+            0
+        );
     }
 
     #[test]
