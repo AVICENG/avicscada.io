@@ -10,11 +10,14 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 const IPC_QUEUE_CAPACITY: usize = 128;
+const IPC_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
+const DEFAULT_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const STDERR_TAIL_CAPACITY: usize = 16 * 1024;
 
 /// Maximum UTF-8 JSON body size for the stable avic.driver.ipc v1 wire format.
@@ -140,6 +143,8 @@ pub enum SupervisorError {
     Wait(io::Error),
     Stop(io::Error),
     Ipc(String),
+    QueueFull,
+    DeadlineExceeded,
 }
 
 impl std::fmt::Display for SupervisorError {
@@ -156,6 +161,8 @@ impl std::fmt::Display for SupervisorError {
             Self::Wait(e) => write!(f, "worker wait failed: {e}"),
             Self::Stop(e) => write!(f, "worker stop failed: {e}"),
             Self::Ipc(detail) => write!(f, "worker IPC failed: {detail}"),
+            Self::QueueFull => write!(f, "worker IPC outgoing queue is full"),
+            Self::DeadlineExceeded => write!(f, "worker IPC send deadline exceeded"),
         }
     }
 }
@@ -179,13 +186,22 @@ pub struct WorkerStatus {
     pub last_signal_termination: bool,
 }
 
+struct OutboundFrame {
+    bytes: Vec<u8>,
+    deadline: std::time::Instant,
+    cancelled: Arc<AtomicBool>,
+    completion: mpsc::SyncSender<Result<(), String>>,
+}
+
 struct ManagedWorker {
     spec: WorkerSpec,
     child: Child,
     restart_count: u32,
     last_exit: Option<ExitStatus>,
     stopped: bool,
-    stdin: Arc<Mutex<ChildStdin>>,
+    outbound: Option<SyncSender<OutboundFrame>>,
+    outbound_bytes: Arc<AtomicUsize>,
+    writer: Option<thread::JoinHandle<()>>,
     inbound: Option<Receiver<Result<Vec<u8>, String>>>,
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
 }
@@ -193,14 +209,16 @@ struct ManagedWorker {
 impl ManagedWorker {
     fn spawn(spec: WorkerSpec) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
-        let (child, stdin, inbound, stderr_tail) = spawn_child_io(&spec)?;
+        let (child, outbound, outbound_bytes, writer, inbound, stderr_tail) = spawn_child_io(&spec)?;
         Ok(Self {
             spec,
             child,
             restart_count: 0,
             last_exit: None,
             stopped: false,
-            stdin,
+            outbound: Some(outbound),
+            outbound_bytes,
+            writer: Some(writer),
             inbound: Some(inbound),
             stderr_tail,
         })
@@ -251,7 +269,11 @@ impl ManagedWorker {
             self.child.kill().map_err(SupervisorError::Stop)?;
         }
         self.last_exit = self.child.wait().ok().or(self.last_exit);
+        self.outbound.take();
         self.inbound.take();
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
         self.stopped = true;
         Ok(())
     }
@@ -280,9 +302,12 @@ impl ManagedWorker {
         }
         let delay = self.spec.restart.backoff(self.restart_count);
         thread::sleep(delay);
-        let (child, stdin, inbound, stderr_tail) = spawn_child_io(&self.spec)?;
+        let (child, outbound, outbound_bytes, writer, inbound, stderr_tail) =
+            spawn_child_io(&self.spec)?;
         self.child = child;
-        self.stdin = stdin;
+        self.outbound = Some(outbound);
+        self.outbound_bytes = outbound_bytes;
+        self.writer = Some(writer);
         self.inbound = Some(inbound);
         self.stderr_tail = stderr_tail;
         self.restart_count += 1;
@@ -299,7 +324,9 @@ fn spawn_child_io(
 ) -> Result<
     (
         Child,
-        Arc<Mutex<ChildStdin>>,
+        SyncSender<OutboundFrame>,
+        Arc<AtomicUsize>,
+        thread::JoinHandle<()>,
         Receiver<Result<Vec<u8>, String>>,
         Arc<Mutex<VecDeque<u8>>>,
     ),
@@ -312,42 +339,50 @@ fn spawn_child_io(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(SupervisorError::Spawn)?;
-    let stdin = match child.stdin.take() {
+    let mut stdin = match child.stdin.take() {
         Some(pipe) => pipe,
-        None => {
-            return Err(abort_spawned_child(
-                child,
-                "worker stdin pipe was not created",
-            ))
-        }
+        None => return Err(abort_spawned_child(child, "worker stdin pipe was not created")),
     };
     let mut stdout = match child.stdout.take() {
         Some(pipe) => pipe,
-        None => {
-            return Err(abort_spawned_child(
-                child,
-                "worker stdout pipe was not created",
-            ))
-        }
+        None => return Err(abort_spawned_child(child, "worker stdout pipe was not created")),
     };
     let mut stderr = match child.stderr.take() {
         Some(pipe) => pipe,
-        None => {
-            return Err(abort_spawned_child(
-                child,
-                "worker stderr pipe was not created",
-            ))
-        }
+        None => return Err(abort_spawned_child(child, "worker stderr pipe was not created")),
     };
+
+    // One writer owns stdin. Message count and aggregate bytes are bounded separately.
+    let (outbound_sender, outbound_receiver) = mpsc::sync_channel::<OutboundFrame>(IPC_QUEUE_CAPACITY);
+    let outbound_bytes = Arc::new(AtomicUsize::new(0));
+    let writer_bytes = Arc::clone(&outbound_bytes);
+    let writer = match thread::Builder::new()
+        .name(format!("avic-worker-{}-stdin", spec.id))
+        .spawn(move || {
+            while let Ok(item) = outbound_receiver.recv() {
+                let result = if item.cancelled.load(Ordering::Acquire) {
+                    Err("send cancelled before write".to_owned())
+                } else if std::time::Instant::now() >= item.deadline {
+                    Err("send deadline expired before write".to_owned())
+                } else {
+                    stdin.write_all(&item.bytes).map_err(|error| error.to_string())
+                };
+                writer_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
+                let _ = item.completion.send(result);
+            }
+        })
+    {
+        Ok(handle) => handle,
+        Err(error) => return Err(abort_spawned_child(child, &format!("stdin writer spawn failed: {error}"))),
+    };
+
     let (sender, receiver) = mpsc::sync_channel(IPC_QUEUE_CAPACITY);
     if let Err(error) = thread::Builder::new()
         .name(format!("avic-worker-{}-stdout", spec.id))
         .spawn(move || loop {
             match read_ipc_frame(&mut stdout) {
                 Ok(Some(frame)) => {
-                    if sender.send(Ok(frame)).is_err() {
-                        break;
-                    }
+                    if sender.send(Ok(frame)).is_err() { break; }
                 }
                 Ok(None) => break,
                 Err(error) => {
@@ -357,11 +392,13 @@ fn spawn_child_io(
             }
         })
     {
-        return Err(abort_spawned_child(
-            child,
-            &format!("stdout reader spawn failed: {error}"),
-        ));
+        drop(outbound_sender);
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = writer.join();
+        return Err(SupervisorError::Ipc(format!("stdout reader spawn failed: {error}")));
     }
+
     let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_CAPACITY)));
     let tail_writer = Arc::clone(&stderr_tail);
     if let Err(error) = thread::Builder::new()
@@ -374,25 +411,22 @@ fn spawn_child_io(
                     Ok(count) => {
                         if let Ok(mut tail) = tail_writer.lock() {
                             for byte in &chunk[..count] {
-                                if tail.len() == STDERR_TAIL_CAPACITY {
-                                    tail.pop_front();
-                                }
+                                if tail.len() == STDERR_TAIL_CAPACITY { tail.pop_front(); }
                                 tail.push_back(*byte);
                             }
-                        } else {
-                            break;
-                        }
+                        } else { break; }
                     }
                 }
             }
         })
     {
-        return Err(abort_spawned_child(
-            child,
-            &format!("stderr drainer spawn failed: {error}"),
-        ));
+        drop(outbound_sender);
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = writer.join();
+        return Err(SupervisorError::Ipc(format!("stderr drainer spawn failed: {error}")));
     }
-    Ok((child, Arc::new(Mutex::new(stdin)), receiver, stderr_tail))
+    Ok((child, outbound_sender, outbound_bytes, writer, receiver, stderr_tail))
 }
 
 /// A child must never be orphaned when its pipe setup is only partially
@@ -491,26 +525,81 @@ impl WorkerSupervisor {
             .collect()
     }
 
-    /// Forward one already-encoded AVIC IPC JSON body to the native worker.
+    /// Forward one AVIC IPC JSON body with a bounded default deadline.
     pub fn send_frame(&mut self, id: &str, body: &[u8]) -> Result<(), SupervisorError> {
-        let worker = self
-            .workers
-            .get_mut(id)
+        self.send_frame_with_timeout(id, body, DEFAULT_SEND_TIMEOUT)
+    }
+
+    /// Enqueue a frame without blocking the supervisor control thread on pipe I/O.
+    /// Count and aggregate bytes are bounded. A timed-out queued frame is cancelled
+    /// before write; an OS-blocked in-flight write is released by worker termination.
+    pub fn send_frame_with_timeout(
+        &mut self,
+        id: &str,
+        body: &[u8],
+        timeout: Duration,
+    ) -> Result<(), SupervisorError> {
+        if body.is_empty() || body.len() > MAX_IPC_FRAME_BYTES {
+            return Err(SupervisorError::Ipc("IPC payload length is outside allowed bounds".to_owned()));
+        }
+        std::str::from_utf8(body)
+            .map_err(|_| SupervisorError::Ipc("IPC payload is not UTF-8".to_owned()))?;
+        let worker = self.workers.get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
-        if worker.stopped
-            || worker
-                .child
-                .try_wait()
-                .map_err(SupervisorError::Wait)?
-                .is_some()
-        {
+        if worker.stopped || worker.child.try_wait().map_err(SupervisorError::Wait)?.is_some() {
             return Err(SupervisorError::Ipc("worker is not running".to_owned()));
         }
-        let mut stdin = worker
-            .stdin
-            .lock()
-            .map_err(|_| SupervisorError::Ipc("worker stdin lock poisoned".to_owned()))?;
-        write_ipc_frame(&mut *stdin, body).map_err(|error| SupervisorError::Ipc(error.to_string()))
+
+        let mut bytes = Vec::with_capacity(body.len() + 4);
+        bytes.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        bytes.extend_from_slice(body);
+        let frame_size = bytes.len();
+        let mut current = worker.outbound_bytes.load(Ordering::Acquire);
+        loop {
+            if current.saturating_add(frame_size) > IPC_QUEUE_MAX_BYTES {
+                return Err(SupervisorError::QueueFull);
+            }
+            match worker.outbound_bytes.compare_exchange_weak(
+                current, current + frame_size, Ordering::AcqRel, Ordering::Acquire
+            ) {
+                Ok(_) => break,
+                Err(actual) => current = actual,
+            }
+        }
+
+        let (completion, result) = mpsc::sync_channel(1);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let item = OutboundFrame {
+            bytes, deadline: std::time::Instant::now() + timeout,
+            cancelled: Arc::clone(&cancelled), completion,
+        };
+        let Some(sender) = worker.outbound.as_ref() else {
+            worker.outbound_bytes.fetch_sub(frame_size, Ordering::AcqRel);
+            return Err(SupervisorError::Ipc("worker writer is unavailable".to_owned()));
+        };
+        match sender.try_send(item) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(item)) => {
+                worker.outbound_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
+                return Err(SupervisorError::QueueFull);
+            }
+            Err(mpsc::TrySendError::Disconnected(item)) => {
+                worker.outbound_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
+                return Err(SupervisorError::Ipc("worker writer is disconnected".to_owned()));
+            }
+        }
+
+        match result.recv_timeout(timeout) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(SupervisorError::Ipc(error)),
+            Err(RecvTimeoutError::Timeout) => {
+                cancelled.store(true, Ordering::Release);
+                Err(SupervisorError::DeadlineExceeded)
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(SupervisorError::Ipc("worker writer dropped completion".to_owned()))
+            }
+        }
     }
 
     /// Receive one framed worker message. None means the bounded wait expired.
