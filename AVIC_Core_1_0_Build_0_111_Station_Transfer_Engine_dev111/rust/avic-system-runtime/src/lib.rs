@@ -561,7 +561,7 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
                 "stdout reader spawn failed: {error}"
             )));
         }
-    }
+    };
 
     let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_CAPACITY)));
     let tail_writer = Arc::clone(&stderr_tail);
@@ -593,15 +593,15 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
             drop(receiver);
             let mut child = child;
             let _ = containment.terminate(&mut child);
-            let _ = child.wait();
             drop(containment);
+            let _ = child.wait();
             let _ = writer.join();
             let _ = stdout_reader.join();
             return Err(SupervisorError::Ipc(format!(
                 "stderr drainer spawn failed: {error}"
             )));
         }
-    }
+    };
     Ok(SpawnedWorkerIo {
         child,
         containment,

@@ -48,3 +48,11 @@
 - Исправлен Windows порядок: Job Object закрывается до ожидания Child, иначе KILL_ON_JOB_CLOSE не срабатывает до входа в wait.
 
 Ограничение: join сейчас блокирующий без отдельного deadline. В следующем подэтапе добавляется bounded join; STOPPED нельзя фиксировать при незавершённом потоке. Проверка CI ещё не завершена.
+
+
+## DEV317 — CI regression correction
+
+- Исправлены два пропущенных `;` после `match` при создании stdout reader и stderr drainer. Из-за этого `cargo fmt --check` не мог разобрать `lib.rs`, и Linux/Windows Rust jobs останавливались до unit tests и Clippy.
+- В ошибочном пути создания stderr drainer исправлен порядок завершения Windows Worker: Job Object закрывается до `child.wait()`, чтобы `KILL_ON_JOB_CLOSE` сработал до ожидания процесса.
+- Исправление узкое и не меняет протокол IPC или lifecycle policy.
+- Проверка: исходник и журнал обновлены одним коммитом; повторный CI обязателен. Локальный Rust toolchain в текущей среде отсутствует.
