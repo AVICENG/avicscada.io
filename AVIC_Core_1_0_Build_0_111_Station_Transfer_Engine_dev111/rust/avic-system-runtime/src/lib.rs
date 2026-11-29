@@ -25,6 +25,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
+use uuid::Uuid;
 
 const IPC_QUEUE_CAPACITY: usize = 128;
 const MAX_OUTSTANDING_REQUESTS: usize = 128;
@@ -119,6 +122,8 @@ pub struct RestartPolicy {
     pub max_restarts: u32,
     pub initial_backoff: Duration,
     pub maximum_backoff: Duration,
+    pub heartbeat_interval: Duration,
+    pub heartbeat_timeout: Duration,
 }
 
 impl Default for RestartPolicy {
@@ -127,6 +132,8 @@ impl Default for RestartPolicy {
             max_restarts: 3,
             initial_backoff: Duration::from_millis(250),
             maximum_backoff: Duration::from_secs(10),
+            heartbeat_interval: Duration::from_secs(5),
+            heartbeat_timeout: Duration::from_secs(15),
         }
     }
 }
@@ -137,6 +144,10 @@ impl RestartPolicy {
             || self.maximum_backoff < self.initial_backoff
             || self.maximum_backoff > Duration::from_secs(300)
             || self.max_restarts > 100
+            || self.heartbeat_interval < Duration::from_millis(250)
+            || self.heartbeat_interval > Duration::from_secs(60)
+            || self.heartbeat_timeout <= self.heartbeat_interval
+            || self.heartbeat_timeout > Duration::from_secs(300)
         {
             return Err(SupervisorError::InvalidPolicy);
         }
@@ -289,6 +300,8 @@ struct ManagedWorker {
     outbound_sequence: u64,
     outstanding_requests: BTreeMap<String, Instant>,
     initialize_correlation_id: Option<String>,
+    heartbeat_pending: Option<String>,
+    last_heartbeat_at: Instant,
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
     lifecycle_state: WorkerLifecycleState,
     generation: WorkerGeneration,
@@ -320,6 +333,8 @@ impl ManagedWorker {
             outbound_sequence: 0,
             outstanding_requests: BTreeMap::new(),
             initialize_correlation_id: None,
+            heartbeat_pending: None,
+            last_heartbeat_at: Instant::now(),
             stderr_tail: io.stderr_tail,
             lifecycle_state: WorkerLifecycleState::Registered,
             generation: initial_generation,
@@ -401,12 +416,31 @@ impl ManagedWorker {
                 .verify_ready(&envelope.worker_id, &ready)
                 .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
             self.transition_to(WorkerLifecycleState::Ready)?;
+            self.last_heartbeat_at = now;
+            self.heartbeat_pending = None;
         } else if envelope.kind == "ready" {
             return Err(SupervisorError::HandshakeRejected(
                 "duplicate or unsolicited READY message".to_owned(),
             ));
         }
 
+        if envelope.kind == "pong" {
+            if envelope.correlation_id.as_deref() != self.heartbeat_pending.as_deref()
+                || self.heartbeat_pending.is_none()
+            {
+                return Err(SupervisorError::Ipc(
+                    "unsolicited or mismatched heartbeat pong".to_owned(),
+                ));
+            }
+            self.heartbeat_pending = None;
+            self.last_heartbeat_at = now;
+        } else if envelope.correlation_id.as_deref() == self.heartbeat_pending.as_deref()
+            && self.heartbeat_pending.is_some()
+        {
+            return Err(SupervisorError::Ipc(
+                "heartbeat request must be acknowledged with pong".to_owned(),
+            ));
+        }
         if let Some(correlation_id) = envelope.correlation_id.as_ref() {
             self.outstanding_requests.remove(correlation_id);
         }
@@ -620,6 +654,8 @@ impl ManagedWorker {
         self.close_io_threads()?;
         self.outstanding_requests.clear();
         self.initialize_correlation_id = None;
+        self.heartbeat_pending = None;
+        self.last_heartbeat_at = Instant::now();
         self.next_restart_at = None;
         if self.lifecycle_state != WorkerLifecycleState::Exited {
             self.transition_to(WorkerLifecycleState::Exited)?;
@@ -686,6 +722,8 @@ impl ManagedWorker {
                 self.outbound_sequence = 0;
                 self.outstanding_requests.clear();
                 self.initialize_correlation_id = None;
+                self.heartbeat_pending = None;
+                self.last_heartbeat_at = Instant::now();
                 self.stderr_tail = io.stderr_tail;
                 self.last_exit = None;
                 self.next_restart_at = None;
@@ -1065,6 +1103,7 @@ pub enum WatchdogAction {
     RestartScheduled,
     Restarted,
     RestartAttemptFailed,
+    HeartbeatSent,
     RestartLimitReached,
     Fault,
 }
@@ -1801,6 +1840,8 @@ mod tests {
                 max_restarts: 1,
                 initial_backoff: Duration::from_millis(10),
                 maximum_backoff: Duration::from_millis(20),
+                heartbeat_interval: Duration::from_millis(250),
+                heartbeat_timeout: Duration::from_millis(500),
             },
         }
     }
