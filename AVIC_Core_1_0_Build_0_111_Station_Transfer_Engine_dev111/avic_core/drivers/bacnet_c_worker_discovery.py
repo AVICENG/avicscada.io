@@ -50,13 +50,17 @@ class BacnetCWorkerDiscovery:
         self.identity_resolver = identity_resolver or DeviceIdentityResolver()
 
     @staticmethod
-    def _local_udp_port() -> int:
+    def _local_udp_port(excluded_port: int) -> int:
         # Reserve an OS-selected port briefly. The C worker binds it immediately
         # after this socket closes, avoiding collisions with the controller's
         # own BACnet/IP port and with other AVIC workers.
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.bind(("0.0.0.0", 0))
-            return int(sock.getsockname()[1])
+        for _ in range(8):
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.bind(("0.0.0.0", 0))
+                candidate = int(sock.getsockname()[1])
+            if candidate != excluded_port:
+                return candidate
+        raise OSError("Unable to reserve a BACnet discovery UDP port distinct from the target port")
 
     def discover(
         self,
@@ -92,7 +96,7 @@ class BacnetCWorkerDiscovery:
             "protocol": "bacnet-ip",
             "host": self.interface_ipv4,
             "port": self.udp_port,
-            "local_port": self._local_udp_port(),
+            "local_port": self._local_udp_port(self.udp_port),
             "device_instance": 0,
             "timeout_ms": max(100, min(30000, int(self.timeout_seconds * 1000))),
             "interface_name": self.interface_name,
