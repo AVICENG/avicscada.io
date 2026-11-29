@@ -872,3 +872,65 @@ def test_compiled_c_worker_reads_multi_page_modbus_mei_identification_when_enabl
             thread.join(timeout=2)
 
 
+
+def test_compiled_c_worker_classifies_modbus_mei_exception_when_enabled():
+    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    if not worker_path:
+        import pytest
+        pytest.skip("C Worker binary is supplied only by the native C build job")
+
+    def recv_exact(sock, size):
+        data = bytearray()
+        while len(data) < size:
+            chunk = sock.recv(size - len(data))
+            if not chunk:
+                raise ConnectionError("client closed Modbus exception socket")
+            data.extend(chunk)
+        return bytes(data)
+
+    class ExceptionHandler(socketserver.BaseRequestHandler):
+        def handle(self):
+            try:
+                header = recv_exact(self.request, 7)
+                tid, proto = header[:2], header[2:4]
+                length, unit = int.from_bytes(header[4:6], "big"), header[6]
+                if proto != b"\\x00\\x00" or length != 5:
+                    return
+                pdu = recv_exact(self.request, length - 1)
+                if pdu != b"\\x2b\\x0e\\x01\\x00":
+                    return
+                body = b"\\xab\\x01"
+                self.request.sendall(tid + b"\\x00\\x00" +
+                    (len(body) + 1).to_bytes(2, "big") + bytes((unit,)) + body)
+            except (OSError, ConnectionError):
+                return
+
+    class Server(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    with Server(("127.0.0.1", 0), ExceptionHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, port = server.server_address
+        from pathlib import Path
+        import pytest
+        from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
+        worker = NativeDriverWorker([str(Path(worker_path).resolve())],
+            installation_id="install-mei-exception", project_id="project-mei-exception",
+            station_id="station-mei-exception", driver_instance_id="driver-mei-exception",
+            generation=1, timeout_seconds=5.0)
+        try:
+            worker.start({"protocol": "modbus-tcp", "host": host, "port": port,
+                          "unit_id": 7, "timeout": 2.0})
+            with pytest.raises(NativeWorkerError, match="Modbus exception for MEI"):
+                worker.read_device_identification({
+                    "protocol": "modbus-tcp", "host": host, "port": port,
+                    "unit_id": 7, "timeout_ms": 2000, "read_code": 1,
+                })
+        finally:
+            worker.close()
+            server.shutdown()
+            thread.join(timeout=2)
+
+
