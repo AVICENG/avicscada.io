@@ -414,6 +414,15 @@ Supervisor предоставляет примитивы lifecycle, но не с
 
 Все сообщения/результаты содержат generation и package identity. После commit Core отвергает результаты старого поколения, а Supervisor отклоняет команды, адресованные отозванной generation.
 
-### Ограничение текущего DEV307
+### Статус перехода DEV307 → DEV308
 
-Текущий crate пока не реализует package identity, launch descriptor, READY handshake, generation, authenticated Core endpoint, process containment или безопасную замену. Его текущий WorkerState (Running/Exited/Stopped/RestartLimitReached) — временный MVP и должен быть заменён расширенной state machine в DEV308. Не считать spawn success состоянием READY.
+DEV307 оставляет прежний runtime WorkerState (Running/Exited/Stopped/RestartLimitReached) и не переводит процесс в READY по факту spawn.
+
+В DEV308 добавлен отдельный модуль `lifecycle` с детерминированными policy primitives:
+- расширенный набор lifecycle states и явный граф допустимых переходов;
+- `WorkerGeneration` с монотонным увеличением и отказом при переполнении;
+- `WorkerIdentity` с worker_id, driver_id, package_version, package/executable SHA-256, IPC contract version и точным набором capabilities;
+- проверка формата SHA-256 и строгая сверка ожидаемой и фактической identity/capabilities для будущего READY handshake;
+- unit tests на happy path/recovery, запрещённые переходы, stale generation, overflow и несовпадение identity.
+
+Это пока чистая модель политики, а не интегрированный runtime: текущий `WorkerSupervisor::start()` ещё возвращает прежний Running, не выполняет READY handshake и не присваивает generation реальному child. Generation fencing входящих/исходящих IPC сообщений, launch descriptor verification, authenticated Core endpoint, heartbeat/watchdog, OS process containment и safe replacement остаются незавершёнными. До интеграции handshake spawn success запрещено считать READY.
