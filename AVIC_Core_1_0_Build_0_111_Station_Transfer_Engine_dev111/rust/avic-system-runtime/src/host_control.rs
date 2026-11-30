@@ -470,12 +470,9 @@ mod lifecycle_v2_tests {
             }
         );
 
-        let ping_v2 = HostControlRequest::parse(&raw(
-            HOST_CONTROL_MUTATION_VERSION,
-            "ping",
-            json!({}),
-        ))
-        .unwrap();
+        let ping_v2 =
+            HostControlRequest::parse(&raw(HOST_CONTROL_MUTATION_VERSION, "ping", json!({})))
+                .unwrap();
         assert_eq!(ping_v2.version, HOST_CONTROL_MUTATION_VERSION);
         assert_eq!(ping_v2.operation, HostControlOperation::Ping);
 
