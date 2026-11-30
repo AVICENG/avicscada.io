@@ -2,7 +2,7 @@
 
 Дата: 30.11.2026  
 Ветка: runtime/standalone-host-worker-ownership-dev345  
-Статус: implementation in progress; актуальный HEAD `f6d95834`, CI запускается.
+Статус: implementation in progress; актуальный HEAD `563aa1ac`, CI запускается.
 
 ## Изменения
 
@@ -21,8 +21,8 @@
 ## Проверки
 
 - Rust Supervisor CI на HEAD `8c72388d` (run #302): Linux и Windows formatting, Rust tests и Clippy — success.
-- После этого добавлен dispatcher-level failure-injection test; новый HEAD `f6d95834` ещё требует полного CI.
-- Core CI на HEAD `8c72388d` (run #1596) на момент обновления остаётся pending; проверка HEAD `f6d95834` также ожидается.
+- После добавления dispatcher-level failure-injection test Windows CI на `f6d95834` выявил только rustfmt-различие в расположении `where`; форматирование исправлено в `563aa1ac`, новый HEAD требует полного CI.
+- Core CI на предыдущих HEAD был pending/cancelled; проверка нового HEAD `563aa1ac` ожидается.
 - Dispatcher regression test на `/dev/full` проверяет: watchdog journal write failure → fail-closed atomic signal → dispatcher завершает owner loop → новые команды получают ServiceStopped.
 - Проверка полного OS-level пути (IPC listener exit, process non-zero exit/restart policy) и остановки реального дочернего Worker отдельным acceptance ещё не выполнена.
 - Локальная сборка Windows/Linux в этой сессии не заявляется.
