@@ -2229,6 +2229,7 @@ mod tests {
         let mut supervisor = WorkerSupervisor::new();
         let mut spec = fixture_spec("heartbeat-timeout", true);
         spec.restart.initial_backoff = Duration::from_secs(1);
+        spec.restart.maximum_backoff = Duration::from_secs(2);
         supervisor.start(spec).unwrap();
         let worker = supervisor.workers.get_mut("heartbeat-timeout").unwrap();
         worker.transition_to(WorkerLifecycleState::Ready).unwrap();
