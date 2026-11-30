@@ -30,6 +30,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Build Windows C Named Pipe end-to-end helper
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $sdk = "../../native-workers/worker-data-plane-v1"
+          $build = "../../native-workers/worker-data-plane-v1/build"
+          cmake -S $sdk -B $build -A x64
+          cmake --build $build --config Release --target avic_worker_named_pipe_e2e_client
+          $helper = (Resolve-Path "$build/Release/avic_worker_named_pipe_e2e_client.exe").Path
+          "AVIC_WORKER_NAMED_PIPE_E2E_CLIENT=$helper" >> $env:GITHUB_ENV
       - name: Check formatting
         run: cargo fmt -- --check
       - name: Run Rust tests
