@@ -9,6 +9,8 @@
 
 ## Установлено
 - Python NativeDriverWorker calls subprocess.Popen and owns process pipes/readers/shutdown.
+- Recovery is also duplicated in adapters: Modbus _ensure_worker_available(), BACnet per-device restart/generation maps, MQTT restart loop/health probe. These must become status observers, not competing process owners, after migration.
+- BACnet currently has one C Worker per (host, UDP port, device instance) key, while Modbus and MQTT are one Worker per DriverInstance. Preserve these isolation boundaries.
 - Rust WorkerSupervisor is currently a library API only.
 - No Rust host binary/service, local control endpoint, Python client or Core reattach/reconciliation exists.
 - DEV219 test records absence of Rust registration; it does not prove migration.
