@@ -529,6 +529,20 @@ mod tests {
     }
 
     #[test]
+    fn rejects_secret_arguments_with_case_and_separator_variants() {
+        for argument in [
+            "--api_key=value",
+            "--client-secret=value",
+            "--private.key=value",
+            "--TLS_Key=value",
+        ] {
+            assert!(contains_secret_argument(argument), "{argument}");
+        }
+        assert!(!contains_secret_argument("--port=502"));
+        assert!(!contains_secret_argument("--poll_interval_seconds=5"));
+    }
+
+    #[test]
     fn python_profile_requires_pinned_isolated_interpreter_module_launch() {
         let executable = Path::new("/opt/avic/venv/bin/python");
         let valid = vec!["-I".into(), "-m".into(), "avic_knx_worker".into()];
