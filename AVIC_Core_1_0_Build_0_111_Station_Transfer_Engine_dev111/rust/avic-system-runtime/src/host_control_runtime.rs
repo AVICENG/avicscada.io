@@ -206,9 +206,8 @@ mod tests {
 
     #[test]
     fn supervisor_initialization_failure_is_returned_to_caller() {
-        let result = HostControlRuntime::start(|| {
-            Err(std::io::Error::other("test initialization failure"))
-        });
+        let result =
+            HostControlRuntime::start(|| Err(std::io::Error::other("test initialization failure")));
         assert!(result.is_err());
     }
 
