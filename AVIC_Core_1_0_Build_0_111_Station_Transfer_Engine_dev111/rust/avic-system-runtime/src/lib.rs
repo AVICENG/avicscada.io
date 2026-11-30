@@ -3043,4 +3043,59 @@ mod tests {
             WorkerState::Exited
         );
     }
+
+    #[test]
+    fn production_worker_startup_is_initialize_configure_start_and_requires_running_ack() {
+        let mut supervisor = WorkerSupervisor::new();
+        let mut spec = fixture_spec("staged-startup", true);
+        spec.initial_config = Some(serde_json::json!({"protocol":"modbus-tcp","host":"192.0.2.10"}));
+        supervisor.start(spec.clone()).unwrap();
+
+        let make_response = |sequence: u64, kind: &str, correlation_id: String,
+                             payload: serde_json::Value| {
+            serde_json::to_vec(&serde_json::json!({
+                "contract":"avic.driver.ipc", "version":1,
+                "message_id":format!("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3e{}", sequence),
+                "kind":kind,
+                "installation_id":spec.expected_scope.installation_id,
+                "project_id":spec.expected_scope.project_id,
+                "station_id":spec.expected_scope.station_id,
+                "driver_instance_id":spec.expected_scope.driver_instance_id,
+                "worker_id":spec.expected_scope.worker_id,
+                "generation":1, "sequence":sequence,
+                "sent_at":"2026-11-30T10:00:00.000Z",
+                "correlation_id":correlation_id, "payload":payload
+            })).unwrap()
+        };
+
+        let init_correlation = supervisor.workers["staged-startup"]
+            .startup_correlation_id.clone().unwrap();
+        supervisor.workers.get_mut("staged-startup").unwrap()
+            .accept_inbound_frame(&make_response(1, "initialized", init_correlation,
+                serde_json::json!({"protocol":"avic.driver.ipc","version":1,"worker_version":"test"})))
+            .unwrap();
+        assert_eq!(supervisor.workers["staged-startup"].startup_phase, StartupPhase::NeedConfigure);
+
+        supervisor.advance_worker_startup("staged-startup").unwrap();
+        let configure_correlation = supervisor.workers["staged-startup"]
+            .startup_correlation_id.clone().unwrap();
+        supervisor.workers.get_mut("staged-startup").unwrap()
+            .accept_inbound_frame(&make_response(2, "configured", configure_correlation,
+                serde_json::json!({})))
+            .unwrap();
+        assert_eq!(supervisor.workers["staged-startup"].startup_phase, StartupPhase::NeedStart);
+
+        supervisor.advance_worker_startup("staged-startup").unwrap();
+        let start_correlation = supervisor.workers["staged-startup"]
+            .startup_correlation_id.clone().unwrap();
+        supervisor.workers.get_mut("staged-startup").unwrap()
+            .accept_inbound_frame(&make_response(3, "status", start_correlation,
+                serde_json::json!({"state":"RUNNING"})))
+            .unwrap();
+
+        assert_eq!(supervisor.status("staged-startup").unwrap().state, WorkerState::Running);
+        assert_eq!(supervisor.workers["staged-startup"].startup_phase, StartupPhase::Complete);
+        supervisor.stop("staged-startup").unwrap();
+    }
+
 }
