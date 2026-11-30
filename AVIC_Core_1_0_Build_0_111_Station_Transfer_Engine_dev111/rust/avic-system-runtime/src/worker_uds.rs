@@ -211,6 +211,44 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn endpoint_rejects_wrong_kernel_peer_pid() {
+        use std::os::unix::net::UnixStream;
+        use std::thread;
+        let dir = private_test_dir("peer-mismatch");
+        let path = dir.join("worker.sock");
+        let expected = PeerIdentity {
+            pid: std::process::id().saturating_add(1),
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let endpoint = WorkerUdsEndpoint::bind(&path, "worker-a", expected, Duration::from_secs(2)).unwrap();
+        let send_path = path.clone();
+        let sender = thread::spawn(move || {
+            let _stream = UnixStream::connect(send_path).unwrap();
+        });
+        assert!(matches!(endpoint.receive_one(), Err(WorkerUdsError::PeerIdentityMismatch { .. })));
+        sender.join().unwrap();
+        drop(endpoint);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn endpoint_rejects_non_private_parent_directory() {
+        let path = std::env::temp_dir().join(format!("avic-uds-insecure-{}.sock", std::process::id()));
+        let peer = PeerIdentity {
+            pid: std::process::id(),
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        assert!(matches!(
+            WorkerUdsEndpoint::bind(&path, "worker-a", peer, Duration::from_secs(1)),
+            Err(WorkerUdsError::Io(_))
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn idle_endpoint_has_a_bounded_accept_deadline() {
         let dir = private_test_dir("timeout");
         let path = dir.join("bacnet-a.sock");
