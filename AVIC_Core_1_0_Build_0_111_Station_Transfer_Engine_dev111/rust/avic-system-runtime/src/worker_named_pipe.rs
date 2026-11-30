@@ -912,4 +912,108 @@ mod tests {
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
         assert!(manager.registered_worker_ids().is_empty());
     }
+    #[test]
+    fn c_named_pipe_client_interoperates_with_rust_endpoint_end_to_end() {
+        use crate::driver_admission::{
+            test_complete_evidence, DriverAdmissionGate, DriverProtocol,
+        };
+        use crate::station_runtime::{PointQuality, StationRuntime};
+        use crate::worker_ingress::{
+            WorkerIngressLimits, WorkerLaneLimits, WorkerPublishOutcome,
+        };
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::process::{Command, Stdio};
+
+        let helper = std::env::var("AVIC_WORKER_NAMED_PIPE_E2E_CLIENT")
+            .expect("Windows CI must build the C Named Pipe E2E helper");
+        let sid = current_process_sid().unwrap();
+        let pipe_name = r"\\.\pipe\avic-worker-bacnet-a";
+        let mut child = Command::new(helper)
+            .arg(pipe_name)
+            .arg(std::process::id().to_string())
+            .arg(&sid)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start the compiled C Worker Named Pipe client");
+        let child_pid = child.id();
+        let stdout = child.stdout.take().unwrap();
+        let mut reader = BufReader::new(stdout);
+        let mut ready = String::new();
+        reader.read_line(&mut ready).unwrap();
+        assert_eq!(ready.trim(), "READY");
+
+        let mut manager = WorkerNamedPipeEndpointManager::new();
+        let mut hub = WorkerIngressHub::new(WorkerIngressLimits {
+            max_workers: 2,
+            per_worker: WorkerLaneLimits {
+                max_items: 4,
+                max_bytes: 4096,
+            },
+            total_items: 8,
+            total_bytes: 8192,
+        })
+        .unwrap();
+        let approval = DriverAdmissionGate::evaluate(
+            "bacnet-a",
+            DriverProtocol::BacnetIp,
+            test_complete_evidence(),
+        )
+        .unwrap();
+        manager
+            .register_worker(
+                &mut hub,
+                approval,
+                WorkerNamedPipeRegistrationConfig {
+                    source_id: "trusted:bacnet-site-a".into(),
+                    pipe_name: pipe_name.into(),
+                    host_sid: sid.clone(),
+                    worker_sid: sid,
+                    io_timeout: Duration::from_secs(3),
+                },
+            )
+            .unwrap();
+        manager
+            .reconcile(&WorkerRuntimeBinding {
+                worker_id: "bacnet-a".into(),
+                pid: Some(child_pid),
+                generation: 1,
+                lifecycle_state: WorkerLifecycleState::Ready,
+            })
+            .unwrap();
+
+        writeln!(child.stdin.as_mut().unwrap(), "go").unwrap();
+        drop(child.stdin.take());
+        let (actual_pid, header, acceptance, count) =
+            manager.receive_and_enqueue("bacnet-a", &mut hub, 100, 101).unwrap();
+        let mut client_output = String::new();
+        reader.read_to_string(&mut client_output).unwrap();
+        let exit = child.wait().unwrap();
+        assert!(exit.success(), "C client failed: {client_output}");
+        assert_eq!(client_output.trim(), "0 0");
+        assert_eq!(actual_pid, child_pid);
+        assert_eq!(header.worker_id, "bacnet-a");
+        assert_eq!(header.correlation_id, 77);
+        assert!(!acceptance.duplicate);
+        assert_eq!(count, 1);
+        assert_eq!(hub.stats().queued_items, 1);
+
+        let mut runtime = StationRuntime::new("site-a", 1).unwrap();
+        runtime.start().unwrap();
+        assert_eq!(
+            hub.publish_next(&mut runtime),
+            WorkerPublishOutcome::Published {
+                worker_id: "bacnet-a".into()
+            }
+        );
+        let point = runtime.point_snapshot("ahu.supply_temp").unwrap();
+        assert_eq!(point.source_id, "trusted:bacnet-site-a");
+        assert_eq!(point.generation, 1);
+        assert_eq!(point.receive_timestamp_ns, 100);
+        assert_eq!(point.server_timestamp_ns, 101);
+        assert_eq!(point.quality, PointQuality::Good);
+        manager.deactivate("bacnet-a");
+    }
+
 }
