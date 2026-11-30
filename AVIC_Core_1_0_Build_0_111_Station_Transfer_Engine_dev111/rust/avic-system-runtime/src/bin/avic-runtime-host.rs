@@ -152,6 +152,7 @@ fn run() -> io::Result<()> {
             request_timeout: std::time::Duration::from_secs(5),
         })?;
         eprintln!("AVIC Runtime Host ready: transport=linux-uds");
+        mark_windows_service_running()?;
         server.run(client, shutdown.clone())
     };
 
@@ -170,6 +171,7 @@ fn run() -> io::Result<()> {
             request_timeout: std::time::Duration::from_secs(5),
         })?;
         eprintln!("AVIC Runtime Host ready: transport=windows-named-pipe");
+        mark_windows_service_running()?;
         server.run(client, shutdown.clone())
     };
 
@@ -335,17 +337,44 @@ unsafe extern "system" fn windows_service_main(_: u32, _: *mut windows_sys::core
         dwWaitHint: 30_000,
     };
     unsafe { SetServiceStatus(handle, &status) };
-    status.dwCurrentState = SERVICE_RUNNING;
-    status.dwControlsAccepted = SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN;
-    status.dwCheckPoint = 0;
-    status.dwWaitHint = 0;
-    unsafe { SetServiceStatus(handle, &status) };
-
+    // Keep SCM in START_PENDING until the registry, Supervisor, critical
+    // Workers and authenticated IPC listener have all initialized.
     let result = run();
     status.dwCurrentState = SERVICE_STOPPED;
     status.dwControlsAccepted = 0;
     status.dwWin32ExitCode = if result.is_ok() { 0 } else { 1 };
     unsafe { SetServiceStatus(handle, &status) };
+}
+
+#[cfg(windows)]
+fn mark_windows_service_running() -> io::Result<()> {
+    use windows_sys::Win32::System::Services::{
+        SetServiceStatus, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_RUNNING,
+        SERVICE_STATUS, SERVICE_WIN32_OWN_PROCESS,
+    };
+    let handle = WINDOWS_SERVICE_HANDLE.load(Ordering::Acquire);
+    if handle == 0 {
+        return Ok(());
+    }
+    let status = SERVICE_STATUS {
+        dwServiceType: SERVICE_WIN32_OWN_PROCESS,
+        dwCurrentState: SERVICE_RUNNING,
+        dwControlsAccepted: SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN,
+        dwWin32ExitCode: 0,
+        dwServiceSpecificExitCode: 0,
+        dwCheckPoint: 0,
+        dwWaitHint: 0,
+    };
+    if unsafe { SetServiceStatus(handle, &status) } == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn mark_windows_service_running() -> io::Result<()> {
+    Ok(())
 }
 
 #[cfg(windows)]
