@@ -190,3 +190,33 @@ Hot Reload должен быть транзакционным и выполня�
 - явного списка ограничений и статуса готовности.
 
 **Важно:** наличие этого ADR означает, что решения зафиксированы для дальнейшей разработки. Оно не означает, что описанные функции уже реализованы или прошли acceptance.
+
+## 14. Единый Command Engine — обязательная архитектура
+
+### 14.1 Единый вход и владелец арбитража
+Все источники команд проходят через Rust Station Runtime Command Ownership (OWN): Web/API, FBD Scheduler, Safety/Interlock, Remote Station и разрешённые Internal Services. Прямые пути к Worker/устройству в обход OWN запрещены. Command Gateway выполняет аутентификацию, RBAC, первичную проверку запроса и Access Lease вне детерминированного цикла. OWN остаётся единственным владельцем арбитража, fencing, итогового решения и локального права выдачи физических команд. Приоритет сам по себе не предоставляет полномочий.
+
+Обязательный порядок: Authority/Access Lease → Priority Arbitration/Fencing → Generation/Quality/Interlock Validation → bounded command queue → Worker. Защитные блокировки имеют семантику запрета/ограничения, а не просто конкурирующего числового приоритета.
+
+### 14.2 Priority Array и Release
+Поддерживаются приоритетные слоты, Present Value, Relinquish Default и адресная операция Release/R​​elinquish конкретного слота конкретного источника. Освобождение слота запускает повторный арбитраж; новое победившее значение проходит обычную очередь Q с новым command_id и текущим generation. Снятие Safety condition не обязано автоматически снимать защёлкнутую защиту: reset/interlock policy задаётся для конкретной функции безопасности. BACnet Priority Array semantics не подменяют AVIC RBAC, lease и safety policy.
+
+### 14.3 Access Lease
+Lease обязана содержать lease_id, principal_id, target_scope, issued_at, expires_at, heartbeat interval, lease_generation, permissions и revocation reason. Истечение TTL/потеря heartbeat освобождает право ручного удержания и запускает повторный арбитраж, но не вызывает безусловный физический переход. Force Override доступен только явно авторизованным субъектам/защитным правилам и всегда аудируется.
+
+### 14.4 Command Envelope и дедлайны
+Единый версионируемый Command Envelope включает command_id (UUIDv7), target_point_id, artifact_id, artifact_generation, source_type/source_id, principal_id, lease reference/token, priority, typed payload, write_mode (Normal/Override/Release Override), correlation_id, idempotency_key, deadline/TTL и schema_version. Монотонные timestamps действуют только в пределах одного узла; межстанционный контракт передаёт ограниченный TTL или проверяемый абсолютный срок с преобразованием в локальный monotonic deadline. Повторная доставка дедуплицируется; физические команды не повторяются вслепую.
+
+### 14.5 Очереди, coalescing и жизненный цикл
+Очереди ограничены и имеют отдельные политики по классам команд. Coalescing разрешён только для безопасных идемпотентных set-value операций с ключом как минимум target_point_id + source_id + artifact_generation + command_class. Импульсы, последовательности Start/Stop, Release и защитные операции не схлопываются без специально доказанной семантики. При отказе принять команду возвращается явный NACK Queue Full; потеря не маскируется.
+
+Command lifecycle различает Received, Rejected, Accepted/Queued, Dispatched, TransportAck/TransportNack, Verifying, Verified, VerificationFailed, Timeout, Expired и Failed. API быстро возвращает Accepted/Queued либо явный отказ; последующие статусы асинхронны и коррелируются command_id. Дедлайн контролируется Rust Runtime и проверяется Worker до исполнения.
+
+### 14.6 ACK и Readback
+Transport ACK/NACK подтверждает только результат протокольной транзакции Worker. Физическая проверка выполняется отдельно через существующий Point/Signal Runtime: Worker публикует обратную связь в канонический Point/Signal stream, а Command Verification подписывается на связанный feedback point. Второй параллельный опросный канал для Verification запрещён. Проверяются значение/допуск, Quality, freshness, source timestamp semantics, generation, settling time и verify_timeout_ms. BAD/UNCERTAIN/stale feedback не даёт VERIFIED.
+
+### 14.7 Durable Audit и события
+Audit фиксирует намерение и итог команды, principal/role, target, old/requested value, source, priority, lease, artifact generation, timestamps, ACK/NACK, readback verdict и причину отказа/timeout. Audit и Command Status Events не блокируют control cycle. RAM ring buffer сам по себе не является durable. Для критических записей требуется определённая локальная durable policy/WAL и recovery; SAFE path не должен зависеть от блокирующего SQLite/network service. Если audit sink недоступен, поведение каждой категории команд задаётся safety policy, а отказ/потеря аудита диагностируется; нельзя обещать одновременно абсолютную durability, полностью асинхронную запись и нулевое ожидание без отдельного аппаратного/системного механизма.
+
+### 14.8 Проверки Command Engine
+Обязательны contract и state-machine tests для: одновременных источников; priority arbitration; lease expiry/heartbeat/force override; release/relinquish; stale generation/fencing; duplicate/idempotency; coalescing vs pulse commands; queue full; command deadlines; worker timeout; ACK без readback; BAD/stale feedback; verification timeout/mismatch; audit outage/restart/replay; безопасного восстановления без слепого повторения выхода.
