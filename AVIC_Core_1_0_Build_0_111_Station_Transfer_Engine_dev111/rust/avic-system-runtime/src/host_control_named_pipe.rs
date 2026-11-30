@@ -266,7 +266,7 @@ fn create_pipe_instance(
         return Err(io::Error::last_os_error());
     }
 
-    let mut attributes = SECURITY_ATTRIBUTES {
+    let attributes = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
         lpSecurityDescriptor: descriptor,
         bInheritHandle: 0,
@@ -284,7 +284,7 @@ fn create_pipe_instance(
             PIPE_BUFFER_BYTES,
             PIPE_BUFFER_BYTES,
             0,
-            &mut attributes,
+            &attributes,
         )
     };
     unsafe { LocalFree(descriptor as HLOCAL) };
@@ -514,57 +514,55 @@ fn wait_overlapped(
     deadline: Option<Instant>,
 ) -> io::Result<u32> {
     let handles = [event, shutdown_event];
-    loop {
-        let timeout = match deadline {
-            Some(deadline) => {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    unsafe {
-                        CancelIoEx(pipe, overlapped);
-                        WaitForSingleObject(event, u32::MAX);
-                    }
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "named-pipe request deadline exceeded",
-                    ));
+    let timeout = match deadline {
+        Some(deadline) => {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                unsafe {
+                    CancelIoEx(pipe, overlapped);
+                    WaitForSingleObject(event, u32::MAX);
                 }
-                remaining
-                    .as_millis()
-                    .saturating_add(1)
-                    .min(u32::MAX as u128 - 1) as u32
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "named-pipe request deadline exceeded",
+                ));
             }
-            None => u32::MAX,
-        };
-        let result = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout) };
-        if result == WAIT_OBJECT_0 {
-            let mut transferred = 0u32;
-            if unsafe { GetOverlappedResult(pipe, overlapped, &mut transferred, 0) } == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            return Ok(transferred);
+            remaining
+                .as_millis()
+                .saturating_add(1)
+                .min(u32::MAX as u128 - 1) as u32
         }
-        if result == WAIT_OBJECT_0 + 1 {
-            unsafe {
-                CancelIoEx(pipe, overlapped);
-                WaitForSingleObject(event, u32::MAX);
-            }
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "Runtime Host is shutting down",
-            ));
+        None => u32::MAX,
+    };
+    let result = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout) };
+    if result == WAIT_OBJECT_0 {
+        let mut transferred = 0u32;
+        if unsafe { GetOverlappedResult(pipe, overlapped, &mut transferred, 0) } == 0 {
+            return Err(io::Error::last_os_error());
         }
-        if result == WAIT_TIMEOUT {
-            unsafe {
-                CancelIoEx(pipe, overlapped);
-                WaitForSingleObject(event, u32::MAX);
-            }
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "named-pipe request deadline exceeded",
-            ));
-        }
-        return Err(io::Error::last_os_error());
+        return Ok(transferred);
     }
+    if result == WAIT_OBJECT_0 + 1 {
+        unsafe {
+            CancelIoEx(pipe, overlapped);
+            WaitForSingleObject(event, u32::MAX);
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "Runtime Host is shutting down",
+        ));
+    }
+    if result == WAIT_TIMEOUT {
+        unsafe {
+            CancelIoEx(pipe, overlapped);
+            WaitForSingleObject(event, u32::MAX);
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "named-pipe request deadline exceeded",
+        ));
+    }
+    Err(io::Error::last_os_error())
 }
 
 fn read_pipe(
