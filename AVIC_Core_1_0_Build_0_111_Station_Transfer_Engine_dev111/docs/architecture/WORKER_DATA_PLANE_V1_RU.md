@@ -194,3 +194,11 @@ Windows Named Pipe transport с проверкой TokenUser/ACL остаётс�
 
 
 Дополнение к реализации batch admission: число элементов партии предварительно ограничивается доступным per-Worker item budget до выделения временного буфера; сериализация значения выполняется один раз на элемент, а подготовленные записи коммитятся в очередь только после полной проверки. Пустая партия отклоняется явно. Добавлены проверки station-wide item budget и empty batch.
+
+## 14. Transactional delivery и backpressure retry semantics
+
+`WorkerIngressHub::enqueue_batch()` добавлен как atomic batch admission: сначала проверяются все point IDs, source bindings, per-Worker item/byte limits и Station-wide budgets; только после успешной полной проверки все элементы добавляются в lane. Частичный приём одного telemetry frame запрещён.
+
+Linux UDS sequence guard теперь разделяет preview и commit. `receive_and_enqueue()` выполняет OS authentication → frame validation → generation/sequence preview → strict payload decode → atomic Worker lane enqueue → sequence commit. Если lane или общий budget переполнен, batch не принимается и sequence не фиксируется: Worker может повторить тот же frame после backpressure recovery. Повторный кадр после успешного enqueue будет отклонён как replay.
+
+Это transactional receive/enqueue foundation, но подтверждение ACK/NACK на проводе, durable delivery journal, sender-side retry policy и end-to-end backpressure signals ещё не реализованы. До появления ACK нельзя заявлять подтверждённую доставку Worker-у; пока действует только локальная retry-safe последовательность на стороне Host.
