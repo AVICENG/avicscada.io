@@ -25,8 +25,8 @@ use windows_sys::Win32::Foundation::{
     WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, OpenThreadToken, RevertToSelf, SECURITY_ATTRIBUTES, TOKEN_QUERY,
-    TOKEN_USER, TokenUser,
+    GetTokenInformation, OpenProcessToken, OpenThreadToken, RevertToSelf, SECURITY_ATTRIBUTES,
+    TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -40,8 +40,8 @@ use windows_sys::Win32::System::Pipes::{
     PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcessToken, SetEvent,
-    WaitForMultipleObjects, WaitForSingleObject,
+    CreateEventW, GetCurrentProcess, GetCurrentThread, SetEvent, WaitForMultipleObjects,
+    WaitForSingleObject,
 };
 
 const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
@@ -66,7 +66,7 @@ pub struct NamedPipeHostControlConfig {
 
 impl NamedPipeHostControlConfig {
     fn validate(&self) -> io::Result<()> {
-        const PREFIX: &str = r"\.pipeavic-runtime-host-";
+        const PREFIX: &str = r"\\.\pipe\avic-runtime-host-";
         let suffix = self.pipe_name.strip_prefix(PREFIX).ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "pipe name must use the local AVIC Runtime Host prefix")
         })?;
@@ -288,12 +288,24 @@ fn connection_worker(
             Err(_) => false,
         };
         if authorized {
-            let _ = serve_one_request(
+            if let Err(error) = serve_one_request(
                 pipe_handle,
                 shutdown_event,
                 &client,
                 config.request_timeout,
-            );
+            ) {
+                if !matches!(
+                    error.kind(),
+                    io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                        | io::ErrorKind::UnexpectedEof
+                        | io::ErrorKind::InvalidData
+                        | io::ErrorKind::BrokenPipe
+                        | io::ErrorKind::ConnectionReset
+                ) {
+                    return Err(error);
+                }
+            }
         }
 
         unsafe { DisconnectNamedPipe(pipe_handle) };
@@ -592,6 +604,7 @@ impl Write for PipeDeadlineIo {
     }
 }
 
+#[cfg(test)]
 fn current_process_sid() -> io::Result<String> {
     let mut token: HANDLE = ptr::null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
@@ -619,7 +632,7 @@ mod tests {
     }
 
     fn unique_pipe_name() -> String {
-        format!(r"\.pipeavic-runtime-host-test-{}", std::process::id())
+        format!(r"\\.\pipe\avic-runtime-host-test-{}-{nonce}", std::process::id())
     }
 
     fn open_pipe(name: &str) -> io::Result<File> {
