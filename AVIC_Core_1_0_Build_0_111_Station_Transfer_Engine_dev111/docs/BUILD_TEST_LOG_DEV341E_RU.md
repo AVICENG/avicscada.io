@@ -11,7 +11,7 @@
 - DACL generated from explicit Host service user SID + AVIC Core client user SID allowlist.
 - First instance protection via `FILE_FLAG_FIRST_PIPE_INSTANCE`.
 - Remote clients rejected via `PIPE_REJECT_REMOTE_CLIENTS`.
-- Client identity verified before reading frame using `ImpersonateNamedPipeClient`, `OpenThreadToken`, `GetTokenInformation(TokenUser)`, SID string conversion and exact allowlist match.
+- Client identity verified after receipt of one bounded, deadline-limited frame but before JSON parsing or dispatch. Windows `ImpersonateNamedPipeClient` is called only after the client has written; `OpenThreadToken` / `GetTokenInformation(TokenUser)` SID is compared with the exact allowlist.
 - Impersonation reverted and token handles released on all normal/error paths.
 - Fixed 1..16 named-pipe instances; overlapped connect/read/write and absolute request deadline.
 - Shutdown event interrupts pending overlapped I/O; no blocking synchronous pipe read in worker loop.
@@ -55,3 +55,10 @@
 - Отдельный watchdog thread не создаётся; ownership WorkerSupervisor не меняется.
 - Результат CI для этого изменения ожидается на актуальном commit SHA.
 - Не реализовано в этом изменении: Runtime Host executable/OS service, trusted WorkerSpec registry/config loader, Start/Stop IPC operations, persistent event sink и end-to-end Core restart acceptance.
+
+
+### Исправление по Windows CI — client impersonation ordering
+
+Windows CI показал, что impersonation до первой записи клиента в Named Pipe завершается отказом. Порядок исправлен: сервер принимает только один ограниченный frame (до 64 KiB, с абсолютным deadline), затем проверяет TokenUser SID и только после успеха разбирает JSON и отправляет запрос в HostControl dispatcher. Неавторизованный клиент не достигает parsing/dispatch. Тест отказа принимает штатный Windows ERROR_NO_DATA (233) при закрытии server pipe.
+
+CI на commit 4e4dd5ec ожидается; результат предыдущего запуска на 660c6f96: Windows unit tests 71 passed, 2 failed именно из-за прежнего порядка impersonation; Linux rustfmt прошёл.
