@@ -334,7 +334,7 @@ mod tests {
             Err(PointIngressError::InvalidPointId)
         );
     }
- 
+
     #[test]
     fn successful_runtime_publish_acknowledges_and_removes_queue_head() {
         let mut ingress = PointIngress::new(PointIngressLimits {
