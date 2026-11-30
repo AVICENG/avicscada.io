@@ -33,3 +33,27 @@
 ## Следующий этап
 
 DEV344 — FBD Semantic Contract: typed ports, block IDs/versions, execution/state semantics, quality propagation, deterministic test vectors и compatibility rules. Manifest будет ссылаться на этот каталог блоков, а не дублировать его.
+
+
+## Явная маркировка старых реализаций (DEV343 amendment)
+
+По просьбе владельца проекта добавлена обязательная пометка, чтобы будущие этапы разработки не приняли текущий Python-код за целевую архитектуру.
+
+Добавлен реестр `docs/architecture/LEGACY_IMPLEMENTATION_REGISTER_RU.md` с правилами LEGACY / TRANSITIONAL — NOT TARGET и CURRENT — LIMITED SCOPE.
+
+В существующие исходники добавлены module-level предупреждения:
+- `avic_core/runtime/fbd_execution.py`: Python FBDExecutionService — только временная инженерная симуляция/диагностика/test oracle; не production Station Runtime; не расширять для управления оборудованием.
+- `avic_core/points/runtime.py`: Python PointRuntimeService — временная текущая реализация; не целевой владелец production values/quality/snapshots; не допускать двух publishers на одну точку.
+- `avic_core/runtime/manager.py`: RuntimeManager — только ограниченный lifecycle/control-plane facade; не FBD engine и не process supervisor.
+
+Отдельно зафиксировано, что:
+- `DriverManagerService` остаётся действующим ограниченным engineering catalog/inventory; в него нельзя добавлять запуск процессов, polling или restart loops.
+- `StationTransferManager` остаётся Engineering Transfer Package v1; он не является Deployment Package и не активирует Station.
+
+Изменения сделаны как явные docstring/документационные маркеры, без изменения алгоритмов выполнения или поведения API. Это не отключает legacy paths автоматически и не доказывает Rust parity.
+
+### Проверка
+- Проверены точные исходники трёх помеченных Python-модулей и их текущие SHA перед изменением.
+- Изменены три module docstrings и добавлен централизованный реестр.
+- Runtime tests не запускались в GitHub; локальное выполнение не заявляется.
+- Перед merge обязателен CI, включая импорт/compile checks: module docstrings расположены перед `from __future__ import annotations`, чтобы сохранить правила Python future imports.
