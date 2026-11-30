@@ -13,7 +13,8 @@ on:
 
 # The C and Rust test suites consume the same checked-in wire fixture.
 # Linux additionally exercises the authenticated per-Worker UDS client against a bounded mock peer.
-# Mock-peer tests do not substitute for a future Rust Host end-to-end acceptance.
+# Mock-peer tests do not substitute for Rust Host end-to-end acceptance.
+# Linux Rust unit tests compile the C client and exercise the real Rust endpoint.
 permissions:
   contents: read
 
