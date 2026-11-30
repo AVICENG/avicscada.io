@@ -6,6 +6,9 @@
 
 #![cfg(windows)]
 
+use crate::driver_admission::DriverAdmissionApproval;
+use crate::lifecycle::WorkerLifecycleState;
+use crate::{WorkerRuntimeBinding, WorkerSupervisor};
 use crate::worker_contract::{
     validate_worker_frame, WorkerFrameHeader, WorkerFrameKind, WORKER_HEADER_SIZE,
     WORKER_MAX_PAYLOAD_BYTES,
@@ -13,6 +16,7 @@ use crate::worker_contract::{
 use crate::worker_ingress::{WorkerIngressError, WorkerIngressHub, WorkerPoint};
 use crate::worker_payload::decode_telemetry_batch;
 use crate::worker_session::{SequenceAcceptance, WorkerSessionGuard};
+use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::ptr;
@@ -231,6 +235,202 @@ impl WorkerNamedPipeEndpoint {
         &self.config.worker_id
     }
 }
+
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerNamedPipeReconcileOutcome {
+    Inactive,
+    Bound,
+    Rebound,
+    Unbound,
+    Unchanged,
+}
+
+struct WorkerNamedPipeRegistration {
+    source_id: String,
+    pipe_name: String,
+    host_sid: String,
+    worker_sid: String,
+    io_timeout: Duration,
+}
+
+struct ActiveWorkerNamedPipeEndpoint {
+    endpoint: WorkerNamedPipeEndpoint,
+    pid: u32,
+    generation: u64,
+}
+
+/// Single-owner endpoint registry. The Supervisor remains the only process
+/// lifecycle owner; this manager only mirrors its READY PID/generation binding.
+pub struct WorkerNamedPipeEndpointManager {
+    registrations: BTreeMap<String, WorkerNamedPipeRegistration>,
+    endpoints: BTreeMap<String, ActiveWorkerNamedPipeEndpoint>,
+}
+
+impl WorkerNamedPipeEndpointManager {
+    pub fn new() -> Self {
+        Self {
+            registrations: BTreeMap::new(),
+            endpoints: BTreeMap::new(),
+        }
+    }
+
+    pub fn register_worker(
+        &mut self,
+        hub: &mut WorkerIngressHub,
+        approval: DriverAdmissionApproval,
+        source_id: impl Into<String>,
+        pipe_name: impl Into<String>,
+        host_sid: impl Into<String>,
+        worker_sid: impl Into<String>,
+        io_timeout: Duration,
+    ) -> io::Result<()> {
+        let worker_id = approval.worker_id().to_owned();
+        let source_id = source_id.into();
+        let pipe_name = pipe_name.into();
+        let host_sid = host_sid.into();
+        let worker_sid = worker_sid.into();
+        let expected_pipe = format!(r"\\.\pipe\avic-worker-{worker_id}");
+        if pipe_name != expected_pipe
+            || source_id.trim().is_empty()
+            || source_id.len() > 128
+            || !valid_sid(&host_sid)
+            || !valid_sid(&worker_sid)
+            || io_timeout.is_zero()
+            || io_timeout > Duration::from_secs(60)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Worker Named Pipe registration",
+            ));
+        }
+        if self.registrations.contains_key(&worker_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Worker Named Pipe is already registered",
+            ));
+        }
+        hub.register_worker(approval, source_id.clone())
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, format!("{error:?}")))?;
+        self.registrations.insert(
+            worker_id,
+            WorkerNamedPipeRegistration {
+                source_id,
+                pipe_name,
+                host_sid,
+                worker_sid,
+                io_timeout,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn reconcile(
+        &mut self,
+        binding: &WorkerRuntimeBinding,
+    ) -> io::Result<WorkerNamedPipeReconcileOutcome> {
+        let registration = self.registrations.get(&binding.worker_id).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "Worker Named Pipe registration not found")
+        })?;
+        let Some(pid) = binding.pid.filter(|_| binding.lifecycle_state == WorkerLifecycleState::Ready) else {
+            let removed = self.endpoints.remove(&binding.worker_id).is_some();
+            return Ok(if removed {
+                WorkerNamedPipeReconcileOutcome::Unbound
+            } else {
+                WorkerNamedPipeReconcileOutcome::Inactive
+            });
+        };
+        if let Some(current) = self.endpoints.get(&binding.worker_id) {
+            if current.pid == pid && current.generation == binding.generation {
+                return Ok(WorkerNamedPipeReconcileOutcome::Unchanged);
+            }
+        }
+        let was_active = self.endpoints.remove(&binding.worker_id).is_some();
+        let endpoint = WorkerNamedPipeEndpoint::bind(WorkerNamedPipeConfig {
+            pipe_name: registration.pipe_name.clone(),
+            host_sid: registration.host_sid.clone(),
+            worker_sid: registration.worker_sid.clone(),
+            worker_pid: pid,
+            worker_id: binding.worker_id.clone(),
+            source_id: registration.source_id.clone(),
+            station_generation: binding.generation,
+            io_timeout: registration.io_timeout,
+        })?;
+        self.endpoints.insert(
+            binding.worker_id.clone(),
+            ActiveWorkerNamedPipeEndpoint {
+                endpoint,
+                pid,
+                generation: binding.generation,
+            },
+        );
+        Ok(if was_active {
+            WorkerNamedPipeReconcileOutcome::Rebound
+        } else {
+            WorkerNamedPipeReconcileOutcome::Bound
+        })
+    }
+
+    pub fn reconcile_from_supervisor(
+        &mut self,
+        supervisor: &mut WorkerSupervisor,
+    ) -> Vec<(String, io::Result<WorkerNamedPipeReconcileOutcome>)> {
+        let worker_ids: Vec<String> = self.registrations.keys().cloned().collect();
+        worker_ids
+            .into_iter()
+            .map(|worker_id| {
+                let result = match supervisor.runtime_binding(&worker_id) {
+                    Ok(binding) => self.reconcile(&binding),
+                    Err(error) => {
+                        self.deactivate(&worker_id);
+                        Err(io::Error::other(format!(
+                            "Supervisor binding unavailable: {error:?}"
+                        )))
+                    }
+                };
+                (worker_id, result)
+            })
+            .collect()
+    }
+
+    pub fn receive_and_enqueue(
+        &self,
+        worker_id: &str,
+        hub: &mut WorkerIngressHub,
+        receive_timestamp_ns: u64,
+        server_timestamp_ns: u64,
+    ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
+        let active = self.endpoints.get(worker_id).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotConnected, "Worker is not READY")
+        })?;
+        active.endpoint.receive_and_enqueue(hub, receive_timestamp_ns, server_timestamp_ns)
+    }
+
+    pub fn deactivate(&mut self, worker_id: &str) -> bool {
+        self.endpoints.remove(worker_id).is_some()
+    }
+
+    pub fn deactivate_all(&mut self) {
+        self.endpoints.clear();
+    }
+
+    pub fn active_binding(&self, worker_id: &str) -> Option<(u32, u64)> {
+        self.endpoints
+            .get(worker_id)
+            .map(|active| (active.pid, active.generation))
+    }
+
+    pub fn registered_worker_ids(&self) -> Vec<String> {
+        self.registrations.keys().cloned().collect()
+    }
+}
+
+impl Default for WorkerNamedPipeEndpointManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 
 fn validate_config(config: &WorkerNamedPipeConfig) -> io::Result<()> {
     const PREFIX: &str = r"\\.\pipe\avic-worker-";
