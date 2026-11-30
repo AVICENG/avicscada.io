@@ -35,9 +35,10 @@ typedef struct avic_worker_uds_config {
 #ifdef _WIN32
     /* Exact TokenUser SID of the Runtime Host service account. */
     const char *expected_server_sid;
-#endif
+#else
     uid_t expected_server_uid;
     gid_t expected_server_gid;
+#endif
 } avic_worker_uds_config;
 
 /*
