@@ -202,3 +202,7 @@ Windows Named Pipe transport с проверкой TokenUser/ACL остаётс�
 Linux UDS sequence guard теперь разделяет preview и commit. `receive_and_enqueue()` выполняет OS authentication → frame validation → generation/sequence preview → strict payload decode → atomic Worker lane enqueue → sequence commit. Если lane или общий budget переполнен, batch не принимается и sequence не фиксируется: Worker может повторить тот же frame после backpressure recovery. Повторный кадр после успешного enqueue будет отклонён как replay.
 
 Это transactional receive/enqueue foundation, но подтверждение ACK/NACK на проводе, durable delivery journal, sender-side retry policy и end-to-end backpressure signals ещё не реализованы. До появления ACK нельзя заявлять подтверждённую доставку Worker-у; пока действует только локальная retry-safe последовательность на стороне Host.
+
+## Защита от poison batch
+
+Декодер телеметрии отклоняет повторяющийся `point_id` внутри одного batch до помещения данных в Worker lane. Иначе две записи одного point с конфликтующими sequence могли бы привести к тому, что вторая запись постоянно отвергается Point Runtime и остаётся в голове FIFO. Batch с дубликатами не принимается частично; frame sequence не фиксируется, поэтому Worker может исправить и повторить тот же frame sequence.
