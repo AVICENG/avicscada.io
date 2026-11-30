@@ -3,10 +3,12 @@
 //! DEV340-B starts with read-only operations. Mutations are gated until the
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
+use crate::worker_registry::WorkerRegistry;
 use serde_json::Value;
 
 pub const HOST_CONTROL_CONTRACT: &str = "avic.runtime.host";
 pub const HOST_CONTROL_VERSION: u64 = 1;
+pub const HOST_CONTROL_MUTATION_VERSION: u64 = 2;
 pub const MAX_HOST_CONTROL_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_HOST_CONTROL_RESPONSE_BYTES: usize = 64 * 1024;
 pub const MAX_HOST_CONTROL_WORKERS_PER_RESPONSE: usize = 128;
@@ -16,10 +18,13 @@ pub enum HostControlOperation {
     Ping,
     ListWorkers,
     WorkerStatus { worker_id: String },
+    StartWorker { worker_id: String },
+    StopWorker { worker_id: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostControlRequest {
+    pub version: u64,
     pub request_id: String,
     pub operation: HostControlOperation,
 }
@@ -56,9 +61,9 @@ impl HostControlRequest {
         if object.get("contract").and_then(Value::as_str) != Some(HOST_CONTROL_CONTRACT) {
             return Err(HostControlError::UnsupportedContract);
         }
-        if object.get("version").and_then(Value::as_u64) != Some(HOST_CONTROL_VERSION) {
-            return Err(HostControlError::UnsupportedVersion);
-        }
+        let version = object.get("version").and_then(Value::as_u64)
+            .filter(|value| *value == HOST_CONTROL_VERSION || *value == HOST_CONTROL_MUTATION_VERSION)
+            .ok_or(HostControlError::UnsupportedVersion)?;
         let request_id = object
             .get("request_id")
             .and_then(Value::as_str)
@@ -100,6 +105,22 @@ impl HostControlRequest {
                     worker_id: worker_id.to_owned(),
                 }
             }
+            "start_worker" | "stop_worker"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 1 && payload.contains_key("worker_id") => {
+                let worker_id = payload.get("worker_id").and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty() && value.len() <= 128
+                        && value.bytes().all(|byte| !byte.is_ascii_control()))
+                    .ok_or(HostControlError::InvalidPayload)?.to_owned();
+                if operation == "start_worker" {
+                    HostControlOperation::StartWorker { worker_id }
+                } else {
+                    HostControlOperation::StopWorker { worker_id }
+                }
+            }
+            "start_worker" | "stop_worker" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnsupportedVersion)
+            }
             "ping" | "list_workers" | "worker_status" => {
                 return Err(HostControlError::InvalidPayload)
             }
@@ -107,6 +128,7 @@ impl HostControlRequest {
         };
 
         Ok(Self {
+            version,
             request_id,
             operation,
         })
@@ -206,15 +228,33 @@ mod tests {
 }
 
 impl HostControlRequest {
-    /// Dispatch an already-validated read-only request against the single
-    /// Supervisor owner. The response intentionally excludes process IDs,
-    /// executable paths, command lines and OS handles.
+    /// Compatibility dispatch for read-only v1 callers and unit tests.
     pub fn dispatch(self, supervisor: &mut crate::WorkerSupervisor) -> Vec<u8> {
+        self.dispatch_inner(supervisor, None)
+    }
+
+    /// Dispatch authenticated Host Control requests. Mutating v2 operations
+    /// resolve only IDs in the startup-loaded trusted registry; no IPC request
+    /// can provide paths, arguments, executable hashes or process parameters.
+    pub fn dispatch_with_registry(
+        self,
+        supervisor: &mut crate::WorkerSupervisor,
+        registry: &WorkerRegistry,
+    ) -> Vec<u8> {
+        self.dispatch_inner(supervisor, Some(registry))
+    }
+
+    fn dispatch_inner(
+        self,
+        supervisor: &mut crate::WorkerSupervisor,
+        registry: Option<&WorkerRegistry>,
+    ) -> Vec<u8> {
         let request_id = self.request_id;
+        let version = self.version;
         let result: Result<Value, &'static str> = match self.operation {
             HostControlOperation::Ping => Ok(serde_json::json!({
                 "service": HOST_CONTROL_CONTRACT,
-                "api_version": HOST_CONTROL_VERSION
+                "api_version": version
             })),
             HostControlOperation::ListWorkers => {
                 if supervisor.worker_count() > MAX_HOST_CONTROL_WORKERS_PER_RESPONSE {
@@ -235,17 +275,46 @@ impl HostControlRequest {
                     crate::SupervisorError::UnknownWorker(_) => "worker_not_found",
                     _ => "supervisor_error",
                 }),
+            HostControlOperation::StartWorker { worker_id } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else {
+                    match registry.and_then(|catalog| catalog.get(&worker_id)) {
+                        None => Err("worker_not_registered"),
+                        Some(registered) => supervisor.start(registered.spec.clone())
+                            .map(|status| worker_status_value(&status))
+                            .map_err(|error| match error {
+                                crate::SupervisorError::DuplicateWorker(_) => "worker_already_started",
+                                crate::SupervisorError::InvalidExecutable => "worker_executable_rejected",
+                                crate::SupervisorError::InvalidPolicy => "worker_policy_rejected",
+                                _ => "worker_start_failed",
+                            }),
+                    }
+                }
+            }
+            HostControlOperation::StopWorker { worker_id } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else {
+                    supervisor.stop(&worker_id)
+                        .map(|status| worker_status_value(&status))
+                        .map_err(|error| match error {
+                            crate::SupervisorError::UnknownWorker(_) => "worker_not_started",
+                            _ => "worker_stop_failed",
+                        })
+                }
+            }
         };
 
         let response = match result {
             Ok(value) => serde_json::json!({
                 "contract": HOST_CONTROL_CONTRACT,
-                "version": HOST_CONTROL_VERSION,
+                "version": version,
                 "request_id": request_id,
                 "ok": true,
                 "result": value
             }),
-            Err(code) => host_control_error_response(&request_id, code),
+            Err(code) => host_control_error_response(&request_id, version, code),
         };
         let encoded = serde_json::to_vec(&response).unwrap_or_else(|_| b"{}".to_vec());
         if encoded.len() <= MAX_HOST_CONTROL_RESPONSE_BYTES {
@@ -253,16 +322,17 @@ impl HostControlRequest {
         }
         serde_json::to_vec(&host_control_error_response(
             &request_id,
+            version,
             "response_too_large",
         ))
         .unwrap_or_else(|_| b"{}".to_vec())
     }
 }
 
-fn host_control_error_response(request_id: &str, code: &str) -> Value {
+fn host_control_error_response(request_id: &str, version: u64, code: &str) -> Value {
     serde_json::json!({
         "contract": HOST_CONTROL_CONTRACT,
-        "version": HOST_CONTROL_VERSION,
+        "version": version,
         "request_id": request_id,
         "ok": false,
         "error": {"code": code}
