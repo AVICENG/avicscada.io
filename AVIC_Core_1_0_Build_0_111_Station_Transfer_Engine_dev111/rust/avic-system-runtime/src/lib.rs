@@ -1518,10 +1518,11 @@ impl WorkerSupervisor {
             .ok_or_else(|| {
                 SupervisorError::Ipc("Worker generation counter exhausted".to_owned())
             })?;
-        let initial_generation = WorkerGeneration::new(
-            ((self.supervisor_epoch as u64) << 32) | next_generation,
-        )
-        .ok_or_else(|| SupervisorError::Ipc("invalid initial worker generation".to_owned()))?;
+        let initial_generation =
+            WorkerGeneration::new(((self.supervisor_epoch as u64) << 32) | next_generation)
+                .ok_or_else(|| {
+                    SupervisorError::Ipc("invalid initial worker generation".to_owned())
+                })?;
         let worker = ManagedWorker::spawn(spec, initial_generation)?;
         if previous_generation > 0 {
             // Replace the prior record only after the new process has spawned
