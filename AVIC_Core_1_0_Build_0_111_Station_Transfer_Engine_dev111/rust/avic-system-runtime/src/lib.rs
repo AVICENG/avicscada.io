@@ -15,9 +15,9 @@ use lifecycle::{
     transition_allowed, WorkerGeneration, WorkerIdentity, WorkerLifecycleState, WorkerReady,
 };
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
-use sha2::{Digest, Sha256};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -966,7 +966,7 @@ impl ManagedWorker {
         ))
     }
 }
- 
+
 fn deterministic_uuid(seed: &str) -> String {
     let digest = Sha256::digest(seed.as_bytes());
     let mut bytes = [0u8; 16];
@@ -1720,11 +1720,7 @@ impl WorkerSupervisor {
         events
     }
 
-    fn enqueue_due_heartbeat(
-        &mut self,
-        id: &str,
-        now: Instant,
-    ) -> Result<bool, SupervisorError> {
+    fn enqueue_due_heartbeat(&mut self, id: &str, now: Instant) -> Result<bool, SupervisorError> {
         let (body, message_id, nonce) = {
             let Some(worker) = self.workers.get(id) else {
                 return Err(SupervisorError::UnknownWorker(id.to_owned()));
@@ -2169,19 +2165,26 @@ mod tests {
         let worker = supervisor.workers.get_mut("heartbeat-ack-invalid").unwrap();
         let init_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d1";
         worker.initialize_correlation_id = Some(init_id.to_owned());
-        worker.outstanding_requests.insert(init_id.to_owned(), Instant::now() + Duration::from_secs(10));
+        worker
+            .outstanding_requests
+            .insert(init_id.to_owned(), Instant::now() + Duration::from_secs(10));
         let ready = serde_json::json!({
             "driver_id": spec.expected_identity.driver_id,
             "package_version": spec.expected_identity.package_version,
             "ipc_contract_version": spec.expected_identity.ipc_contract_version,
             "capabilities": ["test.echo"]
         });
-        worker.accept_inbound_frame(&ready_test_frame(&spec, 1, 1, init_id, ready)).unwrap();
+        worker
+            .accept_inbound_frame(&ready_test_frame(&spec, 1, 1, init_id, ready))
+            .unwrap();
 
         let heartbeat_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d2";
         worker.heartbeat_correlation_id = Some(heartbeat_id.to_owned());
         worker.heartbeat_nonce = Some("expected_nonce".to_owned());
-        worker.outstanding_requests.insert(heartbeat_id.to_owned(), Instant::now() + DEFAULT_HEARTBEAT_TIMEOUT);
+        worker.outstanding_requests.insert(
+            heartbeat_id.to_owned(),
+            Instant::now() + DEFAULT_HEARTBEAT_TIMEOUT,
+        );
         let ack = serde_json::json!({
             "contract":"avic.driver.ipc", "version":1, "message_id":"f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4",
             "kind":"heartbeat_ack", "installation_id":spec.expected_scope.installation_id,
