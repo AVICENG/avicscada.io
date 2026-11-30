@@ -1,0 +1,76 @@
+# DEV346 — Rust Station Runtime Foundation
+
+Дата: 30.11.2026  
+Статус: первый кодовый этап; acceptance ожидается  
+Ветка: `runtime/station-runtime-foundation-dev346`
+
+## 1. Архитектурная сверка до изменения
+
+Обязательные источники:
+- `docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md`, разделы 2–6, 8–10, 11–14.
+- `docs/architecture/ARCHITECTURE_CHANGE_GATE_RU.md`.
+
+Затронутые компоненты:
+- Rust Station Runtime — lifecycle skeleton и single-writer Point/Signal state.
+- Canonical Point/Signal envelope — версия схемы 1.
+- Rust Supervisor / Host Control — только существующая соседняя граница; код Host Control не изменяется данным этапом.
+
+## 2. Что реализовано в DEV346
+
+В `rust/avic-system-runtime/src/station_runtime.rs` добавлен отдельный модуль Station Runtime:
+
+- явное состояние `Prepared → Running → Stopped`;
+- generation-aware подготовка следующего поколения только после остановки текущего;
+- single-writer API на эксклюзивном `&mut self`, без глобальной блокировки;
+- канонический PointValue v1: typed JSON value, quality, source/receive/server timestamps, source_id, generation, sequence, status_flags, schema_version;
+- source timestamp остаётся `None`, если источник его не предоставил;
+- отклонение сообщений с чужим generation или не возрастающим sequence;
+- snapshots возвращаются как согласованные копии;
+- смена поколения очищает значения предыдущего поколения;
+- модуль не импортирует Host Control и не управляет OS processes.
+
+## 3. Архитектурные запреты и границы
+
+DEV346 НЕ реализует:
+- Canonical FBD IR execution, scheduler/tick engine и stateful FBD blocks;
+- Command Engine / OWN, Access Lease, Priority Array, physical output dispatch или Readback Verification;
+- Worker Data/Command IPC и Station Protocol;
+- Station Artifact validation/signature/publication;
+- atomic Hot Reload, state migration, rollback;
+- persistence/checkpoint/journal для Point/Signal;
+- cross-process snapshots, shared memory, lock-free queues или транспорт.
+
+Нельзя подключать реальные C Workers к этому PointStore напрямую: для этого сначала нужен отдельный версионируемый Worker ↔ Station Runtime contract и command path через OWN. Supervisor не должен проксировать значения.
+
+## 4. Инварианты Point/Signal v1
+
+1. Только активный Runtime generation принимается.
+2. Sequence каждого point строго возрастает в рамках поколения.
+3. BAD/UNCERTAIN/COMM_LOST хранятся как отдельные качества; транспортная ошибка не повышает качество.
+4. Source timestamp не синтезируется из receive/server timestamp.
+5. Snapshot согласован внутри single-writer владельца.
+6. Значение старого поколения не переносится при подготовке нового поколения.
+
+## 5. Проверки
+
+Unit tests добавлены для:
+- публикации только в Running;
+- stale generation rejection;
+- stale sequence rejection;
+- generation switch только после Stop и очистки старого snapshot;
+- отсутствия fabricated source timestamp.
+
+Точные результаты Rust CI и Core CI фиксируются после выполнения на HEAD DEV346. До этого статус — pending, не PASS.
+
+## 6. Следующие обязательные этапы
+
+1. Полный Point/Signal schema contract и quality mapping per driver.
+2. Bounded ingress, loss/backpressure policy и observability без блокировки runtime cycle.
+3. Worker Data/Command IPC contract и независимый Station Protocol.
+4. Command Engine / OWN state machine и ACK/Readback separation.
+5. Station Artifact validation и FBD IR deterministic execution.
+6. Persistence/recovery, atomic activation и hot reload только после доказательства migration/fencing.
+
+## 7. Статус готовности
+
+**Station Runtime foundation: частичная реализация.** Это не production Station Runtime и не готовый контроллер. Реализованы только lifecycle skeleton и generation-fenced in-memory Point/Signal foundation. Код, tests, CI и эксплуатационная документация должны быть приняты вместе.
