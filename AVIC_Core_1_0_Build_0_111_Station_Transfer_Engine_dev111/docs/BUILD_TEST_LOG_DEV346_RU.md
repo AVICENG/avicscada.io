@@ -333,3 +333,18 @@ Strict telemetry codec дополнительно требует `server_timesta
 Исправлен сценарий: пакет успешно попал в Worker ingress lane, но ACK потерялся в IPC. Ранее повторный кадр отвергался как replay, хотя Worker не мог узнать, была ли доставка принята. Теперь последний принятый TELEMETRY_BATCH распознаётся по generation + sequence + correlation_id; endpoint повторно отправляет ACK и не ставит тот же пакет в очередь второй раз. Повтор с тем же sequence, но другим correlation_id остаётся запрещённым. Добавлен тест session guard на повтор, повторное commit и попытку подменить correlation_id.
 
 Ограничение: receipt хранится только в памяти текущей Worker session и только для последнего telemetry frame. Это не durable exactly-once и не переживает рестарт Host.
+
+
+## DEV346 — ACK-loss retry idempotency / CI follow-up
+
+Добавлена ограниченная in-memory идемпотентность последнего принятого TELEMETRY_BATCH:
+- повтор с теми же Worker ID, generation, sequence и correlation_id получает ACK;
+- payload не ставится в ingress queue повторно;
+- повтор того же sequence с другим correlation_id отклоняется;
+- session guard не изменяет состояние при duplicate receipt.
+
+Тесты покрывают обычный retry, повторный commit без повторного продвижения sequence и попытку повторного использования sequence с другим correlation_id.
+
+CI Rust run #424 (ID `46477196930`) был запущен на предшествующем commit `e01c5701bb3ca759a61147c949cbb9554533f34e`. Linux job обнаружил только rustfmt differences в `worker_session.rs`; форматирование исправлено в commit `9b9fb92a3f3a7d99ddc8f0e8351eb8c860896034`. Run #424 относится к старому SHA и не является проверкой текущего HEAD. Для текущего HEAD подтверждённого результата CI пока нет.
+
+Ограничение протокола: correlation_id должен оставаться неизменным при повторной отправке того же содержимого и не использоваться повторно для другого payload. Receipt хранится только для последнего telemetry sequence в памяти текущей сессии. Durable exactly-once после рестарта Host не реализован.
