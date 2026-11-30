@@ -14,8 +14,14 @@
 4. Rust WorkerSupervisor уже содержит process containment, IPC framing/validation, correlation, READY, watchdog, durable epoch и heartbeat, но Cargo crate объявлен только как library.
 5. Нет host binary/service, локального control endpoint, Python client или Core reattach/reconciliation.
 6. Тест DEV219 подтверждает отсутствие Rust worker registration; это не подтверждает миграцию.
+7. Recovery также частично дублируется в Python adapters:
+   - Modbus `NativeWorkerPointAdapter._ensure_worker_available()` сам закрывает/перезапускает NativeDriverWorker, увеличивает generation и ведёт собственный backoff.
+   - BACnet `BacnetCWorkerPointAdapter` ведёт собственные generation/restart_attempts/restart_not_before отдельно для ключа (host, port, device instance), то есть его process granularity отличается от одной DriverInstance.
+   - MQTT `MqttCWorkerPointAdapter` имеет отдельный restart scheduler/loop, health probe и собственный backoff.
+   Это не просто subprocess launcher migration: три adapter-level recovery реализации должны быть удалены/переведены на наблюдение Supervisor status, иначе после миграции появятся два конкурирующих Recovery Policy Engine.
+8. Текущая топология Worker отличается по протоколам: Modbus/MQTT — один process на DriverInstance; BACnet — несколько Worker на адресуемый device key внутри одного DriverInstance. DEV340 должен явно закрепить эту гранулярность в WorkerSpec/WorkerId, lifecycle inventory и point binding mapping. Не сводить BACnet к одному процессу без доказанной пропускной способности/изоляции.
 
-**Вывод:** C Worker process ownership остаётся в Python. Ни один production worker пока не переведён под Rust. Нельзя запускать одновременно NativeDriverWorker и Rust WorkerSupervisor для одной DriverInstance.
+**Вывод:** C Worker process ownership и часть recovery policy остаются в Python. Ни один production worker пока не переведён под Rust. Нельзя запускать одновременно NativeDriverWorker и Rust WorkerSupervisor для одного Worker.
 
 ## 2. Главная коллизия: Supervisor не должен быть дочерним процессом Core
 
@@ -40,6 +46,12 @@
 | KNX/xknx | отдельная Python/XKNX интеграция |
 
 Python не получает PID/pipe handles и не запускает C executable напрямую.
+
+### Worker granularity — обязательное уточнение
+- Modbus TCP/RTU: текущая модель — один C Worker на DriverInstance.
+- MQTT: текущая модель — один C Worker на DriverInstance.
+- BACnet/IP: текущая реализация создаёт Worker на каждый ключ устройства (host, UDP port, device instance) внутри DriverInstance.
+- Rust Worker inventory и host API должны сохранять эти границы изоляции. WorkerId должен быть стабильным для logical worker key, а generation — монотонным для конкретного logical worker. Stop одного BACnet device worker не должен затрагивать соседние устройства той же DriverInstance.
 
 ## 4. Локальный control plane
 
@@ -75,7 +87,15 @@ Persisted DriverInstance.state=RUNNING не является доказател�
 
 NativeWorkerPointAdapter должен использовать этот interface без изменения point conversion/publication и quality. На переходе два backend допустимы только в тестах; production backend выбирается явно и эксклюзивно. Автоматический Python fallback при недоступном Rust host запрещён.
 
-Первая миграция — только Modbus TCP. Сохранить binding conversion, point publication, polling semantics, read-only policy и quality transitions. Затем отдельно BACnet, затем MQTT. KNX не включать в C worker migration.
+Первая миграция — только Modbus TCP. Сохранить binding conversion, point publication, polling semantics, read-only policy и quality transitions.
+
+Перед удалением recovery из adapters зафиксировать все текущие поведения:
+- Modbus: adapter-level `_ensure_worker_available`, restart attempts, backoff и generation должны стать только отображением Rust Supervisor recovery status.
+- BACnet: per-device worker map и независимые device generations сохранить; adapter больше не принимает решения о spawn/restart.
+- MQTT: удалить adapter restart loop/health probe как владельца процесса; health/heartbeat/process recovery принадлежат Rust, protocol session reconnect остаётся C Worker responsibility.
+Нельзя оставить ни один adapter-level restart loop, который способен самостоятельно создать C Worker.
+
+Затем отдельно BACnet, затем MQTT. KNX не включать в C worker migration.
 
 ## 7. StartWorker security
 
