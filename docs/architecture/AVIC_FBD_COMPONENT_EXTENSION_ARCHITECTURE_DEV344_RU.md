@@ -174,3 +174,20 @@ Descriptor описывает ровно один immutable type/version. Packag
 ### Важные ограничения схемы
 JSON Schema проверяет форму и локальные ограничения descriptor, но не доказывает исполняемую семантику. Отдельный semantic validator обязан проверять уникальность port_id/parameter_id, направление связей, типы/единицы, полноту state schema, соответствие backend/ABI и consistency test vectors. Эти проверки входят в DEV345/DEV346 acceptance.
 
+
+
+## 15. Фактическая инвентаризация legacy-блоков
+
+Текущий FBD catalog содержит 19 типов: BOOL_INPUT, FLOAT_INPUT, POINT_INPUT, SCHEDULE, AND, OR, NOT, ADD, SUB, MUL, DIV, SELECT, COMPARE_GT, COMPARE_LT, LIMIT, SCALE, HYSTERESIS, BOOL_OUTPUT, FLOAT_OUTPUT.
+
+Подробные порты, фактическое поведение legacy simulation и семантические пробелы зафиксированы в `FBD_LEGACY_BLOCK_SEMANTICS_INVENTORY_DEV344_RU.md`.
+
+Ключевые расхождения, требующие явного решения до Rust parity:
+- quality не распространяется по legacy graph; POINT_INPUT принимает только GOOD;
+- units/dimensions отсутствуют в типах legacy ports;
+- неподключённые входы получают неявные false/0;
+- POINT_INPUT/SCHEDULE имеют динамический тип;
+- HYSTERESIS state привязан к node ID и не имеет versioned migration schema;
+- порядок вычисления legacy pending set не является каноническим schedule;
+- Python exceptions не являются допустимой production error model;
+- sink-блоки не дают права на физическую запись.
