@@ -146,3 +146,17 @@ PR: #83 (открыт, не слит)
 Важная граница: код реализует локальные независимые очереди и справедливое обслуживание, но не отдельные OS IPC endpoints, OS authentication, C codec или end-to-end backpressure. Нельзя объявлять какой-либо драйвер допущенным к production до прохождения полного per-driver admission gate.
 
 CI на текущем HEAD после этих изменений должен быть запущен и проверен отдельно; до получения точных результатов статус — PENDING.
+
+## DEV346 — Linux authenticated per-Worker IPC endpoint (increment)
+
+Добавлен `rust/avic-system-runtime/src/worker_uds.rs`, включённый только на Linux:
+- отдельный UDS endpoint для одного Worker ID;
+- kernel peer authentication через `SO_PEERCRED` с точным PID/UID/GID binding;
+- проверка соответствия frame.worker_id endpoint identity;
+- bounded header-first read: payload length проверяется до allocation, максимум 1 MiB;
+- read timeout per endpoint и cleanup socket path при Drop;
+- два Linux unit tests: ожидаемый процесс принимается, чужой Worker ID отклоняется.
+
+Это транспортный slice, не завершённый Data Plane: нет постоянной multi-frame сессии, write path, rate limiting, Supervisor Registry integration/reconnect manager, nonce/replay cache и Windows Named Pipe. Каталог сокетов должен заранее создаваться Host с ограниченными правами. При перезапуске Worker ожидаемый PID должен быть обновлён доверенным Supervisor.
+
+Текущая проверка CI должна выполняться на новом точном HEAD; локальный cargo test не запускался. Нельзя считать transport production-ready до Linux + Windows acceptance и полного Driver Admission Gate.
