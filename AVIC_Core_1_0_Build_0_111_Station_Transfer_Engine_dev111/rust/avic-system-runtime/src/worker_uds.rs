@@ -130,7 +130,9 @@ impl WorkerUdsEndpoint {
     pub fn receive_one(&self) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, Vec<u8>), WorkerUdsError> {
         let _serial = self.receive_lock.lock()
             .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
-        self.receive_one_unlocked()
+        let received = self.receive_one_unlocked()?;
+        self.commit_sequence(&received.1)?;
+        Ok(received)
     }
 
     fn receive_one_unlocked(&self) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, Vec<u8>), WorkerUdsError> {
@@ -194,6 +196,7 @@ impl WorkerUdsEndpoint {
             receive_timestamp_ns,
             server_timestamp_ns,
         ).map_err(WorkerUdsError::Payload)?;
+        self.commit_sequence(&header)?;
         Ok(ReceivedTelemetryBatch { peer, header, sequence, points })
     }
 
@@ -224,11 +227,16 @@ impl WorkerUdsEndpoint {
             .map(|(point_id, point)| WorkerPoint { point_id, point })
             .collect();
         hub.enqueue_batch(&self.worker_id, items).map_err(WorkerUdsError::Ingress)?;
+        self.commit_sequence(&header)?;
+        Ok((peer, header, sequence, count))
+    }
+
+    fn commit_sequence(&self, header: &WorkerFrameHeader) -> Result<(), WorkerUdsError> {
         self.session_guard.lock()
             .map_err(|_| WorkerUdsError::Io("Worker session guard poisoned".into()))?
-            .commit(&header)
+            .commit(header)
             .map_err(WorkerUdsError::Session)?;
-        Ok((peer, header, sequence, count))
+        Ok(())
     }
 
     pub fn worker_id(&self) -> &str { &self.worker_id }
