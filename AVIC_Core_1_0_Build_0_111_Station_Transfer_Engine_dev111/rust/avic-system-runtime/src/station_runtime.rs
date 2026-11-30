@@ -134,10 +134,26 @@ impl StationRuntime {
         Ok(())
     }
 
-    /// Prepare a newer generation only after the current runtime is stopped.
-    /// This is not Hot Reload: atomic activation/migration is a later stage.
+    /// Mark a running runtime as faulted and reject further point publication.
+    /// This local state transition is not HA fencing or process supervision.
+    pub fn fault(&mut self) -> Result<(), RuntimeTransitionError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(RuntimeTransitionError::InvalidState {
+                current: self.state,
+                operation: "fault",
+            });
+        }
+        self.state = StationRuntimeState::Faulted;
+        Ok(())
+    }
+
+    /// Prepare a newer generation after a clean stop or explicit fault.
+    /// Old values are discarded; this is not Hot Reload or HA takeover.
     pub fn prepare_generation(&mut self, generation: u64) -> Result<(), RuntimeTransitionError> {
-        if self.state != StationRuntimeState::Stopped {
+        if !matches!(
+            self.state,
+            StationRuntimeState::Stopped | StationRuntimeState::Faulted
+        ) {
             return Err(RuntimeTransitionError::InvalidState {
                 current: self.state,
                 operation: "prepare_generation",
@@ -267,6 +283,44 @@ mod tests {
         assert_eq!(runtime.generation(), 2);
         assert!(runtime.snapshot().is_empty());
         assert_eq!(runtime.state(), StationRuntimeState::Prepared);
+    }
+
+    #[test]
+    fn faulted_runtime_rejects_publication_and_requires_new_generation_for_recovery() {
+        let mut runtime = StationRuntime::new("station-a", 5).unwrap();
+        runtime.start().unwrap();
+        runtime.publish_point("space.temp", point(5, 1)).unwrap();
+
+        runtime.fault().unwrap();
+        assert_eq!(runtime.state(), StationRuntimeState::Faulted);
+        assert_eq!(
+            runtime.publish_point("space.temp", point(5, 2)),
+            Err(PointPublishError::RuntimeNotRunning)
+        );
+        assert!(matches!(
+            runtime.prepare_generation(5),
+            Err(RuntimeTransitionError::GenerationMustIncrease {
+                current: 5,
+                requested: 5
+            })
+        ));
+
+        runtime.prepare_generation(6).unwrap();
+        assert_eq!(runtime.state(), StationRuntimeState::Prepared);
+        assert_eq!(runtime.generation(), 6);
+        assert!(runtime.snapshot().is_empty());
+    }
+
+    #[test]
+    fn fault_transition_is_rejected_outside_running_state() {
+        let mut runtime = StationRuntime::new("station-a", 1).unwrap();
+        assert!(matches!(
+            runtime.fault(),
+            Err(RuntimeTransitionError::InvalidState {
+                current: StationRuntimeState::Prepared,
+                operation: "fault"
+            })
+        ));
     }
 
     #[test]
