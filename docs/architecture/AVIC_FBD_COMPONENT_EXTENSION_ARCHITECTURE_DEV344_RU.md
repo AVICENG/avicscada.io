@@ -149,3 +149,28 @@ Server Station и Controller Station используют одну семант�
 ## 13. Архитектурное решение
 
 **AVIC FBD Component Platform должна быть открытой по расширению, но закрытой по безопасности и семантической неопределённости.** Разработчик может добавлять блоки независимо от Core; Runtime исполняет только подписанные и проверенные версии через поддерживаемый ABI; проект сохраняет точные зависимости; Server и Controller используют одну семантику и fail-closed capability validation.
+
+
+## 14. Component Descriptor v1.0.0 — машинный контракт
+
+Добавлены machine-readable schema и пример:
+- `schemas/fbd-component-descriptor.schema.json`
+- `examples/fbd-components/and.component.json`
+
+Descriptor описывает ровно один immutable type/version. Package manifest (издатель, подпись, digest, зависимости и набор файлов) является отдельным объектом и не смешивается с descriptor компонента.
+
+### Обязательные группы данных
+- Identity: namespaced type ID, immutable SemVer, display metadata.
+- Semantic version: независимая версия FBD semantic contract.
+- Execution: kind, backend, ABI, determinism, state model, optional resource budgets.
+- Ports: stable port IDs, direction, data type, unit, cardinality, required/default and quality metadata.
+- Parameters: stable IDs, data type, mutability, constraints and defaults.
+- State schema: explicit versioned schema for stateful blocks; absent/null for stateless blocks.
+- Quality policy: accepted qualities, propagation rule and invalid-input behavior.
+- Diagnostics: stable machine-readable diagnostic codes and severity.
+- Compatibility: minimum runtime ABI, supported Station targets and required capabilities.
+- Test vectors: inputs, expected outputs, quality and optional state snapshots.
+
+### Важные ограничения схемы
+JSON Schema проверяет форму и локальные ограничения descriptor, но не доказывает исполняемую семантику. Отдельный semantic validator обязан проверять уникальность port_id/parameter_id, направление связей, типы/единицы, полноту state schema, соответствие backend/ABI и consistency test vectors. Эти проверки входят в DEV345/DEV346 acceptance.
+
