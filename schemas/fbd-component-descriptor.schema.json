@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://aviceng.com/schemas/fbd-component-descriptor-1.0.0.schema.json",
   "title": "AVIC FBD Component Descriptor",
-  "description": "Machine-readable, immutable descriptor for one versioned FBD component type. Describes semantics and ports; it does not contain executable code.",
+  "description": "Machine-readable, immutable descriptor for one versioned FBD component type. Describes semantics and ports; sink components may have no output ports. It does not contain executable code.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -116,22 +116,7 @@
       "items": {
         "$ref": "#/$defs/port"
       },
-      "uniqueItems": true,
-      "allOf": [
-        {
-          "contains": {
-            "properties": {
-              "direction": {
-                "const": "output"
-              }
-            },
-            "required": [
-              "direction"
-            ]
-          },
-          "minContains": 1
-        }
-      ]
+      "uniqueItems": true
     },
     "parameters": {
       "type": "array",
