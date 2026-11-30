@@ -8,7 +8,7 @@
 //! accounted payload bytes, and uses reject-newest overflow semantics. It
 //! never silently evicts an already accepted sample.
 
-use crate::station_runtime::PointValue;
+use crate::station_runtime::{PointPublishError, PointValue, StationRuntime};
 use std::collections::VecDeque;
 
 const POINT_ENVELOPE_OVERHEAD_BYTES: usize = 96;
@@ -56,6 +56,7 @@ pub enum PointIngressError {
     InvalidPointId,
     PayloadTooLarge { accounted_bytes: usize, max_bytes: usize },
     Full { queued_items: usize, queued_bytes: usize },
+    PublishRejected(PointPublishError),
 }
 
 #[derive(Debug)]
@@ -134,6 +135,23 @@ impl PointIngress {
         self.stats.queued_items = self.queue.len();
         self.stats.queued_bytes = self.stats.queued_bytes.saturating_add(accounted_bytes);
         Ok(())
+    }
+
+    /// Deliver the queue head to StationRuntime. The item is removed only after
+    /// publish_point succeeds; a rejected item remains available for inspection.
+    pub fn publish_next(&mut self, runtime: &mut StationRuntime) -> Result<bool, PointIngressError> {
+        let Some(queued) = self.queue.front() else { return Ok(false); };
+        runtime.publish_point(queued.item.point_id.clone(), queued.item.point.clone())
+            .map_err(PointIngressError::PublishRejected)?;
+        let _ = self.pop();
+        Ok(true)
+    }
+
+    /// Explicit removal for a quarantine/rejection workflow after handling.
+    pub fn discard_front(&mut self) -> Option<PointIngressItem> { self.pop() }
+
+    pub fn peek(&self) -> Option<&PointIngressItem> {
+        self.queue.front().map(|queued| &queued.item)
     }
 
     pub fn pop(&mut self) -> Option<PointIngressItem> {
@@ -278,6 +296,43 @@ mod tests {
             ingress.try_push("  ", point(1)),
             Err(PointIngressError::InvalidPointId)
         );
+    }
+
+
+    #[test]
+    fn successful_runtime_publish_acknowledges_and_removes_queue_head() {
+        let mut ingress = PointIngress::new(PointIngressLimits { max_items: 2, max_bytes: 4096 }).unwrap();
+        ingress.try_push("space.temp", point(1)).unwrap();
+        let mut runtime = StationRuntime::new("station-a", 1).unwrap();
+        runtime.start().unwrap();
+        assert_eq!(ingress.publish_next(&mut runtime), Ok(true));
+        assert!(ingress.is_empty());
+        assert_eq!(runtime.point_snapshot("space.temp").unwrap().sequence, 1);
+        assert_eq!(ingress.stats().dequeued, 1);
+    }
+
+    #[test]
+    fn rejected_runtime_publish_keeps_message_queued_for_inspection() {
+        let mut ingress = PointIngress::new(PointIngressLimits { max_items: 2, max_bytes: 4096 }).unwrap();
+        ingress.try_push("space.temp", point(1)).unwrap();
+        let mut runtime = StationRuntime::new("station-a", 2).unwrap();
+        runtime.start().unwrap();
+        assert_eq!(ingress.publish_next(&mut runtime), Err(PointIngressError::PublishRejected(
+            PointPublishError::StaleGeneration { expected: 2, received: 1 }
+        )));
+        assert_eq!(ingress.stats().queued_items, 1);
+        assert_eq!(ingress.stats().dequeued, 0);
+        assert_eq!(ingress.peek().unwrap().point.sequence, 1);
+        assert!(runtime.point_snapshot("space.temp").is_none());
+    }
+
+    #[test]
+    fn empty_ingress_delivery_is_a_noop() {
+        let mut ingress = PointIngress::new(PointIngressLimits { max_items: 1, max_bytes: 1024 }).unwrap();
+        let mut runtime = StationRuntime::new("station-a", 1).unwrap();
+        runtime.start().unwrap();
+        assert_eq!(ingress.publish_next(&mut runtime), Ok(false));
+        assert_eq!(ingress.stats().dequeued, 0);
     }
 
     #[test]
