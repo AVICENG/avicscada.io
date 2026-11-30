@@ -40,6 +40,13 @@ else()
 endif()
 add_test(NAME avic_worker_data_v1_tests COMMAND avic_worker_data_v1_tests)
 
+if(WIN32)
+  add_executable(avic_worker_named_pipe_client_tests tests/test_worker_named_pipe_client.c)
+  target_link_libraries(avic_worker_named_pipe_client_tests PRIVATE avic_worker_named_pipe_client advapi32)
+  target_compile_options(avic_worker_named_pipe_client_tests PRIVATE /W4 /WX)
+  add_test(NAME avic_worker_named_pipe_client_tests COMMAND avic_worker_named_pipe_client_tests)
+endif()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(avic_worker_uds_client_tests tests/test_worker_uds_client.c)
   target_link_libraries(avic_worker_uds_client_tests PRIVATE avic_worker_uds_client)
