@@ -192,7 +192,7 @@ fn standalone_host_autostarts_registered_worker_and_supports_stop_start_reconcil
         registry,
         Arc::new(AtomicBool::new(false)),
     )
-        .expect("standalone Host must autostart the registered critical Worker");
+    .expect("standalone Host must autostart the registered critical Worker");
     let client = host.client();
 
     let status = client
