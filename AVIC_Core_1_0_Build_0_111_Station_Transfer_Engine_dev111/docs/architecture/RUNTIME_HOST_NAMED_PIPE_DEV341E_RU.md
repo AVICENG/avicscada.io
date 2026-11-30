@@ -21,6 +21,7 @@ Transport threads не получают `WorkerSupervisor`; все коррек�
 - Только локальное имя `\\.\pipe\avic-runtime-host-<installation-id>`; UNC/remote pipe names отвергаются.
 - `PIPE_REJECT_REMOTE_CLIENTS` запрещает удалённых клиентов на уровне Windows pipe.
 - Первый instance создаётся с `FILE_FLAG_FIRST_PIPE_INSTANCE`, чтобы обнаружить уже занятое/подменённое имя.
+- Host service user SID сверяется с реальным TokenUser SID процесса Runtime Host.
 - DACL строится из точного Host service user SID и allowlist AVIC Core service user SIDs; широкие Everyone/Users ACE не добавляются.
 - После подключения выполняется `ImpersonateNamedPipeClient`, чтение TokenUser SID и точная проверка allowlist до чтения request frame.
 - Impersonation обязательно завершается `RevertToSelf`; token и SID buffers освобождаются.
