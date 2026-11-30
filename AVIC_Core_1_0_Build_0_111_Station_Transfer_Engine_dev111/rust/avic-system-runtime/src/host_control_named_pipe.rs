@@ -25,7 +25,7 @@ use windows_sys::Win32::Foundation::{
     WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, OpenProcessToken, OpenThreadToken, RevertToSelf, SECURITY_ATTRIBUTES,
+    GetTokenInformation, OpenThreadToken, RevertToSelf, SECURITY_ATTRIBUTES,
     TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Security::Authorization::{
@@ -40,7 +40,7 @@ use windows_sys::Win32::System::Pipes::{
     PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, GetCurrentThread, SetEvent, WaitForMultipleObjects,
+    CreateEventW, GetCurrentThread, SetEvent, WaitForMultipleObjects,
     WaitForSingleObject,
 };
 
@@ -140,7 +140,7 @@ impl NamedPipeHostControlServer {
         for index in 0..self.config.connection_workers {
             let pipe = if index == 0 {
                 self.first_instance.take().ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::Other, "first named-pipe instance was already consumed")
+                    io::Error::other("first named-pipe instance was already consumed")
                 })?
             } else {
                 match create_pipe_instance(&self.config, false) {
@@ -202,7 +202,7 @@ impl NamedPipeHostControlServer {
         unsafe { SetEvent(shutdown_handle) };
         for worker in workers {
             if worker.join().is_err() && result.is_ok() {
-                return Err(io::Error::new(io::ErrorKind::Other, "named-pipe connection worker panicked"));
+                return Err(io::Error::other("named-pipe connection worker panicked"));
             }
         }
         result
@@ -619,6 +619,8 @@ fn current_process_sid() -> io::Result<String> {
 mod tests {
     use super::*;
     use std::fs::File;
+    use windows_sys::Win32::Security::OpenProcessToken;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
     fn config(pipe_name: String, allowed_client_sids: Vec<String>) -> NamedPipeHostControlConfig {
         let sid = current_process_sid().unwrap();
@@ -632,6 +634,10 @@ mod tests {
     }
 
     fn unique_pipe_name() -> String {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         format!(r"\\.\pipe\avic-runtime-host-test-{}-{nonce}", std::process::id())
     }
 
