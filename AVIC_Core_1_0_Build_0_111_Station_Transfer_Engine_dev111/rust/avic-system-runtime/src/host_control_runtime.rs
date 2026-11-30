@@ -144,7 +144,7 @@ impl HostControlRuntime {
             .name("avic-runtime-host-control".to_owned())
             .spawn(move || match create_supervisor() {
                 Ok(mut supervisor) => {
-                    let journal = match journal_path {
+                    let mut journal = match journal_path {
                         Some(path) => match open_event_journal(&path) {
                             Ok(file) => Some(file),
                             Err(error) => {
@@ -186,12 +186,27 @@ impl HostControlRuntime {
                     while !critical_workers.is_empty() {
                         let events = supervisor.watchdog_tick();
                         for event in events {
-                            if event.action != crate::WatchdogAction::HeartbeatSent {
-                                eprintln!(
-                                    "AVIC Runtime Host startup watchdog: worker_id={} action={:?} detail={:?}",
-                                    event.worker_id, event.action, event.detail
-                                );
+                            if event.action == crate::WatchdogAction::HeartbeatSent {
+                                continue;
                             }
+                            if let Some(file) = journal.as_mut() {
+                                if let Err(error) =
+                                    write_watchdog_event(file, supervisor.supervisor_epoch(), &event)
+                                {
+                                    eprintln!("AVIC Runtime Host startup watchdog journal failure; entering fail-closed shutdown: {error}");
+                                    if let Some(signal) = shutdown_signal.as_ref() {
+                                        signal.store(true, Ordering::Release);
+                                    }
+                                    let _ = ready_tx.send(Err(io::Error::other(format!(
+                                        "startup watchdog journal failed: {error}"
+                                    ))));
+                                    return;
+                                }
+                            }
+                            eprintln!(
+                                "AVIC Runtime Host startup watchdog: worker_id={} action={:?} detail={:?}",
+                                event.worker_id, event.action, event.detail
+                            );
                         }
                         let mut pending = false;
                         for worker_id in &critical_workers {
@@ -287,23 +302,8 @@ fn run_dispatcher(
                 if event.action == crate::WatchdogAction::HeartbeatSent {
                     continue;
                 }
-                let record = serde_json::json!({
-                    "event": "worker_watchdog",
-                    "epoch": supervisor.supervisor_epoch(),
-                    "worker_id": event.worker_id,
-                    "action": format!("{:?}", event.action),
-                    "detail": event.detail,
-                    "timestamp_unix_ms": std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default().as_millis()
-                });
-                let write_result = serde_json::to_vec(&record)
-                    .map_err(io::Error::other)
-                    .and_then(|mut bytes| {
-                        bytes.push(b'\n');
-                        file.write_all(&bytes)?;
-                        file.sync_data()
-                    });
+                let write_result =
+                    write_watchdog_event(file, supervisor.supervisor_epoch(), &event);
                 if let Err(error) = write_result {
                     // Audit durability is a Host safety prerequisite. Stop
                     // accepting commands, signal the transport to exit, then
@@ -329,6 +329,28 @@ fn run_dispatcher(
         }
     }
     // Dropping Supervisor here stops all owned workers on its sole owner thread.
+}
+
+fn write_watchdog_event(
+    file: &mut File,
+    epoch: u32,
+    event: &crate::WatchdogEvent,
+) -> io::Result<()> {
+    let record = serde_json::json!({
+        "event": "worker_watchdog",
+        "epoch": epoch,
+        "worker_id": event.worker_id,
+        "action": format!("{:?}", event.action),
+        "detail": event.detail,
+        "timestamp_unix_ms": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
+    });
+    let mut bytes = serde_json::to_vec(&record).map_err(io::Error::other)?;
+    bytes.push(b'\\n');
+    file.write_all(&bytes)?;
+    file.sync_data()
 }
 
 fn open_event_journal(path: &Path) -> io::Result<File> {
@@ -436,6 +458,22 @@ mod tests {
             "payload": payload
         }))
         .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn watchdog_journal_write_failure_is_reported_for_fail_closed_handling() {
+        let mut file = OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let event = crate::WatchdogEvent {
+            worker_id: "journal-failure-test".to_owned(),
+            action: crate::WatchdogAction::Fault,
+            detail: Some("injected full device".to_owned()),
+        };
+        let error = write_watchdog_event(&mut file, 7, &event).unwrap_err();
+        assert!(
+            matches!(error.raw_os_error(), Some(libc::ENOSPC)),
+            "expected ENOSPC from /dev/full, got {error}"
+        );
     }
 
     #[cfg(unix)]
