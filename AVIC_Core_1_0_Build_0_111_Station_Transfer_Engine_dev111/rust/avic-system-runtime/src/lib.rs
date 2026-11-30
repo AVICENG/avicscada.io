@@ -19,6 +19,8 @@ pub mod station_ingress;
 pub mod station_runtime;
 pub mod worker_contract;
 pub mod worker_ingress;
+#[cfg(target_os = "linux")]
+pub mod worker_uds;
 pub mod worker_registry;
 
 use epoch::SupervisorEpochLock;
