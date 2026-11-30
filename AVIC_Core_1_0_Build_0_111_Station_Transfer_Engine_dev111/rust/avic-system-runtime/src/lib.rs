@@ -1503,26 +1503,31 @@ impl WorkerSupervisor {
         }
         let id = spec.id.clone();
         let previous_generation = match self.workers.get(&id) {
-            Some(existing) if existing.stopped
-                && existing.lifecycle_state == WorkerLifecycleState::Stopped =>
+            Some(existing)
+                if existing.stopped
+                    && existing.lifecycle_state == WorkerLifecycleState::Stopped =>
             {
                 existing.generation.value() & u32::MAX as u64
             }
             Some(_) => return Err(SupervisorError::DuplicateWorker(id)),
             None => 0,
         };
+        let next_generation = previous_generation
+            .checked_add(1)
+            .filter(|counter| *counter <= u32::MAX as u64)
+            .ok_or_else(|| {
+                SupervisorError::Ipc("Worker generation counter exhausted".to_owned())
+            })?;
+        let initial_generation = WorkerGeneration::new(
+            ((self.supervisor_epoch as u64) << 32) | next_generation,
+        )
+        .ok_or_else(|| SupervisorError::Ipc("invalid initial worker generation".to_owned()))?;
+        let worker = ManagedWorker::spawn(spec, initial_generation)?;
         if previous_generation > 0 {
-            // Explicit Stop keeps the final status queryable. A later Start
-            // replaces only that fully stopped record and advances its fence.
+            // Replace the prior record only after the new process has spawned
+            // successfully; a failed spawn leaves the final STOPPED status queryable.
             self.workers.remove(&id);
         }
-        let next_generation = previous_generation.checked_add(1)
-            .filter(|counter| *counter <= u32::MAX as u64)
-            .ok_or_else(|| SupervisorError::Ipc("Worker generation counter exhausted".to_owned()))?;
-        let initial_generation = WorkerGeneration::new(
-            ((self.supervisor_epoch as u64) << 32) | next_generation
-        ).ok_or_else(|| SupervisorError::Ipc("invalid initial worker generation".to_owned()))?;
-        let worker = ManagedWorker::spawn(spec, initial_generation)?;
         let startup_enabled = worker.spec.initial_config.is_some();
         self.workers.insert(id.clone(), worker);
         if startup_enabled {
