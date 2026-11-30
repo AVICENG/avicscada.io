@@ -1,0 +1,29 @@
+[Unit]
+Description=AVIC Supervisor
+Documentation=https://github.com/AVICENG/avicscada.io
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=avic
+Group=avic
+StateDirectory=avic-supervisor
+StateDirectoryMode=0700
+ExecStart=/usr/bin/avic-supervisor --console --state-dir /var/lib/avic-supervisor
+Restart=on-failure
+RestartSec=2s
+KillSignal=SIGTERM
+TimeoutStopSec=20s
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/avic-supervisor
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
