@@ -164,3 +164,15 @@ Windows Named Pipe transport с проверкой TokenUser/ACL остаётс�
 - Linux UDS принимает в этом срезе только TELEMETRY_BATCH и HEARTBEAT, не handshake/control kinds.
 
 Тесты worker_session проверяют монотонность, gap, replay, identity, stale generation и reset. UDS integration test проверяет replay rejection между разными соединениями. Это защищает один Worker session; durable session journal, replay persistence после Host restart и sequence reconciliation с Worker registry ещё не реализованы.
+## 12. Typed telemetry payload codec and canonical quality mapping
+
+Добавлен `worker_payload.rs` с strict JSON codec для TELEMETRY_BATCH v1:
+- payload schema_version обязателен и должен быть ровно 1;
+- каждый item содержит point_id, value, explicit quality и per-point sequence;
+- допустимые quality mapping только GOOD → Good, UNCERTAIN → Uncertain, BAD → Bad, COMM_LOST → CommLost; неизвестная строка отклоняется;
+- source_id, generation, receive_timestamp_ns и server_timestamp_ns инжектируются доверенным ingress; Worker не может передать или подменить эти поля;
+- source_timestamp_ns сохраняется только если передан корректным положительным числом; отсутствие остаётся None;
+- неизвестные поля отклоняются, batch ограничен 4096 items и общей frame payload ceiling 1 MiB;
+- status_flags проверяется на u32 range.
+
+Это codec и canonical mapping foundation. Он пока не подключён к WorkerIngressHub/PointStore end-to-end; источник времени и source_id должен передаваться только от доверенного Host/Registry. Команды и OWN не представлены этим codec.
