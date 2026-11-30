@@ -34,7 +34,10 @@ pub struct WorkerSessionGuard {
 impl WorkerSessionGuard {
     pub fn new(worker_id: impl Into<String>, generation: u64) -> Result<Self, WorkerSessionError> {
         let worker_id = worker_id.into();
-        if worker_id.trim().is_empty() || worker_id.len() >= 64 {
+        if worker_id.trim().is_empty()
+            || worker_id.len() >= 64
+            || !worker_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+        {
             return Err(WorkerSessionError::InvalidWorkerId);
         }
         if generation == 0 { return Err(WorkerSessionError::InvalidGeneration); }
