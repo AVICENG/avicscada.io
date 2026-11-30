@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Maximum interval between autonomous Supervisor watchdog cycles.
 pub const SUPERVISOR_WATCHDOG_INTERVAL: Duration = Duration::from_millis(100);
@@ -133,7 +133,7 @@ impl HostControlRuntime {
             .name("avic-runtime-host-control".to_owned())
             .spawn(move || match create_supervisor() {
                 Ok(mut supervisor) => {
-                    let mut journal = match journal_path {
+                    let journal = match journal_path {
                         Some(path) => match open_event_journal(&path) {
                             Ok(file) => Some(file),
                             Err(error) => {
@@ -196,7 +196,8 @@ impl HostControlRuntime {
                             match status.state {
                                 crate::WorkerState::Running => {}
                                 crate::WorkerState::Quarantined
-                                | crate::WorkerState::FailedLockout
+                                | crate::WorkerState::RestartLimitReached
+                                | crate::WorkerState::Exited
                                 | crate::WorkerState::Stopped => {
                                     let _ = ready_tx.send(Err(io::Error::other(format!(
                                         "critical Worker {worker_id} entered {:?}",
@@ -220,7 +221,7 @@ impl HostControlRuntime {
                         thread::sleep(SUPERVISOR_WATCHDOG_INTERVAL);
                     }
                     let _ = ready_tx.send(Ok(()));
-                    run_dispatcher(supervisor, receiver, registry, journal.take());
+                    run_dispatcher(supervisor, receiver, registry, journal);
                 }
                 Err(error) => {
                     let _ = ready_tx.send(Err(error));
