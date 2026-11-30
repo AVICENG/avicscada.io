@@ -37,3 +37,16 @@
 
 ## Ограничения
 DEV342 — architecture contract, не реализация Station Runtime, FBD IR, deployment protocol, Controller Agent или field write. Все эти этапы требуют отдельных PR и приёмочных испытаний.
+
+
+## Архитектурное уточнение по единственному владельцу исполнения
+
+После дополнительной проверки границы Python/Rust уточнены в ADR:
+- Rust — единственный production owner циклов, планирования, межграфовой координации, Point/Signal Runtime, quality propagation, stateful state, command ownership и локального восстановления.
+- Python — engineering/administrative control plane: UI/API, authoring, persistence, RBAC, licensing, audit, approvals, подготовка и отправка deployment.
+- Запрещены постоянный dual-runtime, разделение одной FBD-цепочки между Python/Rust и автоматический fallback на Python.
+- Python execution допускается только как offline engineering simulation/test oracle на переходном этапе. Оно не управляет production equipment.
+- Миграция выполняется replace-before-enable: сначала полный Rust контракт и offline differential tests, затем перевод Station целиком, затем отключение production Python FBD path.
+- Если Rust Runtime отсутствует/несовместим, deployment не активируется; незаметного переключения на Python нет.
+
+Это уточнение устраняет двусмысленность первоначальной формулировки «Python reference simulator» и является обязательным ограничением для DEV343+.
