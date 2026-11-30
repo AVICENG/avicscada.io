@@ -13,6 +13,7 @@
 - Ответы содержат исходный `request_id`, контракт и версию.
 - Ошибки возвращаются структурированными кодами `worker_not_found` и `supervisor_error`; внутренние детали Supervisor наружу не выдаются.
 - Inventory не раскрывает PID, executable path, аргументы запуска, pipe handles или OS handles.
+- Ответ ограничен 64 KiB; список inventory отклоняется при количестве более 128 Workers, чтобы не создавать неограниченный ответ.
 - Wire contract `avic.driver.ipc` v1 не менялся.
 
 ## Ответ Worker
