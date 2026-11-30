@@ -27,8 +27,7 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, OpenThreadToken, RevertToSelf, TokenUser, SECURITY_ATTRIBUTES,
-    TOKEN_QUERY, TOKEN_USER,
+    GetTokenInformation, RevertToSelf, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
@@ -38,8 +37,8 @@ use windows_sys::Win32::System::Pipes::{
     PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcessToken, SetEvent,
-    WaitForMultipleObjects, WaitForSingleObject,
+    CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken,
+    SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
@@ -157,7 +156,8 @@ impl NamedPipeHostControlServer {
         let shutdown_event = create_event()?;
         let shutdown_handle = shutdown_event.as_raw_handle() as usize;
         let (failure_tx, failure_rx) = mpsc::channel::<io::Error>();
-        let mut workers = Vec::with_capacity(self.config.connection_workers);
+        let mut workers: Vec<thread::JoinHandle<()>> =
+            Vec::with_capacity(self.config.connection_workers);
 
         for index in 0..self.config.connection_workers {
             let pipe = if index == 0 {
