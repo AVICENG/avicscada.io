@@ -117,3 +117,12 @@ PR: #83 (открыт, не слит)
 - русская спецификация WORKER_DATA_PLANE_V1_RU.md.
 
 Границы: нет IPC endpoint, C encode/decode SDK, typed payload codec, OS identity binding, runtime-issued generation/session, replay/gap state, end-to-end backpressure или integration tests. Не считать C Worker подключённым или готовым к эксплуатации.
+
+
+## Rust CI run #332 — formatting feedback and correction
+
+- Run #332 (ID 46465478255) проверил merge ref, содержащий кодовый commit 3ea50ee071662e17ab49829e31ea56e783e9ebd5.
+- Linux `cargo fmt --check` выявил только Rustfmt formatting differences в `lib.rs`, `station_ingress.rs`, `worker_contract.rs`; Rust tests и Clippy были пропущены из-за fail-fast. Windows job был отменён после обновления PR.
+- Форматирование исправлено по точному diff Rustfmt; отдельные изменения внесены в последующих commits.
+- Текущий HEAD 8860b3922667cad0fd3abd584105dd5728ad69e9. Новый Rust CI run #335 (ID 46465792095) запущен на текущем HEAD; Linux/Windows jobs ещё выполняются. Core CI run #1629 пока без опубликованных jobs.
+- Никакой PASS не заявляется до завершения run #335 и проверки Core CI.
