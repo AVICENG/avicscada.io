@@ -23,6 +23,8 @@ pub enum WorkerRuntimeProfile {
 pub struct RegisteredWorker {
     pub spec: WorkerSpec,
     pub runtime_profile: WorkerRuntimeProfile,
+    pub autostart: bool,
+    pub critical: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -109,7 +111,7 @@ impl WorkerRegistry {
             let item = entry.as_object().ok_or_else(|| invalid("worker entry must be an object"))?;
             require_exact_keys(item, &[
                 "id", "runtime_profile", "executable", "executable_sha256", "args",
-                "scope", "identity", "worker_config", "restart"
+                "scope", "identity", "worker_config", "autostart", "critical", "restart"
             ])?;
             let id = string(item, "id", 128)?;
             if id.trim().is_empty() || workers.contains_key(&id) {
@@ -149,6 +151,13 @@ impl WorkerRegistry {
                 args.push(arg.into());
             }
             validate_profile(runtime_profile, &executable, &args)?;
+            let autostart = item.get("autostart").and_then(serde_json::Value::as_bool)
+                .ok_or_else(|| invalid("autostart must be a boolean"))?;
+            let critical = item.get("critical").and_then(serde_json::Value::as_bool)
+                .ok_or_else(|| invalid("critical must be a boolean"))?;
+            if critical && !autostart {
+                return Err(invalid("critical Workers must have autostart=true"));
+            }
             let initial_config = item.get("worker_config")
                 .filter(|value| value.is_object())
                 .cloned()
@@ -222,13 +231,19 @@ impl WorkerRegistry {
                 initial_config: Some(initial_config),
                 restart,
             };
-            workers.insert(id, RegisteredWorker { spec, runtime_profile });
+            workers.insert(id, RegisteredWorker { spec, runtime_profile, autostart, critical });
         }
         Ok(Self { workers })
     }
 
     pub fn get(&self, id: &str) -> Option<&RegisteredWorker> {
         self.workers.get(id)
+    }
+
+    pub fn autostart(&self) -> impl Iterator<Item = (&str, &RegisteredWorker)> {
+        self.workers.iter()
+            .filter(|(_, worker)| worker.autostart)
+            .map(|(id, worker)| (id.as_str(), worker))
     }
 
     pub fn ids(&self) -> impl Iterator<Item = &str> {
@@ -363,6 +378,8 @@ mod registry_load_tests {
                     "capabilities":["point.read"]
                 },
                 "worker_config":worker_config,
+                "autostart":false,
+                "critical":false,
                 "restart":{
                     "max_restarts":3,
                     "initial_backoff_ms":250,
