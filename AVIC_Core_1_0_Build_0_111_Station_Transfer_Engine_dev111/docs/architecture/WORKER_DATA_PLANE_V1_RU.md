@@ -256,3 +256,15 @@ Manager не запускает и не останавливает процес�
 - ACK подтверждает admission в Host ingress queue, не обработку Point Runtime и не физический readback.
 
 Это ограниченная in-memory идемпотентность одного последнего receipt на Worker session, а не durable exactly-once: после перезапуска Host/session состояние receipt не переживает рестарт. Для восстановления после Host crash потребуется durable receipt journal, согласованный с durable ingress/checkpoint.
+
+
+## Защита ACK-loss retry от подмены payload
+
+Идемпотентное подтверждение теперь привязано не только к Worker ID, generation, sequence и correlation_id, но и к SHA-256 fingerprint исходного payload:
+- Host вычисляет SHA-256 по точным байтам telemetry payload;
+- повтор с теми же correlation_id и SHA-256 получает ACK без повторного enqueue;
+- тот же sequence/correlation_id с другим payload отклоняется как `CorrelationIdPayloadMismatch`;
+- header-only проверка не может подтвердить повтор telemetry: для duplicate требуется предъявить исходные байты payload;
+- fingerprint хранится только в памяти текущей Worker session и только для последнего telemetry frame.
+
+Это устраняет возможность случайно или намеренно получить ACK для изменённого содержимого при повторном использовании correlation_id. Это не криптографическая аутентификация Worker (она обеспечивается OS peer identity), не durable receipt journal и не exactly-once после рестарта Host.
