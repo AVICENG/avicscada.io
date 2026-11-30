@@ -45,7 +45,7 @@ static int write_exact(HANDLE pipe, const uint8_t *buffer, size_t length) {
 
 static DWORD WINAPI pipe_server_thread(LPVOID opaque) {
     pipe_server_context *context = (pipe_server_context *)opaque;
-    uint8_t request[AVIC_WORKER_MAX_FRAME_BYTES];
+    uint8_t request[AVIC_WORKER_HEADER_SIZE + 4096u];
     uint8_t response[AVIC_WORKER_HEADER_SIZE + 2u];
     uint32_t payload_length;
     size_t request_length;
@@ -65,7 +65,7 @@ static DWORD WINAPI pipe_server_thread(LPVOID opaque) {
                    | ((uint32_t)request[17] << 16)
                    | ((uint32_t)request[18] << 8)
                    | (uint32_t)request[19];
-    if (payload_length > AVIC_WORKER_MAX_PAYLOAD_BYTES
+    if (payload_length > 4096u
         || !read_exact(context->pipe, request + AVIC_WORKER_HEADER_SIZE, payload_length)) {
         context->failed = 1;
         DisconnectNamedPipe(context->pipe);
