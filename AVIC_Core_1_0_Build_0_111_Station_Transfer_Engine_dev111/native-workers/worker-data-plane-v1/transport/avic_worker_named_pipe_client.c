@@ -20,7 +20,7 @@ static int valid_pipe_name(const char *name) {
     for (size_t i = sizeof(prefix) - 1u; i < n; ++i) {
         unsigned char ch = (unsigned char)name[i];
         if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
-            || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.'))
+            || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' || ch == ':'))
             return 0;
     }
     return 1;
