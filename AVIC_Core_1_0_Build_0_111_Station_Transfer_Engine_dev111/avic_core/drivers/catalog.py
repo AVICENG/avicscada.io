@@ -1,4 +1,8 @@
-"""Built-in driver catalog. Catalog entries do not start drivers or perform field I/O."""
+"""Built-in engineering catalog only; catalog entries never execute protocol code.
+Target implementation policy: C Workers for every AVIC driver except KNX/XKNX,
+which is the sole explicit Python integration exception. Do not add Python protocol
+drivers or runtime fallbacks here. See docs/architecture/LEGACY_IMPLEMENTATION_REGISTER_RU.md.
+"""
 from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum

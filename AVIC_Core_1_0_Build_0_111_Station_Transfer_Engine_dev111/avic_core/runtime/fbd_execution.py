@@ -1,3 +1,14 @@
+"""LEGACY / TRANSITIONAL — NOT THE PRODUCTION STATION RUNTIME.
+
+This Python service is retained for existing engineering simulation, diagnostics,
+and migration test-oracle purposes only. Do not extend it as a production FBD
+scheduler or controller execution path. It uses Python threads and FBDService,
+publishes only virtual/read-only FBD points, and explicitly performs no field
+writes. The target production owner is the single Rust Station Runtime defined
+by DEV342. Replace this path only after Rust parity, acceptance, and an explicit
+Station cutover; never run both engines for one production Station.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

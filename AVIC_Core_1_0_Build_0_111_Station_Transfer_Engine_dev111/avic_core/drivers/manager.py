@@ -1,4 +1,11 @@
-"""Persistent driver inventory and safe lifecycle manager (no field I/O)."""
+"""LEGACY BOUNDARY / CURRENT LIMITED SCOPE:
+DriverManagerService is engineering catalog + persistent DriverInstance inventory ONLY.
+It must not implement protocol I/O, create Python protocol drivers, spawn C Workers,
+poll devices, restart workers, or own process lifecycle. All production protocol
+drivers are C Workers except the explicit KNX/XKNX exception. C Worker process
+ownership belongs exclusively to the Rust Runtime Host/Supervisor after migration.
+See docs/architecture/LEGACY_IMPLEMENTATION_REGISTER_RU.md.
+"""
 from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone

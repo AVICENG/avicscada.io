@@ -1,3 +1,14 @@
+"""LEGACY / TRANSITIONAL PYTHON POINT RUNTIME — NOT THE TARGET AUTHORITY.
+
+This in-process service remains in the current implementation for compatibility
+and migration tests. Do not extend it as the final production owner of Station
+point values, quality, timestamps, snapshots, or signal routing. DEV342 assigns
+that authority to the Rust Station Point/Signal Runtime. Driver ingress must be
+migrated through an explicit contract with exclusive per-Station/point ownership.
+Do not enable simultaneous Python and Rust publishers for the same production
+point. Keep this module until parity and acceptance, then retire it deliberately.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
