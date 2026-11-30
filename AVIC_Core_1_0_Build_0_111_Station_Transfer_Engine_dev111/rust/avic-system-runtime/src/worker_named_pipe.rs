@@ -8,7 +8,6 @@
 
 use crate::driver_admission::DriverAdmissionApproval;
 use crate::lifecycle::WorkerLifecycleState;
-use crate::{WorkerRuntimeBinding, WorkerSupervisor};
 use crate::worker_contract::{
     validate_worker_frame, WorkerFrameHeader, WorkerFrameKind, WORKER_HEADER_SIZE,
     WORKER_MAX_PAYLOAD_BYTES,
@@ -16,6 +15,7 @@ use crate::worker_contract::{
 use crate::worker_ingress::{WorkerIngressError, WorkerIngressHub, WorkerPoint};
 use crate::worker_payload::decode_telemetry_batch;
 use crate::worker_session::{SequenceAcceptance, WorkerSessionGuard};
+use crate::{WorkerRuntimeBinding, WorkerSupervisor};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
@@ -330,9 +330,15 @@ impl WorkerNamedPipeEndpointManager {
         binding: &WorkerRuntimeBinding,
     ) -> io::Result<WorkerNamedPipeReconcileOutcome> {
         let registration = self.registrations.get(&binding.worker_id).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, "Worker Named Pipe registration not found")
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "Worker Named Pipe registration not found",
+            )
         })?;
-        let Some(pid) = binding.pid.filter(|_| binding.lifecycle_state == WorkerLifecycleState::Ready) else {
+        let Some(pid) = binding
+            .pid
+            .filter(|_| binding.lifecycle_state == WorkerLifecycleState::Ready)
+        else {
             let removed = self.endpoints.remove(&binding.worker_id).is_some();
             return Ok(if removed {
                 WorkerNamedPipeReconcileOutcome::Unbound
@@ -400,10 +406,13 @@ impl WorkerNamedPipeEndpointManager {
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
     ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
-        let active = self.endpoints.get(worker_id).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotConnected, "Worker is not READY")
-        })?;
-        active.endpoint.receive_and_enqueue(hub, receive_timestamp_ns, server_timestamp_ns)
+        let active = self
+            .endpoints
+            .get(worker_id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Worker is not READY"))?;
+        active
+            .endpoint
+            .receive_and_enqueue(hub, receive_timestamp_ns, server_timestamp_ns)
     }
 
     pub fn deactivate(&mut self, worker_id: &str) -> bool {
@@ -430,7 +439,6 @@ impl Default for WorkerNamedPipeEndpointManager {
         Self::new()
     }
 }
-
 
 fn validate_config(config: &WorkerNamedPipeConfig) -> io::Result<()> {
     const PREFIX: &str = r"\\.\pipe\avic-worker-";
