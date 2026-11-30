@@ -121,10 +121,12 @@ fn run() -> io::Result<()> {
         registry.len()
     );
 
-    let host = HostControlRuntime::start_production(&state_dir, registry)?;
-    let client = host.client();
+    // Create the process shutdown signal before Supervisor startup so an
+    // audit-journal failure can stop both the owner thread and IPC listener.
     let bridge = ShutdownBridge::start()?;
     let shutdown = bridge.shutdown.clone();
+    let host = HostControlRuntime::start_production(&state_dir, registry, Arc::clone(&shutdown))?;
+    let client = host.client();
 
     #[cfg(target_os = "linux")]
     let result = {
@@ -182,6 +184,15 @@ fn run() -> io::Result<()> {
         "AVIC Runtime Host currently supports Linux and Windows only",
     ));
 
+    // A watchdog journal failure requests transport shutdown without an OS
+    // stop signal. Return a failure so systemd/SCM can apply restart policy.
+    let result = result.and_then(|()| {
+        if shutdown.load(Ordering::Acquire) && !SHUTDOWN.load(Ordering::Acquire) {
+            Err(io::Error::other("watchdog audit journal failed; Host stopped fail-closed"))
+        } else {
+            Ok(())
+        }
+    });
     drop(bridge);
     let shutdown_result = host
         .shutdown()
