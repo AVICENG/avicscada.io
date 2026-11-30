@@ -60,8 +60,14 @@ pub enum PointPublishError {
 pub enum RuntimeTransitionError {
     InvalidStationId,
     InvalidGeneration,
-    InvalidState { current: StationRuntimeState, operation: &'static str },
-    GenerationMustIncrease { current: u64, requested: u64 },
+    InvalidState {
+        current: StationRuntimeState,
+        operation: &'static str,
+    },
+    GenerationMustIncrease {
+        current: u64,
+        requested: u64,
+    },
 }
 
 /// Single-writer Point/Signal state owned by one Station Runtime instance.
@@ -75,7 +81,10 @@ pub struct StationRuntime {
 }
 
 impl StationRuntime {
-    pub fn new(station_id: impl Into<String>, generation: u64) -> Result<Self, RuntimeTransitionError> {
+    pub fn new(
+        station_id: impl Into<String>,
+        generation: u64,
+    ) -> Result<Self, RuntimeTransitionError> {
         let station_id = station_id.into();
         if station_id.trim().is_empty() {
             return Err(RuntimeTransitionError::InvalidStationId);
@@ -229,12 +238,18 @@ mod tests {
         runtime.start().unwrap();
         assert_eq!(
             runtime.publish_point("space.temp", point(3, 99)),
-            Err(PointPublishError::StaleGeneration { expected: 4, received: 3 })
+            Err(PointPublishError::StaleGeneration {
+                expected: 4,
+                received: 3
+            })
         );
         runtime.publish_point("space.temp", point(4, 7)).unwrap();
         assert_eq!(
             runtime.publish_point("space.temp", point(4, 6)),
-            Err(PointPublishError::StaleSequence { current: 7, received: 6 })
+            Err(PointPublishError::StaleSequence {
+                current: 7,
+                received: 6
+            })
         );
     }
 
@@ -259,6 +274,12 @@ mod tests {
         let mut runtime = StationRuntime::new("station-a", 1).unwrap();
         runtime.start().unwrap();
         runtime.publish_point("space.temp", point(1, 1)).unwrap();
-        assert_eq!(runtime.point_snapshot("space.temp").unwrap().source_timestamp_ns, None);
+        assert_eq!(
+            runtime
+                .point_snapshot("space.temp")
+                .unwrap()
+                .source_timestamp_ns,
+            None
+        );
     }
 }
