@@ -6,6 +6,7 @@
 //! This is an in-process scheduling foundation, not an authenticated IPC
 //! transport or a claim that OS-level channels already exist.
 
+use crate::driver_admission::DriverAdmissionApproval;
 use crate::station_runtime::{PointPublishError, PointValue, StationRuntime};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -134,10 +135,10 @@ impl WorkerIngressHub {
 
     pub fn register_worker(
         &mut self,
-        worker_id: impl Into<String>,
+        approval: DriverAdmissionApproval,
         source_id: impl Into<String>,
     ) -> Result<(), WorkerIngressError> {
-        let worker_id = worker_id.into();
+        let worker_id = approval.worker_id().to_owned();
         let source_id = source_id.into();
         if !valid_id(&worker_id) {
             return Err(WorkerIngressError::InvalidWorkerId);
@@ -276,8 +277,24 @@ fn valid_id(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::driver_admission::{DriverAdmissionEvidence, DriverAdmissionGate, DriverProtocol};
     use crate::station_runtime::{PointQuality, POINT_VALUE_SCHEMA_VERSION};
     use serde_json::Value;
+
+    fn approval(worker_id: &str) -> DriverAdmissionApproval {
+        DriverAdmissionGate::evaluate(worker_id, DriverProtocol::Other("test".into()), DriverAdmissionEvidence {
+            registry_binding: true,
+            os_authenticated_channel: true,
+            resource_isolation: true,
+            fairness_verified: true,
+            fault_isolation_verified: true,
+            sequence_generation_verified: true,
+            quality_mapping_verified: true,
+            exclusive_lifecycle_verified: true,
+            observability_verified: true,
+            ci_acceptance_passed: true,
+        }).unwrap()
+    }
 
     fn limits() -> WorkerIngressLimits {
         WorkerIngressLimits {
@@ -307,22 +324,22 @@ mod tests {
     fn workers_require_explicit_registration_and_unique_identity() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         assert_eq!(hub.enqueue("bacnet-a", "p", point("bacnet-a", 1, 1)), Err(WorkerIngressError::UnknownWorker("bacnet-a".into())));
-        hub.register_worker("bacnet-a", "bacnet-a").unwrap();
-        assert_eq!(hub.register_worker("bacnet-a", "bacnet-a"), Err(WorkerIngressError::DuplicateWorker("bacnet-a".into())));
+        hub.register_worker(approval("bacnet-a"), "bacnet-a").unwrap();
+        assert_eq!(hub.register_worker(approval("bacnet-a"), "bacnet-a"), Err(WorkerIngressError::DuplicateWorker("bacnet-a".into())));
     }
 
     #[test]
     fn source_identity_is_bound_to_registered_worker() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
-        hub.register_worker("bacnet-worker", "source:bacnet-site-a").unwrap();
+        hub.register_worker(approval("bacnet-worker"), "source:bacnet-site-a").unwrap();
         assert!(matches!(hub.enqueue("bacnet-worker", "p", point("source:modbus-site-b", 1, 1)), Err(WorkerIngressError::SourceMismatch { .. })));
     }
 
     #[test]
     fn each_worker_has_an_independent_item_budget() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
-        hub.register_worker("bacnet", "bacnet").unwrap();
-        hub.register_worker("modbus", "modbus").unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        hub.register_worker(approval("modbus"), "modbus").unwrap();
         hub.enqueue("bacnet", "b1", point("bacnet", 1, 1)).unwrap();
         hub.enqueue("bacnet", "b2", point("bacnet", 1, 2)).unwrap();
         assert_eq!(hub.enqueue("bacnet", "b3", point("bacnet", 1, 3)), Err(WorkerIngressError::LaneFull));
@@ -333,8 +350,8 @@ mod tests {
     #[test]
     fn round_robin_prevents_busy_worker_from_monopolizing_runtime() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
-        hub.register_worker("bacnet", "bacnet").unwrap();
-        hub.register_worker("modbus", "modbus").unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        hub.register_worker(approval("modbus"), "modbus").unwrap();
         hub.enqueue("bacnet", "b1", point("bacnet", 1, 1)).unwrap();
         hub.enqueue("bacnet", "b2", point("bacnet", 1, 2)).unwrap();
         hub.enqueue("modbus", "m1", point("modbus", 1, 1)).unwrap();
@@ -348,8 +365,8 @@ mod tests {
     #[test]
     fn rejected_head_does_not_block_another_workers_lane() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
-        hub.register_worker("bacnet", "bacnet").unwrap();
-        hub.register_worker("modbus", "modbus").unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        hub.register_worker(approval("modbus"), "modbus").unwrap();
         hub.enqueue("bacnet", "b1", point("bacnet", 9, 1)).unwrap();
         hub.enqueue("modbus", "m1", point("modbus", 1, 1)).unwrap();
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
@@ -365,8 +382,8 @@ mod tests {
         let mut cfg = limits();
         cfg.total_items = 1;
         let mut hub = WorkerIngressHub::new(cfg).unwrap();
-        hub.register_worker("bacnet", "bacnet").unwrap();
-        hub.register_worker("modbus", "modbus").unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        hub.register_worker(approval("modbus"), "modbus").unwrap();
         hub.enqueue("bacnet", "b1", point("bacnet", 1, 1)).unwrap();
         assert_eq!(hub.enqueue("modbus", "m1", point("modbus", 1, 1)), Err(WorkerIngressError::GlobalBudgetFull));
     }
@@ -376,7 +393,7 @@ mod tests {
         let mut cfg = limits();
         cfg.max_workers = 1;
         let mut hub = WorkerIngressHub::new(cfg).unwrap();
-        hub.register_worker("bacnet", "bacnet").unwrap();
-        assert_eq!(hub.register_worker("modbus", "modbus"), Err(WorkerIngressError::WorkerLimitReached));
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        assert_eq!(hub.register_worker(approval("modbus"), "modbus"), Err(WorkerIngressError::WorkerLimitReached));
     }
 }
