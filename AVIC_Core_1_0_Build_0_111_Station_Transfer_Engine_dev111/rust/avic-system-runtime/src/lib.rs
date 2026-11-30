@@ -1790,11 +1790,9 @@ impl WorkerSupervisor {
 
     /// Return a stable, sorted snapshot of every registered worker.
     /// Status polling is performed by the single Supervisor owner.
-    pub fn list_statuses(&mut self) -> Vec<WorkerStatus> {
+    pub fn list_statuses(&mut self) -> Result<Vec<WorkerStatus>, SupervisorError> {
         let ids: Vec<String> = self.workers.keys().cloned().collect();
-        ids.into_iter()
-            .filter_map(|id| self.status(&id).ok())
-            .collect()
+        ids.into_iter().map(|id| self.status(&id)).collect()
     }
 
     pub fn worker_count(&self) -> usize {
