@@ -118,6 +118,9 @@ avic_worker_frame_status avic_worker_frame_decode(
     uint16_t kind = get_u16(frame + 10);
     uint32_t flags = get_u32(frame + 12);
     uint32_t payload_length = get_u32(frame + 16);
+    /* Keep rejection precedence aligned with the Rust reference validator. */
+    if (!valid_kind(kind)) return AVIC_WORKER_FRAME_UNKNOWN_KIND;
+    if (flags != 0) return AVIC_WORKER_FRAME_UNSUPPORTED_FLAGS;
     if (payload_length > AVIC_WORKER_MAX_PAYLOAD_BYTES)
         return AVIC_WORKER_FRAME_PAYLOAD_TOO_LARGE;
     size_t expected = (size_t)AVIC_WORKER_HEADER_SIZE + payload_length;

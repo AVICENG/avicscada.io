@@ -118,6 +118,14 @@ static void test_decode_rejects_malformed_frames(void) {
     CHECK(avic_worker_frame_decode(frame, length, &view) == AVIC_WORKER_FRAME_UNSUPPORTED_MAJOR);
     frame[5] = 1;
 
+    frame[7] = 1;
+    CHECK(avic_worker_frame_decode(frame, length, &view) == AVIC_WORKER_FRAME_UNSUPPORTED_MINOR);
+    frame[7] = 0;
+
+    frame[11] = 99;
+    CHECK(avic_worker_frame_decode(frame, length, &view) == AVIC_WORKER_FRAME_UNKNOWN_KIND);
+    frame[11] = AVIC_WORKER_TELEMETRY_BATCH;
+
     frame[9] = 109;
     CHECK(avic_worker_frame_decode(frame, length, &view) == AVIC_WORKER_FRAME_INVALID_HEADER_SIZE);
     frame[9] = 108;
@@ -156,6 +164,11 @@ static void test_decode_rejects_malformed_frames(void) {
 
     length = read_hex_fixture(frame, sizeof(frame));
     memset(frame + 100, 0, 8);
+    CHECK(avic_worker_frame_decode(frame, length, &view)
+          == AVIC_WORKER_FRAME_INVALID_MESSAGE_SHAPE);
+
+    length = read_hex_fixture(frame, sizeof(frame));
+    frame[11] = AVIC_WORKER_HEARTBEAT;
     CHECK(avic_worker_frame_decode(frame, length, &view)
           == AVIC_WORKER_FRAME_INVALID_MESSAGE_SHAPE);
 }
