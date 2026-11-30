@@ -287,6 +287,7 @@ impl WorkerIngressHub {
             return Err(WorkerIngressError::GlobalBudgetFull);
         }
         let was_empty = self.lanes[worker_id].queue.is_empty();
+        let batch_items = prepared.len();
         let lane = self.lanes.get_mut(worker_id).expect("registered lane");
         for queued in prepared {
             lane.queue.push_back(queued);
@@ -294,7 +295,7 @@ impl WorkerIngressHub {
         lane.stats.accepted = lane.stats.accepted.saturating_add(lane.queue.len().saturating_sub(lane.stats.queued_items) as u64);
         lane.stats.queued_items = lane.queue.len();
         lane.stats.queued_bytes = lane.stats.queued_bytes.saturating_add(batch_bytes);
-        self.total_items = self.total_items.saturating_add(lane.queue.len().saturating_sub(lane.stats.queued_items));
+        self.total_items = self.total_items.saturating_add(batch_items);
         self.total_bytes = self.total_bytes.saturating_add(batch_bytes);
         if was_empty {
             self.round_robin.push_back(worker_id.to_owned());
