@@ -11,6 +11,7 @@ use crate::WorkerSupervisor;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -98,7 +99,7 @@ impl HostControlRuntime {
     where
         F: FnOnce() -> std::io::Result<WorkerSupervisor> + Send + 'static,
     {
-        Self::start_internal(create_supervisor, Arc::new(WorkerRegistry::empty()), None)
+        Self::start_internal(create_supervisor, Arc::new(WorkerRegistry::empty()), None, None)
     }
 
     /// Start the production owner with a durable state directory, trusted
@@ -107,6 +108,7 @@ impl HostControlRuntime {
     pub fn start_production(
         state_dir: impl AsRef<Path>,
         registry: WorkerRegistry,
+        shutdown_signal: Arc<AtomicBool>,
     ) -> io::Result<Self> {
         let state_dir = state_dir.as_ref().to_path_buf();
         let journal_path = state_dir.join("watchdog-events.jsonl");
@@ -118,6 +120,7 @@ impl HostControlRuntime {
             },
             Arc::new(registry),
             Some(journal_path),
+            Some(shutdown_signal),
         )
     }
 
@@ -125,6 +128,7 @@ impl HostControlRuntime {
         create_supervisor: F,
         registry: Arc<WorkerRegistry>,
         journal_path: Option<PathBuf>,
+        shutdown_signal: Option<Arc<AtomicBool>>,
     ) -> io::Result<Self>
     where
         F: FnOnce() -> io::Result<WorkerSupervisor> + Send + 'static,
@@ -223,7 +227,7 @@ impl HostControlRuntime {
                         thread::sleep(SUPERVISOR_WATCHDOG_INTERVAL);
                     }
                     let _ = ready_tx.send(Ok(()));
-                    run_dispatcher(supervisor, receiver, registry, journal);
+                    run_dispatcher(supervisor, receiver, registry, journal, shutdown_signal);
                 }
                 Err(error) => {
                     let _ = ready_tx.send(Err(error));
@@ -268,8 +272,9 @@ fn run_dispatcher(
     receiver: Receiver<Command>,
     registry: Arc<WorkerRegistry>,
     mut journal: Option<File>,
+    shutdown_signal: Option<Arc<AtomicBool>>,
 ) {
-    loop {
+    'dispatcher: loop {
         // Recovery ownership belongs to this one Supervisor owner thread.
         let watchdog_events = supervisor.watchdog_tick();
         if let Some(file) = journal.as_mut() {
@@ -295,9 +300,14 @@ fn run_dispatcher(
                         file.sync_data()
                     });
                 if let Err(error) = write_result {
-                    // Journal failure is surfaced to stderr, but never blocks
-                    // the safety/recovery loop or transfers its ownership.
-                    eprintln!("AVIC Runtime Host watchdog journal error: {error}");
+                    // Audit durability is a Host safety prerequisite. Stop
+                    // accepting commands, signal the transport to exit, then
+                    // drop Supervisor on its sole owner thread (stopping Workers).
+                    eprintln!("AVIC Runtime Host watchdog journal failure; entering fail-closed shutdown: {error}");
+                    if let Some(signal) = shutdown_signal.as_ref() {
+                        signal.store(true, Ordering::Release);
+                    }
+                    break 'dispatcher;
                 }
             }
         }
