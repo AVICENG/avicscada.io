@@ -302,7 +302,9 @@ mod tests {
 
     #[test]
     fn accepts_shared_c_sdk_golden_vector() {
-        let hex = include_str!("../../../native-workers/worker-data-plane-v1/tests/golden_vector.hex").trim();
+        let hex =
+            include_str!("../../../native-workers/worker-data-plane-v1/tests/golden_vector.hex")
+                .trim();
         assert_eq!(hex.len() % 2, 0);
         let bytes: Vec<u8> = (0..hex.len())
             .step_by(2)
