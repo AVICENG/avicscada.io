@@ -41,6 +41,8 @@ use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcessToken, SetEvent,
     WaitForMultipleObjects, WaitForSingleObject,
 };
+#[cfg(test)]
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
@@ -627,8 +629,14 @@ fn write_pipe(
     if error != ERROR_IO_PENDING {
         return Err(io::Error::from_raw_os_error(error as i32));
     }
-    wait_overlapped(pipe, &mut overlapped, event_handle, shutdown_event, Some(deadline))
-        .map(|count| count as usize)
+    wait_overlapped(
+        pipe,
+        &mut overlapped,
+        event_handle,
+        shutdown_event,
+        Some(deadline),
+    )
+    .map(|count| count as usize)
 }
 
 struct PipeDeadlineIo {
