@@ -184,3 +184,11 @@ CI на текущем HEAD после этих изменений должен 
 ## Linux UDS hardening tests
 
 Дополнительно добавлены проверки отказа при несовпадении kernel peer PID и при попытке bind в небезопасном общем каталоге (например, `/tmp`). UDS endpoint теперь требует существующий Host-owned private parent directory с отсутствием group/other permissions и отвергает symlink path collisions. Итого Linux UDS test cases: 5 (все добавлены в код; выполнение не подтверждено CI).
+
+## Admission evidence provenance — fail-closed
+
+Review выявил риск: если production caller мог бы публично выставить все bool evidence в true, gate был бы формальным. Исправлено: поля DriverAdmissionEvidence приватны; полный synthetic evidence factory существует только под `cfg(test)`. Production API пока не предоставляет способ вручную получить approval. До реализации trusted evidence providers WorkerIngressHub production-регистрация закрыта. Это сознательное fail-closed состояние.
+
+## UDS filesystem hardening
+
+Worker UDS bind теперь требует абсолютный Unix socket path длиной не более 100 bytes, Host-owned private parent directory (UID Host, mode без group/other permissions) и выставляет socket file mode 0600. Ошибка настройки nonblocking cleanup удаляет созданный socket. Добавлены тесты kernel PID mismatch, небезопасного parent directory и режима socket 0600. Linux UDS test inventory: 6.
