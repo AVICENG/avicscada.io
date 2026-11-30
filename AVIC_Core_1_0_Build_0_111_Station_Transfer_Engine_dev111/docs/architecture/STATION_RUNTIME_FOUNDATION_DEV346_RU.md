@@ -125,6 +125,6 @@ DEV346 добавляет локальную модель отказа:
 
 Очередь не выполняет generation/schema/sequence validation вместо StationRuntime: эти проверки остаются на authoritative publish boundary. Команды, OWN, lease, interlocks и события управления не имеют входа в этот telemetry queue и должны получить отдельный non-lossy contract.
 
-max_bytes — консервативный учёт размера envelope (payload + идентификаторы + фиксированный overhead), а не измерение аллокаций allocator/RSS. Реальный межпроцессный transport, многопроизводительный lock-free ingress, fairness между Worker, per-source quotas и end-to-end backpressure пока не реализованы.
+max_bytes — консервативный учёт размера envelope (payload + идентификаторы + фиксированный overhead), а не измерение аллокаций allocator/RSS. Реальный межпроцессный transport, многопроизводительный lock-free ingress, fairness между Worker, per-source quotas и end-to-end backpressure пока не реализованы. Защита конфигурации ограничивает max_items значением 65 536, а max_bytes — 64 MiB; это верхние safety ceilings, не рекомендуемые production defaults.
 
 Политика переполнения намеренно не использует drop-oldest/coalesce: пока нет утверждённой семантики point class, такая оптимизация могла бы скрыть переходы качества, аварийные изменения или sequence gaps. До появления классификации и явного loss contract применяется reject-newest с observability.
