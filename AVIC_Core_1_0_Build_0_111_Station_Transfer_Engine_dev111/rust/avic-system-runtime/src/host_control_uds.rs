@@ -60,7 +60,9 @@ impl UdsHostControlConfig {
                 "UDS path must be absolute and contain no parent traversal",
             ));
         }
-        if self.allowed_peers.is_empty() {
+        if self.allowed_peers.is_empty()
+            || self.allowed_peers.iter().any(|peer| peer.gid != self.allowed_peers[0].gid)
+        {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "UDS peer UID allowlist must not be empty",
@@ -86,6 +88,7 @@ struct SocketIdentity {
     device: u64,
     inode: u64,
     uid: u32,
+    gid: u32,
 }
 
 struct SocketPathGuard {
@@ -102,6 +105,7 @@ impl Drop for SocketPathGuard {
                 && metadata.dev() == self.identity.device
                 && metadata.ino() == self.identity.inode
                 && metadata.uid() == self.identity.uid
+                && metadata.gid() == self.identity.gid
             {
                 let _ = fs::remove_file(&self.path);
             }
@@ -140,14 +144,32 @@ impl UdsHostControlServer {
             ));
         }
         let parent_metadata = fs::symlink_metadata(parent)?;
+        let allowed_gid = config.allowed_peers[0].gid;
         if !parent_metadata.file_type().is_dir()
             || parent_metadata.file_type().is_symlink()
             || parent_metadata.uid() != config.host_uid
-            || parent_metadata.mode() & 0o777 != 0o700
         {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "UDS runtime directory must be a real directory owned by Host UID with mode 0700",
+                "UDS runtime directory must be a real directory owned by Host UID",
+            ));
+        }
+        // Permit the authenticated Core service account to traverse the
+        // directory and connect to the socket, while denying directory listing.
+        if parent_metadata.mode() & 0o777 == 0o700 {
+            let path_bytes = std::os::unix::ffi::OsStrExt::as_bytes(parent.as_os_str());
+            let c_path = std::ffi::CString::new(path_bytes).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidInput, "UDS runtime directory path contains NUL")
+            })?;
+            // SAFETY: c_path is a valid NUL-terminated path; ownership is already verified.
+            if unsafe { libc::chown(c_path.as_ptr(), config.host_uid, allowed_gid) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o710))?;
+        } else if parent_metadata.mode() & 0o777 != 0o710 || parent_metadata.gid() != allowed_gid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "UDS runtime directory must be mode 0710 and grouped to the authorized Core GID",
             ));
         }
         match fs::symlink_metadata(&config.socket_path) {
@@ -169,17 +191,27 @@ impl UdsHostControlServer {
                 device: created.dev(),
                 inode: created.ino(),
                 uid: created.uid(),
+                gid: created.gid(),
             },
         };
         // Construct the inode guard immediately after bind so every later
         // setup/verification error cleans up only the socket we created.
-        fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o600))?;
+        let socket_bytes = std::os::unix::ffi::OsStrExt::as_bytes(config.socket_path.as_os_str());
+        let socket_c_path = std::ffi::CString::new(socket_bytes).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidInput, "UDS socket path contains NUL")
+        })?;
+        // SAFETY: this is the exact newly-bound socket inode owned by Host.
+        if unsafe { libc::chown(socket_c_path.as_ptr(), config.host_uid, allowed_gid) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o660))?;
         let metadata = fs::symlink_metadata(&config.socket_path)?;
         if !metadata.file_type().is_socket()
             || metadata.uid() != config.host_uid
+            || metadata.gid() != allowed_gid
             || metadata.dev() != created.dev()
             || metadata.ino() != created.ino()
-            || metadata.mode() & 0o777 != 0o600
+            || metadata.mode() & 0o777 != 0o660
         {
             drop(guard);
             return Err(io::Error::new(
@@ -514,7 +546,8 @@ mod tests {
         let server = UdsHostControlServer::bind(config(&directory)).unwrap();
         let metadata = fs::symlink_metadata(&socket).unwrap();
         assert!(metadata.file_type().is_socket());
-        assert_eq!(metadata.mode() & 0o777, 0o600);
+        assert_eq!(metadata.mode() & 0o777, 0o660);
+        assert_eq!(fs::symlink_metadata(&directory).unwrap().mode() & 0o777, 0o710);
         drop(server);
         assert!(fs::symlink_metadata(&socket).is_err());
         fs::remove_dir(directory).unwrap();
