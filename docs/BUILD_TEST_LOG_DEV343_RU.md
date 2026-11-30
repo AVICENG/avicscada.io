@@ -57,3 +57,21 @@ DEV344 — FBD Semantic Contract: typed ports, block IDs/versions, execution/sta
 - Изменены три module docstrings и добавлен централизованный реестр.
 - Runtime tests не запускались в GitHub; локальное выполнение не заявляется.
 - Перед merge обязателен CI, включая импорт/compile checks: module docstrings расположены перед `from __future__ import annotations`, чтобы сохранить правила Python future imports.
+
+
+## DEV343 amendment — legacy driver implementations and C Worker policy
+
+По уточнению владельца проекта зафиксировано общее правило: все AVIC protocol drivers, кроме KNX, являются C Worker implementations. KNX/XKNX — единственное исключение.
+
+По аудиту DEV340-A фактическая текущая схема такова:
+- BACnet/IP, Modbus TCP/RTU и MQTT имеют C Worker реализации.
+- Python NativeDriverWorker пока запускает C процессы и владеет pipes/readers/shutdown.
+- Modbus, BACnet и MQTT adapters содержат собственные recovery/restart механизмы; их необходимо передать Rust Supervisor, иначе возникнет двойной Recovery Policy Engine.
+- KNX использует отдельную Python/XKNX интеграцию и исключён из C migration.
+
+Обновлено:
+- `LEGACY_IMPLEMENTATION_REGISTER_RU.md`: добавлены target matrix, transitional markers, сохранение worker granularity и acceptance gate.
+- `avic_core/drivers/manager.py`: добавлена module-level граница DriverManagerService — engineering catalog/inventory only.
+- `avic_core/drivers/catalog.py`: добавлено правило C Workers except KNX; Python protocol fallbacks запрещены.
+
+Важно: изменения только документируют ownership и не отключают существующие драйверы/процессы. Rust process ownership migration не выполнена. Тесты/CI для этого amendment ещё не запускались; требуется CI перед merge.
