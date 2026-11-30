@@ -1,7 +1,6 @@
 use avic_system_runtime::{
-    host_control_runtime::HostControlRuntime,
-    worker_registry::WorkerRegistry,
-    RestartPolicy, WorkerIdentity, WorkerScope, WorkerSpec, WorkerState, WorkerSupervisor,
+    host_control_runtime::HostControlRuntime, worker_registry::WorkerRegistry, RestartPolicy,
+    WorkerIdentity, WorkerScope, WorkerSpec, WorkerState, WorkerSupervisor,
 };
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
@@ -80,7 +79,6 @@ fn standalone_supervisor_starts_real_child_through_initialize_configure_start() 
     assert_eq!(stopped.state, WorkerState::Stopped);
 }
 
-
 fn host_control_request(
     version: u64,
     request_id: &str,
@@ -93,12 +91,16 @@ fn host_control_request(
         "request_id":request_id,
         "operation":operation,
         "payload":payload
-    })).unwrap()
+    }))
+    .unwrap()
 }
 
 #[test]
 fn standalone_host_autostarts_registered_worker_and_supports_stop_start_reconciliation() {
-    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let root = std::env::temp_dir().join(format!(
         "avic-runtime-host-integration-{}-{nonce}",
         std::process::id()
@@ -125,9 +127,13 @@ fn standalone_host_autostarts_registered_worker_and_supports_stop_start_reconcil
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&registered_worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&registered_worker, std::fs::Permissions::from_mode(0o700))
+            .unwrap();
     }
-    let executable_sha256 = format!("{:x}", Sha256::digest(std::fs::read(&registered_worker).unwrap()));
+    let executable_sha256 = format!(
+        "{:x}",
+        Sha256::digest(std::fs::read(&registered_worker).unwrap())
+    );
     let worker_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5";
     let document = serde_json::json!({
         "contract":"avic.runtime.worker-registry",
@@ -178,49 +184,87 @@ fn standalone_host_autostarts_registered_worker_and_supports_stop_start_reconcil
         .expect("standalone Host must autostart the registered critical Worker");
     let client = host.client();
 
-    let status = client.submit(host_control_request(
-        1, "host-test-status-1", "worker_status",
-        serde_json::json!({"worker_id":"fixture-driver-instance"}),
-    )).unwrap().recv().unwrap().unwrap();
+    let status = client
+        .submit(host_control_request(
+            1,
+            "host-test-status-1",
+            "worker_status",
+            serde_json::json!({"worker_id":"fixture-driver-instance"}),
+        ))
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
     let status: serde_json::Value = serde_json::from_slice(&status).unwrap();
     assert_eq!(status["ok"], true);
     assert_eq!(status["result"]["state"], "running");
 
-    let stop = client.submit(host_control_request(
-        2, "host-test-stop-1", "stop_worker",
-        serde_json::json!({"worker_id":"fixture-driver-instance"}),
-    )).unwrap().recv().unwrap().unwrap();
+    let stop = client
+        .submit(host_control_request(
+            2,
+            "host-test-stop-1",
+            "stop_worker",
+            serde_json::json!({"worker_id":"fixture-driver-instance"}),
+        ))
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
     let stop: serde_json::Value = serde_json::from_slice(&stop).unwrap();
     assert_eq!(stop["ok"], true);
     assert_eq!(stop["result"]["state"], "stopped");
 
-    let start = client.submit(host_control_request(
-        2, "host-test-start-2", "start_worker",
-        serde_json::json!({"worker_id":"fixture-driver-instance"}),
-    )).unwrap().recv().unwrap().unwrap();
+    let start = client
+        .submit(host_control_request(
+            2,
+            "host-test-start-2",
+            "start_worker",
+            serde_json::json!({"worker_id":"fixture-driver-instance"}),
+        ))
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
     let start: serde_json::Value = serde_json::from_slice(&start).unwrap();
     assert_eq!(start["ok"], true);
     assert_eq!(start["result"]["state"], "starting");
 
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let frame = client.submit(host_control_request(
-            1, "host-test-status-2", "worker_status",
-            serde_json::json!({"worker_id":"fixture-driver-instance"}),
-        )).unwrap().recv().unwrap().unwrap();
+        let frame = client
+            .submit(host_control_request(
+                1,
+                "host-test-status-2",
+                "worker_status",
+                serde_json::json!({"worker_id":"fixture-driver-instance"}),
+            ))
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
         let current: serde_json::Value = serde_json::from_slice(&frame).unwrap();
         assert_eq!(current["ok"], true);
         if current["result"]["state"] == "running" {
             break;
         }
-        assert!(Instant::now() < deadline, "Host did not complete Worker restart handshake");
+        assert!(
+            Instant::now() < deadline,
+            "Host did not complete Worker restart handshake"
+        );
         thread::sleep(Duration::from_millis(10));
     }
 
-    let stop_again = client.submit(host_control_request(
-        2, "host-test-stop-2", "stop_worker",
-        serde_json::json!({"worker_id":"fixture-driver-instance"}),
-    )).unwrap().recv().unwrap().unwrap();
+    let stop_again = client
+        .submit(host_control_request(
+            2,
+            "host-test-stop-2",
+            "stop_worker",
+            serde_json::json!({"worker_id":"fixture-driver-instance"}),
+        ))
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
     let stop_again: serde_json::Value = serde_json::from_slice(&stop_again).unwrap();
     assert_eq!(stop_again["ok"], true);
     assert_eq!(stop_again["result"]["state"], "stopped");
