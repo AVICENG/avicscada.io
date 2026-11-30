@@ -44,7 +44,7 @@ impl WorkerSessionGuard {
         Ok(Self { worker_id, generation, last_sequence: 0 })
     }
 
-    pub fn accept(&mut self, frame: &WorkerFrameHeader) -> Result<SequenceAcceptance, WorkerSessionError> {
+    pub fn preview(&self, frame: &WorkerFrameHeader) -> Result<SequenceAcceptance, WorkerSessionError> {
         if frame.worker_id != self.worker_id {
             return Err(WorkerSessionError::WorkerIdentityMismatch {
                 expected: self.worker_id.clone(),
@@ -69,8 +69,18 @@ impl WorkerSessionGuard {
             first_missing: expected,
             last_missing: frame.sequence - 1,
         });
-        self.last_sequence = frame.sequence;
         Ok(SequenceAcceptance { gap })
+    }
+
+    /// Commit only after the downstream bounded queue accepts the complete frame.
+    pub fn commit(&mut self, frame: &WorkerFrameHeader) -> Result<SequenceAcceptance, WorkerSessionError> {
+        let acceptance = self.preview(frame)?;
+        self.last_sequence = frame.sequence;
+        Ok(acceptance)
+    }
+
+    pub fn accept(&mut self, frame: &WorkerFrameHeader) -> Result<SequenceAcceptance, WorkerSessionError> {
+        self.commit(frame)
     }
 
     /// A restarted Worker gets a new generation; old frames remain fenced out.
