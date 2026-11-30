@@ -79,3 +79,20 @@ PR не считается готовым к merge, если:
 Базовый обязательный документ: `docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md`.
 
 **Принцип:** каждое изменение AVIC проходит архитектурную сверку до и после реализации. Ни одна новая функция не должна незаметно уводить проект от согласованной архитектуры.
+
+## Дополнительный обязательный gate: Command Engine и публикация
+
+Для изменений, затрагивающих команды, точки, FBD, драйверы, deployment, alarms или межстанционное управление, сверять также разделы 5 и 14 ADR:
+- все источники проходят единый Rust Command Ownership; прямые обходы запрещены;
+- проверка Authority/Lease, arbitration/fencing, generation/quality/interlock выполняется в установленном порядке;
+- Release/R​​elinquish адресный и вызывает повторный арбитраж;
+- команды имеют correlation/idempotency, generation и корректный локальный deadline/межстанционный TTL;
+- coalescing применяется только к безопасным идемпотентным операциям;
+- ACK не считается физическим подтверждением; Readback поступает через Point/Signal Runtime;
+- Audit durability/failure policy определена, SAFE не блокируется файловым/сетевым сервисом;
+- Alarm Journal, Historian и Command/Audit очереди имеют разные гарантии доставки;
+- Deployment координирует единый Release ID / Artifact ID / Generation: все участники Stage/Validate до Commit; partial activation имеет journal/recovery/fencing.
+
+## Исполняемый контроль в CI
+
+.github/workflows/architecture-gate.yml проверяет наличие заполненных архитектурных секций и отмеченных обязательных пунктов в теле каждого PR. Этот CI check должен быть настроен как required status check в branch protection для main. Сам workflow не может заменить настройку branch protection на стороне GitHub. Любое исключение — только отдельное ADR с ограниченной областью и сроком.
