@@ -2111,6 +2111,36 @@ mod tests {
     }
 
     #[test]
+    fn watchdog_sends_heartbeat_to_ready_idle_worker_and_tracks_lease() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(fixture_spec("heartbeat-send", true))
+            .unwrap();
+        let worker = supervisor.workers.get_mut("heartbeat-send").unwrap();
+        worker.transition_to(WorkerLifecycleState::Ready).unwrap();
+        worker.startup_deadline = None;
+        // Sequence 1 is the initialize request in the production handshake.
+        worker.outbound_sequence = 1;
+        worker.next_heartbeat_at = Some(Instant::now() - Duration::from_millis(1));
+
+        let events = supervisor.watchdog_tick();
+        assert!(events.iter().any(|event| {
+            event.worker_id == "heartbeat-send"
+                && event.action == WatchdogAction::HeartbeatSent
+        }));
+        let worker = supervisor.workers.get("heartbeat-send").unwrap();
+        let correlation_id = worker.heartbeat_correlation_id.as_ref().unwrap();
+        assert!(worker.heartbeat_nonce.is_some());
+        assert_eq!(worker.outbound_sequence, 2);
+        assert!(worker.outstanding_requests.contains_key(correlation_id));
+        assert!(worker
+            .outstanding_requests
+            .get(correlation_id)
+            .is_some_and(|deadline| *deadline > Instant::now()));
+        supervisor.stop("heartbeat-send").unwrap();
+    }
+
+    #[test]
     fn heartbeat_ack_requires_matching_correlation_version_and_nonce() {
         let mut supervisor = WorkerSupervisor::new();
         let spec = fixture_spec("heartbeat-ack-valid", true);
