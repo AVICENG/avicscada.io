@@ -69,7 +69,7 @@ Unit tests добавлены для:
 ## 6. Следующие обязательные этапы
 
 1. Полный Point/Signal schema contract и quality mapping per driver.
-2. Bounded ingress, loss/backpressure policy и observability без блокировки runtime cycle.
+2. Quality/sequence loss semantics, bounded ingress delivery, quarantine/dead-letter и per-source fairness.
 3. Worker Data/Command IPC contract и независимый Station Protocol.
 4. Command Engine / OWN state machine и ACK/Readback separation.
 5. Station Artifact validation и FBD IR deterministic execution.
@@ -112,7 +112,7 @@ DEV346 добавляет локальную модель отказа:
 Это локальный lifecycle guard. Он **не** доказывает остановку OS-процесса, не выполняет Supervisor recovery, не выдаёт HA Lease, не выполняет Fencing и не разрешает takeover физического управления. Эти действия остаются за отдельными архитектурными компонентами и контрактами.
 
 
-## 10. Bounded Point/Signal telemetry ingress — следующий инкремент
+## 10. Bounded Point/Signal telemetry ingress — реализованный локальный инкремент
 
 В rust/avic-system-runtime/src/station_ingress.rs добавлен отдельный ограниченный ingress только для телеметрических PointValue:
 - предел одновременно ожидающих элементов (max_items);
