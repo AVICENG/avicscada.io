@@ -853,7 +853,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn endpoint_manager_deactivates_when_supervisor_identity_cannot_be_read() {
-        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::driver_admission::{
+            test_complete_evidence, DriverAdmissionGate, DriverProtocol,
+        };
         use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
         let dir = private_test_dir("manager-fail-closed");
         let path = dir.join("worker.sock");
