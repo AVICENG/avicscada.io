@@ -494,3 +494,20 @@ End-to-end тест компилирует C SDK helper системным C com
 - No durable receipt across Host restart; no reconnect/backoff policy; no field-device acceptance.
 - Production BACnet/Modbus C Workers still use legacy stdio Host Control; no production migration and no dual-owner operation.
 - Core CI for the latest full PR HEAD is still pending; no full Core acceptance claim.
+
+
+### Windows C ↔ Rust E2E acceptance — PASS
+
+**Rust Supervisor CI #46491906001 — SUCCESS**
+- Linux: 147 tests PASS, rustfmt PASS, Clippy PASS.
+- Windows: 133 tests PASS, including `c_named_pipe_client_interoperates_with_rust_endpoint_end_to_end`, rustfmt PASS, Clippy PASS.
+- Windows CI builds the C helper through CMake before running Cargo tests.
+
+**Worker Data Plane SDK CI #46491905883 — SUCCESS**
+- Windows C SDK build and CTest PASS, including mock Named Pipe ACK/NACK tests.
+- Linux C SDK build and CTest PASS.
+- Linux ASan/UBSan PASS.
+
+The E2E test confirms real C SDK ↔ Rust Named Pipe interoperability in a separate-process Windows test, including PID/SID identity binding, telemetry lane admission, correlated ACK, and StationRuntime point publication.
+
+**Still pending:** deployed Windows service identity/process ACL acceptance, durable receipt across Host restart, reconnect/backoff, real field-device acceptance, and production BACnet/Modbus Worker migration.

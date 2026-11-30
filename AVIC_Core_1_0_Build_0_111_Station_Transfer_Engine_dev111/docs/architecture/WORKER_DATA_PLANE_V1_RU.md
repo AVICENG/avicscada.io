@@ -376,7 +376,19 @@ This is the first actual C-client ↔ Rust-endpoint integration test. It is Linu
 - Worker Data Plane SDK CI on commit `d835cc5f6fb80c4fa77b8371014971b7b33e8cbd`: Windows and Linux CTest PASS; Linux ASan/UBSan PASS. Windows now runs the actual C Named Pipe client against a local mock pipe server for ACK and NACK delivery.
 
 **Not yet accepted / not implemented**
-- No Windows C client ↔ Rust `WorkerNamedPipeEndpoint` end-to-end test yet. Current Windows C tests use a mock peer; Rust tests exercise endpoint lifecycle/binding but do not send a C Worker frame through the Rust endpoint.
-- No dedicated Worker service-account/SID provisioning and Windows process DACL acceptance proving that the Worker can query the Host process token in the deployed service configuration.
+- Windows C client ↔ Rust `WorkerNamedPipeEndpoint` end-to-end acceptance now PASS: Rust CI builds the C helper with MSVC/CMake, starts it as a separate child process, binds the pipe to its real PID and TokenUser SID, receives telemetry, sends ACK, and verifies Point publication in StationRuntime.
+- Dedicated deployed Worker service-account/SID provisioning and Windows process DACL acceptance (including Host process token query rights under the final service accounts) remain pending.
 - No durable ACK receipt across Host restart, automatic reconnect/backoff policy, or real field-device acceptance.
 - Production BACnet/Modbus C Workers have not migrated; legacy stdio Host Control remains the active path. Never run both owners for the same Worker.
+
+
+### Windows C ↔ Rust end-to-end acceptance — PASS
+
+Rust Supervisor CI `46491906001`, commit `d3d3c534642ebb4bdcb5a18fcd06462224333b23`:
+- Windows: 133 tests PASS, including `c_named_pipe_client_interoperates_with_rust_endpoint_end_to_end`;
+- Linux: 147 tests PASS;
+- rustfmt and Clippy PASS on both platforms.
+
+The Windows E2E test compiles a real C helper through the CMake SDK target, starts it as a separate child process, passes the local Named Pipe name, Host PID and Host SID, and binds the Rust endpoint to the child's actual PID and Worker SID. The C process sends a TELEMETRY_BATCH through the C SDK client, validates the ACK correlation fields, and exits successfully. Rust verifies the authenticated peer PID, queue admission, trusted source identity, generation, timestamps and quality, then publishes the PointValue into StationRuntime.
+
+Worker Data Plane SDK CI `46491905883` also passes Windows and Linux CTest plus Linux ASan/UBSan.
