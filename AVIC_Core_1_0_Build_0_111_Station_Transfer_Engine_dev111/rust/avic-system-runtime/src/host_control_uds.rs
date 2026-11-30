@@ -586,7 +586,9 @@ mod tests {
         let directory = test_directory("symlink-target");
         let link_parent = directory.with_extension("link");
         std::os::unix::fs::symlink(&directory, &link_parent).unwrap();
-        let error = UdsHostControlServer::bind(config(&link_parent)).err().unwrap();
+        let error = UdsHostControlServer::bind(config(&link_parent))
+            .err()
+            .unwrap();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         fs::remove_file(link_parent).unwrap();
         fs::remove_dir(directory).unwrap();
