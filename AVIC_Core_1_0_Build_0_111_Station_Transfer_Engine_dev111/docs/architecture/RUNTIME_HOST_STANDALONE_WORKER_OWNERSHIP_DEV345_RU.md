@@ -104,6 +104,21 @@ native_c запускает нативный C executable. python_xknx треб�
 
 Host Control IPC не используется как hot data path. Прямой Worker ↔ Station Runtime data/command plane и канонический Point/Signal contract пока не реализованы.
 
+### Жёсткий gate перед передачей существующих C Workers
+
+В текущем коде Rust crate avic-system-runtime реализует Supervisor/process lifecycle, но отдельного production Rust Station Runtime с Point/Signal ownership, FBD execution и Worker Data/Command endpoint в репозитории пока нет. Текущий путь DriverManager → NativeWorkerPointAdapter / BacnetCWorkerPointAdapter / MqttCWorkerPointAdapter → NativeDriverWorker по-прежнему принадлежит Python Core и публикует данные в существующий Python PointRuntime.
+
+Поэтому этот DEV345 PR нельзя трактовать как завершённую передачу производственных C Workers. Нельзя просто переключить DriverManager на start_worker: у Rust Host пока нет прямого потребителя их телеметрии и канала команд Station Runtime. Нельзя также возвращать телеметрию через Host Control или превращать Supervisor в proxy — это нарушит принятый ADR.
+
+Следующий обязательный этап перед включением Host для реальных DriverInstance:
+1. Реализовать отдельный Rust Station Runtime process/service и контракт Worker Data/Command IPC.
+2. Разделить процессный control channel Supervisor ↔ Worker и прямой data/command channel Worker ↔ Station Runtime; Supervisor не читает/не пересылает значения.
+3. Реализовать canonical Point/Signal contract, generation/sequence/quality validation и обратные команды через единый OWN.
+4. Добавить C Worker acceptance tests с реальным Modbus/BACnet/MQTT бинарным процессом, направленным непосредственно в Rust Station Runtime.
+5. Только после этого выполнять эксклюзивную DriverManager migration и удалять Python NativeDriverWorker recovery. До этого не допускается одновременное владение одним процессом.
+
+Текущий Worker Registry является service-pinned bootstrap allowlist с экземплярами, а не окончательным динамическим каталогом драйверных пакетов. Для промышленного инженерного workflow следующим этапом нужно выделить доверенный подписанный Driver Catalog (executable/runtime profile/digest/capabilities/schema) и динамические WorkerInstance records (scope/config/revision/generation) без возможности передавать executable path из Core. Конфигурация экземпляра не должна содержать секреты; credential handoff выполняется через SecretStore.
+
 ## Эксплуатация и ограничения
 
 - Linux: executable рассчитан на foreground service manager (systemd). Host и Core должны иметь согласованные service UID/GID; Host account должен иметь право назначить runtime directory/socket группе Core. Каталог socket: mode 0710, socket: 0660, peer identity дополнительно проверяется через SO_PEERCRED.
