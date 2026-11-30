@@ -124,3 +124,18 @@ ACK означает только подтверждение конкретно�
 - hard ceilings на число Workers и размеры очередей.
 
 Старый PointIngress оставлен только как single-source/local primitive и явно запрещён для multiplexing нескольких Workers; multi-Worker путь обязан использовать WorkerIngressHub. Это локальный single-writer scheduling foundation. Это **не** отдельные OS IPC endpoints, не OS-аутентификация, не C SDK и не end-to-end backpressure. Поэтому production Worker admission gate пока НЕ пройден ни одним драйвером.
+## 9. Linux UDS transport — первый OS-authenticated endpoint
+
+Добавлен `rust/avic-system-runtime/src/worker_uds.rs` (только `target_os=linux`):
+- отдельный Unix-domain socket endpoint на один Worker ID;
+- endpoint закреплён за ожидаемыми PID/UID/GID, получаемыми через Linux `SO_PEERCRED` из kernel;
+- `worker_id` из frame сверяется с Worker ID конкретного endpoint; поле frame не считается аутентификацией;
+- header читается отдельно, payload length проверяется до выделения payload buffer (лимит 1 MiB), затем валидируется полный Worker Data Plane frame;
+- read timeout ограничен и задаётся отдельно на endpoint;
+- endpoint удаляет собственный socket path при уничтожении объекта.
+
+Тесты добавлены для успешного подключения ожидаемого процесса и отклонения frame с чужим Worker ID.
+
+Ограничения Linux UDS slice: endpoint принимает один frame за вызов и не реализует long-running accept loop, multi-frame session, write path, rate limiting, per-Worker reconnect manager, session nonce/replay cache или интеграцию с Supervisor Registry. Ожидаемый PID должен быть обновлён при контролируемом перезапуске Worker; автоматическое переиспользование старого PID запрещено. Родительский runtime directory и его owner/mode должны быть подготовлены доверенным Host, а не самим Worker. Нельзя считать этот slice завершённой IPC интеграцией.
+
+Windows Named Pipe transport с проверкой TokenUser/ACL остаётся отдельной обязательной реализацией; Linux UDS не закрывает Windows acceptance.
