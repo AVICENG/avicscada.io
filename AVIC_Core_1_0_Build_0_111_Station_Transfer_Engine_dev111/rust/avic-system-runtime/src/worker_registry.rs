@@ -662,10 +662,7 @@ mod registry_load_tests {
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
 
         fs::set_permissions(&worker_root, fs::Permissions::from_mode(0o500)).unwrap();
-        fs::set_permissions(
-            worker_root.join("sleep"),
-            fs::Permissions::from_mode(0o700),
-        ).unwrap();
+        fs::set_permissions(worker_root.join("sleep"), fs::Permissions::from_mode(0o700)).unwrap();
         let error = WorkerRegistry::load(&config_path, &digest).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         fs::remove_dir_all(directory).unwrap();
