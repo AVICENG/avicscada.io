@@ -204,3 +204,9 @@ Worker UDS bind теперь требует абсолютный Unix socket pat
 - Linux endpoint принимает только TELEMETRY_BATCH/HEARTBEAT.
 
 Добавлены 4 unit tests worker_session и UDS replay integration test. Обновлённый test inventory: WorkerIngressHub 8; DriverAdmissionGate 4; WorkerSessionGuard 4; Linux UDS 7. Это тесты в исходном коде, не подтверждение успешного запуска.
+
+## DEV346 — strict telemetry payload codec
+
+Добавлен `worker_payload.rs`: schema v1, batch до 4096 points, explicit quality mapping GOOD/UNCERTAIN/BAD/COMM_LOST, per-point sequence, strict unknown-field rejection, source timestamp preservation, host-injected source_id/generation/receive/server timestamps и u32 status_flags validation. Добавлены 4 unit tests на декодирование/quality, отсутствующий source timestamp, unknown quality/field и bad schema/identity/timestamps.
+
+Codec пока не подключён к Worker UDS → WorkerIngressHub → StationRuntime delivery. Не заявлять end-to-end telemetry ingestion.
