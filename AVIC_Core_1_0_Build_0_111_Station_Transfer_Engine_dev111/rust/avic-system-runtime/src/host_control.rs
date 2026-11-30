@@ -88,14 +88,14 @@ impl HostControlRequest {
             .ok_or(HostControlError::InvalidPayload)?;
 
         let operation = match operation {
-            "ping" | "list_workers" if payload.is_empty() => {
+            "ping" | "list_workers" if payload.is_empty() && version == HOST_CONTROL_VERSION => {
                 if operation == "ping" {
                     HostControlOperation::Ping
                 } else {
                     HostControlOperation::ListWorkers
                 }
             }
-            "worker_status" if payload.len() == 1 && payload.contains_key("worker_id") => {
+            "worker_status" if version == HOST_CONTROL_VERSION && payload.len() == 1 && payload.contains_key("worker_id") => {
                 let worker_id = payload
                     .get("worker_id")
                     .and_then(Value::as_str)
@@ -131,6 +131,12 @@ impl HostControlRequest {
                 }
             }
             "start_worker" | "stop_worker" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "start_worker" | "stop_worker" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
+            "ping" | "list_workers" | "worker_status" if version == HOST_CONTROL_MUTATION_VERSION => {
                 return Err(HostControlError::UnsupportedVersion)
             }
             "ping" | "list_workers" | "worker_status" => {
@@ -201,7 +207,7 @@ mod tests {
 
         let mut wrong: Value =
             serde_json::from_slice(&envelope("ping", serde_json::json!({}))).unwrap();
-        wrong["version"] = Value::from(2);
+        wrong["version"] = Value::from(3);
         assert_eq!(
             HostControlRequest::parse(&serde_json::to_vec(&wrong).unwrap()),
             Err(HostControlError::UnsupportedVersion)
