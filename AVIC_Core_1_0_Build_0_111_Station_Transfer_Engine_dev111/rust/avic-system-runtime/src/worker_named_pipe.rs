@@ -245,7 +245,7 @@ fn validate_config(config: &WorkerNamedPipeConfig) -> io::Result<()> {
         || suffix.len() > 96
         || !suffix
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"-_:.".contains(&b))
         || !config
             .worker_id
             .bytes()
@@ -261,7 +261,10 @@ fn validate_config(config: &WorkerNamedPipeConfig) -> io::Result<()> {
         || config.io_timeout.is_zero()
         || config.io_timeout > Duration::from_secs(60)
     {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Worker Named Pipe configuration"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Worker Named Pipe configuration",
+        ));
     }
     Ok(())
 }
@@ -382,7 +385,10 @@ fn wait_overlapped(
             CancelIoEx(pipe, overlapped);
             WaitForSingleObject(event, u32::MAX);
         }
-        return Err(io::Error::new(io::ErrorKind::TimedOut, "Worker pipe deadline exceeded"));
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Worker pipe deadline exceeded",
+        ));
     }
     Err(io::Error::last_os_error())
 }
