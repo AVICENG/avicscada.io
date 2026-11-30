@@ -195,7 +195,9 @@ impl WorkerRegistry {
                     invalid("each worker argument must be a string <= 4096 bytes")
                 })?;
                 if contains_secret_argument(arg) {
-                    return Err(permission("worker arguments must not contain credentials or secret material"));
+                    return Err(permission(
+                        "worker arguments must not contain credentials or secret material",
+                    ));
                 }
                 args.push(arg.into());
             }
@@ -361,8 +363,16 @@ impl WorkerRegistry {
 fn contains_secret_argument(value: &str) -> bool {
     let normalized = value.to_ascii_lowercase();
     [
-        "password", "passwd", "secret", "token", "api-key", "apikey",
-        "credential", "authorization", "private-key", "client-key",
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "api-key",
+        "apikey",
+        "credential",
+        "authorization",
+        "private-key",
+        "client-key",
     ]
     .iter()
     .any(|needle| normalized.contains(needle))
