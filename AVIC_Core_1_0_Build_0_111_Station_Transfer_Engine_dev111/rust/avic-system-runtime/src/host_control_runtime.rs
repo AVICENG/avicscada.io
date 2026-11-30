@@ -314,8 +314,7 @@ fn run_dispatcher_with_watchdog<F>(
     mut journal: Option<File>,
     shutdown_signal: Option<Arc<AtomicBool>>,
     mut watchdog_tick: F,
-)
-where
+) where
     F: FnMut(&mut WorkerSupervisor) -> Vec<crate::WatchdogEvent>,
 {
     'dispatcher: loop {
