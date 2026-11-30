@@ -174,3 +174,9 @@ CI на текущем HEAD после этих изменений должен 
 Важно: тестовые fixtures создают синтетические evidence только для проверки API. Production-путь обязан собирать evidence из фактической OS transport/Registry/Runtime/CI интеграции; текущий Linux UDS slice ещё не подключён к WorkerIngressHub и не формирует автоматическое approval.
 
 Текущий точный HEAD после всех инкрементов должен пройти новый Rust CI и Core CI; пока результатов для этого HEAD нет, тестовый статус не подтверждён.
+
+## DEV346 — Worker protocol profile binding
+
+`WorkerIngressHub` сохраняет одобренный `DriverProtocol` в конкретной lane и предоставляет read-only `worker_protocol(worker_id)`. Это не позволяет потерять различие между BACnet/Modbus/MQTT профилями после admission. Добавлен тест, проверяющий сохранение профиля BACnet.
+
+Тестовый объём новых модулей: WorkerIngressHub — 8 unit tests; DriverAdmissionGate — 4 unit tests; Linux Worker UDS — 3 unit tests. Это перечень добавленных тестов, не результат их запуска: CI для точного текущего HEAD пока не опубликован.
