@@ -127,7 +127,7 @@ pub struct WorkerSpec {
     pub expected_identity: WorkerIdentity,
     pub args: Vec<OsString>,
     /// Secret-free, validated protocol configuration sent only over Worker IPC.
-    pub initial_config: serde_json::Value,
+    pub initial_config: Option<serde_json::Value>,
     pub restart: RestartPolicy,
 }
 
@@ -340,6 +340,7 @@ impl ManagedWorker {
         initial_generation: WorkerGeneration,
     ) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
+        let startup_enabled = spec.initial_config.is_some();
         let io = spawn_child_io(&spec)?;
         let mut worker = Self {
             spec,
@@ -361,7 +362,7 @@ impl ManagedWorker {
             outbound_sequence: 0,
             outstanding_requests: BTreeMap::new(),
             initialize_correlation_id: None,
-            startup_phase: StartupPhase::NeedInitialize,
+            startup_phase: if startup_enabled { StartupPhase::NeedInitialize } else { StartupPhase::AwaitInitialize },
             startup_correlation_id: None,
             started: false,
             stderr_tail: io.stderr_tail,
@@ -1471,12 +1472,15 @@ impl WorkerSupervisor {
         let initial_generation = WorkerGeneration::new(((self.supervisor_epoch as u64) << 32) | 1)
             .ok_or_else(|| SupervisorError::Ipc("invalid initial worker generation".to_owned()))?;
         let worker = ManagedWorker::spawn(spec, initial_generation)?;
+        let startup_enabled = worker.spec.initial_config.is_some();
         self.workers.insert(id.clone(), worker);
-        if let Err(error) = self.advance_worker_startup(&id) {
+        if startup_enabled {
+            if let Err(error) = self.advance_worker_startup(&id) {
             if let Some(mut worker) = self.workers.remove(&id) {
                 let _ = worker.stop();
             }
-            return Err(error);
+                return Err(error);
+            }
         }
         self.status(&id)
     }
@@ -1486,7 +1490,7 @@ impl WorkerSupervisor {
             let worker = self.workers.get(id).ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
             let payload = match worker.startup_phase {
                 StartupPhase::NeedInitialize => serde_json::json!({}),
-                StartupPhase::NeedConfigure => worker.spec.initial_config.clone(),
+                StartupPhase::NeedConfigure => worker.spec.initial_config.clone().unwrap_or_else(|| serde_json::json!({})),
                 StartupPhase::NeedStart => serde_json::json!({}),
                 _ => return Ok(()),
             };
@@ -2253,7 +2257,7 @@ mod tests {
                 capabilities: ["test.echo".to_owned()].into_iter().collect(),
             },
             args,
-            initial_config: serde_json::json!({}),
+            initial_config: None,
             restart: RestartPolicy {
                 max_restarts: 1,
                 initial_backoff: Duration::from_millis(10),
