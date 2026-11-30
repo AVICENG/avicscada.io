@@ -65,6 +65,12 @@ impl Arguments {
         Ok(path)
     }
 
+    #[cfg(target_os = "linux")]
+    fn number<T: std::str::FromStr>(&self, key: &str) -> io::Result<T> {
+        self.required(key)?
+            .parse()
+            .map_err(|_| invalid(format!("{key} has an invalid number")))
+    }
 }
 
 fn print_help() {
