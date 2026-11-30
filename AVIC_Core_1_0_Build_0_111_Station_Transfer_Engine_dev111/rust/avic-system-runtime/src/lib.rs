@@ -23,6 +23,7 @@ pub mod worker_ingress;
 #[cfg(target_os = "linux")]
 pub mod worker_uds;
 pub mod worker_registry;
+pub mod worker_session;
 
 use epoch::SupervisorEpochLock;
 use ipc::{IpcEnvelope, WorkerScope};
