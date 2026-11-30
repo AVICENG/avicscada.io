@@ -50,3 +50,16 @@ DEV342 — architecture contract, не реализация Station Runtime, FBD
 - Если Rust Runtime отсутствует/несовместим, deployment не активируется; незаметного переключения на Python нет.
 
 Это уточнение устраняет двусмысленность первоначальной формулировки «Python reference simulator» и является обязательным ограничением для DEV343+.
+
+
+## Окончательная позиция по ориентирам и владельцам (DEV342 amendment)
+
+- Niagara закреплена как основной ориентир продуктовой архитектуры: Station, Workbench, модульность, переносимое исполнение и распределённые автономные станции.
+- Siemens учитывается как ориентир промышленной дисциплины: циклическое исполнение, watchdog, диагностика, safe states, staged changes, security и recovery. Это не означает копирование закрытой PLC-экосистемы или заявление о safety certification.
+- Уточнены Server Station, Controller Station и External Device/Controller; переносимость ограничивается проверкой Manifest/capabilities и runtime compatibility.
+- Исправлена целевая граница Point Runtime: Python PointRuntimeService в DEV340-A — описание текущей/переходной реализации, а не окончательный владелец. Целевой production owner значений, quality, timestamps и snapshots — Rust Station Point/Signal Runtime.
+- Драйверный acquisition/протокольный обмен отделён от authoritative Station point state. Rust Supervisor владеет процессами C Workers; Rust Station Runtime владеет автоматизацией. Это разные подсистемы.
+- Python legacy paths не удаляются до parity, но не могут стать вторым владельцем; миграция выполняется эксклюзивно по point binding/Station с fencing и acceptance.
+- Уточнён порядок: contracts/manifest → Supervisor/Host + поэтапная миграция драйверов → ingress/Point contract → FBD semantics/IR → Rust Station Runtime → Server Station → Controller Station → Station Protocol/deployment/fault acceptance.
+
+Проверка: изменены только архитектурный документ и журнал DEV342. Это документальное уточнение; тесты исполнения не запускались и реализация Runtime не заявляется.
