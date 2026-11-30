@@ -97,6 +97,40 @@ mod tests {
         frame
     }
 
+    struct FragmentedReader {
+        inner: Cursor<Vec<u8>>,
+        max_chunk: usize,
+        interrupt_once: bool,
+    }
+
+    impl Read for FragmentedReader {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if self.interrupt_once {
+                self.interrupt_once = false;
+                return Err(io::Error::from(io::ErrorKind::Interrupted));
+            }
+            let limit = buffer.len().min(self.max_chunk);
+            self.inner.read(&mut buffer[..limit])
+        }
+    }
+
+    struct FragmentedWriter {
+        bytes: Vec<u8>,
+        max_chunk: usize,
+    }
+
+    impl Write for FragmentedWriter {
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            let count = buffer.len().min(self.max_chunk);
+            self.bytes.extend_from_slice(&buffer[..count]);
+            Ok(count)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
     #[test]
     fn round_trips_utf8_json_with_big_endian_length() {
         let body = r#"{"message":"Привет","ok":true}"#.as_bytes();
@@ -104,6 +138,34 @@ mod tests {
         assert_eq!(&frame[..4], &(body.len() as u32).to_be_bytes());
         assert_eq!(
             read_host_control_frame(&mut Cursor::new(frame)).unwrap(),
+            Some(body.to_vec())
+        );
+    }
+
+    #[test]
+    fn reads_fragmented_stream_and_retries_interrupted_read() {
+        let body = r#"{"op":"ping"}"#.as_bytes();
+        let mut reader = FragmentedReader {
+            inner: Cursor::new(encoded(body)),
+            max_chunk: 1,
+            interrupt_once: true,
+        };
+        assert_eq!(
+            read_host_control_frame(&mut reader).unwrap(),
+            Some(body.to_vec())
+        );
+    }
+
+    #[test]
+    fn writes_complete_frame_when_writer_accepts_only_small_chunks() {
+        let body = r#"{"op":"ping"}"#.as_bytes();
+        let mut writer = FragmentedWriter {
+            bytes: Vec::new(),
+            max_chunk: 1,
+        };
+        write_host_control_frame(&mut writer, body).unwrap();
+        assert_eq!(
+            read_host_control_frame(&mut Cursor::new(writer.bytes)).unwrap(),
             Some(body.to_vec())
         );
     }
