@@ -551,10 +551,10 @@ mod registry_load_tests {
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
         let worker_root = directory.join("workers");
         fs::create_dir(&worker_root).unwrap();
-        fs::set_permissions(&worker_root, fs::Permissions::from_mode(0o500)).unwrap();
         let executable = worker_root.join("sleep");
         fs::copy("/bin/sleep", &executable).unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o500)).unwrap();
+        fs::set_permissions(&worker_root, fs::Permissions::from_mode(0o500)).unwrap();
         let executable_hash = format!("{:x}", Sha256::digest(fs::read(&executable).unwrap()));
         let document = serde_json::json!({
             "contract":"avic.runtime.worker-registry",
@@ -647,6 +647,27 @@ mod registry_load_tests {
             Some(serde_json::json!({"protocol":"modbus-tcp"}))
         );
         assert!(WorkerRegistry::load(&config_path, &"0".repeat(64)).is_err());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_writable_worker_root_and_executable_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let (directory, digest, config_path) =
+            fixture(serde_json::json!({"protocol":"modbus-tcp"}));
+        let worker_root = directory.join("workers");
+        fs::set_permissions(&worker_root, fs::Permissions::from_mode(0o700)).unwrap();
+        let error = WorkerRegistry::load(&config_path, &digest).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+
+        fs::set_permissions(&worker_root, fs::Permissions::from_mode(0o500)).unwrap();
+        fs::set_permissions(
+            worker_root.join("sleep"),
+            fs::Permissions::from_mode(0o700),
+        ).unwrap();
+        let error = WorkerRegistry::load(&config_path, &digest).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         fs::remove_dir_all(directory).unwrap();
     }
 
