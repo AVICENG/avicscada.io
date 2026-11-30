@@ -50,18 +50,33 @@ pub struct UdsHostControlConfig {
 impl UdsHostControlConfig {
     fn validate(&self) -> io::Result<()> {
         if !self.socket_path.is_absolute()
-            || self.socket_path.components().any(|part| matches!(part, Component::ParentDir))
+            || self
+                .socket_path
+                .components()
+                .any(|part| matches!(part, Component::ParentDir))
         {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "UDS path must be absolute and contain no parent traversal"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "UDS path must be absolute and contain no parent traversal",
+            ));
         }
         if self.allowed_peers.is_empty() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "UDS peer UID allowlist must not be empty"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "UDS peer UID allowlist must not be empty",
+            ));
         }
         if !(1..=MAX_CONNECTION_WORKERS).contains(&self.connection_workers) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "UDS connection worker count is outside 1..=32"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "UDS connection worker count is outside 1..=32",
+            ));
         }
         if self.request_timeout.is_zero() || self.request_timeout > Duration::from_secs(30) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "UDS request timeout must be in 1ms..=30s"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "UDS request timeout must be in 1ms..=30s",
+            ));
         }
         Ok(())
     }
@@ -112,11 +127,17 @@ impl UdsHostControlServer {
     pub fn bind(config: UdsHostControlConfig) -> io::Result<Self> {
         config.validate()?;
         let parent = config.socket_path.parent().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "UDS socket parent directory is missing")
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "UDS socket parent directory is missing",
+            )
         })?;
         let canonical_parent = fs::canonicalize(parent)?;
         if canonical_parent.as_path() != parent {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS runtime directory path must not traverse symlinks"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "UDS runtime directory path must not traverse symlinks",
+            ));
         }
         let parent_metadata = fs::symlink_metadata(parent)?;
         if !parent_metadata.file_type().is_dir()
@@ -124,10 +145,18 @@ impl UdsHostControlServer {
             || parent_metadata.uid() != config.host_uid
             || parent_metadata.mode() & 0o777 != 0o700
         {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS runtime directory must be a real directory owned by Host UID with mode 0700"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "UDS runtime directory must be a real directory owned by Host UID with mode 0700",
+            ));
         }
         match fs::symlink_metadata(&config.socket_path) {
-            Ok(_) => return Err(io::Error::new(io::ErrorKind::AddrInUse, "UDS socket path already exists; refusing unsafe stale-path cleanup")),
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    "UDS socket path already exists; refusing unsafe stale-path cleanup",
+                ))
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
@@ -153,7 +182,10 @@ impl UdsHostControlServer {
             || metadata.mode() & 0o777 != 0o600
         {
             drop(guard);
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS socket owner/type/mode verification failed"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "UDS socket owner/type/mode verification failed",
+            ));
         }
         listener.set_nonblocking(true)?;
         Ok(Self {
@@ -213,7 +245,10 @@ impl UdsHostControlServer {
                 Ok((stream, _address)) => {
                     let peer = match peer_credentials(&stream) {
                         Ok(peer) => peer,
-                        Err(_) => { drop(stream); continue; }
+                        Err(_) => {
+                            drop(stream);
+                            continue;
+                        }
                     };
                     if !self.config.allowed_peers.contains(&peer) {
                         drop(stream);
@@ -303,9 +338,7 @@ fn serve_one_request(
                 }
             }
         }
-        Err(HostControlSubmitError::QueueFull) => {
-            error_response(&request_id, "host_busy")
-        }
+        Err(HostControlSubmitError::QueueFull) => error_response(&request_id, "host_busy"),
         Err(HostControlSubmitError::ServiceStopped) => {
             error_response(&request_id, "host_unavailable")
         }
@@ -350,9 +383,15 @@ fn peer_credentials(stream: &UnixStream) -> io::Result<UdsPeerCredentials> {
         return Err(io::Error::last_os_error());
     }
     if length as usize != std::mem::size_of::<libc::ucred>() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected SO_PEERCRED size"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected SO_PEERCRED size",
+        ));
     }
-    Ok(UdsPeerCredentials { uid: credentials.uid, gid: credentials.gid })
+    Ok(UdsPeerCredentials {
+        uid: credentials.uid,
+        gid: credentials.gid,
+    })
 }
 
 struct DeadlineIo<'a> {
@@ -365,9 +404,15 @@ impl DeadlineIo<'_> {
         loop {
             let remaining = self.deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "Host Control request deadline exceeded"));
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Host Control request deadline exceeded",
+                ));
             }
-            let millis = remaining.as_millis().saturating_add(1).min(i32::MAX as u128) as i32;
+            let millis = remaining
+                .as_millis()
+                .saturating_add(1)
+                .min(i32::MAX as u128) as i32;
             let mut descriptor = libc::pollfd {
                 fd: self.stream.as_raw_fd(),
                 events,
@@ -377,13 +422,19 @@ impl DeadlineIo<'_> {
             let result = unsafe { libc::poll(&mut descriptor, 1, millis) };
             if result > 0 {
                 if descriptor.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
-                    return Err(io::Error::new(io::ErrorKind::BrokenPipe, "Host Control peer disconnected"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "Host Control peer disconnected",
+                    ));
                 }
                 if descriptor.revents & (events | libc::POLLHUP) != 0 {
                     return Ok(());
                 }
             } else if result == 0 {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "Host Control request deadline exceeded"));
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Host Control request deadline exceeded",
+                ));
             } else {
                 let error = io::Error::last_os_error();
                 if error.kind() != io::ErrorKind::Interrupted {
@@ -434,10 +485,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "avic-uds-{name}-{}-{unique}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("avic-uds-{name}-{}-{unique}", std::process::id()));
         let mut builder = fs::DirBuilder::new();
         builder.mode(0o700);
         builder.create(&path).unwrap();
@@ -448,7 +497,10 @@ mod tests {
         UdsHostControlConfig {
             socket_path: directory.join("runtime.sock"),
             host_uid: unsafe { libc::geteuid() },
-            allowed_peers: vec![UdsPeerCredentials { uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() } }],
+            allowed_peers: vec![UdsPeerCredentials {
+                uid: unsafe { libc::geteuid() },
+                gid: unsafe { libc::getegid() },
+            }],
             connection_workers: 2,
             request_timeout: Duration::from_secs(2),
         }
@@ -472,9 +524,14 @@ mod tests {
         let directory = test_directory("existing");
         let socket = directory.join("runtime.sock");
         let _existing = UnixListener::bind(&socket).unwrap();
-        let error = UdsHostControlServer::bind(config(&directory)).err().unwrap();
+        let error = UdsHostControlServer::bind(config(&directory))
+            .err()
+            .unwrap();
         assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
-        assert!(fs::symlink_metadata(&socket).unwrap().file_type().is_socket());
+        assert!(fs::symlink_metadata(&socket)
+            .unwrap()
+            .file_type()
+            .is_socket());
         drop(_existing);
         fs::remove_file(socket).unwrap();
         fs::remove_dir(directory).unwrap();
@@ -507,7 +564,8 @@ mod tests {
             "request_id": "uds-test-01",
             "operation": "ping",
             "payload": {}
-        })).unwrap();
+        }))
+        .unwrap();
         write_host_control_frame(&mut stream, &body).unwrap();
         let response = read_host_control_frame(&mut stream).unwrap().unwrap();
         let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
