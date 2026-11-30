@@ -26,7 +26,7 @@ Supervisor остаётся Control Plane. Он не становится мар
 
 ## Конфигурация Worker Registry
 
-Реестр — локальный JSON файл. Его SHA-256 передаётся Host из защищённой конфигурации service manager. Файл должен быть regular file, без symlink; в Linux владелец — Host account, mode 0600, родительский каталог Host-owned mode 0700.
+Реестр — локальный JSON файл. Его SHA-256 передаётся Host из защищённой конфигурации service manager. Файл должен быть regular file, без symlink; в Linux владелец — Host account, mode 0600, родительский каталог Host-owned mode 0700. `worker_root` должен быть Host-owned и не иметь write bits (mode, например, 0500); Worker executable должен быть Host-owned, иметь execute bit и не иметь write bits. Это не позволяет запущенному Worker под той же service identity подменить собственный или соседний executable после проверки digest. Обновление пакетов выполняет отдельный trusted installer/updater при остановленном Host; Core и Workers не получают права записи в package tree.
 
 Пример структуры (значения только демонстрационные; executable digest должен соответствовать реальному бинарному файлу):
 
@@ -77,7 +77,7 @@ Supervisor остаётся Control Plane. Он не становится мар
 
 autostart определяет, запускается ли Worker самим Host при старте/восстановлении Host. critical=true означает, что отказ запуска этого Worker блокирует готовность Host; critical разрешён только при autostart=true. Состояние autostart задаётся доверенным registry, а не угадывается по устаревшей записи Core.\n\nworker_config должен быть объектом не более 256 KiB и не должен содержать пароли, токены, private keys, credential-like поля или иные секреты. Аналогичные значения запрещены и в args. SecretStore reference handoff пока не реализован; до его появления реестр не принимает ни сами секреты, ни ссылки на них. Не помещать секреты в registry, args или worker_config даже в виде placeholder.
 
-worker_root и executable — относительные пути без ..; канонический executable обязан оставаться внутри worker_root. SHA-256 проверяется до запуска. Процесс создаётся без shell, с очищенным allowlist environment и OS process containment (Unix process group / Windows Job Object).
+worker_root и executable — относительные пути без ..; канонический executable обязан оставаться внутри worker_root. На Linux registry loader дополнительно проверяет Host ownership и отсутствие write bits у каталога пакетов и executable; тесты отклоняют writable package paths. SHA-256 проверяется непосредственно перед запуском. Процесс создаётся без shell, с очищенным allowlist environment и OS process containment (Unix process group / Windows Job Object).
 
 ## Host Control
 
