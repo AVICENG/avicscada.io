@@ -61,8 +61,12 @@ impl HostControlRequest {
         if object.get("contract").and_then(Value::as_str) != Some(HOST_CONTROL_CONTRACT) {
             return Err(HostControlError::UnsupportedContract);
         }
-        let version = object.get("version").and_then(Value::as_u64)
-            .filter(|value| *value == HOST_CONTROL_VERSION || *value == HOST_CONTROL_MUTATION_VERSION)
+        let version = object
+            .get("version")
+            .and_then(Value::as_u64)
+            .filter(|value| {
+                *value == HOST_CONTROL_VERSION || *value == HOST_CONTROL_MUTATION_VERSION
+            })
             .ok_or(HostControlError::UnsupportedVersion)?;
         let request_id = object
             .get("request_id")
@@ -107,11 +111,19 @@ impl HostControlRequest {
             }
             "start_worker" | "stop_worker"
                 if version == HOST_CONTROL_MUTATION_VERSION
-                    && payload.len() == 1 && payload.contains_key("worker_id") => {
-                let worker_id = payload.get("worker_id").and_then(Value::as_str)
-                    .filter(|value| !value.trim().is_empty() && value.len() <= 128
-                        && value.bytes().all(|byte| !byte.is_ascii_control()))
-                    .ok_or(HostControlError::InvalidPayload)?.to_owned();
+                    && payload.len() == 1
+                    && payload.contains_key("worker_id") =>
+            {
+                let worker_id = payload
+                    .get("worker_id")
+                    .and_then(Value::as_str)
+                    .filter(|value| {
+                        !value.trim().is_empty()
+                            && value.len() <= 128
+                            && value.bytes().all(|byte| !byte.is_ascii_control())
+                    })
+                    .ok_or(HostControlError::InvalidPayload)?
+                    .to_owned();
                 if operation == "start_worker" {
                     HostControlOperation::StartWorker { worker_id }
                 } else {
@@ -281,11 +293,16 @@ impl HostControlRequest {
                 } else {
                     match registry.and_then(|catalog| catalog.get(&worker_id)) {
                         None => Err("worker_not_registered"),
-                        Some(registered) => supervisor.start(registered.spec.clone())
+                        Some(registered) => supervisor
+                            .start(registered.spec.clone())
                             .map(|status| worker_status_value(&status))
                             .map_err(|error| match error {
-                                crate::SupervisorError::DuplicateWorker(_) => "worker_already_started",
-                                crate::SupervisorError::InvalidExecutable => "worker_executable_rejected",
+                                crate::SupervisorError::DuplicateWorker(_) => {
+                                    "worker_already_started"
+                                }
+                                crate::SupervisorError::InvalidExecutable => {
+                                    "worker_executable_rejected"
+                                }
                                 crate::SupervisorError::InvalidPolicy => "worker_policy_rejected",
                                 _ => "worker_start_failed",
                             }),
@@ -296,7 +313,8 @@ impl HostControlRequest {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
                 } else {
-                    supervisor.stop(&worker_id)
+                    supervisor
+                        .stop(&worker_id)
                         .map(|status| worker_status_value(&status))
                         .map_err(|error| match error {
                             crate::SupervisorError::UnknownWorker(_) => "worker_not_started",
@@ -409,7 +427,6 @@ mod dispatch_tests {
     }
 }
 
-
 #[cfg(test)]
 mod lifecycle_v2_tests {
     use super::*;
@@ -422,32 +439,52 @@ mod lifecycle_v2_tests {
             "request_id": "lifecycle-v2-test",
             "operation": operation,
             "payload": payload
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     #[test]
     fn v2_mutations_accept_only_registered_worker_ids_and_v1_stays_read_only() {
         let start = HostControlRequest::parse(&raw(
-            HOST_CONTROL_MUTATION_VERSION, "start_worker", json!({"worker_id":"modbus-instance-1"})
-        )).unwrap();
-        assert_eq!(start.operation, HostControlOperation::StartWorker {
-            worker_id: "modbus-instance-1".to_owned()
-        });
+            HOST_CONTROL_MUTATION_VERSION,
+            "start_worker",
+            json!({"worker_id":"modbus-instance-1"}),
+        ))
+        .unwrap();
+        assert_eq!(
+            start.operation,
+            HostControlOperation::StartWorker {
+                worker_id: "modbus-instance-1".to_owned()
+            }
+        );
 
         let stop = HostControlRequest::parse(&raw(
-            HOST_CONTROL_MUTATION_VERSION, "stop_worker", json!({"worker_id":"modbus-instance-1"})
-        )).unwrap();
-        assert_eq!(stop.operation, HostControlOperation::StopWorker {
-            worker_id: "modbus-instance-1".to_owned()
-        });
+            HOST_CONTROL_MUTATION_VERSION,
+            "stop_worker",
+            json!({"worker_id":"modbus-instance-1"}),
+        ))
+        .unwrap();
+        assert_eq!(
+            stop.operation,
+            HostControlOperation::StopWorker {
+                worker_id: "modbus-instance-1".to_owned()
+            }
+        );
 
         assert_eq!(
-            HostControlRequest::parse(&raw(HOST_CONTROL_VERSION, "start_worker", json!({"worker_id":"w1"}))),
+            HostControlRequest::parse(&raw(
+                HOST_CONTROL_VERSION,
+                "start_worker",
+                json!({"worker_id":"w1"})
+            )),
             Err(HostControlError::UnsupportedVersion)
         );
         assert_eq!(
-            HostControlRequest::parse(&raw(HOST_CONTROL_MUTATION_VERSION, "start_worker",
-                json!({"worker_id":"w1","executable":"/tmp/evil"}))),
+            HostControlRequest::parse(&raw(
+                HOST_CONTROL_MUTATION_VERSION,
+                "start_worker",
+                json!({"worker_id":"w1","executable":"/tmp/evil"})
+            )),
             Err(HostControlError::InvalidPayload)
         );
     }
@@ -455,8 +492,11 @@ mod lifecycle_v2_tests {
     #[test]
     fn v2_start_never_accepts_an_executable_from_the_ipc_request() {
         let request = HostControlRequest::parse(&raw(
-            HOST_CONTROL_MUTATION_VERSION, "start_worker", json!({"worker_id":"unregistered-worker"})
-        )).unwrap();
+            HOST_CONTROL_MUTATION_VERSION,
+            "start_worker",
+            json!({"worker_id":"unregistered-worker"}),
+        ))
+        .unwrap();
         let mut supervisor = crate::WorkerSupervisor::new();
         let response = request.dispatch_with_registry(&mut supervisor, &WorkerRegistry::empty());
         let response: Value = serde_json::from_slice(&response).unwrap();
