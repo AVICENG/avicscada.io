@@ -1,0 +1,331 @@
+//! Per-Worker session generation and replay/ordering guard for Data Plane frames.
+
+use crate::worker_contract::WorkerFrameHeader;
+use sha2::{Digest, Sha256};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SequenceGap {
+    pub first_missing: u64,
+    pub last_missing: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SequenceAcceptance {
+    pub gap: Option<SequenceGap>,
+    /// Exact retry of the most recently accepted telemetry frame.
+    /// The caller must ACK it without enqueueing the payload a second time.
+    pub duplicate: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkerSessionError {
+    InvalidWorkerId,
+    InvalidGeneration,
+    WorkerIdentityMismatch { expected: String, actual: String },
+    StaleGeneration { expected: u64, actual: u64 },
+    GenerationMustIncrease { current: u64, requested: u64 },
+    InvalidSequence,
+    ReplayOrOutOfOrder { last_accepted: u64, received: u64 },
+    CorrelationIdPayloadMismatch,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerSessionGuard {
+    worker_id: String,
+    generation: u64,
+    last_sequence: u64,
+    last_telemetry_correlation_id: Option<u64>,
+    last_telemetry_payload_hash: Option<[u8; 32]>,
+}
+
+impl WorkerSessionGuard {
+    pub fn new(worker_id: impl Into<String>, generation: u64) -> Result<Self, WorkerSessionError> {
+        let worker_id = worker_id.into();
+        if worker_id.trim().is_empty()
+            || worker_id.len() >= 64
+            || !worker_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+        {
+            return Err(WorkerSessionError::InvalidWorkerId);
+        }
+        if generation == 0 {
+            return Err(WorkerSessionError::InvalidGeneration);
+        }
+        Ok(Self {
+            worker_id,
+            generation,
+            last_sequence: 0,
+            last_telemetry_correlation_id: None,
+            last_telemetry_payload_hash: None,
+        })
+    }
+
+    /// Header-only preview never authorizes an idempotent telemetry retry.
+    /// A retry is accepted only when the original payload bytes are supplied.
+    pub fn preview(
+        &self,
+        frame: &WorkerFrameHeader,
+    ) -> Result<SequenceAcceptance, WorkerSessionError> {
+        self.preview_with_hash(frame, None)
+    }
+
+    pub fn preview_with_payload(
+        &self,
+        frame: &WorkerFrameHeader,
+        payload: &[u8],
+    ) -> Result<SequenceAcceptance, WorkerSessionError> {
+        let digest: [u8; 32] = Sha256::digest(payload).into();
+        self.preview_with_hash(frame, Some(digest))
+    }
+
+    fn preview_with_hash(
+        &self,
+        frame: &WorkerFrameHeader,
+        payload_hash: Option<[u8; 32]>,
+    ) -> Result<SequenceAcceptance, WorkerSessionError> {
+        if frame.worker_id != self.worker_id {
+            return Err(WorkerSessionError::WorkerIdentityMismatch {
+                expected: self.worker_id.clone(),
+                actual: frame.worker_id.clone(),
+            });
+        }
+        if frame.station_generation != self.generation {
+            return Err(WorkerSessionError::StaleGeneration {
+                expected: self.generation,
+                actual: frame.station_generation,
+            });
+        }
+        if frame.sequence == 0 {
+            return Err(WorkerSessionError::InvalidSequence);
+        }
+        if frame.sequence == self.last_sequence
+            && frame.kind == crate::worker_contract::WorkerFrameKind::TelemetryBatch
+            && self.last_telemetry_correlation_id == Some(frame.correlation_id)
+        {
+            if payload_hash.is_some() && payload_hash == self.last_telemetry_payload_hash {
+                return Ok(SequenceAcceptance {
+                    gap: None,
+                    duplicate: true,
+                });
+            }
+            return Err(WorkerSessionError::CorrelationIdPayloadMismatch);
+        }
+        if frame.sequence <= self.last_sequence {
+            return Err(WorkerSessionError::ReplayOrOutOfOrder {
+                last_accepted: self.last_sequence,
+                received: frame.sequence,
+            });
+        }
+        let expected = self.last_sequence.saturating_add(1);
+        let gap = (frame.sequence > expected).then_some(SequenceGap {
+            first_missing: expected,
+            last_missing: frame.sequence - 1,
+        });
+        Ok(SequenceAcceptance {
+            gap,
+            duplicate: false,
+        })
+    }
+
+    /// Commit only after the downstream bounded queue accepts the complete frame.
+    pub fn commit(
+        &mut self,
+        frame: &WorkerFrameHeader,
+    ) -> Result<SequenceAcceptance, WorkerSessionError> {
+        self.commit_with_hash(frame, None)
+    }
+
+    pub fn commit_with_payload(
+        &mut self,
+        frame: &WorkerFrameHeader,
+        payload: &[u8],
+    ) -> Result<SequenceAcceptance, WorkerSessionError> {
+        let digest: [u8; 32] = Sha256::digest(payload).into();
+        self.commit_with_hash(frame, Some(digest))
+    }
+
+    fn commit_with_hash(
+        &mut self,
+        frame: &WorkerFrameHeader,
+        payload_hash: Option<[u8; 32]>,
+    ) -> Result<SequenceAcceptance, WorkerSessionError> {
+        let acceptance = self.preview_with_hash(frame, payload_hash)?;
+        if !acceptance.duplicate {
+            self.last_sequence = frame.sequence;
+            let is_telemetry =
+                frame.kind == crate::worker_contract::WorkerFrameKind::TelemetryBatch;
+            self.last_telemetry_correlation_id = is_telemetry.then_some(frame.correlation_id);
+            self.last_telemetry_payload_hash = if is_telemetry { payload_hash } else { None };
+        }
+        Ok(acceptance)
+    }
+
+    pub fn accept(
+        &mut self,
+        frame: &WorkerFrameHeader,
+    ) -> Result<SequenceAcceptance, WorkerSessionError> {
+        self.commit(frame)
+    }
+
+    /// A restarted Worker gets a new generation; old frames remain fenced out.
+    pub fn advance_generation(&mut self, generation: u64) -> Result<(), WorkerSessionError> {
+        if generation <= self.generation {
+            return Err(WorkerSessionError::GenerationMustIncrease {
+                current: self.generation,
+                requested: generation,
+            });
+        }
+        self.generation = generation;
+        self.last_sequence = 0;
+        self.last_telemetry_correlation_id = None;
+        self.last_telemetry_payload_hash = None;
+        Ok(())
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub fn last_sequence(&self) -> u64 {
+        self.last_sequence
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worker_contract::{WorkerFrameHeader, WorkerFrameKind};
+
+    fn frame(worker: &str, generation: u64, sequence: u64) -> WorkerFrameHeader {
+        WorkerFrameHeader {
+            kind: WorkerFrameKind::TelemetryBatch,
+            flags: 0,
+            payload_len: 0,
+            worker_id: worker.into(),
+            station_generation: generation,
+            sequence,
+            correlation_id: 100 + sequence,
+        }
+    }
+
+    #[test]
+    fn accepts_monotonic_sequence_and_reports_gaps() {
+        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
+        assert_eq!(
+            guard.accept(&frame("bacnet-a", 7, 1)),
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: false
+            })
+        );
+        assert_eq!(
+            guard.accept(&frame("bacnet-a", 7, 4)),
+            Ok(SequenceAcceptance {
+                gap: Some(SequenceGap {
+                    first_missing: 2,
+                    last_missing: 3
+                }),
+                duplicate: false,
+            })
+        );
+        assert_eq!(guard.last_sequence(), 4);
+    }
+
+    #[test]
+    fn rejects_duplicate_and_out_of_order_frames() {
+        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
+        guard.accept(&frame("bacnet-a", 7, 3)).unwrap();
+        let mut changed_retry = frame("bacnet-a", 7, 3);
+        changed_retry.correlation_id = 9999;
+        assert_eq!(
+            guard.accept(&changed_retry),
+            Err(WorkerSessionError::ReplayOrOutOfOrder {
+                last_accepted: 3,
+                received: 3
+            })
+        );
+        assert!(matches!(
+            guard.accept(&frame("bacnet-a", 7, 2)),
+            Err(WorkerSessionError::ReplayOrOutOfOrder { .. })
+        ));
+    }
+
+    #[test]
+    fn exact_retry_of_last_telemetry_frame_is_idempotently_accepted() {
+        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
+        let mut original = frame("bacnet-a", 7, 1);
+        original.correlation_id = 9001;
+        let payload = br#"{"items":[{"point_id":"AI-1","value":21.5}]}"#;
+        assert_eq!(
+            guard.commit_with_payload(&original, payload),
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: false,
+            })
+        );
+        assert_eq!(
+            guard.preview_with_payload(&original, payload),
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: true,
+            })
+        );
+        assert_eq!(
+            guard.commit_with_payload(&original, payload),
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: true,
+            })
+        );
+        assert_eq!(
+            guard.preview_with_payload(&original, br#"{"items":[]}"#),
+            Err(WorkerSessionError::CorrelationIdPayloadMismatch)
+        );
+        let mut reused_correlation = frame("bacnet-a", 7, 1);
+        reused_correlation.correlation_id = 9002;
+        assert!(matches!(
+            guard.preview_with_payload(&reused_correlation, payload),
+            Err(WorkerSessionError::ReplayOrOutOfOrder { .. })
+        ));
+        assert_eq!(guard.last_sequence(), 1);
+    }
+
+    #[test]
+    fn rejects_wrong_worker_and_stale_generation() {
+        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
+        assert!(matches!(
+            guard.accept(&frame("modbus-b", 7, 1)),
+            Err(WorkerSessionError::WorkerIdentityMismatch { .. })
+        ));
+        assert_eq!(
+            guard.accept(&frame("bacnet-a", 6, 1)),
+            Err(WorkerSessionError::StaleGeneration {
+                expected: 7,
+                actual: 6
+            })
+        );
+    }
+
+    #[test]
+    fn generation_advance_resets_sequence_and_fences_old_frames() {
+        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
+        guard.accept(&frame("bacnet-a", 7, 12)).unwrap();
+        guard.advance_generation(8).unwrap();
+        assert_eq!(guard.last_sequence(), 0);
+        assert!(matches!(
+            guard.accept(&frame("bacnet-a", 7, 13)),
+            Err(WorkerSessionError::StaleGeneration { .. })
+        ));
+        assert_eq!(
+            guard.accept(&frame("bacnet-a", 8, 1)),
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: false,
+            })
+        );
+        assert!(matches!(
+            guard.advance_generation(8),
+            Err(WorkerSessionError::GenerationMustIncrease { .. })
+        ));
+    }
+}

@@ -1,0 +1,70 @@
+name: AVIC Worker Data Plane SDK CI
+
+on:
+  pull_request:
+    branches: ["**"]
+  push:
+    branches: [main]
+    paths:
+      - "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/worker-data-plane-v1/**"
+      - "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/worker_contract.rs"
+      - ".github/workflows/worker-data-plane-ci.yml"
+  workflow_dispatch:
+
+# The C and Rust test suites consume the same checked-in wire fixture.
+# Linux additionally exercises the authenticated per-Worker UDS client against a bounded mock peer.
+# Mock-peer tests do not substitute for Rust Host end-to-end acceptance.
+# Linux Rust unit tests compile the C client and exercise the real Rust endpoint.
+# End-to-end coverage includes kernel peer identity, telemetry admission, ACK, and StationRuntime publish.
+permissions:
+  contents: read
+
+concurrency:
+  group: avic-worker-data-plane-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  codec:
+    name: C codec / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure standalone C11 SDK
+        run: cmake -S native-workers/worker-data-plane-v1 -B build/worker-data-plane-v1 -DCMAKE_BUILD_TYPE=Release
+      - name: Build SDK and codec tests
+        run: cmake --build build/worker-data-plane-v1 --config Release --parallel 2
+      - name: Run C codec and shared C/Rust golden-vector tests
+        run: ctest --test-dir build/worker-data-plane-v1 -C Release --output-on-failure
+
+  sanitizers:
+    name: C codec / ASan + UBSan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure SDK with sanitizers
+        run: cmake -S native-workers/worker-data-plane-v1 -B build/worker-data-plane-v1-sanitized -DCMAKE_BUILD_TYPE=Debug -DAVIC_ENABLE_SANITIZERS=ON
+      - name: Build sanitized SDK and tests
+        run: cmake --build build/worker-data-plane-v1-sanitized --parallel 2
+      - name: Run codec tests under ASan and UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ctest --test-dir build/worker-data-plane-v1-sanitized --output-on-failure
