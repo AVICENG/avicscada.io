@@ -79,3 +79,18 @@ Unit tests добавлены для:
 ## CI feedback and correction
 
 Initial CI run #310 on the first DEV346 HEAD found only Rustfmt differences in `lib.rs` module ordering and `station_runtime.rs` line wrapping. The source was reformatted in follow-up commits. This is a formatting failure, not a test result; Rust tests and Clippy were skipped on that Linux job. The corrected HEAD still requires a fresh Linux + Windows CI run before any PASS claim.
+
+
+## 8. Обязательная целевая модель Embedded и Site HA
+
+После архитектурного решения `AVIC_SITE_HA_ARCHITECTURE_RU.md` Station Runtime обязан поддерживать:
+- один и тот же Station Artifact / FBD semantics на AVIC Embedded Controller класса JACE и на серверной Station;
+- профили ресурсов и проверку совместимости Artifact до активации;
+- автономное исполнение станции без центрального Supervisor;
+- Primary / Standby pair с репликацией Point/Signal и состояния FBD;
+- разделение Station HA, Field Access HA, Network HA и Device/Process HA;
+- lease/epoch, независимое свидетельство владения и физически эффективный fencing до takeover;
+- запрет автоматического failback по умолчанию и операторское подтверждение после readiness checks;
+- Ethernet Remote I/O и протокольные шлюзы как общий сетевой путь обеих станций; последовательный порт, доступный только одному узлу, не считается резервируемым.
+
+Это архитектурные требования, не реализованные возможности текущего DEV346 PointStore. До подключения реальных Workers и реализации HA должны быть определены версионируемые контракты, replication consistency, failure semantics и аппаратно-программные acceptance tests. Supervisor остаётся вне локального синхронного control path.
