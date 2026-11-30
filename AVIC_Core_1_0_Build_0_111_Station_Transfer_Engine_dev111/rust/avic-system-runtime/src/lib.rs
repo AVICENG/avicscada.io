@@ -1498,9 +1498,6 @@ impl WorkerSupervisor {
 
     pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
         validate_spec(&spec)?;
-        if self.workers.contains_key(&spec.id) {
-            return Err(SupervisorError::DuplicateWorker(spec.id));
-        }
         let id = spec.id.clone();
         let previous_generation = match self.workers.get(&id) {
             Some(existing)
