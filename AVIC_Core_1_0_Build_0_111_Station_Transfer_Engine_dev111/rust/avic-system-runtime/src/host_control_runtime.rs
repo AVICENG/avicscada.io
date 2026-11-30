@@ -6,8 +6,13 @@
 //! into one dedicated thread and is never shared with connection threads.
 
 use crate::host_control::{HostControlError, HostControlRequest, MAX_HOST_CONTROL_FRAME_BYTES};
+use crate::worker_registry::WorkerRegistry;
 use crate::WorkerSupervisor;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -88,11 +93,39 @@ pub struct HostControlRuntime {
 
 impl HostControlRuntime {
     /// Construct the sole WorkerSupervisor inside its dedicated owner thread.
-    /// The supervisor itself never crosses a thread boundary; this matters on
-    /// Windows where it owns process HANDLEs that are intentionally !Send.
+    /// This ephemeral form is retained for tests and in-process embedding only.
     pub fn start<F>(create_supervisor: F) -> std::io::Result<Self>
     where
         F: FnOnce() -> std::io::Result<WorkerSupervisor> + Send + 'static,
+    {
+        Self::start_internal(create_supervisor, Arc::new(WorkerRegistry::empty()), None)
+    }
+
+    /// Start the production owner with a durable state directory, trusted
+    /// registry and watchdog event journal. The state lock/epoch is acquired
+    /// inside the owner thread before the Host reports itself ready.
+    pub fn start_production(
+        state_dir: impl AsRef<Path>,
+        registry: WorkerRegistry,
+    ) -> io::Result<Self> {
+        let state_dir = state_dir.as_ref().to_path_buf();
+        let journal_path = state_dir.join("watchdog-events.jsonl");
+        let supervisor_state = state_dir.clone();
+        Self::start_internal(
+            move || WorkerSupervisor::new_with_state_dir(&supervisor_state)
+                .map_err(|error| io::Error::other(error.to_string())),
+            Arc::new(registry),
+            Some(journal_path),
+        )
+    }
+
+    fn start_internal<F>(
+        create_supervisor: F,
+        registry: Arc<WorkerRegistry>,
+        journal_path: Option<PathBuf>,
+    ) -> io::Result<Self>
+    where
+        F: FnOnce() -> io::Result<WorkerSupervisor> + Send + 'static,
     {
         let (sender, receiver) = mpsc::sync_channel(HOST_CONTROL_QUEUE_CAPACITY);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
@@ -100,8 +133,18 @@ impl HostControlRuntime {
             .name("avic-runtime-host-control".to_owned())
             .spawn(move || match create_supervisor() {
                 Ok(supervisor) => {
+                    let journal = match journal_path {
+                        Some(path) => match open_event_journal(&path) {
+                            Ok(file) => Some(file),
+                            Err(error) => {
+                                let _ = ready_tx.send(Err(error));
+                                return;
+                            }
+                        },
+                        None => None,
+                    };
                     let _ = ready_tx.send(Ok(()));
-                    run_dispatcher(supervisor, receiver);
+                    run_dispatcher(supervisor, receiver, registry, journal);
                 }
                 Err(error) => {
                     let _ = ready_tx.send(Err(error));
@@ -141,28 +184,81 @@ impl HostControlRuntime {
     }
 }
 
-fn run_dispatcher(mut supervisor: WorkerSupervisor, receiver: Receiver<Command>) {
+fn run_dispatcher(
+    mut supervisor: WorkerSupervisor,
+    receiver: Receiver<Command>,
+    registry: Arc<WorkerRegistry>,
+    mut journal: Option<File>,
+) {
     loop {
         // Recovery ownership belongs to this one Supervisor owner thread.
-        // Tick before handling each request so a continuously busy control
-        // queue cannot starve process/heartbeat/startup watchdog work.
-        let _watchdog_events = supervisor.watchdog_tick();
+        let watchdog_events = supervisor.watchdog_tick();
+        if let Some(file) = journal.as_mut() {
+            for event in watchdog_events {
+                if event.action == crate::WatchdogAction::HeartbeatSent {
+                    continue;
+                }
+                let record = serde_json::json!({
+                    "event": "worker_watchdog",
+                    "epoch": supervisor.supervisor_epoch(),
+                    "worker_id": event.worker_id,
+                    "action": format!("{:?}", event.action),
+                    "detail": event.detail,
+                    "timestamp_unix_ms": std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default().as_millis()
+                });
+                let write_result = serde_json::to_vec(&record)
+                    .map_err(io::Error::other)
+                    .and_then(|mut bytes| {
+                        bytes.push(b'\n');
+                        file.write_all(&bytes)?;
+                        file.sync_data()
+                    });
+                if let Err(error) = write_result {
+                    // Journal failure is surfaced to stderr, but never blocks
+                    // the safety/recovery loop or transfers its ownership.
+                    eprintln!("AVIC Runtime Host watchdog journal error: {error}");
+                }
+            }
+        }
 
         match receiver.recv_timeout(SUPERVISOR_WATCHDOG_INTERVAL) {
             Ok(Command::Request { body, response }) => {
                 let result = HostControlRequest::parse(&body)
-                    .map(|request| request.dispatch(&mut supervisor));
+                    .map(|request| request.dispatch_with_registry(&mut supervisor, &registry));
                 let _ = response.send(result);
             }
             Ok(Command::Shutdown) => break,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                // Idle Host must still detect exits, missed heartbeats and
-                // startup/response deadlines without Core polling.
-            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    // supervisor is dropped here, on its sole owner thread.
+    // Dropping Supervisor here stops all owned workers on its sole owner thread.
+}
+
+fn open_event_journal(path: &Path) -> io::Result<File> {
+    let parent = path.parent().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "watchdog journal parent is missing")
+    })?;
+    fs::create_dir_all(parent)?;
+    let file = OpenOptions::new().create(true).append(true).read(true).open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.file_type().is_file()
+            || metadata.file_type().is_symlink()
+            || metadata.uid() != unsafe { libc::geteuid() }
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "watchdog journal must be a regular file owned by the Host account",
+            ));
+        }
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
 }
 
 impl Drop for HostControlRuntime {
