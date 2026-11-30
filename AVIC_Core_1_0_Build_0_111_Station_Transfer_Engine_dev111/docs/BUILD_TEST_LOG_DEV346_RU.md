@@ -232,3 +232,12 @@ Linux WorkerUdsEndpoint теперь получает source_id из Host при
 - добавлены тесты station-wide item ceiling и empty batch.
 
 Эти тесты добавлены в исходный код; их выполнение ожидает CI на точном HEAD.
+
+
+## DEV346 — transactional Worker frame delivery
+
+WorkerIngressHub получил `enqueue_batch()` с атомарной проверкой полного batch до изменения очереди: Worker identity/source binding, point IDs, per-Worker item/byte limits и Station-wide budgets. Частичное принятие одного frame запрещено.
+
+WorkerSessionGuard разделён на preview/commit. Linux UDS `receive_and_enqueue()` фиксирует frame sequence только после успешного полного enqueue. При переполнении/ошибке batch не попадает в очередь и sequence не advances, что сохраняет возможность повторить тот же frame после восстановления backpressure. После успешного enqueue повторный frame отклоняется.
+
+Проводной ACK/NACK, durable delivery journal, sender retry/backoff и полная end-to-end backpressure сигнализация ещё не реализованы. Поэтому delivery receipt на стороне Worker пока отсутствует.
