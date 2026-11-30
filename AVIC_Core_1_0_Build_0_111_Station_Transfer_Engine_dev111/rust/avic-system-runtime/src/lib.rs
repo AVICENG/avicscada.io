@@ -2125,8 +2125,7 @@ mod tests {
 
         let events = supervisor.watchdog_tick();
         assert!(events.iter().any(|event| {
-            event.worker_id == "heartbeat-send"
-                && event.action == WatchdogAction::HeartbeatSent
+            event.worker_id == "heartbeat-send" && event.action == WatchdogAction::HeartbeatSent
         }));
         let worker = supervisor.workers.get("heartbeat-send").unwrap();
         let correlation_id = worker.heartbeat_correlation_id.as_ref().unwrap();
