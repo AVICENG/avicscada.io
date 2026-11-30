@@ -216,3 +216,9 @@ Codec пока не подключён к Worker UDS → WorkerIngressHub → St
 Linux WorkerUdsEndpoint теперь получает source_id из Host при bind и реализует `receive_telemetry_batch`: после OS peer authentication, Worker ID, generation и sequence проверки выполняет strict payload decode; source_id/generation/receive/server timestamps инжектируются Host-слоем. Добавлен Linux UDS integration test на реальный socket и payload decoder. Worker UDS test inventory: 8; Worker payload codec: 4; Worker session guard: 4.
 
 Это пока one-frame receive/decode slice, не постоянный runtime ingestion loop. Supervisor Registry → PID/generation lifecycle, WorkerIngressHub enqueue/publish automation, Windows transport, reconnect/backpressure и durable replay state остаются открытыми.
+
+## DEV346 — атомарное принятие batch по Worker
+
+Добавлен `WorkerIngressHub::enqueue_batch`. Проверки всей партии выполняются до мутации очереди: Worker identity/source binding, point IDs, per-Worker item/byte budget и общий Station budget. При любой ошибке партия отклоняется целиком, без частичной записи и изменения счётчиков принятых значений.
+
+Добавлены 3 unit tests: превышение лимита lane, превышение глобального лимита, подмена source_id внутри batch. Это локальная атомарность admission; подтверждение доставки, ACK/NACK и retry ещё не реализованы.
