@@ -540,6 +540,20 @@ mod registry_load_tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[cfg(unix)]
+    fn cleanup_fixture(directory: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let worker_root = directory.join("workers");
+        if let Ok(metadata) = fs::symlink_metadata(&worker_root) {
+            if !metadata.file_type().is_symlink() && metadata.is_dir() {
+                let executable = worker_root.join("sleep");
+                let _ = fs::set_permissions(executable, fs::Permissions::from_mode(0o700));
+                let _ = fs::set_permissions(&worker_root, fs::Permissions::from_mode(0o700));
+            }
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
     fn fixture(worker_config: serde_json::Value) -> (PathBuf, String, PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         let nonce = SystemTime::now()
@@ -626,7 +640,7 @@ mod registry_load_tests {
         let digest = format!("{:x}", Sha256::digest(bytes));
         let error = WorkerRegistry::load(&config_path, &digest).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-        fs::remove_dir_all(directory).unwrap();
+        cleanup_fixture(&directory);
         fs::remove_dir_all(outside).unwrap();
     }
 
@@ -647,7 +661,7 @@ mod registry_load_tests {
             Some(serde_json::json!({"protocol":"modbus-tcp"}))
         );
         assert!(WorkerRegistry::load(&config_path, &"0".repeat(64)).is_err());
-        fs::remove_dir_all(directory).unwrap();
+        cleanup_fixture(&directory);
     }
 
     #[cfg(unix)]
@@ -665,7 +679,7 @@ mod registry_load_tests {
         fs::set_permissions(worker_root.join("sleep"), fs::Permissions::from_mode(0o700)).unwrap();
         let error = WorkerRegistry::load(&config_path, &digest).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-        fs::remove_dir_all(directory).unwrap();
+        cleanup_fixture(&directory);
     }
 
     #[cfg(unix)]
@@ -677,6 +691,6 @@ mod registry_load_tests {
         }));
         let error = WorkerRegistry::load(&config_path, &digest).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-        fs::remove_dir_all(directory).unwrap();
+        cleanup_fixture(&directory);
     }
 }
