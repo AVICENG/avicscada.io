@@ -46,3 +46,12 @@
 - Installer provisioning for Host/Core service SIDs and DACL.
 - TokenGroups service-SID support; current contract uses TokenUser user SID.
 - Start/Stop/SendRequest, C Worker lifecycle migration and production readiness.
+
+
+## Дополнение DEV341-F — autonomous watchdog owner loop
+
+- Изменён `host_control_runtime.rs`: watchdog теперь выполняется в единственном Supervisor owner thread перед каждой командой и по таймауту ожидания очереди (100 ms).
+- Это устраняет зависимость watchdog от запросов Python Core: при простое Host цикл продолжает проверять процессы, heartbeat и дедлайны.
+- Отдельный watchdog thread не создаётся; ownership WorkerSupervisor не меняется.
+- Результат CI для этого изменения ожидается на актуальном commit SHA.
+- Не реализовано в этом изменении: Runtime Host executable/OS service, trusted WorkerSpec registry/config loader, Start/Stop IPC operations, persistent event sink и end-to-end Core restart acceptance.
