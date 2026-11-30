@@ -396,11 +396,17 @@ mod tests {
             bytes[100..108].copy_from_slice(&77u64.to_be_bytes());
             bytes[WORKER_HEADER_SIZE..].copy_from_slice(payload);
             let mut stream = UnixStream::connect(send_path).unwrap();
-            use std::io::Write;
+            use std::io::{Read, Write};
             stream.write_all(&bytes).unwrap();
+            let mut reply = vec![0u8; WORKER_HEADER_SIZE];
+            stream.read_exact(&mut reply).unwrap();
+            reply
         });
         let (actual, header, _, count) = endpoint.receive_and_enqueue(&mut hub, 100, 101).unwrap();
-        sender.join().unwrap();
+        let reply = sender.join().unwrap();
+        let reply_header = validate_worker_frame(&reply).unwrap();
+        assert_eq!(reply_header.kind, WorkerFrameKind::Ack);
+        assert_eq!(reply_header.correlation_id, 77);
         assert_eq!(actual, peer);
         assert_eq!(header.worker_id, "bacnet-a");
         assert_eq!(count, 1);
@@ -465,8 +471,11 @@ mod tests {
         let send = |bytes: Vec<u8>, socket: PathBuf| {
             thread::spawn(move || {
                 let mut stream = UnixStream::connect(socket).unwrap();
-                use std::io::Write;
+                use std::io::{Read, Write};
                 stream.write_all(&bytes).unwrap();
+                let mut reply = vec![0u8; WORKER_HEADER_SIZE + 2];
+                stream.read_exact(&mut reply).unwrap();
+                reply
             })
         };
 
@@ -476,13 +485,18 @@ mod tests {
             endpoint.receive_and_enqueue(&mut too_small, 100, 101),
             Err(WorkerUdsError::Ingress(WorkerIngressError::LaneFull))
         ));
-        first_sender.join().unwrap();
+        let nack = first_sender.join().unwrap();
+        let nack_header = validate_worker_frame(&nack).unwrap();
+        assert_eq!(nack_header.kind, WorkerFrameKind::Nack);
+        assert_eq!(nack_header.correlation_id, 77);
+        assert_eq!(&nack[WORKER_HEADER_SIZE..], &1u16.to_be_bytes());
         assert_eq!(too_small.stats().queued_items, 0);
 
         let mut recovered = make_hub(2);
         let retry_sender = send(frame_bytes, path.clone());
         let (_, header, _, count) = endpoint.receive_and_enqueue(&mut recovered, 102, 103).unwrap();
-        retry_sender.join().unwrap();
+        let ack = retry_sender.join().unwrap();
+        assert_eq!(validate_worker_frame(&ack).unwrap().kind, WorkerFrameKind::Ack);
         assert_eq!(header.sequence, 1);
         assert_eq!(count, 2);
         assert_eq!(recovered.stats().queued_items, 2);
