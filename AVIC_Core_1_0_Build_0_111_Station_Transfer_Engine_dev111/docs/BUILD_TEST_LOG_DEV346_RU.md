@@ -1,0 +1,70 @@
+# DEV346 — журнал разработки и проверок
+
+Дата обновления: 30.11.2026  
+Ветка: `runtime/station-runtime-foundation-dev346`  
+PR: #83 (открыт, не слит)
+
+## Назначение этапа
+
+Первый инкремент Rust Station Runtime: generation-fenced Point/Signal foundation и явный локальный lifecycle. Это не готовый production Station Runtime и не реализация Site HA.
+
+## Реализовано в коде
+
+- отдельный Rust модуль `station_runtime`;
+- состояния Prepared, Running, Stopped, Faulted;
+- переход Running → Faulted блокирует дальнейшую публикацию значений;
+- восстановление из Stopped/Faulted требует строго нового Generation;
+- при подготовке нового поколения старые point values очищаются;
+- single-writer mutation через `&mut self`;
+- PointValue schema v1: value, quality, source/receive/server timestamps, source_id, generation, sequence, status_flags, schema_version;
+- проверка schema version, source/point ID, Generation и монотонного sequence;
+- source timestamp не синтезируется, если источник его не предоставил;
+- snapshots возвращаются как согласованные копии.
+
+## Архитектурная сверка
+
+Обязательные решения:
+- `ARCHITECTURE_CHANGE_GATE_RU.md`;
+- `ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md`;
+- `AVIC_SITE_HA_ARCHITECTURE_RU.md`.
+
+Сохранены границы:
+- Supervisor управляет lifecycle процессов, не выполняет FBD и не является Point proxy;
+- Station Runtime не подменяет Host Control;
+- этот этап не реализует Command Engine / OWN и не отправляет физические команды;
+- Worker Data/Command IPC остаётся отдельным контрактом;
+- Embedded/JACE-class и Site HA — обязательные целевые требования, но ещё не реализованные функции.
+
+## Тесты
+
+Добавлены unit tests для:
+- публикации только в Running;
+- stale Generation и stale Sequence;
+- перехода поколений только после остановки/отказа;
+- очистки старого snapshot;
+- отсутствия fabricated source timestamp;
+- Faulted transition и блокировки публикации;
+- запрета Faulted transition вне Running.
+
+## CI — фактические результаты
+
+После внесения архитектурных документов GitHub Actions запустил:
+- Rust Supervisor CI, run #315 (ID `46462946943`), на commit `717ae6356fbc95428efec1587c9983dbea686c18`: Linux format/tests/Clippy — PASS; Windows format/tests — PASS; Windows Clippy на момент последней проверки — IN_PROGRESS.
+- Core CI, run #1609 (ID `46462947027`): ожидает появления jobs; итог пока не подтверждён.
+
+После этого в код добавлен Faulted lifecycle и два новых unit tests, затем обновлена документация. Эти более поздние commits ещё не проверены CI на точном HEAD. Результаты run #315 нельзя переносить на последующий HEAD.
+
+## Не реализовано / ограничения
+
+- полноценный FBD IR, deterministic scheduler и stateful block runtime;
+- полный canonical driver quality mapping;
+- bounded ingress/backpressure и transport observability;
+- Worker ↔ Station Runtime Data/Command IPC;
+- Command Engine / OWN, lease, arbitration, downstream fencing и ACK/Readback;
+- persistence/checkpoint, replication, Witness и Site HA failover/failback;
+- Embedded deployment packaging и аппаратная сертификация;
+- Station Artifact validation, atomic activation и Hot Reload/state migration.
+
+## Статус
+
+**DEV346 — частичный фундамент; acceptance pending.** Не production-ready. Перед следующим расширением требуется получить CI на точном HEAD, включая Linux/Windows Rust checks и Core CI, затем продолжать bounded ingress/backpressure и versioned Worker Data Plane contracts.
