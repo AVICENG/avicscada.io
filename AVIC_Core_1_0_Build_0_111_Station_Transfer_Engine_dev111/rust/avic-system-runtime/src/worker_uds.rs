@@ -25,6 +25,7 @@ pub enum WorkerUdsError {
     InvalidWorkerId,
     InvalidTimeout,
     SocketPathExists,
+    InvalidSocketPath,
     AcceptTimeout,
     Io(String),
     PeerCredentialsUnavailable,
@@ -65,6 +66,10 @@ impl WorkerUdsEndpoint {
             return Err(WorkerUdsError::InvalidTimeout);
         }
         let path = path.as_ref().to_path_buf();
+        use std::os::unix::ffi::OsStrExt;
+        if !path.is_absolute() || path.as_os_str().as_bytes().len() > 100 {
+            return Err(WorkerUdsError::InvalidSocketPath);
+        }
         let parent = path.parent().ok_or_else(|| WorkerUdsError::Io("socket parent directory missing".into()))?;
         let parent_meta = fs::symlink_metadata(parent)?;
         use std::os::unix::fs::MetadataExt;
@@ -76,6 +81,12 @@ impl WorkerUdsEndpoint {
         }
         if fs::symlink_metadata(&path).is_ok() { return Err(WorkerUdsError::SocketPathExists); }
         let listener = UnixListener::bind(&path)?;
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(error) = fs::set_permissions(&path, fs::Permissions::from_mode(0o600)) {
+            drop(listener);
+            let _ = fs::remove_file(&path);
+            return Err(WorkerUdsError::Io(error.to_string()));
+        }
         listener.set_nonblocking(true)?;
         Ok(Self { worker_id, path, listener, expected_peer, io_timeout })
     }
