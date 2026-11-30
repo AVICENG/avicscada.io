@@ -86,7 +86,7 @@ worker_root и executable — относительные пути без ..; к�
 - start_worker принимает только объект с worker_id, ищет точную запись в startup registry и запускает её. Повторный запуск зарегистрированного уже активного ID отклоняется без создания второго процесса.
 - Успешный Start означает, что запрос принят и Worker запущен/находится в startup lifecycle; это не подтверждение доступности физического устройства. Фактический статус следует читать через worker_status.
 - Stop завершает только указанный Worker process tree.
-- Python Linux client получил v2 методы start_worker / stop_worker; интеграция с DriverManager и Windows Python Named Pipe client ещё не выполнены.
+- Python Linux UDS и Windows Named Pipe clients получили v2 методы start_worker / stop_worker; интеграция с DriverManager и Core reconnect/reconciliation ещё не выполнены.
 
 ## Runtime profiles
 
