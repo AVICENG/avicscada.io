@@ -23,7 +23,7 @@ Transport threads не получают `WorkerSupervisor`; все коррек�
 - Первый instance создаётся с `FILE_FLAG_FIRST_PIPE_INSTANCE`, чтобы обнаружить уже занятое/подменённое имя.
 - Host service user SID сверяется с реальным TokenUser SID процесса Runtime Host.
 - DACL строится из точного Host service user SID и allowlist AVIC Core service user SIDs; широкие Everyone/Users ACE не добавляются.
-- После подключения выполняется `ImpersonateNamedPipeClient`, чтение TokenUser SID и точная проверка allowlist до чтения request frame.
+- После получения одного ограниченного и deadline-limited frame выполняется `ImpersonateNamedPipeClient`, чтение TokenUser SID и точная проверка allowlist. До успешной проверки запрещены JSON parsing и dispatch. Это учитывает требование Windows: клиент должен сначала записать данные в pipe, чтобы сервер мог impersonate его.
 - Impersonation обязательно завершается `RevertToSelf`; token и SID buffers освобождаются.
 - Named Pipe использует overlapped I/O, bounded число instances и абсолютный request deadline.
 
