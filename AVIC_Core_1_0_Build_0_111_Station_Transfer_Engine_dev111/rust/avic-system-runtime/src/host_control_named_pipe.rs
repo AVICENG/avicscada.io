@@ -26,8 +26,6 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
 };
-#[cfg(test)]
-use windows_sys::Win32::Security::OpenProcessToken;
 use windows_sys::Win32::Security::{
     GetTokenInformation, OpenThreadToken, RevertToSelf, TokenUser, SECURITY_ATTRIBUTES,
     TOKEN_QUERY, TOKEN_USER,
@@ -40,7 +38,7 @@ use windows_sys::Win32::System::Pipes::{
     PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 #[cfg(test)]
-use windows_sys::Win32::System::Threading::GetCurrentProcess;
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentThread, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
