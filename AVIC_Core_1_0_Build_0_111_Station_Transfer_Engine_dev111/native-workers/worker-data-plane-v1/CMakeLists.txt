@@ -14,6 +14,14 @@ else()
   target_compile_options(avic_worker_data_v1 PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
+if(WIN32)
+  add_library(avic_worker_named_pipe_client STATIC transport/avic_worker_named_pipe_client.c)
+  target_include_directories(avic_worker_named_pipe_client PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/transport)
+  target_link_libraries(avic_worker_named_pipe_client PUBLIC avic_worker_data_v1 advapi32)
+  target_compile_options(avic_worker_named_pipe_client PRIVATE /W4 /WX)
+endif()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_library(avic_worker_uds_client STATIC transport/avic_worker_uds_client.c)
   target_include_directories(avic_worker_uds_client PUBLIC
