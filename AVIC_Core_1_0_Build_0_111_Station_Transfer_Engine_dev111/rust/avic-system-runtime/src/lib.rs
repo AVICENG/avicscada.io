@@ -2484,7 +2484,8 @@ mod tests {
         worker.accept_inbound_frame(&frame).unwrap();
 
         assert_eq!(worker.lifecycle_state(), WorkerLifecycleState::Ready);
-        assert!(worker.startup_deadline.is_none());
+        assert_eq!(worker.startup_phase, StartupPhase::NeedConfigure);
+        assert!(worker.startup_deadline.is_some());
         assert!(worker.outstanding_requests.is_empty());
         assert_eq!(worker.status().unwrap().state, WorkerState::Ready);
         supervisor.stop("ready-worker").unwrap();
