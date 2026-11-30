@@ -59,9 +59,12 @@ fn main() -> io::Result<()> {
         }
         let operation = request.get("kind").and_then(Value::as_str).unwrap_or("");
         let payload = match operation {
-            "initialize" => {
-                json!({"protocol":"avic.driver.ipc","version":1,"worker_version":"host-fixture-1"})
-            }
+            "initialize" => json!({
+                "driver_id":request["payload"]["driver_id"],
+                "package_version":"test-fixture-1.0",
+                "ipc_contract_version":"1.0",
+                "capabilities":["test.lifecycle"]
+            })
             "configure" => json!({}),
             "start" => json!({"state":"RUNNING"}),
             "heartbeat" => json!({
@@ -73,7 +76,7 @@ fn main() -> io::Result<()> {
             _ => json!({"code":"unsupported_operation"}),
         };
         let kind = match operation {
-            "initialize" => "initialized",
+            "initialize" => "ready",
             "configure" => "configured",
             "start" | "stop" => "status",
             "heartbeat" => "heartbeat_ack",
