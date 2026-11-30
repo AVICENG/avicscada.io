@@ -1223,6 +1223,7 @@ mod tests {
             .arg(sdk.join("tests/rust_uds_e2e_client.c"))
             .arg(sdk.join("src/avic_worker_data_v1.c"))
             .arg(sdk.join("transport/avic_worker_uds_client.c"))
+            .arg(sdk.join("transport/avic_worker_retry.c"))
             .output()
             .expect("invoke the platform C compiler for the C/Rust transport test");
         assert!(
