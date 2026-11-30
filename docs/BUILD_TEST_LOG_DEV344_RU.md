@@ -113,3 +113,21 @@
 1. Перевести vectors в машинно-читаемый формат и валидировать их схемой.
 2. Добавить contract-level tests на независимом от Python production runtime слое.
 3. Сверить test vectors с descriptor schema; только после этого переходить к DEV345 Canonical IR/package lock.
+
+
+## Продолжение DEV344 — машинно-читаемые semantic vectors
+
+Добавлены:
+- `tests/fixtures/fbd-semantic-vectors-dev344.json` — 19 legacy block types, 38 vectors (позитивные, негативные и stateful cases);
+- `schemas/fbd-semantic-vector-suite.schema.json` — JSON Schema Draft 2020-12 для suite.
+
+В наборе явно представлены quality outcomes, значения, единицы, diagnostics, state transitions и запрет физической записи для sink-блоков. Для SELECT проверяется, что quality невыбранной ветви не блокирует выбранный GOOD результат; для HYSTERESIS — удержание последнего состояния без state mutation при COMM_LOST.
+
+Проверка текущего шага:
+- JSON suite и JSON Schema повторно прочитаны из GitHub и успешно разобраны как JSON;
+- проверено наличие 19 блоков и 38 vectors;
+- полноценная проверка JSON Schema validator ещё не выполнялась;
+- vectors пока не исполняются тестовым runner; pytest/compileall/CI не запускались;
+- production runtime code не менялся.
+
+Следующий шаг — добавить исполняемый contract test runner и schema validation, затем связать проверенные vectors с DEV345 IR. До этого semantic suite остаётся draft, а не runtime acceptance.
