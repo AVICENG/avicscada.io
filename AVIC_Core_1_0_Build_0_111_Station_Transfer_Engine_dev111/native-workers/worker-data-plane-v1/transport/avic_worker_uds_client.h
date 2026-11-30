@@ -41,6 +41,20 @@ typedef struct avic_worker_uds_config {
 #endif
 } avic_worker_uds_config;
 
+typedef avic_worker_uds_status (*avic_worker_telemetry_send_fn)(
+    const avic_worker_uds_config *config,
+    const uint8_t *frame,
+    size_t frame_length,
+    uint16_t *nack_code,
+    void *context);
+
+typedef struct avic_worker_retry_policy {
+    uint32_t max_attempts;
+    uint32_t initial_backoff_ms;
+    uint32_t max_backoff_ms;
+    uint32_t total_deadline_ms;
+} avic_worker_retry_policy;
+
 /*
  * Send exactly one TELEMETRY_BATCH frame and wait for its correlated ACK/NACK.
  * The caller owns and retains the immutable frame bytes for safe retry after
@@ -52,6 +66,27 @@ avic_worker_uds_status avic_worker_uds_send_telemetry(
     const avic_worker_uds_config *config,
     const uint8_t *frame,
     size_t frame_length,
+    uint16_t *nack_code);
+
+/*
+ * Bounded retry wrapper. Retries only transient transport errors and NACK
+ * code 1 (ingress backpressure). Identity/protocol/payload NACKs fail closed.
+ * The exact same immutable frame bytes are passed to every attempt.
+ */
+avic_worker_uds_status avic_worker_send_telemetry_with_retry(
+    avic_worker_telemetry_send_fn send_fn,
+    void *context,
+    const avic_worker_uds_config *config,
+    const uint8_t *frame,
+    size_t frame_length,
+    const avic_worker_retry_policy *policy,
+    uint16_t *nack_code);
+
+avic_worker_uds_status avic_worker_uds_send_telemetry_with_retry(
+    const avic_worker_uds_config *config,
+    const uint8_t *frame,
+    size_t frame_length,
+    const avic_worker_retry_policy *policy,
     uint16_t *nack_code);
 
 const char *avic_worker_uds_status_string(avic_worker_uds_status status);
