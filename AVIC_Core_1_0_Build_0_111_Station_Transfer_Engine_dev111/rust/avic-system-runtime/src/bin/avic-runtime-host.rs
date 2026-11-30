@@ -10,9 +10,15 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
+use std::sync::atomic::AtomicIsize;
 use std::sync::Arc;
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+static IS_WINDOWS_SERVICE: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+static WINDOWS_SERVICE_HANDLE: AtomicIsize = AtomicIsize::new(0);
 
 #[derive(Debug)]
 struct Arguments {
@@ -27,6 +33,9 @@ impl Arguments {
             if key == "--help" || key == "-h" {
                 print_help();
                 std::process::exit(0);
+            }
+            if key == "--console" {
+                continue;
             }
             if !key.starts_with("--") {
                 return Err(invalid(format!("unexpected argument: {key}")));
@@ -68,7 +77,16 @@ fn print_help() {
 }
 
 fn main() {
-    if let Err(error) = run() {
+    #[cfg(windows)]
+    let result = if std::env::args().any(|arg| arg == "--console") {
+        run()
+    } else {
+        run_as_windows_service()
+    };
+    #[cfg(not(windows))]
+    let result = run();
+
+    if let Err(error) = result {
         eprintln!("AVIC Runtime Host startup/runtime failure: {error}");
         std::process::exit(1);
     }
@@ -221,6 +239,9 @@ fn install_shutdown_handler() -> io::Result<()> {
 
 #[cfg(windows)]
 fn install_shutdown_handler() -> io::Result<()> {
+    if IS_WINDOWS_SERVICE.load(Ordering::Acquire) {
+        return Ok(());
+    }
     unsafe extern "system" fn handle_console(_: u32) -> windows_sys::Win32::Foundation::BOOL {
         SHUTDOWN.store(true, Ordering::Release);
         1
@@ -232,5 +253,102 @@ fn install_shutdown_handler() -> io::Result<()> {
         Err(io::Error::last_os_error())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn run_as_windows_service() -> io::Result<()> {
+    use windows_sys::Win32::System::Services::{
+        StartServiceCtrlDispatcherW, SERVICE_TABLE_ENTRYW,
+    };
+    let mut service_name: Vec<u16> = "AVICRuntimeHost".encode_utf16().chain(Some(0)).collect();
+    let table = [
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: service_name.as_mut_ptr(),
+            lpServiceProc: Some(windows_service_main),
+        },
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: std::ptr::null_mut(),
+            lpServiceProc: None,
+        },
+    ];
+    let started = unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) };
+    if started == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn windows_service_main(_: u32, _: *mut windows_sys::core::PWSTR) {
+    use windows_sys::Win32::Foundation::NO_ERROR;
+    use windows_sys::Win32::System::Services::{
+        RegisterServiceCtrlHandlerExW, SetServiceStatus, SERVICE_ACCEPT_SHUTDOWN,
+        SERVICE_ACCEPT_STOP, SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS,
+        SERVICE_STOPPED, SERVICE_WIN32_OWN_PROCESS,
+    };
+    IS_WINDOWS_SERVICE.store(true, Ordering::Release);
+    let name: Vec<u16> = "AVICRuntimeHost".encode_utf16().chain(Some(0)).collect();
+    let handle = unsafe {
+        RegisterServiceCtrlHandlerExW(name.as_ptr(), Some(windows_service_control), std::ptr::null())
+    };
+    if handle == 0 {
+        return;
+    }
+    WINDOWS_SERVICE_HANDLE.store(handle, Ordering::Release);
+    let mut status = SERVICE_STATUS {
+        dwServiceType: SERVICE_WIN32_OWN_PROCESS,
+        dwCurrentState: SERVICE_START_PENDING,
+        dwControlsAccepted: 0,
+        dwWin32ExitCode: NO_ERROR,
+        dwServiceSpecificExitCode: 0,
+        dwCheckPoint: 1,
+        dwWaitHint: 30_000,
+    };
+    unsafe { SetServiceStatus(handle, &status) };
+    status.dwCurrentState = SERVICE_RUNNING;
+    status.dwControlsAccepted = SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN;
+    status.dwCheckPoint = 0;
+    status.dwWaitHint = 0;
+    unsafe { SetServiceStatus(handle, &status) };
+
+    let result = run();
+    status.dwCurrentState = SERVICE_STOPPED;
+    status.dwControlsAccepted = 0;
+    status.dwWin32ExitCode = if result.is_ok() { NO_ERROR } else { 1 };
+    unsafe { SetServiceStatus(handle, &status) };
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn windows_service_control(
+    control: u32,
+    _: u32,
+    _: *mut std::ffi::c_void,
+    _: *mut std::ffi::c_void,
+) -> u32 {
+    use windows_sys::Win32::Foundation::NO_ERROR;
+    use windows_sys::Win32::System::Services::{
+        SetServiceStatus, SERVICE_STATUS, SERVICE_STOP_PENDING, SERVICE_WIN32_OWN_PROCESS,
+    };
+    match control {
+        1 | 5 => {
+            SHUTDOWN.store(true, Ordering::Release);
+            let handle = WINDOWS_SERVICE_HANDLE.load(Ordering::Acquire);
+            if handle != 0 {
+                let status = SERVICE_STATUS {
+                    dwServiceType: SERVICE_WIN32_OWN_PROCESS,
+                    dwCurrentState: SERVICE_STOP_PENDING,
+                    dwControlsAccepted: 0,
+                    dwWin32ExitCode: NO_ERROR,
+                    dwServiceSpecificExitCode: 0,
+                    dwCheckPoint: 1,
+                    dwWaitHint: 15_000,
+                };
+                unsafe { SetServiceStatus(handle, &status) };
+            }
+            NO_ERROR
+        }
+        _ => NO_ERROR,
     }
 }
