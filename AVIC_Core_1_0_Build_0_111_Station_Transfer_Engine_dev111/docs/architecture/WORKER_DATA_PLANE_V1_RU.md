@@ -74,7 +74,7 @@ ACK означает только подтверждение конкретно�
 - typed telemetry payload schema/codec and mapping into PointValue;
 - runtime-issued session generation and registry capability binding;
 - per-channel sequence/gap/duplicate state and replay protection;
-- end-to-end backpressure, fairness, quarantine/dead-letter and bounded concurrent frame buffers;
+- end-to-end transport backpressure, authenticated concurrent frame buffers, quarantine/dead-letter; fairness exists only in the in-process per-Worker lane scheduler and is not yet proven end-to-end;
 - ACK/NACK payload/status semantics and delivery durability;
 - command channel, OWN, leases, fencing, physical ACK/readback;
 - integration tests with real C Worker, crash/reconnect and hostile frames.
@@ -123,4 +123,4 @@ ACK означает только подтверждение конкретно�
 - сохранение отклонённого head только в его lane с продолжением обслуживания остальных Workers;
 - hard ceilings на число Workers и размеры очередей.
 
-Это локальный single-writer scheduling foundation. Это **не** отдельные OS IPC endpoints, не OS-аутентификация, не C SDK и не end-to-end backpressure. Поэтому production Worker admission gate пока НЕ пройден ни одним драйвером.
+Старый PointIngress оставлен только как single-source/local primitive и явно запрещён для multiplexing нескольких Workers; multi-Worker путь обязан использовать WorkerIngressHub. Это локальный single-writer scheduling foundation. Это **не** отдельные OS IPC endpoints, не OS-аутентификация, не C SDK и не end-to-end backpressure. Поэтому production Worker admission gate пока НЕ пройден ни одним драйвером.
