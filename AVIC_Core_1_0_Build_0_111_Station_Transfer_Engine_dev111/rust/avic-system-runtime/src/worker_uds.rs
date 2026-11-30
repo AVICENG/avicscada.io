@@ -5,6 +5,7 @@
 //! but never treated as OS authentication. This transport carries telemetry
 //! contract frames only; it does not dispatch commands or OWN operations.
 
+use crate::driver_admission::DriverAdmissionApproval;
 use crate::worker_contract::{
     validate_worker_frame, WorkerFrameError, WorkerFrameHeader, WorkerFrameKind,
     WORKER_HEADER_SIZE, WORKER_MAX_PAYLOAD_BYTES,
@@ -12,7 +13,6 @@ use crate::worker_contract::{
 use crate::worker_ingress::{WorkerIngressError, WorkerIngressHub, WorkerPoint};
 use crate::worker_payload::{decode_telemetry_batch, WorkerPayloadError};
 use crate::worker_session::{SequenceAcceptance, WorkerSessionError, WorkerSessionGuard};
-use crate::driver_admission::DriverAdmissionApproval;
 use crate::{WorkerLifecycleState, WorkerRuntimeBinding, WorkerSupervisor};
 use std::fs;
 use std::io::{self, Read, Write};
@@ -350,7 +350,6 @@ fn ingress_nack_code(error: &WorkerIngressError) -> u16 {
     }
 }
 
-
 /// Outcome of reconciling one endpoint with its Supervisor-owned process identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkerUdsReconcileOutcome {
@@ -515,11 +514,9 @@ impl WorkerUdsEndpointManager {
             .endpoints
             .get(worker_id)
             .ok_or(WorkerUdsError::WorkerNotReady)?;
-        active.endpoint.receive_and_enqueue(
-            hub,
-            receive_timestamp_ns,
-            server_timestamp_ns,
-        )
+        active
+            .endpoint
+            .receive_and_enqueue(hub, receive_timestamp_ns, server_timestamp_ns)
     }
 
     /// Synchronously remove one endpoint before a Worker stop/restart operation.
@@ -851,55 +848,85 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn endpoint_manager_binds_only_ready_and_rebinds_on_generation_change() {
-        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::driver_admission::{
+            test_complete_evidence, DriverAdmissionGate, DriverProtocol,
+        };
         use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
         let dir = private_test_dir("manager-lifecycle");
         let path = dir.join("worker.sock");
         let mut hub = WorkerIngressHub::new(WorkerIngressLimits {
             max_workers: 2,
-            per_worker: WorkerLaneLimits { max_items: 8, max_bytes: 4096 },
+            per_worker: WorkerLaneLimits {
+                max_items: 8,
+                max_bytes: 4096,
+            },
             total_items: 16,
             total_bytes: 8192,
-        }).unwrap();
+        })
+        .unwrap();
         let approval = DriverAdmissionGate::evaluate(
             "bacnet-a",
             DriverProtocol::BacnetIp,
             test_complete_evidence(),
-        ).unwrap();
+        )
+        .unwrap();
         let mut manager = WorkerUdsEndpointManager::new();
-        manager.register_worker(
-            &mut hub,
-            approval,
-            "trusted:bacnet-site-a",
-            path.clone(),
-            Duration::from_secs(2),
-        ).unwrap();
+        manager
+            .register_worker(
+                &mut hub,
+                approval,
+                "trusted:bacnet-site-a",
+                path.clone(),
+                Duration::from_secs(2),
+            )
+            .unwrap();
         let starting = WorkerRuntimeBinding {
             worker_id: "bacnet-a".into(),
             pid: Some(std::process::id()),
             generation: 1,
             lifecycle_state: WorkerLifecycleState::Starting,
         };
-        assert_eq!(manager.reconcile(&starting), Ok(WorkerUdsReconcileOutcome::Inactive));
+        assert_eq!(
+            manager.reconcile(&starting),
+            Ok(WorkerUdsReconcileOutcome::Inactive)
+        );
         assert!(!path.exists());
 
         let ready = WorkerRuntimeBinding {
             lifecycle_state: WorkerLifecycleState::Ready,
             ..starting.clone()
         };
-        assert_eq!(manager.reconcile(&ready), Ok(WorkerUdsReconcileOutcome::Bound));
+        assert_eq!(
+            manager.reconcile(&ready),
+            Ok(WorkerUdsReconcileOutcome::Bound)
+        );
         assert!(path.exists());
-        assert_eq!(manager.active_binding("bacnet-a"), Some((std::process::id(), 1)));
-        assert_eq!(manager.reconcile(&ready), Ok(WorkerUdsReconcileOutcome::Unchanged));
+        assert_eq!(
+            manager.active_binding("bacnet-a"),
+            Some((std::process::id(), 1))
+        );
+        assert_eq!(
+            manager.reconcile(&ready),
+            Ok(WorkerUdsReconcileOutcome::Unchanged)
+        );
 
         let next_generation = WorkerRuntimeBinding {
             generation: 2,
             ..ready.clone()
         };
-        assert_eq!(manager.reconcile(&next_generation), Ok(WorkerUdsReconcileOutcome::Rebound));
-        assert_eq!(manager.active_binding("bacnet-a"), Some((std::process::id(), 2)));
+        assert_eq!(
+            manager.reconcile(&next_generation),
+            Ok(WorkerUdsReconcileOutcome::Rebound)
+        );
+        assert_eq!(
+            manager.active_binding("bacnet-a"),
+            Some((std::process::id(), 2))
+        );
 
-        assert_eq!(manager.reconcile(&starting), Ok(WorkerUdsReconcileOutcome::Unbound));
+        assert_eq!(
+            manager.reconcile(&starting),
+            Ok(WorkerUdsReconcileOutcome::Unbound)
+        );
         assert!(!path.exists());
         drop(manager);
         fs::remove_dir_all(dir).unwrap();

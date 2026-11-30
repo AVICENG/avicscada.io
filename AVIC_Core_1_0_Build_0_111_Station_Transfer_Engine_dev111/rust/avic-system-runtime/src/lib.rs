@@ -1868,10 +1868,7 @@ impl WorkerSupervisor {
 
     /// Snapshot the process identity and generation that the Supervisor
     /// currently owns. PID is obtained from the live child handle, not Worker data.
-    pub fn runtime_binding(
-        &mut self,
-        id: &str,
-    ) -> Result<WorkerRuntimeBinding, SupervisorError> {
+    pub fn runtime_binding(&mut self, id: &str) -> Result<WorkerRuntimeBinding, SupervisorError> {
         let status = self.status(id)?;
         let worker = self
             .workers
@@ -2067,7 +2064,9 @@ impl WorkerSupervisor {
                 events.push(WatchdogEvent {
                     worker_id,
                     action: WatchdogAction::Fault,
-                    detail: Some(format!("Worker Data Plane endpoint reconciliation failed: {error:?}")),
+                    detail: Some(format!(
+                        "Worker Data Plane endpoint reconciliation failed: {error:?}"
+                    )),
                 });
             }
         }
