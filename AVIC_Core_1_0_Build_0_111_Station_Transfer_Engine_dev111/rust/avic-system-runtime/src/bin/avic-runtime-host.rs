@@ -82,6 +82,10 @@ fn print_help() {
     );
 }
 
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.into())
+}
+
 fn main() {
     #[cfg(windows)]
     let result = if std::env::args().any(|arg| arg == "--console") {
@@ -106,7 +110,7 @@ fn run() -> io::Result<()> {
     let state_dir = args.path("--state-dir")?;
     let runtime_dir = args.path("--runtime-dir")?;
     let config_digest = args.required("--config-sha256")?;
-    let installation_id = args.required("--installation-id")?.to_owned();
+    let _installation_id = args.required("--installation-id")?.to_owned();
 
     prepare_private_directory(&state_dir)?;
     prepare_private_directory(&runtime_dir)?;
@@ -159,7 +163,7 @@ fn run() -> io::Result<()> {
         let host_sid = args.required("--host-sid")?.to_owned();
         let core_sid = args.required("--core-sid")?.to_owned();
         let server = NamedPipeHostControlServer::bind(NamedPipeHostControlConfig {
-            pipe_name: format!(r"\\.\pipe\avic-runtime-host-{installation_id}"),
+            pipe_name: format!(r"\\.\pipe\avic-runtime-host-{_installation_id}"),
             host_sid,
             allowed_client_sids: vec![core_sid],
             connection_workers: 4,
