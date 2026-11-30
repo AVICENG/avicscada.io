@@ -153,3 +153,14 @@ Windows Named Pipe transport с проверкой TokenUser/ACL остаётс�
 
 Это admission enforcement boundary, а не утверждение, что evidence уже получены. Тестовые fixtures могут создавать синтетический полный evidence только внутри unit tests. В production evidence должны поступать от реальных OS transport, Registry, runtime наблюдаемости и точного CI acceptance; вручную выставлять true без проверяемого результата запрещено.
 Дополнительный fail-closed инвариант: поля `DriverAdmissionEvidence` приватны. В production API пока нет публичного способа вручную выставить evidence в `true`; тестовый factory с полным набором evidence скомпилирован только при `cfg(test)`. Пока не появятся доверенные evidence providers, production-код не сможет получить approval и зарегистрировать Worker в WorkerIngressHub. Это намеренный запрет на преждевременный допуск, а не временная настройка.
+## 11. Per-Worker generation и replay guard
+
+Добавлен `worker_session.rs` и guard подключён непосредственно к Linux UDS ingress:
+- session guard закреплён за Worker ID и generation, заданными доверенным Host при bind;
+- кадр с другим Worker ID или generation отклоняется;
+- sequence обязан строго возрастать; duplicate/out-of-order отклоняются;
+- sequence gap не скрывается: кадр принимается с явным `SequenceGap { first_missing, last_missing }` для диагностики потери данных;
+- переход на новое generation разрешён только строго вверх и сбрасывает sequence; кадры предыдущего поколения остаются fenced out;
+- Linux UDS принимает в этом срезе только TELEMETRY_BATCH и HEARTBEAT, не handshake/control kinds.
+
+Тесты worker_session проверяют монотонность, gap, replay, identity, stale generation и reset. UDS integration test проверяет replay rejection между разными соединениями. Это защищает один Worker session; durable session journal, replay persistence после Host restart и sequence reconciliation с Worker registry ещё не реализованы.
