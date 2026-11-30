@@ -489,7 +489,7 @@ mod lifecycle_v2_tests {
                 "start_worker",
                 json!({"worker_id":"w1"})
             )),
-            Err(HostControlError::UnsupportedVersion)
+            Err(HostControlError::UnknownOperation)
         );
         assert_eq!(
             HostControlRequest::parse(&raw(
