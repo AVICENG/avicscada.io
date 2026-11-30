@@ -288,23 +288,46 @@ impl HostControlRuntime {
 }
 
 fn run_dispatcher(
+    supervisor: WorkerSupervisor,
+    receiver: Receiver<Command>,
+    registry: Arc<WorkerRegistry>,
+    journal: Option<File>,
+    shutdown_signal: Option<Arc<AtomicBool>>,
+) {
+    run_dispatcher_with_watchdog(
+        supervisor,
+        receiver,
+        registry,
+        journal,
+        shutdown_signal,
+        |supervisor| supervisor.watchdog_tick(),
+    );
+}
+
+// The injected watchdog source keeps the production loop identical while
+// allowing deterministic failure-injection tests for the complete dispatcher
+// shutdown path without timing-dependent child-process failures.
+fn run_dispatcher_with_watchdog<F>(
     mut supervisor: WorkerSupervisor,
     receiver: Receiver<Command>,
     registry: Arc<WorkerRegistry>,
     mut journal: Option<File>,
     shutdown_signal: Option<Arc<AtomicBool>>,
-) {
+    mut watchdog_tick: F,
+)
+where
+    F: FnMut(&mut WorkerSupervisor) -> Vec<crate::WatchdogEvent>,
+{
     'dispatcher: loop {
-        // Recovery ownership belongs to this one Supervisor owner thread.
-        let watchdog_events = supervisor.watchdog_tick();
+        let watchdog_events = watchdog_tick(&mut supervisor);
         if let Some(file) = journal.as_mut() {
             for event in watchdog_events {
                 if event.action == crate::WatchdogAction::HeartbeatSent {
                     continue;
                 }
-                let write_result =
-                    write_watchdog_event(file, supervisor.supervisor_epoch(), &event);
-                if let Err(error) = write_result {
+                if let Err(error) =
+                    write_watchdog_event(file, supervisor.supervisor_epoch(), &event)
+                {
                     // Audit durability is a Host safety prerequisite. Stop
                     // accepting commands, signal the transport to exit, then
                     // drop Supervisor on its sole owner thread (stopping Workers).
@@ -473,6 +496,43 @@ mod tests {
         assert!(
             matches!(error.raw_os_error(), Some(libc::ENOSPC)),
             "expected ENOSPC from /dev/full, got {error}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dispatcher_journal_failure_signals_shutdown_and_rejects_new_commands() {
+        let mut journal = OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let signal = Arc::new(AtomicBool::new(false));
+        let thread_signal = Arc::clone(&signal);
+        let (sender, receiver) = mpsc::sync_channel(HOST_CONTROL_QUEUE_CAPACITY);
+        let client = HostControlClient { sender };
+        let join = thread::spawn(move || {
+            run_dispatcher_with_watchdog(
+                WorkerSupervisor::new(),
+                receiver,
+                Arc::new(WorkerRegistry::empty()),
+                Some(journal),
+                Some(thread_signal),
+                |_| {
+                    vec![crate::WatchdogEvent {
+                        worker_id: "dispatcher-failure-test".to_owned(),
+                        action: crate::WatchdogAction::Fault,
+                        detail: Some("injected journal failure".to_owned()),
+                    }]
+                },
+            );
+        });
+
+        join.join().unwrap();
+        assert!(
+            signal.load(Ordering::Acquire),
+            "journal failure must signal the Host transport to shut down"
+        );
+        assert_eq!(
+            client.submit(b"{} ".to_vec()).unwrap_err(),
+            HostControlSubmitError::ServiceStopped,
+            "dispatcher must stop accepting commands after journal failure"
         );
     }
 
