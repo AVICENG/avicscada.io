@@ -348,3 +348,15 @@ Strict telemetry codec дополнительно требует `server_timesta
 CI Rust run #424 (ID `46477196930`) был запущен на предшествующем commit `e01c5701bb3ca759a61147c949cbb9554533f34e`. Linux job обнаружил только rustfmt differences в `worker_session.rs`; форматирование исправлено в commit `9b9fb92a3f3a7d99ddc8f0e8351eb8c860896034`. Run #424 относится к старому SHA и не является проверкой текущего HEAD. Для текущего HEAD подтверждённого результата CI пока нет.
 
 Ограничение протокола: correlation_id должен оставаться неизменным при повторной отправке того же содержимого и не использоваться повторно для другого payload. Receipt хранится только для последнего telemetry sequence в памяти текущей сессии. Durable exactly-once после рестарта Host не реализован.
+
+
+## DEV346 — ACK retry payload fingerprint (30.11.2026)
+
+Усилена защита последнего telemetry receipt:
+- WorkerSessionGuard вычисляет SHA-256 точных байтов payload через существующую зависимость `sha2`;
+- повторный ACK выдаётся только при совпадении Worker ID, generation, sequence, correlation_id и SHA-256 payload;
+- повтор с теми же sequence/correlation_id, но изменёнными байтами payload отклоняется с `CorrelationIdPayloadMismatch`;
+- header-only preview больше не может подтвердить повтор telemetry; UDS передаёт в session guard фактический payload после ограниченного чтения кадра;
+- commit receipt сохраняет fingerprint только после успешного enqueue; fingerprint сбрасывается при смене generation.
+
+Добавлен регрессионный тест: исходный пакет получает duplicate ACK eligibility, тот же пакет остаётся идемпотентным, изменённый payload с тем же correlation_id отклоняется. Проверка Rust CI на итоговом HEAD ещё не выполнена; результат не заявляется. Ограничение прежнее: fingerprint и receipt находятся в памяти и не переживают перезапуск Host.
