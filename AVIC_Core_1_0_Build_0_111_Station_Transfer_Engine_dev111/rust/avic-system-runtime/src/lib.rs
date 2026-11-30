@@ -991,7 +991,11 @@ impl ManagedWorker {
                 self.next_heartbeat_at = None;
                 self.last_heartbeat_ack_at = None;
                 self.initialize_correlation_id = None;
-                self.startup_phase = StartupPhase::NeedInitialize;
+                self.startup_phase = if self.spec.initial_config.is_some() {
+                    StartupPhase::NeedInitialize
+                } else {
+                    StartupPhase::AwaitInitialize
+                };
                 self.startup_correlation_id = None;
                 self.started = false;
                 self.stderr_tail = io.stderr_tail;
@@ -2672,6 +2676,8 @@ mod tests {
             let worker = supervisor.workers.get_mut("inbound-dispatch").unwrap();
             worker.inbound = Some(receiver);
             worker.lifecycle_state = WorkerLifecycleState::Ready;
+            worker.startup_phase = StartupPhase::Complete;
+            worker.started = true;
             worker.startup_deadline = None;
         }
 
