@@ -14,10 +14,14 @@ pub const HOST_CONTROL_MAX_FRAME_BYTES: usize = 64 * 1024;
 /// advertised length is validated before allocating the body buffer.
 pub fn read_host_control_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
     let mut header = [0u8; 4];
-    match reader.read(&mut header[..1])? {
-        0 => return Ok(None),
-        1 => {}
-        _ => unreachable!("a one-byte read cannot return more than one byte"),
+    loop {
+        match reader.read(&mut header[..1]) {
+            Ok(0) => return Ok(None),
+            Ok(1) => break,
+            Ok(_) => unreachable!("a one-byte read cannot return more than one byte"),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
     }
     reader.read_exact(&mut header[1..]).map_err(|error| {
         if error.kind() == io::ErrorKind::UnexpectedEof {
