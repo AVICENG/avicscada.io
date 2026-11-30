@@ -607,8 +607,7 @@ mod tests {
                 stream.write_all(&bytes).unwrap();
                 let mut reply = vec![0u8; WORKER_HEADER_SIZE];
                 stream.read_exact(&mut reply).unwrap();
-                let payload_len =
-                    u32::from_be_bytes(reply[16..20].try_into().unwrap()) as usize;
+                let payload_len = u32::from_be_bytes(reply[16..20].try_into().unwrap()) as usize;
                 reply.resize(WORKER_HEADER_SIZE + payload_len, 0);
                 stream.read_exact(&mut reply[WORKER_HEADER_SIZE..]).unwrap();
                 reply
