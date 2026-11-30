@@ -284,23 +284,12 @@ fn valid_id(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::driver_admission::{DriverAdmissionEvidence, DriverAdmissionGate, DriverProtocol};
+    use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
     use crate::station_runtime::{PointQuality, POINT_VALUE_SCHEMA_VERSION};
     use serde_json::Value;
 
     fn approval(worker_id: &str) -> DriverAdmissionApproval {
-        DriverAdmissionGate::evaluate(worker_id, DriverProtocol::Other("test".into()), DriverAdmissionEvidence {
-            registry_binding: true,
-            os_authenticated_channel: true,
-            resource_isolation: true,
-            fairness_verified: true,
-            fault_isolation_verified: true,
-            sequence_generation_verified: true,
-            quality_mapping_verified: true,
-            exclusive_lifecycle_verified: true,
-            observability_verified: true,
-            ci_acceptance_passed: true,
-        }).unwrap()
+        DriverAdmissionGate::evaluate(worker_id, DriverProtocol::Other("test".into()), test_complete_evidence()).unwrap()
     }
 
     fn limits() -> WorkerIngressLimits {
@@ -341,18 +330,7 @@ mod tests {
         let approved = DriverAdmissionGate::evaluate(
             "bacnet-profile",
             DriverProtocol::BacnetIp,
-            DriverAdmissionEvidence {
-                registry_binding: true,
-                os_authenticated_channel: true,
-                resource_isolation: true,
-                fairness_verified: true,
-                fault_isolation_verified: true,
-                sequence_generation_verified: true,
-                quality_mapping_verified: true,
-                exclusive_lifecycle_verified: true,
-                observability_verified: true,
-                ci_acceptance_passed: true,
-            },
+            test_complete_evidence(),
         ).unwrap();
         hub.register_worker(approved, "source:bacnet").unwrap();
         assert_eq!(hub.worker_protocol("bacnet-profile"), Some(&DriverProtocol::BacnetIp));
