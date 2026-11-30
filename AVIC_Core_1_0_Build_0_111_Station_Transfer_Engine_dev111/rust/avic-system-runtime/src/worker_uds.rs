@@ -166,7 +166,7 @@ impl WorkerUdsEndpoint {
             .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
         let (stream, peer, header, acceptance, frame) = self.receive_one_unlocked()?;
         drop(stream);
-        self.commit_sequence(&header)?;
+        self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
         Ok((peer, header, acceptance, frame))
     }
 
@@ -233,7 +233,7 @@ impl WorkerUdsEndpoint {
             .session_guard
             .lock()
             .map_err(|_| WorkerUdsError::Io("Worker session guard poisoned".into()))?
-            .preview(&parsed)
+            .preview_with_payload(&parsed, &frame[WORKER_HEADER_SIZE..])
             .map_err(WorkerUdsError::Session)?;
         Ok((stream, actual, parsed, acceptance, frame))
     }
@@ -288,7 +288,7 @@ impl WorkerUdsEndpoint {
             )?;
             return Err(WorkerUdsError::Ingress(error));
         }
-        self.commit_sequence(&header)?;
+        self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
         self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Ack, 0)?;
         Ok((peer, header, sequence, count))
     }
@@ -326,11 +326,11 @@ impl WorkerUdsEndpoint {
         Ok(())
     }
 
-    fn commit_sequence(&self, header: &WorkerFrameHeader) -> Result<(), WorkerUdsError> {
+    fn commit_sequence(&self, header: &WorkerFrameHeader, payload: &[u8]) -> Result<(), WorkerUdsError> {
         self.session_guard
             .lock()
             .map_err(|_| WorkerUdsError::Io("Worker session guard poisoned".into()))?
-            .commit(header)
+            .commit_with_payload(header, payload)
             .map_err(WorkerUdsError::Session)?;
         Ok(())
     }
