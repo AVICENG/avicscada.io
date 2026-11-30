@@ -126,3 +126,23 @@ PR: #83 (открыт, не слит)
 - Форматирование исправлено по точному diff Rustfmt; отдельные изменения внесены в последующих commits.
 - Текущий HEAD 8860b3922667cad0fd3abd584105dd5728ad69e9. Новый Rust CI run #335 (ID 46465792095) запущен на текущем HEAD; Linux/Windows jobs ещё выполняются. Core CI run #1629 пока без опубликованных jobs.
 - Никакой PASS не заявляется до завершения run #335 и проверки Core CI.
+
+
+## DEV346 — обязательная изоляция каждого Worker/драйвера
+
+По обязательному архитектурному решению добавлен модуль rust/avic-system-runtime/src/worker_ingress.rs:
+- регистрация Worker до приёма данных; неизвестный Worker не может создать себе lane;
+- закрепление source_id за Worker и отказ при попытке подмены источника;
+- независимые per-Worker очереди, item/byte limits и counters;
+- отдельный общий Station budget как дополнительный предел;
+- round-robin scheduling: по одной записи за вызов на Worker lane;
+- отклонённый sample остаётся в своей lane, но не блокирует обслуживание соседнего Worker;
+- hard ceilings на число Workers и бюджеты.
+
+Добавлено 7 unit tests: регистрация/дубликаты, source binding, независимость item budget, fairness BACnet/Modbus, изоляция rejected head, global ceiling, max_workers.
+
+В WORKER_DATA_PLANE_V1_RU.md закреплён обязательный Driver Admission Gate для BACnet/IP, Modbus TCP, MQTT, OPC UA, S7, KNX/XKNX и любого будущего драйвера. Проверки включают registry/OS identity, отдельные каналы, resource budgets, fairness, fault isolation, sequence/generation, quality mapping, lifecycle, observability и CI acceptance. Отсутствие теста означает NOT PASSED.
+
+Важная граница: код реализует локальные независимые очереди и справедливое обслуживание, но не отдельные OS IPC endpoints, OS authentication, C codec или end-to-end backpressure. Нельзя объявлять какой-либо драйвер допущенным к production до прохождения полного per-driver admission gate.
+
+CI на текущем HEAD после этих изменений должен быть запущен и проверен отдельно; до получения точных результатов статус — PENDING.
