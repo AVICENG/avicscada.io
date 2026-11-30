@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import socket
 import struct
+import sys
+import time
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -87,8 +89,8 @@ class UnixHostControlClient:
         return result
 
     def _request(self, operation: str, payload: dict[str, Any]) -> Any:
-        if not hasattr(socket, "AF_UNIX"):
-            raise NotImplementedError("Unix Domain Socket Host Control is available only on supported Unix platforms")
+        if sys.platform != "linux" or not hasattr(socket, "AF_UNIX"):
+            raise NotImplementedError("This Host Control transport is available only on Linux")
 
         request_id = uuid4().hex
         envelope = {
@@ -103,16 +105,18 @@ class UnixHostControlClient:
             raise HostControlProtocolError("request body is outside Host Control v1 bounds")
 
         frame = struct.pack("!I", len(body)) + body
+        deadline = time.monotonic() + self.timeout
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
                 connection.settimeout(self.timeout)
                 connection.connect(str(self.socket_path))
+                _set_remaining_timeout(connection, deadline)
                 connection.sendall(frame)
-                header = _recv_exact(connection, 4)
+                header = _recv_exact(connection, 4, deadline)
                 response_length = struct.unpack("!I", header)[0]
                 if not 0 < response_length <= MAX_HOST_CONTROL_FRAME_BYTES:
                     raise HostControlProtocolError("response length is outside Host Control v1 bounds")
-                response_body = _recv_exact(connection, response_length)
+                response_body = _recv_exact(connection, response_length, deadline)
         except (OSError, TimeoutError) as error:
             raise HostControlClientError(f"Runtime Host transport failed: {error}") from error
 
@@ -123,9 +127,17 @@ class UnixHostControlClient:
         return _validate_response(response, request_id)
 
 
-def _recv_exact(connection: socket.socket, length: int) -> bytes:
+def _set_remaining_timeout(connection: socket.socket, deadline: float) -> None:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Runtime Host request deadline exceeded")
+    connection.settimeout(remaining)
+
+
+def _recv_exact(connection: socket.socket, length: int, deadline: float) -> bytes:
     chunks = bytearray()
     while len(chunks) < length:
+        _set_remaining_timeout(connection, deadline)
         chunk = connection.recv(length - len(chunks))
         if not chunk:
             raise HostControlProtocolError("peer closed the connection before the complete frame arrived")
