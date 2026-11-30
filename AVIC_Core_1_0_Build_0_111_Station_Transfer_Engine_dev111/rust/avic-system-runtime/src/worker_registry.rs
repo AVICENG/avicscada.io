@@ -392,19 +392,27 @@ impl WorkerRegistry {
     }
 }
 
+fn normalize_security_key(value: &str) -> String {
+    value
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect()
+}
+
 fn contains_secret_argument(value: &str) -> bool {
-    let normalized = value.to_ascii_lowercase();
+    let normalized = normalize_security_key(value);
     [
         "password",
         "passwd",
         "secret",
         "token",
-        "api-key",
         "apikey",
         "credential",
         "authorization",
-        "private-key",
-        "client-key",
+        "privatekey",
+        "clientkey",
+        "tlskey",
     ]
     .iter()
     .any(|needle| normalized.contains(needle))
@@ -413,7 +421,7 @@ fn contains_secret_argument(value: &str) -> bool {
 fn contains_secret_key(value: &serde_json::Value) -> bool {
     match value {
         serde_json::Value::Object(object) => object.iter().any(|(key, item)| {
-            let normalized = key.to_ascii_lowercase();
+            let normalized = normalize_security_key(key);
             let sensitive = [
                 "password",
                 "passwd",
@@ -687,7 +695,11 @@ mod registry_load_tests {
     fn rejects_secret_fields_in_worker_configuration() {
         let (directory, digest, config_path) = fixture(serde_json::json!({
             "protocol":"mqtt",
-            "password":"must-not-be-stored"
+            "connection": {
+                "client-secret":"must-not-be-stored",
+                "api_key":"must-not-be-stored",
+                "tls": {"private.key":"must-not-be-stored"}
+            }
         }));
         let error = WorkerRegistry::load(&config_path, &digest).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
