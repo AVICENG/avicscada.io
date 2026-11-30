@@ -188,7 +188,9 @@ fn run() -> io::Result<()> {
     // stop signal. Return a failure so systemd/SCM can apply restart policy.
     let result = result.and_then(|()| {
         if shutdown.load(Ordering::Acquire) && !SHUTDOWN.load(Ordering::Acquire) {
-            Err(io::Error::other("watchdog audit journal failed; Host stopped fail-closed"))
+            Err(io::Error::other(
+                "watchdog audit journal failed; Host stopped fail-closed",
+            ))
         } else {
             Ok(())
         }
