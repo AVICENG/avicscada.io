@@ -2749,6 +2749,28 @@ mod tests {
     }
 
     #[test]
+    fn explicit_stop_allows_a_new_worker_process_with_a_higher_generation() {
+        let mut supervisor = WorkerSupervisor::new();
+        let first = supervisor
+            .start(fixture_spec("restart-after-stop", true))
+            .unwrap();
+        assert_eq!(first.state, WorkerState::Starting);
+        let first_generation = supervisor.generation("restart-after-stop").unwrap();
+
+        let stopped = supervisor.stop("restart-after-stop").unwrap();
+        assert_eq!(stopped.state, WorkerState::Stopped);
+
+        let second = supervisor
+            .start(fixture_spec("restart-after-stop", true))
+            .unwrap();
+        assert_eq!(second.state, WorkerState::Starting);
+        let second_generation = supervisor.generation("restart-after-stop").unwrap();
+        assert!(second_generation > first_generation);
+
+        supervisor.stop("restart-after-stop").unwrap();
+    }
+
+    #[test]
     fn legacy_restart_api_schedules_only_the_watchdog_recovery_path() {
         let spec = fixture_spec("exits", false);
         let mut supervisor = WorkerSupervisor::new();
