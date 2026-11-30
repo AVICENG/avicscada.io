@@ -49,7 +49,44 @@ FBD Studio — authoring-модель. Она не должна непосред
 
 Целевое решение: один Rust FBD execution engine и один набор семантических контрактов блоков для серверного и embedded Runtime. Сначала используется интерпретатор канонического IR; оптимизированная компиляция допустима позже, если сохраняет ту же семантику.
 
-Python Core сохраняет инженерные API, persistence, RBAC, licensing, audit, проектные сервисы и orchestration. Он не должен оставаться владельцем критического периодического control loop в конечной архитектуре. Переход от Python FBD execution к Rust выполняется постепенно, с differential tests и совместимостью до миграции.
+### Жёсткая граница владения — без двух runtime
+
+**Rust является единственным производственным владельцем исполнения и координации автоматизации.** Это шире, чем просто вычисление отдельных FBD-блоков. Rust Station Runtime обязан владеть:
+- расписанием и запуском всех execution tasks/cycles;
+- порядком вычисления графов и координацией зависимостей между FBD-стратегиями внутри Station;
+- межграфовым обменом значениями, событиями и состоянием через единый Point/Signal Runtime;
+- согласованными снимками входов и атомарной фиксацией результатов цикла;
+- распространением quality, timestamp и provenance;
+- жизненным циклом stateful-блоков и сохранением/восстановлением их состояния;
+- арбитражем владельца управляющих выходов, проверкой lease/fencing и исполнением разрешённых команд через выделенный command path;
+- deadline/overrun/watchdog diagnostics и безопасным поведением при деградации;
+- локальным восстановлением после рестарта и потери связи.
+
+Python Core остаётся инженерным и административным control plane:
+- UI/API, проекты, редактирование и хранение исходного FBD-графа;
+- конфигурация Station и подготовка deployment package;
+- пользователи, RBAC, лицензирование, approvals и audit;
+- инженерная диагностика, отчёты, архивы и диспетчерские сервисы;
+- отправка подписанного deployment задания и получение статуса от Runtime.
+
+Python **не** планирует production execution cycles, не исполняет production FBD, не маршрутизирует runtime-сигналы между FBD-графами, не владеет состоянием runtime-блоков и не пишет напрямую в физические выходы в обход Rust Runtime. Он не должен быть посредником в критическом цикле.
+
+### Запрет параллельной реализации
+
+Не создаём постоянные Python и Rust реализации одного production runtime. Не вводим промежуточный «гибридный» режим, где часть блоков или стратегий исполняется Python, а часть Rust, и не делим одну цепочку FBD между двумя движками.
+
+Переход выполняется по принципу **replace-before-enable**:
+1. Зафиксировать семантику текущего Python исполнения тестовыми векторами и эталонными сценариями.
+2. Реализовать в Rust полный контракт нужного набора блоков, межграфовую координацию и Point Runtime.
+3. Сравнить Rust с Python только в offline CI/test harness; Python не обслуживает production runtime параллельно.
+4. Перевести выбранную Station целиком на Rust после прохождения функциональных, fault, timing и safety gates.
+5. Отключить production Python FBDExecutionService для этой Station; после полной миграции удалить его production path. Не оставлять автоматический fallback на Python при отказе Rust.
+
+Если Rust Runtime недоступен или не совместим с пакетом, deployment должен быть отклонён/остановлен с явным статусом. Нельзя незаметно переключать исполнение на Python.
+
+Python simulator допустим только как временный offline test oracle и инструмент инженерной симуляции до миграции. Он не является альтернативным production runtime и не участвует в управлении реальным оборудованием. После стабилизации Rust semantic engine его роль должна быть сокращена до тестовых fixtures либо удалена.
+
+Эта граница обязательна для всех следующих DEV-этапов и должна проверяться по dependency graph, ownership matrix и тестам отсутствия двойного исполнения.
 
 ## 4. Где исполняется Station
 
@@ -118,9 +155,9 @@ FBD Runtime должен поддерживать:
 | Station domain model | В основном project_id и config_revision | Расширить Station manifest, runtime profile, capabilities, deployment revision и ownership metadata |
 | FBD Studio | Python persistence, authoring graph | Сохранить как authoring source; не использовать как runtime artifact |
 | FBD Studio compiler | Частичный перевод в Core FBD; поддерживается подмножество блоков | Канонический IR, полный версионированный block contract и capability validation |
-| FBDService / simulate | Python evaluation | Эталон/переходный simulator; затем differential oracle к Rust Runtime |
-| FBDExecutionService | Python threads; отдельный worker на стратегию; период 100–60000 ms; publishes virtual FBD points | Перейти к Rust task scheduler внутри Station Runtime |
-| PointRuntimeService | Python, физические и виртуальные точки; входные публикации драйверов и FBD output отдельно | Сохранить единый контракт, реализовать runtime adapter/API и ownership across nodes |
+| FBDService / simulate | Python evaluation | Только offline engineering simulation/test oracle на переходном этапе; не production execution |
+| FBDExecutionService | Python threads; отдельный worker на стратегию; период 100–60000 ms; publishes virtual FBD points | Полностью заменить единым Rust Station Runtime; после миграции отключить и удалить production path |
+| PointRuntimeService | Python, физические и виртуальные точки; входные публикации драйверов и FBD output отдельно | Python сохраняет engineering/persistence API; production snapshots, signal routing, quality и output ownership принадлежат Rust Runtime |
 | Physical command path | Контракт DEV85 говорит, что Command Manager / field write ещё не подключены | Отдельный безопасный Command Manager и feedback path |
 | Graphics bindings | Ссылаются на стабильные point IDs | Сохранить; графика читает распределённые point snapshots/subscriptions |
 | DeploymentManager | Экспорт/проверка пакета и staging; активация не завершена | Station deployment protocol, signatures, target compatibility, staged activation/rollback |
@@ -165,7 +202,7 @@ FBD Runtime должен поддерживать:
 ## 11. Критерии принятия
 
 Архитектура не считается реализованной, пока не доказаны:
-- одна и та же FBD семантика на Python reference, server Rust Runtime и embedded Rust Runtime;
+- единая production реализация Rust Station Runtime на server и embedded targets; Python не участвует в production execution;
 - воспроизводимые результаты на одинаковых входных данных;
 - отсутствие недопустимых jitter/overrun на выбранных циклах и целевом железе;
 - автономная работа Controller Station при потере сервера и сети;
