@@ -72,7 +72,7 @@ mod tests {
 
     #[test]
     fn round_trips_utf8_json_with_big_endian_length() {
-        let body = br#"{"message":"Привет","ok":true}"#;
+        let body = r#"{"message":"Привет","ok":true}"#.as_bytes();
         let frame = encoded(body);
         assert_eq!(&frame[..4], &(body.len() as u32).to_be_bytes());
         assert_eq!(read_host_control_frame(&mut Cursor::new(frame)).unwrap(), Some(body.to_vec()));
