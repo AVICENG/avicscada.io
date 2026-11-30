@@ -124,7 +124,6 @@ fn run_dispatcher(mut supervisor: WorkerSupervisor, receiver: Receiver<Command>)
     // supervisor is dropped here, on its sole owner thread.
 }
 
-
 impl Drop for HostControlRuntime {
     fn drop(&mut self) {
         if let Some(join) = self.join.take() {
