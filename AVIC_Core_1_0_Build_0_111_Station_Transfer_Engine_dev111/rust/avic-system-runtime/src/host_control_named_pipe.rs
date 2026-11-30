@@ -712,6 +712,40 @@ mod tests {
     }
 
     #[test]
+    fn rejects_connected_client_whose_token_sid_is_not_allowlisted() {
+        let name = unique_pipe_name();
+        let host_sid = current_process_sid().unwrap();
+        if host_sid == "S-1-5-18" {
+            return;
+        }
+        let server = NamedPipeHostControlServer::bind(config(name.clone(), vec!["S-1-5-18".to_string()])).unwrap();
+        let runtime = crate::host_control_runtime::HostControlRuntime::start(|| {
+            Ok(crate::WorkerSupervisor::new())
+        })
+        .unwrap();
+        let client = runtime.client();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let server_shutdown = Arc::clone(&shutdown);
+        let join = thread::spawn(move || server.run(client, server_shutdown).unwrap());
+
+        let mut pipe = open_pipe(&name).unwrap();
+        let body = serde_json::to_vec(&json!({
+            "contract": crate::host_control::HOST_CONTROL_CONTRACT,
+            "version": crate::host_control::HOST_CONTROL_VERSION,
+            "request_id": "named-pipe-denied-01",
+            "operation": "ping",
+            "payload": {}
+        }))
+        .unwrap();
+        write_host_control_frame(&mut pipe, &body).unwrap();
+        assert!(read_host_control_frame(&mut pipe).unwrap().is_none());
+
+        shutdown.store(true, Ordering::Release);
+        join.join().unwrap();
+        runtime.shutdown().unwrap();
+    }
+
+    #[test]
     fn rejects_invalid_sid_and_non_local_pipe_names() {
         let mut invalid = config(unique_pipe_name(), vec!["Everyone".to_string()]);
         assert!(NamedPipeHostControlServer::bind(invalid.clone()).is_err());
