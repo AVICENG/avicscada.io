@@ -349,7 +349,16 @@ fn open_event_journal(path: &Path) -> io::Result<File> {
             .read(true)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
-        let file = options.open(path)?;
+        let file = options.open(path).map_err(|error| {
+            if error.raw_os_error() == Some(libc::ELOOP) {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "watchdog journal must not be a symbolic link",
+                )
+            } else {
+                error
+            }
+        })?;
         let metadata = file.metadata()?;
         if !metadata.is_file() || metadata.uid() != unsafe { libc::geteuid() } {
             return Err(io::Error::new(
