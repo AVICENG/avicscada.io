@@ -103,3 +103,17 @@ PR: #83 (открыт, не слит)
 - При отказе head сохраняется, rejected_publish увеличивается; доступны peek() и явный discard_front() для контролируемой обработки.
 - Добавлены три теста: успешная публикация, stale-generation rejection без потери сообщения, пустая очередь.
 - Всего ingress tests: 10. CI и локальная сборка на новом коде не подтверждены.
+
+
+## DEV346 — Worker Data Plane v1.0 framing foundation
+
+Добавлено:
+- rust/avic-system-runtime/src/worker_contract.rs и регистрация модуля;
+- C header rust/avic-system-runtime/include/avic_worker_data_v1.h;
+- фиксированный 108-byte big-endian frame header и предел payload 1 MiB;
+- message kinds HELLO/READY/TELEMETRY_BATCH/HEARTBEAT/ACK/NACK;
+- fail-closed parser: magic/version/header/kind/flags/length/worker ID/generation/sequence/message shape/correlation;
+- семь unit tests на корректный frame и негативные случаи;
+- русская спецификация WORKER_DATA_PLANE_V1_RU.md.
+
+Границы: нет IPC endpoint, C encode/decode SDK, typed payload codec, OS identity binding, runtime-issued generation/session, replay/gap state, end-to-end backpressure или integration tests. Не считать C Worker подключённым или готовым к эксплуатации.
