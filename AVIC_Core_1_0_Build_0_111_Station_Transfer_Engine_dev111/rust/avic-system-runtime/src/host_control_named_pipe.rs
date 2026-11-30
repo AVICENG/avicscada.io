@@ -28,6 +28,8 @@ use windows_sys::Win32::Security::{
     GetTokenInformation, OpenThreadToken, RevertToSelf, SECURITY_ATTRIBUTES,
     TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
+#[cfg(test)]
+use windows_sys::Win32::Security::OpenProcessToken;
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
 };
@@ -39,6 +41,8 @@ use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
     PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
+#[cfg(test)]
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentThread, SetEvent, WaitForMultipleObjects,
     WaitForSingleObject,
@@ -619,8 +623,6 @@ fn current_process_sid() -> io::Result<String> {
 mod tests {
     use super::*;
     use std::fs::File;
-    use windows_sys::Win32::Security::OpenProcessToken;
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
     fn config(pipe_name: String, allowed_client_sids: Vec<String>) -> NamedPipeHostControlConfig {
         let sid = current_process_sid().unwrap();
