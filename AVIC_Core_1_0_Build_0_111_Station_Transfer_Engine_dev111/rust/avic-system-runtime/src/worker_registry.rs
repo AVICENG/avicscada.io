@@ -219,7 +219,7 @@ impl WorkerRegistry {
                 expected_scope: scope,
                 expected_identity: identity,
                 args,
-                initial_config,
+                initial_config: Some(initial_config),
                 restart,
             };
             workers.insert(id, RegisteredWorker { spec, runtime_profile });
