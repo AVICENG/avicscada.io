@@ -8,7 +8,6 @@
 use crate::worker_contract::{validate_worker_frame, WorkerFrameError, WorkerFrameHeader, WorkerFrameKind, WORKER_HEADER_SIZE, WORKER_MAX_PAYLOAD_BYTES};
 use crate::worker_session::{SequenceAcceptance, WorkerSessionError, WorkerSessionGuard};
 use crate::worker_payload::{decode_telemetry_batch, WorkerPayloadError};
-use crate::station_runtime::PointValue;
 use crate::worker_ingress::{WorkerIngressError, WorkerIngressHub, WorkerPoint};
 use std::fs;
 use std::io::{self, Read};
