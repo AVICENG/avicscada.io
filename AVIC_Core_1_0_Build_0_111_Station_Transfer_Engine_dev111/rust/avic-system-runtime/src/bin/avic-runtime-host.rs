@@ -282,7 +282,6 @@ fn run_as_windows_service() -> io::Result<()> {
 
 #[cfg(windows)]
 unsafe extern "system" fn windows_service_main(_: u32, _: *mut windows_sys::core::PWSTR) {
-    use windows_sys::Win32::Foundation::NO_ERROR;
     use windows_sys::Win32::System::Services::{
         RegisterServiceCtrlHandlerExW, SetServiceStatus, SERVICE_ACCEPT_SHUTDOWN,
         SERVICE_ACCEPT_STOP, SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS,
@@ -301,7 +300,7 @@ unsafe extern "system" fn windows_service_main(_: u32, _: *mut windows_sys::core
         dwServiceType: SERVICE_WIN32_OWN_PROCESS,
         dwCurrentState: SERVICE_START_PENDING,
         dwControlsAccepted: 0,
-        dwWin32ExitCode: NO_ERROR,
+        dwWin32ExitCode: 0,
         dwServiceSpecificExitCode: 0,
         dwCheckPoint: 1,
         dwWaitHint: 30_000,
@@ -316,7 +315,7 @@ unsafe extern "system" fn windows_service_main(_: u32, _: *mut windows_sys::core
     let result = run();
     status.dwCurrentState = SERVICE_STOPPED;
     status.dwControlsAccepted = 0;
-    status.dwWin32ExitCode = if result.is_ok() { NO_ERROR } else { 1 };
+    status.dwWin32ExitCode = if result.is_ok() { 0 } else { 1 };
     unsafe { SetServiceStatus(handle, &status) };
 }
 
@@ -347,8 +346,8 @@ unsafe extern "system" fn windows_service_control(
                 };
                 unsafe { SetServiceStatus(handle, &status) };
             }
-            NO_ERROR
+            0
         }
-        _ => NO_ERROR,
+        _ => 0,
     }
 }
