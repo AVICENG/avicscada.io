@@ -505,6 +505,7 @@ mod tests {
 
 #[cfg(test)]
 mod registry_load_tests {
+    #[cfg(unix)]
     use super::*;
     #[cfg(unix)]
     use std::path::PathBuf;
