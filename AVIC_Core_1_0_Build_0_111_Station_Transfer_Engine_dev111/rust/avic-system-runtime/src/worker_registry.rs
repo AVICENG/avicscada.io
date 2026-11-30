@@ -50,7 +50,7 @@ impl WorkerRegistry {
         }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            use std::os::unix::fs::MetadataExt;
             if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o077 != 0 {
                 return Err(permission(
                     "registry must be owned by the Host account and have no group/other access",
@@ -247,8 +247,7 @@ impl WorkerRegistry {
 fn contains_secret_key(value: &serde_json::Value) -> bool {
     match value {
         serde_json::Value::Object(object) => object.iter().any(|(key, item)| {
-            let normalized: String = key.chars().filter(|ch| ch.is_ascii_alphanumeric())
-                .flat_map(char::to_lowercase).collect();
+            let normalized = key.to_ascii_lowercase();
             let sensitive = ["password", "passwd", "secret", "token", "privatekey",
                 "credential", "apikey", "clientkey", "tlskey", "authorization"]
                 .iter().any(|part| normalized.contains(part));
