@@ -206,3 +206,24 @@ Linux UDS sequence guard теперь разделяет preview и commit. `rec
 ## Защита от poison batch
 
 Декодер телеметрии отклоняет повторяющийся `point_id` внутри одного batch до помещения данных в Worker lane. Иначе две записи одного point с конфликтующими sequence могли бы привести к тому, что вторая запись постоянно отвергается Point Runtime и остаётся в голове FIFO. Batch с дубликатами не принимается частично; frame sequence не фиксируется, поэтому Worker может исправить и повторить тот же frame sequence.
+
+
+## 15. Delivery ACK/NACK на Linux UDS — первый wire-level receipt
+
+`WorkerUdsEndpoint::receive_and_enqueue()` теперь отвечает на том же аутентифицированном UDS соединении после обработки одного telemetry frame:
+
+- `ACK` отправляется только после атомарного приёма полного batch в индивидуальную Worker lane и фиксации frame sequence.
+- `NACK` отправляется для полностью прочитанного и аутентифицированного telemetry frame, если strict payload decode или admission batch завершились отказом.
+- Ответ повторяет Worker ID, Station Generation, sequence и correlation ID запроса; `ACK` имеет пустой payload.
+- `NACK` содержит двухбайтовый big-endian код: `1` — lane full/backpressure, `2` — payload rejected, `3` — прочий admission rejection.
+- Для `TELEMETRY_BATCH` correlation ID обязателен и не может быть нулевым. Worker должен сопоставлять ответ с исходным batch по correlation ID.
+- Write deadline ответа ограничен тем же endpoint I/O timeout. Неподтверждённая или оборванная запись ответа возвращает транспортную ошибку; это не отменяет уже принятую в lane партию.
+
+Семантика `ACK` намеренно узкая: это подтверждение локального admission в Host ingress lane, а не публикации в Point Runtime, не выполнения команды, не записи в Historian и не readback физического устройства. Команды/OWN остаются вне этого telemetry протокола.
+
+Ограничения, которые остаются открытыми:
+- ACK/NACK реализованы только для Linux UDS one-frame connection; Windows Named Pipe transport и C Worker SDK отсутствуют.
+- Нет durable delivery journal и sender-side retry/backoff реализации.
+- Нет durable idempotency receipt cache: если batch принят, но ACK потерян при разрыве соединения, повтор с тем же sequence пока будет отвергнут replay guard. До реализации dedup/recovery semantics нельзя обещать exactly-once delivery.
+- Непрочитанные/неаутентифицированные/структурно некорректные кадры не получают NACK; ответ нельзя отправлять до подтверждения kernel peer identity и безопасной корреляции.
+- CI и Linux/Windows OS acceptance должны пройти на точном HEAD; добавление тестов не считается доказательством их выполнения.
