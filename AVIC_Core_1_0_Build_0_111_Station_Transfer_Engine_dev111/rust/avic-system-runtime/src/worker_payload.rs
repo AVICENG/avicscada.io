@@ -43,17 +43,25 @@ pub fn decode_telemetry_batch(
     {
         return Err(WorkerPayloadError::InvalidHostTimestamp);
     }
-    let root: Value = serde_json::from_slice(payload).map_err(|_| WorkerPayloadError::InvalidJson)?;
+    let root: Value =
+        serde_json::from_slice(payload).map_err(|_| WorkerPayloadError::InvalidJson)?;
     let object = root.as_object().ok_or(WorkerPayloadError::InvalidRoot)?;
-    if object.keys().any(|key| key != "schema_version" && key != "items") {
+    if object
+        .keys()
+        .any(|key| key != "schema_version" && key != "items")
+    {
         return Err(WorkerPayloadError::InvalidRoot);
     }
-    let schema = object.get("schema_version").and_then(Value::as_u64)
+    let schema = object
+        .get("schema_version")
+        .and_then(Value::as_u64)
         .ok_or(WorkerPayloadError::InvalidRoot)?;
     if schema != WORKER_TELEMETRY_SCHEMA_VERSION {
         return Err(WorkerPayloadError::UnsupportedSchema(schema));
     }
-    let items = object.get("items").and_then(Value::as_array)
+    let items = object
+        .get("items")
+        .and_then(Value::as_array)
         .ok_or(WorkerPayloadError::InvalidItems)?;
     if items.is_empty() {
         return Err(WorkerPayloadError::InvalidItems);
@@ -65,19 +73,34 @@ pub fn decode_telemetry_batch(
     let mut decoded = Vec::with_capacity(items.len());
     let mut seen_point_ids = BTreeSet::new();
     for (index, item) in items.iter().enumerate() {
-        let fields = item.as_object().ok_or(WorkerPayloadError::InvalidItem(index))?;
+        let fields = item
+            .as_object()
+            .ok_or(WorkerPayloadError::InvalidItem(index))?;
         for key in fields.keys() {
-            if !matches!(key.as_str(), "point_id" | "value" | "quality" | "sequence" | "source_timestamp_ns" | "status_flags") {
+            if !matches!(
+                key.as_str(),
+                "point_id"
+                    | "value"
+                    | "quality"
+                    | "sequence"
+                    | "source_timestamp_ns"
+                    | "status_flags"
+            ) {
                 return Err(WorkerPayloadError::UnknownField(index, key.clone()));
             }
         }
-        let point_id = fields.get("point_id").and_then(Value::as_str)
+        let point_id = fields
+            .get("point_id")
+            .and_then(Value::as_str)
             .filter(|value| !value.trim().is_empty() && value.len() <= 256)
             .ok_or(WorkerPayloadError::InvalidPointId(index))?;
         if !seen_point_ids.insert(point_id) {
             return Err(WorkerPayloadError::DuplicatePointId(index));
         }
-        let value = fields.get("value").cloned().ok_or(WorkerPayloadError::InvalidItem(index))?;
+        let value = fields
+            .get("value")
+            .cloned()
+            .ok_or(WorkerPayloadError::InvalidItem(index))?;
         let quality = match fields.get("quality").and_then(Value::as_str) {
             Some("GOOD") => PointQuality::Good,
             Some("UNCERTAIN") => PointQuality::Uncertain,
@@ -85,31 +108,42 @@ pub fn decode_telemetry_batch(
             Some("COMM_LOST") => PointQuality::CommLost,
             _ => return Err(WorkerPayloadError::InvalidQuality(index)),
         };
-        let sequence = fields.get("sequence").and_then(Value::as_u64)
+        let sequence = fields
+            .get("sequence")
+            .and_then(Value::as_u64)
             .filter(|value| *value > 0)
             .ok_or(WorkerPayloadError::InvalidSequence(index))?;
         let source_timestamp_ns = match fields.get("source_timestamp_ns") {
             None | Some(Value::Null) => None,
-            Some(value) => Some(value.as_u64().filter(|value| *value > 0)
-                .ok_or(WorkerPayloadError::InvalidSourceTimestamp(index))?),
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .filter(|value| *value > 0)
+                    .ok_or(WorkerPayloadError::InvalidSourceTimestamp(index))?,
+            ),
         };
         let status_flags = match fields.get("status_flags") {
             None => 0,
-            Some(value) => value.as_u64().and_then(|value| u32::try_from(value).ok())
+            Some(value) => value
+                .as_u64()
+                .and_then(|value| u32::try_from(value).ok())
                 .ok_or(WorkerPayloadError::InvalidStatusFlags(index))?,
         };
-        decoded.push((point_id.to_owned(), PointValue {
-            value,
-            quality,
-            source_timestamp_ns,
-            receive_timestamp_ns,
-            server_timestamp_ns,
-            source_id: source_id.to_owned(),
-            generation,
-            sequence,
-            status_flags,
-            schema_version: POINT_VALUE_SCHEMA_VERSION,
-        }));
+        decoded.push((
+            point_id.to_owned(),
+            PointValue {
+                value,
+                quality,
+                source_timestamp_ns,
+                receive_timestamp_ns,
+                server_timestamp_ns,
+                source_id: source_id.to_owned(),
+                generation,
+                sequence,
+                status_flags,
+                schema_version: POINT_VALUE_SCHEMA_VERSION,
+            },
+        ));
     }
     Ok(decoded)
 }
@@ -143,9 +177,15 @@ mod tests {
     #[test]
     fn unknown_quality_and_fields_fail_closed() {
         let quality = br#"{"schema_version":1,"items":[{"point_id":"p","value":1,"quality":"UNKNOWN","sequence":1}]}"#;
-        assert_eq!(decode_telemetry_batch(quality, "w", 1, 1, 2), Err(WorkerPayloadError::InvalidQuality(0)));
+        assert_eq!(
+            decode_telemetry_batch(quality, "w", 1, 1, 2),
+            Err(WorkerPayloadError::InvalidQuality(0))
+        );
         let extra = br#"{"schema_version":1,"items":[{"point_id":"p","value":1,"quality":"GOOD","sequence":1,"source_id":"spoof"}]}"#;
-        assert!(matches!(decode_telemetry_batch(extra, "w", 1, 1, 2), Err(WorkerPayloadError::UnknownField(0, _))));
+        assert!(matches!(
+            decode_telemetry_batch(extra, "w", 1, 1, 2),
+            Err(WorkerPayloadError::UnknownField(0, _))
+        ));
     }
 
     #[test]
@@ -160,9 +200,21 @@ mod tests {
     #[test]
     fn rejects_bad_schema_identity_and_timestamps() {
         let schema = br#"{"schema_version":2,"items":[]}"#;
-        assert_eq!(decode_telemetry_batch(schema, "w", 1, 1, 2), Err(WorkerPayloadError::UnsupportedSchema(2)));
-        assert_eq!(decode_telemetry_batch(VALID, "", 1, 1, 2), Err(WorkerPayloadError::InvalidHostTimestamp));
-        assert_eq!(decode_telemetry_batch(VALID, "w", 0, 1, 2), Err(WorkerPayloadError::InvalidHostTimestamp));
-        assert_eq!(decode_telemetry_batch(VALID, "w", 1, 10, 9), Err(WorkerPayloadError::InvalidHostTimestamp));
+        assert_eq!(
+            decode_telemetry_batch(schema, "w", 1, 1, 2),
+            Err(WorkerPayloadError::UnsupportedSchema(2))
+        );
+        assert_eq!(
+            decode_telemetry_batch(VALID, "", 1, 1, 2),
+            Err(WorkerPayloadError::InvalidHostTimestamp)
+        );
+        assert_eq!(
+            decode_telemetry_batch(VALID, "w", 0, 1, 2),
+            Err(WorkerPayloadError::InvalidHostTimestamp)
+        );
+        assert_eq!(
+            decode_telemetry_batch(VALID, "w", 1, 10, 9),
+            Err(WorkerPayloadError::InvalidHostTimestamp)
+        );
     }
 }

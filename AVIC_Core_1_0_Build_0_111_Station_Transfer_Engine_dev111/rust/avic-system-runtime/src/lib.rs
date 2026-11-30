@@ -4,13 +4,13 @@
 //! Modbus, MQTT, OPC UA, S7, KNX, point semantics, or field control.
 //! Protocol IPC remains an explicit, separately versioned contract.
 
+pub mod driver_admission;
 mod epoch;
 pub mod host_control;
 #[cfg(windows)]
 pub mod host_control_named_pipe;
 pub mod host_control_runtime;
 pub mod host_control_transport;
-pub mod driver_admission;
 #[cfg(target_os = "linux")]
 pub mod host_control_uds;
 pub mod ipc;
@@ -21,10 +21,10 @@ pub mod station_runtime;
 pub mod worker_contract;
 pub mod worker_ingress;
 pub mod worker_payload;
-#[cfg(target_os = "linux")]
-pub mod worker_uds;
 pub mod worker_registry;
 pub mod worker_session;
+#[cfg(target_os = "linux")]
+pub mod worker_uds;
 
 use epoch::SupervisorEpochLock;
 use ipc::{IpcEnvelope, WorkerScope};

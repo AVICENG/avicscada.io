@@ -86,8 +86,14 @@ pub enum WorkerIngressError {
     WorkerLimitReached,
     InvalidPointId,
     EmptyBatch,
-    SourceMismatch { expected: String, received: String },
-    PayloadTooLarge { accounted_bytes: usize, max_bytes: usize },
+    SourceMismatch {
+        expected: String,
+        received: String,
+    },
+    PayloadTooLarge {
+        accounted_bytes: usize,
+        max_bytes: usize,
+    },
     LaneFull,
     GlobalBudgetFull,
 }
@@ -95,8 +101,13 @@ pub enum WorkerIngressError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkerPublishOutcome {
     Idle,
-    Published { worker_id: String },
-    Rejected { worker_id: String, error: PointPublishError },
+    Published {
+        worker_id: String,
+    },
+    Rejected {
+        worker_id: String,
+        error: PointPublishError,
+    },
 }
 
 #[derive(Debug)]
@@ -155,12 +166,15 @@ impl WorkerIngressHub {
         if self.lanes.len() >= self.limits.max_workers {
             return Err(WorkerIngressError::WorkerLimitReached);
         }
-        self.lanes.insert(worker_id, WorkerLane {
-            source_id,
-            protocol,
-            queue: VecDeque::new(),
-            stats: WorkerLaneStats::default(),
-        });
+        self.lanes.insert(
+            worker_id,
+            WorkerLane {
+                source_id,
+                protocol,
+                queue: VecDeque::new(),
+                stats: WorkerLaneStats::default(),
+            },
+        );
         Ok(())
     }
 
@@ -170,7 +184,13 @@ impl WorkerIngressHub {
         point_id: impl Into<String>,
         point: PointValue,
     ) -> Result<(), WorkerIngressError> {
-        self.enqueue_batch(worker_id, vec![WorkerPoint { point_id: point_id.into(), point }])
+        self.enqueue_batch(
+            worker_id,
+            vec![WorkerPoint {
+                point_id: point_id.into(),
+                point,
+            }],
+        )
     }
 
     /// Atomically enqueue a complete decoded batch. No sample is accepted if
@@ -184,7 +204,9 @@ impl WorkerIngressHub {
             return Err(WorkerIngressError::EmptyBatch);
         }
         let batch_count = items.len();
-        let lane = self.lanes.get(worker_id)
+        let lane = self
+            .lanes
+            .get(worker_id)
             .ok_or_else(|| WorkerIngressError::UnknownWorker(worker_id.to_owned()))?;
         let source_id = lane.source_id.clone();
         if lane.queue.len().saturating_add(batch_count) > self.limits.per_worker.max_items {
@@ -213,7 +235,8 @@ impl WorkerIngressHub {
                 .map_err(|_| WorkerIngressError::PayloadTooLarge {
                     accounted_bytes: usize::MAX,
                     max_bytes: self.limits.per_worker.max_bytes,
-                })?.len();
+                })?
+                .len();
             let bytes = ENVELOPE_OVERHEAD_BYTES
                 .checked_add(item.point_id.len())
                 .and_then(|n| n.checked_add(item.point.source_id.len()))
@@ -262,7 +285,11 @@ impl WorkerIngressHub {
         let Some(worker_id) = self.round_robin.pop_front() else {
             return WorkerPublishOutcome::Idle;
         };
-        let Some(head) = self.lanes.get(&worker_id).and_then(|lane| lane.queue.front()) else {
+        let Some(head) = self
+            .lanes
+            .get(&worker_id)
+            .and_then(|lane| lane.queue.front())
+        else {
             return WorkerPublishOutcome::Idle;
         };
         let item = head.item.clone();
@@ -319,13 +346,21 @@ mod tests {
     use serde_json::Value;
 
     fn approval(worker_id: &str) -> DriverAdmissionApproval {
-        DriverAdmissionGate::evaluate(worker_id, DriverProtocol::Other("test".into()), test_complete_evidence()).unwrap()
+        DriverAdmissionGate::evaluate(
+            worker_id,
+            DriverProtocol::Other("test".into()),
+            test_complete_evidence(),
+        )
+        .unwrap()
     }
 
     fn limits() -> WorkerIngressLimits {
         WorkerIngressLimits {
             max_workers: 4,
-            per_worker: WorkerLaneLimits { max_items: 2, max_bytes: 4096 },
+            per_worker: WorkerLaneLimits {
+                max_items: 2,
+                max_bytes: 4096,
+            },
             total_items: 4,
             total_bytes: 8192,
         }
@@ -349,9 +384,16 @@ mod tests {
     #[test]
     fn workers_require_explicit_registration_and_unique_identity() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
-        assert_eq!(hub.enqueue("bacnet-a", "p", point("bacnet-a", 1, 1)), Err(WorkerIngressError::UnknownWorker("bacnet-a".into())));
-        hub.register_worker(approval("bacnet-a"), "bacnet-a").unwrap();
-        assert_eq!(hub.register_worker(approval("bacnet-a"), "bacnet-a"), Err(WorkerIngressError::DuplicateWorker("bacnet-a".into())));
+        assert_eq!(
+            hub.enqueue("bacnet-a", "p", point("bacnet-a", 1, 1)),
+            Err(WorkerIngressError::UnknownWorker("bacnet-a".into()))
+        );
+        hub.register_worker(approval("bacnet-a"), "bacnet-a")
+            .unwrap();
+        assert_eq!(
+            hub.register_worker(approval("bacnet-a"), "bacnet-a"),
+            Err(WorkerIngressError::DuplicateWorker("bacnet-a".into()))
+        );
     }
 
     #[test]
@@ -361,16 +403,24 @@ mod tests {
             "bacnet-profile",
             DriverProtocol::BacnetIp,
             test_complete_evidence(),
-        ).unwrap();
+        )
+        .unwrap();
         hub.register_worker(approved, "source:bacnet").unwrap();
-        assert_eq!(hub.worker_protocol("bacnet-profile"), Some(&DriverProtocol::BacnetIp));
+        assert_eq!(
+            hub.worker_protocol("bacnet-profile"),
+            Some(&DriverProtocol::BacnetIp)
+        );
     }
 
     #[test]
     fn source_identity_is_bound_to_registered_worker() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
-        hub.register_worker(approval("bacnet-worker"), "source:bacnet-site-a").unwrap();
-        assert!(matches!(hub.enqueue("bacnet-worker", "p", point("source:modbus-site-b", 1, 1)), Err(WorkerIngressError::SourceMismatch { .. })));
+        hub.register_worker(approval("bacnet-worker"), "source:bacnet-site-a")
+            .unwrap();
+        assert!(matches!(
+            hub.enqueue("bacnet-worker", "p", point("source:modbus-site-b", 1, 1)),
+            Err(WorkerIngressError::SourceMismatch { .. })
+        ));
     }
 
     #[test]
@@ -380,7 +430,10 @@ mod tests {
         hub.register_worker(approval("modbus"), "modbus").unwrap();
         hub.enqueue("bacnet", "b1", point("bacnet", 1, 1)).unwrap();
         hub.enqueue("bacnet", "b2", point("bacnet", 1, 2)).unwrap();
-        assert_eq!(hub.enqueue("bacnet", "b3", point("bacnet", 1, 3)), Err(WorkerIngressError::LaneFull));
+        assert_eq!(
+            hub.enqueue("bacnet", "b3", point("bacnet", 1, 3)),
+            Err(WorkerIngressError::LaneFull)
+        );
         hub.enqueue("modbus", "m1", point("modbus", 1, 1)).unwrap();
         assert_eq!(hub.lane_stats("modbus").unwrap().queued_items, 1);
     }
@@ -390,11 +443,23 @@ mod tests {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         hub.register_worker(approval("bacnet"), "bacnet").unwrap();
         let batch = vec![
-            WorkerPoint { point_id: "p1".into(), point: point("bacnet", 1, 1) },
-            WorkerPoint { point_id: "p2".into(), point: point("bacnet", 1, 2) },
-            WorkerPoint { point_id: "p3".into(), point: point("bacnet", 1, 3) },
+            WorkerPoint {
+                point_id: "p1".into(),
+                point: point("bacnet", 1, 1),
+            },
+            WorkerPoint {
+                point_id: "p2".into(),
+                point: point("bacnet", 1, 2),
+            },
+            WorkerPoint {
+                point_id: "p3".into(),
+                point: point("bacnet", 1, 3),
+            },
         ];
-        assert_eq!(hub.enqueue_batch("bacnet", batch), Err(WorkerIngressError::LaneFull));
+        assert_eq!(
+            hub.enqueue_batch("bacnet", batch),
+            Err(WorkerIngressError::LaneFull)
+        );
         assert_eq!(hub.stats().queued_items, 0);
         assert_eq!(hub.lane_stats("bacnet").unwrap().accepted, 0);
     }
@@ -406,10 +471,19 @@ mod tests {
         let mut hub = WorkerIngressHub::new(cfg).unwrap();
         hub.register_worker(approval("bacnet"), "bacnet").unwrap();
         let batch = vec![
-            WorkerPoint { point_id: "p1".into(), point: point("bacnet", 1, 1) },
-            WorkerPoint { point_id: "p2".into(), point: point("bacnet", 1, 2) },
+            WorkerPoint {
+                point_id: "p1".into(),
+                point: point("bacnet", 1, 1),
+            },
+            WorkerPoint {
+                point_id: "p2".into(),
+                point: point("bacnet", 1, 2),
+            },
         ];
-        assert_eq!(hub.enqueue_batch("bacnet", batch), Err(WorkerIngressError::GlobalBudgetFull));
+        assert_eq!(
+            hub.enqueue_batch("bacnet", batch),
+            Err(WorkerIngressError::GlobalBudgetFull)
+        );
         assert_eq!(hub.stats().queued_items, 0);
         assert_eq!(hub.lane_stats("bacnet").unwrap().accepted, 0);
     }
@@ -418,7 +492,10 @@ mod tests {
     fn empty_batch_is_rejected_without_queue_mutation() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         hub.register_worker(approval("bacnet"), "bacnet").unwrap();
-        assert_eq!(hub.enqueue_batch("bacnet", Vec::new()), Err(WorkerIngressError::EmptyBatch));
+        assert_eq!(
+            hub.enqueue_batch("bacnet", Vec::new()),
+            Err(WorkerIngressError::EmptyBatch)
+        );
         assert_eq!(hub.stats().queued_items, 0);
     }
 
@@ -427,10 +504,19 @@ mod tests {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         hub.register_worker(approval("bacnet"), "bacnet").unwrap();
         let batch = vec![
-            WorkerPoint { point_id: "p1".into(), point: point("bacnet", 1, 1) },
-            WorkerPoint { point_id: "p2".into(), point: point("modbus", 1, 2) },
+            WorkerPoint {
+                point_id: "p1".into(),
+                point: point("bacnet", 1, 1),
+            },
+            WorkerPoint {
+                point_id: "p2".into(),
+                point: point("modbus", 1, 2),
+            },
         ];
-        assert!(matches!(hub.enqueue_batch("bacnet", batch), Err(WorkerIngressError::SourceMismatch { .. })));
+        assert!(matches!(
+            hub.enqueue_batch("bacnet", batch),
+            Err(WorkerIngressError::SourceMismatch { .. })
+        ));
         assert_eq!(hub.stats().queued_items, 0);
     }
 
@@ -444,9 +530,24 @@ mod tests {
         hub.enqueue("modbus", "m1", point("modbus", 1, 1)).unwrap();
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
         runtime.start().unwrap();
-        assert_eq!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Published { worker_id: "bacnet".into() });
-        assert_eq!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Published { worker_id: "modbus".into() });
-        assert_eq!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Published { worker_id: "bacnet".into() });
+        assert_eq!(
+            hub.publish_next(&mut runtime),
+            WorkerPublishOutcome::Published {
+                worker_id: "bacnet".into()
+            }
+        );
+        assert_eq!(
+            hub.publish_next(&mut runtime),
+            WorkerPublishOutcome::Published {
+                worker_id: "modbus".into()
+            }
+        );
+        assert_eq!(
+            hub.publish_next(&mut runtime),
+            WorkerPublishOutcome::Published {
+                worker_id: "bacnet".into()
+            }
+        );
     }
 
     #[test]
@@ -458,9 +559,16 @@ mod tests {
         hub.enqueue("modbus", "m1", point("modbus", 1, 1)).unwrap();
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
         runtime.start().unwrap();
-        assert!(matches!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Rejected { worker_id, .. } if worker_id == "bacnet"));
+        assert!(
+            matches!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Rejected { worker_id, .. } if worker_id == "bacnet")
+        );
         assert_eq!(hub.stats().queued_items, 2);
-        assert_eq!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Published { worker_id: "modbus".into() });
+        assert_eq!(
+            hub.publish_next(&mut runtime),
+            WorkerPublishOutcome::Published {
+                worker_id: "modbus".into()
+            }
+        );
         assert_eq!(hub.lane_stats("bacnet").unwrap().queued_items, 1);
     }
 
@@ -472,7 +580,10 @@ mod tests {
         hub.register_worker(approval("bacnet"), "bacnet").unwrap();
         hub.register_worker(approval("modbus"), "modbus").unwrap();
         hub.enqueue("bacnet", "b1", point("bacnet", 1, 1)).unwrap();
-        assert_eq!(hub.enqueue("modbus", "m1", point("modbus", 1, 1)), Err(WorkerIngressError::GlobalBudgetFull));
+        assert_eq!(
+            hub.enqueue("modbus", "m1", point("modbus", 1, 1)),
+            Err(WorkerIngressError::GlobalBudgetFull)
+        );
     }
 
     #[test]
@@ -481,6 +592,9 @@ mod tests {
         cfg.max_workers = 1;
         let mut hub = WorkerIngressHub::new(cfg).unwrap();
         hub.register_worker(approval("bacnet"), "bacnet").unwrap();
-        assert_eq!(hub.register_worker(approval("modbus"), "modbus"), Err(WorkerIngressError::WorkerLimitReached));
+        assert_eq!(
+            hub.register_worker(approval("modbus"), "modbus"),
+            Err(WorkerIngressError::WorkerLimitReached)
+        );
     }
 }

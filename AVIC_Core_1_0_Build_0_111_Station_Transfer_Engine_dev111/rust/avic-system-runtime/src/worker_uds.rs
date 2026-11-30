@@ -5,10 +5,13 @@
 //! but never treated as OS authentication. This transport carries telemetry
 //! contract frames only; it does not dispatch commands or OWN operations.
 
-use crate::worker_contract::{validate_worker_frame, WorkerFrameError, WorkerFrameHeader, WorkerFrameKind, WORKER_HEADER_SIZE, WORKER_MAX_PAYLOAD_BYTES};
-use crate::worker_session::{SequenceAcceptance, WorkerSessionError, WorkerSessionGuard};
-use crate::worker_payload::{decode_telemetry_batch, WorkerPayloadError};
+use crate::worker_contract::{
+    validate_worker_frame, WorkerFrameError, WorkerFrameHeader, WorkerFrameKind,
+    WORKER_HEADER_SIZE, WORKER_MAX_PAYLOAD_BYTES,
+};
 use crate::worker_ingress::{WorkerIngressError, WorkerIngressHub, WorkerPoint};
+use crate::worker_payload::{decode_telemetry_batch, WorkerPayloadError};
+use crate::worker_session::{SequenceAcceptance, WorkerSessionError, WorkerSessionGuard};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
@@ -36,8 +39,14 @@ pub enum WorkerUdsError {
     AcceptTimeout,
     Io(String),
     PeerCredentialsUnavailable,
-    PeerIdentityMismatch { expected: PeerIdentity, actual: PeerIdentity },
-    WorkerIdMismatch { expected: String, actual: String },
+    PeerIdentityMismatch {
+        expected: PeerIdentity,
+        actual: PeerIdentity,
+    },
+    WorkerIdMismatch {
+        expected: String,
+        actual: String,
+    },
     Frame(WorkerFrameError),
     Session(WorkerSessionError),
     Payload(WorkerPayloadError),
@@ -45,11 +54,15 @@ pub enum WorkerUdsError {
 }
 
 impl From<io::Error> for WorkerUdsError {
-    fn from(value: io::Error) -> Self { Self::Io(value.to_string()) }
+    fn from(value: io::Error) -> Self {
+        Self::Io(value.to_string())
+    }
 }
 
 impl From<WorkerFrameError> for WorkerUdsError {
-    fn from(value: WorkerFrameError) -> Self { Self::Frame(value) }
+    fn from(value: WorkerFrameError) -> Self {
+        Self::Frame(value)
+    }
 }
 
 pub struct WorkerUdsEndpoint {
@@ -82,7 +95,9 @@ impl WorkerUdsEndpoint {
         }
         let session_guard = WorkerSessionGuard::new(worker_id.clone(), expected_generation)
             .map_err(WorkerUdsError::Session)?;
-        if !valid_worker_id(&worker_id) { return Err(WorkerUdsError::InvalidWorkerId); }
+        if !valid_worker_id(&worker_id) {
+            return Err(WorkerUdsError::InvalidWorkerId);
+        }
         if io_timeout.is_zero() || io_timeout > Duration::from_secs(60) {
             return Err(WorkerUdsError::InvalidTimeout);
         }
@@ -91,16 +106,23 @@ impl WorkerUdsEndpoint {
         if !path.is_absolute() || path.as_os_str().as_bytes().len() > 100 {
             return Err(WorkerUdsError::InvalidSocketPath);
         }
-        let parent = path.parent().ok_or_else(|| WorkerUdsError::Io("socket parent directory missing".into()))?;
+        let parent = path
+            .parent()
+            .ok_or_else(|| WorkerUdsError::Io("socket parent directory missing".into()))?;
         let parent_meta = fs::symlink_metadata(parent)?;
         use std::os::unix::fs::MetadataExt;
         if !parent_meta.file_type().is_dir()
             || parent_meta.uid() != unsafe { libc::geteuid() }
             || parent_meta.mode() & 0o077 != 0
         {
-            return Err(WorkerUdsError::Io("socket parent must be a Host-owned private directory (mode 0700 or stricter)".into()));
+            return Err(WorkerUdsError::Io(
+                "socket parent must be a Host-owned private directory (mode 0700 or stricter)"
+                    .into(),
+            ));
         }
-        if fs::symlink_metadata(&path).is_ok() { return Err(WorkerUdsError::SocketPathExists); }
+        if fs::symlink_metadata(&path).is_ok() {
+            return Err(WorkerUdsError::SocketPathExists);
+        }
         let listener = UnixListener::bind(&path)?;
         use std::os::unix::fs::PermissionsExt;
         if let Err(error) = fs::set_permissions(&path, fs::Permissions::from_mode(0o600)) {
@@ -113,14 +135,28 @@ impl WorkerUdsEndpoint {
             let _ = fs::remove_file(&path);
             return Err(WorkerUdsError::Io(error.to_string()));
         }
-        Ok(Self { worker_id, source_id, path, listener, expected_peer, io_timeout, session_guard: Mutex::new(session_guard), receive_lock: Mutex::new(()) })
+        Ok(Self {
+            worker_id,
+            source_id,
+            path,
+            listener,
+            expected_peer,
+            io_timeout,
+            session_guard: Mutex::new(session_guard),
+            receive_lock: Mutex::new(()),
+        })
     }
 
     /// Accept one connection, authenticate kernel-reported peer credentials,
     /// read exactly one bounded frame and validate its Worker binding.
     #[cfg(test)]
-    fn receive_one(&self) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, Vec<u8>), WorkerUdsError> {
-        let _serial = self.receive_lock.lock()
+    fn receive_one(
+        &self,
+    ) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, Vec<u8>), WorkerUdsError>
+    {
+        let _serial = self
+            .receive_lock
+            .lock()
             .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
         let (stream, peer, header, acceptance, frame) = self.receive_one_unlocked()?;
         drop(stream);
@@ -128,7 +164,18 @@ impl WorkerUdsEndpoint {
         Ok((peer, header, acceptance, frame))
     }
 
-    fn receive_one_unlocked(&self) -> Result<(UnixStream, PeerIdentity, WorkerFrameHeader, SequenceAcceptance, Vec<u8>), WorkerUdsError> {
+    fn receive_one_unlocked(
+        &self,
+    ) -> Result<
+        (
+            UnixStream,
+            PeerIdentity,
+            WorkerFrameHeader,
+            SequenceAcceptance,
+            Vec<u8>,
+        ),
+        WorkerUdsError,
+    > {
         let deadline = std::time::Instant::now() + self.io_timeout;
         let (mut stream, _) = loop {
             match self.listener.accept() {
@@ -146,25 +193,39 @@ impl WorkerUdsEndpoint {
         stream.set_read_timeout(Some(self.io_timeout))?;
         let actual = peer_identity(&stream)?;
         if actual != self.expected_peer {
-            return Err(WorkerUdsError::PeerIdentityMismatch { expected: self.expected_peer, actual });
+            return Err(WorkerUdsError::PeerIdentityMismatch {
+                expected: self.expected_peer,
+                actual,
+            });
         }
         let mut header = vec![0u8; WORKER_HEADER_SIZE];
         stream.read_exact(&mut header)?;
-        let payload_len = u32::from_be_bytes(header[16..20].try_into().expect("fixed header")) as usize;
+        let payload_len =
+            u32::from_be_bytes(header[16..20].try_into().expect("fixed header")) as usize;
         if payload_len > WORKER_MAX_PAYLOAD_BYTES {
-            return Err(WorkerUdsError::Frame(WorkerFrameError::PayloadTooLarge(payload_len as u32)));
+            return Err(WorkerUdsError::Frame(WorkerFrameError::PayloadTooLarge(
+                payload_len as u32,
+            )));
         }
         let mut frame = header;
         frame.resize(WORKER_HEADER_SIZE + payload_len, 0);
         stream.read_exact(&mut frame[WORKER_HEADER_SIZE..])?;
         let parsed = validate_worker_frame(&frame)?;
         if parsed.worker_id != self.worker_id {
-            return Err(WorkerUdsError::WorkerIdMismatch { expected: self.worker_id.clone(), actual: parsed.worker_id });
+            return Err(WorkerUdsError::WorkerIdMismatch {
+                expected: self.worker_id.clone(),
+                actual: parsed.worker_id,
+            });
         }
-        if !matches!(parsed.kind, WorkerFrameKind::TelemetryBatch | WorkerFrameKind::Heartbeat) {
+        if !matches!(
+            parsed.kind,
+            WorkerFrameKind::TelemetryBatch | WorkerFrameKind::Heartbeat
+        ) {
             return Err(WorkerUdsError::UnsupportedFrameKind);
         }
-        let acceptance = self.session_guard.lock()
+        let acceptance = self
+            .session_guard
+            .lock()
             .map_err(|_| WorkerUdsError::Io("Worker session guard poisoned".into()))?
             .preview(&parsed)
             .map_err(WorkerUdsError::Session)?;
@@ -180,7 +241,9 @@ impl WorkerUdsEndpoint {
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
     ) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, usize), WorkerUdsError> {
-        let _serial = self.receive_lock.lock()
+        let _serial = self
+            .receive_lock
+            .lock()
             .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
         let (mut stream, peer, header, sequence, frame) = self.receive_one_unlocked()?;
         if header.kind != WorkerFrameKind::TelemetryBatch {
@@ -200,11 +263,17 @@ impl WorkerUdsEndpoint {
             }
         };
         let count = decoded.len();
-        let items = decoded.into_iter()
+        let items = decoded
+            .into_iter()
             .map(|(point_id, point)| WorkerPoint { point_id, point })
             .collect();
         if let Err(error) = hub.enqueue_batch(&self.worker_id, items) {
-            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, ingress_nack_code(&error))?;
+            self.write_delivery_reply(
+                &mut stream,
+                &header,
+                WorkerFrameKind::Nack,
+                ingress_nack_code(&error),
+            )?;
             return Err(WorkerUdsError::Ingress(error));
         }
         self.commit_sequence(&header)?;
@@ -246,15 +315,20 @@ impl WorkerUdsEndpoint {
     }
 
     fn commit_sequence(&self, header: &WorkerFrameHeader) -> Result<(), WorkerUdsError> {
-        self.session_guard.lock()
+        self.session_guard
+            .lock()
             .map_err(|_| WorkerUdsError::Io("Worker session guard poisoned".into()))?
             .commit(header)
             .map_err(WorkerUdsError::Session)?;
         Ok(())
     }
 
-    pub fn worker_id(&self) -> &str { &self.worker_id }
-    pub fn path(&self) -> &Path { &self.path }
+    pub fn worker_id(&self) -> &str {
+        &self.worker_id
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
 }
 
 impl Drop for WorkerUdsEndpoint {
@@ -271,8 +345,11 @@ fn ingress_nack_code(error: &WorkerIngressError) -> u16 {
 }
 
 fn valid_worker_id(value: &str) -> bool {
-    !value.is_empty() && value.len() < 64
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+    !value.is_empty()
+        && value.len() < 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
 }
 
 #[cfg(target_os = "linux")]
@@ -291,7 +368,11 @@ fn peer_identity(stream: &UnixStream) -> Result<PeerIdentity, WorkerUdsError> {
     if result != 0 || length as usize != std::mem::size_of::<libc::ucred>() {
         return Err(WorkerUdsError::PeerCredentialsUnavailable);
     }
-    Ok(PeerIdentity { pid: credentials.pid as u32, uid: credentials.uid, gid: credentials.gid })
+    Ok(PeerIdentity {
+        pid: credentials.pid as u32,
+        uid: credentials.uid,
+        gid: credentials.gid,
+    })
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -302,7 +383,9 @@ fn peer_identity(_stream: &UnixStream) -> Result<PeerIdentity, WorkerUdsError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker_contract::{WORKER_FRAME_MAGIC, WORKER_PROTOCOL_MAJOR, WORKER_PROTOCOL_MINOR};
+    use crate::worker_contract::{
+        WORKER_FRAME_MAGIC, WORKER_PROTOCOL_MAJOR, WORKER_PROTOCOL_MINOR,
+    };
 
     fn private_test_dir(label: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
@@ -335,8 +418,20 @@ mod tests {
         use std::thread;
         let dir = private_test_dir("valid");
         let path = dir.join("bacnet-a.sock");
-        let peer = PeerIdentity { pid: std::process::id(), uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() } };
-        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", "source:bacnet-a", peer, 1, Duration::from_secs(2)).unwrap();
+        let peer = PeerIdentity {
+            pid: std::process::id(),
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let endpoint = WorkerUdsEndpoint::bind(
+            &path,
+            "bacnet-a",
+            "source:bacnet-a",
+            peer,
+            1,
+            Duration::from_secs(2),
+        )
+        .unwrap();
         let send_path = path.clone();
         let sender = thread::spawn(move || {
             let mut stream = UnixStream::connect(send_path).unwrap();
@@ -355,8 +450,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn endpoint_decodes_telemetry_with_host_bound_source_and_generation() {
-        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
-        use crate::station_runtime::{StationRuntime, PointQuality};
+        use crate::driver_admission::{
+            test_complete_evidence, DriverAdmissionGate, DriverProtocol,
+        };
+        use crate::station_runtime::{PointQuality, StationRuntime};
         use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits, WorkerPublishOutcome};
         use std::os::unix::net::UnixStream;
         use std::thread;
@@ -367,19 +464,33 @@ mod tests {
             uid: unsafe { libc::geteuid() },
             gid: unsafe { libc::getegid() },
         };
-        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", "trusted:bacnet-site-a", peer, 1, Duration::from_secs(2)).unwrap();
+        let endpoint = WorkerUdsEndpoint::bind(
+            &path,
+            "bacnet-a",
+            "trusted:bacnet-site-a",
+            peer,
+            1,
+            Duration::from_secs(2),
+        )
+        .unwrap();
         let mut hub = WorkerIngressHub::new(WorkerIngressLimits {
             max_workers: 2,
-            per_worker: WorkerLaneLimits { max_items: 4, max_bytes: 4096 },
+            per_worker: WorkerLaneLimits {
+                max_items: 4,
+                max_bytes: 4096,
+            },
             total_items: 8,
             total_bytes: 8192,
-        }).unwrap();
+        })
+        .unwrap();
         let approval = DriverAdmissionGate::evaluate(
             "bacnet-a",
             DriverProtocol::BacnetIp,
             test_complete_evidence(),
-        ).unwrap();
-        hub.register_worker(approval, "trusted:bacnet-site-a").unwrap();
+        )
+        .unwrap();
+        hub.register_worker(approval, "trusted:bacnet-site-a")
+            .unwrap();
         let send_path = path.clone();
         let sender = thread::spawn(move || {
             let payload = br#"{"schema_version":1,"items":[{"point_id":"ahu.supply_temp","value":22.25,"quality":"GOOD","sequence":9}]}"#;
@@ -412,7 +523,12 @@ mod tests {
         assert_eq!(count, 1);
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
         runtime.start().unwrap();
-        assert_eq!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Published { worker_id: "bacnet-a".into() });
+        assert_eq!(
+            hub.publish_next(&mut runtime),
+            WorkerPublishOutcome::Published {
+                worker_id: "bacnet-a".into()
+            }
+        );
         let point = runtime.point_snapshot("ahu.supply_temp").unwrap();
         assert_eq!(point.source_id, "trusted:bacnet-site-a");
         assert_eq!(point.generation, 1);
@@ -426,7 +542,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn full_lane_does_not_commit_sequence_and_same_frame_can_retry() {
-        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::driver_admission::{
+            test_complete_evidence, DriverAdmissionGate, DriverProtocol,
+        };
         use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
         use std::os::unix::net::UnixStream;
         use std::thread;
@@ -438,7 +556,15 @@ mod tests {
             uid: unsafe { libc::geteuid() },
             gid: unsafe { libc::getegid() },
         };
-        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", "trusted:bacnet-site-a", peer, 1, Duration::from_secs(2)).unwrap();
+        let endpoint = WorkerUdsEndpoint::bind(
+            &path,
+            "bacnet-a",
+            "trusted:bacnet-site-a",
+            peer,
+            1,
+            Duration::from_secs(2),
+        )
+        .unwrap();
         let payload = br#"{"schema_version":1,"items":[{"point_id":"p1","value":1,"quality":"GOOD","sequence":1},{"point_id":"p2","value":2,"quality":"GOOD","sequence":1}]}"#;
         let mut frame_bytes = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
         frame_bytes[0..4].copy_from_slice(&WORKER_FRAME_MAGIC.to_be_bytes());
@@ -456,16 +582,22 @@ mod tests {
         let make_hub = |max_items| {
             let mut hub = WorkerIngressHub::new(WorkerIngressLimits {
                 max_workers: 2,
-                per_worker: WorkerLaneLimits { max_items, max_bytes: 4096 },
+                per_worker: WorkerLaneLimits {
+                    max_items,
+                    max_bytes: 4096,
+                },
                 total_items: 4,
                 total_bytes: 8192,
-            }).unwrap();
+            })
+            .unwrap();
             let approval = DriverAdmissionGate::evaluate(
                 "bacnet-a",
                 DriverProtocol::BacnetIp,
                 test_complete_evidence(),
-            ).unwrap();
-            hub.register_worker(approval, "trusted:bacnet-site-a").unwrap();
+            )
+            .unwrap();
+            hub.register_worker(approval, "trusted:bacnet-site-a")
+                .unwrap();
             hub
         };
         let send = |bytes: Vec<u8>, socket: PathBuf| {
@@ -494,9 +626,14 @@ mod tests {
 
         let mut recovered = make_hub(2);
         let retry_sender = send(frame_bytes, path.clone());
-        let (_, header, _, count) = endpoint.receive_and_enqueue(&mut recovered, 102, 103).unwrap();
+        let (_, header, _, count) = endpoint
+            .receive_and_enqueue(&mut recovered, 102, 103)
+            .unwrap();
         let ack = retry_sender.join().unwrap();
-        assert_eq!(validate_worker_frame(&ack).unwrap().kind, WorkerFrameKind::Ack);
+        assert_eq!(
+            validate_worker_frame(&ack).unwrap().kind,
+            WorkerFrameKind::Ack
+        );
         assert_eq!(header.sequence, 1);
         assert_eq!(count, 2);
         assert_eq!(recovered.stats().queued_items, 2);
@@ -515,7 +652,15 @@ mod tests {
             uid: unsafe { libc::geteuid() },
             gid: unsafe { libc::getegid() },
         };
-        let endpoint = WorkerUdsEndpoint::bind(&path, "worker-a", "source:worker-a", peer, 1, Duration::from_secs(1)).unwrap();
+        let endpoint = WorkerUdsEndpoint::bind(
+            &path,
+            "worker-a",
+            "source:worker-a",
+            peer,
+            1,
+            Duration::from_secs(1),
+        )
+        .unwrap();
         let metadata = fs::symlink_metadata(&path).unwrap();
         assert_eq!(metadata.mode() & 0o777, 0o600);
         drop(endpoint);
@@ -534,12 +679,23 @@ mod tests {
             uid: unsafe { libc::geteuid() },
             gid: unsafe { libc::getegid() },
         };
-        let endpoint = WorkerUdsEndpoint::bind(&path, "worker-a", "source:worker-a", expected, 1, Duration::from_secs(2)).unwrap();
+        let endpoint = WorkerUdsEndpoint::bind(
+            &path,
+            "worker-a",
+            "source:worker-a",
+            expected,
+            1,
+            Duration::from_secs(2),
+        )
+        .unwrap();
         let send_path = path.clone();
         let sender = thread::spawn(move || {
             let _stream = UnixStream::connect(send_path).unwrap();
         });
-        assert!(matches!(endpoint.receive_one(), Err(WorkerUdsError::PeerIdentityMismatch { .. })));
+        assert!(matches!(
+            endpoint.receive_one(),
+            Err(WorkerUdsError::PeerIdentityMismatch { .. })
+        ));
         sender.join().unwrap();
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();
@@ -548,14 +704,22 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn endpoint_rejects_non_private_parent_directory() {
-        let path = std::env::temp_dir().join(format!("avic-uds-insecure-{}.sock", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("avic-uds-insecure-{}.sock", std::process::id()));
         let peer = PeerIdentity {
             pid: std::process::id(),
             uid: unsafe { libc::geteuid() },
             gid: unsafe { libc::getegid() },
         };
         assert!(matches!(
-            WorkerUdsEndpoint::bind(&path, "worker-a", "source:worker-a", peer, 1, Duration::from_secs(1)),
+            WorkerUdsEndpoint::bind(
+                &path,
+                "worker-a",
+                "source:worker-a",
+                peer,
+                1,
+                Duration::from_secs(1)
+            ),
             Err(WorkerUdsError::Io(_))
         ));
     }
@@ -565,8 +729,20 @@ mod tests {
     fn idle_endpoint_has_a_bounded_accept_deadline() {
         let dir = private_test_dir("timeout");
         let path = dir.join("bacnet-a.sock");
-        let peer = PeerIdentity { pid: std::process::id(), uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() } };
-        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", "source:bacnet-a", peer, 1, Duration::from_millis(20)).unwrap();
+        let peer = PeerIdentity {
+            pid: std::process::id(),
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let endpoint = WorkerUdsEndpoint::bind(
+            &path,
+            "bacnet-a",
+            "source:bacnet-a",
+            peer,
+            1,
+            Duration::from_millis(20),
+        )
+        .unwrap();
         let started = std::time::Instant::now();
         assert_eq!(endpoint.receive_one(), Err(WorkerUdsError::AcceptTimeout));
         assert!(started.elapsed() < Duration::from_secs(1));
@@ -586,7 +762,15 @@ mod tests {
             uid: unsafe { libc::geteuid() },
             gid: unsafe { libc::getegid() },
         };
-        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", "source:bacnet-a", peer, 1, Duration::from_secs(2)).unwrap();
+        let endpoint = WorkerUdsEndpoint::bind(
+            &path,
+            "bacnet-a",
+            "source:bacnet-a",
+            peer,
+            1,
+            Duration::from_secs(2),
+        )
+        .unwrap();
         let send = |socket: PathBuf| {
             thread::spawn(move || {
                 let mut stream = UnixStream::connect(socket).unwrap();
@@ -599,7 +783,9 @@ mod tests {
         send(path.clone()).join().unwrap();
         assert!(matches!(
             endpoint.receive_one(),
-            Err(WorkerUdsError::Session(WorkerSessionError::ReplayOrOutOfOrder { .. }))
+            Err(WorkerUdsError::Session(
+                WorkerSessionError::ReplayOrOutOfOrder { .. }
+            ))
         ));
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();
@@ -612,15 +798,30 @@ mod tests {
         use std::thread;
         let dir = private_test_dir("mismatch");
         let path = dir.join("bacnet-a.sock");
-        let peer = PeerIdentity { pid: std::process::id(), uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() } };
-        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", "source:bacnet-a", peer, 1, Duration::from_secs(2)).unwrap();
+        let peer = PeerIdentity {
+            pid: std::process::id(),
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let endpoint = WorkerUdsEndpoint::bind(
+            &path,
+            "bacnet-a",
+            "source:bacnet-a",
+            peer,
+            1,
+            Duration::from_secs(2),
+        )
+        .unwrap();
         let send_path = path.clone();
         let sender = thread::spawn(move || {
             let mut stream = UnixStream::connect(send_path).unwrap();
             use std::io::Write;
             stream.write_all(&frame("modbus-b")).unwrap();
         });
-        assert!(matches!(endpoint.receive_one(), Err(WorkerUdsError::WorkerIdMismatch { .. })));
+        assert!(matches!(
+            endpoint.receive_one(),
+            Err(WorkerUdsError::WorkerIdMismatch { .. })
+        ));
         sender.join().unwrap();
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();

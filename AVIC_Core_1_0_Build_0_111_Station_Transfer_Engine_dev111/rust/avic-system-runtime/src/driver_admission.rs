@@ -49,13 +49,22 @@ impl DriverAdmissionEvidence {
             (self.resource_isolation, "resource_isolation"),
             (self.fairness_verified, "fairness_verified"),
             (self.fault_isolation_verified, "fault_isolation_verified"),
-            (self.sequence_generation_verified, "sequence_generation_verified"),
+            (
+                self.sequence_generation_verified,
+                "sequence_generation_verified",
+            ),
             (self.quality_mapping_verified, "quality_mapping_verified"),
-            (self.exclusive_lifecycle_verified, "exclusive_lifecycle_verified"),
+            (
+                self.exclusive_lifecycle_verified,
+                "exclusive_lifecycle_verified",
+            ),
             (self.observability_verified, "observability_verified"),
             (self.ci_acceptance_passed, "ci_acceptance_passed"),
         ];
-        checks.into_iter().filter_map(|(passed, name)| (!passed).then_some(name)).collect()
+        checks
+            .into_iter()
+            .filter_map(|(passed, name)| (!passed).then_some(name))
+            .collect()
     }
 }
 
@@ -68,8 +77,12 @@ pub struct DriverAdmissionApproval {
 }
 
 impl DriverAdmissionApproval {
-    pub fn worker_id(&self) -> &str { &self.worker_id }
-    pub fn protocol(&self) -> &DriverProtocol { &self.protocol }
+    pub fn worker_id(&self) -> &str {
+        &self.worker_id
+    }
+    pub fn protocol(&self) -> &DriverProtocol {
+        &self.protocol
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,7 +118,9 @@ impl DriverAdmissionGate {
         let worker_id = worker_id.into();
         if worker_id.trim().is_empty()
             || worker_id.len() >= 64
-            || !worker_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+            || !worker_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
         {
             return Err(DriverAdmissionError::InvalidWorkerId);
         }
@@ -113,7 +128,10 @@ impl DriverAdmissionGate {
         if !missing.is_empty() {
             return Err(DriverAdmissionError::MissingEvidence(missing));
         }
-        Ok(DriverAdmissionApproval { worker_id, protocol })
+        Ok(DriverAdmissionApproval {
+            worker_id,
+            protocol,
+        })
     }
 }
 
@@ -142,17 +160,16 @@ mod tests {
             "bacnet-site-a",
             DriverProtocol::BacnetIp,
             DriverAdmissionEvidence::default(),
-        ).unwrap_err();
+        )
+        .unwrap_err();
         assert!(matches!(error, DriverAdmissionError::MissingEvidence(gaps) if gaps.len() == 10));
     }
 
     #[test]
     fn approval_is_scoped_to_one_worker_and_protocol() {
-        let approval = DriverAdmissionGate::evaluate(
-            "modbus-site-a",
-            DriverProtocol::ModbusTcp,
-            complete(),
-        ).unwrap();
+        let approval =
+            DriverAdmissionGate::evaluate("modbus-site-a", DriverProtocol::ModbusTcp, complete())
+                .unwrap();
         assert_eq!(approval.worker_id(), "modbus-site-a");
         assert_eq!(approval.protocol(), &DriverProtocol::ModbusTcp);
     }
@@ -171,7 +188,9 @@ mod tests {
         evidence.ci_acceptance_passed = false;
         assert_eq!(
             DriverAdmissionGate::evaluate("knx-edge", DriverProtocol::KnxXknx, evidence),
-            Err(DriverAdmissionError::MissingEvidence(vec!["ci_acceptance_passed"]))
+            Err(DriverAdmissionError::MissingEvidence(vec![
+                "ci_acceptance_passed"
+            ]))
         );
     }
 }

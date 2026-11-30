@@ -169,7 +169,8 @@ pub fn validate_worker_frame(frame: &[u8]) -> Result<WorkerFrameHeader, WorkerFr
     if matches!(
         kind,
         WorkerFrameKind::TelemetryBatch | WorkerFrameKind::Ack | WorkerFrameKind::Nack
-    ) && correlation_id == 0 {
+    ) && correlation_id == 0
+    {
         return Err(WorkerFrameError::InvalidMessageShape);
     }
 

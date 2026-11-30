@@ -36,15 +36,26 @@ impl WorkerSessionGuard {
         let worker_id = worker_id.into();
         if worker_id.trim().is_empty()
             || worker_id.len() >= 64
-            || !worker_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+            || !worker_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
         {
             return Err(WorkerSessionError::InvalidWorkerId);
         }
-        if generation == 0 { return Err(WorkerSessionError::InvalidGeneration); }
-        Ok(Self { worker_id, generation, last_sequence: 0 })
+        if generation == 0 {
+            return Err(WorkerSessionError::InvalidGeneration);
+        }
+        Ok(Self {
+            worker_id,
+            generation,
+            last_sequence: 0,
+        })
     }
 
-    pub fn preview(&self, frame: &WorkerFrameHeader) -> Result<SequenceAcceptance, WorkerSessionError> {
+    pub fn preview(
+        &self,
+        frame: &WorkerFrameHeader,
+    ) -> Result<SequenceAcceptance, WorkerSessionError> {
         if frame.worker_id != self.worker_id {
             return Err(WorkerSessionError::WorkerIdentityMismatch {
                 expected: self.worker_id.clone(),
@@ -57,7 +68,9 @@ impl WorkerSessionGuard {
                 actual: frame.station_generation,
             });
         }
-        if frame.sequence == 0 { return Err(WorkerSessionError::InvalidSequence); }
+        if frame.sequence == 0 {
+            return Err(WorkerSessionError::InvalidSequence);
+        }
         if frame.sequence <= self.last_sequence {
             return Err(WorkerSessionError::ReplayOrOutOfOrder {
                 last_accepted: self.last_sequence,
@@ -73,13 +86,19 @@ impl WorkerSessionGuard {
     }
 
     /// Commit only after the downstream bounded queue accepts the complete frame.
-    pub fn commit(&mut self, frame: &WorkerFrameHeader) -> Result<SequenceAcceptance, WorkerSessionError> {
+    pub fn commit(
+        &mut self,
+        frame: &WorkerFrameHeader,
+    ) -> Result<SequenceAcceptance, WorkerSessionError> {
         let acceptance = self.preview(frame)?;
         self.last_sequence = frame.sequence;
         Ok(acceptance)
     }
 
-    pub fn accept(&mut self, frame: &WorkerFrameHeader) -> Result<SequenceAcceptance, WorkerSessionError> {
+    pub fn accept(
+        &mut self,
+        frame: &WorkerFrameHeader,
+    ) -> Result<SequenceAcceptance, WorkerSessionError> {
         self.commit(frame)
     }
 
@@ -96,8 +115,12 @@ impl WorkerSessionGuard {
         Ok(())
     }
 
-    pub fn generation(&self) -> u64 { self.generation }
-    pub fn last_sequence(&self) -> u64 { self.last_sequence }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub fn last_sequence(&self) -> u64 {
+        self.last_sequence
+    }
 }
 
 #[cfg(test)]
@@ -120,10 +143,18 @@ mod tests {
     #[test]
     fn accepts_monotonic_sequence_and_reports_gaps() {
         let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
-        assert_eq!(guard.accept(&frame("bacnet-a", 7, 1)), Ok(SequenceAcceptance { gap: None }));
+        assert_eq!(
+            guard.accept(&frame("bacnet-a", 7, 1)),
+            Ok(SequenceAcceptance { gap: None })
+        );
         assert_eq!(
             guard.accept(&frame("bacnet-a", 7, 4)),
-            Ok(SequenceAcceptance { gap: Some(SequenceGap { first_missing: 2, last_missing: 3 }) })
+            Ok(SequenceAcceptance {
+                gap: Some(SequenceGap {
+                    first_missing: 2,
+                    last_missing: 3
+                })
+            })
         );
         assert_eq!(guard.last_sequence(), 4);
     }
@@ -134,18 +165,30 @@ mod tests {
         guard.accept(&frame("bacnet-a", 7, 3)).unwrap();
         assert_eq!(
             guard.accept(&frame("bacnet-a", 7, 3)),
-            Err(WorkerSessionError::ReplayOrOutOfOrder { last_accepted: 3, received: 3 })
+            Err(WorkerSessionError::ReplayOrOutOfOrder {
+                last_accepted: 3,
+                received: 3
+            })
         );
-        assert!(matches!(guard.accept(&frame("bacnet-a", 7, 2)), Err(WorkerSessionError::ReplayOrOutOfOrder { .. })));
+        assert!(matches!(
+            guard.accept(&frame("bacnet-a", 7, 2)),
+            Err(WorkerSessionError::ReplayOrOutOfOrder { .. })
+        ));
     }
 
     #[test]
     fn rejects_wrong_worker_and_stale_generation() {
         let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
-        assert!(matches!(guard.accept(&frame("modbus-b", 7, 1)), Err(WorkerSessionError::WorkerIdentityMismatch { .. })));
+        assert!(matches!(
+            guard.accept(&frame("modbus-b", 7, 1)),
+            Err(WorkerSessionError::WorkerIdentityMismatch { .. })
+        ));
         assert_eq!(
             guard.accept(&frame("bacnet-a", 6, 1)),
-            Err(WorkerSessionError::StaleGeneration { expected: 7, actual: 6 })
+            Err(WorkerSessionError::StaleGeneration {
+                expected: 7,
+                actual: 6
+            })
         );
     }
 
@@ -155,8 +198,17 @@ mod tests {
         guard.accept(&frame("bacnet-a", 7, 12)).unwrap();
         guard.advance_generation(8).unwrap();
         assert_eq!(guard.last_sequence(), 0);
-        assert!(matches!(guard.accept(&frame("bacnet-a", 7, 13)), Err(WorkerSessionError::StaleGeneration { .. })));
-        assert_eq!(guard.accept(&frame("bacnet-a", 8, 1)), Ok(SequenceAcceptance { gap: None }));
-        assert!(matches!(guard.advance_generation(8), Err(WorkerSessionError::GenerationMustIncrease { .. })));
+        assert!(matches!(
+            guard.accept(&frame("bacnet-a", 7, 13)),
+            Err(WorkerSessionError::StaleGeneration { .. })
+        ));
+        assert_eq!(
+            guard.accept(&frame("bacnet-a", 8, 1)),
+            Ok(SequenceAcceptance { gap: None })
+        );
+        assert!(matches!(
+            guard.advance_generation(8),
+            Err(WorkerSessionError::GenerationMustIncrease { .. })
+        ));
     }
 }
