@@ -7,6 +7,7 @@
 
 - Windows-only `host_control_named_pipe` module.
 - Local pipe name validation with fixed AVIC prefix; remote UNC names rejected.
+- Runtime Host process TokenUser SID is checked against configured Host SID before binding.
 - DACL generated from explicit Host service user SID + AVIC Core client user SID allowlist.
 - First instance protection via `FILE_FLAG_FIRST_PIPE_INSTANCE`.
 - Remote clients rejected via `PIPE_REJECT_REMOTE_CLIENTS`.
