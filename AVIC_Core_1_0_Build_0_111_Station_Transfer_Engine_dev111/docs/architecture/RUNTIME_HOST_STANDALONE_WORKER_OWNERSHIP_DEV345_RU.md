@@ -19,7 +19,7 @@ Supervisor остаётся Control Plane. Он не становится мар
 - Host Control API v2 добавляет start_worker / stop_worker. В запросе разрешён только зарегистрированный worker_id; executable, args, digest, scope и конфигурацию нельзя передать через IPC.
 - Trusted Worker Registry загружается один раз при старте, проверяется по SHA-256, строгой JSON-схеме, защищённым Unix permissions, путям внутри worker_root, executable digest и runtime profile.
 - Runtime profiles: native_c и python_xknx. Python XKNX запускается через закреплённый venv interpreter с -I -m module, а не притворяется C Worker.
-- Worker startup staged: initialize → configure → start; ответы коррелируются, проверяются IPC contract/version и RUNNING status. Startup deadline контролируется Supervisor watchdog.
+- Worker startup staged: initialize (Supervisor READY v1: handshake_version + catalog driver_id) → configure → start; ответы коррелируются, READY payload сверяется с trusted WorkerIdentity/capabilities, затем проверяется RUNNING. Production registry Workers не могут downgrade до legacy initialized. Legacy initialized оставлен только для unregistered compatibility/test Workers. Startup deadline контролируется Supervisor watchdog.
 - Watchdog выполняется в единственном Supervisor owner thread с периодом до 100 ms при idle.
 - Критические watchdog events дописываются в watchdog-events.jsonl с sync_data; ошибка журнала диагностируется и не блокирует recovery.
 - SIGTERM/SIGINT на Linux и console control events на Windows запускают штатное завершение Host; Supervisor останавливает принадлежащие ему process trees.
