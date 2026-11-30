@@ -14,7 +14,7 @@ use serde_json::json;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,13 +28,19 @@ const MAX_CONNECTION_WORKERS: usize = 32;
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UdsPeerCredentials {
+    pub uid: u32,
+    pub gid: u32,
+}
+
 pub struct UdsHostControlConfig {
     /// Absolute path inside a dedicated, non-symlink runtime directory.
     pub socket_path: PathBuf,
     /// Expected owner UID of the protected runtime directory and socket.
     pub host_uid: u32,
-    /// Explicit allowlist of Core service UIDs accepted as peers.
-    pub allowed_peer_uids: Vec<u32>,
+    /// Exact UID/GID allowlist for authorized Core service peers.
+    pub allowed_peers: Vec<UdsPeerCredentials>,
     /// Fixed number of connection worker threads (1..=32).
     pub connection_workers: usize,
     /// Absolute deadline for reading, dispatching and writing one request.
@@ -48,7 +54,7 @@ impl UdsHostControlConfig {
         {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "UDS path must be absolute and contain no parent traversal"));
         }
-        if self.allowed_peer_uids.is_empty() {
+        if self.allowed_peers.is_empty() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "UDS peer UID allowlist must not be empty"));
         }
         if !(1..=MAX_CONNECTION_WORKERS).contains(&self.connection_workers) {
@@ -109,40 +115,47 @@ impl UdsHostControlServer {
             io::Error::new(io::ErrorKind::InvalidInput, "UDS socket parent directory is missing")
         })?;
         let canonical_parent = fs::canonicalize(parent)?;
-        if canonical_parent != parent {
+        if canonical_parent.as_path() != parent {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS runtime directory path must not traverse symlinks"));
         }
         let parent_metadata = fs::symlink_metadata(parent)?;
         if !parent_metadata.file_type().is_dir()
             || parent_metadata.file_type().is_symlink()
             || parent_metadata.uid() != config.host_uid
-            || parent_metadata.mode() & 0o077 != 0
+            || parent_metadata.mode() & 0o777 != 0o700
         {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS runtime directory must be a real directory owned by Host UID with mode 0700"));
         }
-        if fs::symlink_metadata(&config.socket_path).is_ok() {
-            return Err(io::Error::new(io::ErrorKind::AddrInUse, "UDS socket path already exists; refusing unsafe stale-path cleanup"));
+        match fs::symlink_metadata(&config.socket_path) {
+            Ok(_) => return Err(io::Error::new(io::ErrorKind::AddrInUse, "UDS socket path already exists; refusing unsafe stale-path cleanup")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
 
         let listener = UnixListener::bind(&config.socket_path)?;
+        let created = fs::symlink_metadata(&config.socket_path)?;
+        let guard = SocketPathGuard {
+            path: config.socket_path.clone(),
+            identity: SocketIdentity {
+                device: created.dev(),
+                inode: created.ino(),
+                uid: created.uid(),
+            },
+        };
+        // Construct the inode guard immediately after bind so every later
+        // setup/verification error cleans up only the socket we created.
         fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o600))?;
         let metadata = fs::symlink_metadata(&config.socket_path)?;
         if !metadata.file_type().is_socket()
             || metadata.uid() != config.host_uid
+            || metadata.dev() != created.dev()
+            || metadata.ino() != created.ino()
             || metadata.mode() & 0o777 != 0o600
         {
-            let _ = fs::remove_file(&config.socket_path);
+            drop(guard);
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS socket owner/type/mode verification failed"));
         }
         listener.set_nonblocking(true)?;
-        let guard = SocketPathGuard {
-            path: config.socket_path.clone(),
-            identity: SocketIdentity {
-                device: metadata.dev(),
-                inode: metadata.ino(),
-                uid: metadata.uid(),
-            },
-        };
         Ok(Self {
             listener,
             _socket_guard: guard,
@@ -198,8 +211,11 @@ impl UdsHostControlServer {
         while !shutdown.load(Ordering::Acquire) {
             match self.listener.accept() {
                 Ok((stream, _address)) => {
-                    let peer_uid = peer_uid(&stream)?;
-                    if !self.config.allowed_peer_uids.contains(&peer_uid) {
+                    let peer = match peer_credentials(&stream) {
+                        Ok(peer) => peer,
+                        Err(_) => { drop(stream); continue; }
+                    };
+                    if !self.config.allowed_peers.contains(&peer) {
                         drop(stream);
                         continue;
                     }
@@ -317,7 +333,7 @@ fn error_response(request_id: &str, code: &str) -> Vec<u8> {
     .unwrap_or_else(|_| b"{}".to_vec())
 }
 
-fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+fn peer_credentials(stream: &UnixStream) -> io::Result<UdsPeerCredentials> {
     let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
     let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
     // SAFETY: credentials and length are valid writable buffers for SO_PEERCRED.
@@ -336,7 +352,7 @@ fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
     if length as usize != std::mem::size_of::<libc::ucred>() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected SO_PEERCRED size"));
     }
-    Ok(credentials.uid)
+    Ok(UdsPeerCredentials { uid: credentials.uid, gid: credentials.gid })
 }
 
 struct DeadlineIo<'a> {
@@ -411,8 +427,6 @@ mod tests {
     use super::*;
     use crate::host_control_runtime::HostControlRuntime;
     use std::os::unix::fs::DirBuilderExt;
-    use std::os::unix::net::UnixStream;
-    use std::sync::atomic::AtomicBool;
     use std::time::SystemTime;
 
     fn test_directory(name: &str) -> PathBuf {
@@ -434,7 +448,7 @@ mod tests {
         UdsHostControlConfig {
             socket_path: directory.join("runtime.sock"),
             host_uid: unsafe { libc::geteuid() },
-            allowed_peer_uids: vec![unsafe { libc::geteuid() }],
+            allowed_peers: vec![UdsPeerCredentials { uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() } }],
             connection_workers: 2,
             request_timeout: Duration::from_secs(2),
         }
