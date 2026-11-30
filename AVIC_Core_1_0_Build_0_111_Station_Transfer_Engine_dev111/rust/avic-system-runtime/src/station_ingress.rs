@@ -1,5 +1,9 @@
 //! Bounded, loss-explicit telemetry ingress for the Rust Station Runtime.
 //!
+//! This is a single-source/local queue primitive only. It MUST NOT multiplex
+//! multiple Driver Workers. Multi-Worker telemetry must use worker_ingress::WorkerIngressHub,
+//! which provides independent per-Worker lanes and fair scheduling.
+//!
 //! This queue accepts PointValue telemetry only. Physical commands, ownership
 //! changes and other non-lossy control events have no API in this module and
 //! must use their separately versioned, non-lossy command/control path.
