@@ -310,8 +310,7 @@ fn run_as_windows_service() -> io::Result<()> {
 #[cfg(windows)]
 unsafe extern "system" fn windows_service_main(_: u32, _: *mut windows_sys::core::PWSTR) {
     use windows_sys::Win32::System::Services::{
-        RegisterServiceCtrlHandlerExW, SetServiceStatus, SERVICE_ACCEPT_SHUTDOWN,
-        SERVICE_ACCEPT_STOP, SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS,
+        RegisterServiceCtrlHandlerExW, SetServiceStatus, SERVICE_START_PENDING, SERVICE_STATUS,
         SERVICE_STOPPED, SERVICE_WIN32_OWN_PROCESS,
     };
     IS_WINDOWS_SERVICE.store(true, Ordering::Release);
