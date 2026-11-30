@@ -109,7 +109,7 @@ impl WorkerRegistry {
             let item = entry.as_object().ok_or_else(|| invalid("worker entry must be an object"))?;
             require_exact_keys(item, &[
                 "id", "runtime_profile", "executable", "executable_sha256", "args",
-                "scope", "identity", "restart"
+                "scope", "identity", "worker_config", "restart"
             ])?;
             let id = string(item, "id", 128)?;
             if id.trim().is_empty() || workers.contains_key(&id) {
@@ -149,6 +149,15 @@ impl WorkerRegistry {
                 args.push(arg.into());
             }
             validate_profile(runtime_profile, &executable, &args)?;
+            let initial_config = item.get("worker_config")
+                .filter(|value| value.is_object())
+                .cloned()
+                .ok_or_else(|| invalid("worker_config must be a JSON object"))?;
+            let config_bytes = serde_json::to_vec(&initial_config)
+                .map_err(|_| invalid("worker_config cannot be serialized"))?;
+            if config_bytes.len() > 256 * 1024 || contains_secret_key(&initial_config) {
+                return Err(permission("worker_config exceeds 256 KiB or contains a secret field; use SecretStore references"));
+            }
 
             let scope_value = item.get("scope").and_then(|v| v.as_object())
                 .ok_or_else(|| invalid("scope must be an object"))?;
@@ -210,6 +219,7 @@ impl WorkerRegistry {
                 expected_scope: scope,
                 expected_identity: identity,
                 args,
+                initial_config,
                 restart,
             };
             workers.insert(id, RegisteredWorker { spec, runtime_profile });
@@ -231,6 +241,21 @@ impl WorkerRegistry {
 
     pub fn is_empty(&self) -> bool {
         self.workers.is_empty()
+    }
+}
+
+fn contains_secret_key(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(object) => object.iter().any(|(key, item)| {
+            let normalized: String = key.chars().filter(|ch| ch.is_ascii_alphanumeric())
+                .flat_map(char::to_lowercase).collect();
+            let sensitive = ["password", "passwd", "secret", "token", "privatekey",
+                "credential", "apikey", "clientkey", "tlskey", "authorization"]
+                .iter().any(|part| normalized.contains(part));
+            sensitive || contains_secret_key(item)
+        }),
+        serde_json::Value::Array(items) => items.iter().any(contains_secret_key),
+        _ => false,
     }
 }
 
