@@ -502,7 +502,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn dispatcher_journal_failure_signals_shutdown_and_rejects_new_commands() {
-        let mut journal = OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let journal = OpenOptions::new().write(true).open("/dev/full").unwrap();
         let signal = Arc::new(AtomicBool::new(false));
         let thread_signal = Arc::clone(&signal);
         let (sender, receiver) = mpsc::sync_channel(HOST_CONTROL_QUEUE_CAPACITY);
@@ -529,9 +529,11 @@ mod tests {
             signal.load(Ordering::Acquire),
             "journal failure must signal the Host transport to shut down"
         );
-        assert_eq!(
-            client.submit(b"{} ".to_vec()).unwrap_err(),
-            HostControlSubmitError::ServiceStopped,
+        assert!(
+            matches!(
+                client.submit(b"{} ".to_vec()),
+                Err(HostControlSubmitError::ServiceStopped)
+            ),
             "dispatcher must stop accepting commands after journal failure"
         );
     }
