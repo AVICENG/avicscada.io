@@ -315,3 +315,15 @@ Rust CI на том же commit #46483188702:
 ACK здесь означает только admission в Host ingress lane. Клиент не интерпретирует его как device readback или выполнение команды.
 
 **Ограничения текущего среза:** Linux only; Windows Named Pipe client/server Data Plane отсутствуют; не проведён end-to-end тест с настоящим Rust `WorkerUdsEndpoint`; нет автоматической retry/backoff политики и durable receipt; production C Worker не переключён. До всех перечисленных acceptance этот транспорт не допускается к production worker.
+
+
+## Linux UDS client acceptance — CI #46484409751
+
+На commit `3c5d29ad7080e9e3a107de7268591ef9f6c701ca`:
+- Linux codec + UDS client: 2/2 CTest passed;
+- Linux ASan/UBSan: PASS;
+- Windows codec build + tests: PASS.
+
+UDS mock-peer acceptance проверяет ACK, NACK и код отказа, response correlation mismatch, peer PID mismatch и I/O timeout. Peer identity проверяется через kernel SO_PEERCRED; socket file — по типу, owner UID и private mode.
+
+Ограничение: это fork-based mock peer, не end-to-end с Rust `WorkerUdsEndpoint`. Реальную Rust↔C интеграцию, Windows Named Pipe transport, reconnect/retry policy, production C Worker migration и field acceptance ещё предстоит выполнить.

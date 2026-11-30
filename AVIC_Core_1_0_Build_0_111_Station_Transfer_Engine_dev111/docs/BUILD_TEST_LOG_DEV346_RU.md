@@ -424,3 +424,21 @@ CI Rust run #424 (ID `46477196930`) был запущен на предшест�
 - caller-retained exact frame bytes для безопасного повтора после timeout.
 
 Добавлены fork-based mock-server tests для ACK, NACK, несовпадающего correlation_id, неверной peer identity и I/O timeout. В момент записи acceptance ещё не завершён. Windows Named Pipe, реальная связка с Rust endpoint и production Worker migration не реализованы.
+
+
+## DEV346 — Linux UDS client CI acceptance
+
+Проверенный code commit: `3c5d29ad7080e9e3a107de7268591ef9f6c701ca`.
+
+**Worker Data Plane SDK CI #46484409751 — SUCCESS**
+- Linux: codec + UDS client CTest 2/2 PASS;
+- Linux ASan/UBSan: PASS;
+- Windows: codec build + CTest PASS (UDS client Linux-only).
+
+UDS test scenarios: ACK, NACK/error code, response correlation mismatch, peer PID mismatch, bounded I/O timeout. Исправлена очистка socket path после сценария peer identity rejection.
+
+**Rust Supervisor CI #46484409739 — SUCCESS**
+- Linux: 146 passed, Clippy `-D warnings` PASS, rustfmt PASS;
+- Windows: 130 passed, Clippy `-D warnings` PASS, rustfmt PASS.
+
+**Не пройдено/не реализовано:** end-to-end Rust UDS endpoint integration; Windows Named Pipe Data Plane; автоматический reconnect/backoff; durable ACK receipt; C Worker migration; real device acceptance. C Worker продолжает legacy stdio Host Control. Core CI полного PR HEAD остаётся pending из-за предыдущего долгого Core matrix run; общий Core CI PASS не заявляется.
