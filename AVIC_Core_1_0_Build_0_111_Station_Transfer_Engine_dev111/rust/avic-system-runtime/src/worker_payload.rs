@@ -34,8 +34,10 @@ pub fn decode_telemetry_batch(
     receive_timestamp_ns: u64,
     server_timestamp_ns: u64,
 ) -> Result<Vec<(String, PointValue)>, WorkerPayloadError> {
-    if source_id.trim().is_empty() || generation == 0
-        || receive_timestamp_ns == 0 || server_timestamp_ns == 0
+    if source_id.trim().is_empty()
+        || generation == 0
+        || receive_timestamp_ns == 0
+        || server_timestamp_ns < receive_timestamp_ns
     {
         return Err(WorkerPayloadError::InvalidHostTimestamp);
     }
@@ -51,7 +53,10 @@ pub fn decode_telemetry_batch(
     }
     let items = object.get("items").and_then(Value::as_array)
         .ok_or(WorkerPayloadError::InvalidItems)?;
-    if items.is_empty() || items.len() > WORKER_TELEMETRY_MAX_ITEMS {
+    if items.is_empty() {
+        return Err(WorkerPayloadError::InvalidItems);
+    }
+    if items.len() > WORKER_TELEMETRY_MAX_ITEMS {
         return Err(WorkerPayloadError::TooManyItems);
     }
 
