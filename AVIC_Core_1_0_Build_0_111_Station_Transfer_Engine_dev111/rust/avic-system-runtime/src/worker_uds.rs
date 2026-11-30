@@ -9,6 +9,7 @@ use crate::worker_contract::{validate_worker_frame, WorkerFrameError, WorkerFram
 use crate::worker_session::{SequenceAcceptance, WorkerSessionError, WorkerSessionGuard};
 use crate::worker_payload::{decode_telemetry_batch, WorkerPayloadError};
 use crate::station_runtime::PointValue;
+use crate::worker_ingress::{WorkerIngressError, WorkerIngressHub, WorkerPoint};
 use std::fs;
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
@@ -41,6 +42,7 @@ pub enum WorkerUdsError {
     Frame(WorkerFrameError),
     Session(WorkerSessionError),
     Payload(WorkerPayloadError),
+    Ingress(WorkerIngressError),
 }
 
 impl From<io::Error> for WorkerUdsError {
@@ -67,6 +69,7 @@ pub struct WorkerUdsEndpoint {
     expected_peer: PeerIdentity,
     io_timeout: Duration,
     session_guard: Mutex<WorkerSessionGuard>,
+    receive_lock: Mutex<()>,
 }
 
 impl WorkerUdsEndpoint {
@@ -119,12 +122,18 @@ impl WorkerUdsEndpoint {
             let _ = fs::remove_file(&path);
             return Err(WorkerUdsError::Io(error.to_string()));
         }
-        Ok(Self { worker_id, source_id, path, listener, expected_peer, io_timeout, session_guard: Mutex::new(session_guard) })
+        Ok(Self { worker_id, source_id, path, listener, expected_peer, io_timeout, session_guard: Mutex::new(session_guard), receive_lock: Mutex::new(()) })
     }
 
     /// Accept one connection, authenticate kernel-reported peer credentials,
     /// read exactly one bounded frame and validate its Worker binding.
     pub fn receive_one(&self) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, Vec<u8>), WorkerUdsError> {
+        let _serial = self.receive_lock.lock()
+            .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
+        self.receive_one_unlocked()
+    }
+
+    fn receive_one_unlocked(&self) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, Vec<u8>), WorkerUdsError> {
         let deadline = std::time::Instant::now() + self.io_timeout;
         let (mut stream, _) = loop {
             match self.listener.accept() {
@@ -162,7 +171,7 @@ impl WorkerUdsEndpoint {
         }
         let acceptance = self.session_guard.lock()
             .map_err(|_| WorkerUdsError::Io("Worker session guard poisoned".into()))?
-            .accept(&parsed)
+            .preview(&parsed)
             .map_err(WorkerUdsError::Session)?;
         Ok((actual, parsed, acceptance, frame))
     }
@@ -172,7 +181,9 @@ impl WorkerUdsEndpoint {
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
     ) -> Result<ReceivedTelemetryBatch, WorkerUdsError> {
-        let (peer, header, sequence, frame) = self.receive_one()?;
+        let _serial = self.receive_lock.lock()
+            .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
+        let (peer, header, sequence, frame) = self.receive_one_unlocked()?;
         if header.kind != WorkerFrameKind::TelemetryBatch {
             return Err(WorkerUdsError::NotTelemetryBatch);
         }
@@ -184,6 +195,40 @@ impl WorkerUdsEndpoint {
             server_timestamp_ns,
         ).map_err(WorkerUdsError::Payload)?;
         Ok(ReceivedTelemetryBatch { peer, header, sequence, points })
+    }
+
+    /// Atomically enqueue a complete telemetry batch and only then commit
+    /// its frame sequence. If any quota/identity check fails, the sequence is
+    /// not advanced, allowing the Worker to retry the same frame.
+    pub fn receive_and_enqueue(
+        &self,
+        hub: &mut WorkerIngressHub,
+        receive_timestamp_ns: u64,
+        server_timestamp_ns: u64,
+    ) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, usize), WorkerUdsError> {
+        let _serial = self.receive_lock.lock()
+            .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
+        let (peer, header, sequence, frame) = self.receive_one_unlocked()?;
+        if header.kind != WorkerFrameKind::TelemetryBatch {
+            return Err(WorkerUdsError::NotTelemetryBatch);
+        }
+        let decoded = decode_telemetry_batch(
+            &frame[WORKER_HEADER_SIZE..],
+            &self.source_id,
+            header.station_generation,
+            receive_timestamp_ns,
+            server_timestamp_ns,
+        ).map_err(WorkerUdsError::Payload)?;
+        let count = decoded.len();
+        let items = decoded.into_iter()
+            .map(|(point_id, point)| WorkerPoint { point_id, point })
+            .collect();
+        hub.enqueue_batch(&self.worker_id, items).map_err(WorkerUdsError::Ingress)?;
+        self.session_guard.lock()
+            .map_err(|_| WorkerUdsError::Io("Worker session guard poisoned".into()))?
+            .commit(&header)
+            .map_err(WorkerUdsError::Session)?;
+        Ok((peer, header, sequence, count))
     }
 
     pub fn worker_id(&self) -> &str { &self.worker_id }
