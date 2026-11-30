@@ -14,7 +14,8 @@
 - Watchdog events записываются в JSONL journal.
 - Linux UDS permission model расширена для отдельной Core group: directory 0710, socket 0660 плюс SO_PEERCRED.
 - Python Linux client получил v2 lifecycle methods и unit tests.
-- Linux signal/Windows console shutdown hooks.
+- Linux SIGTERM/SIGINT and native Windows SCM STOP/SHUTDOWN handling; Windows console mode remains available via --console.
+- Trusted autostart/critical policy allows Host to restore configured Workers after Host/service restart.
 
 ## Проверки
 
