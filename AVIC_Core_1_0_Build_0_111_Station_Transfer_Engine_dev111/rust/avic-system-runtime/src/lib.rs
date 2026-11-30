@@ -5,6 +5,7 @@
 //! Protocol IPC remains an explicit, separately versioned contract.
 
 mod epoch;
+pub mod host_control;
 pub mod ipc;
 pub mod lifecycle;
 mod process_host;
@@ -1785,6 +1786,13 @@ impl WorkerSupervisor {
         worker.heartbeat_nonce = Some(nonce);
         worker.next_heartbeat_at = None;
         Ok(true)
+    }
+
+    /// Return a stable, sorted snapshot of every registered worker.
+    /// Status polling is performed by the single Supervisor owner.
+    pub fn list_statuses(&mut self) -> Result<Vec<WorkerStatus>, SupervisorError> {
+        let ids: Vec<String> = self.workers.keys().cloned().collect();
+        ids.into_iter().map(|id| self.status(&id)).collect()
     }
 
     pub fn worker_count(&self) -> usize {

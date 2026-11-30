@@ -259,7 +259,11 @@ def test_rust_worker_timeout_terminates_unresponsive_process():
             )
             write_frame(sys.stdout.buffer, response)
     """)
-    worker = make_worker(slow_worker, timeout=0.2)
+    # Keep startup allowance independent from the read timeout. The worker
+    # deliberately stalls reads for 3s; a 2s request deadline still proves
+    # timeout termination without making process startup depend on a 200ms
+    # scheduling window on loaded Windows CI runners.
+    worker = make_worker(slow_worker, timeout=2.0)
     worker.start({"protocol": "modbus-tcp"})
     with pytest.raises(Exception, match="timed out"):
         worker.read({"protocol": "modbus-tcp"})
