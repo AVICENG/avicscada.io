@@ -75,7 +75,7 @@ Supervisor остаётся Control Plane. Он не становится мар
 }
 ~~~
 
-autostart определяет, запускается ли Worker самим Host при старте/восстановлении Host. critical=true означает, что отказ запуска этого Worker блокирует готовность Host; critical разрешён только при autostart=true. Состояние autostart задаётся доверенным registry, а не угадывается по устаревшей записи Core.\n\nworker_config должен быть объектом не более 256 KiB и не должен содержать пароли, токены, private keys или иные секреты. Используются только ссылки на SecretStore; механизм безопасной передачи секретов Worker-у является отдельным незакрытым этапом.
+autostart определяет, запускается ли Worker самим Host при старте/восстановлении Host. critical=true означает, что отказ запуска этого Worker блокирует готовность Host; critical разрешён только при autostart=true. Состояние autostart задаётся доверенным registry, а не угадывается по устаревшей записи Core.\n\nworker_config должен быть объектом не более 256 KiB и не должен содержать пароли, токены, private keys, credential-like поля или иные секреты. Аналогичные значения запрещены и в args. SecretStore reference handoff пока не реализован; до его появления реестр не принимает ни сами секреты, ни ссылки на них.
 
 worker_root и executable — относительные пути без ..; канонический executable обязан оставаться внутри worker_root. SHA-256 проверяется до запуска. Процесс создаётся без shell, с очищенным allowlist environment и OS process containment (Unix process group / Windows Job Object).
 
