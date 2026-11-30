@@ -762,16 +762,18 @@ mod tests {
         .unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(3);
-        while !pid_file.exists() {
-            assert!(Instant::now() < deadline, "grandchild PID was not written");
+        let grandchild_pid = loop {
+            if let Ok(contents) = std::fs::read_to_string(&pid_file) {
+                if let Ok(pid) = contents.trim().parse::<i32>() {
+                    break pid;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "complete grandchild PID was not written"
+            );
             thread::sleep(Duration::from_millis(10));
-        }
-
-        let grandchild_pid: i32 = std::fs::read_to_string(&pid_file)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        };
 
         containment.terminate_tree().unwrap();
         drop(containment);
