@@ -93,3 +93,20 @@
 ### 9.4. Ссылка на фактический аудит
 
 DEV340-A зафиксировал, что NativeDriverWorker использует `subprocess.Popen`, владеет pipes/reader threads/shutdown, а Modbus/BACnet/MQTT adapters содержат собственные restart/recovery механизмы. Это аудит реального текущего поведения, а не утверждение о завершённой Rust миграции. См. PR #62 и `DRIVER_MANAGER_RUST_SUPERVISOR_MIGRATION_DEV340_RU.md`.
+
+
+## 10. FBD component registry — статическая реализация не является целевой (DEV344)
+
+Аудит DEV344 установил, что FBDService.BLOCKS в avic_core/logic_fbd.py — статический Python dictionary, используемый для проверки LogicNode, публикации library, разрешения портов и Python simulation dispatch. FBD Studio compiler также ограничивает типы поддерживаемым набором; неизвестный PID_LOOP отклоняется тестом DEV95.
+
+**Статический словарь и Python dispatch — LEGACY / TRANSITIONAL, NOT THE TARGET COMPONENT PLATFORM.**
+
+Запрещено:
+1. считать добавление записи в FBDService.BLOCKS полноценным способом расширения production-библиотеки;
+2. добавлять произвольные Python plugin entrypoints или Python fallback для production Station;
+3. использовать Studio сохранение JSON как доказательство исполнимой семантики;
+4. исполнять один и тот же production graph одновременно в Python и Rust.
+
+Целевой владелец type resolution — версионируемый Component Type Registry; целевой исполнитель — Rust Station Runtime через поддерживаемый ABI. Составные блоки разворачиваются в canonical IR. Пакеты и версии фиксируются в project/deployment dependency lock и не удаляются, пока на них есть references.
+
+Подробная обязательная спецификация: AVIC_FBD_COMPONENT_EXTENSION_ARCHITECTURE_DEV344_RU.md.
