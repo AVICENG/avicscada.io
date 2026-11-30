@@ -127,7 +127,7 @@ impl WorkerUdsEndpoint {
 
     /// Accept one connection, authenticate kernel-reported peer credentials,
     /// read exactly one bounded frame and validate its Worker binding.
-    pub fn receive_one(&self) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, Vec<u8>), WorkerUdsError> {
+    fn receive_one(&self) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, Vec<u8>), WorkerUdsError> {
         let _serial = self.receive_lock.lock()
             .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
         let received = self.receive_one_unlocked()?;
@@ -178,7 +178,7 @@ impl WorkerUdsEndpoint {
         Ok((actual, parsed, acceptance, frame))
     }
 
-    pub fn receive_telemetry_batch(
+    fn receive_telemetry_batch(
         &self,
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
