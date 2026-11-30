@@ -148,5 +148,6 @@ mod tests {
         assert_eq!(decode_telemetry_batch(schema, "w", 1, 1, 2), Err(WorkerPayloadError::UnsupportedSchema(2)));
         assert_eq!(decode_telemetry_batch(VALID, "", 1, 1, 2), Err(WorkerPayloadError::InvalidHostTimestamp));
         assert_eq!(decode_telemetry_batch(VALID, "w", 0, 1, 2), Err(WorkerPayloadError::InvalidHostTimestamp));
+        assert_eq!(decode_telemetry_batch(VALID, "w", 1, 10, 9), Err(WorkerPayloadError::InvalidHostTimestamp));
     }
 }
