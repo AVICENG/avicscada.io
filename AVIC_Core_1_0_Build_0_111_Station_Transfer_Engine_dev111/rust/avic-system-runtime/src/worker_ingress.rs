@@ -388,6 +388,32 @@ mod tests {
     }
 
     #[test]
+    fn batch_enqueue_is_atomic_when_per_worker_budget_is_exceeded() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let batch = vec![
+            WorkerPoint { point_id: "p1".into(), point: point("bacnet", 1, 1) },
+            WorkerPoint { point_id: "p2".into(), point: point("bacnet", 1, 2) },
+            WorkerPoint { point_id: "p3".into(), point: point("bacnet", 1, 3) },
+        ];
+        assert_eq!(hub.enqueue_batch("bacnet", batch), Err(WorkerIngressError::LaneFull));
+        assert_eq!(hub.stats().queued_items, 0);
+        assert_eq!(hub.lane_stats("bacnet").unwrap().accepted, 0);
+    }
+
+    #[test]
+    fn batch_enqueue_rejects_source_spoof_without_partial_acceptance() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let batch = vec![
+            WorkerPoint { point_id: "p1".into(), point: point("bacnet", 1, 1) },
+            WorkerPoint { point_id: "p2".into(), point: point("modbus", 1, 2) },
+        ];
+        assert!(matches!(hub.enqueue_batch("bacnet", batch), Err(WorkerIngressError::SourceMismatch { .. })));
+        assert_eq!(hub.stats().queued_items, 0);
+    }
+
+    #[test]
     fn round_robin_prevents_busy_worker_from_monopolizing_runtime() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         hub.register_worker(approval("bacnet"), "bacnet").unwrap();
