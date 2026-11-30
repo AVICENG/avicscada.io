@@ -259,3 +259,7 @@ WorkerSessionGuard разделён на preview/commit. Linux UDS `receive_and_
 Linux UDS integration test расширен до фактической цепочки: authenticated socket → typed telemetry decode → WorkerIngressHub → fair publish → StationRuntime Point snapshot. Отдельный retry test подтверждает, что batch, отклонённый из-за маленькой lane quota, не фиксирует sequence; тот же frame принимается после восстановления ёмкости.
 
 Актуальный test inventory в исходниках: WorkerIngressHub 12; DriverAdmissionGate 4; WorkerSessionGuard 4; Worker payload codec 4; Linux UDS 9. CI run на точном HEAD пока не подтверждён.
+
+## Коррекция payload timestamp contract
+
+Strict telemetry codec дополнительно требует `server_timestamp_ns >= receive_timestamp_ns`; пустой items[] теперь отклоняется как InvalidItems отдельно от превышения max batch size. Добавлен тест на обратный порядок Host timestamps.
