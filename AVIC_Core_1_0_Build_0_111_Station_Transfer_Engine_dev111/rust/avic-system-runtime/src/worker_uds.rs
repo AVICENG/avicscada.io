@@ -53,14 +53,6 @@ impl From<WorkerFrameError> for WorkerUdsError {
     fn from(value: WorkerFrameError) -> Self { Self::Frame(value) }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ReceivedTelemetryBatch {
-    pub peer: PeerIdentity,
-    pub header: WorkerFrameHeader,
-    pub sequence: SequenceAcceptance,
-    pub points: Vec<(String, PointValue)>,
-}
-
 pub struct WorkerUdsEndpoint {
     worker_id: String,
     source_id: String,
@@ -127,6 +119,7 @@ impl WorkerUdsEndpoint {
 
     /// Accept one connection, authenticate kernel-reported peer credentials,
     /// read exactly one bounded frame and validate its Worker binding.
+    #[cfg(test)]
     fn receive_one(&self) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, Vec<u8>), WorkerUdsError> {
         let _serial = self.receive_lock.lock()
             .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
@@ -176,28 +169,6 @@ impl WorkerUdsEndpoint {
             .preview(&parsed)
             .map_err(WorkerUdsError::Session)?;
         Ok((actual, parsed, acceptance, frame))
-    }
-
-    fn receive_telemetry_batch(
-        &self,
-        receive_timestamp_ns: u64,
-        server_timestamp_ns: u64,
-    ) -> Result<ReceivedTelemetryBatch, WorkerUdsError> {
-        let _serial = self.receive_lock.lock()
-            .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
-        let (peer, header, sequence, frame) = self.receive_one_unlocked()?;
-        if header.kind != WorkerFrameKind::TelemetryBatch {
-            return Err(WorkerUdsError::NotTelemetryBatch);
-        }
-        let points = decode_telemetry_batch(
-            &frame[WORKER_HEADER_SIZE..],
-            &self.source_id,
-            header.station_generation,
-            receive_timestamp_ns,
-            server_timestamp_ns,
-        ).map_err(WorkerUdsError::Payload)?;
-        self.commit_sequence(&header)?;
-        Ok(ReceivedTelemetryBatch { peer, header, sequence, points })
     }
 
     /// Atomically enqueue a complete telemetry batch and only then commit
@@ -334,6 +305,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn endpoint_decodes_telemetry_with_host_bound_source_and_generation() {
+        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::station_runtime::{StationRuntime, PointQuality};
+        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits, WorkerPublishOutcome};
         use std::os::unix::net::UnixStream;
         use std::thread;
         let dir = private_test_dir("decode");
@@ -344,6 +318,18 @@ mod tests {
             gid: unsafe { libc::getegid() },
         };
         let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", "trusted:bacnet-site-a", peer, 1, Duration::from_secs(2)).unwrap();
+        let mut hub = WorkerIngressHub::new(WorkerIngressLimits {
+            max_workers: 2,
+            per_worker: WorkerLaneLimits { max_items: 4, max_bytes: 4096 },
+            total_items: 8,
+            total_bytes: 8192,
+        }).unwrap();
+        let approval = DriverAdmissionGate::evaluate(
+            "bacnet-a",
+            DriverProtocol::BacnetIp,
+            test_complete_evidence(),
+        ).unwrap();
+        hub.register_worker(approval, "trusted:bacnet-site-a").unwrap();
         let send_path = path.clone();
         let sender = thread::spawn(move || {
             let payload = br#"{"schema_version":1,"items":[{"point_id":"ahu.supply_temp","value":22.25,"quality":"GOOD","sequence":9}]}"#;
@@ -352,7 +338,7 @@ mod tests {
             bytes[4..6].copy_from_slice(&WORKER_PROTOCOL_MAJOR.to_be_bytes());
             bytes[6..8].copy_from_slice(&WORKER_PROTOCOL_MINOR.to_be_bytes());
             bytes[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
-            bytes[10..12].copy_from_slice(&3u16.to_be_bytes()); // TELEMETRY_BATCH
+            bytes[10..12].copy_from_slice(&3u16.to_be_bytes());
             bytes[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
             bytes[20..28].copy_from_slice(b"bacnet-a");
             bytes[84..92].copy_from_slice(&1u64.to_be_bytes());
@@ -362,13 +348,20 @@ mod tests {
             use std::io::Write;
             stream.write_all(&bytes).unwrap();
         });
-        let batch = endpoint.receive_telemetry_batch(100, 101).unwrap();
+        let (actual, header, _, count) = endpoint.receive_and_enqueue(&mut hub, 100, 101).unwrap();
         sender.join().unwrap();
-        assert_eq!(batch.points.len(), 1);
-        assert_eq!(batch.points[0].0, "ahu.supply_temp");
-        assert_eq!(batch.points[0].1.source_id, "trusted:bacnet-site-a");
-        assert_eq!(batch.points[0].1.generation, 1);
-        assert_eq!(batch.points[0].1.receive_timestamp_ns, 100);
+        assert_eq!(actual, peer);
+        assert_eq!(header.worker_id, "bacnet-a");
+        assert_eq!(count, 1);
+        let mut runtime = StationRuntime::new("site-a", 1).unwrap();
+        runtime.start().unwrap();
+        assert_eq!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Published { worker_id: "bacnet-a".into() });
+        let point = runtime.point_snapshot("ahu.supply_temp").unwrap();
+        assert_eq!(point.source_id, "trusted:bacnet-site-a");
+        assert_eq!(point.generation, 1);
+        assert_eq!(point.receive_timestamp_ns, 100);
+        assert_eq!(point.server_timestamp_ns, 101);
+        assert_eq!(point.quality, PointQuality::Good);
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();
     }
