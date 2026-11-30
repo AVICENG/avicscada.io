@@ -94,7 +94,10 @@ static avic_worker_uds_status connect_endpoint(
         return AVIC_WORKER_UDS_SOCKET_ERROR;
     }
     int fd_flags = fcntl(fd, F_GETFD, 0);
-    if (fd_flags >= 0) (void)fcntl(fd, F_SETFD, fd_flags | FD_CLOEXEC);
+    if (fd_flags < 0 || fcntl(fd, F_SETFD, fd_flags | FD_CLOEXEC) < 0) {
+        close(fd);
+        return AVIC_WORKER_UDS_SOCKET_ERROR;
+    }
 
     memset(&address, 0, sizeof(address));
     address.sun_family = AF_UNIX;

@@ -142,6 +142,7 @@ static avic_worker_uds_status run_case(const char *directory, enum server_mode m
     avic_worker_uds_status status =
         avic_worker_uds_send_telemetry(&config, frame, frame_length, nack_code);
     (void)waitpid(server, NULL, 0);
+    (void)unlink(path);
     return status;
 }
 
