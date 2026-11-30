@@ -12,6 +12,8 @@ use crate::station_runtime::PointValue;
 use std::collections::VecDeque;
 
 const POINT_ENVELOPE_OVERHEAD_BYTES: usize = 96;
+const MAX_INGRESS_ITEMS: usize = 65_536;
+const MAX_INGRESS_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PointIngressLimits {
@@ -21,7 +23,11 @@ pub struct PointIngressLimits {
 
 impl PointIngressLimits {
     pub fn validate(self) -> Result<Self, PointIngressError> {
-        if self.max_items == 0 || self.max_bytes == 0 {
+        if self.max_items == 0
+            || self.max_bytes == 0
+            || self.max_items > MAX_INGRESS_ITEMS
+            || self.max_bytes > MAX_INGRESS_BYTES
+        {
             return Err(PointIngressError::InvalidLimits);
         }
         Ok(self)
@@ -185,6 +191,24 @@ mod tests {
     }
 
     #[test]
+    fn rejects_limits_above_hard_safety_ceiling() {
+        assert_eq!(
+            PointIngress::new(PointIngressLimits {
+                max_items: MAX_INGRESS_ITEMS + 1,
+                max_bytes: 1024,
+            }).err(),
+            Some(PointIngressError::InvalidLimits)
+        );
+        assert_eq!(
+            PointIngress::new(PointIngressLimits {
+                max_items: 1,
+                max_bytes: MAX_INGRESS_BYTES + 1,
+            }).err(),
+            Some(PointIngressError::InvalidLimits)
+        );
+    }
+
+    #[test]
     fn bounded_queue_rejects_newest_without_evicting_accepted_samples() {
         let mut ingress = PointIngress::new(PointIngressLimits {
             max_items: 2,
@@ -214,7 +238,7 @@ mod tests {
     fn byte_budget_is_enforced_even_when_item_capacity_remains() {
         let mut ingress = PointIngress::new(PointIngressLimits {
             max_items: 10,
-            max_bytes: 150,
+            max_bytes: 140,
         }).unwrap();
 
         assert!(matches!(
@@ -229,7 +253,7 @@ mod tests {
     fn byte_budget_rejects_newest_when_aggregate_queue_would_overflow() {
         let mut ingress = PointIngress::new(PointIngressLimits {
             max_items: 10,
-            max_bytes: 260,
+            max_bytes: 220,
         }).unwrap();
 
         ingress.try_push("p1", point(1)).unwrap();
