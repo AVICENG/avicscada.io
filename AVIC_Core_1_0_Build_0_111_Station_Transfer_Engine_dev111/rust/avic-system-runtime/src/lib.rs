@@ -7,6 +7,7 @@
 mod epoch;
 pub mod host_control;
 pub mod host_control_runtime;
+pub mod host_control_transport;
 pub mod ipc;
 pub mod lifecycle;
 mod process_host;
