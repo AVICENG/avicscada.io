@@ -315,28 +315,24 @@ fn connection_worker(
             Err(error) => return Err(error),
         }
 
-        let authorized = match impersonated_client_sid(pipe_handle) {
-            Ok(sid) => config
-                .allowed_client_sids
-                .iter()
-                .any(|allowed| allowed.eq_ignore_ascii_case(&sid)),
-            Err(_) => false,
-        };
-        if authorized {
-            if let Err(error) =
-                serve_one_request(pipe_handle, shutdown_event, &client, config.request_timeout)
-            {
-                if !matches!(
-                    error.kind(),
-                    io::ErrorKind::TimedOut
-                        | io::ErrorKind::Interrupted
-                        | io::ErrorKind::UnexpectedEof
-                        | io::ErrorKind::InvalidData
-                        | io::ErrorKind::BrokenPipe
-                        | io::ErrorKind::ConnectionReset
-                ) {
-                    return Err(error);
-                }
+        if let Err(error) = serve_one_request(
+            pipe_handle,
+            shutdown_event,
+            &client,
+            &config.allowed_client_sids,
+            config.request_timeout,
+        ) {
+            if !matches!(
+                error.kind(),
+                io::ErrorKind::TimedOut
+                    | io::ErrorKind::Interrupted
+                    | io::ErrorKind::UnexpectedEof
+                    | io::ErrorKind::InvalidData
+                    | io::ErrorKind::BrokenPipe
+                    | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::PermissionDenied
+            ) {
+                return Err(error);
             }
         }
 
@@ -369,6 +365,7 @@ fn serve_one_request(
     pipe: HANDLE,
     shutdown_event: HANDLE,
     client: &HostControlClient,
+    allowed_client_sids: &[String],
     timeout: Duration,
 ) -> io::Result<()> {
     let deadline = Instant::now() + timeout;
@@ -377,10 +374,26 @@ fn serve_one_request(
         shutdown_event,
         deadline,
     };
+    // Windows only permits reliable named-pipe client impersonation after the
+    // client has written to the pipe. Read one strictly bounded, deadline-
+    // limited frame first, but do not parse or dispatch it before SID auth.
     let body = match read_host_control_frame(&mut io)? {
         Some(body) => body,
         None => return Ok(()),
     };
+    let client_sid = impersonated_client_sid(pipe)
+        .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "client token unavailable"))?;
+    if !allowed_client_sids
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(&client_sid))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "named-pipe client SID is not allowlisted",
+        ));
+    }
+
+    // Only an authenticated peer reaches JSON parsing and Host Control dispatch.
     let request = match HostControlRequest::parse(&body) {
         Ok(request) => request,
         Err(_) => return Ok(()),
@@ -787,7 +800,13 @@ mod tests {
 
         let mut pipe = open_pipe(&name).unwrap();
         let mut byte = [0u8; 1];
-        assert_eq!(pipe.read(&mut byte).unwrap(), 0);
+        match pipe.read(&mut byte) {
+            Ok(0) => {}
+            Err(error) if error.raw_os_error() == Some(233) => {
+                // ERROR_NO_DATA: server disconnected the unauthorized client.
+            }
+            other => panic!("unauthorized named-pipe client was not rejected: {other:?}"),
+        }
 
         shutdown.store(true, Ordering::Release);
         join.join().unwrap();
