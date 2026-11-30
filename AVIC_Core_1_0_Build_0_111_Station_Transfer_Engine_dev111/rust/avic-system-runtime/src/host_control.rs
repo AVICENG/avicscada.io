@@ -470,6 +470,29 @@ mod lifecycle_v2_tests {
             }
         );
 
+        let ping_v2 = HostControlRequest::parse(&raw(
+            HOST_CONTROL_MUTATION_VERSION,
+            "ping",
+            json!({}),
+        ))
+        .unwrap();
+        assert_eq!(ping_v2.version, HOST_CONTROL_MUTATION_VERSION);
+        assert_eq!(ping_v2.operation, HostControlOperation::Ping);
+
+        let status_v2 = HostControlRequest::parse(&raw(
+            HOST_CONTROL_MUTATION_VERSION,
+            "worker_status",
+            json!({"worker_id":"modbus-instance-1"}),
+        ))
+        .unwrap();
+        assert_eq!(status_v2.version, HOST_CONTROL_MUTATION_VERSION);
+        assert_eq!(
+            status_v2.operation,
+            HostControlOperation::WorkerStatus {
+                worker_id: "modbus-instance-1".to_owned()
+            }
+        );
+
         let stop = HostControlRequest::parse(&raw(
             HOST_CONTROL_MUTATION_VERSION,
             "stop_worker",
