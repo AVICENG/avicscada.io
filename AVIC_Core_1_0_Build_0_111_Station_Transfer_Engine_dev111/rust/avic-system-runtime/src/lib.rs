@@ -20,6 +20,7 @@ pub mod station_ingress;
 pub mod station_runtime;
 pub mod worker_contract;
 pub mod worker_ingress;
+pub mod worker_payload;
 #[cfg(target_os = "linux")]
 pub mod worker_uds;
 pub mod worker_registry;
