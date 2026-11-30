@@ -414,6 +414,33 @@ mod tests {
         .unwrap()
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn watchdog_journal_rejects_symlink_targets_before_writing() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "avic-watchdog-journal-test-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir(&directory).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        let target = directory.join("outside.log");
+        fs::write(&target, b"untouched").unwrap();
+        let journal = directory.join("watchdog-events.jsonl");
+        symlink(&target, &journal).unwrap();
+
+        let result = open_event_journal(&journal);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&target).unwrap(), b"untouched");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn bounded_queue_dispatches_requests_from_cloned_clients() {
         let runtime = HostControlRuntime::start(|| Ok(WorkerSupervisor::new())).unwrap();
