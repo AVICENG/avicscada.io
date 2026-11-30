@@ -69,3 +69,22 @@
 2. Сформировать Component Descriptor schema и SDK contract.
 3. DEV345: включить package lock/dependency closure/type digests в canonical IR и validator.
 4. DEV346: реализовать Rust extension ABI/host с quotas, deadline and deterministic execution tests.
+
+
+## Продолжение DEV344 — Descriptor Schema и аудит блока
+
+Добавлено:
+- `schemas/fbd-component-descriptor.schema.json` — JSON Schema Draft 2020-12 для versioned Component Descriptor v1.0.0;
+- `examples/fbd-components/and.component.json` — пример descriptor AND;
+- `docs/architecture/FBD_LEGACY_BLOCK_SEMANTICS_INVENTORY_DEV344_RU.md` — инвентаризация 19 legacy типов, фактической simulation семантики и пробелов;
+- архитектурный документ дополнен машинным контрактом Descriptor и ссылкой на inventory.
+
+Схема различает component descriptor и package manifest; поддерживает sink-компоненты без output ports. JSON Schema проверяет структуру, но semantic validator отдельно обязан проверять уникальность ID портов/параметров, единицы, state schema, ABI/backend и test vectors.
+
+Проверки:
+- исходники и simulator body прочитаны через GitHub;
+- JSON schema и example сформированы как отдельные артефакты;
+- исполняющий код не менялся;
+- JSON Schema validator, pytest, compileall и CI пока не запускались. Не заявляется прохождение тестов.
+
+Ограничения остаются: descriptor registry, package loader, signature verification, semantic validator, canonical IR и Rust extension host не реализованы.
