@@ -113,7 +113,7 @@ PR: #83 (открыт, не слит)
 - фиксированный 108-byte big-endian frame header и предел payload 1 MiB;
 - message kinds HELLO/READY/TELEMETRY_BATCH/HEARTBEAT/ACK/NACK;
 - fail-closed parser: magic/version/header/kind/flags/length/worker ID/generation/sequence/message shape/correlation;
-- семь unit tests на корректный frame и негативные случаи;
+- шесть unit tests на корректный frame и негативные случаи;
 - русская спецификация WORKER_DATA_PLANE_V1_RU.md.
 
 Границы: нет IPC endpoint, C encode/decode SDK, typed payload codec, OS identity binding, runtime-issued generation/session, replay/gap state, end-to-end backpressure или integration tests. Не считать C Worker подключённым или готовым к эксплуатации.
