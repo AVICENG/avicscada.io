@@ -132,7 +132,26 @@ impl HostControlRuntime {
         let join = thread::Builder::new()
             .name("avic-runtime-host-control".to_owned())
             .spawn(move || match create_supervisor() {
-                Ok(supervisor) => {
+                Ok(mut supervisor) => {
+                    // Desired autostart state is part of the protected local
+                    // registry, not inferred from stale Core database flags.
+                    for (worker_id, registered) in registry.autostart() {
+                        match supervisor.start(registered.spec.clone()) {
+                            Ok(status) => eprintln!(
+                                "AVIC Runtime Host autostart: worker_id={worker_id} state={:?}",
+                                status.state
+                            ),
+                            Err(error) if registered.critical => {
+                                let _ = ready_tx.send(Err(io::Error::other(format!(
+                                    "critical Worker {worker_id} failed to start: {error}"
+                                ))));
+                                return;
+                            }
+                            Err(error) => eprintln!(
+                                "AVIC Runtime Host optional autostart failed: worker_id={worker_id}: {error}"
+                            ),
+                        }
+                    }
                     let journal = match journal_path {
                         Some(path) => match open_event_journal(&path) {
                             Ok(file) => Some(file),
