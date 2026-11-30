@@ -112,8 +112,10 @@ impl HostControlRuntime {
         let journal_path = state_dir.join("watchdog-events.jsonl");
         let supervisor_state = state_dir.clone();
         Self::start_internal(
-            move || WorkerSupervisor::new_with_state_dir(&supervisor_state)
-                .map_err(|error| io::Error::other(error.to_string())),
+            move || {
+                WorkerSupervisor::new_with_state_dir(&supervisor_state)
+                    .map_err(|error| io::Error::other(error.to_string()))
+            },
             Arc::new(registry),
             Some(journal_path),
         )
@@ -316,10 +318,17 @@ fn run_dispatcher(
 
 fn open_event_journal(path: &Path) -> io::Result<File> {
     let parent = path.parent().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "watchdog journal parent is missing")
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "watchdog journal parent is missing",
+        )
     })?;
     fs::create_dir_all(parent)?;
-    let file = OpenOptions::new().create(true).append(true).read(true).open(path)?;
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .read(true)
+        .open(path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
