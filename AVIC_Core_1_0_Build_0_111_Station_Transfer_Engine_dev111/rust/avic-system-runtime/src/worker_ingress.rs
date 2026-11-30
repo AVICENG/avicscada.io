@@ -42,8 +42,6 @@ impl WorkerIngressLimits {
             || self.total_items > MAX_TOTAL_ITEMS
             || self.total_bytes == 0
             || self.total_bytes > MAX_TOTAL_BYTES
-            || self.total_items < self.per_worker.max_items.min(self.total_items)
-            || self.total_bytes < self.per_worker.max_bytes.min(self.total_bytes)
         {
             return Err(WorkerIngressError::InvalidLimits);
         }
@@ -190,8 +188,8 @@ impl WorkerIngressHub {
             .and_then(|n| n.checked_add(value_bytes))
             .unwrap_or(usize::MAX);
         if bytes > self.limits.per_worker.max_bytes {
-            self.lanes.get_mut(worker_id).expect("registered lane").stats.rejected_oversize =
-                self.lanes[worker_id].stats.rejected_oversize.saturating_add(1);
+            let lane = self.lanes.get_mut(worker_id).expect("registered lane");
+            lane.stats.rejected_oversize = lane.stats.rejected_oversize.saturating_add(1);
             return Err(WorkerIngressError::PayloadTooLarge {
                 accounted_bytes: bytes,
                 max_bytes: self.limits.per_worker.max_bytes,
@@ -201,8 +199,8 @@ impl WorkerIngressHub {
         if lane.queue.len() >= self.limits.per_worker.max_items
             || lane.stats.queued_bytes.saturating_add(bytes) > self.limits.per_worker.max_bytes
         {
-            self.lanes.get_mut(worker_id).expect("registered lane").stats.rejected_full =
-                self.lanes[worker_id].stats.rejected_full.saturating_add(1);
+            let lane = self.lanes.get_mut(worker_id).expect("registered lane");
+            lane.stats.rejected_full = lane.stats.rejected_full.saturating_add(1);
             return Err(WorkerIngressError::LaneFull);
         }
         if self.total_items >= self.limits.total_items
