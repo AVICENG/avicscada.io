@@ -155,8 +155,7 @@ impl WorkerSessionGuard {
             self.last_sequence = frame.sequence;
             let is_telemetry =
                 frame.kind == crate::worker_contract::WorkerFrameKind::TelemetryBatch;
-            self.last_telemetry_correlation_id =
-                is_telemetry.then_some(frame.correlation_id);
+            self.last_telemetry_correlation_id = is_telemetry.then_some(frame.correlation_id);
             self.last_telemetry_payload_hash = if is_telemetry { payload_hash } else { None };
         }
         Ok(acceptance)

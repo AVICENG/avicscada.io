@@ -326,7 +326,11 @@ impl WorkerUdsEndpoint {
         Ok(())
     }
 
-    fn commit_sequence(&self, header: &WorkerFrameHeader, payload: &[u8]) -> Result<(), WorkerUdsError> {
+    fn commit_sequence(
+        &self,
+        header: &WorkerFrameHeader,
+        payload: &[u8],
+    ) -> Result<(), WorkerUdsError> {
         self.session_guard
             .lock()
             .map_err(|_| WorkerUdsError::Io("Worker session guard poisoned".into()))?

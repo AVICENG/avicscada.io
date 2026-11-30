@@ -360,3 +360,8 @@ CI Rust run #424 (ID `46477196930`) был запущен на предшест�
 - commit receipt сохраняет fingerprint только после успешного enqueue; fingerprint сбрасывается при смене generation.
 
 Добавлен регрессионный тест: исходный пакет получает duplicate ACK eligibility, тот же пакет остаётся идемпотентным, изменённый payload с тем же correlation_id отклоняется. Проверка Rust CI на итоговом HEAD ещё не выполнена; результат не заявляется. Ограничение прежнее: fingerprint и receipt находятся в памяти и не переживают перезапуск Host.
+
+
+## CI #428 — rustfmt correction
+
+На точном HEAD `ed519c406c7232da11d644c12b8ae1c3f9719fd4` Rust CI #428 обнаружил только два форматирующих расхождения (перенос присваивания в `worker_session.rs` и сигнатуры `commit_sequence` в `worker_uds.rs`). Linux и Windows остановились на шаге format; unit tests и Clippy не запускались. Форматирование исправлено отдельным атомарным commit. Новый Rust CI должен пройти format, tests и Clippy на обновлённом HEAD; до его завершения результат не заявляется.
