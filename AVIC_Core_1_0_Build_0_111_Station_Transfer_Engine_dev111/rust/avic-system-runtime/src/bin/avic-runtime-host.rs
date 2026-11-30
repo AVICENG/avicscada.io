@@ -257,8 +257,14 @@ fn install_shutdown_handler() -> io::Result<()> {
         SHUTDOWN.store(true, Ordering::Release);
     }
     unsafe {
-        if libc::signal(libc::SIGTERM, handle_signal as *const () as libc::sighandler_t) == libc::SIG_ERR
-            || libc::signal(libc::SIGINT, handle_signal as *const () as libc::sighandler_t) == libc::SIG_ERR
+        if libc::signal(
+            libc::SIGTERM,
+            handle_signal as *const () as libc::sighandler_t,
+        ) == libc::SIG_ERR
+            || libc::signal(
+                libc::SIGINT,
+                handle_signal as *const () as libc::sighandler_t,
+            ) == libc::SIG_ERR
         {
             return Err(io::Error::last_os_error());
         }
