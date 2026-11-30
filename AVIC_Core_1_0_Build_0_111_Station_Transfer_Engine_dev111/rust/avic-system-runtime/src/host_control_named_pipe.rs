@@ -729,16 +729,8 @@ mod tests {
         let join = thread::spawn(move || server.run(client, server_shutdown).unwrap());
 
         let mut pipe = open_pipe(&name).unwrap();
-        let body = serde_json::to_vec(&json!({
-            "contract": crate::host_control::HOST_CONTROL_CONTRACT,
-            "version": crate::host_control::HOST_CONTROL_VERSION,
-            "request_id": "named-pipe-denied-01",
-            "operation": "ping",
-            "payload": {}
-        }))
-        .unwrap();
-        write_host_control_frame(&mut pipe, &body).unwrap();
-        assert!(read_host_control_frame(&mut pipe).unwrap().is_none());
+        let mut byte = [0u8; 1];
+        assert_eq!(pipe.read(&mut byte).unwrap(), 0);
 
         shutdown.store(true, Ordering::Release);
         join.join().unwrap();
