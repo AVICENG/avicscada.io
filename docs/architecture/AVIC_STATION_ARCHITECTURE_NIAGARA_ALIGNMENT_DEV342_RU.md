@@ -213,3 +213,82 @@ FBD Runtime должен поддерживать:
 - проверенная Windows/Linux совместимость и ресурсные пределы.
 
 До прохождения этих критериев статус — architecture/design/prototype, а не production-ready.
+
+
+## 12. Архитектурные ориентиры и окончательная продуктовая позиция
+
+### 12.1. Основной ориентир — Niagara
+
+AVIC использует Niagara Station как основной архитектурный ориентир на уровне продуктовой модели:
+- Station — переносимая единица приложения и исполнения, содержащая компоненты, сервисы, точки, связи, расписания, тревоги, истории, графические представления и политики;
+- Workbench — единая инженерная среда для обнаружения, конфигурирования, разработки, проверки и публикации;
+- модульность и расширяемость через версионированные компоненты, драйверы и capability contracts;
+- одинаковая инженерная модель для серверной и контроллерной Station;
+- распределённая система из нескольких автономных Station, а не один центральный процесс, от которого зависит вся автоматика.
+
+Это архитектурное заимствование принципов, а не копирование Niagara API, форматов, кода или ограничений платформы. AVIC сохраняет собственные контракты, IR, runtime ABI, security model и deployment format.
+
+### 12.2. Siemens — промышленный ориентир качества и жизненного цикла
+
+Из практик Siemens учитываются:
+- предсказуемое циклическое исполнение, приоритеты, watchdog, диагностика времени цикла и перегрузки;
+- безопасные состояния, interlocks, контроль качества входов и подтверждение фактического состояния выходов;
+- staged engineering changes, проверка совместимости, контролируемая активация и rollback;
+- диагностика аппаратуры, связи, модулей I/O и причин отказа;
+- разграничение доступа, аудит и защищённое обновление;
+- резервирование и восстановление там, где это оправдано профилем системы.
+
+AVIC не копирует закрытую привязку к конкретному семейству PLC или инженерному инструменту. Цель — сохранить гибкость Niagara-подобной Station и добавить промышленную дисциплину Siemens. Ни одно safety-critical назначение не считается сертифицированным только на основании архитектурного сходства; соответствие стандартам и сертификация требуют отдельного процесса.
+
+### 12.3. Продуктовая модель исполнения
+
+Поддерживаются три явных профиля:
+1. **Server Station** — полноценная Station на Windows/Linux сервере или промышленном компьютере; может исполнять автоматику и одновременно предоставлять supervisory-функции.
+2. **Controller Station** — облегчённая автономная Station на собственном AVIC Controller/embedded target; выполняет локальные циклы, I/O и драйверы при отсутствии сервера.
+3. **External Device/Controller** — стороннее оборудование, интегрируемое по штатному протоколу. Загрузка AVIC-программы возможна только при наличии документированного vendor SDK/API или проверенного target adapter.
+
+Одна инженерная модель и один канонический IR не означают, что любой Station package запускается на любом Host. Manifest/capabilities и deployment validator обязаны проверить CPU/OS/architecture, Runtime ABI, block set, driver availability, memory/CPU budgets, I/O mapping, security policy и timing budget. Неподдерживаемый пакет не активируется.
+
+### 12.4. Единоличное владение и границы подсистем
+
+| Функция | Целевой единственный владелец |
+|---|---|
+| Проекты, FBD authoring, инженерная конфигурация, RBAC, licensing, audit | Python AVIC Core / Workbench |
+| C Worker process lifecycle, process tree, heartbeat, restart/quarantine | Rust Supervisor / Runtime Host |
+| Протокольный обмен с полевым устройством | соответствующий C Worker или явно поддерживаемый native Rust driver |
+| Нормализованные production point values, quality, timestamps, provenance, snapshots | Rust Station Point/Signal Runtime |
+| FBD execution, inter-graph scheduling, stateful block state | Rust Station Runtime |
+| Разрешение и отправка физической команды, fencing и ownership | Rust Station Runtime + Command Manager |
+| Графика, инженерные запросы, отчёты и операторское представление | AVIC SCADA services/UI; только чтение/подписка на authoritative runtime state |
+| Межстанционный обмен | отдельный Station Protocol |
+
+Rust Supervisor и Rust Station Runtime — разные логические подсистемы и владельцы разных жизненных циклов. Supervisor управляет процессами и C Workers; Station Runtime исполняет Station и владеет автоматизацией. Они могут размещаться на одном Host, но их API, state ownership и failure domains должны оставаться разделёнными.
+
+### 12.5. Уточнение по DEV340 и миграции Point Runtime
+
+Формулировка DEV340-A, где Python AVIC Core указан владельцем point values/quality/Point Runtime, отражает ранее рассмотренную промежуточную границу и **считается superseded для целевой архитектуры** этим ADR. Она не должна использоваться как конечный контракт.
+
+При этом DEV342 не разрешает преждевременно удалить существующий Python PointRuntimeService или Python adapter publication path. До готовности Rust Station Point/Signal Runtime они могут оставаться частью текущей реализации, но:
+- это временная legacy implementation, а не целевой owner;
+- запрещено включать параллельную публикацию одного production point из Python и Rust;
+- переход выполняется поэтапно с явным source-of-truth/ownership fencing на каждый point binding;
+- сначала определяется и тестируется ingress contract от драйверов/Workers к Station Runtime;
+- затем Rust принимает authoritative value/quality/snapshot ownership для выбранного профиля целиком;
+- Python после переключения получает read model/events для API, графики и архивирования, но не становится вторым владельцем runtime state;
+- нельзя объявлять migration complete, пока все активные production bindings и quality transitions не принадлежат единому runtime owner.
+
+Существующие Python-only protocol adapters (если они остаются) могут быть временным acquisition bridge только при явном ingress contract и без принятия решений о FBD execution, runtime point authority или field command ownership. Для контроллерного профиля должны быть доступны поддерживаемые native Rust/C Worker drivers; зависимость Controller Station от Python процесса запрещена.
+
+### 12.6. Решение о последовательности разработки
+
+Порядок определяется зависимостями, а не названием подсистем:
+1. Зафиксировать ownership matrix, Station Manifest/capabilities, runtime ABI и протоколы между подсистемами.
+2. Довести Rust Supervisor/Host Control до безопасного управления C Worker процессами; мигрировать драйверы по одному протоколу с parity и fault acceptance. Не переносить все драйверы одновременно.
+3. Параллельно формализовать driver ingress и Point/Signal Runtime contract, чтобы не закрепить Python как конечного владельца данных.
+4. Реализовать FBD semantic contract и канонический IR.
+5. Реализовать Rust Station Runtime, включая Point/Signal Runtime и единый command ownership path.
+6. Перевести Server Station целиком на Rust production runtime; отключить Python production execution только после acceptance.
+7. Реализовать Controller Station profile на том же execution engine, затем Station Protocol, deployment recovery и полевые испытания.
+8. Удалять legacy Python process/runtime paths только после доказанной функциональной, fault, security и compatibility parity.
+
+Ни один этап не должен создавать второй production owner. Offline Python oracle допустим только в тестах/инженерной симуляции и не подключается к полевому command path.
