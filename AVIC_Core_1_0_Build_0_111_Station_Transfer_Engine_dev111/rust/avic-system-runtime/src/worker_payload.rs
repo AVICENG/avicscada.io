@@ -6,6 +6,7 @@
 
 use crate::station_runtime::{PointQuality, PointValue, POINT_VALUE_SCHEMA_VERSION};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 pub const WORKER_TELEMETRY_SCHEMA_VERSION: u64 = 1;
 pub const WORKER_TELEMETRY_MAX_ITEMS: usize = 4096;
@@ -19,6 +20,7 @@ pub enum WorkerPayloadError {
     TooManyItems,
     InvalidItem(usize),
     InvalidPointId(usize),
+    DuplicatePointId(usize),
     InvalidQuality(usize),
     InvalidSequence(usize),
     InvalidSourceTimestamp(usize),
@@ -61,6 +63,7 @@ pub fn decode_telemetry_batch(
     }
 
     let mut decoded = Vec::with_capacity(items.len());
+    let mut seen_point_ids = BTreeSet::new();
     for (index, item) in items.iter().enumerate() {
         let fields = item.as_object().ok_or(WorkerPayloadError::InvalidItem(index))?;
         for key in fields.keys() {
@@ -71,6 +74,9 @@ pub fn decode_telemetry_batch(
         let point_id = fields.get("point_id").and_then(Value::as_str)
             .filter(|value| !value.trim().is_empty() && value.len() <= 256)
             .ok_or(WorkerPayloadError::InvalidPointId(index))?;
+        if !seen_point_ids.insert(point_id) {
+            return Err(WorkerPayloadError::DuplicatePointId(index));
+        }
         let value = fields.get("value").cloned().ok_or(WorkerPayloadError::InvalidItem(index))?;
         let quality = match fields.get("quality").and_then(Value::as_str) {
             Some("GOOD") => PointQuality::Good,
@@ -140,6 +146,15 @@ mod tests {
         assert_eq!(decode_telemetry_batch(quality, "w", 1, 1, 2), Err(WorkerPayloadError::InvalidQuality(0)));
         let extra = br#"{"schema_version":1,"items":[{"point_id":"p","value":1,"quality":"GOOD","sequence":1,"source_id":"spoof"}]}"#;
         assert!(matches!(decode_telemetry_batch(extra, "w", 1, 1, 2), Err(WorkerPayloadError::UnknownField(0, _))));
+    }
+
+    #[test]
+    fn duplicate_point_ids_in_one_batch_are_rejected_before_enqueue() {
+        let duplicate = br#"{"schema_version":1,"items":[{"point_id":"p","value":1,"quality":"GOOD","sequence":1},{"point_id":"p","value":2,"quality":"GOOD","sequence":2}]}"#;
+        assert_eq!(
+            decode_telemetry_batch(duplicate, "worker:bacnet-a", 1, 1, 2),
+            Err(WorkerPayloadError::DuplicatePointId(1))
+        );
     }
 
     #[test]
