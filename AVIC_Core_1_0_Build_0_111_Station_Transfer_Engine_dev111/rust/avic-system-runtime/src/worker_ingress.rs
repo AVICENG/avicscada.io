@@ -183,6 +183,7 @@ impl WorkerIngressHub {
         if items.is_empty() {
             return Err(WorkerIngressError::EmptyBatch);
         }
+        let batch_count = items.len();
         let lane = self.lanes.get(worker_id)
             .ok_or_else(|| WorkerIngressError::UnknownWorker(worker_id.to_owned()))?;
         let mut batch_bytes = 0usize;
@@ -230,8 +231,7 @@ impl WorkerIngressHub {
             return Err(WorkerIngressError::GlobalBudgetFull);
         }
 
-        let was_empty = self.lanes[worker_id].queue.is_empty();
-        let lane = self.lanes.get_mut(worker_id).expect("registered lane");
+        let mut prepared = Vec::with_capacity(batch_count);
         for item in items {
             let value_bytes = serde_json::to_vec(&item.point.value)
                 .map_err(|_| WorkerIngressError::PayloadTooLarge {
@@ -240,12 +240,17 @@ impl WorkerIngressHub {
                 })?.len();
             let bytes = ENVELOPE_OVERHEAD_BYTES + item.point_id.len()
                 + item.point.source_id.len() + value_bytes;
-            lane.queue.push_back(Queued { item, bytes });
+            prepared.push(Queued { item, bytes });
         }
-        lane.stats.accepted = lane.stats.accepted.saturating_add(lane.queue.len() as u64);
+        let was_empty = self.lanes[worker_id].queue.is_empty();
+        let lane = self.lanes.get_mut(worker_id).expect("registered lane");
+        for queued in prepared {
+            lane.queue.push_back(queued);
+        }
+        lane.stats.accepted = lane.stats.accepted.saturating_add(batch_count as u64);
         lane.stats.queued_items = lane.queue.len();
         lane.stats.queued_bytes = lane.stats.queued_bytes.saturating_add(batch_bytes);
-        self.total_items = self.total_items.saturating_add(lane.stats.queued_items - (lane.stats.queued_items.saturating_sub(self.total_items)));
+        self.total_items = self.total_items.saturating_add(batch_count);
         self.total_bytes = self.total_bytes.saturating_add(batch_bytes);
         if was_empty {
             self.round_robin.push_back(worker_id.to_owned());
