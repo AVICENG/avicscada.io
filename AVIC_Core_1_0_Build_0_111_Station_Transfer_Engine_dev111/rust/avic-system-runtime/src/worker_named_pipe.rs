@@ -794,9 +794,7 @@ fn current_process_sid() -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::driver_admission::{
-        test_complete_evidence, DriverAdmissionGate, DriverProtocol,
-    };
+    use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
     use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
 
     fn test_hub() -> WorkerIngressHub {
