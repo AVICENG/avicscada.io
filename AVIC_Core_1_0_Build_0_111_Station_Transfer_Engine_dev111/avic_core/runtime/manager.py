@@ -1,3 +1,13 @@
+"""TRANSITIONAL CONTROL-PLANE LIFECYCLE FACADE — NOT A STATION EXECUTION ENGINE.
+
+This class tracks Station lifecycle state and invokes optional hooks. It does not
+host FBD execution, schedule production cycles, own runtime point state, supervise
+C Worker processes, or provide crash-safe deployment/rollback. Do not grow it
+into a second runtime or process supervisor. The target execution owner is Rust
+Station Runtime; process/worker lifecycle belongs to Rust Supervisor. Keep this
+facade only for API/control-plane compatibility while those contracts migrate.
+"""
+
 from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
