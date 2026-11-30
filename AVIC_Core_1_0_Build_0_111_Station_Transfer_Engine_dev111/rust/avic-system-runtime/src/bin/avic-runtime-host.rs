@@ -355,7 +355,6 @@ unsafe extern "system" fn windows_service_control(
     _: *mut std::ffi::c_void,
     _: *mut std::ffi::c_void,
 ) -> u32 {
-    use windows_sys::Win32::Foundation::NO_ERROR;
     use windows_sys::Win32::System::Services::{
         SetServiceStatus, SERVICE_STATUS, SERVICE_STOP_PENDING, SERVICE_WIN32_OWN_PROCESS,
     };
@@ -368,7 +367,7 @@ unsafe extern "system" fn windows_service_control(
                     dwServiceType: SERVICE_WIN32_OWN_PROCESS,
                     dwCurrentState: SERVICE_STOP_PENDING,
                     dwControlsAccepted: 0,
-                    dwWin32ExitCode: NO_ERROR,
+                    dwWin32ExitCode: 0,
                     dwServiceSpecificExitCode: 0,
                     dwCheckPoint: 1,
                     dwWaitHint: 15_000,
