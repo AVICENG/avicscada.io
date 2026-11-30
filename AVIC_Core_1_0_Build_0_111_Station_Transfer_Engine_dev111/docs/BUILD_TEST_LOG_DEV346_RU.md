@@ -311,3 +311,18 @@ Strict telemetry codec дополнительно требует `server_timesta
 - ошибка чтения binding из Supervisor снимает endpoint fail-closed, исключая сохранение старого PID.
 
 Добавлены тесты READY gating, unchanged binding, generation rebind, unbind и fail-closed при недоступном Supervisor binding. Это тесты lifecycle/endpoint manager на Linux с текущим процессом как peer; они не являются тестом отдельного реального C Worker. Admission остаётся fail-closed: менеджер принимает только `DriverAdmissionApproval`; production evidence provider ещё не подключён.
+
+
+## DEV346 — Supervisor-bound UDS lifecycle CI result
+
+Проверенный commit: `88767f76f665051c383417a80df218d8dc3a5c7d`.
+
+**AVIC Rust Supervisor CI #421** (run ID `46475848724`) — SUCCESS:
+- Linux: format PASS, 144 unit tests PASS, Clippy `-D warnings` PASS.
+- Windows: format PASS, 144 unit tests PASS, Clippy `-D warnings` PASS.
+- Новые тесты покрывают READY-only endpoint bind, unchanged PID/generation, generation rebind, endpoint removal on not-ready, и fail-closed removal при невозможности получить Worker binding из Supervisor.
+- Windows CI подтверждает совместимость общей Supervisor части; Linux UDS endpoint manager компилируется/тестируется на Linux, поскольку модуль платформенно ограничен.
+
+**AVIC Core CI #1715** (run ID `46475848622`) на том же commit ожидал запуска jobs; результат Core CI не подтверждён.
+
+Ограничения остаются: production Driver Admission Evidence Provider не подключён, реальный C Worker ещё не использует этот UDS SDK, Windows Named Pipe Worker Data Plane не реализован, и необходимы отдельные OS/service-account fault acceptance на реальных процессах.
