@@ -68,3 +68,22 @@ PR: #83 (открыт, не слит)
 ## Статус
 
 **DEV346 — частичный фундамент; acceptance pending.** Не production-ready. Перед следующим расширением требуется получить CI на точном HEAD, включая Linux/Windows Rust checks и Core CI, затем продолжать bounded ingress/backpressure и versioned Worker Data Plane contracts.
+
+
+## DEV346 — bounded telemetry ingress increment
+
+Добавлено:
+- rust/avic-system-runtime/src/station_ingress.rs;
+- PointIngress с независимыми пределами max_items и max_bytes;
+- reject-newest overflow без вытеснения уже принятых samples;
+- FIFO dequeue и освобождение учтённой ёмкости;
+- counters для accepted/dequeued/full/oversize и текущей глубины;
+- шесть unit tests: нулевые лимиты, item capacity, single-payload byte limit, aggregate byte limit, пустой point ID, FIFO/reuse capacity.
+
+Границы:
+- очередь принимает только PointValue telemetry; physical commands/control events не представлены её API;
+- generation/schema/sequence проверяет StationRuntime при публикации после dequeue;
+- byte accounting ограничивает envelope estimate, но не allocator/RSS;
+- concurrency, Worker IPC, transport backpressure, per-source quotas и production sizing не реализованы.
+
+Проверки на новом HEAD после этого изменения: НЕ ЗАПУСКАЛИСЬ / CI pending. Нельзя переносить предыдущие CI PASS на новый commit. До следующего этапа требуется Linux + Windows format/tests/Clippy и Core CI.
