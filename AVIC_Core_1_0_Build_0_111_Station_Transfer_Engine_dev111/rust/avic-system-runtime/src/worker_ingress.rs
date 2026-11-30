@@ -226,6 +226,82 @@ impl WorkerIngressHub {
         Ok(())
     }
 
+    /// Atomically enqueue one decoded telemetry batch for a single Worker.
+    /// Either every point is accepted or none is; a batch can never be split
+    /// across the lane/global budget boundary.
+    pub fn enqueue_batch(
+        &mut self,
+        worker_id: &str,
+        points: Vec<WorkerPoint>,
+    ) -> Result<(), WorkerIngressError> {
+        if points.is_empty() {
+            return Ok(());
+        }
+        let source_id = self.lanes.get(worker_id)
+            .ok_or_else(|| WorkerIngressError::UnknownWorker(worker_id.to_owned()))?
+            .source_id.clone();
+        let mut prepared = Vec::with_capacity(points.len());
+        let mut batch_bytes = 0usize;
+        for item in points {
+            if !valid_id(&item.point_id) {
+                return Err(WorkerIngressError::InvalidPointId);
+            }
+            if item.point.source_id != source_id {
+                return Err(WorkerIngressError::SourceMismatch {
+                    expected: source_id.clone(),
+                    received: item.point.source_id,
+                });
+            }
+            let value_bytes = serde_json::to_vec(&item.point.value)
+                .map_err(|_| WorkerIngressError::PayloadTooLarge {
+                    accounted_bytes: usize::MAX,
+                    max_bytes: self.limits.per_worker.max_bytes,
+                })?.len();
+            let bytes = ENVELOPE_OVERHEAD_BYTES
+                .checked_add(item.point_id.len())
+                .and_then(|n| n.checked_add(item.point.source_id.len()))
+                .and_then(|n| n.checked_add(value_bytes))
+                .unwrap_or(usize::MAX);
+            if bytes > self.limits.per_worker.max_bytes {
+                let lane = self.lanes.get_mut(worker_id).expect("registered lane");
+                lane.stats.rejected_oversize = lane.stats.rejected_oversize.saturating_add(1);
+                return Err(WorkerIngressError::PayloadTooLarge {
+                    accounted_bytes: bytes,
+                    max_bytes: self.limits.per_worker.max_bytes,
+                });
+            }
+            batch_bytes = batch_bytes.checked_add(bytes).unwrap_or(usize::MAX);
+            prepared.push(Queued { item, bytes });
+        }
+        let lane = self.lanes.get(worker_id).expect("registered lane");
+        if lane.queue.len().saturating_add(prepared.len()) > self.limits.per_worker.max_items
+            || lane.stats.queued_bytes.saturating_add(batch_bytes) > self.limits.per_worker.max_bytes
+        {
+            let lane = self.lanes.get_mut(worker_id).expect("registered lane");
+            lane.stats.rejected_full = lane.stats.rejected_full.saturating_add(prepared.len() as u64);
+            return Err(WorkerIngressError::LaneFull);
+        }
+        if self.total_items.saturating_add(prepared.len()) > self.limits.total_items
+            || self.total_bytes.saturating_add(batch_bytes) > self.limits.total_bytes
+        {
+            return Err(WorkerIngressError::GlobalBudgetFull);
+        }
+        let was_empty = self.lanes[worker_id].queue.is_empty();
+        let lane = self.lanes.get_mut(worker_id).expect("registered lane");
+        for queued in prepared {
+            lane.queue.push_back(queued);
+        }
+        lane.stats.accepted = lane.stats.accepted.saturating_add(lane.queue.len().saturating_sub(lane.stats.queued_items) as u64);
+        lane.stats.queued_items = lane.queue.len();
+        lane.stats.queued_bytes = lane.stats.queued_bytes.saturating_add(batch_bytes);
+        self.total_items = self.total_items.saturating_add(lane.queue.len().saturating_sub(lane.stats.queued_items));
+        self.total_bytes = self.total_bytes.saturating_add(batch_bytes);
+        if was_empty {
+            self.round_robin.push_back(worker_id.to_owned());
+        }
+        Ok(())
+    }
+
     /// Services at most one sample from one Worker lane. Rejected samples stay
     /// at that lane's head, but the lane rotates so other Workers keep flowing.
     pub fn publish_next(&mut self, runtime: &mut StationRuntime) -> WorkerPublishOutcome {
