@@ -76,13 +76,13 @@ PR: #83 (открыт, не слит)
 - rust/avic-system-runtime/src/station_ingress.rs;
 - PointIngress с независимыми пределами max_items и max_bytes;
 - reject-newest overflow без вытеснения уже принятых samples;
-- FIFO dequeue и освобождение учтённой ёмкости;
-- counters для accepted/dequeued/full/oversize и текущей глубины;
-- семь unit tests: нулевые и чрезмерные лимиты, item capacity, single-payload byte limit, aggregate byte limit, пустой point ID, FIFO/reuse capacity.
+- FIFO dequeue и освобождение учтённой ёмкости только после успешного publish в StationRuntime;
+- counters для accepted/dequeued/full/oversize/publish-rejected и текущей глубины;
+- десять unit tests ingress: нулевые и чрезмерные лимиты, item capacity, single-payload byte limit, aggregate byte limit, пустой point ID, FIFO/reuse capacity, успешная доставка, сохранение rejected head, пустая доставка no-op.
 
 Границы:
 - очередь принимает только PointValue telemetry; physical commands/control events не представлены её API;
-- generation/schema/sequence проверяет StationRuntime при публикации после dequeue;
+- generation/schema/sequence проверяет StationRuntime при publish_next; rejected head остаётся в очереди до явного discard/quarantine;
 - byte accounting ограничивает envelope estimate, но не allocator/RSS;
 - concurrency, Worker IPC, transport backpressure, per-source quotas и production sizing не реализованы.
 
@@ -92,5 +92,5 @@ PR: #83 (открыт, не слит)
 ## Последняя фиксация после review ingress allocation
 
 - PointIngress больше не резервирует всю максимальную ёмкость очереди при создании: VecDeque начинает с нулевой capacity и растёт только по фактическим принятым сообщениям, оставаясь ограниченным max_items/max_bytes.
-- Текущий кодовый HEAD: d535a1c1dfe55875f4d4e7b0c22f3928b78fb653.
-- На этом точном HEAD доступные GitHub workflow-run и commit-status endpoints вернули пустые результаты. CI не подтверждён и локальный Rust build не выполнялся.
+- Текущий кодовый HEAD перед документированием delivery: fecfe0cf40edeaf6ed36c96e66a46f2711dbbce9.
+- На последнем кодовом HEAD доступные GitHub workflow-run и commit-status endpoints ещё не проверены после delivery changes. CI не подтверждён и локальный Rust build не выполнялся.
