@@ -94,3 +94,12 @@ PR: #83 (открыт, не слит)
 - PointIngress больше не резервирует всю максимальную ёмкость очереди при создании: VecDeque начинает с нулевой capacity и растёт только по фактическим принятым сообщениям, оставаясь ограниченным max_items/max_bytes.
 - Текущий кодовый HEAD перед документированием delivery: fecfe0cf40edeaf6ed36c96e66a46f2711dbbce9.
 - На последнем кодовом HEAD доступные GitHub workflow-run и commit-status endpoints ещё не проверены после delivery changes. CI не подтверждён и локальный Rust build не выполнялся.
+
+
+## DEV346 — transactional ingress delivery
+
+- Реализован PointIngress::publish_next(&mut StationRuntime): FIFO head передаётся через authoritative publish_point.
+- Head удаляется и счётчик dequeued увеличивается только после успешной публикации.
+- При отказе head сохраняется, rejected_publish увеличивается; доступны peek() и явный discard_front() для контролируемой обработки.
+- Добавлены три теста: успешная публикация, stale-generation rejection без потери сообщения, пустая очередь.
+- Всего ingress tests: 10. CI и локальная сборка на новом коде не подтверждены.
