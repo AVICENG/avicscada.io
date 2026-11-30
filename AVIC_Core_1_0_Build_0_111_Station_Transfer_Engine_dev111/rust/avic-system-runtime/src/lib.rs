@@ -24,7 +24,8 @@ use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use sha2::{Digest, Sha256};
 
 const IPC_QUEUE_CAPACITY: usize = 128;
 const MAX_OUTSTANDING_REQUESTS: usize = 128;
@@ -33,6 +34,8 @@ const IPC_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const STDERR_TAIL_CAPACITY: usize = 16 * 1024;
 const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+const DEFAULT_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
 const INBOUND_MAILBOX_CAPACITY: usize = 128;
 const INBOUND_MAILBOX_MAX_BYTES: usize = 4 * 1024 * 1024;
 const INBOUND_DISPATCH_BATCH: usize = 64;
@@ -301,6 +304,10 @@ struct ManagedWorker {
     generation: WorkerGeneration,
     next_restart_at: Option<Instant>,
     startup_deadline: Option<Instant>,
+    heartbeat_correlation_id: Option<String>,
+    heartbeat_nonce: Option<String>,
+    next_heartbeat_at: Option<Instant>,
+    last_heartbeat_ack_at: Option<Instant>,
 }
 
 impl ManagedWorker {
@@ -335,6 +342,10 @@ impl ManagedWorker {
             generation: initial_generation,
             next_restart_at: None,
             startup_deadline: Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT),
+            heartbeat_correlation_id: None,
+            heartbeat_nonce: None,
+            next_heartbeat_at: None,
+            last_heartbeat_ack_at: None,
         };
         worker.transition_to(WorkerLifecycleState::Starting)?;
         Ok(worker)
@@ -413,6 +424,7 @@ impl ManagedWorker {
                 .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
             self.transition_to(WorkerLifecycleState::Ready)?;
             self.startup_deadline = None;
+            self.next_heartbeat_at = Some(Instant::now() + DEFAULT_HEARTBEAT_INTERVAL);
         } else if envelope.kind == "ready" {
             return Err(SupervisorError::HandshakeRejected(
                 "duplicate or unsolicited READY message".to_owned(),
@@ -420,7 +432,28 @@ impl ManagedWorker {
         }
 
         if let Some(correlation_id) = envelope.correlation_id.as_ref() {
+            if self.heartbeat_correlation_id.as_deref() == Some(correlation_id.as_str()) {
+                if envelope.kind != "heartbeat_ack" {
+                    return Err(SupervisorError::Ipc("heartbeat correlation received an unexpected response kind".to_owned()));
+                }
+                let version = envelope.payload.get("heartbeat_version").and_then(serde_json::Value::as_u64);
+                let nonce = envelope.payload.get("nonce").and_then(serde_json::Value::as_str);
+                if envelope.payload.as_object().is_none_or(|payload| payload.len() != 2)
+                    || version != Some(1)
+                    || nonce != self.heartbeat_nonce.as_deref()
+                {
+                    return Err(SupervisorError::Ipc("heartbeat ACK version/nonce validation failed".to_owned()));
+                }
+                self.heartbeat_correlation_id = None;
+                self.heartbeat_nonce = None;
+                self.last_heartbeat_ack_at = Some(now);
+                self.next_heartbeat_at = Some(now + DEFAULT_HEARTBEAT_INTERVAL);
+            } else if envelope.kind == "heartbeat_ack" {
+                return Err(SupervisorError::Ipc("unsolicited or stale heartbeat ACK".to_owned()));
+            }
             self.outstanding_requests.remove(correlation_id);
+        } else if envelope.kind == "heartbeat_ack" {
+            return Err(SupervisorError::Ipc("heartbeat ACK is missing its correlation_id".to_owned()));
         }
         self.inbound_sequence = envelope.sequence;
         Ok(())
@@ -616,6 +649,9 @@ impl ManagedWorker {
         // Never expose buffered frames after stop, quarantine or generation teardown.
         self.inbound_mailbox.clear();
         self.inbound_mailbox_bytes = 0;
+        self.heartbeat_correlation_id = None;
+        self.heartbeat_nonce = None;
+        self.next_heartbeat_at = None;
         // Release manager-owned channels before waiting for any I/O thread.
         self.outbound.take();
         self.inbound.take();
@@ -708,16 +744,19 @@ impl ManagedWorker {
             && self
                 .startup_deadline
                 .is_some_and(|deadline| deadline <= now);
+        let heartbeat_expired = self.heartbeat_correlation_id.as_ref().is_some_and(|id| {
+            self.outstanding_requests.get(id).is_some_and(|deadline| *deadline <= now)
+        });
         let response_expired = self
             .outstanding_requests
-            .values()
-            .any(|deadline| *deadline <= now);
-        let exit = if startup_expired || response_expired {
+            .iter()
+            .any(|(id, deadline)| self.heartbeat_correlation_id.as_deref() != Some(id.as_str()) && *deadline <= now);
+        let exit = if startup_expired || response_expired || heartbeat_expired {
             None
         } else {
             self.child.try_wait().map_err(SupervisorError::Wait)?
         };
-        if !startup_expired && !response_expired && exit.is_none() {
+        if !startup_expired && !response_expired && !heartbeat_expired && exit.is_none() {
             return Ok(None);
         }
 
@@ -730,6 +769,9 @@ impl ManagedWorker {
         self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
         self.close_io_threads()?;
         self.outstanding_requests.clear();
+        self.heartbeat_correlation_id = None;
+        self.heartbeat_nonce = None;
+        self.next_heartbeat_at = None;
         self.initialize_correlation_id = None;
         self.next_restart_at = None;
         self.startup_deadline = None;
@@ -739,6 +781,8 @@ impl ManagedWorker {
 
         Ok(Some(if startup_expired {
             WatchdogAction::StartupTimedOut
+        } else if heartbeat_expired {
+            WatchdogAction::HeartbeatTimedOut
         } else if response_expired {
             WatchdogAction::ResponseDeadlineExpired
         } else {
@@ -801,6 +845,9 @@ impl ManagedWorker {
                 self.inbound_sequence = 0;
                 self.outbound_sequence = 0;
                 self.outstanding_requests.clear();
+                self.heartbeat_correlation_id = None;
+                self.heartbeat_nonce = None;
+                self.next_heartbeat_at = None;
                 self.initialize_correlation_id = None;
                 self.stderr_tail = io.stderr_tail;
                 self.last_exit = None;
@@ -887,6 +934,38 @@ impl ManagedWorker {
             self.last_exit,
         ))
     }
+}
+
+
+fn deterministic_uuid(seed: &str) -> String {
+    let digest = Sha256::digest(seed.as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!("{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0],bytes[1],bytes[2],bytes[3],bytes[4],bytes[5],bytes[6],bytes[7],bytes[8],bytes[9],bytes[10],bytes[11],bytes[12],bytes[13],bytes[14],bytes[15])
+}
+
+fn utc_rfc3339_now() -> String {
+    let duration = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let seconds = duration.as_secs() as i64;
+    let days = seconds.div_euclid(86_400);
+    let day_seconds = seconds.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    year += if month <= 2 { 1 } else { 0 };
+    let hour = day_seconds / 3_600;
+    let minute = (day_seconds % 3_600) / 60;
+    let second = day_seconds % 60;
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z", duration.subsec_millis())
 }
 
 /// Spawn a worker and immediately service both output pipes. stdout is parsed
@@ -1170,6 +1249,7 @@ pub enum WorkerFailureClass {
     ProcessExit,
     ResponseTimeout,
     StartupTimeout,
+    HeartbeatTimeout,
     TransportUnavailable,
     ProtocolViolation,
     SecurityViolation,
@@ -1190,6 +1270,7 @@ pub fn recovery_disposition(failure: WorkerFailureClass) -> RecoveryDisposition 
         WorkerFailureClass::ProcessExit
         | WorkerFailureClass::ResponseTimeout
         | WorkerFailureClass::StartupTimeout
+        | WorkerFailureClass::HeartbeatTimeout
         | WorkerFailureClass::ResourceExhaustion => RecoveryDisposition::RestartWithBackoff,
         WorkerFailureClass::TransportUnavailable => RecoveryDisposition::MarkDegraded,
         WorkerFailureClass::ProtocolViolation | WorkerFailureClass::SecurityViolation => {
@@ -1205,7 +1286,9 @@ pub enum WatchdogAction {
     ProcessExited,
     ResponseDeadlineExpired,
     StartupTimedOut,
+    HeartbeatTimedOut,
     RestartScheduled,
+    HeartbeatSent,
     /// A process was spawned; this is not READY.
     ProcessSpawned,
     /// Legacy compatibility variant; new code must emit ProcessSpawned.
@@ -1567,7 +1650,7 @@ impl WorkerSupervisor {
 
             match worker.watchdog_start_if_due(Instant::now()) {
                 Ok(Some(action)) => events.push(WatchdogEvent {
-                    worker_id: id,
+                    worker_id: id.clone(),
                     action,
                     detail: None,
                 }),
@@ -1579,14 +1662,52 @@ impl WorkerSupervisor {
                         WatchdogAction::RestartAttemptFailed
                     };
                     events.push(WatchdogEvent {
-                        worker_id: id,
+                        worker_id: id.clone(),
                         action,
                         detail: Some(format!("Worker restart attempt failed: {error}")),
                     });
                 }
             }
+            match self.enqueue_due_heartbeat(&id, Instant::now()) {
+                Ok(true) => events.push(WatchdogEvent { worker_id: id, action: WatchdogAction::HeartbeatSent, detail: None }),
+                Ok(false) => {}
+                Err(error) => events.push(WatchdogEvent { worker_id: id, action: WatchdogAction::Fault, detail: Some(format!("heartbeat enqueue failed: {error}")) }),
+            }
         }
         events
+    }
+
+    fn enqueue_due_heartbeat(&mut self, id: &str, now: Instant) -> Result<bool, SupervisorError> {
+        let (body, message_id, nonce) = {
+            let Some(worker) = self.workers.get(id) else { return Err(SupervisorError::UnknownWorker(id.to_owned())); };
+            if worker.lifecycle_state != WorkerLifecycleState::Ready
+                || worker.heartbeat_correlation_id.is_some()
+                || !worker.outstanding_requests.is_empty()
+                || worker.next_heartbeat_at.is_none_or(|deadline| deadline > now)
+            { return Ok(false); }
+            let sequence = worker.outbound_sequence.checked_add(1).ok_or_else(|| SupervisorError::Ipc("outbound IPC sequence exhausted".to_owned()))?;
+            let seed = format!("{}:{}:{}:{}", worker.spec.id, worker.generation.value(), sequence, now.elapsed().as_nanos());
+            let message_id = deterministic_uuid(&format!("message:{seed}"));
+            let nonce = deterministic_uuid(&format!("nonce:{seed}"));
+            let scope = &worker.spec.expected_scope;
+            let envelope = serde_json::json!({
+                "contract":"avic.driver.ipc", "version":1, "message_id":message_id,
+                "kind":"heartbeat", "installation_id":scope.installation_id,
+                "project_id":scope.project_id, "station_id":scope.station_id,
+                "driver_instance_id":scope.driver_instance_id, "worker_id":scope.worker_id,
+                "generation":worker.generation.value(), "sequence":sequence,
+                "sent_at":utc_rfc3339_now(), "correlation_id":null,
+                "payload":{"heartbeat_version":1,"nonce":nonce}
+            });
+            (serde_json::to_vec(&envelope).map_err(|error| SupervisorError::Ipc(format!("heartbeat serialization failed: {error}")))?, message_id, nonce)
+        };
+        self.enqueue_frame(id, &body, DEFAULT_SEND_TIMEOUT)?;
+        let worker = self.workers.get_mut(id).ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        worker.outstanding_requests.insert(message_id.clone(), now + DEFAULT_HEARTBEAT_TIMEOUT);
+        worker.heartbeat_correlation_id = Some(message_id);
+        worker.heartbeat_nonce = Some(nonce);
+        worker.next_heartbeat_at = None;
+        Ok(true)
     }
 
     pub fn worker_count(&self) -> usize {
