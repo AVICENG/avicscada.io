@@ -283,3 +283,18 @@ Strict telemetry codec дополнительно требует `server_timesta
 Важно: ACK подтверждает только admission в Host ingress lane. Он не подтверждает публикацию точки в StationRuntime, выполнение физической команды или readback. Durable receipt cache/idempotent replay, sender retry/backoff, Windows Named Pipe и C SDK ещё отсутствуют. При потере ACK после enqueue повторный frame пока будет отклонён replay guard; exactly-once не заявляется.
 
 Тесты добавлены, но их выполнение на текущем HEAD не подтверждено. Требуется Rust CI на актуальном commit, затем OS acceptance.
+
+
+## DEV346 — CI result for ACK/NACK + Worker ingress (30.11.2026)
+
+Проверенный commit: `a0bc0aded4071afb62e118f9395bf3e296f8225b`.
+
+**AVIC Rust Supervisor CI #416** (run ID `46474442197`):
+- Linux: format PASS, 142 unit tests PASS, Clippy `-D warnings` PASS.
+- Windows: format PASS, 142 unit tests PASS, Clippy `-D warnings` PASS.
+- Включает ACK после успешного atomic batch admission и NACK при lane backpressure; тест retry использует фактическую длину ответа из frame header.
+- Исправлена Clippy-замечание в подсчёте байтов очереди через `saturating_add`.
+
+**AVIC Core CI #1710** (run ID `46474442218`) на том же commit на момент записи ожидает запуска jobs; результат Core CI пока не подтверждён.
+
+Это подтверждает Rust unit/build/format/Clippy на Linux и Windows. Это не заменяет OS acceptance реальных C Workers, Windows Named Pipe Worker Data Plane, Supervisor Registry/PID lifecycle integration, durable ACK receipt/idempotency или аппаратные BACnet/Modbus acceptance.
