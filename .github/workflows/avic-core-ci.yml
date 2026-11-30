@@ -110,6 +110,7 @@ jobs:
   # BACnet, Modbus, MQTT, OPC UA and S7 field workers remain C and retain
   # their native build, simulator, negative-IPC and sanitizer test jobs.
 
+  # Shared C/Rust wire fixture is a compatibility gate, not production IPC enablement.
   worker-data-plane-c-sdk:
     name: C Worker Data Plane SDK / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
