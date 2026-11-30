@@ -88,3 +88,28 @@
 - JSON Schema validator, pytest, compileall и CI пока не запускались. Не заявляется прохождение тестов.
 
 Ограничения остаются: descriptor registry, package loader, signature verification, semantic validator, canonical IR и Rust extension host не реализованы.
+
+
+## Продолжение DEV344 — Semantic Contract и тест-векторы 19 блоков
+
+Добавлен `docs/architecture/FBD_SEMANTIC_TEST_VECTORS_DEV344_RU.md`.
+
+Зафиксировано:
+- единый signal envelope: typed value, quality, timestamp, provenance, unit;
+- fail-closed quality policy и детерминированный приоритет COMM_LOST > BAD > UNCERTAIN с сохранением всех diagnostic causes;
+- запрет неявных defaults, bool/number coercion, NaN/Inf и неявных unit conversions;
+- правила размерностей для ADD/SUB/MUL/DIV/COMPARE, включая отдельную семантику абсолютной температуры и температурной разности;
+- точные правила SELECT для выбранной ветви;
+- state lifecycle и переходы HYSTERESIS с atomic commit;
+- отсутствие физического write authority у BOOL_OUTPUT/FLOAT_OUTPUT;
+- позитивные/негативные векторы для всех 19 legacy aliases, общие quality vectors, стабильные diagnostic codes и migration requirements.
+
+Проверки:
+- документ создан в feature branch DEV344;
+- machine-readable test runner, JSON Schema validator, pytest, compileall и CI в этом шаге не запускались;
+- это нормативный draft semantic contract, а не утверждение о реализованных Rust-блоках или окончательно пройденном acceptance.
+
+Следующий шаг:
+1. Перевести vectors в машинно-читаемый формат и валидировать их схемой.
+2. Добавить contract-level tests на независимом от Python production runtime слое.
+3. Сверить test vectors с descriptor schema; только после этого переходить к DEV345 Canonical IR/package lock.
