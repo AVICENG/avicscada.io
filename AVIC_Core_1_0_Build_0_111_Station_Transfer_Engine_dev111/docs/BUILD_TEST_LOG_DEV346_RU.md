@@ -265,3 +265,21 @@ Linux UDS integration test расширен до фактической цепо
 Strict telemetry codec дополнительно требует `server_timestamp_ns >= receive_timestamp_ns`; пустой items[] теперь отклоняется как InvalidItems отдельно от превышения max batch size. Добавлен тест на обратный порядок Host timestamps.
 
 Дополнительная защита телеметрии: decoder отклоняет повторяющийся `point_id` в одном batch до admission в очередь. Это предотвращает poison head, который иначе мог бы блокировать конкретную FIFO lane при конфликте sequence. Добавлен unit test; фактическое выполнение ожидает CI на актуальном HEAD.
+
+
+## DEV346 — Linux UDS delivery ACK/NACK
+
+Добавлен первый wire-level receipt для telemetry batch:
+- успешный atomic enqueue в Worker lane + commit frame sequence → `ACK`;
+- strict payload rejection → typed `NACK` code 2;
+- lane backpressure → typed `NACK` code 1;
+- прочий admission rejection → typed `NACK` code 3;
+- ответы отправляются на том же authenticated one-frame UDS connection с echo correlation ID;
+- `TELEMETRY_BATCH` теперь обязан содержать ненулевой correlation ID;
+- bounded write timeout применяется к ответу.
+
+В Linux UDS integration tests добавлены проверки ACK после полного batch admission и NACK при заполненной lane; проверяется correlation ID, а также сохранение возможности повторить frame после NACK/backpressure.
+
+Важно: ACK подтверждает только admission в Host ingress lane. Он не подтверждает публикацию точки в StationRuntime, выполнение физической команды или readback. Durable receipt cache/idempotent replay, sender retry/backoff, Windows Named Pipe и C SDK ещё отсутствуют. При потере ACK после enqueue повторный frame пока будет отклонён replay guard; exactly-once не заявляется.
+
+Тесты добавлены, но их выполнение на текущем HEAD не подтверждено. Требуется Rust CI на актуальном commit, затем OS acceptance.
