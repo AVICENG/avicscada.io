@@ -365,3 +365,8 @@ CI Rust run #424 (ID `46477196930`) был запущен на предшест�
 ## CI #428 — rustfmt correction
 
 На точном HEAD `ed519c406c7232da11d644c12b8ae1c3f9719fd4` Rust CI #428 обнаружил только два форматирующих расхождения (перенос присваивания в `worker_session.rs` и сигнатуры `commit_sequence` в `worker_uds.rs`). Linux и Windows остановились на шаге format; unit tests и Clippy не запускались. Форматирование исправлено отдельным атомарным commit. Новый Rust CI должен пройти format, tests и Clippy на обновлённом HEAD; до его завершения результат не заявляется.
+
+
+## Повторная CI-проверка после rustfmt correction
+
+Форматирующие изменения включены в commit `9668906a4cce878eb430a36f1f0eac05e88e4ed6`. Поскольку перенос Git ref через Git Data API не инициировал Actions event, добавлена эта запись в build log обычным Contents API commit для запуска стандартных PR workflows. Новый SHA будет указан после появления workflow runs; пока успешный Rust/Core CI не подтверждён.
