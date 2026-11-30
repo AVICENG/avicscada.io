@@ -16,11 +16,11 @@ use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
 const ACCEPT_QUEUE_CAPACITY: usize = 1;
@@ -478,6 +478,7 @@ mod tests {
     use super::*;
     use crate::host_control_runtime::HostControlRuntime;
     use std::os::unix::fs::DirBuilderExt;
+    use std::path::Path;
     use std::time::SystemTime;
 
     fn test_directory(name: &str) -> PathBuf {
