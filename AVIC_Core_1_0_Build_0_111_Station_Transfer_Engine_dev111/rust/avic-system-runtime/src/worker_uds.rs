@@ -87,7 +87,11 @@ impl WorkerUdsEndpoint {
             let _ = fs::remove_file(&path);
             return Err(WorkerUdsError::Io(error.to_string()));
         }
-        listener.set_nonblocking(true)?;
+        if let Err(error) = listener.set_nonblocking(true) {
+            drop(listener);
+            let _ = fs::remove_file(&path);
+            return Err(WorkerUdsError::Io(error.to_string()));
+        }
         Ok(Self { worker_id, path, listener, expected_peer, io_timeout })
     }
 
@@ -216,6 +220,24 @@ mod tests {
         sender.join().unwrap();
         assert_eq!(actual, peer);
         assert_eq!(header.worker_id, "bacnet-a");
+        drop(endpoint);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn endpoint_socket_file_is_private() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = private_test_dir("socket-mode");
+        let path = dir.join("worker.sock");
+        let peer = PeerIdentity {
+            pid: std::process::id(),
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let endpoint = WorkerUdsEndpoint::bind(&path, "worker-a", peer, Duration::from_secs(1)).unwrap();
+        let metadata = fs::symlink_metadata(&path).unwrap();
+        assert_eq!(metadata.mode() & 0o777, 0o600);
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();
     }
