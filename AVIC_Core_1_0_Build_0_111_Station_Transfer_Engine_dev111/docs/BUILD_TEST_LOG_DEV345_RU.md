@@ -27,7 +27,7 @@
 ## Известные ограничения
 
 - Native Windows SCM service entrypoint/installer и ACL provisioning не реализованы.
-- Python Windows Named Pipe client не реализован.
+- Python Windows Named Pipe client добавлен, но ещё не подтверждён Windows CI и не подключён к DriverManager.
 - DriverManager пока не переключён на Host Control lifecycle; существующие Python adapters всё ещё содержат process ownership/recovery.
 - Core reconnect/reconciliation и BACnet per-device Worker registry generation mapping не завершены.
 - Direct Worker ↔ Rust Station Runtime data/command plane не реализован и не заменяется Host Control proxy.
