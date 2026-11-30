@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn rejects_empty_and_oversized_frames_before_queueing() {
-        let runtime = HostControlRuntime::start(WorkerSupervisor::new()).unwrap();
+        let runtime = HostControlRuntime::start(|| Ok(WorkerSupervisor::new())).unwrap();
         let client = runtime.client();
         assert_eq!(
             client.submit(Vec::new()).unwrap_err(),
@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn invalid_request_is_rejected_without_panicking_owner_thread() {
-        let runtime = HostControlRuntime::start(WorkerSupervisor::new()).unwrap();
+        let runtime = HostControlRuntime::start(|| Ok(WorkerSupervisor::new())).unwrap();
         let client = runtime.client();
         let result = client.submit(b"{".to_vec()).unwrap().recv().unwrap();
         assert_eq!(result, Err(HostControlError::InvalidJson));
