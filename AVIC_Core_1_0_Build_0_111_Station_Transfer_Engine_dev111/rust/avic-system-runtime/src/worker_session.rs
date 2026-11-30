@@ -1,6 +1,7 @@
 //! Per-Worker session generation and replay/ordering guard for Data Plane frames.
 
 use crate::worker_contract::WorkerFrameHeader;
+use sha2::{Digest, Sha256};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SequenceGap {
@@ -25,6 +26,7 @@ pub enum WorkerSessionError {
     GenerationMustIncrease { current: u64, requested: u64 },
     InvalidSequence,
     ReplayOrOutOfOrder { last_accepted: u64, received: u64 },
+    CorrelationIdPayloadMismatch,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +35,7 @@ pub struct WorkerSessionGuard {
     generation: u64,
     last_sequence: u64,
     last_telemetry_correlation_id: Option<u64>,
+    last_telemetry_payload_hash: Option<[u8; 32]>,
 }
 
 impl WorkerSessionGuard {
@@ -54,12 +57,32 @@ impl WorkerSessionGuard {
             generation,
             last_sequence: 0,
             last_telemetry_correlation_id: None,
+            last_telemetry_payload_hash: None,
         })
     }
 
+    /// Header-only preview never authorizes an idempotent telemetry retry.
+    /// A retry is accepted only when the original payload bytes are supplied.
     pub fn preview(
         &self,
         frame: &WorkerFrameHeader,
+    ) -> Result<SequenceAcceptance, WorkerSessionError> {
+        self.preview_with_hash(frame, None)
+    }
+
+    pub fn preview_with_payload(
+        &self,
+        frame: &WorkerFrameHeader,
+        payload: &[u8],
+    ) -> Result<SequenceAcceptance, WorkerSessionError> {
+        let digest: [u8; 32] = Sha256::digest(payload).into();
+        self.preview_with_hash(frame, Some(digest))
+    }
+
+    fn preview_with_hash(
+        &self,
+        frame: &WorkerFrameHeader,
+        payload_hash: Option<[u8; 32]>,
     ) -> Result<SequenceAcceptance, WorkerSessionError> {
         if frame.worker_id != self.worker_id {
             return Err(WorkerSessionError::WorkerIdentityMismatch {
@@ -80,12 +103,13 @@ impl WorkerSessionGuard {
             && frame.kind == crate::worker_contract::WorkerFrameKind::TelemetryBatch
             && self.last_telemetry_correlation_id == Some(frame.correlation_id)
         {
-            // The ACK may have been lost after enqueue. The same sequence +
-            // correlation ID is an idempotent retry and must not enqueue twice.
-            return Ok(SequenceAcceptance {
-                gap: None,
-                duplicate: true,
-            });
+            if payload_hash.is_some() && payload_hash == self.last_telemetry_payload_hash {
+                return Ok(SequenceAcceptance {
+                    gap: None,
+                    duplicate: true,
+                });
+            }
+            return Err(WorkerSessionError::CorrelationIdPayloadMismatch);
         }
         if frame.sequence <= self.last_sequence {
             return Err(WorkerSessionError::ReplayOrOutOfOrder {
@@ -109,12 +133,31 @@ impl WorkerSessionGuard {
         &mut self,
         frame: &WorkerFrameHeader,
     ) -> Result<SequenceAcceptance, WorkerSessionError> {
-        let acceptance = self.preview(frame)?;
+        self.commit_with_hash(frame, None)
+    }
+
+    pub fn commit_with_payload(
+        &mut self,
+        frame: &WorkerFrameHeader,
+        payload: &[u8],
+    ) -> Result<SequenceAcceptance, WorkerSessionError> {
+        let digest: [u8; 32] = Sha256::digest(payload).into();
+        self.commit_with_hash(frame, Some(digest))
+    }
+
+    fn commit_with_hash(
+        &mut self,
+        frame: &WorkerFrameHeader,
+        payload_hash: Option<[u8; 32]>,
+    ) -> Result<SequenceAcceptance, WorkerSessionError> {
+        let acceptance = self.preview_with_hash(frame, payload_hash)?;
         if !acceptance.duplicate {
             self.last_sequence = frame.sequence;
-            self.last_telemetry_correlation_id = (frame.kind
-                == crate::worker_contract::WorkerFrameKind::TelemetryBatch)
-                .then_some(frame.correlation_id);
+            let is_telemetry =
+                frame.kind == crate::worker_contract::WorkerFrameKind::TelemetryBatch;
+            self.last_telemetry_correlation_id =
+                is_telemetry.then_some(frame.correlation_id);
+            self.last_telemetry_payload_hash = if is_telemetry { payload_hash } else { None };
         }
         Ok(acceptance)
     }
@@ -137,6 +180,7 @@ impl WorkerSessionGuard {
         self.generation = generation;
         self.last_sequence = 0;
         self.last_telemetry_correlation_id = None;
+        self.last_telemetry_payload_hash = None;
         Ok(())
     }
 
@@ -212,31 +256,36 @@ mod tests {
         let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
         let mut original = frame("bacnet-a", 7, 1);
         original.correlation_id = 9001;
+        let payload = br#"{"items":[{"point_id":"AI-1","value":21.5}]}"#;
         assert_eq!(
-            guard.commit(&original),
+            guard.commit_with_payload(&original, payload),
             Ok(SequenceAcceptance {
                 gap: None,
                 duplicate: false,
             })
         );
         assert_eq!(
-            guard.preview(&original),
+            guard.preview_with_payload(&original, payload),
             Ok(SequenceAcceptance {
                 gap: None,
                 duplicate: true,
             })
         );
         assert_eq!(
-            guard.commit(&original),
+            guard.commit_with_payload(&original, payload),
             Ok(SequenceAcceptance {
                 gap: None,
                 duplicate: true,
             })
         );
+        assert_eq!(
+            guard.preview_with_payload(&original, br#"{"items":[]}"#),
+            Err(WorkerSessionError::CorrelationIdPayloadMismatch)
+        );
         let mut reused_correlation = frame("bacnet-a", 7, 1);
         reused_correlation.correlation_id = 9002;
         assert!(matches!(
-            guard.preview(&reused_correlation),
+            guard.preview_with_payload(&reused_correlation, payload),
             Err(WorkerSessionError::ReplayOrOutOfOrder { .. })
         ));
         assert_eq!(guard.last_sequence(), 1);
