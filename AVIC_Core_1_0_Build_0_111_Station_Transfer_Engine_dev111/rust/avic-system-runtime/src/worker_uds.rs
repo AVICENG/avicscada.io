@@ -280,6 +280,48 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn endpoint_decodes_telemetry_with_host_bound_source_and_generation() {
+        use std::os::unix::net::UnixStream;
+        use std::thread;
+        let dir = private_test_dir("decode");
+        let path = dir.join("bacnet-a.sock");
+        let peer = PeerIdentity {
+            pid: std::process::id(),
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", "trusted:bacnet-site-a", peer, 1, Duration::from_secs(2)).unwrap();
+        let send_path = path.clone();
+        let sender = thread::spawn(move || {
+            let payload = br#"{"schema_version":1,"items":[{"point_id":"ahu.supply_temp","value":22.25,"quality":"GOOD","sequence":9}]}"#;
+            let mut bytes = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
+            bytes[0..4].copy_from_slice(&WORKER_FRAME_MAGIC.to_be_bytes());
+            bytes[4..6].copy_from_slice(&WORKER_PROTOCOL_MAJOR.to_be_bytes());
+            bytes[6..8].copy_from_slice(&WORKER_PROTOCOL_MINOR.to_be_bytes());
+            bytes[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+            bytes[10..12].copy_from_slice(&3u16.to_be_bytes()); // TELEMETRY_BATCH
+            bytes[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+            bytes[20..28].copy_from_slice(b"bacnet-a");
+            bytes[84..92].copy_from_slice(&1u64.to_be_bytes());
+            bytes[92..100].copy_from_slice(&1u64.to_be_bytes());
+            bytes[WORKER_HEADER_SIZE..].copy_from_slice(payload);
+            let mut stream = UnixStream::connect(send_path).unwrap();
+            use std::io::Write;
+            stream.write_all(&bytes).unwrap();
+        });
+        let batch = endpoint.receive_telemetry_batch(100, 101).unwrap();
+        sender.join().unwrap();
+        assert_eq!(batch.points.len(), 1);
+        assert_eq!(batch.points[0].0, "ahu.supply_temp");
+        assert_eq!(batch.points[0].1.source_id, "trusted:bacnet-site-a");
+        assert_eq!(batch.points[0].1.generation, 1);
+        assert_eq!(batch.points[0].1.receive_timestamp_ns, 100);
+        drop(endpoint);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn endpoint_socket_file_is_private() {
         use std::os::unix::fs::MetadataExt;
         let dir = private_test_dir("socket-mode");
