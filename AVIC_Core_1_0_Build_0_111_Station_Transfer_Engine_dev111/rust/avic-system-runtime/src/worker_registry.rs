@@ -115,6 +115,11 @@ impl WorkerRegistry {
             ));
         }
         let worker_root = config_dir.join(worker_root_path).canonicalize()?;
+        if !worker_root.starts_with(config_dir) {
+            return Err(permission(
+                "worker_root must resolve inside the protected registry directory",
+            ));
+        }
         if !worker_root.is_dir() {
             return Err(invalid("worker_root must resolve to a directory"));
         }
@@ -563,6 +568,38 @@ mod registry_load_tests {
         fs::set_permissions(&config_path, fs::Permissions::from_mode(0o600)).unwrap();
         let digest = format!("{:x}", Sha256::digest(bytes));
         (directory, digest, config_path)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_worker_root_symlink_that_escapes_registry_directory() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("avic-worker-registry-escape-{nonce}"));
+        let outside = directory.with_extension("outside");
+        fs::create_dir_all(&directory).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&outside, fs::Permissions::from_mode(0o700)).unwrap();
+        symlink(&outside, directory.join("workers")).unwrap();
+        let document = serde_json::json!({
+            "contract":"avic.runtime.worker-registry",
+            "version":1,
+            "worker_root":"workers",
+            "workers":[]
+        });
+        let config_path = directory.join("workers.json");
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        fs::set_permissions(&config_path, fs::Permissions::from_mode(0o600)).unwrap();
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        let error = WorkerRegistry::load(&config_path, &digest).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        fs::remove_dir_all(directory).unwrap();
+        fs::remove_dir_all(outside).unwrap();
     }
 
     #[cfg(unix)]
