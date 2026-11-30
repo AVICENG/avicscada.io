@@ -560,8 +560,8 @@ fn token_user_sid_string(token: HANDLE) -> io::Result<String> {
             length += 1;
         }
     }
-    let sid = unsafe { String::from_utf16(std::slice::from_raw_parts(sid_text, length)) }
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid SID UTF-16"))?;
+    let sid = String::from_utf16(unsafe { std::slice::from_raw_parts(sid_text, length) })
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid SID UTF-16"));
     unsafe { LocalFree(sid_text as HLOCAL) };
     sid
 }
