@@ -318,3 +318,89 @@ mod tests {
         assert!(validate_profile(WorkerRuntimeProfile::PythonXknx, executable, &invalid).is_err());
     }
 }
+
+
+#[cfg(test)]
+mod registry_load_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(unix)]
+    fn fixture(worker_config: serde_json::Value) -> (PathBuf, String, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let directory = std::env::temp_dir().join(format!("avic-worker-registry-{nonce}"));
+        fs::create_dir(&directory).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        let worker_root = directory.join("workers");
+        fs::create_dir(&worker_root).unwrap();
+        fs::set_permissions(&worker_root, fs::Permissions::from_mode(0o700)).unwrap();
+        let executable = worker_root.join("sleep");
+        fs::copy("/bin/sleep", &executable).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let executable_hash = format!("{:x}", Sha256::digest(fs::read(&executable).unwrap()));
+        let document = serde_json::json!({
+            "contract":"avic.runtime.worker-registry",
+            "version":1,
+            "worker_root":"workers",
+            "workers":[{
+                "id":"logical-worker-1",
+                "runtime_profile":"native_c",
+                "executable":"sleep",
+                "executable_sha256":executable_hash,
+                "args":["60"],
+                "scope":{
+                    "installation_id":"install-1",
+                    "project_id":"project-1",
+                    "station_id":"station-1",
+                    "driver_instance_id":"driver-1",
+                    "worker_id":"f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5"
+                },
+                "identity":{
+                    "driver_id":"modbus-tcp",
+                    "package_version":"1.0.0",
+                    "package_sha256":"a".repeat(64),
+                    "ipc_contract_version":"1.0",
+                    "capabilities":["point.read"]
+                },
+                "worker_config":worker_config,
+                "restart":{
+                    "max_restarts":3,
+                    "initial_backoff_ms":250,
+                    "maximum_backoff_ms":10000
+                }
+            }]
+        });
+        let config_path = directory.join("workers.json");
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        fs::set_permissions(&config_path, fs::Permissions::from_mode(0o600)).unwrap();
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        (directory, digest, config_path)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loads_only_digest_pinned_registry_and_resolves_executable_under_worker_root() {
+        let (directory, digest, config_path) = fixture(serde_json::json!({"protocol":"modbus-tcp"}));
+        let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
+        let worker = registry.get("logical-worker-1").unwrap();
+        assert_eq!(worker.runtime_profile, WorkerRuntimeProfile::NativeC);
+        assert!(worker.spec.executable.starts_with(directory.join("workers")));
+        assert_eq!(worker.spec.initial_config, Some(serde_json::json!({"protocol":"modbus-tcp"})));
+        assert!(WorkerRegistry::load(&config_path, &"0".repeat(64)).is_err());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_secret_fields_in_worker_configuration() {
+        let (directory, digest, config_path) = fixture(serde_json::json!({
+            "protocol":"mqtt",
+            "password":"must-not-be-stored"
+        }));
+        let error = WorkerRegistry::load(&config_path, &digest).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        fs::remove_dir_all(directory).unwrap();
+    }
+}
