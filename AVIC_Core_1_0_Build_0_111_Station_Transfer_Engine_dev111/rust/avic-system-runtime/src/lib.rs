@@ -2109,6 +2109,60 @@ impl WorkerSupervisor {
         results
     }
 
+    /// Run the normal watchdog cycle and reconcile Windows Named Pipe
+    /// endpoints against the Supervisor-owned READY PID and generation.
+    #[cfg(windows)]
+    pub fn watchdog_tick_with_worker_named_pipe_data_plane(
+        &mut self,
+        manager: &mut crate::worker_named_pipe::WorkerNamedPipeEndpointManager,
+    ) -> Vec<WatchdogEvent> {
+        let mut events = self.watchdog_tick();
+        for (worker_id, result) in manager.reconcile_from_supervisor(self) {
+            if let Err(error) = result {
+                events.push(WatchdogEvent {
+                    worker_id,
+                    action: WatchdogAction::Fault,
+                    detail: Some(format!(
+                        "Worker Named Pipe endpoint reconciliation failed: {error:?}"
+                    )),
+                });
+            }
+        }
+        events
+    }
+
+    /// Remove the Windows telemetry endpoint before stopping its Worker.
+    #[cfg(windows)]
+    pub fn stop_with_worker_named_pipe_data_plane(
+        &mut self,
+        id: &str,
+        manager: &mut crate::worker_named_pipe::WorkerNamedPipeEndpointManager,
+    ) -> Result<WorkerStatus, SupervisorError> {
+        manager.deactivate(id);
+        self.stop(id)
+    }
+
+    /// Remove the previous Windows endpoint before restarting an exited Worker.
+    #[cfg(windows)]
+    pub fn restart_if_exited_with_worker_named_pipe_data_plane(
+        &mut self,
+        id: &str,
+        manager: &mut crate::worker_named_pipe::WorkerNamedPipeEndpointManager,
+    ) -> Result<WorkerStatus, SupervisorError> {
+        manager.deactivate(id);
+        self.restart_if_exited(id)
+    }
+
+    /// Deactivate all Windows telemetry endpoints before stopping every Worker.
+    #[cfg(windows)]
+    pub fn stop_all_with_worker_named_pipe_data_plane(
+        &mut self,
+        manager: &mut crate::worker_named_pipe::WorkerNamedPipeEndpointManager,
+    ) -> Vec<(String, Result<(), SupervisorError>)> {
+        manager.deactivate_all();
+        self.stop_all()
+    }
+
     /// Return a stable, sorted snapshot of every registered worker.
     /// Status polling is performed by the single Supervisor owner.
     pub fn list_statuses(&mut self) -> Result<Vec<WorkerStatus>, SupervisorError> {
