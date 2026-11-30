@@ -176,3 +176,8 @@ Windows Named Pipe transport с проверкой TokenUser/ACL остаётс�
 - status_flags проверяется на u32 range.
 
 Это codec и canonical mapping foundation. Он пока не подключён к WorkerIngressHub/PointStore end-to-end; источник времени и source_id должен передаваться только от доверенного Host/Registry. Команды и OWN не представлены этим codec.
+## 13. Связка Linux UDS → strict codec
+
+`WorkerUdsEndpoint` теперь принимает `source_id` из доверенной конфигурации Host при bind и предоставляет `receive_telemetry_batch(receive_ns, server_ns)`: после kernel PID/UID/GID authentication, Worker ID check, generation/sequence guard и frame validation он декодирует TELEMETRY_BATCH через strict codec. Декодер получает source_id из endpoint, generation из проверенного frame и timestamps от Host caller; Worker payload не может подменить эти значения.
+
+Добавлен Linux integration test на реальный UDS socket: frame проходит kernel peer validation, затем payload decoding и получает Host-bound source_id/generation. Это завершает локальный one-frame receive/decode slice, но не полный Worker loop: ещё нет Supervisor Registry/PID lifecycle integration, постоянной session loop, enqueue/publish автоматизации, reconnect/backpressure и Windows transport.
