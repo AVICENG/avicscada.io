@@ -383,3 +383,8 @@ CI Rust run #424 (ID `46477196930`) был запущен на предшест�
 - CI matrix Linux + Windows и Linux ASan/UBSan job.
 
 На момент записи исходники и workflow внесены, но новый C SDK ещё не прошёл CI. Это codec foundation, не рабочий IPC transport и не интеграция production C Worker. Текущий Modbus C Worker продолжает использовать legacy stdio Host Control handshake.
+
+
+## C SDK CI # — correction of negative test vector
+
+Первый C SDK CI (#46482991655) успешно сконфигурировал и собрал SDK на Linux, но один negative test завершился ошибкой из-за неверно изменённого байта в самом тесте: NUL terminator заменялся символом, что образовывало новую валидную строку Worker ID. Тест исправлен так, чтобы сохранить NUL и испортить padding byte; добавлена отдельная проверка недопустимого символа внутри Worker ID. ASan/UBSan выявили ту же ошибку теста, не sanitizer defect. Windows прогон был в работе на момент исправления. Результат повторной проверки ожидается.

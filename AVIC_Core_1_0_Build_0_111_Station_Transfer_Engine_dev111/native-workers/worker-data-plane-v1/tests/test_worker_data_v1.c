@@ -148,7 +148,12 @@ static void test_decode_rejects_malformed_frames(void) {
           == AVIC_WORKER_FRAME_LENGTH_MISMATCH);
 
     length = read_hex_fixture(frame, sizeof(frame));
-    frame[28] = 'X';
+    frame[29] = 'X';
+    CHECK(avic_worker_frame_decode(frame, length, &view)
+          == AVIC_WORKER_FRAME_INVALID_WORKER_ID);
+
+    length = read_hex_fixture(frame, sizeof(frame));
+    frame[20] = '@';
     CHECK(avic_worker_frame_decode(frame, length, &view)
           == AVIC_WORKER_FRAME_INVALID_WORKER_ID);
 
