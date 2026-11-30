@@ -133,11 +133,12 @@ ACK означает только подтверждение конкретно�
 - `worker_id` из frame сверяется с Worker ID конкретного endpoint; поле frame не считается аутентификацией;
 - header читается отдельно, payload length проверяется до выделения payload buffer (лимит 1 MiB), затем валидируется полный Worker Data Plane frame;
 - read timeout ограничен и задаётся отдельно на endpoint;
-- endpoint удаляет собственный socket path при уничтожении объекта.
+- endpoint удаляет собственный socket path при уничтожении объекта;
+- bind отклоняет socket path вне Host-owned private parent directory (UID текущего Host и отсутствие group/other permissions); проверка symlink_metadata не принимает symlink вместо каталога.
 
 Тесты добавлены для успешного подключения ожидаемого процесса и отклонения frame с чужим Worker ID.
 
-Ограничения Linux UDS slice: endpoint принимает один frame за вызов и не реализует long-running accept loop, multi-frame session, write path, rate limiting, per-Worker reconnect manager, session nonce/replay cache или интеграцию с Supervisor Registry. Ожидаемый PID должен быть обновлён при контролируемом перезапуске Worker; автоматическое переиспользование старого PID запрещено. Родительский runtime directory и его owner/mode должны быть подготовлены доверенным Host, а не самим Worker. Нельзя считать этот slice завершённой IPC интеграцией.
+Ограничения Linux UDS slice: endpoint принимает один frame за вызов и не реализует long-running accept loop, multi-frame session, write path, rate limiting, per-Worker reconnect manager, session nonce/replay cache или интеграцию с Supervisor Registry. Ожидаемый PID должен быть обновлён при контролируемом перезапуске Worker; автоматическое переиспользование старого PID запрещено. Родительский runtime directory должен быть заранее создан доверенным Host, принадлежать Host UID и иметь mode 0700 или строже; Worker не должен иметь возможности менять каталог. Нельзя считать этот slice завершённой IPC интеграцией.
 
 Windows Named Pipe transport с проверкой TokenUser/ACL остаётся отдельной обязательной реализацией; Linux UDS не закрывает Windows acceptance.
 ## 10. Программный запрет регистрации Worker без допуска
