@@ -236,7 +236,6 @@ impl WorkerNamedPipeEndpoint {
     }
 }
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkerNamedPipeReconcileOutcome {
     Inactive,
