@@ -1,0 +1,460 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aviceng.com/schemas/fbd-component-descriptor-1.0.0.schema.json",
+  "title": "AVIC FBD Component Descriptor",
+  "description": "Machine-readable, immutable descriptor for one versioned FBD component type. Describes semantics and ports; it does not contain executable code.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "descriptor_version",
+    "type_id",
+    "type_version",
+    "display_name",
+    "category",
+    "semantic_contract_version",
+    "execution",
+    "ports",
+    "parameters",
+    "quality_policy",
+    "diagnostics",
+    "compatibility"
+  ],
+  "properties": {
+    "descriptor_version": {
+      "const": "1.0.0"
+    },
+    "type_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]*\\.[a-z0-9][a-z0-9.-]*$",
+      "maxLength": 160
+    },
+    "type_version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "category": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "icon": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "semantic_contract_version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "backend",
+        "abi",
+        "determinism",
+        "state_model"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "combinational",
+            "stateful",
+            "composite"
+          ]
+        },
+        "backend": {
+          "enum": [
+            "builtin-rust",
+            "component-abi",
+            "composite-ir"
+          ]
+        },
+        "abi": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "determinism": {
+          "enum": [
+            "deterministic",
+            "bounded-deterministic",
+            "non-deterministic"
+          ]
+        },
+        "state_model": {
+          "enum": [
+            "stateless",
+            "runtime-owned",
+            "expanded-ir"
+          ]
+        },
+        "max_execution_budget_us": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_memory_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "requires_monotonic_clock": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ports": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/port"
+      },
+      "uniqueItems": true,
+      "allOf": [
+        {
+          "contains": {
+            "properties": {
+              "direction": {
+                "const": "output"
+              }
+            },
+            "required": [
+              "direction"
+            ]
+          },
+          "minContains": 1
+        }
+      ]
+    },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/parameter"
+      },
+      "uniqueItems": true
+    },
+    "state_schema": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+        },
+        "schema": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "version",
+        "schema"
+      ],
+      "additionalProperties": false
+    },
+    "quality_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "accepted_inputs",
+        "propagation",
+        "invalid_input"
+      ],
+      "properties": {
+        "accepted_inputs": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "GOOD",
+              "UNCERTAIN",
+              "BAD",
+              "COMM_LOST"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "propagation": {
+          "enum": [
+            "worst_input",
+            "block_defined",
+            "always_good_on_valid_result"
+          ]
+        },
+        "invalid_input": {
+          "enum": [
+            "propagate_bad",
+            "propagate_uncertain",
+            "hold_last_with_quality",
+            "safe_default"
+          ]
+        }
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "severity",
+          "description"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{1,63}$"
+          },
+          "severity": {
+            "enum": [
+              "INFO",
+              "WARNING",
+              "ERROR",
+              "FATAL"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        }
+      }
+    },
+    "compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "minimum_runtime_abi",
+        "targets"
+      ],
+      "properties": {
+        "minimum_runtime_abi": {
+          "type": "string",
+          "minLength": 1
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "server-station",
+              "controller-station"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "required_capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "test_vectors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/testVector"
+      }
+    }
+  },
+  "$defs": {
+    "port": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "port_id",
+        "name",
+        "direction",
+        "data_type",
+        "cardinality"
+      ],
+      "properties": {
+        "port_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "direction": {
+          "enum": [
+            "input",
+            "output"
+          ]
+        },
+        "data_type": {
+          "enum": [
+            "bool",
+            "i32",
+            "i64",
+            "f32",
+            "f64",
+            "string",
+            "enum",
+            "any",
+            "timestamp",
+            "duration",
+            "structure"
+          ]
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 80
+        },
+        "cardinality": {
+          "enum": [
+            "one",
+            "optional",
+            "many"
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "default": {
+          "type": [
+            "boolean",
+            "number",
+            "string",
+            "integer",
+            "null",
+            "object",
+            "array"
+          ]
+        },
+        "quality_required": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        }
+      }
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "parameter_id",
+        "data_type",
+        "mutability"
+      ],
+      "properties": {
+        "parameter_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+        },
+        "display_name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "data_type": {
+          "enum": [
+            "bool",
+            "i32",
+            "i64",
+            "f32",
+            "f64",
+            "string",
+            "enum",
+            "duration"
+          ]
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mutability": {
+          "enum": [
+            "engineering-only",
+            "runtime-writable",
+            "immutable"
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "default": {
+          "type": [
+            "boolean",
+            "number",
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        },
+        "enum_values": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "testVector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "inputs",
+        "expected_outputs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "inputs": {
+          "type": "object"
+        },
+        "expected_outputs": {
+          "type": "object"
+        },
+        "expected_quality": {
+          "enum": [
+            "GOOD",
+            "UNCERTAIN",
+            "BAD",
+            "COMM_LOST"
+          ]
+        },
+        "expected_state": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        }
+      }
+    }
+  }
+}
