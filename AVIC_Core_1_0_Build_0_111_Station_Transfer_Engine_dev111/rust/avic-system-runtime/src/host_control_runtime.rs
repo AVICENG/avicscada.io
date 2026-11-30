@@ -348,7 +348,7 @@ fn write_watchdog_event(
             .as_millis()
     });
     let mut bytes = serde_json::to_vec(&record).map_err(io::Error::other)?;
-    bytes.push(b'\\n');
+    bytes.push(b'\n');
     file.write_all(&bytes)?;
     file.sync_data()
 }
