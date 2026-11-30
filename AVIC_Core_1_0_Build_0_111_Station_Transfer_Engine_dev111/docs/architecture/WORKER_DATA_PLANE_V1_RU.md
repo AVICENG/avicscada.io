@@ -327,3 +327,12 @@ ACK здесь означает только admission в Host ingress lane. К�
 UDS mock-peer acceptance проверяет ACK, NACK и код отказа, response correlation mismatch, peer PID mismatch и I/O timeout. Peer identity проверяется через kernel SO_PEERCRED; socket file — по типу, owner UID и private mode.
 
 Ограничение: это fork-based mock peer, не end-to-end с Rust `WorkerUdsEndpoint`. Реальную Rust↔C интеграцию, Windows Named Pipe transport, reconnect/retry policy, production C Worker migration и field acceptance ещё предстоит выполнить.
+
+
+## C ↔ Rust end-to-end transport test — added, pending CI
+
+Linux Rust unit test `c_uds_client_interoperates_with_rust_worker_endpoint_end_to_end` compiles the real C codec + UDS client + a small C Worker helper with the system C compiler, then connects that child process to the actual Rust `WorkerUdsEndpoint`.
+
+The test binds the Rust endpoint to the C child PID/UID/GID, sends a valid telemetry batch, receives the real Rust ACK, checks correlation and queue admission, then publishes the decoded PointValue into StationRuntime and verifies the trusted source, generation, timestamps and quality.
+
+This is the first actual C-client ↔ Rust-endpoint integration test. It is Linux-only because the current Data Plane transport is Linux UDS. The test is added but not yet accepted until the Linux Rust CI completes. Windows Named Pipe transport and production C Worker migration remain separate work.

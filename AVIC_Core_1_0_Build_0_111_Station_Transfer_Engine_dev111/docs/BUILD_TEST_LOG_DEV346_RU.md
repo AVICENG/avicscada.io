@@ -442,3 +442,15 @@ UDS test scenarios: ACK, NACK/error code, response correlation mismatch, peer PI
 - Windows: 130 passed, Clippy `-D warnings` PASS, rustfmt PASS.
 
 **Не пройдено/не реализовано:** end-to-end Rust UDS endpoint integration; Windows Named Pipe Data Plane; автоматический reconnect/backoff; durable ACK receipt; C Worker migration; real device acceptance. C Worker продолжает legacy stdio Host Control. Core CI полного PR HEAD остаётся pending из-за предыдущего долгого Core matrix run; общий Core CI PASS не заявляется.
+
+
+## DEV346 — C client ↔ Rust Host UDS end-to-end test (pending)
+
+Добавлен Linux-only Rust acceptance test `c_uds_client_interoperates_with_rust_worker_endpoint_end_to_end`:
+- во время теста компилируется реальный C SDK codec + UDS client + небольшой C Worker helper системным C compiler;
+- Rust запускает C helper как дочерний процесс и получает его PID;
+- Rust WorkerUdsEndpoint привязывает endpoint к фактическим PID/UID/GID C Worker;
+- C Worker отправляет telemetry frame, получает ACK от настоящего Rust endpoint;
+- Rust проверяет correlation, admission в отдельную lane, затем публикацию PointValue в StationRuntime и trusted source/generation/timestamps/quality.
+
+Тест добавлен в код, CI на текущем HEAD ещё не завершён. Он Linux-only; Windows Named Pipe, реальная миграция Modbus/BACnet production Workers и field acceptance не включены.
