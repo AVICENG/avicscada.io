@@ -99,8 +99,9 @@ static void test_encode_rejects_invalid_inputs(void) {
     CHECK(avic_worker_frame_encode(output, sizeof(output), &fields, NULL, 0, &written)
           == AVIC_WORKER_FRAME_UNKNOWN_KIND);
     fields.message_kind = AVIC_WORKER_HEARTBEAT;
-    CHECK(avic_worker_frame_encode(output, sizeof(output), &fields, NULL, 1, &written)
-          == AVIC_WORKER_FRAME_INVALID_ARGUMENT);
+    const uint8_t one_byte = 0x01;
+    CHECK(avic_worker_frame_encode(output, sizeof(output), &fields, &one_byte, 1, &written)
+          == AVIC_WORKER_FRAME_INVALID_MESSAGE_SHAPE);
 }
 
 static void test_decode_rejects_malformed_frames(void) {
@@ -133,6 +134,8 @@ static void test_decode_rejects_malformed_frames(void) {
 
     CHECK(avic_worker_frame_decode(frame, AVIC_WORKER_HEADER_SIZE - 1u, &view)
           == AVIC_WORKER_FRAME_TRUNCATED_HEADER);
+
+    length = read_hex_fixture(frame, sizeof(frame));
     CHECK(avic_worker_frame_decode(frame, length - 1u, &view)
           == AVIC_WORKER_FRAME_LENGTH_MISMATCH);
 
