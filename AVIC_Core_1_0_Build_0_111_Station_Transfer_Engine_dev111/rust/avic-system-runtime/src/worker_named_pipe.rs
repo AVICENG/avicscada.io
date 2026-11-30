@@ -81,11 +81,10 @@ impl WorkerNamedPipeEndpoint {
             ));
         }
         let pipe = create_pipe(&config)?;
-        let session_guard = WorkerSessionGuard::new(
-            config.worker_id.clone(),
-            config.station_generation,
-        )
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, format!("{error:?}")))?;
+        let session_guard =
+            WorkerSessionGuard::new(config.worker_id.clone(), config.station_generation).map_err(
+                |error| io::Error::new(io::ErrorKind::InvalidInput, format!("{error:?}")),
+            )?;
         Ok(Self {
             pipe,
             config,
@@ -102,7 +101,9 @@ impl WorkerNamedPipeEndpoint {
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
     ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
-        let _serial = self.receive_lock.lock()
+        let _serial = self
+            .receive_lock
+            .lock()
             .map_err(|_| io::Error::other("Worker Named Pipe receive lock poisoned"))?;
         let result = self.receive_inner(hub, receive_timestamp_ns, server_timestamp_ns);
         unsafe { DisconnectNamedPipe(self.pipe.as_raw_handle() as HANDLE) };
@@ -192,7 +193,10 @@ impl WorkerNamedPipeEndpoint {
             Ok(items) => items,
             Err(error) => {
                 write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 2, deadline)?;
-                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{error:?}"),
+                ));
             }
         };
         let count = decoded.len();
@@ -201,8 +205,17 @@ impl WorkerNamedPipeEndpoint {
             .map(|(point_id, point)| WorkerPoint { point_id, point })
             .collect();
         if let Err(error) = hub.enqueue_batch(&self.config.worker_id, items) {
-            write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, ingress_nack_code(&error), deadline)?;
-            return Err(io::Error::new(io::ErrorKind::WouldBlock, format!("{error:?}")));
+            write_delivery_reply(
+                pipe,
+                &parsed,
+                WorkerFrameKind::Nack,
+                ingress_nack_code(&error),
+                deadline,
+            )?;
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                format!("{error:?}"),
+            ));
         }
 
         self.session_guard
@@ -222,13 +235,21 @@ impl WorkerNamedPipeEndpoint {
 fn validate_config(config: &WorkerNamedPipeConfig) -> io::Result<()> {
     const PREFIX: &str = r"\\.\pipe\avic-worker-";
     let suffix = config.pipe_name.strip_prefix(PREFIX).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "Worker pipe must use the local AVIC prefix")
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Worker pipe must use the local AVIC prefix",
+        )
     })?;
     if suffix != config.worker_id
         || suffix.is_empty()
         || suffix.len() > 96
-        || !suffix.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-        || !config.worker_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+        || !suffix
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        || !config
+            .worker_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
         || config.worker_id.is_empty()
         || config.worker_id.len() >= 64
         || config.worker_pid == 0
@@ -250,19 +271,28 @@ fn valid_sid(value: &str) -> bool {
         && value.len() >= 7
         && value.len() <= 184
         && value.is_ascii()
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 fn create_pipe(config: &WorkerNamedPipeConfig) -> io::Result<OwnedHandle> {
     let name: Vec<u16> = config.pipe_name.encode_utf16().chain(Some(0)).collect();
-    let sddl = format!("D:P(A;;GA;;;{})(A;;GA;;;{})", config.host_sid, config.worker_sid);
+    let sddl = format!(
+        "D:P(A;;GA;;;{})(A;;GA;;;{})",
+        config.host_sid, config.worker_sid
+    );
     let sddl: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
     let mut descriptor = ptr::null_mut();
     if unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, ptr::null_mut(),
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            ptr::null_mut(),
         )
-    } == 0 {
+    } == 0
+    {
         return Err(io::Error::last_os_error());
     }
     let attributes = SECURITY_ATTRIBUTES {
@@ -330,9 +360,15 @@ fn wait_overlapped(
             CancelIoEx(pipe, overlapped);
             WaitForSingleObject(event, u32::MAX);
         }
-        return Err(io::Error::new(io::ErrorKind::TimedOut, "Worker pipe deadline exceeded"));
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Worker pipe deadline exceeded",
+        ));
     }
-    let timeout = remaining.as_millis().saturating_add(1).min((u32::MAX - 1) as u128) as u32;
+    let timeout = remaining
+        .as_millis()
+        .saturating_add(1)
+        .min((u32::MAX - 1) as u128) as u32;
     let result = unsafe { WaitForSingleObject(event, timeout) };
     if result == WAIT_OBJECT_0 {
         let mut transferred = 0u32;
@@ -362,10 +398,14 @@ fn read_pipe(pipe: HANDLE, buffer: &mut [u8], deadline: Instant) -> io::Result<u
     let mut transferred = 0u32;
     if unsafe {
         ReadFile(
-            pipe, buffer.as_mut_ptr(), buffer.len().min(u32::MAX as usize) as u32,
-            &mut transferred, &mut overlapped,
+            pipe,
+            buffer.as_mut_ptr(),
+            buffer.len().min(u32::MAX as usize) as u32,
+            &mut transferred,
+            &mut overlapped,
         )
-    } != 0 {
+    } != 0
+    {
         return Ok(transferred as usize);
     }
     let error = unsafe { GetLastError() };
@@ -389,10 +429,14 @@ fn write_pipe(pipe: HANDLE, buffer: &[u8], deadline: Instant) -> io::Result<usiz
     let mut transferred = 0u32;
     if unsafe {
         WriteFile(
-            pipe, buffer.as_ptr(), buffer.len().min(u32::MAX as usize) as u32,
-            &mut transferred, &mut overlapped,
+            pipe,
+            buffer.as_ptr(),
+            buffer.len().min(u32::MAX as usize) as u32,
+            &mut transferred,
+            &mut overlapped,
         )
-    } != 0 {
+    } != 0
+    {
         return Ok(transferred as usize);
     }
     if unsafe { GetLastError() } != ERROR_IO_PENDING {
@@ -427,7 +471,11 @@ fn write_delivery_reply(
     error_code: u16,
     deadline: Instant,
 ) -> io::Result<()> {
-    let payload = if kind == WorkerFrameKind::Nack { error_code.to_be_bytes().to_vec() } else { Vec::new() };
+    let payload = if kind == WorkerFrameKind::Nack {
+        error_code.to_be_bytes().to_vec()
+    } else {
+        Vec::new()
+    };
     let mut frame = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
     frame[0..4].copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
     frame[4..6].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
