@@ -78,7 +78,7 @@ PR: #83 (открыт, не слит)
 - reject-newest overflow без вытеснения уже принятых samples;
 - FIFO dequeue и освобождение учтённой ёмкости;
 - counters для accepted/dequeued/full/oversize и текущей глубины;
-- шесть unit tests: нулевые лимиты, item capacity, single-payload byte limit, aggregate byte limit, пустой point ID, FIFO/reuse capacity.
+- семь unit tests: нулевые и чрезмерные лимиты, item capacity, single-payload byte limit, aggregate byte limit, пустой point ID, FIFO/reuse capacity.
 
 Границы:
 - очередь принимает только PointValue telemetry; physical commands/control events не представлены её API;
