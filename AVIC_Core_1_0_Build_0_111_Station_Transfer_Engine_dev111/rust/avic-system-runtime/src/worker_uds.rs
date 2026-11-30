@@ -25,6 +25,7 @@ pub enum WorkerUdsError {
     InvalidWorkerId,
     InvalidTimeout,
     SocketPathExists,
+    AcceptTimeout,
     Io(String),
     PeerCredentialsUnavailable,
     PeerIdentityMismatch { expected: PeerIdentity, actual: PeerIdentity },
@@ -66,14 +67,27 @@ impl WorkerUdsEndpoint {
         let path = path.as_ref().to_path_buf();
         if path.exists() { return Err(WorkerUdsError::SocketPathExists); }
         let listener = UnixListener::bind(&path)?;
-        listener.set_nonblocking(false)?;
+        listener.set_nonblocking(true)?;
         Ok(Self { worker_id, path, listener, expected_peer, io_timeout })
     }
 
     /// Accept one connection, authenticate kernel-reported peer credentials,
     /// read exactly one bounded frame and validate its Worker binding.
     pub fn receive_one(&self) -> Result<(PeerIdentity, WorkerFrameHeader, Vec<u8>), WorkerUdsError> {
-        let (mut stream, _) = self.listener.accept()?;
+        let deadline = std::time::Instant::now() + self.io_timeout;
+        let (mut stream, _) = loop {
+            match self.listener.accept() {
+                Ok(connection) => break connection,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(WorkerUdsError::AcceptTimeout);
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(WorkerUdsError::Io(error.to_string())),
+            }
+        };
         stream.set_read_timeout(Some(self.io_timeout))?;
         let actual = peer_identity(&stream)?;
         if actual != self.expected_peer {
@@ -173,6 +187,18 @@ mod tests {
         sender.join().unwrap();
         assert_eq!(actual, peer);
         assert_eq!(header.worker_id, "bacnet-a");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn idle_endpoint_has_a_bounded_accept_deadline() {
+        let path = std::env::temp_dir().join(format!("avic-worker-uds-timeout-{}.sock", std::process::id()));
+        let _ = fs::remove_file(&path);
+        let peer = PeerIdentity { pid: std::process::id(), uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() } };
+        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", peer, Duration::from_millis(20)).unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(endpoint.receive_one(), Err(WorkerUdsError::AcceptTimeout));
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[cfg(target_os = "linux")]
