@@ -375,6 +375,78 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn full_lane_does_not_commit_sequence_and_same_frame_can_retry() {
+        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
+        use std::os::unix::net::UnixStream;
+        use std::thread;
+
+        let dir = private_test_dir("retry");
+        let path = dir.join("bacnet-a.sock");
+        let peer = PeerIdentity {
+            pid: std::process::id(),
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", "trusted:bacnet-site-a", peer, 1, Duration::from_secs(2)).unwrap();
+        let payload = br#"{"schema_version":1,"items":[{"point_id":"p1","value":1,"quality":"GOOD","sequence":1},{"point_id":"p2","value":2,"quality":"GOOD","sequence":1}]}"#;
+        let mut frame_bytes = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
+        frame_bytes[0..4].copy_from_slice(&WORKER_FRAME_MAGIC.to_be_bytes());
+        frame_bytes[4..6].copy_from_slice(&WORKER_PROTOCOL_MAJOR.to_be_bytes());
+        frame_bytes[6..8].copy_from_slice(&WORKER_PROTOCOL_MINOR.to_be_bytes());
+        frame_bytes[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+        frame_bytes[10..12].copy_from_slice(&3u16.to_be_bytes());
+        frame_bytes[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+        frame_bytes[20..28].copy_from_slice(b"bacnet-a");
+        frame_bytes[84..92].copy_from_slice(&1u64.to_be_bytes());
+        frame_bytes[92..100].copy_from_slice(&1u64.to_be_bytes());
+        frame_bytes[WORKER_HEADER_SIZE..].copy_from_slice(payload);
+
+        let make_hub = |max_items| {
+            let mut hub = WorkerIngressHub::new(WorkerIngressLimits {
+                max_workers: 2,
+                per_worker: WorkerLaneLimits { max_items, max_bytes: 4096 },
+                total_items: 4,
+                total_bytes: 8192,
+            }).unwrap();
+            let approval = DriverAdmissionGate::evaluate(
+                "bacnet-a",
+                DriverProtocol::BacnetIp,
+                test_complete_evidence(),
+            ).unwrap();
+            hub.register_worker(approval, "trusted:bacnet-site-a").unwrap();
+            hub
+        };
+        let send = |bytes: Vec<u8>, socket: PathBuf| {
+            thread::spawn(move || {
+                let mut stream = UnixStream::connect(socket).unwrap();
+                use std::io::Write;
+                stream.write_all(&bytes).unwrap();
+            })
+        };
+
+        let mut too_small = make_hub(1);
+        let first_sender = send(frame_bytes.clone(), path.clone());
+        assert!(matches!(
+            endpoint.receive_and_enqueue(&mut too_small, 100, 101),
+            Err(WorkerUdsError::Ingress(WorkerIngressError::LaneFull))
+        ));
+        first_sender.join().unwrap();
+        assert_eq!(too_small.stats().queued_items, 0);
+
+        let mut recovered = make_hub(2);
+        let retry_sender = send(frame_bytes, path.clone());
+        let (_, header, _, count) = endpoint.receive_and_enqueue(&mut recovered, 102, 103).unwrap();
+        retry_sender.join().unwrap();
+        assert_eq!(header.sequence, 1);
+        assert_eq!(count, 2);
+        assert_eq!(recovered.stats().queued_items, 2);
+        drop(endpoint);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn endpoint_socket_file_is_private() {
         use std::os::unix::fs::MetadataExt;
         let dir = private_test_dir("socket-mode");
