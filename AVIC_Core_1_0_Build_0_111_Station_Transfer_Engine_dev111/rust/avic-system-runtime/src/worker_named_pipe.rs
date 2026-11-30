@@ -245,6 +245,15 @@ pub enum WorkerNamedPipeReconcileOutcome {
     Unchanged,
 }
 
+#[derive(Clone, Debug)]
+pub struct WorkerNamedPipeRegistrationConfig {
+    pub source_id: String,
+    pub pipe_name: String,
+    pub host_sid: String,
+    pub worker_sid: String,
+    pub io_timeout: Duration,
+}
+
 struct WorkerNamedPipeRegistration {
     source_id: String,
     pipe_name: String,
@@ -278,17 +287,16 @@ impl WorkerNamedPipeEndpointManager {
         &mut self,
         hub: &mut WorkerIngressHub,
         approval: DriverAdmissionApproval,
-        source_id: impl Into<String>,
-        pipe_name: impl Into<String>,
-        host_sid: impl Into<String>,
-        worker_sid: impl Into<String>,
-        io_timeout: Duration,
+        config: WorkerNamedPipeRegistrationConfig,
     ) -> io::Result<()> {
         let worker_id = approval.worker_id().to_owned();
-        let source_id = source_id.into();
-        let pipe_name = pipe_name.into();
-        let host_sid = host_sid.into();
-        let worker_sid = worker_sid.into();
+        let WorkerNamedPipeRegistrationConfig {
+            source_id,
+            pipe_name,
+            host_sid,
+            worker_sid,
+            io_timeout,
+        } = config;
         let expected_pipe = format!(r"\\.\pipe\avic-worker-{worker_id}");
         if pipe_name != expected_pipe
             || source_id.trim().is_empty()
