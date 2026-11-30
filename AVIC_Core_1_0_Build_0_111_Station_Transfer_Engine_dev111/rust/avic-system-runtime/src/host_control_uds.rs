@@ -185,7 +185,7 @@ impl UdsHostControlServer {
 
         let listener = UnixListener::bind(&config.socket_path)?;
         let created = fs::symlink_metadata(&config.socket_path)?;
-        let guard = SocketPathGuard {
+        let mut guard = SocketPathGuard {
             path: config.socket_path.clone(),
             identity: SocketIdentity {
                 device: created.dev(),
@@ -204,6 +204,7 @@ impl UdsHostControlServer {
         if unsafe { libc::chown(socket_c_path.as_ptr(), config.host_uid, allowed_gid) } != 0 {
             return Err(io::Error::last_os_error());
         }
+        guard.identity.gid = allowed_gid;
         fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o660))?;
         let metadata = fs::symlink_metadata(&config.socket_path)?;
         if !metadata.file_type().is_socket()
