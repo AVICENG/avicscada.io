@@ -265,7 +265,7 @@ impl Drop for WorkerUdsEndpoint {
 
 fn ingress_nack_code(error: &WorkerIngressError) -> u16 {
     match error {
-        WorkerIngressError::LaneFull => 1,
+        WorkerIngressError::LaneFull | WorkerIngressError::GlobalBudgetFull => 1,
         _ => 3,
     }
 }
