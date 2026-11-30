@@ -241,3 +241,13 @@ WorkerIngressHub получил `enqueue_batch()` с атомарной пров
 WorkerSessionGuard разделён на preview/commit. Linux UDS `receive_and_enqueue()` фиксирует frame sequence только после успешного полного enqueue. При переполнении/ошибке batch не попадает в очередь и sequence не advances, что сохраняет возможность повторить тот же frame после восстановления backpressure. После успешного enqueue повторный frame отклоняется.
 
 Проводной ACK/NACK, durable delivery journal, sender retry/backoff и полная end-to-end backpressure сигнализация ещё не реализованы. Поэтому delivery receipt на стороне Worker пока отсутствует.
+
+## Актуальный inventory DEV346 unit tests (после transactional ingress)
+
+- WorkerIngressHub: 10 (включая atomic batch quota/source spoof rejection).
+- DriverAdmissionGate: 4.
+- WorkerSessionGuard: 4.
+- Worker payload codec: 4.
+- Linux UDS: 8 (включая typed payload decode, replay rejection, PID mismatch, private directory/socket mode и bounded accept).
+
+Это число test cases в исходниках на текущем increment; оно не является фактом успешного выполнения. Требуется CI на точном HEAD.
