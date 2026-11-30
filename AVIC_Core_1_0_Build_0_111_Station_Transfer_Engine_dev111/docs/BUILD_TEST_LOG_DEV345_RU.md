@@ -42,3 +42,25 @@
 
 **Статус:** Host executable/control foundation — implementation in progress.  
 **Не готово:** production service acceptance и передача process ownership всех C adapters.
+
+
+## Архитектурная повторная сверка — 30.11.2026
+
+После дополнительной сверки с утверждённой сегодня архитектурой обновлён документ `docs/architecture/RUNTIME_HOST_STANDALONE_WORKER_OWNERSHIP_DEV345_RU.md`.
+
+Зафиксированы обязательные границы:
+- Rust Supervisor — только OS process/lifecycle Control Plane; он не Command Engine, не OWN, не FBD Runtime и не Point/Signal proxy.
+- Любая физическая команда должна проходить через единственный Rust Station Runtime Command Ownership (OWN) с Authority/Lease, Priority Arbitration/Fencing, Generation/Quality/Interlock Validation, bounded queue и отдельной Readback Verification.
+- Worker Data/Command Plane должен быть прямым каналом Worker ↔ Station Runtime и не смешиваться с Host Control.
+- Deployment Release Coordinator и Stage → Validate → Commit → Recover не подменяются StartWorker/StopWorker.
+- Не допускаются два владельца одного процесса, два владельца физического выхода, generation mismatch, ACK как подмена Readback и слепое повторение физических команд.
+
+Исправлена документационная коллизия watchdog: ошибка durable journal не «не блокирует recovery», а вызывает fail-closed остановку Host; OS-level подтверждение завершения Worker и service restart остаётся отдельным acceptance.
+
+PR #82 приведён к обязательной структуре Architecture Gate. Новые изменения документации: commit `c72f005a47cb6d3c8d3ab9bd038b039ea1378f2e`.
+
+## Проверки после архитектурной правки
+
+- Rust Supervisor CI run #307 прошёл на предыдущем кодовом HEAD `2e6c2be862db3cab1a2ee91bc1b12df43784597d` (Linux + Windows).
+- После документационного commit `c72f005a47cb6d3c8d3ab9bd038b039ea1378f2e` требуется новый Architecture Gate и Core CI; результаты ещё не получены.
+- Документационная правка не меняет Rust executable/tests, но не объявляется прошедшей CI до фактического результата.
