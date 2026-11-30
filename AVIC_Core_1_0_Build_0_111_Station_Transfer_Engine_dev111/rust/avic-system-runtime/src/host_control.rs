@@ -408,3 +408,60 @@ mod dispatch_tests {
         assert!(response.get("executable").is_none());
     }
 }
+
+
+#[cfg(test)]
+mod lifecycle_v2_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn raw(version: u64, operation: &str, payload: Value) -> Vec<u8> {
+        serde_json::to_vec(&json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": version,
+            "request_id": "lifecycle-v2-test",
+            "operation": operation,
+            "payload": payload
+        })).unwrap()
+    }
+
+    #[test]
+    fn v2_mutations_accept_only_registered_worker_ids_and_v1_stays_read_only() {
+        let start = HostControlRequest::parse(&raw(
+            HOST_CONTROL_MUTATION_VERSION, "start_worker", json!({"worker_id":"modbus-instance-1"})
+        )).unwrap();
+        assert_eq!(start.operation, HostControlOperation::StartWorker {
+            worker_id: "modbus-instance-1".to_owned()
+        });
+
+        let stop = HostControlRequest::parse(&raw(
+            HOST_CONTROL_MUTATION_VERSION, "stop_worker", json!({"worker_id":"modbus-instance-1"})
+        )).unwrap();
+        assert_eq!(stop.operation, HostControlOperation::StopWorker {
+            worker_id: "modbus-instance-1".to_owned()
+        });
+
+        assert_eq!(
+            HostControlRequest::parse(&raw(HOST_CONTROL_VERSION, "start_worker", json!({"worker_id":"w1"}))),
+            Err(HostControlError::UnsupportedVersion)
+        );
+        assert_eq!(
+            HostControlRequest::parse(&raw(HOST_CONTROL_MUTATION_VERSION, "start_worker",
+                json!({"worker_id":"w1","executable":"/tmp/evil"}))),
+            Err(HostControlError::InvalidPayload)
+        );
+    }
+
+    #[test]
+    fn v2_start_never_accepts_an_executable_from_the_ipc_request() {
+        let request = HostControlRequest::parse(&raw(
+            HOST_CONTROL_MUTATION_VERSION, "start_worker", json!({"worker_id":"unregistered-worker"})
+        )).unwrap();
+        let mut supervisor = crate::WorkerSupervisor::new();
+        let response = request.dispatch_with_registry(&mut supervisor, &WorkerRegistry::empty());
+        let response: Value = serde_json::from_slice(&response).unwrap();
+        assert_eq!(response["version"], HOST_CONTROL_MUTATION_VERSION);
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["error"]["code"], "worker_not_registered");
+    }
+}
