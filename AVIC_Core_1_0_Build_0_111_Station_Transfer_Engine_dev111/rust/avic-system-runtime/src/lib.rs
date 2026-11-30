@@ -29,6 +29,8 @@ pub mod worker_uds;
 pub mod worker_named_pipe;
 #[cfg(windows)]
 pub mod worker_named_pipe;
+#[cfg(windows)]
+pub mod worker_named_pipe;
 
 use epoch::SupervisorEpochLock;
 use ipc::{IpcEnvelope, WorkerScope};
