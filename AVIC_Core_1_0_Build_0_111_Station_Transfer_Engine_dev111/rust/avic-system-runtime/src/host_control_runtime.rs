@@ -324,26 +324,68 @@ fn open_event_journal(path: &Path) -> io::Result<File> {
         )
     })?;
     fs::create_dir_all(parent)?;
-    let file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .read(true)
-        .open(path)?;
+
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let metadata = fs::symlink_metadata(path)?;
-        if !metadata.file_type().is_file()
-            || metadata.file_type().is_symlink()
-            || metadata.uid() != unsafe { libc::geteuid() }
+    let file = {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+        let parent_metadata = fs::symlink_metadata(parent)?;
+        if !parent_metadata.file_type().is_dir()
+            || parent_metadata.file_type().is_symlink()
+            || parent_metadata.uid() != unsafe { libc::geteuid() }
+            || parent_metadata.mode() & 0o077 != 0
         {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "watchdog journal directory must be Host-owned and private (0700)",
+            ));
+        }
+
+        // O_NOFOLLOW binds validation to the inode actually opened and prevents
+        // a planted symlink from redirecting the durable watchdog journal.
+        let mut options = OpenOptions::new();
+        options
+            .create(true)
+            .append(true)
+            .read(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        let file = options.open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata.uid() != unsafe { libc::geteuid() } {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "watchdog journal must be a regular file owned by the Host account",
             ));
         }
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    }
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        file
+    };
+
+    #[cfg(not(unix))]
+    let file = {
+        if path.exists() {
+            let metadata = fs::symlink_metadata(path)?;
+            if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "watchdog journal must be a regular, non-symlink file",
+                ));
+            }
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .read(true)
+            .open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "watchdog journal must be a regular file",
+            ));
+        }
+        file
+    };
+
     Ok(file)
 }
 
