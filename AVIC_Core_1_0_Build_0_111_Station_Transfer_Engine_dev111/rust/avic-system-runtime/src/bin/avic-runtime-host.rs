@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
-use std::sync::atomic::AtomicIsize;
+use std::sync::atomic::AtomicPtr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -18,7 +18,7 @@ static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 static IS_WINDOWS_SERVICE: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
-static WINDOWS_SERVICE_HANDLE: AtomicIsize = AtomicIsize::new(0);
+static WINDOWS_SERVICE_HANDLE: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 #[derive(Debug)]
 struct Arguments {
@@ -257,8 +257,8 @@ fn install_shutdown_handler() -> io::Result<()> {
         SHUTDOWN.store(true, Ordering::Release);
     }
     unsafe {
-        if libc::signal(libc::SIGTERM, handle_signal as libc::sighandler_t) == libc::SIG_ERR
-            || libc::signal(libc::SIGINT, handle_signal as libc::sighandler_t) == libc::SIG_ERR
+        if libc::signal(libc::SIGTERM, handle_signal as *const () as libc::sighandler_t) == libc::SIG_ERR
+            || libc::signal(libc::SIGINT, handle_signal as *const () as libc::sighandler_t) == libc::SIG_ERR
         {
             return Err(io::Error::last_os_error());
         }
@@ -322,7 +322,7 @@ unsafe extern "system" fn windows_service_main(_: u32, _: *mut windows_sys::core
             std::ptr::null(),
         )
     };
-    if handle == 0 {
+    if handle.is_null() {
         return;
     }
     WINDOWS_SERVICE_HANDLE.store(handle, Ordering::Release);
@@ -352,7 +352,7 @@ fn mark_windows_service_running() -> io::Result<()> {
         SERVICE_STATUS, SERVICE_WIN32_OWN_PROCESS,
     };
     let handle = WINDOWS_SERVICE_HANDLE.load(Ordering::Acquire);
-    if handle == 0 {
+    if handle.is_null() {
         return Ok(());
     }
     let status = SERVICE_STATUS {
@@ -390,7 +390,7 @@ unsafe extern "system" fn windows_service_control(
         1 | 5 => {
             SHUTDOWN.store(true, Ordering::Release);
             let handle = WINDOWS_SERVICE_HANDLE.load(Ordering::Acquire);
-            if handle != 0 {
+            if !handle.is_null() {
                 let status = SERVICE_STATUS {
                     dwServiceType: SERVICE_WIN32_OWN_PROCESS,
                     dwCurrentState: SERVICE_STOP_PENDING,
