@@ -326,3 +326,10 @@ Strict telemetry codec дополнительно требует `server_timesta
 **AVIC Core CI #1715** (run ID `46475848622`) на том же commit ожидал запуска jobs; результат Core CI не подтверждён.
 
 Ограничения остаются: production Driver Admission Evidence Provider не подключён, реальный C Worker ещё не использует этот UDS SDK, Windows Named Pipe Worker Data Plane не реализован, и необходимы отдельные OS/service-account fault acceptance на реальных процессах.
+
+
+## DEV346 — ACK-loss retry idempotency
+
+Исправлен сценарий: пакет успешно попал в Worker ingress lane, но ACK потерялся в IPC. Ранее повторный кадр отвергался как replay, хотя Worker не мог узнать, была ли доставка принята. Теперь последний принятый TELEMETRY_BATCH распознаётся по generation + sequence + correlation_id; endpoint повторно отправляет ACK и не ставит тот же пакет в очередь второй раз. Повтор с тем же sequence, но другим correlation_id остаётся запрещённым. Добавлен тест session guard на повтор, повторное commit и попытку подменить correlation_id.
+
+Ограничение: receipt хранится только в памяти текущей Worker session и только для последнего telemetry frame. Это не durable exactly-once и не переживает рестарт Host.

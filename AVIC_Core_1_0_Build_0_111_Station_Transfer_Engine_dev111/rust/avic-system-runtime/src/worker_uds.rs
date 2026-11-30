@@ -255,6 +255,12 @@ impl WorkerUdsEndpoint {
         if header.kind != WorkerFrameKind::TelemetryBatch {
             return Err(WorkerUdsError::NotTelemetryBatch);
         }
+        if sequence.duplicate {
+            // The original complete batch was already admitted. Its ACK may
+            // have been lost; acknowledge the retry without a second enqueue.
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Ack, 0)?;
+            return Ok((peer, header, sequence, 0));
+        }
         let decoded = match decode_telemetry_batch(
             &frame[WORKER_HEADER_SIZE..],
             &self.source_id,

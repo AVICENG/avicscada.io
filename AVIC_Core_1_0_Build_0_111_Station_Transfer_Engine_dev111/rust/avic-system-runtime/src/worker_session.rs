@@ -11,6 +11,9 @@ pub struct SequenceGap {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SequenceAcceptance {
     pub gap: Option<SequenceGap>,
+    /// Exact retry of the most recently accepted telemetry frame.
+    /// The caller must ACK it without enqueueing the payload a second time.
+    pub duplicate: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +32,7 @@ pub struct WorkerSessionGuard {
     worker_id: String,
     generation: u64,
     last_sequence: u64,
+    last_telemetry_correlation_id: Option<u64>,
 }
 
 impl WorkerSessionGuard {
@@ -49,6 +53,7 @@ impl WorkerSessionGuard {
             worker_id,
             generation,
             last_sequence: 0,
+            last_telemetry_correlation_id: None,
         })
     }
 
@@ -71,6 +76,17 @@ impl WorkerSessionGuard {
         if frame.sequence == 0 {
             return Err(WorkerSessionError::InvalidSequence);
         }
+        if frame.sequence == self.last_sequence
+            && frame.kind == crate::worker_contract::WorkerFrameKind::TelemetryBatch
+            && self.last_telemetry_correlation_id == Some(frame.correlation_id)
+        {
+            // The ACK may have been lost after enqueue. The same sequence +
+            // correlation ID is an idempotent retry and must not enqueue twice.
+            return Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: true,
+            });
+        }
         if frame.sequence <= self.last_sequence {
             return Err(WorkerSessionError::ReplayOrOutOfOrder {
                 last_accepted: self.last_sequence,
@@ -82,7 +98,10 @@ impl WorkerSessionGuard {
             first_missing: expected,
             last_missing: frame.sequence - 1,
         });
-        Ok(SequenceAcceptance { gap })
+        Ok(SequenceAcceptance {
+            gap,
+            duplicate: false,
+        })
     }
 
     /// Commit only after the downstream bounded queue accepts the complete frame.
@@ -91,7 +110,12 @@ impl WorkerSessionGuard {
         frame: &WorkerFrameHeader,
     ) -> Result<SequenceAcceptance, WorkerSessionError> {
         let acceptance = self.preview(frame)?;
-        self.last_sequence = frame.sequence;
+        if !acceptance.duplicate {
+            self.last_sequence = frame.sequence;
+            self.last_telemetry_correlation_id =
+                (frame.kind == crate::worker_contract::WorkerFrameKind::TelemetryBatch)
+                    .then_some(frame.correlation_id);
+        }
         Ok(acceptance)
     }
 
@@ -112,6 +136,7 @@ impl WorkerSessionGuard {
         }
         self.generation = generation;
         self.last_sequence = 0;
+        self.last_telemetry_correlation_id = None;
         Ok(())
     }
 
@@ -145,7 +170,7 @@ mod tests {
         let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
         assert_eq!(
             guard.accept(&frame("bacnet-a", 7, 1)),
-            Ok(SequenceAcceptance { gap: None })
+            Ok(SequenceAcceptance { gap: None, duplicate: false })
         );
         assert_eq!(
             guard.accept(&frame("bacnet-a", 7, 4)),
@@ -153,7 +178,8 @@ mod tests {
                 gap: Some(SequenceGap {
                     first_missing: 2,
                     last_missing: 3
-                })
+                }),
+                duplicate: false,
             })
         );
         assert_eq!(guard.last_sequence(), 4);
@@ -174,6 +200,41 @@ mod tests {
             guard.accept(&frame("bacnet-a", 7, 2)),
             Err(WorkerSessionError::ReplayOrOutOfOrder { .. })
         ));
+    }
+
+    #[test]
+    fn exact_retry_of_last_telemetry_frame_is_idempotently_accepted() {
+        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
+        let mut original = frame("bacnet-a", 7, 1);
+        original.correlation_id = 9001;
+        assert_eq!(
+            guard.commit(&original),
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: false,
+            })
+        );
+        assert_eq!(
+            guard.preview(&original),
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: true,
+            })
+        );
+        assert_eq!(
+            guard.commit(&original),
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: true,
+            })
+        );
+        let mut reused_correlation = frame("bacnet-a", 7, 1);
+        reused_correlation.correlation_id = 9002;
+        assert!(matches!(
+            guard.preview(&reused_correlation),
+            Err(WorkerSessionError::ReplayOrOutOfOrder { .. })
+        ));
+        assert_eq!(guard.last_sequence(), 1);
     }
 
     #[test]

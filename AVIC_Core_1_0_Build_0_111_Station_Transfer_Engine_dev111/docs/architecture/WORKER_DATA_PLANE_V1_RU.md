@@ -242,3 +242,17 @@ Linux UDS sequence guard теперь разделяет preview и commit. `rec
 - Ошибка чтения Supervisor binding приводит к немедленному снятию endpoint (fail-closed), а не к сохранению старого PID.
 
 Manager не запускает и не останавливает процессы: это остаётся исключительной обязанностью Supervisor. Он управляет только телеметрическим UDS ingress. Host должен использовать combined watchdog API и lifecycle-aware stop/restart wrappers; вызов старого `watchdog_tick()` без сверки не обслуживает endpoint registry. Linux peer UID/GID пока соответствуют текущему Host account, поскольку Worker наследует его при запуске. Windows Named Pipe Worker Data Plane не реализован.
+
+
+## Идемпотентный повтор telemetry frame при потере ACK
+
+Для последнего принятого TELEMETRY_BATCH endpoint теперь распознаёт повтор с теми же `station_generation + sequence + correlation_id`. Если первоначальный пакет уже полностью помещён в ingress lane, но ACK потерялся, повтор получает ACK без повторного enqueue. Это закрывает дублирование телеметрии при обычном retry после потери подтверждения.
+
+Правила:
+- Worker обязан сохранять исходные sequence и correlation_id при повторной отправке того же пакета;
+- correlation_id нельзя повторно использовать для другого содержимого;
+- повтор последнего принятого telemetry sequence с другим correlation_id отклоняется как replay/out-of-order;
+- после нового принятого sequence действует только receipt последнего кадра; старые повторы не превращаются в повторную доставку;
+- ACK подтверждает admission в Host ingress queue, не обработку Point Runtime и не физический readback.
+
+Это ограниченная in-memory идемпотентность одного последнего receipt на Worker session, а не durable exactly-once: после перезапуска Host/session состояние receipt не переживает рестарт. Для восстановления после Host crash потребуется durable receipt journal, согласованный с durable ingress/checkpoint.
