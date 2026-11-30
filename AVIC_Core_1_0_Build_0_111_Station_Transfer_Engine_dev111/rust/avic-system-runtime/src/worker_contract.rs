@@ -74,11 +74,19 @@ fn read_u16(bytes: &[u8], offset: usize) -> u16 {
 }
 
 fn read_u32(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_be_bytes(bytes[offset..offset + 4].try_into().expect("fixed frame slice"))
+    u32::from_be_bytes(
+        bytes[offset..offset + 4]
+            .try_into()
+            .expect("fixed frame slice"),
+    )
 }
 
 fn read_u64(bytes: &[u8], offset: usize) -> u64 {
-    u64::from_be_bytes(bytes[offset..offset + 8].try_into().expect("fixed frame slice"))
+    u64::from_be_bytes(
+        bytes[offset..offset + 8]
+            .try_into()
+            .expect("fixed frame slice"),
+    )
 }
 
 /// Parse and validate a complete frame. The input must contain exactly one
@@ -121,13 +129,19 @@ pub fn validate_worker_frame(frame: &[u8]) -> Result<WorkerFrameHeader, WorkerFr
     }
 
     let id_bytes = &frame[20..20 + WORKER_ID_CAPACITY];
-    let nul = id_bytes.iter().position(|byte| *byte == 0).ok_or(WorkerFrameError::InvalidWorkerId)?;
+    let nul = id_bytes
+        .iter()
+        .position(|byte| *byte == 0)
+        .ok_or(WorkerFrameError::InvalidWorkerId)?;
     if nul == 0 || id_bytes[nul..].iter().any(|byte| *byte != 0) {
         return Err(WorkerFrameError::InvalidWorkerId);
     }
-    let worker_id = std::str::from_utf8(&id_bytes[..nul])
-        .map_err(|_| WorkerFrameError::InvalidWorkerId)?;
-    if !worker_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte)) {
+    let worker_id =
+        std::str::from_utf8(&id_bytes[..nul]).map_err(|_| WorkerFrameError::InvalidWorkerId)?;
+    if !worker_id
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
+    {
         return Err(WorkerFrameError::InvalidWorkerId);
     }
 
@@ -138,13 +152,17 @@ pub fn validate_worker_frame(frame: &[u8]) -> Result<WorkerFrameHeader, WorkerFr
     if kind != WorkerFrameKind::Hello && station_generation == 0 {
         return Err(WorkerFrameError::InvalidGeneration);
     }
-    if matches!(kind, WorkerFrameKind::TelemetryBatch | WorkerFrameKind::Heartbeat)
-        && sequence == 0
+    if matches!(
+        kind,
+        WorkerFrameKind::TelemetryBatch | WorkerFrameKind::Heartbeat
+    ) && sequence == 0
     {
         return Err(WorkerFrameError::InvalidSequence);
     }
-    if matches!(kind, WorkerFrameKind::Hello | WorkerFrameKind::Ready | WorkerFrameKind::Heartbeat)
-        && payload_len != 0
+    if matches!(
+        kind,
+        WorkerFrameKind::Hello | WorkerFrameKind::Ready | WorkerFrameKind::Heartbeat
+    ) && payload_len != 0
     {
         return Err(WorkerFrameError::InvalidMessageShape);
     }
@@ -167,7 +185,13 @@ pub fn validate_worker_frame(frame: &[u8]) -> Result<WorkerFrameHeader, WorkerFr
 mod tests {
     use super::*;
 
-    fn frame(kind: WorkerFrameKind, payload: &[u8], generation: u64, sequence: u64, correlation: u64) -> Vec<u8> {
+    fn frame(
+        kind: WorkerFrameKind,
+        payload: &[u8],
+        generation: u64,
+        sequence: u64,
+        correlation: u64,
+    ) -> Vec<u8> {
         let mut bytes = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
         bytes[0..4].copy_from_slice(&WORKER_FRAME_MAGIC.to_be_bytes());
         bytes[4..6].copy_from_slice(&WORKER_PROTOCOL_MAJOR.to_be_bytes());
@@ -195,57 +219,95 @@ mod tests {
 
     #[test]
     fn rejects_truncated_header_and_bad_magic() {
-        assert_eq!(validate_worker_frame(&[0; 20]), Err(WorkerFrameError::TruncatedHeader));
+        assert_eq!(
+            validate_worker_frame(&[0; 20]),
+            Err(WorkerFrameError::TruncatedHeader)
+        );
         let mut bytes = frame(WorkerFrameKind::Heartbeat, b"", 1, 1, 0);
         bytes[0] = 0;
-        assert_eq!(validate_worker_frame(&bytes), Err(WorkerFrameError::BadMagic));
+        assert_eq!(
+            validate_worker_frame(&bytes),
+            Err(WorkerFrameError::BadMagic)
+        );
     }
 
     #[test]
     fn rejects_unknown_version_kind_and_flags() {
         let mut bytes = frame(WorkerFrameKind::Heartbeat, b"", 1, 1, 0);
         bytes[4..6].copy_from_slice(&2u16.to_be_bytes());
-        assert_eq!(validate_worker_frame(&bytes), Err(WorkerFrameError::UnsupportedMajor(2)));
+        assert_eq!(
+            validate_worker_frame(&bytes),
+            Err(WorkerFrameError::UnsupportedMajor(2))
+        );
 
         let mut bytes = frame(WorkerFrameKind::Heartbeat, b"", 1, 1, 0);
         bytes[10..12].copy_from_slice(&99u16.to_be_bytes());
-        assert_eq!(validate_worker_frame(&bytes), Err(WorkerFrameError::UnknownKind(99)));
+        assert_eq!(
+            validate_worker_frame(&bytes),
+            Err(WorkerFrameError::UnknownKind(99))
+        );
 
         let mut bytes = frame(WorkerFrameKind::Heartbeat, b"", 1, 1, 0);
         bytes[12..16].copy_from_slice(&1u32.to_be_bytes());
-        assert_eq!(validate_worker_frame(&bytes), Err(WorkerFrameError::UnsupportedFlags(1)));
+        assert_eq!(
+            validate_worker_frame(&bytes),
+            Err(WorkerFrameError::UnsupportedFlags(1))
+        );
     }
 
     #[test]
     fn rejects_length_mismatch_and_oversized_payload() {
         let mut bytes = frame(WorkerFrameKind::TelemetryBatch, b"x", 1, 1, 0);
         bytes[16..20].copy_from_slice(&2u32.to_be_bytes());
-        assert!(matches!(validate_worker_frame(&bytes), Err(WorkerFrameError::FrameLengthMismatch { .. })));
+        assert!(matches!(
+            validate_worker_frame(&bytes),
+            Err(WorkerFrameError::FrameLengthMismatch { .. })
+        ));
 
         let mut bytes = frame(WorkerFrameKind::TelemetryBatch, b"", 1, 1, 0);
         bytes[16..20].copy_from_slice(&(WORKER_MAX_PAYLOAD_BYTES as u32 + 1).to_be_bytes());
-        assert_eq!(validate_worker_frame(&bytes), Err(WorkerFrameError::PayloadTooLarge(WORKER_MAX_PAYLOAD_BYTES as u32 + 1)));
+        assert_eq!(
+            validate_worker_frame(&bytes),
+            Err(WorkerFrameError::PayloadTooLarge(
+                WORKER_MAX_PAYLOAD_BYTES as u32 + 1
+            ))
+        );
     }
 
     #[test]
     fn rejects_invalid_identity_generation_and_sequence() {
         let mut bytes = frame(WorkerFrameKind::Heartbeat, b"", 1, 1, 0);
         bytes[20..84].fill(b'A');
-        assert_eq!(validate_worker_frame(&bytes), Err(WorkerFrameError::InvalidWorkerId));
+        assert_eq!(
+            validate_worker_frame(&bytes),
+            Err(WorkerFrameError::InvalidWorkerId)
+        );
 
         let bytes = frame(WorkerFrameKind::TelemetryBatch, b"", 0, 1, 0);
-        assert_eq!(validate_worker_frame(&bytes), Err(WorkerFrameError::InvalidGeneration));
+        assert_eq!(
+            validate_worker_frame(&bytes),
+            Err(WorkerFrameError::InvalidGeneration)
+        );
 
         let bytes = frame(WorkerFrameKind::Heartbeat, b"", 1, 0, 0);
-        assert_eq!(validate_worker_frame(&bytes), Err(WorkerFrameError::InvalidSequence));
+        assert_eq!(
+            validate_worker_frame(&bytes),
+            Err(WorkerFrameError::InvalidSequence)
+        );
     }
 
     #[test]
     fn rejects_payload_on_empty_control_frames_and_missing_correlation() {
         let bytes = frame(WorkerFrameKind::Heartbeat, b"x", 1, 1, 0);
-        assert_eq!(validate_worker_frame(&bytes), Err(WorkerFrameError::InvalidMessageShape));
+        assert_eq!(
+            validate_worker_frame(&bytes),
+            Err(WorkerFrameError::InvalidMessageShape)
+        );
 
         let bytes = frame(WorkerFrameKind::Ack, b"", 1, 1, 0);
-        assert_eq!(validate_worker_frame(&bytes), Err(WorkerFrameError::InvalidMessageShape));
+        assert_eq!(
+            validate_worker_frame(&bytes),
+            Err(WorkerFrameError::InvalidMessageShape)
+        );
     }
 }
