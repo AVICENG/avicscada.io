@@ -10,13 +10,21 @@ fn read_frame(reader: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
     while count < 4 {
         match reader.read(&mut header[count..])? {
             0 if count == 0 => return Ok(None),
-            0 => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "truncated header")),
+            0 => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "truncated header",
+                ))
+            }
             read => count += read,
         }
     }
     let length = u32::from_be_bytes(header) as usize;
     if length == 0 || length > 1024 * 1024 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid frame length"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid frame length",
+        ));
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body)?;
@@ -44,11 +52,16 @@ fn main() -> io::Result<()> {
         if request.get("contract").and_then(Value::as_str) != Some("avic.driver.ipc")
             || request.get("version").and_then(Value::as_u64) != Some(1)
         {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported IPC contract"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unsupported IPC contract",
+            ));
         }
         let operation = request.get("kind").and_then(Value::as_str).unwrap_or("");
         let payload = match operation {
-            "initialize" => json!({"protocol":"avic.driver.ipc","version":1,"worker_version":"host-fixture-1"}),
+            "initialize" => {
+                json!({"protocol":"avic.driver.ipc","version":1,"worker_version":"host-fixture-1"})
+            }
             "configure" => json!({}),
             "start" => json!({"state":"RUNNING"}),
             "heartbeat" => json!({
