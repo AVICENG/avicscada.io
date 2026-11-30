@@ -23,9 +23,13 @@ pub fn read_host_control_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec
             Err(error) => return Err(error),
         }
     }
+
     reader.read_exact(&mut header[1..]).map_err(|error| {
         if error.kind() == io::ErrorKind::UnexpectedEof {
-            io::Error::new(io::ErrorKind::UnexpectedEof, "truncated Host Control frame header")
+            io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "truncated Host Control frame header",
+            )
         } else {
             error
         }
@@ -33,31 +37,50 @@ pub fn read_host_control_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec
 
     let length = u32::from_be_bytes(header) as usize;
     if length == 0 || length > HOST_CONTROL_MAX_FRAME_BYTES {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "Host Control frame length is outside allowed bounds"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Host Control frame length is outside allowed bounds",
+        ));
     }
 
     let mut body = vec![0u8; length];
     reader.read_exact(&mut body).map_err(|error| {
         if error.kind() == io::ErrorKind::UnexpectedEof {
-            io::Error::new(io::ErrorKind::UnexpectedEof, "truncated Host Control frame body")
+            io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "truncated Host Control frame body",
+            )
         } else {
             error
         }
     })?;
     std::str::from_utf8(&body).map_err(|_| {
-        io::Error::new(io::ErrorKind::InvalidData, "Host Control frame body is not UTF-8")
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Host Control frame body is not UTF-8",
+        )
     })?;
     Ok(Some(body))
 }
 
 /// Write one Host Control v1 frame. The caller owns flushing and transport
-/// deadlines; this function never changes the JSON body.
+/// deadlines. If a partial write fails, the caller must close the stream;
+/// retrying on the same stream would desynchronize the frame boundary.
 pub fn write_host_control_frame<W: Write>(writer: &mut W, body: &[u8]) -> io::Result<()> {
-    if body.is_empty() || body.len() > HOST_CONTROL_MAX_FRAME_BYTES || body.len() > u32::MAX as usize {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Host Control frame length is outside allowed bounds"));
+    if body.is_empty()
+        || body.len() > HOST_CONTROL_MAX_FRAME_BYTES
+        || body.len() > u32::MAX as usize
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Host Control frame length is outside allowed bounds",
+        ));
     }
     std::str::from_utf8(body).map_err(|_| {
-        io::Error::new(io::ErrorKind::InvalidInput, "Host Control frame body is not UTF-8")
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Host Control frame body is not UTF-8",
+        )
     })?;
     writer.write_all(&(body.len() as u32).to_be_bytes())?;
     writer.write_all(body)
@@ -79,19 +102,27 @@ mod tests {
         let body = r#"{"message":"Привет","ok":true}"#.as_bytes();
         let frame = encoded(body);
         assert_eq!(&frame[..4], &(body.len() as u32).to_be_bytes());
-        assert_eq!(read_host_control_frame(&mut Cursor::new(frame)).unwrap(), Some(body.to_vec()));
+        assert_eq!(
+            read_host_control_frame(&mut Cursor::new(frame)).unwrap(),
+            Some(body.to_vec())
+        );
     }
 
     #[test]
     fn clean_eof_before_header_is_not_a_protocol_error() {
-        assert_eq!(read_host_control_frame(&mut Cursor::new(Vec::<u8>::new())).unwrap(), None);
+        assert_eq!(
+            read_host_control_frame(&mut Cursor::new(Vec::<u8>::new())).unwrap(),
+            None
+        );
     }
 
     #[test]
     fn rejects_zero_and_oversized_lengths_before_body_read() {
         for length in [0, (HOST_CONTROL_MAX_FRAME_BYTES + 1) as u32, u32::MAX] {
             assert_eq!(
-                read_host_control_frame(&mut Cursor::new(length.to_be_bytes())).unwrap_err().kind(),
+                read_host_control_frame(&mut Cursor::new(length.to_be_bytes()))
+                    .unwrap_err()
+                    .kind(),
                 io::ErrorKind::InvalidData
             );
         }
@@ -99,9 +130,16 @@ mod tests {
 
     #[test]
     fn rejects_truncated_header_and_body() {
-        assert_eq!(read_host_control_frame(&mut Cursor::new(vec![0, 0])).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
         assert_eq!(
-            read_host_control_frame(&mut Cursor::new(vec![0, 0, 0, 3, b'a'])).unwrap_err().kind(),
+            read_host_control_frame(&mut Cursor::new(vec![0, 0]))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        assert_eq!(
+            read_host_control_frame(&mut Cursor::new(vec![0, 0, 0, 3, b'a']))
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::UnexpectedEof
         );
     }
@@ -109,17 +147,37 @@ mod tests {
     #[test]
     fn rejects_non_utf8_body_on_read_and_write() {
         let frame = vec![0, 0, 0, 1, 0xff];
-        assert_eq!(read_host_control_frame(&mut Cursor::new(frame)).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            read_host_control_frame(&mut Cursor::new(frame))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
         let mut output = Vec::new();
-        assert_eq!(write_host_control_frame(&mut output, &[0xff]).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            write_host_control_frame(&mut output, &[0xff])
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 
     #[test]
     fn rejects_empty_and_oversized_write_bodies() {
         let mut output = Vec::new();
-        assert_eq!(write_host_control_frame(&mut output, &[]).unwrap_err().kind(), io::ErrorKind::InvalidInput);
         assert_eq!(
-            write_host_control_frame(&mut output, &vec![b'x'; HOST_CONTROL_MAX_FRAME_BYTES + 1]).unwrap_err().kind(),
+            write_host_control_frame(&mut output, &[])
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            write_host_control_frame(
+                &mut output,
+                &vec![b'x'; HOST_CONTROL_MAX_FRAME_BYTES + 1]
+            )
+            .unwrap_err()
+            .kind(),
             io::ErrorKind::InvalidInput
         );
         assert!(output.is_empty());
