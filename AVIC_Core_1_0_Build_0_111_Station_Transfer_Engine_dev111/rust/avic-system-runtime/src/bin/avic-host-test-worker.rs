@@ -64,7 +64,7 @@ fn main() -> io::Result<()> {
                 "package_version":"test-fixture-1.0",
                 "ipc_contract_version":"1.0",
                 "capabilities":["test.lifecycle"]
-            })
+            }),
             "configure" => json!({}),
             "start" => json!({"state":"RUNNING"}),
             "heartbeat" => json!({
