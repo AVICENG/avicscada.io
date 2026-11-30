@@ -9,7 +9,7 @@
 - Добавлен отдельный Rust executable avic-runtime-host.
 - Добавлен защищённый Worker Registry с SHA-256 pin, strict schema, path confinement, executable hash check, runtime profiles и secret-field rejection.
 - Host Control API v2: StartWorker/StopWorker только по ID из доверенного реестра; v1 read-only сохранён.
-- Добавлен staged Worker startup: initialize → configure → start; handshake correlation, RUNNING confirmation и watchdog deadline.
+- Добавлен staged Worker startup: initialize с обязательным Supervisor READY v1 для trusted registry entries → configure → start; сверка driver identity и capabilities, handshake correlation, RUNNING confirmation и watchdog deadline. Legacy initialized не допускается для production registry entries.
 - Host запускает Supervisor в отдельном owner thread с durable state directory/epoch.
 - Watchdog events записываются в JSONL journal.
 - Linux UDS permission model расширена для отдельной Core group: directory 0710, socket 0660 плюс SO_PEERCRED.
@@ -31,7 +31,7 @@
 - DriverManager пока не переключён на Host Control lifecycle; существующие Python adapters всё ещё содержат process ownership/recovery.
 - Core reconnect/reconciliation и BACnet per-device Worker registry generation mapping не завершены.
 - Direct Worker ↔ Rust Station Runtime data/command plane не реализован и не заменяется Host Control proxy.
-- Worker startup handshake проверяется по существующему IPC v1 initialized/configured/status(RUNNING) либо строгому ready; реальные бинарные C Workers должны пройти parity tests.
+- Trusted production Worker startup требует strict READY v1: initialize payload включает handshake_version=1 и driver_id из trusted registry; Worker должен вернуть READY с точным driver_id/package_version/ipc_contract_version/capabilities. Legacy initialized допускается только для unregistered compatibility/test Workers. Реальные Modbus/BACnet/MQTT C binaries должны пройти Host-driven READY + heartbeat + configure/start parity acceptance.
 - Registry signature/key rotation, secret handoff и journal rotation/tamper-evidence остаются отдельными этапами.
 
 ## Готовность
