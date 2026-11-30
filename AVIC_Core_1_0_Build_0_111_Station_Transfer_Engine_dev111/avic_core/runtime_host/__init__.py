@@ -1,5 +1,6 @@
 """AVIC Runtime Host control-plane clients."""
 
+from .named_pipe_client import WindowsNamedPipeHostControlClient
 from .uds_client import (
     HostControlClientError,
     HostControlProtocolError,
@@ -12,4 +13,5 @@ __all__ = [
     "HostControlProtocolError",
     "HostControlRemoteError",
     "UnixHostControlClient",
+    "WindowsNamedPipeHostControlClient",
 ]

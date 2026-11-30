@@ -191,3 +191,58 @@ def test_worker_id_is_validated_before_opening_transport():
     for value in ("", " " * 3, "x" * 129, "bad\nworker"):
         with pytest.raises(ValueError):
             client.worker_status(value)
+
+
+def _success_v2(request, result):
+    return {
+        "contract": "avic.runtime.host",
+        "version": 2,
+        "request_id": request["request_id"],
+        "ok": True,
+        "result": result,
+    }
+
+
+def test_worker_lifecycle_commands_use_v2_and_only_send_registered_worker_id():
+    path, thread, captured = _start_peer(
+        lambda request: _success_v2(
+            request, {"worker_id": request["payload"]["worker_id"], "state": "starting"}
+        )
+    )
+    result = UnixHostControlClient(path).start_worker("driver-instance-001")
+    thread.join(timeout=2)
+    assert result == {"worker_id": "driver-instance-001", "state": "starting"}
+    request = captured["request"]
+    assert request["version"] == 2
+    assert request["operation"] == "start_worker"
+    assert request["payload"] == {"worker_id": "driver-instance-001"}
+
+    path, thread, captured = _start_peer(
+        lambda request: _success_v2(
+            request, {"worker_id": request["payload"]["worker_id"], "state": "stopped"}
+        )
+    )
+    result = UnixHostControlClient(path).stop_worker("driver-instance-001")
+    thread.join(timeout=2)
+    assert result["state"] == "stopped"
+    assert captured["request"]["version"] == 2
+    assert captured["request"]["operation"] == "stop_worker"
+    assert captured["request"]["payload"] == {"worker_id": "driver-instance-001"}
+
+
+def test_worker_lifecycle_rejects_invalid_id_before_connecting():
+    client = UnixHostControlClient("/tmp/avic-runtime-host.sock")
+    for value in ("", " " * 3, "x" * 129, "bad\nworker"):
+        with pytest.raises(ValueError):
+            client.start_worker(value)
+        with pytest.raises(ValueError):
+            client.stop_worker(value)
+
+
+def test_worker_lifecycle_checks_v2_response_version():
+    path, thread, _ = _start_peer(
+        lambda request: _success(request, {"worker_id": "w1", "state": "starting"})
+    )
+    with pytest.raises(HostControlProtocolError):
+        UnixHostControlClient(path).start_worker("w1")
+    thread.join(timeout=2)

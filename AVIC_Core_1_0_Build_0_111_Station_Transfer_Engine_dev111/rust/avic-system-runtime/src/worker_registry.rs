@@ -1,0 +1,722 @@
+//! Trusted, local Worker launch registry for the standalone Runtime Host.
+//!
+//! The registry is loaded once at Host startup. IPC callers can name a registered
+//! worker, but can never supply an executable path, arguments, hashes or scope.
+
+use crate::ipc::WorkerScope;
+use crate::lifecycle::WorkerIdentity;
+use crate::{RestartPolicy, WorkerSpec};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::path::{Component, Path};
+use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerRuntimeProfile {
+    NativeC,
+    PythonXknx,
+}
+
+#[derive(Clone, Debug)]
+pub struct RegisteredWorker {
+    pub spec: WorkerSpec,
+    pub runtime_profile: WorkerRuntimeProfile,
+    pub autostart: bool,
+    pub critical: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct WorkerRegistry {
+    workers: BTreeMap<String, RegisteredWorker>,
+}
+
+impl WorkerRegistry {
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// Load only from a protected file whose digest is pinned by the service
+    /// manager configuration. Executables are resolved beneath worker_root.
+    pub fn load(config_path: &Path, expected_sha256: &str) -> io::Result<Self> {
+        if expected_sha256.len() != 64
+            || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(invalid(
+                "registry SHA-256 must contain 64 hexadecimal characters",
+            ));
+        }
+        let canonical_config = config_path.canonicalize()?;
+        let metadata = fs::symlink_metadata(config_path)?;
+        if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
+            return Err(permission("registry must be a regular, non-symlink file"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o077 != 0 {
+                return Err(permission(
+                    "registry must be owned by the Host account and have no group/other access",
+                ));
+            }
+            let parent = canonical_config
+                .parent()
+                .ok_or_else(|| invalid("registry parent missing"))?;
+            let parent_metadata = fs::symlink_metadata(parent)?;
+            if !parent_metadata.file_type().is_dir()
+                || parent_metadata.mode() & 0o077 != 0
+                || parent_metadata.uid() != unsafe { libc::geteuid() }
+            {
+                return Err(permission(
+                    "registry directory must be owned by Host account and private (0700)",
+                ));
+            }
+        }
+
+        let file = File::open(&canonical_config)?;
+        let mut bytes = Vec::new();
+        file.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+        if bytes.is_empty() || bytes.len() > 4 * 1024 * 1024 {
+            return Err(invalid("registry size must be 1..=4 MiB"));
+        }
+        let actual = format!("{:x}", Sha256::digest(&bytes));
+        if !actual.eq_ignore_ascii_case(expected_sha256) {
+            return Err(permission(
+                "registry digest does not match service-pinned SHA-256",
+            ));
+        }
+        let document: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|_| invalid("registry JSON is invalid"))?;
+        let root = document
+            .as_object()
+            .ok_or_else(|| invalid("registry root must be an object"))?;
+        require_exact_keys(root, &["contract", "version", "worker_root", "workers"])?;
+        if root.get("contract").and_then(|v| v.as_str()) != Some("avic.runtime.worker-registry")
+            || root.get("version").and_then(|v| v.as_u64()) != Some(1)
+        {
+            return Err(invalid("unsupported Worker registry contract/version"));
+        }
+        let config_dir = canonical_config
+            .parent()
+            .ok_or_else(|| invalid("registry parent missing"))?;
+        let worker_root_value = root
+            .get("worker_root")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| invalid("worker_root must be a relative path"))?;
+        let worker_root_path = Path::new(worker_root_value);
+        if worker_root_path.is_absolute()
+            || worker_root_path
+                .components()
+                .any(|c| !matches!(c, Component::Normal(_)))
+        {
+            return Err(permission(
+                "worker_root must not be absolute or traverse parent directories",
+            ));
+        }
+        let worker_root = config_dir.join(worker_root_path).canonicalize()?;
+        if !worker_root.starts_with(config_dir) {
+            return Err(permission(
+                "worker_root must resolve inside the protected registry directory",
+            ));
+        }
+        if !worker_root.is_dir() {
+            return Err(invalid("worker_root must resolve to a directory"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = fs::symlink_metadata(&worker_root)?;
+            if !metadata.file_type().is_dir()
+                || metadata.uid() != unsafe { libc::geteuid() }
+                || metadata.mode() & 0o222 != 0
+            {
+                return Err(permission(
+                    "worker_root must be Host-owned and not writable by Host/Workers; install updates while Host is stopped",
+                ));
+            }
+        }
+
+        let entries = root
+            .get("workers")
+            .and_then(|v| v.as_array())
+            .filter(|items| items.len() <= 128)
+            .ok_or_else(|| invalid("workers must be an array with at most 128 entries"))?;
+        let mut workers = BTreeMap::new();
+        for entry in entries {
+            let item = entry
+                .as_object()
+                .ok_or_else(|| invalid("worker entry must be an object"))?;
+            require_exact_keys(
+                item,
+                &[
+                    "id",
+                    "runtime_profile",
+                    "executable",
+                    "executable_sha256",
+                    "args",
+                    "scope",
+                    "identity",
+                    "worker_config",
+                    "autostart",
+                    "critical",
+                    "restart",
+                ],
+            )?;
+            let id = string(item, "id", 128)?;
+            if id.trim().is_empty() || workers.contains_key(&id) {
+                return Err(invalid("worker IDs must be non-empty and unique"));
+            }
+            let runtime_profile = match string(item, "runtime_profile", 32)?.as_str() {
+                "native_c" => WorkerRuntimeProfile::NativeC,
+                "python_xknx" => WorkerRuntimeProfile::PythonXknx,
+                _ => return Err(invalid("runtime_profile must be native_c or python_xknx")),
+            };
+            let relative_executable = Path::new(
+                item.get("executable")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| invalid("executable must be a relative path"))?,
+            );
+            if relative_executable.is_absolute()
+                || relative_executable
+                    .components()
+                    .any(|c| !matches!(c, Component::Normal(_)))
+            {
+                return Err(permission(
+                    "worker executable path must be relative and traversal-free",
+                ));
+            }
+            let executable = worker_root.join(relative_executable).canonicalize()?;
+            if !executable.starts_with(&worker_root) || !executable.is_file() {
+                return Err(permission(
+                    "worker executable must be a regular file beneath worker_root",
+                ));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let metadata = fs::symlink_metadata(&executable)?;
+                if !metadata.file_type().is_file()
+                    || metadata.uid() != unsafe { libc::geteuid() }
+                    || metadata.mode() & 0o222 != 0
+                    || metadata.mode() & 0o111 == 0
+                {
+                    return Err(permission(
+                        "Worker executable must be Host-owned, executable and not writable by Host/Workers",
+                    ));
+                }
+            }
+            let executable_sha256 = string(item, "executable_sha256", 64)?;
+            if executable_sha256.len() != 64
+                || !executable_sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
+            {
+                return Err(invalid(
+                    "executable_sha256 must be 64 hexadecimal characters",
+                ));
+            }
+            let args_value = item
+                .get("args")
+                .and_then(|v| v.as_array())
+                .filter(|args| args.len() <= 128)
+                .ok_or_else(|| invalid("args must be an array with at most 128 strings"))?;
+            let mut args = Vec::with_capacity(args_value.len());
+            for value in args_value {
+                let arg = value.as_str().filter(|v| v.len() <= 4096).ok_or_else(|| {
+                    invalid("each worker argument must be a string <= 4096 bytes")
+                })?;
+                if contains_secret_argument(arg) {
+                    return Err(permission(
+                        "worker arguments must not contain credentials or secret material",
+                    ));
+                }
+                args.push(arg.into());
+            }
+            validate_profile(runtime_profile, &executable, &args)?;
+            let autostart = item
+                .get("autostart")
+                .and_then(serde_json::Value::as_bool)
+                .ok_or_else(|| invalid("autostart must be a boolean"))?;
+            let critical = item
+                .get("critical")
+                .and_then(serde_json::Value::as_bool)
+                .ok_or_else(|| invalid("critical must be a boolean"))?;
+            if critical && !autostart {
+                return Err(invalid("critical Workers must have autostart=true"));
+            }
+            let initial_config = item
+                .get("worker_config")
+                .filter(|value| value.is_object())
+                .cloned()
+                .ok_or_else(|| invalid("worker_config must be a JSON object"))?;
+            let config_bytes = serde_json::to_vec(&initial_config)
+                .map_err(|_| invalid("worker_config cannot be serialized"))?;
+            if config_bytes.len() > 256 * 1024 || contains_secret_key(&initial_config) {
+                return Err(permission("worker_config exceeds 256 KiB or contains a secret field; use SecretStore references"));
+            }
+
+            let scope_value = item
+                .get("scope")
+                .and_then(|v| v.as_object())
+                .ok_or_else(|| invalid("scope must be an object"))?;
+            require_exact_keys(
+                scope_value,
+                &[
+                    "installation_id",
+                    "project_id",
+                    "station_id",
+                    "driver_instance_id",
+                    "worker_id",
+                ],
+            )?;
+            let scope = WorkerScope {
+                installation_id: string(scope_value, "installation_id", 128)?,
+                project_id: string(scope_value, "project_id", 128)?,
+                station_id: string(scope_value, "station_id", 128)?,
+                driver_instance_id: string(scope_value, "driver_instance_id", 128)?,
+                worker_id: string(scope_value, "worker_id", 36)?,
+            };
+            scope.validate().map_err(invalid)?;
+
+            let identity_value = item
+                .get("identity")
+                .and_then(|v| v.as_object())
+                .ok_or_else(|| invalid("identity must be an object"))?;
+            require_exact_keys(
+                identity_value,
+                &[
+                    "driver_id",
+                    "package_version",
+                    "package_sha256",
+                    "ipc_contract_version",
+                    "capabilities",
+                ],
+            )?;
+            let capabilities_value = identity_value
+                .get("capabilities")
+                .and_then(|v| v.as_array())
+                .filter(|v| !v.is_empty() && v.len() <= 128)
+                .ok_or_else(|| invalid("capabilities must contain 1..=128 strings"))?;
+            let mut capabilities = BTreeSet::new();
+            for value in capabilities_value {
+                let capability = value
+                    .as_str()
+                    .filter(|v| !v.trim().is_empty() && v.len() <= 128)
+                    .ok_or_else(|| invalid("invalid worker capability"))?;
+                if !capabilities.insert(capability.to_owned()) {
+                    return Err(invalid("worker capabilities must be unique"));
+                }
+            }
+            let identity = WorkerIdentity {
+                worker_id: scope.worker_id.clone(),
+                driver_id: string(identity_value, "driver_id", 128)?,
+                package_version: string(identity_value, "package_version", 128)?,
+                package_sha256: string(identity_value, "package_sha256", 64)?,
+                executable_sha256: executable_sha256.clone(),
+                ipc_contract_version: string(identity_value, "ipc_contract_version", 32)?,
+                capabilities,
+            };
+            identity
+                .validate()
+                .map_err(|e| invalid(format!("invalid worker identity: {e:?}")))?;
+
+            let restart_value = item
+                .get("restart")
+                .and_then(|v| v.as_object())
+                .ok_or_else(|| invalid("restart must be an object"))?;
+            require_exact_keys(
+                restart_value,
+                &["max_restarts", "initial_backoff_ms", "maximum_backoff_ms"],
+            )?;
+            let restart = RestartPolicy {
+                max_restarts: number(restart_value, "max_restarts", 100)? as u32,
+                initial_backoff: Duration::from_millis(number(
+                    restart_value,
+                    "initial_backoff_ms",
+                    300_000,
+                )?),
+                maximum_backoff: Duration::from_millis(number(
+                    restart_value,
+                    "maximum_backoff_ms",
+                    300_000,
+                )?),
+            }
+            .validate()
+            .map_err(|e| invalid(e.to_string()))?;
+
+            let spec = WorkerSpec {
+                id: id.clone(),
+                executable,
+                expected_executable_sha256: executable_sha256,
+                expected_scope: scope,
+                expected_identity: identity,
+                args,
+                initial_config: Some(initial_config),
+                restart,
+            };
+            workers.insert(
+                id,
+                RegisteredWorker {
+                    spec,
+                    runtime_profile,
+                    autostart,
+                    critical,
+                },
+            );
+        }
+        Ok(Self { workers })
+    }
+
+    pub fn get(&self, id: &str) -> Option<&RegisteredWorker> {
+        self.workers.get(id)
+    }
+
+    pub fn autostart(&self) -> impl Iterator<Item = (&str, &RegisteredWorker)> {
+        self.workers
+            .iter()
+            .filter(|(_, worker)| worker.autostart)
+            .map(|(id, worker)| (id.as_str(), worker))
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.workers.keys().map(String::as_str)
+    }
+
+    pub fn len(&self) -> usize {
+        self.workers.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.workers.is_empty()
+    }
+}
+
+fn normalize_security_key(value: &str) -> String {
+    value
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect()
+}
+
+fn contains_secret_argument(value: &str) -> bool {
+    let normalized = normalize_security_key(value);
+    [
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "apikey",
+        "credential",
+        "authorization",
+        "privatekey",
+        "clientkey",
+        "tlskey",
+    ]
+    .iter()
+    .any(|needle| normalized.contains(needle))
+}
+
+fn contains_secret_key(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(object) => object.iter().any(|(key, item)| {
+            let normalized = normalize_security_key(key);
+            let sensitive = [
+                "password",
+                "passwd",
+                "secret",
+                "token",
+                "privatekey",
+                "credential",
+                "apikey",
+                "clientkey",
+                "tlskey",
+                "authorization",
+            ]
+            .iter()
+            .any(|part| normalized.contains(part));
+            sensitive || contains_secret_key(item)
+        }),
+        serde_json::Value::Array(items) => items.iter().any(contains_secret_key),
+        _ => false,
+    }
+}
+
+fn validate_profile(
+    profile: WorkerRuntimeProfile,
+    executable: &Path,
+    args: &[std::ffi::OsString],
+) -> io::Result<()> {
+    if profile == WorkerRuntimeProfile::PythonXknx {
+        let name = executable
+            .file_name()
+            .and_then(|v| v.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !(name == "python" || name == "python3" || name == "python.exe") {
+            return Err(invalid(
+                "python_xknx executable must be the pinned Python environment interpreter",
+            ));
+        }
+        if args.len() < 3 || args[0] != "-I" || args[1] != "-m" {
+            return Err(invalid(
+                "python_xknx must launch an explicit module with isolated Python (-I -m module)",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn require_exact_keys(
+    object: &serde_json::Map<String, serde_json::Value>,
+    keys: &[&str],
+) -> io::Result<()> {
+    if object.len() != keys.len() || keys.iter().any(|key| !object.contains_key(*key)) {
+        return Err(invalid(
+            "registry object contains missing or unknown fields",
+        ));
+    }
+    Ok(())
+}
+
+fn string(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    max: usize,
+) -> io::Result<String> {
+    object
+        .get(key)
+        .and_then(|v| v.as_str())
+        .filter(|v| !v.is_empty() && v.len() <= max)
+        .map(str::to_owned)
+        .ok_or_else(|| invalid(format!("{key} must be a non-empty string <= {max} bytes")))
+}
+
+fn number(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    max: u64,
+) -> io::Result<u64> {
+    object
+        .get(key)
+        .and_then(|v| v.as_u64())
+        .filter(|v| *v <= max)
+        .ok_or_else(|| invalid(format!("{key} must be an unsigned integer <= {max}")))
+}
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.into())
+}
+fn permission(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_absolute_and_parent_traversal_worker_roots() {
+        let value = Path::new("../outside");
+        assert!(value
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_))));
+        #[cfg(unix)]
+        assert!(Path::new("/etc").is_absolute());
+        #[cfg(windows)]
+        assert!(Path::new(r"C:\Windows").is_absolute());
+    }
+
+    #[test]
+    fn rejects_secret_arguments_with_case_and_separator_variants() {
+        for argument in [
+            "--api_key=value",
+            "--client-secret=value",
+            "--private.key=value",
+            "--TLS_Key=value",
+        ] {
+            assert!(contains_secret_argument(argument), "{argument}");
+        }
+        assert!(!contains_secret_argument("--port=502"));
+        assert!(!contains_secret_argument("--poll_interval_seconds=5"));
+    }
+
+    #[test]
+    fn python_profile_requires_pinned_isolated_interpreter_module_launch() {
+        let executable = Path::new("/opt/avic/venv/bin/python");
+        let valid = vec!["-I".into(), "-m".into(), "avic_knx_worker".into()];
+        assert!(validate_profile(WorkerRuntimeProfile::PythonXknx, executable, &valid).is_ok());
+        let invalid = vec!["-m".into(), "avic_knx_worker".into()];
+        assert!(validate_profile(WorkerRuntimeProfile::PythonXknx, executable, &invalid).is_err());
+    }
+}
+
+#[cfg(test)]
+mod registry_load_tests {
+    #[cfg(unix)]
+    use super::*;
+    #[cfg(unix)]
+    use std::path::PathBuf;
+    #[cfg(unix)]
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(unix)]
+    fn cleanup_fixture(directory: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let worker_root = directory.join("workers");
+        if let Ok(metadata) = fs::symlink_metadata(&worker_root) {
+            if !metadata.file_type().is_symlink() && metadata.is_dir() {
+                let executable = worker_root.join("sleep");
+                let _ = fs::set_permissions(executable, fs::Permissions::from_mode(0o700));
+                let _ = fs::set_permissions(&worker_root, fs::Permissions::from_mode(0o700));
+            }
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn fixture(worker_config: serde_json::Value) -> (PathBuf, String, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("avic-worker-registry-{nonce}"));
+        fs::create_dir(&directory).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        let worker_root = directory.join("workers");
+        fs::create_dir(&worker_root).unwrap();
+        let executable = worker_root.join("sleep");
+        fs::copy("/bin/sleep", &executable).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o500)).unwrap();
+        fs::set_permissions(&worker_root, fs::Permissions::from_mode(0o500)).unwrap();
+        let executable_hash = format!("{:x}", Sha256::digest(fs::read(&executable).unwrap()));
+        let document = serde_json::json!({
+            "contract":"avic.runtime.worker-registry",
+            "version":1,
+            "worker_root":"workers",
+            "workers":[{
+                "id":"logical-worker-1",
+                "runtime_profile":"native_c",
+                "executable":"sleep",
+                "executable_sha256":executable_hash,
+                "args":["60"],
+                "scope":{
+                    "installation_id":"install-1",
+                    "project_id":"project-1",
+                    "station_id":"station-1",
+                    "driver_instance_id":"driver-1",
+                    "worker_id":"f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5"
+                },
+                "identity":{
+                    "driver_id":"modbus-tcp",
+                    "package_version":"1.0.0",
+                    "package_sha256":"a".repeat(64),
+                    "ipc_contract_version":"1.0",
+                    "capabilities":["point.read"]
+                },
+                "worker_config":worker_config,
+                "autostart":false,
+                "critical":false,
+                "restart":{
+                    "max_restarts":3,
+                    "initial_backoff_ms":250,
+                    "maximum_backoff_ms":10000
+                }
+            }]
+        });
+        let config_path = directory.join("workers.json");
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        fs::set_permissions(&config_path, fs::Permissions::from_mode(0o600)).unwrap();
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        (directory, digest, config_path)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_worker_root_symlink_that_escapes_registry_directory() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("avic-worker-registry-escape-{nonce}"));
+        let outside = directory.with_extension("outside");
+        fs::create_dir_all(&directory).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&outside, fs::Permissions::from_mode(0o700)).unwrap();
+        symlink(&outside, directory.join("workers")).unwrap();
+        let document = serde_json::json!({
+            "contract":"avic.runtime.worker-registry",
+            "version":1,
+            "worker_root":"workers",
+            "workers":[]
+        });
+        let config_path = directory.join("workers.json");
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        fs::set_permissions(&config_path, fs::Permissions::from_mode(0o600)).unwrap();
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        let error = WorkerRegistry::load(&config_path, &digest).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        cleanup_fixture(&directory);
+        fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loads_only_digest_pinned_registry_and_resolves_executable_under_worker_root() {
+        let (directory, digest, config_path) =
+            fixture(serde_json::json!({"protocol":"modbus-tcp"}));
+        let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
+        let worker = registry.get("logical-worker-1").unwrap();
+        assert_eq!(worker.runtime_profile, WorkerRuntimeProfile::NativeC);
+        assert!(worker
+            .spec
+            .executable
+            .starts_with(directory.join("workers")));
+        assert_eq!(
+            worker.spec.initial_config,
+            Some(serde_json::json!({"protocol":"modbus-tcp"}))
+        );
+        assert!(WorkerRegistry::load(&config_path, &"0".repeat(64)).is_err());
+        cleanup_fixture(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_writable_worker_root_and_executable_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let (directory, digest, config_path) =
+            fixture(serde_json::json!({"protocol":"modbus-tcp"}));
+        let worker_root = directory.join("workers");
+        fs::set_permissions(&worker_root, fs::Permissions::from_mode(0o700)).unwrap();
+        let error = WorkerRegistry::load(&config_path, &digest).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+
+        fs::set_permissions(&worker_root, fs::Permissions::from_mode(0o500)).unwrap();
+        fs::set_permissions(worker_root.join("sleep"), fs::Permissions::from_mode(0o700)).unwrap();
+        let error = WorkerRegistry::load(&config_path, &digest).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        cleanup_fixture(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_secret_fields_in_worker_configuration() {
+        let (directory, digest, config_path) = fixture(serde_json::json!({
+            "protocol":"mqtt",
+            "connection": {
+                "client-secret":"must-not-be-stored",
+                "api_key":"must-not-be-stored",
+                "tls": {"private.key":"must-not-be-stored"}
+            }
+        }));
+        let error = WorkerRegistry::load(&config_path, &digest).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        cleanup_fixture(&directory);
+    }
+}

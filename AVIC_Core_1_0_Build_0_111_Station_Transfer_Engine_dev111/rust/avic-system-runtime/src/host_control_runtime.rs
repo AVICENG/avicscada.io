@@ -6,10 +6,16 @@
 //! into one dedicated thread and is never shared with connection threads.
 
 use crate::host_control::{HostControlError, HostControlRequest, MAX_HOST_CONTROL_FRAME_BYTES};
+use crate::worker_registry::WorkerRegistry;
 use crate::WorkerSupervisor;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Maximum interval between autonomous Supervisor watchdog cycles.
 pub const SUPERVISOR_WATCHDOG_INTERVAL: Duration = Duration::from_millis(100);
@@ -88,20 +94,160 @@ pub struct HostControlRuntime {
 
 impl HostControlRuntime {
     /// Construct the sole WorkerSupervisor inside its dedicated owner thread.
-    /// The supervisor itself never crosses a thread boundary; this matters on
-    /// Windows where it owns process HANDLEs that are intentionally !Send.
+    /// This ephemeral form is retained for tests and in-process embedding only.
     pub fn start<F>(create_supervisor: F) -> std::io::Result<Self>
     where
         F: FnOnce() -> std::io::Result<WorkerSupervisor> + Send + 'static,
+    {
+        Self::start_internal(
+            create_supervisor,
+            Arc::new(WorkerRegistry::empty()),
+            None,
+            None,
+        )
+    }
+
+    /// Start the production owner with a durable state directory, trusted
+    /// registry and watchdog event journal. The state lock/epoch is acquired
+    /// inside the owner thread before the Host reports itself ready.
+    pub fn start_production(
+        state_dir: impl AsRef<Path>,
+        registry: WorkerRegistry,
+        shutdown_signal: Arc<AtomicBool>,
+    ) -> io::Result<Self> {
+        let state_dir = state_dir.as_ref().to_path_buf();
+        let journal_path = state_dir.join("watchdog-events.jsonl");
+        let supervisor_state = state_dir.clone();
+        Self::start_internal(
+            move || {
+                WorkerSupervisor::new_with_state_dir(&supervisor_state)
+                    .map_err(|error| io::Error::other(error.to_string()))
+            },
+            Arc::new(registry),
+            Some(journal_path),
+            Some(shutdown_signal),
+        )
+    }
+
+    fn start_internal<F>(
+        create_supervisor: F,
+        registry: Arc<WorkerRegistry>,
+        journal_path: Option<PathBuf>,
+        shutdown_signal: Option<Arc<AtomicBool>>,
+    ) -> io::Result<Self>
+    where
+        F: FnOnce() -> io::Result<WorkerSupervisor> + Send + 'static,
     {
         let (sender, receiver) = mpsc::sync_channel(HOST_CONTROL_QUEUE_CAPACITY);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let join = thread::Builder::new()
             .name("avic-runtime-host-control".to_owned())
             .spawn(move || match create_supervisor() {
-                Ok(supervisor) => {
+                Ok(mut supervisor) => {
+                    let mut journal = match journal_path {
+                        Some(path) => match open_event_journal(&path) {
+                            Ok(file) => Some(file),
+                            Err(error) => {
+                                let _ = ready_tx.send(Err(error));
+                                return;
+                            }
+                        },
+                        None => None,
+                    };
+                    // Desired autostart state is part of the protected local
+                    // registry, not inferred from stale Core database flags.
+                    let mut critical_workers = Vec::new();
+                    for (worker_id, registered) in registry.autostart() {
+                        match supervisor.start(registered.spec.clone()) {
+                            Ok(status) => {
+                                eprintln!(
+                                    "AVIC Runtime Host autostart: worker_id={worker_id} state={:?}",
+                                    status.state
+                                );
+                                if registered.critical {
+                                    critical_workers.push(worker_id.to_owned());
+                                }
+                            }
+                            Err(error) if registered.critical => {
+                                let _ = ready_tx.send(Err(io::Error::other(format!(
+                                    "critical Worker {worker_id} failed to spawn: {error}"
+                                ))));
+                                return;
+                            }
+                            Err(error) => eprintln!(
+                                "AVIC Runtime Host optional autostart failed: worker_id={worker_id}: {error}"
+                            ),
+                        }
+                    }
+
+                    // A critical autostart Worker must complete the full
+                    // initialize/configure/start handshake before Host readiness.
+                    let critical_deadline = Instant::now() + Duration::from_secs(120);
+                    while !critical_workers.is_empty() {
+                        let events = supervisor.watchdog_tick();
+                        for event in events {
+                            if event.action == crate::WatchdogAction::HeartbeatSent {
+                                continue;
+                            }
+                            if let Some(file) = journal.as_mut() {
+                                if let Err(error) =
+                                    write_watchdog_event(file, supervisor.supervisor_epoch(), &event)
+                                {
+                                    eprintln!("AVIC Runtime Host startup watchdog journal failure; entering fail-closed shutdown: {error}");
+                                    if let Some(signal) = shutdown_signal.as_ref() {
+                                        signal.store(true, Ordering::Release);
+                                    }
+                                    let _ = ready_tx.send(Err(io::Error::other(format!(
+                                        "startup watchdog journal failed: {error}"
+                                    ))));
+                                    return;
+                                }
+                            }
+                            eprintln!(
+                                "AVIC Runtime Host startup watchdog: worker_id={} action={:?} detail={:?}",
+                                event.worker_id, event.action, event.detail
+                            );
+                        }
+                        let mut pending = false;
+                        for worker_id in &critical_workers {
+                            let status = match supervisor.status(worker_id) {
+                                Ok(status) => status,
+                                Err(error) => {
+                                    let _ = ready_tx.send(Err(io::Error::other(format!(
+                                        "critical Worker {worker_id} status failed: {error}"
+                                    ))));
+                                    return;
+                                }
+                            };
+                            match status.state {
+                                crate::WorkerState::Running => {}
+                                crate::WorkerState::Quarantined
+                                | crate::WorkerState::RestartLimitReached
+                                | crate::WorkerState::Exited
+                                | crate::WorkerState::Stopped => {
+                                    let _ = ready_tx.send(Err(io::Error::other(format!(
+                                        "critical Worker {worker_id} entered {:?}",
+                                        status.state
+                                    ))));
+                                    return;
+                                }
+                                _ => pending = true,
+                            }
+                        }
+                        if !pending {
+                            break;
+                        }
+                        if Instant::now() >= critical_deadline {
+                            let _ = ready_tx.send(Err(io::Error::new(
+                                io::ErrorKind::TimedOut,
+                                "critical Worker startup deadline exceeded",
+                            )));
+                            return;
+                        }
+                        thread::sleep(SUPERVISOR_WATCHDOG_INTERVAL);
+                    }
                     let _ = ready_tx.send(Ok(()));
-                    run_dispatcher(supervisor, receiver);
+                    run_dispatcher(supervisor, receiver, registry, journal, shutdown_signal);
                 }
                 Err(error) => {
                     let _ = ready_tx.send(Err(error));
@@ -141,28 +287,174 @@ impl HostControlRuntime {
     }
 }
 
-fn run_dispatcher(mut supervisor: WorkerSupervisor, receiver: Receiver<Command>) {
-    loop {
-        // Recovery ownership belongs to this one Supervisor owner thread.
-        // Tick before handling each request so a continuously busy control
-        // queue cannot starve process/heartbeat/startup watchdog work.
-        let _watchdog_events = supervisor.watchdog_tick();
+fn run_dispatcher(
+    supervisor: WorkerSupervisor,
+    receiver: Receiver<Command>,
+    registry: Arc<WorkerRegistry>,
+    journal: Option<File>,
+    shutdown_signal: Option<Arc<AtomicBool>>,
+) {
+    run_dispatcher_with_watchdog(
+        supervisor,
+        receiver,
+        registry,
+        journal,
+        shutdown_signal,
+        |supervisor| supervisor.watchdog_tick(),
+    );
+}
+
+// The injected watchdog source keeps the production loop identical while
+// allowing deterministic failure-injection tests for the complete dispatcher
+// shutdown path without timing-dependent child-process failures.
+fn run_dispatcher_with_watchdog<F>(
+    mut supervisor: WorkerSupervisor,
+    receiver: Receiver<Command>,
+    registry: Arc<WorkerRegistry>,
+    mut journal: Option<File>,
+    shutdown_signal: Option<Arc<AtomicBool>>,
+    mut watchdog_tick: F,
+) where
+    F: FnMut(&mut WorkerSupervisor) -> Vec<crate::WatchdogEvent>,
+{
+    'dispatcher: loop {
+        let watchdog_events = watchdog_tick(&mut supervisor);
+        if let Some(file) = journal.as_mut() {
+            for event in watchdog_events {
+                if event.action == crate::WatchdogAction::HeartbeatSent {
+                    continue;
+                }
+                if let Err(error) =
+                    write_watchdog_event(file, supervisor.supervisor_epoch(), &event)
+                {
+                    // Audit durability is a Host safety prerequisite. Stop
+                    // accepting commands, signal the transport to exit, then
+                    // drop Supervisor on its sole owner thread (stopping Workers).
+                    eprintln!("AVIC Runtime Host watchdog journal failure; entering fail-closed shutdown: {error}");
+                    if let Some(signal) = shutdown_signal.as_ref() {
+                        signal.store(true, Ordering::Release);
+                    }
+                    break 'dispatcher;
+                }
+            }
+        }
 
         match receiver.recv_timeout(SUPERVISOR_WATCHDOG_INTERVAL) {
             Ok(Command::Request { body, response }) => {
                 let result = HostControlRequest::parse(&body)
-                    .map(|request| request.dispatch(&mut supervisor));
+                    .map(|request| request.dispatch_with_registry(&mut supervisor, &registry));
                 let _ = response.send(result);
             }
             Ok(Command::Shutdown) => break,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                // Idle Host must still detect exits, missed heartbeats and
-                // startup/response deadlines without Core polling.
-            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    // supervisor is dropped here, on its sole owner thread.
+    // Dropping Supervisor here stops all owned workers on its sole owner thread.
+}
+
+fn write_watchdog_event(
+    file: &mut File,
+    epoch: u32,
+    event: &crate::WatchdogEvent,
+) -> io::Result<()> {
+    let record = serde_json::json!({
+        "event": "worker_watchdog",
+        "epoch": epoch,
+        "worker_id": event.worker_id,
+        "action": format!("{:?}", event.action),
+        "detail": event.detail,
+        "timestamp_unix_ms": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
+    });
+    let mut bytes = serde_json::to_vec(&record).map_err(io::Error::other)?;
+    bytes.push(b'\n');
+    file.write_all(&bytes)?;
+    file.sync_data()
+}
+
+fn open_event_journal(path: &Path) -> io::Result<File> {
+    let parent = path.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "watchdog journal parent is missing",
+        )
+    })?;
+    fs::create_dir_all(parent)?;
+
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+        let parent_metadata = fs::symlink_metadata(parent)?;
+        if !parent_metadata.file_type().is_dir()
+            || parent_metadata.file_type().is_symlink()
+            || parent_metadata.uid() != unsafe { libc::geteuid() }
+            || parent_metadata.mode() & 0o077 != 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "watchdog journal directory must be Host-owned and private (0700)",
+            ));
+        }
+
+        // O_NOFOLLOW binds validation to the inode actually opened and prevents
+        // a planted symlink from redirecting the durable watchdog journal.
+        let mut options = OpenOptions::new();
+        options
+            .create(true)
+            .append(true)
+            .read(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        let file = options.open(path).map_err(|error| {
+            if error.raw_os_error() == Some(libc::ELOOP) {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "watchdog journal must not be a symbolic link",
+                )
+            } else {
+                error
+            }
+        })?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata.uid() != unsafe { libc::geteuid() } {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "watchdog journal must be a regular file owned by the Host account",
+            ));
+        }
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        file
+    };
+
+    #[cfg(not(unix))]
+    let file = {
+        if path.exists() {
+            let metadata = fs::symlink_metadata(path)?;
+            if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "watchdog journal must be a regular, non-symlink file",
+                ));
+            }
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .read(true)
+            .open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "watchdog journal must be a regular file",
+            ));
+        }
+        file
+    };
+
+    Ok(file)
 }
 
 impl Drop for HostControlRuntime {
@@ -188,6 +480,88 @@ mod tests {
             "payload": payload
         }))
         .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn watchdog_journal_write_failure_is_reported_for_fail_closed_handling() {
+        let mut file = OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let event = crate::WatchdogEvent {
+            worker_id: "journal-failure-test".to_owned(),
+            action: crate::WatchdogAction::Fault,
+            detail: Some("injected full device".to_owned()),
+        };
+        let error = write_watchdog_event(&mut file, 7, &event).unwrap_err();
+        assert!(
+            matches!(error.raw_os_error(), Some(libc::ENOSPC)),
+            "expected ENOSPC from /dev/full, got {error}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dispatcher_journal_failure_signals_shutdown_and_rejects_new_commands() {
+        let journal = OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let signal = Arc::new(AtomicBool::new(false));
+        let thread_signal = Arc::clone(&signal);
+        let (sender, receiver) = mpsc::sync_channel(HOST_CONTROL_QUEUE_CAPACITY);
+        let client = HostControlClient { sender };
+        let join = thread::spawn(move || {
+            run_dispatcher_with_watchdog(
+                WorkerSupervisor::new(),
+                receiver,
+                Arc::new(WorkerRegistry::empty()),
+                Some(journal),
+                Some(thread_signal),
+                |_| {
+                    vec![crate::WatchdogEvent {
+                        worker_id: "dispatcher-failure-test".to_owned(),
+                        action: crate::WatchdogAction::Fault,
+                        detail: Some("injected journal failure".to_owned()),
+                    }]
+                },
+            );
+        });
+
+        join.join().unwrap();
+        assert!(
+            signal.load(Ordering::Acquire),
+            "journal failure must signal the Host transport to shut down"
+        );
+        assert!(
+            matches!(
+                client.submit(b"{} ".to_vec()),
+                Err(HostControlSubmitError::ServiceStopped)
+            ),
+            "dispatcher must stop accepting commands after journal failure"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn watchdog_journal_rejects_symlink_targets_before_writing() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "avic-watchdog-journal-test-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir(&directory).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        let target = directory.join("outside.log");
+        fs::write(&target, b"untouched").unwrap();
+        let journal = directory.join("watchdog-events.jsonl");
+        symlink(&target, &journal).unwrap();
+
+        let result = open_event_journal(&journal);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&target).unwrap(), b"untouched");
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

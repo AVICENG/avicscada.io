@@ -1,0 +1,36 @@
+[Unit]
+Description=AVIC Rust Runtime Host
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=avic-runtime
+Group=avic-core
+SupplementaryGroups=avic-core
+ExecStart=/usr/lib/avic/avic-runtime-host \
+  --config /etc/avic-runtime/workers.json \
+  --config-sha256 REPLACE_WITH_PINNED_64_HEX_SHA256 \
+  --state-dir /var/lib/avic-runtime \
+  --runtime-dir /run/avic-runtime \
+  --installation-id REPLACE_WITH_INSTALLATION_ID \
+  --core-uid REPLACE_WITH_CORE_UID \
+  --core-gid REPLACE_WITH_CORE_GID
+Restart=on-failure
+RestartSec=1
+KillMode=control-group
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/avic-runtime /run/avic-runtime
+StateDirectory=avic-runtime
+StateDirectoryMode=0700
+RuntimeDirectory=avic-runtime
+RuntimeDirectoryMode=0700
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target
