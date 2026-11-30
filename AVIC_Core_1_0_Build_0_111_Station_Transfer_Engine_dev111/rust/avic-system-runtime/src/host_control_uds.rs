@@ -61,7 +61,10 @@ impl UdsHostControlConfig {
             ));
         }
         if self.allowed_peers.is_empty()
-            || self.allowed_peers.iter().any(|peer| peer.gid != self.allowed_peers[0].gid)
+            || self
+                .allowed_peers
+                .iter()
+                .any(|peer| peer.gid != self.allowed_peers[0].gid)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -159,7 +162,10 @@ impl UdsHostControlServer {
         if parent_metadata.mode() & 0o777 == 0o700 {
             let path_bytes = std::os::unix::ffi::OsStrExt::as_bytes(parent.as_os_str());
             let c_path = std::ffi::CString::new(path_bytes).map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidInput, "UDS runtime directory path contains NUL")
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "UDS runtime directory path contains NUL",
+                )
             })?;
             // SAFETY: c_path is a valid NUL-terminated path; ownership is already verified.
             if unsafe { libc::chown(c_path.as_ptr(), config.host_uid, allowed_gid) } != 0 {
@@ -548,7 +554,10 @@ mod tests {
         let metadata = fs::symlink_metadata(&socket).unwrap();
         assert!(metadata.file_type().is_socket());
         assert_eq!(metadata.mode() & 0o777, 0o660);
-        assert_eq!(fs::symlink_metadata(&directory).unwrap().mode() & 0o777, 0o710);
+        assert_eq!(
+            fs::symlink_metadata(&directory).unwrap().mode() & 0o777,
+            0o710
+        );
         drop(server);
         assert!(fs::symlink_metadata(&socket).is_err());
         fs::remove_dir(directory).unwrap();
