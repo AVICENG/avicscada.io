@@ -27,13 +27,13 @@ const ACCEPT_QUEUE_CAPACITY: usize = 1;
 const MAX_CONNECTION_WORKERS: usize = 32;
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-#[derive(Clone, Debug)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UdsPeerCredentials {
     pub uid: u32,
     pub gid: u32,
 }
 
+#[derive(Clone, Debug)]
 pub struct UdsHostControlConfig {
     /// Absolute path inside a dedicated, non-symlink runtime directory.
     pub socket_path: PathBuf,
