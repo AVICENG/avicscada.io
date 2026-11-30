@@ -893,7 +893,8 @@ mod tests {
         )
         .unwrap();
 
-        let start_deadline = Instant::now() + Duration::from_secs(5);
+        // Allow a bounded 15 seconds for PowerShell startup on loaded Windows CI runners.
+        let start_deadline = Instant::now() + Duration::from_secs(15);
         let grandchild_pid = loop {
             if let Ok(contents) = std::fs::read_to_string(&pid_file) {
                 if let Ok(pid) = contents.trim().parse::<u32>() {

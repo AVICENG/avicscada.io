@@ -199,7 +199,7 @@ def test_managed_bacnet_point_flows_through_fbd_to_published_fan_page(tmp_path):
         assert started.status_code == 200, started.text
         try:
             tick = client.post(f"/api/fbd-runtime/{core_document_id}/tick", json={})
-            assert tick.status_code == 200, tick.text
+            assert tick.status_code == 200, (tick.text + "; driver_diagnostics=" + repr(app.state.driver_manager.diagnostics(driver_id)))
             assert tick.json()["runtime_published"] is True
             assert app.state.core.point_runtime.read(exposed_id).value is True
             assert app.state.core.point_runtime.read(exposed_id).quality == "GOOD"

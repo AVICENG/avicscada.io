@@ -8,6 +8,8 @@ use serde_json::Value;
 pub const HOST_CONTROL_CONTRACT: &str = "avic.runtime.host";
 pub const HOST_CONTROL_VERSION: u64 = 1;
 pub const MAX_HOST_CONTROL_FRAME_BYTES: usize = 64 * 1024;
+pub const MAX_HOST_CONTROL_RESPONSE_BYTES: usize = 64 * 1024;
+pub const MAX_HOST_CONTROL_WORKERS_PER_RESPONSE: usize = 128;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostControlOperation {
@@ -200,5 +202,139 @@ mod tests {
             HostControlRequest::parse(&vec![b'x'; MAX_HOST_CONTROL_FRAME_BYTES + 1]),
             Err(HostControlError::FrameTooLarge)
         );
+    }
+}
+
+impl HostControlRequest {
+    /// Dispatch an already-validated read-only request against the single
+    /// Supervisor owner. The response intentionally excludes process IDs,
+    /// executable paths, command lines and OS handles.
+    pub fn dispatch(self, supervisor: &mut crate::WorkerSupervisor) -> Vec<u8> {
+        let request_id = self.request_id;
+        let result: Result<Value, &'static str> = match self.operation {
+            HostControlOperation::Ping => Ok(serde_json::json!({
+                "service": HOST_CONTROL_CONTRACT,
+                "api_version": HOST_CONTROL_VERSION
+            })),
+            HostControlOperation::ListWorkers => {
+                if supervisor.worker_count() > MAX_HOST_CONTROL_WORKERS_PER_RESPONSE {
+                    Err("inventory_limit_exceeded")
+                } else {
+                    supervisor
+                        .list_statuses()
+                        .map(|statuses| {
+                            Value::Array(statuses.iter().map(worker_status_value).collect())
+                        })
+                        .map_err(|_| "supervisor_error")
+                }
+            }
+            HostControlOperation::WorkerStatus { worker_id } => supervisor
+                .status(&worker_id)
+                .map(|status| worker_status_value(&status))
+                .map_err(|error| match error {
+                    crate::SupervisorError::UnknownWorker(_) => "worker_not_found",
+                    _ => "supervisor_error",
+                }),
+        };
+
+        let response = match result {
+            Ok(value) => serde_json::json!({
+                "contract": HOST_CONTROL_CONTRACT,
+                "version": HOST_CONTROL_VERSION,
+                "request_id": request_id,
+                "ok": true,
+                "result": value
+            }),
+            Err(code) => host_control_error_response(&request_id, code),
+        };
+        let encoded = serde_json::to_vec(&response).unwrap_or_else(|_| b"{}".to_vec());
+        if encoded.len() <= MAX_HOST_CONTROL_RESPONSE_BYTES {
+            return encoded;
+        }
+        serde_json::to_vec(&host_control_error_response(
+            &request_id,
+            "response_too_large",
+        ))
+        .unwrap_or_else(|_| b"{}".to_vec())
+    }
+}
+
+fn host_control_error_response(request_id: &str, code: &str) -> Value {
+    serde_json::json!({
+        "contract": HOST_CONTROL_CONTRACT,
+        "version": HOST_CONTROL_VERSION,
+        "request_id": request_id,
+        "ok": false,
+        "error": {"code": code}
+    })
+}
+
+fn worker_status_value(status: &crate::WorkerStatus) -> Value {
+    let state = match status.state {
+        crate::WorkerState::Starting => "starting",
+        crate::WorkerState::Ready => "ready",
+        crate::WorkerState::Running => "running",
+        crate::WorkerState::Backoff => "backoff",
+        crate::WorkerState::Quarantined => "quarantined",
+        crate::WorkerState::Exited => "exited",
+        crate::WorkerState::Stopped => "stopped",
+        crate::WorkerState::RestartLimitReached => "restart_limit_reached",
+    };
+    serde_json::json!({
+        "worker_id": &status.id,
+        "state": state,
+        "restart_count": status.restart_count,
+        "last_exit_code": status.last_exit_code,
+        "last_signal_termination": status.last_signal_termination
+    })
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+
+    fn request(operation: &str, payload: Value) -> HostControlRequest {
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_VERSION,
+            "request_id": "dispatch-01",
+            "operation": operation,
+            "payload": payload
+        }))
+        .unwrap();
+        HostControlRequest::parse(&bytes).unwrap()
+    }
+
+    #[test]
+    fn dispatches_ping_and_empty_inventory_with_correlated_responses() {
+        let mut supervisor = crate::WorkerSupervisor::new();
+        let ping_bytes = request("ping", serde_json::json!({})).dispatch(&mut supervisor);
+        assert!(ping_bytes.len() <= MAX_HOST_CONTROL_RESPONSE_BYTES);
+        let ping: Value = serde_json::from_slice(&ping_bytes).unwrap();
+        assert_eq!(ping["request_id"], "dispatch-01");
+        assert_eq!(ping["ok"], true);
+        assert_eq!(ping["result"]["service"], HOST_CONTROL_CONTRACT);
+
+        let inventory_bytes =
+            request("list_workers", serde_json::json!({})).dispatch(&mut supervisor);
+        assert!(inventory_bytes.len() <= MAX_HOST_CONTROL_RESPONSE_BYTES);
+        let inventory: Value = serde_json::from_slice(&inventory_bytes).unwrap();
+        assert_eq!(inventory["ok"], true);
+        assert_eq!(inventory["result"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn worker_status_failure_is_structured_and_does_not_leak_host_details() {
+        let mut supervisor = crate::WorkerSupervisor::new();
+        let response_bytes = request(
+            "worker_status",
+            serde_json::json!({"worker_id": "missing-worker"}),
+        )
+        .dispatch(&mut supervisor);
+        let response: Value = serde_json::from_slice(&response_bytes).unwrap();
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["error"]["code"], "worker_not_found");
+        assert!(response.get("pid").is_none());
+        assert!(response.get("executable").is_none());
     }
 }
