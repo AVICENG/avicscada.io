@@ -5,6 +5,8 @@ use avic_system_runtime::{
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -185,7 +187,11 @@ fn standalone_host_autostarts_registered_worker_and_supports_stop_start_reconcil
     let registry_digest = format!("{:x}", Sha256::digest(&registry_bytes));
     let registry = WorkerRegistry::load(&registry_path, &registry_digest).unwrap();
 
-    let host = HostControlRuntime::start_production(&state_dir, registry)
+    let host = HostControlRuntime::start_production(
+        &state_dir,
+        registry,
+        Arc::new(AtomicBool::new(false)),
+    )
         .expect("standalone Host must autostart the registered critical Worker");
     let client = host.client();
 
