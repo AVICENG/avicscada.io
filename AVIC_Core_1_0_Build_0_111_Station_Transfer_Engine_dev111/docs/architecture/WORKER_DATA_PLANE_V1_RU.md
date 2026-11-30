@@ -227,3 +227,18 @@ Linux UDS sequence guard теперь разделяет preview и commit. `rec
 - Нет durable idempotency receipt cache: если batch принят, но ACK потерян при разрыве соединения, повтор с тем же sequence пока будет отвергнут replay guard. До реализации dedup/recovery semantics нельзя обещать exactly-once delivery.
 - Непрочитанные/неаутентифицированные/структурно некорректные кадры не получают NACK; ответ нельзя отправлять до подтверждения kernel peer identity и безопасной корреляции.
 - CI и Linux/Windows OS acceptance должны пройти на точном HEAD; добавление тестов не считается доказательством их выполнения.
+
+
+## 16. Supervisor-owned Worker endpoint lifecycle (Linux UDS)
+
+`WorkerUdsEndpointManager` связывает каждый telemetry endpoint с фактическим process identity, полученным из Rust `WorkerSupervisor`:
+
+- `WorkerRuntimeBinding` содержит Worker ID, PID из управляемого OS child handle, монотонный generation и lifecycle state.
+- Endpoint создаётся только для `READY` Worker с живым PID и действующим индивидуальным `DriverAdmissionApproval`.
+- Повторная сверка того же PID + generation не пересоздаёт endpoint.
+- Изменение PID или generation закрывает прежний endpoint и создаёт новый.
+- Выход из `READY` закрывает endpoint; `stop_with_worker_data_plane`, `restart_if_exited_with_worker_data_plane` и `stop_all_with_worker_data_plane` снимают endpoint синхронно.
+- `watchdog_tick_with_worker_data_plane` сначала выполняет обычный Supervisor watchdog cycle, затем сверяет endpoint registry с каждым зарегистрированным Worker.
+- Ошибка чтения Supervisor binding приводит к немедленному снятию endpoint (fail-closed), а не к сохранению старого PID.
+
+Manager не запускает и не останавливает процессы: это остаётся исключительной обязанностью Supervisor. Он управляет только телеметрическим UDS ingress. Host должен использовать combined watchdog API и lifecycle-aware stop/restart wrappers; вызов старого `watchdog_tick()` без сверки не обслуживает endpoint registry. Linux peer UID/GID пока соответствуют текущему Host account, поскольку Worker наследует его при запуске. Windows Named Pipe Worker Data Plane не реализован.

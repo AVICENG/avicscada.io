@@ -298,3 +298,16 @@ Strict telemetry codec дополнительно требует `server_timesta
 **AVIC Core CI #1710** (run ID `46474442218`) на том же commit на момент записи ожидает запуска jobs; результат Core CI пока не подтверждён.
 
 Это подтверждает Rust unit/build/format/Clippy на Linux и Windows. Это не заменяет OS acceptance реальных C Workers, Windows Named Pipe Worker Data Plane, Supervisor Registry/PID lifecycle integration, durable ACK receipt/idempotency или аппаратные BACnet/Modbus acceptance.
+
+
+## DEV346 — Supervisor-bound UDS endpoint lifecycle
+
+Добавлен `WorkerRuntimeBinding` (PID из OS child handle + generation + lifecycle state) и `WorkerUdsEndpointManager`:
+- endpoint не создаётся до READY и наличия живого PID;
+- PID/generation change вызывает close + rebind;
+- остановка или выход из READY удаляет endpoint;
+- combined `watchdog_tick_with_worker_data_plane` сверяет endpoint registry после watchdog цикла;
+- отдельные stop/restart/stop-all wrappers синхронно снимают endpoint;
+- ошибка чтения binding из Supervisor снимает endpoint fail-closed, исключая сохранение старого PID.
+
+Добавлены тесты READY gating, unchanged binding, generation rebind, unbind и fail-closed при недоступном Supervisor binding. Это тесты lifecycle/endpoint manager на Linux с текущим процессом как peer; они не являются тестом отдельного реального C Worker. Admission остаётся fail-closed: менеджер принимает только `DriverAdmissionApproval`; production evidence provider ещё не подключён.

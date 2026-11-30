@@ -494,10 +494,15 @@ impl WorkerUdsEndpointManager {
         worker_ids
             .into_iter()
             .map(|worker_id| {
-                let result = supervisor
-                    .runtime_binding(&worker_id)
-                    .map_err(|error| WorkerUdsError::Supervisor(error.to_string()))
-                    .and_then(|binding| self.reconcile(&binding));
+                let result = match supervisor.runtime_binding(&worker_id) {
+                    Ok(binding) => self.reconcile(&binding),
+                    Err(error) => {
+                        // A failed status/identity query must never leave a stale
+                        // endpoint accepting telemetry from a possibly reused PID.
+                        self.deactivate(&worker_id);
+                        Err(WorkerUdsError::Supervisor(error.to_string()))
+                    }
+                };
                 (worker_id, result)
             })
             .collect()
@@ -842,6 +847,63 @@ mod tests {
         assert_eq!(count, 2);
         assert_eq!(recovered.stats().queued_items, 2);
         drop(endpoint);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn endpoint_manager_deactivates_when_supervisor_identity_cannot_be_read() {
+        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
+        let dir = private_test_dir("manager-fail-closed");
+        let path = dir.join("worker.sock");
+        let mut hub = WorkerIngressHub::new(WorkerIngressLimits {
+            max_workers: 1,
+            per_worker: WorkerLaneLimits {
+                max_items: 4,
+                max_bytes: 4096,
+            },
+            total_items: 4,
+            total_bytes: 4096,
+        })
+        .unwrap();
+        let approval = DriverAdmissionGate::evaluate(
+            "bacnet-fail-closed",
+            DriverProtocol::BacnetIp,
+            test_complete_evidence(),
+        )
+        .unwrap();
+        let mut manager = WorkerUdsEndpointManager::new();
+        manager
+            .register_worker(
+                &mut hub,
+                approval,
+                "trusted:bacnet-fail-closed",
+                path.clone(),
+                Duration::from_secs(2),
+            )
+            .unwrap();
+        let ready = WorkerRuntimeBinding {
+            worker_id: "bacnet-fail-closed".into(),
+            pid: Some(std::process::id()),
+            generation: 1,
+            lifecycle_state: WorkerLifecycleState::Ready,
+        };
+        assert_eq!(
+            manager.reconcile(&ready),
+            Ok(WorkerUdsReconcileOutcome::Bound)
+        );
+        assert!(path.exists());
+
+        let mut supervisor = WorkerSupervisor::new();
+        let results = manager.reconcile_from_supervisor(&mut supervisor);
+        assert!(matches!(
+            results.as_slice(),
+            [(_, Err(WorkerUdsError::Supervisor(_)))]
+        ));
+        assert_eq!(manager.active_binding("bacnet-fail-closed"), None);
+        assert!(!path.exists());
+        drop(manager);
         fs::remove_dir_all(dir).unwrap();
     }
 
