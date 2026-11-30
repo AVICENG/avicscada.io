@@ -10,12 +10,12 @@ pub mod host_control;
 pub mod host_control_named_pipe;
 pub mod host_control_runtime;
 pub mod host_control_transport;
-pub mod worker_registry;
 #[cfg(target_os = "linux")]
 pub mod host_control_uds;
 pub mod ipc;
 pub mod lifecycle;
 mod process_host;
+pub mod worker_registry;
 
 use epoch::SupervisorEpochLock;
 use ipc::{IpcEnvelope, WorkerScope};
@@ -362,7 +362,11 @@ impl ManagedWorker {
             outbound_sequence: 0,
             outstanding_requests: BTreeMap::new(),
             initialize_correlation_id: None,
-            startup_phase: if startup_enabled { StartupPhase::NeedInitialize } else { StartupPhase::AwaitInitialize },
+            startup_phase: if startup_enabled {
+                StartupPhase::NeedInitialize
+            } else {
+                StartupPhase::AwaitInitialize
+            },
             startup_correlation_id: None,
             started: false,
             stderr_tail: io.stderr_tail,
@@ -447,8 +451,14 @@ impl ManagedWorker {
                     // The executable digest and immutable scope are verified by
                     // the trusted registry before spawn; this confirms IPC v1.
                     "initialized" => {
-                        let protocol = envelope.payload.get("protocol").and_then(serde_json::Value::as_str);
-                        let version = envelope.payload.get("version").and_then(serde_json::Value::as_u64);
+                        let protocol = envelope
+                            .payload
+                            .get("protocol")
+                            .and_then(serde_json::Value::as_str);
+                        let version = envelope
+                            .payload
+                            .get("version")
+                            .and_then(serde_json::Value::as_u64);
                         if protocol != Some("avic.driver.ipc") || version != Some(1) {
                             return Err(SupervisorError::HandshakeRejected(
                                 "initialized response contract/version mismatch".to_owned(),
@@ -457,14 +467,21 @@ impl ManagedWorker {
                     }
                     // New workers may additionally attest their complete runtime identity.
                     "ready" => {
-                        let ready = WorkerReady::parse(&envelope.payload)
-                            .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
-                        self.spec.expected_identity.verify_ready(&envelope.worker_id, &ready)
-                            .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
+                        let ready = WorkerReady::parse(&envelope.payload).map_err(|error| {
+                            SupervisorError::HandshakeRejected(format!("{error:?}"))
+                        })?;
+                        self.spec
+                            .expected_identity
+                            .verify_ready(&envelope.worker_id, &ready)
+                            .map_err(|error| {
+                                SupervisorError::HandshakeRejected(format!("{error:?}"))
+                            })?;
                     }
-                    _ => return Err(SupervisorError::HandshakeRejected(
-                        "Worker did not acknowledge initialize".to_owned(),
-                    )),
+                    _ => {
+                        return Err(SupervisorError::HandshakeRejected(
+                            "Worker did not acknowledge initialize".to_owned(),
+                        ))
+                    }
                 }
                 if self.lifecycle_state == WorkerLifecycleState::Starting
                     || self.lifecycle_state == WorkerLifecycleState::Recovering
@@ -488,7 +505,11 @@ impl ManagedWorker {
             StartupPhase::AwaitStart => {
                 if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref()
                     || envelope.kind != "status"
-                    || envelope.payload.get("state").and_then(serde_json::Value::as_str) != Some("RUNNING")
+                    || envelope
+                        .payload
+                        .get("state")
+                        .and_then(serde_json::Value::as_str)
+                        != Some("RUNNING")
                 {
                     return Err(SupervisorError::HandshakeRejected(
                         "Worker did not confirm RUNNING after start".to_owned(),
@@ -499,7 +520,9 @@ impl ManagedWorker {
                 self.startup_deadline = None;
                 self.next_heartbeat_at = Some(Instant::now() + DEFAULT_HEARTBEAT_INTERVAL);
             }
-            StartupPhase::NeedInitialize | StartupPhase::NeedConfigure | StartupPhase::NeedStart => {
+            StartupPhase::NeedInitialize
+            | StartupPhase::NeedConfigure
+            | StartupPhase::NeedStart => {
                 return Err(SupervisorError::HandshakeRejected(
                     "Worker sent an unsolicited message during startup transition".to_owned(),
                 ));
@@ -723,8 +746,12 @@ impl ManagedWorker {
             None => {
                 let state = match self.lifecycle_state {
                     WorkerLifecycleState::Ready => {
-                        if self.started { WorkerState::Running } else { WorkerState::Ready }
-                    },
+                        if self.started {
+                            WorkerState::Running
+                        } else {
+                            WorkerState::Ready
+                        }
+                    }
                     WorkerLifecycleState::Backoff => WorkerState::Backoff,
                     _ => WorkerState::Starting,
                 };
@@ -854,7 +881,9 @@ impl ManagedWorker {
         }
 
         let startup_expired = self.startup_phase != StartupPhase::Complete
-            && self.startup_deadline.is_some_and(|deadline| deadline <= now);
+            && self
+                .startup_deadline
+                .is_some_and(|deadline| deadline <= now);
         let heartbeat_expired = self.heartbeat_correlation_id.as_ref().is_some_and(|id| {
             self.outstanding_requests
                 .get(id)
@@ -1476,9 +1505,9 @@ impl WorkerSupervisor {
         self.workers.insert(id.clone(), worker);
         if startup_enabled {
             if let Err(error) = self.advance_worker_startup(&id) {
-            if let Some(mut worker) = self.workers.remove(&id) {
-                let _ = worker.stop();
-            }
+                if let Some(mut worker) = self.workers.remove(&id) {
+                    let _ = worker.stop();
+                }
                 return Err(error);
             }
         }
@@ -1487,17 +1516,29 @@ impl WorkerSupervisor {
 
     fn advance_worker_startup(&mut self, id: &str) -> Result<(), SupervisorError> {
         let (phase, payload, generation, sequence, scope) = {
-            let worker = self.workers.get(id).ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            let worker = self
+                .workers
+                .get(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
             let payload = match worker.startup_phase {
                 StartupPhase::NeedInitialize => serde_json::json!({}),
-                StartupPhase::NeedConfigure => worker.spec.initial_config.clone().unwrap_or_else(|| serde_json::json!({})),
+                StartupPhase::NeedConfigure => worker
+                    .spec
+                    .initial_config
+                    .clone()
+                    .unwrap_or_else(|| serde_json::json!({})),
                 StartupPhase::NeedStart => serde_json::json!({}),
                 _ => return Ok(()),
             };
-            (worker.startup_phase, payload, worker.generation.value(),
-             worker.outbound_sequence.checked_add(1).ok_or_else(|| {
-                 SupervisorError::Ipc("Worker startup sequence exhausted".to_owned())
-             })?, worker.spec.expected_scope.clone())
+            (
+                worker.startup_phase,
+                payload,
+                worker.generation.value(),
+                worker.outbound_sequence.checked_add(1).ok_or_else(|| {
+                    SupervisorError::Ipc("Worker startup sequence exhausted".to_owned())
+                })?,
+                worker.spec.expected_scope.clone(),
+            )
         };
         let kind = match phase {
             StartupPhase::NeedInitialize => "initialize",
@@ -1515,10 +1556,14 @@ impl WorkerSupervisor {
             "generation":generation, "sequence":sequence, "sent_at":utc_rfc3339_now(),
             "correlation_id":null, "payload":payload
         });
-        let body = serde_json::to_vec(&envelope)
-            .map_err(|error| SupervisorError::Ipc(format!("startup request serialization failed: {error}")))?;
+        let body = serde_json::to_vec(&envelope).map_err(|error| {
+            SupervisorError::Ipc(format!("startup request serialization failed: {error}"))
+        })?;
         self.enqueue_frame(id, &body, DEFAULT_SEND_TIMEOUT)?;
-        let worker = self.workers.get_mut(id).ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        let worker = self
+            .workers
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
         worker.startup_phase = match phase {
             StartupPhase::NeedInitialize => {
                 worker.initialize_correlation_id = Some(message_id.clone());
@@ -1779,7 +1824,8 @@ impl WorkerSupervisor {
         for id in ids {
             if let Err(error) = self.advance_worker_startup(&id) {
                 events.push(WatchdogEvent {
-                    worker_id: id.clone(), action: WatchdogAction::Fault,
+                    worker_id: id.clone(),
+                    action: WatchdogAction::Fault,
                     detail: Some(format!("Worker startup transition failed: {error}")),
                 });
             }
@@ -3048,54 +3094,87 @@ mod tests {
     fn production_worker_startup_is_initialize_configure_start_and_requires_running_ack() {
         let mut supervisor = WorkerSupervisor::new();
         let mut spec = fixture_spec("staged-startup", true);
-        spec.initial_config = Some(serde_json::json!({"protocol":"modbus-tcp","host":"192.0.2.10"}));
+        spec.initial_config =
+            Some(serde_json::json!({"protocol":"modbus-tcp","host":"192.0.2.10"}));
         supervisor.start(spec.clone()).unwrap();
 
-        let make_response = |sequence: u64, kind: &str, correlation_id: String,
-                             payload: serde_json::Value| {
-            serde_json::to_vec(&serde_json::json!({
-                "contract":"avic.driver.ipc", "version":1,
-                "message_id":format!("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3e{}", sequence),
-                "kind":kind,
-                "installation_id":spec.expected_scope.installation_id,
-                "project_id":spec.expected_scope.project_id,
-                "station_id":spec.expected_scope.station_id,
-                "driver_instance_id":spec.expected_scope.driver_instance_id,
-                "worker_id":spec.expected_scope.worker_id,
-                "generation":1, "sequence":sequence,
-                "sent_at":"2026-11-30T10:00:00.000Z",
-                "correlation_id":correlation_id, "payload":payload
-            })).unwrap()
-        };
+        let make_response =
+            |sequence: u64, kind: &str, correlation_id: String, payload: serde_json::Value| {
+                serde_json::to_vec(&serde_json::json!({
+                    "contract":"avic.driver.ipc", "version":1,
+                    "message_id":format!("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3e{}", sequence),
+                    "kind":kind,
+                    "installation_id":spec.expected_scope.installation_id,
+                    "project_id":spec.expected_scope.project_id,
+                    "station_id":spec.expected_scope.station_id,
+                    "driver_instance_id":spec.expected_scope.driver_instance_id,
+                    "worker_id":spec.expected_scope.worker_id,
+                    "generation":1, "sequence":sequence,
+                    "sent_at":"2026-11-30T10:00:00.000Z",
+                    "correlation_id":correlation_id, "payload":payload
+                }))
+                .unwrap()
+            };
 
         let init_correlation = supervisor.workers["staged-startup"]
-            .startup_correlation_id.clone().unwrap();
+            .startup_correlation_id
+            .clone()
+            .unwrap();
         supervisor.workers.get_mut("staged-startup").unwrap()
             .accept_inbound_frame(&make_response(1, "initialized", init_correlation,
                 serde_json::json!({"protocol":"avic.driver.ipc","version":1,"worker_version":"test"})))
             .unwrap();
-        assert_eq!(supervisor.workers["staged-startup"].startup_phase, StartupPhase::NeedConfigure);
+        assert_eq!(
+            supervisor.workers["staged-startup"].startup_phase,
+            StartupPhase::NeedConfigure
+        );
 
         supervisor.advance_worker_startup("staged-startup").unwrap();
         let configure_correlation = supervisor.workers["staged-startup"]
-            .startup_correlation_id.clone().unwrap();
-        supervisor.workers.get_mut("staged-startup").unwrap()
-            .accept_inbound_frame(&make_response(2, "configured", configure_correlation,
-                serde_json::json!({})))
+            .startup_correlation_id
+            .clone()
             .unwrap();
-        assert_eq!(supervisor.workers["staged-startup"].startup_phase, StartupPhase::NeedStart);
+        supervisor
+            .workers
+            .get_mut("staged-startup")
+            .unwrap()
+            .accept_inbound_frame(&make_response(
+                2,
+                "configured",
+                configure_correlation,
+                serde_json::json!({}),
+            ))
+            .unwrap();
+        assert_eq!(
+            supervisor.workers["staged-startup"].startup_phase,
+            StartupPhase::NeedStart
+        );
 
         supervisor.advance_worker_startup("staged-startup").unwrap();
         let start_correlation = supervisor.workers["staged-startup"]
-            .startup_correlation_id.clone().unwrap();
-        supervisor.workers.get_mut("staged-startup").unwrap()
-            .accept_inbound_frame(&make_response(3, "status", start_correlation,
-                serde_json::json!({"state":"RUNNING"})))
+            .startup_correlation_id
+            .clone()
+            .unwrap();
+        supervisor
+            .workers
+            .get_mut("staged-startup")
+            .unwrap()
+            .accept_inbound_frame(&make_response(
+                3,
+                "status",
+                start_correlation,
+                serde_json::json!({"state":"RUNNING"}),
+            ))
             .unwrap();
 
-        assert_eq!(supervisor.status("staged-startup").unwrap().state, WorkerState::Running);
-        assert_eq!(supervisor.workers["staged-startup"].startup_phase, StartupPhase::Complete);
+        assert_eq!(
+            supervisor.status("staged-startup").unwrap().state,
+            WorkerState::Running
+        );
+        assert_eq!(
+            supervisor.workers["staged-startup"].startup_phase,
+            StartupPhase::Complete
+        );
         supervisor.stop("staged-startup").unwrap();
     }
-
 }
