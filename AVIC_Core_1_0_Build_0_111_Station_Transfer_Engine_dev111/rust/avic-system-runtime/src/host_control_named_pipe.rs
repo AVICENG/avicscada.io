@@ -151,7 +151,7 @@ impl NamedPipeHostControlServer {
     /// Run a fixed number of overlapped pipe instances until shutdown.
     pub fn run(mut self, client: HostControlClient, shutdown: Arc<AtomicBool>) -> io::Result<()> {
         let shutdown_event = create_event()?;
-        let shutdown_handle = shutdown_event.as_raw_handle() as HANDLE;
+        let shutdown_handle = shutdown_event.as_raw_handle() as usize;
         let (failure_tx, failure_rx) = mpsc::channel::<io::Error>();
         let mut workers = Vec::with_capacity(self.config.connection_workers);
 
@@ -164,7 +164,7 @@ impl NamedPipeHostControlServer {
                 match create_pipe_instance(&self.config, false) {
                     Ok(pipe) => pipe,
                     Err(error) => {
-                        unsafe { SetEvent(shutdown_handle) };
+                        unsafe { SetEvent(shutdown_handle as HANDLE) };
                         for worker in workers {
                             let _ = worker.join();
                         }
@@ -183,7 +183,7 @@ impl NamedPipeHostControlServer {
                         pipe,
                         worker_config,
                         worker_client,
-                        shutdown_handle,
+                        shutdown_handle as HANDLE,
                         worker_shutdown.as_ref(),
                     ) {
                         if !worker_shutdown.load(Ordering::Acquire) {
