@@ -276,5 +276,14 @@ fn standalone_host_autostarts_registered_worker_and_supports_stop_start_reconcil
 
     host.shutdown().unwrap();
     assert!(state_dir.join("supervisor-epoch.log").is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // The registry fixture intentionally made both paths non-writable;
+        // restore cleanup permissions only after Host has stopped the Worker.
+        std::fs::set_permissions(&registered_worker, std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        std::fs::set_permissions(&worker_root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     std::fs::remove_dir_all(root).unwrap();
 }
