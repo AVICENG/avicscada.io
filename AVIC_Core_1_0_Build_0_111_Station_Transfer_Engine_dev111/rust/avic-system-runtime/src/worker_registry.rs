@@ -123,6 +123,19 @@ impl WorkerRegistry {
         if !worker_root.is_dir() {
             return Err(invalid("worker_root must resolve to a directory"));
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = fs::symlink_metadata(&worker_root)?;
+            if !metadata.file_type().is_dir()
+                || metadata.uid() != unsafe { libc::geteuid() }
+                || metadata.mode() & 0o222 != 0
+            {
+                return Err(permission(
+                    "worker_root must be Host-owned and not writable by Host/Workers; install updates while Host is stopped",
+                ));
+            }
+        }
 
         let entries = root
             .get("workers")
@@ -178,6 +191,20 @@ impl WorkerRegistry {
                 return Err(permission(
                     "worker executable must be a regular file beneath worker_root",
                 ));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let metadata = fs::symlink_metadata(&executable)?;
+                if !metadata.file_type().is_file()
+                    || metadata.uid() != unsafe { libc::geteuid() }
+                    || metadata.mode() & 0o222 != 0
+                    || metadata.mode() & 0o111 == 0
+                {
+                    return Err(permission(
+                        "Worker executable must be Host-owned, executable and not writable by Host/Workers",
+                    ));
+                }
             }
             let executable_sha256 = string(item, "executable_sha256", 64)?;
             if executable_sha256.len() != 64
@@ -524,10 +551,10 @@ mod registry_load_tests {
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
         let worker_root = directory.join("workers");
         fs::create_dir(&worker_root).unwrap();
-        fs::set_permissions(&worker_root, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&worker_root, fs::Permissions::from_mode(0o500)).unwrap();
         let executable = worker_root.join("sleep");
         fs::copy("/bin/sleep", &executable).unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o500)).unwrap();
         let executable_hash = format!("{:x}", Sha256::digest(fs::read(&executable).unwrap()));
         let document = serde_json::json!({
             "contract":"avic.runtime.worker-registry",
