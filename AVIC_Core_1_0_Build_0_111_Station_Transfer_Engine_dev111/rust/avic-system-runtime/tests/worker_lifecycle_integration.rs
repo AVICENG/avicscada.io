@@ -145,7 +145,11 @@ fn standalone_host_autostarts_registered_worker_and_supports_stop_start_reconcil
         "workers":[{
             "id":"fixture-driver-instance",
             "runtime_profile":"native_c",
-            "executable":"avic-host-test-worker",
+            "executable":registered_worker
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string(),
             "executable_sha256":executable_sha256,
             "args":[],
             "scope":{
