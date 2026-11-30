@@ -918,9 +918,7 @@ mod tests {
             test_complete_evidence, DriverAdmissionGate, DriverProtocol,
         };
         use crate::station_runtime::{PointQuality, StationRuntime};
-        use crate::worker_ingress::{
-            WorkerIngressLimits, WorkerLaneLimits, WorkerPublishOutcome,
-        };
+        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits, WorkerPublishOutcome};
         use std::io::{BufRead, BufReader, Read, Write};
         use std::process::{Command, Stdio};
 
@@ -985,8 +983,9 @@ mod tests {
 
         writeln!(child.stdin.as_mut().unwrap(), "go").unwrap();
         drop(child.stdin.take());
-        let (actual_pid, header, acceptance, count) =
-            manager.receive_and_enqueue("bacnet-a", &mut hub, 100, 101).unwrap();
+        let (actual_pid, header, acceptance, count) = manager
+            .receive_and_enqueue("bacnet-a", &mut hub, 100, 101)
+            .unwrap();
         let mut client_output = String::new();
         reader.read_to_string(&mut client_output).unwrap();
         let exit = child.wait().unwrap();
@@ -1015,5 +1014,4 @@ mod tests {
         assert_eq!(point.quality, PointQuality::Good);
         manager.deactivate("bacnet-a");
     }
-
 }
