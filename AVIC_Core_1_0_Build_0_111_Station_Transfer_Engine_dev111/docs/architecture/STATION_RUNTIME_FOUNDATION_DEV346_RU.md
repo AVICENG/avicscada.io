@@ -110,3 +110,21 @@ DEV346 добавляет локальную модель отказа:
 - повторный запуск того же поколения после Faulted запрещён.
 
 Это локальный lifecycle guard. Он **не** доказывает остановку OS-процесса, не выполняет Supervisor recovery, не выдаёт HA Lease, не выполняет Fencing и не разрешает takeover физического управления. Эти действия остаются за отдельными архитектурными компонентами и контрактами.
+
+
+## 10. Bounded Point/Signal telemetry ingress — следующий инкремент
+
+В rust/avic-system-runtime/src/station_ingress.rs добавлен отдельный ограниченный ingress только для телеметрических PointValue:
+- предел одновременно ожидающих элементов (max_items);
+- независимый предел учтённого размера payload (max_bytes);
+- reject-newest при переполнении: ранее принятые значения не вытесняются;
+- отдельные счётчики accepted, dequeued, rejected_full, rejected_oversize и текущей глубины/байтов;
+- FIFO dequeue и возврат ёмкости после чтения;
+- single-owner API через &mut self, без глобальной блокировки;
+- фактическая проверка размера сериализованного value и идентификаторов до постановки в очередь.
+
+Очередь не выполняет generation/schema/sequence validation вместо StationRuntime: эти проверки остаются на authoritative publish boundary. Команды, OWN, lease, interlocks и события управления не имеют входа в этот telemetry queue и должны получить отдельный non-lossy contract.
+
+max_bytes — консервативный учёт размера envelope (payload + идентификаторы + фиксированный overhead), а не измерение аллокаций allocator/RSS. Реальный межпроцессный transport, многопроизводительный lock-free ingress, fairness между Worker, per-source quotas и end-to-end backpressure пока не реализованы.
+
+Политика переполнения намеренно не использует drop-oldest/coalesce: пока нет утверждённой семантики point class, такая оптимизация могла бы скрыть переходы качества, аварийные изменения или sequence gaps. До появления классификации и явного loss contract применяется reject-newest с observability.
