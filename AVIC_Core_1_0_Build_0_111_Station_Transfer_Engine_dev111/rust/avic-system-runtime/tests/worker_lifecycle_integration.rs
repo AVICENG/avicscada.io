@@ -46,7 +46,9 @@ fn standalone_supervisor_starts_real_child_through_initialize_configure_start() 
     };
 
     let mut supervisor = WorkerSupervisor::new();
-    let started = supervisor.start(spec).expect("trusted test worker must spawn");
+    let started = supervisor
+        .start(spec)
+        .expect("trusted test worker must spawn");
     assert_eq!(started.state, WorkerState::Starting);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -56,10 +58,16 @@ fn standalone_supervisor_starts_real_child_through_initialize_configure_start() 
             break;
         }
         assert!(
-            !matches!(status.state, WorkerState::Quarantined | WorkerState::RestartLimitReached | WorkerState::Exited),
+            !matches!(
+                status.state,
+                WorkerState::Quarantined | WorkerState::RestartLimitReached | WorkerState::Exited
+            ),
             "test Worker failed startup: {status:?}"
         );
-        assert!(Instant::now() < deadline, "Worker did not complete startup handshake");
+        assert!(
+            Instant::now() < deadline,
+            "Worker did not complete startup handshake"
+        );
         thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(
