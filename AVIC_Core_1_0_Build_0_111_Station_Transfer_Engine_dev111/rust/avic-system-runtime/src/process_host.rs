@@ -768,7 +768,10 @@ mod tests {
                     break pid;
                 }
             }
-            assert!(Instant::now() < deadline, "complete grandchild PID was not written");
+            assert!(
+                Instant::now() < deadline,
+                "complete grandchild PID was not written"
+            );
             thread::sleep(Duration::from_millis(10));
         };
 
