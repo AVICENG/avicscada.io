@@ -200,10 +200,14 @@ impl ShutdownBridge {
         let join = std::thread::Builder::new()
             .name("avic-runtime-host-signal".to_owned())
             .spawn(move || {
-                while !SHUTDOWN.load(Ordering::Acquire) {
+                while !SHUTDOWN.load(Ordering::Acquire)
+                    && !thread_shutdown.load(Ordering::Acquire)
+                {
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }
-                thread_shutdown.store(true, Ordering::Release);
+                if SHUTDOWN.load(Ordering::Acquire) {
+                    thread_shutdown.store(true, Ordering::Release);
+                }
             })?;
         Ok(Self {
             shutdown,
