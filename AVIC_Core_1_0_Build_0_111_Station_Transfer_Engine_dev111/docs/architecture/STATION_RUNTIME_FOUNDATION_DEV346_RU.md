@@ -118,12 +118,12 @@ DEV346 добавляет локальную модель отказа:
 - предел одновременно ожидающих элементов (max_items);
 - независимый предел учтённого размера payload (max_bytes);
 - reject-newest при переполнении: ранее принятые значения не вытесняются;
-- отдельные счётчики accepted, dequeued, rejected_full, rejected_oversize и текущей глубины/байтов;
-- FIFO dequeue и возврат ёмкости после чтения;
+- отдельные счётчики accepted, dequeued, rejected_full, rejected_oversize, rejected_publish и текущей глубины/байтов;
+- FIFO dequeue и возврат ёмкости после подтверждённой публикации;
 - single-owner API через &mut self, без глобальной блокировки;
 - фактическая проверка размера сериализованного value и идентификаторов до постановки в очередь.
 
-Очередь не выполняет generation/schema/sequence validation вместо StationRuntime: эти проверки остаются на authoritative publish boundary. Команды, OWN, lease, interlocks и события управления не имеют входа в этот telemetry queue и должны получить отдельный non-lossy contract.
+`publish_next()` передаёт head в `StationRuntime::publish_point()` и удаляет его только после успешной публикации. При RuntimeNotRunning, stale Generation/Sequence, schema или другой ошибке элемент остаётся в очереди; счётчик rejected_publish увеличивается. `peek()` позволяет осмотреть head, а `discard_front()` — явно удалить его после отдельной обработки. Таким образом, некорректное сообщение не теряется молча, но без quarantine/dead-letter политики может блокировать FIFO очередь до решения владельца. Generation/schema/sequence validation остаются authoritative на стороне StationRuntime. Команды, OWN, lease, interlocks и события управления не имеют входа в этот telemetry queue и должны получить отдельный non-lossy contract.
 
 max_bytes — консервативный учёт размера envelope (payload + идентификаторы + фиксированный overhead), а не измерение аллокаций allocator/RSS. Реальный межпроцессный transport, многопроизводительный lock-free ingress, fairness между Worker, per-source quotas и end-to-end backpressure пока не реализованы. Защита конфигурации ограничивает max_items значением 65 536, а max_bytes — 64 MiB; это верхние safety ceilings, не рекомендуемые production defaults.
 
