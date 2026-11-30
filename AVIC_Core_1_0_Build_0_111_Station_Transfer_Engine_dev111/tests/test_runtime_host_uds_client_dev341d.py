@@ -1,6 +1,7 @@
 import json
 import socket
 import struct
+import sys
 import tempfile
 import threading
 import time
@@ -18,8 +19,8 @@ from avic_core.runtime_host import (
 
 
 pytestmark = pytest.mark.skipif(
-    not hasattr(socket, "AF_UNIX"),
-    reason="Unix Domain Socket is not available on this platform",
+    sys.platform != "linux" or not hasattr(socket, "AF_UNIX"),
+    reason="This client targets the Linux Runtime Host UDS endpoint",
 )
 
 
@@ -149,12 +150,7 @@ def test_rejects_mismatched_request_id_and_unknown_response_fields():
 
 
 def test_rejects_oversized_response_before_body_read():
-    path, thread, _ = _start_peer(lambda request: None)
-    # Replace the normal test peer with a tiny raw peer that advertises an
-    # oversized body and deliberately sends no body bytes.
-    path.unlink(missing_ok=True)
-    thread.join(timeout=2)
-
+    # A raw peer advertises an oversized body without sending body bytes.
     socket_path = Path(tempfile.gettempdir()) / f"avic-hc-{uuid4().hex[:12]}.sock"
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     listener.bind(str(socket_path))
