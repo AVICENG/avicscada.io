@@ -3014,6 +3014,7 @@ mod tests {
             expected_scope: fixture_spec("invalid-scope", false).expected_scope,
             expected_identity: fixture_spec("invalid-scope", false).expected_identity,
             args: vec![],
+            initial_config: None,
             restart: RestartPolicy::default(),
         };
         assert!(matches!(
