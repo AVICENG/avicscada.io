@@ -12,6 +12,8 @@ use crate::worker_contract::{
 use crate::worker_ingress::{WorkerIngressError, WorkerIngressHub, WorkerPoint};
 use crate::worker_payload::{decode_telemetry_batch, WorkerPayloadError};
 use crate::worker_session::{SequenceAcceptance, WorkerSessionError, WorkerSessionGuard};
+use crate::driver_admission::DriverAdmissionApproval;
+use crate::{WorkerLifecycleState, WorkerRuntimeBinding, WorkerSupervisor};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
@@ -36,6 +38,10 @@ pub enum WorkerUdsError {
     InvalidSocketPath,
     UnsupportedFrameKind,
     NotTelemetryBatch,
+    WorkerNotReady,
+    UnknownWorker(String),
+    DuplicateWorker(String),
+    Supervisor(String),
     AcceptTimeout,
     Io(String),
     PeerCredentialsUnavailable,
@@ -344,6 +350,204 @@ fn ingress_nack_code(error: &WorkerIngressError) -> u16 {
     }
 }
 
+
+/// Outcome of reconciling one endpoint with its Supervisor-owned process identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerUdsReconcileOutcome {
+    Inactive,
+    Bound,
+    Rebound,
+    Unbound,
+    Unchanged,
+}
+
+struct WorkerUdsRegistration {
+    source_id: String,
+    path: PathBuf,
+    io_timeout: Duration,
+}
+
+struct ActiveWorkerUdsEndpoint {
+    endpoint: WorkerUdsEndpoint,
+    pid: u32,
+    generation: u64,
+}
+
+/// Single-owner registry that binds each telemetry UDS endpoint to the exact
+/// PID and generation currently owned by WorkerSupervisor. It never starts or
+/// stops processes; lifecycle remains exclusively owned by WorkerSupervisor.
+pub struct WorkerUdsEndpointManager {
+    registrations: std::collections::BTreeMap<String, WorkerUdsRegistration>,
+    endpoints: std::collections::BTreeMap<String, ActiveWorkerUdsEndpoint>,
+}
+
+impl WorkerUdsEndpointManager {
+    pub fn new() -> Self {
+        Self {
+            registrations: std::collections::BTreeMap::new(),
+            endpoints: std::collections::BTreeMap::new(),
+        }
+    }
+
+    /// Register the Worker lane and its immutable endpoint configuration.
+    /// Admission approval is consumed by the ingress hub and cannot be forged
+    /// by the Worker or by the endpoint manager.
+    pub fn register_worker(
+        &mut self,
+        hub: &mut WorkerIngressHub,
+        approval: DriverAdmissionApproval,
+        source_id: impl Into<String>,
+        socket_path: impl Into<PathBuf>,
+        io_timeout: Duration,
+    ) -> Result<(), WorkerUdsError> {
+        let worker_id = approval.worker_id().to_owned();
+        let source_id = source_id.into();
+        let path = socket_path.into();
+        if !valid_worker_id(&worker_id) {
+            return Err(WorkerUdsError::InvalidWorkerId);
+        }
+        if source_id.trim().is_empty() || source_id.len() > 128 {
+            return Err(WorkerUdsError::InvalidSourceId);
+        }
+        if io_timeout.is_zero() || io_timeout > Duration::from_secs(60) {
+            return Err(WorkerUdsError::InvalidTimeout);
+        }
+        use std::os::unix::ffi::OsStrExt;
+        if !path.is_absolute() || path.as_os_str().as_bytes().len() > 100 {
+            return Err(WorkerUdsError::InvalidSocketPath);
+        }
+        if self.registrations.contains_key(&worker_id) {
+            return Err(WorkerUdsError::DuplicateWorker(worker_id));
+        }
+        hub.register_worker(approval, source_id.clone())
+            .map_err(WorkerUdsError::Ingress)?;
+        self.registrations.insert(
+            worker_id,
+            WorkerUdsRegistration {
+                source_id,
+                path,
+                io_timeout,
+            },
+        );
+        Ok(())
+    }
+
+    /// Reconcile one endpoint. An endpoint exists only while the Supervisor
+    /// reports READY and a live PID; PID or generation change forces close+rebind.
+    pub fn reconcile(
+        &mut self,
+        binding: &WorkerRuntimeBinding,
+    ) -> Result<WorkerUdsReconcileOutcome, WorkerUdsError> {
+        let registration = self
+            .registrations
+            .get(&binding.worker_id)
+            .ok_or_else(|| WorkerUdsError::UnknownWorker(binding.worker_id.clone()))?;
+        let active = binding.lifecycle_state == WorkerLifecycleState::Ready;
+        let Some(pid) = binding.pid.filter(|_| active) else {
+            let removed = self.endpoints.remove(&binding.worker_id).is_some();
+            return Ok(if removed {
+                WorkerUdsReconcileOutcome::Unbound
+            } else {
+                WorkerUdsReconcileOutcome::Inactive
+            });
+        };
+        if let Some(current) = self.endpoints.get(&binding.worker_id) {
+            if current.pid == pid && current.generation == binding.generation {
+                return Ok(WorkerUdsReconcileOutcome::Unchanged);
+            }
+        }
+        let was_active = self.endpoints.remove(&binding.worker_id).is_some();
+        let expected_peer = PeerIdentity {
+            pid,
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let endpoint = WorkerUdsEndpoint::bind(
+            &registration.path,
+            binding.worker_id.clone(),
+            registration.source_id.clone(),
+            expected_peer,
+            binding.generation,
+            registration.io_timeout,
+        )?;
+        self.endpoints.insert(
+            binding.worker_id.clone(),
+            ActiveWorkerUdsEndpoint {
+                endpoint,
+                pid,
+                generation: binding.generation,
+            },
+        );
+        Ok(if was_active {
+            WorkerUdsReconcileOutcome::Rebound
+        } else {
+            WorkerUdsReconcileOutcome::Bound
+        })
+    }
+
+    /// Reconcile every registered endpoint from the Supervisor's current
+    /// process handles. Each Worker is handled independently.
+    pub fn reconcile_from_supervisor(
+        &mut self,
+        supervisor: &mut WorkerSupervisor,
+    ) -> Vec<(String, Result<WorkerUdsReconcileOutcome, WorkerUdsError>)> {
+        let worker_ids: Vec<String> = self.registrations.keys().cloned().collect();
+        worker_ids
+            .into_iter()
+            .map(|worker_id| {
+                let result = supervisor
+                    .runtime_binding(&worker_id)
+                    .map_err(|error| WorkerUdsError::Supervisor(error.to_string()))
+                    .and_then(|binding| self.reconcile(&binding));
+                (worker_id, result)
+            })
+            .collect()
+    }
+
+    pub fn receive_and_enqueue(
+        &self,
+        worker_id: &str,
+        hub: &mut WorkerIngressHub,
+        receive_timestamp_ns: u64,
+        server_timestamp_ns: u64,
+    ) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, usize), WorkerUdsError> {
+        let active = self
+            .endpoints
+            .get(worker_id)
+            .ok_or(WorkerUdsError::WorkerNotReady)?;
+        active.endpoint.receive_and_enqueue(
+            hub,
+            receive_timestamp_ns,
+            server_timestamp_ns,
+        )
+    }
+
+    /// Synchronously remove one endpoint before a Worker stop/restart operation.
+    pub fn deactivate(&mut self, worker_id: &str) -> bool {
+        self.endpoints.remove(worker_id).is_some()
+    }
+
+    pub fn deactivate_all(&mut self) {
+        self.endpoints.clear();
+    }
+
+    pub fn active_binding(&self, worker_id: &str) -> Option<(u32, u64)> {
+        self.endpoints
+            .get(worker_id)
+            .map(|active| (active.pid, active.generation))
+    }
+
+    pub fn registered_worker_ids(&self) -> Vec<String> {
+        self.registrations.keys().cloned().collect()
+    }
+}
+
+impl Default for WorkerUdsEndpointManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 fn valid_worker_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() < 64
@@ -641,6 +845,63 @@ mod tests {
         assert_eq!(count, 2);
         assert_eq!(recovered.stats().queued_items, 2);
         drop(endpoint);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn endpoint_manager_binds_only_ready_and_rebinds_on_generation_change() {
+        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
+        let dir = private_test_dir("manager-lifecycle");
+        let path = dir.join("worker.sock");
+        let mut hub = WorkerIngressHub::new(WorkerIngressLimits {
+            max_workers: 2,
+            per_worker: WorkerLaneLimits { max_items: 8, max_bytes: 4096 },
+            total_items: 16,
+            total_bytes: 8192,
+        }).unwrap();
+        let approval = DriverAdmissionGate::evaluate(
+            "bacnet-a",
+            DriverProtocol::BacnetIp,
+            test_complete_evidence(),
+        ).unwrap();
+        let mut manager = WorkerUdsEndpointManager::new();
+        manager.register_worker(
+            &mut hub,
+            approval,
+            "trusted:bacnet-site-a",
+            path.clone(),
+            Duration::from_secs(2),
+        ).unwrap();
+        let starting = WorkerRuntimeBinding {
+            worker_id: "bacnet-a".into(),
+            pid: Some(std::process::id()),
+            generation: 1,
+            lifecycle_state: WorkerLifecycleState::Starting,
+        };
+        assert_eq!(manager.reconcile(&starting), Ok(WorkerUdsReconcileOutcome::Inactive));
+        assert!(!path.exists());
+
+        let ready = WorkerRuntimeBinding {
+            lifecycle_state: WorkerLifecycleState::Ready,
+            ..starting.clone()
+        };
+        assert_eq!(manager.reconcile(&ready), Ok(WorkerUdsReconcileOutcome::Bound));
+        assert!(path.exists());
+        assert_eq!(manager.active_binding("bacnet-a"), Some((std::process::id(), 1)));
+        assert_eq!(manager.reconcile(&ready), Ok(WorkerUdsReconcileOutcome::Unchanged));
+
+        let next_generation = WorkerRuntimeBinding {
+            generation: 2,
+            ..ready.clone()
+        };
+        assert_eq!(manager.reconcile(&next_generation), Ok(WorkerUdsReconcileOutcome::Rebound));
+        assert_eq!(manager.active_binding("bacnet-a"), Some((std::process::id(), 2)));
+
+        assert_eq!(manager.reconcile(&starting), Ok(WorkerUdsReconcileOutcome::Unbound));
+        assert!(!path.exists());
+        drop(manager);
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -272,6 +272,16 @@ pub struct WorkerStatus {
     pub last_signal_termination: bool,
 }
 
+/// A point-in-time binding between a trusted Worker registration and the
+/// process instance currently owned by the Rust Supervisor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerRuntimeBinding {
+    pub worker_id: String,
+    pub pid: Option<u32>,
+    pub generation: u64,
+    pub lifecycle_state: WorkerLifecycleState,
+}
+
 struct OutboundFrame {
     bytes: Vec<u8>,
     deadline: std::time::Instant,
@@ -1856,6 +1866,25 @@ impl WorkerSupervisor {
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))
     }
 
+    /// Snapshot the process identity and generation that the Supervisor
+    /// currently owns. PID is obtained from the live child handle, not Worker data.
+    pub fn runtime_binding(
+        &mut self,
+        id: &str,
+    ) -> Result<WorkerRuntimeBinding, SupervisorError> {
+        let status = self.status(id)?;
+        let worker = self
+            .workers
+            .get(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        Ok(WorkerRuntimeBinding {
+            worker_id: id.to_owned(),
+            pid: status.pid,
+            generation: worker.generation().value(),
+            lifecycle_state: worker.lifecycle_state(),
+        })
+    }
+
     /// Run one non-blocking watchdog cycle. The Supervisor daemon must call this
     /// from its own periodic control loop; it does not depend on Core polling or
     /// Worker IPC receive calls. One Worker entering backoff never sleeps this loop.
@@ -2022,6 +2051,62 @@ impl WorkerSupervisor {
         worker.heartbeat_nonce = Some(nonce);
         worker.next_heartbeat_at = None;
         Ok(true)
+    }
+
+    /// Run the normal watchdog cycle and reconcile Linux Worker Data Plane
+    /// endpoints against the resulting process PID, READY state and generation.
+    /// This is the production orchestration path when telemetry UDS is enabled.
+    #[cfg(target_os = "linux")]
+    pub fn watchdog_tick_with_worker_data_plane(
+        &mut self,
+        manager: &mut crate::worker_uds::WorkerUdsEndpointManager,
+    ) -> Vec<WatchdogEvent> {
+        let mut events = self.watchdog_tick();
+        for (worker_id, result) in manager.reconcile_from_supervisor(self) {
+            if let Err(error) = result {
+                events.push(WatchdogEvent {
+                    worker_id,
+                    action: WatchdogAction::Fault,
+                    detail: Some(format!("Worker Data Plane endpoint reconciliation failed: {error:?}")),
+                });
+            }
+        }
+        events
+    }
+
+    /// Stop a Worker and synchronously remove its telemetry endpoint before
+    /// returning, so a stopped PID can never remain an active ingress identity.
+    #[cfg(target_os = "linux")]
+    pub fn stop_with_worker_data_plane(
+        &mut self,
+        id: &str,
+        manager: &mut crate::worker_uds::WorkerUdsEndpointManager,
+    ) -> Result<WorkerStatus, SupervisorError> {
+        let status = self.stop(id)?;
+        manager.deactivate(id);
+        Ok(status)
+    }
+
+    /// Restart an exited Worker only after removing the previous process endpoint.
+    #[cfg(target_os = "linux")]
+    pub fn restart_if_exited_with_worker_data_plane(
+        &mut self,
+        id: &str,
+        manager: &mut crate::worker_uds::WorkerUdsEndpointManager,
+    ) -> Result<WorkerStatus, SupervisorError> {
+        manager.deactivate(id);
+        self.restart_if_exited(id)
+    }
+
+    /// Stop all Workers and remove all associated telemetry endpoints.
+    #[cfg(target_os = "linux")]
+    pub fn stop_all_with_worker_data_plane(
+        &mut self,
+        manager: &mut crate::worker_uds::WorkerUdsEndpointManager,
+    ) -> Vec<(String, Result<(), SupervisorError>)> {
+        let results = self.stop_all();
+        manager.deactivate_all();
+        results
     }
 
     /// Return a stable, sorted snapshot of every registered worker.
