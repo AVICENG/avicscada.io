@@ -12,6 +12,7 @@ on:
   workflow_dispatch:
 
 # The C and Rust test suites consume the same checked-in wire fixture.
+# Linux additionally exercises the authenticated per-Worker UDS client against a bounded mock peer.
 permissions:
   contents: read
 
