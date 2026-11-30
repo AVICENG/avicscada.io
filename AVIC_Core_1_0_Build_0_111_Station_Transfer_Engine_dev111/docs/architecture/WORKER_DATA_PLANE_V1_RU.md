@@ -139,3 +139,14 @@ ACK означает только подтверждение конкретно�
 Ограничения Linux UDS slice: endpoint принимает один frame за вызов и не реализует long-running accept loop, multi-frame session, write path, rate limiting, per-Worker reconnect manager, session nonce/replay cache или интеграцию с Supervisor Registry. Ожидаемый PID должен быть обновлён при контролируемом перезапуске Worker; автоматическое переиспользование старого PID запрещено. Родительский runtime directory и его owner/mode должны быть подготовлены доверенным Host, а не самим Worker. Нельзя считать этот slice завершённой IPC интеграцией.
 
 Windows Named Pipe transport с проверкой TokenUser/ACL остаётся отдельной обязательной реализацией; Linux UDS не закрывает Windows acceptance.
+## 10. Программный запрет регистрации Worker без допуска
+
+Добавлен `rust/avic-system-runtime/src/driver_admission.rs`.
+- `DriverAdmissionGate::evaluate()` формирует approval только для конкретного Worker ID и DriverProtocol.
+- Десять независимых evidence обязательны: registry binding, OS-authenticated channel, resource isolation, fairness, fault isolation, sequence/generation, quality mapping, exclusive lifecycle, observability и CI acceptance.
+- При отсутствии хотя бы одного evidence возвращается `MissingEvidence` со списком непрошедших пунктов.
+- `DriverAdmissionApproval` имеет закрытые поля и не может быть сконструирован внешним кодом напрямую.
+- `WorkerIngressHub::register_worker()` теперь принимает только `DriverAdmissionApproval`; свободная регистрация Worker по строковому ID удалена.
+- Approval привязан к одному Worker ID и протокольному профилю; прохождение проверки одним драйвером не переносится на другой экземпляр.
+
+Это admission enforcement boundary, а не утверждение, что evidence уже получены. Тестовые fixtures могут создавать синтетический полный evidence только внутри unit tests. В production evidence должны поступать от реальных OS transport, Registry, runtime наблюдаемости и точного CI acceptance; вручную выставлять true без проверяемого результата запрещено.
