@@ -7,9 +7,7 @@
 
 use crate::host_control::{HostControlError, HostControlRequest, MAX_HOST_CONTROL_FRAME_BYTES};
 use crate::WorkerSupervisor;
-use std::sync::mpsc::{
-    self, Receiver, SyncSender, TrySendError,
-};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
 
 pub const HOST_CONTROL_QUEUE_CAPACITY: usize = 128;
