@@ -74,3 +74,8 @@ Unit tests добавлены для:
 ## 7. Статус готовности
 
 **Station Runtime foundation: частичная реализация.** Это не production Station Runtime и не готовый контроллер. Реализованы только lifecycle skeleton и generation-fenced in-memory Point/Signal foundation. Код, tests, CI и эксплуатационная документация должны быть приняты вместе.
+
+
+## CI feedback and correction
+
+Initial CI run #310 on the first DEV346 HEAD found only Rustfmt differences in `lib.rs` module ordering and `station_runtime.rs` line wrapping. The source was reformatted in follow-up commits. This is a formatting failure, not a test result; Rust tests and Clippy were skipped on that Linux job. The corrected HEAD still requires a fresh Linux + Windows CI run before any PASS claim.
