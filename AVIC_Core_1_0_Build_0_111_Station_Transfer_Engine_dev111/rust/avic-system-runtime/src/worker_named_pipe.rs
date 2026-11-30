@@ -85,7 +85,7 @@ impl WorkerNamedPipeEndpoint {
             config.worker_id.clone(),
             config.station_generation,
         )
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, format!("{error:?}")))?;
         Ok(Self {
             pipe,
             config,
@@ -156,7 +156,7 @@ impl WorkerNamedPipeEndpoint {
         }
 
         let parsed = validate_worker_frame(&frame)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
         if parsed.worker_id != self.config.worker_id {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -175,7 +175,7 @@ impl WorkerNamedPipeEndpoint {
             .lock()
             .map_err(|_| io::Error::other("Worker session guard poisoned"))?
             .preview_with_payload(&parsed, payload)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
 
         if acceptance.duplicate {
             write_delivery_reply(pipe, &parsed, WorkerFrameKind::Ack, 0, deadline)?;
@@ -192,7 +192,7 @@ impl WorkerNamedPipeEndpoint {
             Ok(items) => items,
             Err(error) => {
                 write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 2, deadline)?;
-                return Err(io::Error::new(io::ErrorKind::InvalidData, error.to_string()));
+                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")));
             }
         };
         let count = decoded.len();
@@ -202,14 +202,14 @@ impl WorkerNamedPipeEndpoint {
             .collect();
         if let Err(error) = hub.enqueue_batch(&self.config.worker_id, items) {
             write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, ingress_nack_code(&error), deadline)?;
-            return Err(io::Error::new(io::ErrorKind::WouldBlock, error.to_string()));
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, format!("{error:?}")));
         }
 
         self.session_guard
             .lock()
             .map_err(|_| io::Error::other("Worker session guard poisoned"))?
             .commit_with_payload(&parsed, payload)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
         write_delivery_reply(pipe, &parsed, WorkerFrameKind::Ack, 0, deadline)?;
         Ok((actual_pid, parsed, acceptance, count))
     }
@@ -440,7 +440,7 @@ fn write_delivery_reply(
     frame[92..100].copy_from_slice(&request.sequence.to_be_bytes());
     frame[100..108].copy_from_slice(&request.correlation_id.to_be_bytes());
     frame[WORKER_HEADER_SIZE..].copy_from_slice(&payload);
-    validate_worker_frame(&frame).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    validate_worker_frame(&frame).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
     let mut io = PipeDeadlineIo { pipe, deadline };
     io.write_all(&frame)
 }
