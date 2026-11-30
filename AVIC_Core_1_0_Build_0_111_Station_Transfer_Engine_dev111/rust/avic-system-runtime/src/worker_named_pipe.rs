@@ -790,3 +790,128 @@ fn current_process_sid() -> io::Result<String> {
     unsafe { CloseHandle(token) };
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::driver_admission::{
+        test_complete_evidence, DriverAdmissionGate, DriverProtocol,
+    };
+    use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
+
+    fn test_hub() -> WorkerIngressHub {
+        WorkerIngressHub::new(WorkerIngressLimits {
+            max_workers: 2,
+            per_worker: WorkerLaneLimits {
+                max_items: 4,
+                max_bytes: 4096,
+            },
+            total_items: 8,
+            total_bytes: 8192,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn manager_gates_endpoint_on_ready_and_rebinds_pid_generation() {
+        let sid = current_process_sid().unwrap();
+        let mut manager = WorkerNamedPipeEndpointManager::new();
+        let mut hub = test_hub();
+        let approval = DriverAdmissionGate::evaluate(
+            "bacnet-a",
+            DriverProtocol::BacnetIp,
+            test_complete_evidence(),
+        )
+        .unwrap();
+        manager
+            .register_worker(
+                &mut hub,
+                approval,
+                WorkerNamedPipeRegistrationConfig {
+                    source_id: "trusted:bacnet-site-a".into(),
+                    pipe_name: r"\\.\pipe\avic-worker-bacnet-a".into(),
+                    host_sid: sid.clone(),
+                    worker_sid: sid,
+                    io_timeout: Duration::from_secs(2),
+                },
+            )
+            .unwrap();
+
+        let stopped = WorkerRuntimeBinding {
+            worker_id: "bacnet-a".into(),
+            pid: None,
+            generation: 1,
+            lifecycle_state: WorkerLifecycleState::Stopped,
+        };
+        assert_eq!(
+            manager.reconcile(&stopped).unwrap(),
+            WorkerNamedPipeReconcileOutcome::Inactive
+        );
+        assert_eq!(manager.active_binding("bacnet-a"), None);
+
+        let ready = WorkerRuntimeBinding {
+            worker_id: "bacnet-a".into(),
+            pid: Some(std::process::id()),
+            generation: 1,
+            lifecycle_state: WorkerLifecycleState::Ready,
+        };
+        assert_eq!(
+            manager.reconcile(&ready).unwrap(),
+            WorkerNamedPipeReconcileOutcome::Bound
+        );
+        assert_eq!(
+            manager.active_binding("bacnet-a"),
+            Some((std::process::id(), 1))
+        );
+        assert_eq!(
+            manager.reconcile(&ready).unwrap(),
+            WorkerNamedPipeReconcileOutcome::Unchanged
+        );
+
+        let next_generation = WorkerRuntimeBinding {
+            generation: 2,
+            ..ready.clone()
+        };
+        assert_eq!(
+            manager.reconcile(&next_generation).unwrap(),
+            WorkerNamedPipeReconcileOutcome::Rebound
+        );
+        assert_eq!(
+            manager.active_binding("bacnet-a"),
+            Some((std::process::id(), 2))
+        );
+
+        assert_eq!(
+            manager.reconcile(&stopped).unwrap(),
+            WorkerNamedPipeReconcileOutcome::Unbound
+        );
+        assert_eq!(manager.active_binding("bacnet-a"), None);
+        manager.deactivate_all();
+    }
+
+    #[test]
+    fn manager_rejects_pipe_name_not_bound_to_registered_worker() {
+        let sid = current_process_sid().unwrap();
+        let mut manager = WorkerNamedPipeEndpointManager::new();
+        let mut hub = test_hub();
+        let approval = DriverAdmissionGate::evaluate(
+            "bacnet-a",
+            DriverProtocol::BacnetIp,
+            test_complete_evidence(),
+        )
+        .unwrap();
+        let result = manager.register_worker(
+            &mut hub,
+            approval,
+            WorkerNamedPipeRegistrationConfig {
+                source_id: "trusted:bacnet-site-a".into(),
+                pipe_name: r"\\.\pipe\avic-worker-other".into(),
+                host_sid: sid.clone(),
+                worker_sid: sid,
+                io_timeout: Duration::from_secs(2),
+            },
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert!(manager.registered_worker_ids().is_empty());
+    }
+}
