@@ -94,16 +94,8 @@ fn run() -> io::Result<()> {
 
     let host = HostControlRuntime::start_production(&state_dir, registry)?;
     let client = host.client();
-    let shutdown = Arc::new(AtomicBool::new(false));
-    let signal_shutdown = Arc::clone(&shutdown);
-    let signal_watcher = std::thread::Builder::new()
-        .name("avic-runtime-host-signal".to_owned())
-        .spawn(move || {
-            while !SHUTDOWN.load(Ordering::Acquire) {
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            signal_shutdown.store(true, Ordering::Release);
-        })?;
+    let bridge = ShutdownBridge::start()?;
+    let shutdown = bridge.shutdown.clone();
 
     #[cfg(target_os = "linux")]
     let result = {
@@ -153,11 +145,39 @@ fn run() -> io::Result<()> {
         "AVIC Runtime Host currently supports Linux and Windows only",
     ));
 
-    SHUTDOWN.store(true, Ordering::Release);
-    shutdown.store(true, Ordering::Release);
-    let _ = signal_watcher.join();
+    drop(bridge);
     let shutdown_result = host.shutdown().map_err(|_| io::Error::other("Supervisor owner thread panicked"));
     result.and(shutdown_result)
+}
+
+struct ShutdownBridge {
+    shutdown: Arc<AtomicBool>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ShutdownBridge {
+    fn start() -> io::Result<Self> {
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let thread_shutdown = Arc::clone(&shutdown);
+        let join = std::thread::Builder::new()
+            .name("avic-runtime-host-signal".to_owned())
+            .spawn(move || {
+                while !SHUTDOWN.load(Ordering::Acquire) {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                thread_shutdown.store(true, Ordering::Release);
+            })?;
+        Ok(Self { shutdown, join: Some(join) })
+    }
+}
+
+impl Drop for ShutdownBridge {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::Release);
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
 }
 
 fn prepare_private_directory(path: &Path) -> io::Result<()> {
