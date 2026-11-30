@@ -67,6 +67,7 @@ pub struct WorkerNamedPipeEndpoint {
     pipe: OwnedHandle,
     config: WorkerNamedPipeConfig,
     session_guard: Mutex<WorkerSessionGuard>,
+    receive_lock: Mutex<()>,
 }
 
 impl WorkerNamedPipeEndpoint {
@@ -89,6 +90,7 @@ impl WorkerNamedPipeEndpoint {
             pipe,
             config,
             session_guard: Mutex::new(session_guard),
+            receive_lock: Mutex::new(()),
         })
     }
 
@@ -100,6 +102,8 @@ impl WorkerNamedPipeEndpoint {
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
     ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
+        let _serial = self.receive_lock.lock()
+            .map_err(|_| io::Error::other("Worker Named Pipe receive lock poisoned"))?;
         let result = self.receive_inner(hub, receive_timestamp_ns, server_timestamp_ns);
         unsafe { DisconnectNamedPipe(self.pipe.as_raw_handle() as HANDLE) };
         result
@@ -220,7 +224,8 @@ fn validate_config(config: &WorkerNamedPipeConfig) -> io::Result<()> {
     let suffix = config.pipe_name.strip_prefix(PREFIX).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "Worker pipe must use the local AVIC prefix")
     })?;
-    if suffix.is_empty()
+    if suffix != config.worker_id
+        || suffix.is_empty()
         || suffix.len() > 96
         || !suffix.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
         || !config.worker_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
