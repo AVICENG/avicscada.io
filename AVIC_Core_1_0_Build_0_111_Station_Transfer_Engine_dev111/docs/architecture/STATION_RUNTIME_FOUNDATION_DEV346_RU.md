@@ -128,3 +128,17 @@ DEV346 добавляет локальную модель отказа:
 max_bytes — консервативный учёт размера envelope (payload + идентификаторы + фиксированный overhead), а не измерение аллокаций allocator/RSS. Реальный межпроцессный transport, многопроизводительный lock-free ingress, fairness между Worker, per-source quotas и end-to-end backpressure пока не реализованы. Защита конфигурации ограничивает max_items значением 65 536, а max_bytes — 64 MiB; это верхние safety ceilings, не рекомендуемые production defaults.
 
 Политика переполнения намеренно не использует drop-oldest/coalesce: пока нет утверждённой семантики point class, такая оптимизация могла бы скрыть переходы качества, аварийные изменения или sequence gaps. До появления классификации и явного loss contract применяется reject-newest с observability.
+
+
+## 11. Worker Data Plane v1.0 — framing foundation
+
+Реализован только framing/validation слой C Worker ↔ Rust Station Runtime. Подробный контракт: docs/architecture/WORKER_DATA_PLANE_V1_RU.md.
+
+- Отдельный protocol от Host Control и Station Protocol.
+- 108-byte fixed big-endian header, magic/version/kind/flags/payload length/worker ID/generation/sequence/correlation ID.
+- Max frame payload 1 MiB; проверка длины и identity выполняется до обработки payload.
+- Message kinds: HELLO, READY, TELEMETRY_BATCH, HEARTBEAT, ACK, NACK.
+- Fail-closed на unknown major/minor/kind/flags, invalid header, payload size, worker identity, generation, sequence и message shape.
+- C header rust/avic-system-runtime/include/avic_worker_data_v1.h и Rust parser worker_contract.rs.
+
+Это не готовый IPC transport: payload codec, OS identity/ACL binding, session generation issuance, replay/gap state, backpressure и integration acceptance ещё отсутствуют. Production C Workers не подключать.
