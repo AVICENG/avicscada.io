@@ -95,6 +95,15 @@ fn run() -> io::Result<()> {
     let host = HostControlRuntime::start_production(&state_dir, registry)?;
     let client = host.client();
     let shutdown = Arc::new(AtomicBool::new(false));
+    let signal_shutdown = Arc::clone(&shutdown);
+    let signal_watcher = std::thread::Builder::new()
+        .name("avic-runtime-host-signal".to_owned())
+        .spawn(move || {
+            while !SHUTDOWN.load(Ordering::Acquire) {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            signal_shutdown.store(true, Ordering::Release);
+        })?;
 
     #[cfg(target_os = "linux")]
     let result = {
@@ -144,7 +153,9 @@ fn run() -> io::Result<()> {
         "AVIC Runtime Host currently supports Linux and Windows only",
     ));
 
+    SHUTDOWN.store(true, Ordering::Release);
     shutdown.store(true, Ordering::Release);
+    let _ = signal_watcher.join();
     let shutdown_result = host.shutdown().map_err(|_| io::Error::other("Supervisor owner thread panicked"));
     result.and(shutdown_result)
 }
