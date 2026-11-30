@@ -87,3 +87,10 @@ PR: #83 (открыт, не слит)
 - concurrency, Worker IPC, transport backpressure, per-source quotas и production sizing не реализованы.
 
 Проверки на новом HEAD после этого изменения: НЕ ЗАПУСКАЛИСЬ / CI pending. Нельзя переносить предыдущие CI PASS на новый commit. До следующего этапа требуется Linux + Windows format/tests/Clippy и Core CI.
+
+
+## Последняя фиксация после review ingress allocation
+
+- PointIngress больше не резервирует всю максимальную ёмкость очереди при создании: VecDeque начинает с нулевой capacity и растёт только по фактическим принятым сообщениям, оставаясь ограниченным max_items/max_bytes.
+- Текущий кодовый HEAD: d535a1c1dfe55875f4d4e7b0c22f3928b78fb653.
+- На этом точном HEAD доступные GitHub workflow-run и commit-status endpoints вернули пустые результаты. CI не подтверждён и локальный Rust build не выполнялся.
