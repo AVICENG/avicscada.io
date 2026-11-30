@@ -63,6 +63,8 @@ Supervisor остаётся Control Plane. Он не становится мар
         "unit_id": 1,
         "bindings": []
       },
+      "autostart": true,
+      "critical": false,
       "restart": {
         "max_restarts": 3,
         "initial_backoff_ms": 250,
@@ -73,7 +75,7 @@ Supervisor остаётся Control Plane. Он не становится мар
 }
 ~~~
 
-worker_config должен быть объектом не более 256 KiB и не должен содержать пароли, токены, private keys или иные секреты. Используются только ссылки на SecretStore; механизм безопасной передачи секретов Worker-у является отдельным незакрытым этапом.
+autostart определяет, запускается ли Worker самим Host при старте/восстановлении Host. critical=true означает, что отказ запуска этого Worker блокирует готовность Host; critical разрешён только при autostart=true. Состояние autostart задаётся доверенным registry, а не угадывается по устаревшей записи Core.\n\nworker_config должен быть объектом не более 256 KiB и не должен содержать пароли, токены, private keys или иные секреты. Используются только ссылки на SecretStore; механизм безопасной передачи секретов Worker-у является отдельным незакрытым этапом.
 
 worker_root и executable — относительные пути без ..; канонический executable обязан оставаться внутри worker_root. SHA-256 проверяется до запуска. Процесс создаётся без shell, с очищенным allowlist environment и OS process containment (Unix process group / Windows Job Object).
 
