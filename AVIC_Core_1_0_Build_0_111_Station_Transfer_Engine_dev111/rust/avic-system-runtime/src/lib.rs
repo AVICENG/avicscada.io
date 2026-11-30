@@ -2802,9 +2802,13 @@ mod tests {
             "sent_at":"2026-11-30T10:00:00.000Z",
             "correlation_id":correlation,
             "payload":{"protocol":"avic.driver.ipc","version":1,"worker_version":"legacy"}
-        })).unwrap();
+        }))
+        .unwrap();
 
-        let result = supervisor.workers.get_mut("ready-downgrade").unwrap()
+        let result = supervisor
+            .workers
+            .get_mut("ready-downgrade")
+            .unwrap()
             .accept_inbound_frame(&frame);
         assert!(matches!(result, Err(SupervisorError::HandshakeRejected(_))));
         supervisor.stop("ready-downgrade").unwrap();
