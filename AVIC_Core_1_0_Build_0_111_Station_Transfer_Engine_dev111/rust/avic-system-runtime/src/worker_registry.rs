@@ -43,7 +43,9 @@ impl WorkerRegistry {
         if expected_sha256.len() != 64
             || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
-            return Err(invalid("registry SHA-256 must contain 64 hexadecimal characters"));
+            return Err(invalid(
+                "registry SHA-256 must contain 64 hexadecimal characters",
+            ));
         }
         let canonical_config = config_path.canonicalize()?;
         let metadata = fs::symlink_metadata(config_path)?;
@@ -58,7 +60,9 @@ impl WorkerRegistry {
                     "registry must be owned by the Host account and have no group/other access",
                 ));
             }
-            let parent = canonical_config.parent().ok_or_else(|| invalid("registry parent missing"))?;
+            let parent = canonical_config
+                .parent()
+                .ok_or_else(|| invalid("registry parent missing"))?;
             let parent_metadata = fs::symlink_metadata(parent)?;
             if !parent_metadata.file_type().is_dir()
                 || parent_metadata.mode() & 0o077 != 0
@@ -78,41 +82,69 @@ impl WorkerRegistry {
         }
         let actual = format!("{:x}", Sha256::digest(&bytes));
         if !actual.eq_ignore_ascii_case(expected_sha256) {
-            return Err(permission("registry digest does not match service-pinned SHA-256"));
+            return Err(permission(
+                "registry digest does not match service-pinned SHA-256",
+            ));
         }
         let document: serde_json::Value =
             serde_json::from_slice(&bytes).map_err(|_| invalid("registry JSON is invalid"))?;
-        let root = document.as_object().ok_or_else(|| invalid("registry root must be an object"))?;
+        let root = document
+            .as_object()
+            .ok_or_else(|| invalid("registry root must be an object"))?;
         require_exact_keys(root, &["contract", "version", "worker_root", "workers"])?;
         if root.get("contract").and_then(|v| v.as_str()) != Some("avic.runtime.worker-registry")
             || root.get("version").and_then(|v| v.as_u64()) != Some(1)
         {
             return Err(invalid("unsupported Worker registry contract/version"));
         }
-        let config_dir = canonical_config.parent().ok_or_else(|| invalid("registry parent missing"))?;
-        let worker_root_value = root.get("worker_root").and_then(|v| v.as_str())
+        let config_dir = canonical_config
+            .parent()
+            .ok_or_else(|| invalid("registry parent missing"))?;
+        let worker_root_value = root
+            .get("worker_root")
+            .and_then(|v| v.as_str())
             .ok_or_else(|| invalid("worker_root must be a relative path"))?;
         let worker_root_path = Path::new(worker_root_value);
         if worker_root_path.is_absolute()
-            || worker_root_path.components().any(|c| !matches!(c, Component::Normal(_)))
+            || worker_root_path
+                .components()
+                .any(|c| !matches!(c, Component::Normal(_)))
         {
-            return Err(permission("worker_root must not be absolute or traverse parent directories"));
+            return Err(permission(
+                "worker_root must not be absolute or traverse parent directories",
+            ));
         }
         let worker_root = config_dir.join(worker_root_path).canonicalize()?;
         if !worker_root.is_dir() {
             return Err(invalid("worker_root must resolve to a directory"));
         }
 
-        let entries = root.get("workers").and_then(|v| v.as_array())
+        let entries = root
+            .get("workers")
+            .and_then(|v| v.as_array())
             .filter(|items| items.len() <= 128)
             .ok_or_else(|| invalid("workers must be an array with at most 128 entries"))?;
         let mut workers = BTreeMap::new();
         for entry in entries {
-            let item = entry.as_object().ok_or_else(|| invalid("worker entry must be an object"))?;
-            require_exact_keys(item, &[
-                "id", "runtime_profile", "executable", "executable_sha256", "args",
-                "scope", "identity", "worker_config", "autostart", "critical", "restart"
-            ])?;
+            let item = entry
+                .as_object()
+                .ok_or_else(|| invalid("worker entry must be an object"))?;
+            require_exact_keys(
+                item,
+                &[
+                    "id",
+                    "runtime_profile",
+                    "executable",
+                    "executable_sha256",
+                    "args",
+                    "scope",
+                    "identity",
+                    "worker_config",
+                    "autostart",
+                    "critical",
+                    "restart",
+                ],
+            )?;
             let id = string(item, "id", 128)?;
             if id.trim().is_empty() || workers.contains_key(&id) {
                 return Err(invalid("worker IDs must be non-empty and unique"));
@@ -123,42 +155,61 @@ impl WorkerRegistry {
                 _ => return Err(invalid("runtime_profile must be native_c or python_xknx")),
             };
             let relative_executable = Path::new(
-                item.get("executable").and_then(|v| v.as_str())
-                    .ok_or_else(|| invalid("executable must be a relative path"))?
+                item.get("executable")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| invalid("executable must be a relative path"))?,
             );
             if relative_executable.is_absolute()
-                || relative_executable.components().any(|c| !matches!(c, Component::Normal(_)))
+                || relative_executable
+                    .components()
+                    .any(|c| !matches!(c, Component::Normal(_)))
             {
-                return Err(permission("worker executable path must be relative and traversal-free"));
+                return Err(permission(
+                    "worker executable path must be relative and traversal-free",
+                ));
             }
             let executable = worker_root.join(relative_executable).canonicalize()?;
             if !executable.starts_with(&worker_root) || !executable.is_file() {
-                return Err(permission("worker executable must be a regular file beneath worker_root"));
+                return Err(permission(
+                    "worker executable must be a regular file beneath worker_root",
+                ));
             }
             let executable_sha256 = string(item, "executable_sha256", 64)?;
             if executable_sha256.len() != 64
-                || !executable_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+                || !executable_sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
             {
-                return Err(invalid("executable_sha256 must be 64 hexadecimal characters"));
+                return Err(invalid(
+                    "executable_sha256 must be 64 hexadecimal characters",
+                ));
             }
-            let args_value = item.get("args").and_then(|v| v.as_array())
+            let args_value = item
+                .get("args")
+                .and_then(|v| v.as_array())
                 .filter(|args| args.len() <= 128)
                 .ok_or_else(|| invalid("args must be an array with at most 128 strings"))?;
             let mut args = Vec::with_capacity(args_value.len());
             for value in args_value {
-                let arg = value.as_str().filter(|v| v.len() <= 4096)
-                    .ok_or_else(|| invalid("each worker argument must be a string <= 4096 bytes"))?;
+                let arg = value.as_str().filter(|v| v.len() <= 4096).ok_or_else(|| {
+                    invalid("each worker argument must be a string <= 4096 bytes")
+                })?;
                 args.push(arg.into());
             }
             validate_profile(runtime_profile, &executable, &args)?;
-            let autostart = item.get("autostart").and_then(serde_json::Value::as_bool)
+            let autostart = item
+                .get("autostart")
+                .and_then(serde_json::Value::as_bool)
                 .ok_or_else(|| invalid("autostart must be a boolean"))?;
-            let critical = item.get("critical").and_then(serde_json::Value::as_bool)
+            let critical = item
+                .get("critical")
+                .and_then(serde_json::Value::as_bool)
                 .ok_or_else(|| invalid("critical must be a boolean"))?;
             if critical && !autostart {
                 return Err(invalid("critical Workers must have autostart=true"));
             }
-            let initial_config = item.get("worker_config")
+            let initial_config = item
+                .get("worker_config")
                 .filter(|value| value.is_object())
                 .cloned()
                 .ok_or_else(|| invalid("worker_config must be a JSON object"))?;
@@ -168,11 +219,20 @@ impl WorkerRegistry {
                 return Err(permission("worker_config exceeds 256 KiB or contains a secret field; use SecretStore references"));
             }
 
-            let scope_value = item.get("scope").and_then(|v| v.as_object())
+            let scope_value = item
+                .get("scope")
+                .and_then(|v| v.as_object())
                 .ok_or_else(|| invalid("scope must be an object"))?;
-            require_exact_keys(scope_value, &[
-                "installation_id", "project_id", "station_id", "driver_instance_id", "worker_id"
-            ])?;
+            require_exact_keys(
+                scope_value,
+                &[
+                    "installation_id",
+                    "project_id",
+                    "station_id",
+                    "driver_instance_id",
+                    "worker_id",
+                ],
+            )?;
             let scope = WorkerScope {
                 installation_id: string(scope_value, "installation_id", 128)?,
                 project_id: string(scope_value, "project_id", 128)?,
@@ -182,18 +242,30 @@ impl WorkerRegistry {
             };
             scope.validate().map_err(invalid)?;
 
-            let identity_value = item.get("identity").and_then(|v| v.as_object())
+            let identity_value = item
+                .get("identity")
+                .and_then(|v| v.as_object())
                 .ok_or_else(|| invalid("identity must be an object"))?;
-            require_exact_keys(identity_value, &[
-                "driver_id", "package_version", "package_sha256",
-                "ipc_contract_version", "capabilities"
-            ])?;
-            let capabilities_value = identity_value.get("capabilities").and_then(|v| v.as_array())
+            require_exact_keys(
+                identity_value,
+                &[
+                    "driver_id",
+                    "package_version",
+                    "package_sha256",
+                    "ipc_contract_version",
+                    "capabilities",
+                ],
+            )?;
+            let capabilities_value = identity_value
+                .get("capabilities")
+                .and_then(|v| v.as_array())
                 .filter(|v| !v.is_empty() && v.len() <= 128)
                 .ok_or_else(|| invalid("capabilities must contain 1..=128 strings"))?;
             let mut capabilities = BTreeSet::new();
             for value in capabilities_value {
-                let capability = value.as_str().filter(|v| !v.trim().is_empty() && v.len() <= 128)
+                let capability = value
+                    .as_str()
+                    .filter(|v| !v.trim().is_empty() && v.len() <= 128)
                     .ok_or_else(|| invalid("invalid worker capability"))?;
                 if !capabilities.insert(capability.to_owned()) {
                     return Err(invalid("worker capabilities must be unique"));
@@ -208,18 +280,33 @@ impl WorkerRegistry {
                 ipc_contract_version: string(identity_value, "ipc_contract_version", 32)?,
                 capabilities,
             };
-            identity.validate().map_err(|e| invalid(format!("invalid worker identity: {e:?}")))?;
+            identity
+                .validate()
+                .map_err(|e| invalid(format!("invalid worker identity: {e:?}")))?;
 
-            let restart_value = item.get("restart").and_then(|v| v.as_object())
+            let restart_value = item
+                .get("restart")
+                .and_then(|v| v.as_object())
                 .ok_or_else(|| invalid("restart must be an object"))?;
-            require_exact_keys(restart_value, &[
-                "max_restarts", "initial_backoff_ms", "maximum_backoff_ms"
-            ])?;
+            require_exact_keys(
+                restart_value,
+                &["max_restarts", "initial_backoff_ms", "maximum_backoff_ms"],
+            )?;
             let restart = RestartPolicy {
                 max_restarts: number(restart_value, "max_restarts", 100)? as u32,
-                initial_backoff: Duration::from_millis(number(restart_value, "initial_backoff_ms", 300_000)?),
-                maximum_backoff: Duration::from_millis(number(restart_value, "maximum_backoff_ms", 300_000)?),
-            }.validate().map_err(|e| invalid(e.to_string()))?;
+                initial_backoff: Duration::from_millis(number(
+                    restart_value,
+                    "initial_backoff_ms",
+                    300_000,
+                )?),
+                maximum_backoff: Duration::from_millis(number(
+                    restart_value,
+                    "maximum_backoff_ms",
+                    300_000,
+                )?),
+            }
+            .validate()
+            .map_err(|e| invalid(e.to_string()))?;
 
             let spec = WorkerSpec {
                 id: id.clone(),
@@ -231,7 +318,15 @@ impl WorkerRegistry {
                 initial_config: Some(initial_config),
                 restart,
             };
-            workers.insert(id, RegisteredWorker { spec, runtime_profile, autostart, critical });
+            workers.insert(
+                id,
+                RegisteredWorker {
+                    spec,
+                    runtime_profile,
+                    autostart,
+                    critical,
+                },
+            );
         }
         Ok(Self { workers })
     }
@@ -241,7 +336,8 @@ impl WorkerRegistry {
     }
 
     pub fn autostart(&self) -> impl Iterator<Item = (&str, &RegisteredWorker)> {
-        self.workers.iter()
+        self.workers
+            .iter()
             .filter(|(_, worker)| worker.autostart)
             .map(|(id, worker)| (id.as_str(), worker))
     }
@@ -263,9 +359,20 @@ fn contains_secret_key(value: &serde_json::Value) -> bool {
     match value {
         serde_json::Value::Object(object) => object.iter().any(|(key, item)| {
             let normalized = key.to_ascii_lowercase();
-            let sensitive = ["password", "passwd", "secret", "token", "privatekey",
-                "credential", "apikey", "clientkey", "tlskey", "authorization"]
-                .iter().any(|part| normalized.contains(part));
+            let sensitive = [
+                "password",
+                "passwd",
+                "secret",
+                "token",
+                "privatekey",
+                "credential",
+                "apikey",
+                "clientkey",
+                "tlskey",
+                "authorization",
+            ]
+            .iter()
+            .any(|part| normalized.contains(part));
             sensitive || contains_secret_key(item)
         }),
         serde_json::Value::Array(items) => items.iter().any(contains_secret_key),
@@ -273,35 +380,65 @@ fn contains_secret_key(value: &serde_json::Value) -> bool {
     }
 }
 
-fn validate_profile(profile: WorkerRuntimeProfile, executable: &Path, args: &[std::ffi::OsString]) -> io::Result<()> {
+fn validate_profile(
+    profile: WorkerRuntimeProfile,
+    executable: &Path,
+    args: &[std::ffi::OsString],
+) -> io::Result<()> {
     if profile == WorkerRuntimeProfile::PythonXknx {
-        let name = executable.file_name().and_then(|v| v.to_str()).unwrap_or("").to_ascii_lowercase();
+        let name = executable
+            .file_name()
+            .and_then(|v| v.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
         if !(name == "python" || name == "python3" || name == "python.exe") {
-            return Err(invalid("python_xknx executable must be the pinned Python environment interpreter"));
+            return Err(invalid(
+                "python_xknx executable must be the pinned Python environment interpreter",
+            ));
         }
         if args.len() < 3 || args[0] != "-I" || args[1] != "-m" {
-            return Err(invalid("python_xknx must launch an explicit module with isolated Python (-I -m module)"));
+            return Err(invalid(
+                "python_xknx must launch an explicit module with isolated Python (-I -m module)",
+            ));
         }
     }
     Ok(())
 }
 
-fn require_exact_keys(object: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> io::Result<()> {
+fn require_exact_keys(
+    object: &serde_json::Map<String, serde_json::Value>,
+    keys: &[&str],
+) -> io::Result<()> {
     if object.len() != keys.len() || keys.iter().any(|key| !object.contains_key(*key)) {
-        return Err(invalid("registry object contains missing or unknown fields"));
+        return Err(invalid(
+            "registry object contains missing or unknown fields",
+        ));
     }
     Ok(())
 }
 
-fn string(object: &serde_json::Map<String, serde_json::Value>, key: &str, max: usize) -> io::Result<String> {
-    object.get(key).and_then(|v| v.as_str())
+fn string(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    max: usize,
+) -> io::Result<String> {
+    object
+        .get(key)
+        .and_then(|v| v.as_str())
         .filter(|v| !v.is_empty() && v.len() <= max)
         .map(str::to_owned)
         .ok_or_else(|| invalid(format!("{key} must be a non-empty string <= {max} bytes")))
 }
 
-fn number(object: &serde_json::Map<String, serde_json::Value>, key: &str, max: u64) -> io::Result<u64> {
-    object.get(key).and_then(|v| v.as_u64()).filter(|v| *v <= max)
+fn number(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    max: u64,
+) -> io::Result<u64> {
+    object
+        .get(key)
+        .and_then(|v| v.as_u64())
+        .filter(|v| *v <= max)
         .ok_or_else(|| invalid(format!("{key} must be an unsigned integer <= {max}")))
 }
 
@@ -319,7 +456,9 @@ mod tests {
     #[test]
     fn rejects_absolute_and_parent_traversal_worker_roots() {
         let value = Path::new("../outside");
-        assert!(value.components().any(|c| !matches!(c, Component::Normal(_))));
+        assert!(value
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_))));
         assert!(Path::new("/etc").is_absolute());
     }
 
@@ -333,7 +472,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod registry_load_tests {
     use super::*;
@@ -342,7 +480,10 @@ mod registry_load_tests {
     #[cfg(unix)]
     fn fixture(worker_config: serde_json::Value) -> (PathBuf, String, PathBuf) {
         use std::os::unix::fs::PermissionsExt;
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let directory = std::env::temp_dir().join(format!("avic-worker-registry-{nonce}"));
         fs::create_dir(&directory).unwrap();
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
@@ -398,12 +539,19 @@ mod registry_load_tests {
     #[cfg(unix)]
     #[test]
     fn loads_only_digest_pinned_registry_and_resolves_executable_under_worker_root() {
-        let (directory, digest, config_path) = fixture(serde_json::json!({"protocol":"modbus-tcp"}));
+        let (directory, digest, config_path) =
+            fixture(serde_json::json!({"protocol":"modbus-tcp"}));
         let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
         let worker = registry.get("logical-worker-1").unwrap();
         assert_eq!(worker.runtime_profile, WorkerRuntimeProfile::NativeC);
-        assert!(worker.spec.executable.starts_with(directory.join("workers")));
-        assert_eq!(worker.spec.initial_config, Some(serde_json::json!({"protocol":"modbus-tcp"})));
+        assert!(worker
+            .spec
+            .executable
+            .starts_with(directory.join("workers")));
+        assert_eq!(
+            worker.spec.initial_config,
+            Some(serde_json::json!({"protocol":"modbus-tcp"}))
+        );
         assert!(WorkerRegistry::load(&config_path, &"0".repeat(64)).is_err());
         fs::remove_dir_all(directory).unwrap();
     }
