@@ -34,7 +34,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
-    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    PeekNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken, SetEvent,
@@ -433,7 +433,37 @@ fn serve_one_request(
         deadline,
     };
     write_host_control_frame(&mut io, &response)?;
-    io.flush()
+    io.flush()?;
+    wait_until_client_consumes_response(pipe, deadline)
+}
+
+fn wait_until_client_consumes_response(pipe: HANDLE, deadline: Instant) -> io::Result<()> {
+    loop {
+        let mut bytes_available = 0u32;
+        if unsafe {
+            PeekNamedPipe(
+                pipe,
+                ptr::null_mut(),
+                0,
+                ptr::null_mut(),
+                &mut bytes_available,
+                ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        if bytes_available == 0 {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "client did not consume the Host Control response before the deadline",
+            ));
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
 }
 
 fn error_response(request_id: &str, code: &str) -> Vec<u8> {
