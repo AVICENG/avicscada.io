@@ -46,6 +46,7 @@ pub struct PointIngressStats {
     pub dequeued: u64,
     pub rejected_full: u64,
     pub rejected_oversize: u64,
+    pub rejected_publish: u64,
     pub queued_items: usize,
     pub queued_bytes: usize,
 }
@@ -141,8 +142,11 @@ impl PointIngress {
     /// publish_point succeeds; a rejected item remains available for inspection.
     pub fn publish_next(&mut self, runtime: &mut StationRuntime) -> Result<bool, PointIngressError> {
         let Some(queued) = self.queue.front() else { return Ok(false); };
-        runtime.publish_point(queued.item.point_id.clone(), queued.item.point.clone())
-            .map_err(PointIngressError::PublishRejected)?;
+        let item = queued.item.clone();
+        if let Err(error) = runtime.publish_point(item.point_id.clone(), item.point) {
+            self.stats.rejected_publish = self.stats.rejected_publish.saturating_add(1);
+            return Err(PointIngressError::PublishRejected(error));
+        }
         let _ = self.pop();
         Ok(true)
     }
@@ -322,6 +326,7 @@ mod tests {
         )));
         assert_eq!(ingress.stats().queued_items, 1);
         assert_eq!(ingress.stats().dequeued, 0);
+        assert_eq!(ingress.stats().rejected_publish, 1);
         assert_eq!(ingress.peek().unwrap().point.sequence, 1);
         assert!(runtime.point_snapshot("space.temp").is_none());
     }
