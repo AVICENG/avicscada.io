@@ -808,7 +808,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_connected_client_whose_token_sid_is_not_allowlisted() {
+    fn rejects_unallowlisted_sid_at_dacl_or_connection_boundary() {
         let name = unique_pipe_name();
         let host_sid = current_process_sid().unwrap();
         if host_sid == "S-1-5-18" {
@@ -826,14 +826,23 @@ mod tests {
         let server_shutdown = Arc::clone(&shutdown);
         let join = thread::spawn(move || server.run(client, server_shutdown).unwrap());
 
-        let mut pipe = open_pipe(&name).unwrap();
-        let mut byte = [0u8; 1];
-        match pipe.read(&mut byte) {
-            Ok(0) => {}
-            Err(error) if error.raw_os_error() == Some(233) => {
-                // ERROR_NO_DATA: server disconnected the unauthorized client.
+        match open_pipe(&name) {
+            Ok(mut pipe) => {
+                let mut byte = [0u8; 1];
+                match pipe.read(&mut byte) {
+                    Ok(0) => {}
+                    Err(error) if error.raw_os_error() == Some(233) => {
+                        // ERROR_NO_DATA: server disconnected the unauthorized client.
+                    }
+                    other => panic!("unauthorized named-pipe client was not rejected: {other:?}"),
+                }
             }
-            other => panic!("unauthorized named-pipe client was not rejected: {other:?}"),
+            Err(error) if error.raw_os_error() == Some(5) => {
+                // ERROR_ACCESS_DENIED: the pipe DACL rejected the client before
+                // a connection was established. This is an equally valid
+                // fail-closed outcome and stronger than post-connect rejection.
+            }
+            Err(error) => panic!("unexpected named-pipe open failure: {error:?}"),
         }
 
         shutdown.store(true, Ordering::Release);
