@@ -1,6 +1,6 @@
 # AVIC Worker Data Plane v1.0 — framing contract
 
-Статус: **реализован framing/validation foundation; transport и payload codec не реализованы**. Версия major 1, minor 0. Область: C Native Worker ↔ Rust Station Runtime. Не относится к Rust Supervisor Host Control IPC и Station-to-Station Protocol.
+Статус: **реализованы framing/validation foundation и локальная модель изолированных per-Worker telemetry lanes; межпроцессный transport и payload codec не реализованы**. Версия major 1, minor 0. Область: C Native Worker ↔ Rust Station Runtime. Не относится к Rust Supervisor Host Control IPC и Station-to-Station Protocol.
 
 ## 1. Владение и границы
 
@@ -80,3 +80,47 @@ ACK означает только подтверждение конкретно�
 - integration tests with real C Worker, crash/reconnect and hostile frames.
 
 Не подключать production C Workers к этому framing foundation, пока не реализованы payload codec, OS-authenticated transport, generation/session binding и acceptance tests.
+
+## 8. Обязательная изоляция каналов и проверка каждого драйвера
+
+Общее PointValue schema и общий протокол framing — это общий контракт, а не одна общая очередь или один общий исполнительный канал для всех драйверов.
+
+Обязательные правила для каждого Driver Instance / Worker:
+- отдельная аутентифицированная IPC session/channel, привязанная к trusted Worker Registry и OS process identity;
+- отдельная bounded ingress lane, собственные max_items/max_bytes, sequence/generation state, health, counters и backpressure;
+- source_id жёстко связан с зарегистрированным Worker; Worker не может публиковать данные под идентичностью другого источника;
+- независимые read/write deadlines, retry/backoff, reconnect и circuit-breaker state на стороне драйвера;
+- планировщик Station Runtime обслуживает lanes справедливо (round-robin или эквивалент с доказанной bounded fairness); одна перегруженная/зависшая/ошибочная lane не должна задерживать соседние;
+- отдельный per-Worker бюджет не отменяет общий Station ceiling: global cap применяется дополнительно и предсказуемо;
+- отказ, переполнение, malformed frame, sequence gap/duplicate и reconnect одного Worker изолируются и диагностируются, не сбрасывая очереди и состояние других Workers;
+- команды, OWN, leases и control events не помещаются в telemetry lanes и имеют отдельный non-lossy путь.
+
+### Обязательный Driver Admission Gate — без исключений
+
+Ни один драйвер (BACnet/IP, Modbus TCP, MQTT, OPC UA, S7, KNX/XKNX или будущий протокол) не допускается к интеграции/production enablement, пока для его конкретного Worker не пройдены все проверки:
+
+1. Registry binding: уникальные Worker ID, Station/Driver Instance binding и source_id; frame identity не считается аутентификацией.
+2. OS isolation: отдельная transport session и проверка OS peer identity / Named Pipe token+ACL.
+3. Resource isolation: per-Worker item/byte/frame-rate limits и отдельный station-wide ceiling.
+4. Fairness: flood/slow-reader/failing-worker тест доказывает, что другой Worker продолжает получать bounded service.
+5. Fault isolation: crash, hang, malformed payload, timeout, reconnect и queue overflow одного Worker не повреждают соседние lanes.
+6. Ordering: sequence monotonicity, duplicate/gap detection, stale generation rejection и корректное восстановление session.
+7. Quality semantics: явное mapping protocol errors/timeouts/invalid data в canonical PointQuality; неизвестные состояния не угадываются.
+8. Lifecycle: старт/остановка/перезапуск/quarantine выполняются Supervisor без второго владельца того же процесса.
+9. Observability: отдельные counters, queue depth/bytes, latency, last-good timestamp, quality и причины деградации доступны по каждому Worker.
+10. Architecture + tests: обязательная сверка по этому gate, контрактам и acceptance tests включена в CI; отсутствие теста трактуется как NOT PASSED.
+
+Проверка выполняется для каждого Worker/драйвера отдельно, даже если несколько экземпляров используют один и тот же протокол и общий бинарный адаптер. Общий тест библиотеки протокола не заменяет тест каждого типа Worker и его конфигурационного профиля.
+
+### Что теперь реализовано локально
+
+Файл rust/avic-system-runtime/src/worker_ingress.rs добавляет:
+- явную регистрацию Worker и фиксированную привязку source_id;
+- отдельную очередь, item/byte budget и статистику для каждого Worker;
+- отдельный общий Station ceiling поверх per-Worker budgets;
+- reject-newest без вытеснения уже принятых samples;
+- round-robin обслуживание одной записи за вызов;
+- сохранение отклонённого head только в его lane с продолжением обслуживания остальных Workers;
+- hard ceilings на число Workers и размеры очередей.
+
+Это локальный single-writer scheduling foundation. Это **не** отдельные OS IPC endpoints, не OS-аутентификация, не C SDK и не end-to-end backpressure. Поэтому production Worker admission gate пока НЕ пройден ни одним драйвером.
