@@ -126,6 +126,8 @@ pub struct WorkerSpec {
     /// Trusted build identity expected in the correlated READY response.
     pub expected_identity: WorkerIdentity,
     pub args: Vec<OsString>,
+    /// Secret-free, validated protocol configuration sent only over Worker IPC.
+    pub initial_config: serde_json::Value,
     pub restart: RestartPolicy,
 }
 
@@ -286,6 +288,17 @@ struct QueuedFrameReceipt {
     state: Arc<AtomicU8>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StartupPhase {
+    NeedInitialize,
+    AwaitInitialize,
+    NeedConfigure,
+    AwaitConfigure,
+    NeedStart,
+    AwaitStart,
+    Complete,
+}
+
 struct ManagedWorker {
     spec: WorkerSpec,
     child: WorkerProcess,
@@ -307,6 +320,9 @@ struct ManagedWorker {
     outbound_sequence: u64,
     outstanding_requests: BTreeMap<String, Instant>,
     initialize_correlation_id: Option<String>,
+    startup_phase: StartupPhase,
+    startup_correlation_id: Option<String>,
+    started: bool,
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
     lifecycle_state: WorkerLifecycleState,
     generation: WorkerGeneration,
@@ -345,6 +361,9 @@ impl ManagedWorker {
             outbound_sequence: 0,
             outstanding_requests: BTreeMap::new(),
             initialize_correlation_id: None,
+            startup_phase: StartupPhase::NeedInitialize,
+            startup_correlation_id: None,
+            started: false,
             stderr_tail: io.stderr_tail,
             lifecycle_state: WorkerLifecycleState::Registered,
             generation: initial_generation,
@@ -409,34 +428,88 @@ impl ManagedWorker {
             return Err(SupervisorError::Ipc(error));
         }
 
-        if self.lifecycle_state == WorkerLifecycleState::Starting
-            || self.lifecycle_state == WorkerLifecycleState::Recovering
-        {
-            if envelope.kind != "ready" {
-                return Err(SupervisorError::HandshakeRejected(
-                    "Worker sent application traffic before READY".to_owned(),
-                ));
-            }
-            if envelope.correlation_id.as_deref() != self.initialize_correlation_id.as_deref()
-                || self.initialize_correlation_id.is_none()
-            {
-                return Err(SupervisorError::HandshakeRejected(
-                    "READY is not correlated to the initial initialize request".to_owned(),
-                ));
-            }
-            let ready = WorkerReady::parse(&envelope.payload)
-                .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
-            self.spec
-                .expected_identity
-                .verify_ready(&envelope.worker_id, &ready)
-                .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
-            self.transition_to(WorkerLifecycleState::Ready)?;
-            self.startup_deadline = None;
-            self.next_heartbeat_at = Some(Instant::now() + DEFAULT_HEARTBEAT_INTERVAL);
-        } else if envelope.kind == "ready" {
+        if envelope.kind == "error" && self.startup_phase != StartupPhase::Complete {
             return Err(SupervisorError::HandshakeRejected(
-                "duplicate or unsolicited READY message".to_owned(),
+                "Worker rejected a startup lifecycle request".to_owned(),
             ));
+        }
+
+        match self.startup_phase {
+            StartupPhase::AwaitInitialize => {
+                if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref() {
+                    return Err(SupervisorError::HandshakeRejected(
+                        "initialize response correlation mismatch".to_owned(),
+                    ));
+                }
+                match envelope.kind.as_str() {
+                    // Existing C Workers use initialized/configured/status(RUNNING).
+                    // The executable digest and immutable scope are verified by
+                    // the trusted registry before spawn; this confirms IPC v1.
+                    "initialized" => {
+                        let protocol = envelope.payload.get("protocol").and_then(serde_json::Value::as_str);
+                        let version = envelope.payload.get("version").and_then(serde_json::Value::as_u64);
+                        if protocol != Some("avic.driver.ipc") || version != Some(1) {
+                            return Err(SupervisorError::HandshakeRejected(
+                                "initialized response contract/version mismatch".to_owned(),
+                            ));
+                        }
+                    }
+                    // New workers may additionally attest their complete runtime identity.
+                    "ready" => {
+                        let ready = WorkerReady::parse(&envelope.payload)
+                            .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
+                        self.spec.expected_identity.verify_ready(&envelope.worker_id, &ready)
+                            .map_err(|error| SupervisorError::HandshakeRejected(format!("{error:?}")))?;
+                    }
+                    _ => return Err(SupervisorError::HandshakeRejected(
+                        "Worker did not acknowledge initialize".to_owned(),
+                    )),
+                }
+                if self.lifecycle_state == WorkerLifecycleState::Starting
+                    || self.lifecycle_state == WorkerLifecycleState::Recovering
+                {
+                    self.transition_to(WorkerLifecycleState::Ready)?;
+                }
+                self.startup_phase = StartupPhase::NeedConfigure;
+                self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
+            }
+            StartupPhase::AwaitConfigure => {
+                if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref()
+                    || envelope.kind != "configured"
+                {
+                    return Err(SupervisorError::HandshakeRejected(
+                        "Worker did not acknowledge configure".to_owned(),
+                    ));
+                }
+                self.startup_phase = StartupPhase::NeedStart;
+                self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
+            }
+            StartupPhase::AwaitStart => {
+                if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref()
+                    || envelope.kind != "status"
+                    || envelope.payload.get("state").and_then(serde_json::Value::as_str) != Some("RUNNING")
+                {
+                    return Err(SupervisorError::HandshakeRejected(
+                        "Worker did not confirm RUNNING after start".to_owned(),
+                    ));
+                }
+                self.started = true;
+                self.startup_phase = StartupPhase::Complete;
+                self.startup_deadline = None;
+                self.next_heartbeat_at = Some(Instant::now() + DEFAULT_HEARTBEAT_INTERVAL);
+            }
+            StartupPhase::NeedInitialize | StartupPhase::NeedConfigure | StartupPhase::NeedStart => {
+                return Err(SupervisorError::HandshakeRejected(
+                    "Worker sent an unsolicited message during startup transition".to_owned(),
+                ));
+            }
+            StartupPhase::Complete => {
+                if envelope.kind == "ready" {
+                    return Err(SupervisorError::HandshakeRejected(
+                        "duplicate or unsolicited READY message".to_owned(),
+                    ));
+                }
+            }
         }
 
         if let Some(correlation_id) = envelope.correlation_id.as_ref() {
@@ -648,7 +721,9 @@ impl ManagedWorker {
         match self.child.try_wait().map_err(SupervisorError::Wait)? {
             None => {
                 let state = match self.lifecycle_state {
-                    WorkerLifecycleState::Ready => WorkerState::Ready,
+                    WorkerLifecycleState::Ready => {
+                        if self.started { WorkerState::Running } else { WorkerState::Ready }
+                    },
                     WorkerLifecycleState::Backoff => WorkerState::Backoff,
                     _ => WorkerState::Starting,
                 };
@@ -777,10 +852,8 @@ impl ManagedWorker {
             return Ok(None);
         }
 
-        let startup_expired = self.lifecycle_state == WorkerLifecycleState::Starting
-            && self
-                .startup_deadline
-                .is_some_and(|deadline| deadline <= now);
+        let startup_expired = self.startup_phase != StartupPhase::Complete
+            && self.startup_deadline.is_some_and(|deadline| deadline <= now);
         let heartbeat_expired = self.heartbeat_correlation_id.as_ref().is_some_and(|id| {
             self.outstanding_requests
                 .get(id)
@@ -888,6 +961,9 @@ impl ManagedWorker {
                 self.next_heartbeat_at = None;
                 self.last_heartbeat_ack_at = None;
                 self.initialize_correlation_id = None;
+                self.startup_phase = StartupPhase::NeedInitialize;
+                self.startup_correlation_id = None;
+                self.started = false;
                 self.stderr_tail = io.stderr_tail;
                 self.last_exit = None;
                 self.next_restart_at = None;
@@ -1394,10 +1470,63 @@ impl WorkerSupervisor {
         let id = spec.id.clone();
         let initial_generation = WorkerGeneration::new(((self.supervisor_epoch as u64) << 32) | 1)
             .ok_or_else(|| SupervisorError::Ipc("invalid initial worker generation".to_owned()))?;
-        let mut worker = ManagedWorker::spawn(spec, initial_generation)?;
-        let status = worker.status()?;
-        self.workers.insert(id, worker);
-        Ok(status)
+        let worker = ManagedWorker::spawn(spec, initial_generation)?;
+        self.workers.insert(id.clone(), worker);
+        if let Err(error) = self.advance_worker_startup(&id) {
+            if let Some(mut worker) = self.workers.remove(&id) {
+                let _ = worker.stop();
+            }
+            return Err(error);
+        }
+        self.status(&id)
+    }
+
+    fn advance_worker_startup(&mut self, id: &str) -> Result<(), SupervisorError> {
+        let (phase, payload, generation, sequence, scope) = {
+            let worker = self.workers.get(id).ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            let payload = match worker.startup_phase {
+                StartupPhase::NeedInitialize => serde_json::json!({}),
+                StartupPhase::NeedConfigure => worker.spec.initial_config.clone(),
+                StartupPhase::NeedStart => serde_json::json!({}),
+                _ => return Ok(()),
+            };
+            (worker.startup_phase, payload, worker.generation.value(),
+             worker.outbound_sequence.checked_add(1).ok_or_else(|| {
+                 SupervisorError::Ipc("Worker startup sequence exhausted".to_owned())
+             })?, worker.spec.expected_scope.clone())
+        };
+        let kind = match phase {
+            StartupPhase::NeedInitialize => "initialize",
+            StartupPhase::NeedConfigure => "configure",
+            StartupPhase::NeedStart => "start",
+            _ => return Ok(()),
+        };
+        let seed = format!("startup:{id}:{generation}:{sequence}:{kind}");
+        let message_id = deterministic_uuid(&seed);
+        let envelope = serde_json::json!({
+            "contract":"avic.driver.ipc", "version":1, "message_id":message_id,
+            "kind":kind, "installation_id":scope.installation_id,
+            "project_id":scope.project_id, "station_id":scope.station_id,
+            "driver_instance_id":scope.driver_instance_id, "worker_id":scope.worker_id,
+            "generation":generation, "sequence":sequence, "sent_at":utc_rfc3339_now(),
+            "correlation_id":null, "payload":payload
+        });
+        let body = serde_json::to_vec(&envelope)
+            .map_err(|error| SupervisorError::Ipc(format!("startup request serialization failed: {error}")))?;
+        self.enqueue_frame(id, &body, DEFAULT_SEND_TIMEOUT)?;
+        let worker = self.workers.get_mut(id).ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        worker.startup_phase = match phase {
+            StartupPhase::NeedInitialize => {
+                worker.initialize_correlation_id = Some(message_id.clone());
+                StartupPhase::AwaitInitialize
+            }
+            StartupPhase::NeedConfigure => StartupPhase::AwaitConfigure,
+            StartupPhase::NeedStart => StartupPhase::AwaitStart,
+            _ => phase,
+        };
+        worker.startup_correlation_id = Some(message_id);
+        worker.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
+        Ok(())
     }
 
     pub fn status(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
@@ -1644,6 +1773,12 @@ impl WorkerSupervisor {
         let mut events = Vec::new();
 
         for id in ids {
+            if let Err(error) = self.advance_worker_startup(&id) {
+                events.push(WatchdogEvent {
+                    worker_id: id.clone(), action: WatchdogAction::Fault,
+                    detail: Some(format!("Worker startup transition failed: {error}")),
+                });
+            }
             let Some(worker) = self.workers.get_mut(&id) else {
                 continue;
             };
@@ -1734,6 +1869,7 @@ impl WorkerSupervisor {
                 return Err(SupervisorError::UnknownWorker(id.to_owned()));
             };
             if worker.lifecycle_state != WorkerLifecycleState::Ready
+                || !worker.started
                 || worker.heartbeat_correlation_id.is_some()
                 || worker
                     .next_heartbeat_at
@@ -2117,6 +2253,7 @@ mod tests {
                 capabilities: ["test.echo".to_owned()].into_iter().collect(),
             },
             args,
+            initial_config: serde_json::json!({}),
             restart: RestartPolicy {
                 max_restarts: 1,
                 initial_backoff: Duration::from_millis(10),
