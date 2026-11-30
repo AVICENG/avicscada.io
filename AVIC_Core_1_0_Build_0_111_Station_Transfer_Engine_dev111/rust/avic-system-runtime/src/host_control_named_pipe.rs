@@ -21,22 +21,20 @@ use std::thread;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING,
-    ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
-    WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
-use windows_sys::Win32::Security::{
-    GetTokenInformation, OpenThreadToken, RevertToSelf, SECURITY_ATTRIBUTES,
-    TOKEN_QUERY, TOKEN_USER, TokenUser,
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
 };
 #[cfg(test)]
 use windows_sys::Win32::Security::OpenProcessToken;
-use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+use windows_sys::Win32::Security::{
+    GetTokenInformation, OpenThreadToken, RevertToSelf, TokenUser, SECURITY_ATTRIBUTES,
+    TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
 };
-use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
     PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
@@ -44,9 +42,9 @@ use windows_sys::Win32::System::Pipes::{
 #[cfg(test)]
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentThread, SetEvent, WaitForMultipleObjects,
-    WaitForSingleObject,
+    CreateEventW, GetCurrentThread, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
 const SDDL_REVISION_1: u32 = 1;
@@ -72,24 +70,42 @@ impl NamedPipeHostControlConfig {
     fn validate(&self) -> io::Result<()> {
         const PREFIX: &str = r"\\.\pipe\avic-runtime-host-";
         let suffix = self.pipe_name.strip_prefix(PREFIX).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "pipe name must use the local AVIC Runtime Host prefix")
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "pipe name must use the local AVIC Runtime Host prefix",
+            )
         })?;
         if suffix.is_empty()
             || suffix.len() > 96
-            || !suffix.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+            || !suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
         {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "pipe name suffix is invalid"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "pipe name suffix is invalid",
+            ));
         }
-        if !valid_sid(&self.host_sid) || self.allowed_client_sids.is_empty()
+        if !valid_sid(&self.host_sid)
+            || self.allowed_client_sids.is_empty()
             || self.allowed_client_sids.iter().any(|sid| !valid_sid(sid))
         {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Host and client SID allowlists must contain valid S-1-... identifiers"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Host and client SID allowlists must contain valid S-1-... identifiers",
+            ));
         }
         if !(1..=MAX_CONNECTION_WORKERS).contains(&self.connection_workers) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "named-pipe worker count is outside 1..=16"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "named-pipe worker count is outside 1..=16",
+            ));
         }
         if self.request_timeout.is_zero() || self.request_timeout > Duration::from_secs(30) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "named-pipe request timeout must be in 1ms..=30s"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "named-pipe request timeout must be in 1ms..=30s",
+            ));
         }
         Ok(())
     }
@@ -110,7 +126,9 @@ fn valid_sid(value: &str) -> bool {
         && value.len() >= 7
         && value.len() <= 184
         && value.is_ascii()
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 pub struct NamedPipeHostControlServer {
@@ -131,11 +149,7 @@ impl NamedPipeHostControlServer {
     }
 
     /// Run a fixed number of overlapped pipe instances until shutdown.
-    pub fn run(
-        mut self,
-        client: HostControlClient,
-        shutdown: Arc<AtomicBool>,
-    ) -> io::Result<()> {
+    pub fn run(mut self, client: HostControlClient, shutdown: Arc<AtomicBool>) -> io::Result<()> {
         let shutdown_event = create_event()?;
         let shutdown_handle = shutdown_event.as_raw_handle() as HANDLE;
         let (failure_tx, failure_rx) = mpsc::channel::<io::Error>();
@@ -197,7 +211,10 @@ impl NamedPipeHostControlServer {
             match failure_rx.try_recv() {
                 Ok(error) => break Err(error),
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    break Err(io::Error::new(io::ErrorKind::BrokenPipe, "all named-pipe workers stopped"));
+                    break Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "all named-pipe workers stopped",
+                    ));
                 }
                 Err(mpsc::TryRecvError::Empty) => thread::sleep(SHUTDOWN_POLL_INTERVAL),
             }
@@ -227,7 +244,11 @@ fn create_pipe_instance(
     first_instance: bool,
 ) -> io::Result<OwnedHandle> {
     let pipe_name: Vec<u16> = config.pipe_name.encode_utf16().chain(Some(0)).collect();
-    let sddl: Vec<u16> = config.security_sddl().encode_utf16().chain(Some(0)).collect();
+    let sddl: Vec<u16> = config
+        .security_sddl()
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
     let mut descriptor = ptr::null_mut();
     let converted = unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -281,23 +302,26 @@ fn connection_worker(
     while !shutdown.load(Ordering::Acquire) {
         match connect_pipe(pipe_handle, shutdown_event) {
             Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::Interrupted && shutdown.load(Ordering::Acquire) => {
+            Err(error)
+                if error.kind() == io::ErrorKind::Interrupted
+                    && shutdown.load(Ordering::Acquire) =>
+            {
                 return Ok(());
             }
             Err(error) => return Err(error),
         }
 
         let authorized = match impersonated_client_sid(pipe_handle) {
-            Ok(sid) => config.allowed_client_sids.iter().any(|allowed| allowed.eq_ignore_ascii_case(&sid)),
+            Ok(sid) => config
+                .allowed_client_sids
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(&sid)),
             Err(_) => false,
         };
         if authorized {
-            if let Err(error) = serve_one_request(
-                pipe_handle,
-                shutdown_event,
-                &client,
-                config.request_timeout,
-            ) {
+            if let Err(error) =
+                serve_one_request(pipe_handle, shutdown_event, &client, config.request_timeout)
+            {
                 if !matches!(
                     error.kind(),
                     io::ErrorKind::TimedOut
@@ -378,8 +402,12 @@ fn serve_one_request(
             }
         }
         Err(HostControlSubmitError::QueueFull) => error_response(&request_id, "host_busy"),
-        Err(HostControlSubmitError::ServiceStopped) => error_response(&request_id, "host_unavailable"),
-        Err(HostControlSubmitError::EmptyFrame | HostControlSubmitError::FrameTooLarge) => return Ok(()),
+        Err(HostControlSubmitError::ServiceStopped) => {
+            error_response(&request_id, "host_unavailable")
+        }
+        Err(HostControlSubmitError::EmptyFrame | HostControlSubmitError::FrameTooLarge) => {
+            return Ok(())
+        }
     };
 
     let mut io = PipeDeadlineIo {
@@ -423,17 +451,12 @@ fn impersonated_client_sid(pipe: HANDLE) -> io::Result<String> {
 
 fn token_user_sid_string(token: HANDLE) -> io::Result<String> {
     let mut required = 0u32;
-    unsafe {
-        GetTokenInformation(
-            token,
-            TokenUser,
-            ptr::null_mut(),
-            0,
-            &mut required,
-        )
-    };
+    unsafe { GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut required) };
     if required == 0 || required > 64 * 1024 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid TOKEN_USER size"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid TOKEN_USER size",
+        ));
     }
     let words = (required as usize).div_ceil(std::mem::size_of::<usize>());
     let mut storage = vec![0usize; words];
@@ -483,9 +506,15 @@ fn wait_overlapped(
                         CancelIoEx(pipe, overlapped);
                         WaitForSingleObject(event, u32::MAX);
                     }
-                    return Err(io::Error::new(io::ErrorKind::TimedOut, "named-pipe request deadline exceeded"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "named-pipe request deadline exceeded",
+                    ));
                 }
-                remaining.as_millis().saturating_add(1).min(u32::MAX as u128 - 1) as u32
+                remaining
+                    .as_millis()
+                    .saturating_add(1)
+                    .min(u32::MAX as u128 - 1) as u32
             }
             None => u32::MAX,
         };
@@ -502,14 +531,20 @@ fn wait_overlapped(
                 CancelIoEx(pipe, overlapped);
                 WaitForSingleObject(event, u32::MAX);
             }
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "Runtime Host is shutting down"));
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Runtime Host is shutting down",
+            ));
         }
         if result == WAIT_TIMEOUT {
             unsafe {
                 CancelIoEx(pipe, overlapped);
                 WaitForSingleObject(event, u32::MAX);
             }
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "named-pipe request deadline exceeded"));
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "named-pipe request deadline exceeded",
+            ));
         }
         return Err(io::Error::last_os_error());
     }
@@ -548,8 +583,14 @@ fn read_pipe(
     if error != ERROR_IO_PENDING {
         return Err(io::Error::from_raw_os_error(error as i32));
     }
-    wait_overlapped(pipe, &mut overlapped, event_handle, shutdown_event, Some(deadline))
-        .map(|count| count as usize)
+    wait_overlapped(
+        pipe,
+        &mut overlapped,
+        event_handle,
+        shutdown_event,
+        Some(deadline),
+    )
+    .map(|count| count as usize)
 }
 
 fn write_pipe(
@@ -640,12 +681,16 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        format!(r"\\.\pipe\avic-runtime-host-test-{}-{nonce}", std::process::id())
+        format!(
+            r"\\.\pipe\avic-runtime-host-test-{}-{nonce}",
+            std::process::id()
+        )
     }
 
     fn open_pipe(name: &str) -> io::Result<File> {
         let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
-        let available = unsafe { windows_sys::Win32::System::Pipes::WaitNamedPipeW(wide.as_ptr(), 2000) };
+        let available =
+            unsafe { windows_sys::Win32::System::Pipes::WaitNamedPipeW(wide.as_ptr(), 2000) };
         if available == 0 {
             return Err(io::Error::last_os_error());
         }
@@ -671,7 +716,8 @@ mod tests {
     fn first_pipe_instance_prevents_name_precreation() {
         let name = unique_pipe_name();
         let sid = current_process_sid().unwrap();
-        let server = NamedPipeHostControlServer::bind(config(name.clone(), vec![sid.clone()])).unwrap();
+        let server =
+            NamedPipeHostControlServer::bind(config(name.clone(), vec![sid.clone()])).unwrap();
         let second = NamedPipeHostControlServer::bind(config(name, vec![sid]));
         assert!(second.is_err());
         drop(server);
@@ -718,7 +764,9 @@ mod tests {
         if host_sid == "S-1-5-18" {
             return;
         }
-        let server = NamedPipeHostControlServer::bind(config(name.clone(), vec!["S-1-5-18".to_string()])).unwrap();
+        let server =
+            NamedPipeHostControlServer::bind(config(name.clone(), vec!["S-1-5-18".to_string()]))
+                .unwrap();
         let runtime = crate::host_control_runtime::HostControlRuntime::start(|| {
             Ok(crate::WorkerSupervisor::new())
         })
