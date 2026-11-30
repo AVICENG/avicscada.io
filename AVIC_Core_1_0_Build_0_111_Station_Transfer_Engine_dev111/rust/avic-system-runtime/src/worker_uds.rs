@@ -1190,7 +1190,8 @@ mod tests {
         sender.join().unwrap();
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();
-    }    
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn c_uds_client_interoperates_with_rust_worker_endpoint_end_to_end() {
@@ -1198,19 +1199,15 @@ mod tests {
             test_complete_evidence, DriverAdmissionGate, DriverProtocol,
         };
         use crate::station_runtime::{PointQuality, StationRuntime};
-        use crate::worker_ingress::{
-            WorkerIngressLimits, WorkerLaneLimits, WorkerPublishOutcome,
-        };
+        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits, WorkerPublishOutcome};
         use std::io::{BufRead, BufReader, Read, Write};
         use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};
 
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let sdk = manifest.join("../../native-workers/worker-data-plane-v1");
-        let executable = std::env::temp_dir().join(format!(
-            "avic-c-uds-e2e-{}",
-            std::process::id()
-        ));
+        let executable =
+            std::env::temp_dir().join(format!("avic-c-uds-e2e-{}", std::process::id()));
         let compile = Command::new("cc")
             .arg("-std=c11")
             .arg("-Wall")
@@ -1285,8 +1282,7 @@ mod tests {
 
         writeln!(child.stdin.as_mut().unwrap(), "go").unwrap();
         drop(child.stdin.take());
-        let (actual, header, _, count) =
-            endpoint.receive_and_enqueue(&mut hub, 100, 101).unwrap();
+        let (actual, header, _, count) = endpoint.receive_and_enqueue(&mut hub, 100, 101).unwrap();
         let mut child_output = String::new();
         reader.read_to_string(&mut child_output).unwrap();
         let exit = child.wait().unwrap();
@@ -1317,5 +1313,4 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
         let _ = fs::remove_file(executable);
     }
-
 }
