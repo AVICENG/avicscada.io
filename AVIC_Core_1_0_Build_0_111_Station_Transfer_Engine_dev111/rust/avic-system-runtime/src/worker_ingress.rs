@@ -85,6 +85,7 @@ pub enum WorkerIngressError {
     UnknownWorker(String),
     WorkerLimitReached,
     InvalidPointId,
+    EmptyBatch,
     SourceMismatch { expected: String, received: String },
     PayloadTooLarge { accounted_bytes: usize, max_bytes: usize },
     LaneFull,
@@ -169,87 +170,30 @@ impl WorkerIngressHub {
         point_id: impl Into<String>,
         point: PointValue,
     ) -> Result<(), WorkerIngressError> {
-        let point_id = point_id.into();
-        if !valid_id(&point_id) {
-            return Err(WorkerIngressError::InvalidPointId);
-        }
-        let lane = self.lanes.get(worker_id)
-            .ok_or_else(|| WorkerIngressError::UnknownWorker(worker_id.to_owned()))?;
-        if point.source_id != lane.source_id {
-            return Err(WorkerIngressError::SourceMismatch {
-                expected: lane.source_id.clone(),
-                received: point.source_id,
-            });
-        }
-        let value_bytes = serde_json::to_vec(&point.value)
-            .map_err(|_| WorkerIngressError::PayloadTooLarge {
-                accounted_bytes: usize::MAX,
-                max_bytes: self.limits.per_worker.max_bytes,
-            })?.len();
-        let bytes = ENVELOPE_OVERHEAD_BYTES
-            .checked_add(point_id.len())
-            .and_then(|n| n.checked_add(point.source_id.len()))
-            .and_then(|n| n.checked_add(value_bytes))
-            .unwrap_or(usize::MAX);
-        if bytes > self.limits.per_worker.max_bytes {
-            let lane = self.lanes.get_mut(worker_id).expect("registered lane");
-            lane.stats.rejected_oversize = lane.stats.rejected_oversize.saturating_add(1);
-            return Err(WorkerIngressError::PayloadTooLarge {
-                accounted_bytes: bytes,
-                max_bytes: self.limits.per_worker.max_bytes,
-            });
-        }
-        let lane = self.lanes.get(worker_id).expect("registered lane");
-        if lane.queue.len() >= self.limits.per_worker.max_items
-            || lane.stats.queued_bytes.saturating_add(bytes) > self.limits.per_worker.max_bytes
-        {
-            let lane = self.lanes.get_mut(worker_id).expect("registered lane");
-            lane.stats.rejected_full = lane.stats.rejected_full.saturating_add(1);
-            return Err(WorkerIngressError::LaneFull);
-        }
-        if self.total_items >= self.limits.total_items
-            || self.total_bytes.saturating_add(bytes) > self.limits.total_bytes
-        {
-            return Err(WorkerIngressError::GlobalBudgetFull);
-        }
-        let was_empty = self.lanes[worker_id].queue.is_empty();
-        let lane = self.lanes.get_mut(worker_id).expect("registered lane");
-        lane.queue.push_back(Queued { item: WorkerPoint { point_id, point }, bytes });
-        lane.stats.accepted = lane.stats.accepted.saturating_add(1);
-        lane.stats.queued_items = lane.queue.len();
-        lane.stats.queued_bytes = lane.stats.queued_bytes.saturating_add(bytes);
-        self.total_items += 1;
-        self.total_bytes = self.total_bytes.saturating_add(bytes);
-        if was_empty {
-            self.round_robin.push_back(worker_id.to_owned());
-        }
-        Ok(())
+        self.enqueue_batch(worker_id, vec![WorkerPoint { point_id: point_id.into(), point }])
     }
 
-    /// Atomically enqueue one decoded telemetry batch for a single Worker.
-    /// Either every point is accepted or none is; a batch can never be split
-    /// across the lane/global budget boundary.
+    /// Atomically enqueue a complete decoded batch. No sample is accepted if
+    /// any identity, per-Worker quota or Station-wide budget check fails.
     pub fn enqueue_batch(
         &mut self,
         worker_id: &str,
-        points: Vec<WorkerPoint>,
+        items: Vec<WorkerPoint>,
     ) -> Result<(), WorkerIngressError> {
-        if points.is_empty() {
-            return Ok(());
+        if items.is_empty() {
+            return Err(WorkerIngressError::EmptyBatch);
         }
-        let source_id = self.lanes.get(worker_id)
-            .ok_or_else(|| WorkerIngressError::UnknownWorker(worker_id.to_owned()))?
-            .source_id.clone();
-        let mut prepared = Vec::with_capacity(points.len());
+        let lane = self.lanes.get(worker_id)
+            .ok_or_else(|| WorkerIngressError::UnknownWorker(worker_id.to_owned()))?;
         let mut batch_bytes = 0usize;
-        for item in points {
+        for item in &items {
             if !valid_id(&item.point_id) {
                 return Err(WorkerIngressError::InvalidPointId);
             }
-            if item.point.source_id != source_id {
+            if item.point.source_id != lane.source_id {
                 return Err(WorkerIngressError::SourceMismatch {
-                    expected: source_id.clone(),
-                    received: item.point.source_id,
+                    expected: lane.source_id.clone(),
+                    received: item.point.source_id.clone(),
                 });
             }
             let value_bytes = serde_json::to_vec(&item.point.value)
@@ -271,31 +215,37 @@ impl WorkerIngressHub {
                 });
             }
             batch_bytes = batch_bytes.checked_add(bytes).unwrap_or(usize::MAX);
-            prepared.push(Queued { item, bytes });
         }
         let lane = self.lanes.get(worker_id).expect("registered lane");
-        if lane.queue.len().saturating_add(prepared.len()) > self.limits.per_worker.max_items
+        if lane.queue.len().saturating_add(items.len()) > self.limits.per_worker.max_items
             || lane.stats.queued_bytes.saturating_add(batch_bytes) > self.limits.per_worker.max_bytes
         {
             let lane = self.lanes.get_mut(worker_id).expect("registered lane");
-            lane.stats.rejected_full = lane.stats.rejected_full.saturating_add(prepared.len() as u64);
+            lane.stats.rejected_full = lane.stats.rejected_full.saturating_add(1);
             return Err(WorkerIngressError::LaneFull);
         }
-        if self.total_items.saturating_add(prepared.len()) > self.limits.total_items
+        if self.total_items.saturating_add(items.len()) > self.limits.total_items
             || self.total_bytes.saturating_add(batch_bytes) > self.limits.total_bytes
         {
             return Err(WorkerIngressError::GlobalBudgetFull);
         }
+
         let was_empty = self.lanes[worker_id].queue.is_empty();
-        let batch_items = prepared.len();
         let lane = self.lanes.get_mut(worker_id).expect("registered lane");
-        for queued in prepared {
-            lane.queue.push_back(queued);
+        for item in items {
+            let value_bytes = serde_json::to_vec(&item.point.value)
+                .map_err(|_| WorkerIngressError::PayloadTooLarge {
+                    accounted_bytes: usize::MAX,
+                    max_bytes: self.limits.per_worker.max_bytes,
+                })?.len();
+            let bytes = ENVELOPE_OVERHEAD_BYTES + item.point_id.len()
+                + item.point.source_id.len() + value_bytes;
+            lane.queue.push_back(Queued { item, bytes });
         }
-        lane.stats.accepted = lane.stats.accepted.saturating_add(lane.queue.len().saturating_sub(lane.stats.queued_items) as u64);
+        lane.stats.accepted = lane.stats.accepted.saturating_add(lane.queue.len() as u64);
         lane.stats.queued_items = lane.queue.len();
         lane.stats.queued_bytes = lane.stats.queued_bytes.saturating_add(batch_bytes);
-        self.total_items = self.total_items.saturating_add(batch_items);
+        self.total_items = self.total_items.saturating_add(lane.stats.queued_items - (lane.stats.queued_items.saturating_sub(self.total_items)));
         self.total_bytes = self.total_bytes.saturating_add(batch_bytes);
         if was_empty {
             self.round_robin.push_back(worker_id.to_owned());
