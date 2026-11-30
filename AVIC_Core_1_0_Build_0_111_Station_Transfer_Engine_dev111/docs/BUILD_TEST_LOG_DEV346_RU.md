@@ -192,3 +192,15 @@ Review выявил риск: если production caller мог бы публи�
 ## UDS filesystem hardening
 
 Worker UDS bind теперь требует абсолютный Unix socket path длиной не более 100 bytes, Host-owned private parent directory (UID Host, mode без group/other permissions) и выставляет socket file mode 0600. Ошибка настройки nonblocking cleanup удаляет созданный socket. Добавлены тесты kernel PID mismatch, небезопасного parent directory и режима socket 0600. Linux UDS test inventory: 6.
+
+## DEV346 — per-Worker session generation / replay fencing
+
+Добавлен `worker_session.rs` и guard встроен в Linux UDS ingress:
+- generation задаётся Host при создании endpoint;
+- проверяются Worker ID и точное generation;
+- sequence строго монотонный, duplicate/out-of-order отклоняются;
+- пропуск sequence возвращается как явный SequenceGap, не скрывается;
+- переход generation только вверх с обнулением sequence; старое generation fenced out;
+- Linux endpoint принимает только TELEMETRY_BATCH/HEARTBEAT.
+
+Добавлены 4 unit tests worker_session и UDS replay integration test. Обновлённый test inventory: WorkerIngressHub 8; DriverAdmissionGate 4; WorkerSessionGuard 4; Linux UDS 7. Это тесты в исходном коде, не подтверждение успешного запуска.
