@@ -1190,5 +1190,132 @@ mod tests {
         sender.join().unwrap();
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();
+    }    
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn c_uds_client_interoperates_with_rust_worker_endpoint_end_to_end() {
+        use crate::driver_admission::{
+            test_complete_evidence, DriverAdmissionGate, DriverProtocol,
+        };
+        use crate::station_runtime::{PointQuality, StationRuntime};
+        use crate::worker_ingress::{
+            WorkerIngressLimits, WorkerLaneLimits, WorkerPublishOutcome,
+        };
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::{Command, Stdio};
+
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let sdk = manifest.join("../../native-workers/worker-data-plane-v1");
+        let executable = std::env::temp_dir().join(format!(
+            "avic-c-uds-e2e-{}",
+            std::process::id()
+        ));
+        let compile = Command::new("cc")
+            .arg("-std=c11")
+            .arg("-Wall")
+            .arg("-Wextra")
+            .arg("-Wpedantic")
+            .arg("-Werror")
+            .arg("-I")
+            .arg(sdk.join("include"))
+            .arg("-I")
+            .arg(sdk.join("transport"))
+            .arg("-o")
+            .arg(&executable)
+            .arg(sdk.join("tests/rust_uds_e2e_client.c"))
+            .arg(sdk.join("src/avic_worker_data_v1.c"))
+            .arg(sdk.join("transport/avic_worker_uds_client.c"))
+            .output()
+            .expect("invoke the platform C compiler for the C/Rust transport test");
+        assert!(
+            compile.status.success(),
+            "C helper compile failed: {}",
+            String::from_utf8_lossy(&compile.stderr)
+        );
+
+        let dir = private_test_dir("c-rust-e2e");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let path = dir.join("bacnet-a.sock");
+        let mut child = Command::new(&executable)
+            .arg(&path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start the C Worker Data Plane client");
+        let stdout = child.stdout.take().unwrap();
+        let mut reader = BufReader::new(stdout);
+        let mut pid_line = String::new();
+        reader.read_line(&mut pid_line).unwrap();
+        let client_pid: u32 = pid_line.trim().parse().unwrap();
+
+        let peer = PeerIdentity {
+            pid: client_pid,
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let endpoint = WorkerUdsEndpoint::bind(
+            &path,
+            "bacnet-a",
+            "trusted:bacnet-site-a",
+            peer,
+            1,
+            Duration::from_secs(3),
+        )
+        .unwrap();
+        let mut hub = WorkerIngressHub::new(WorkerIngressLimits {
+            max_workers: 2,
+            per_worker: WorkerLaneLimits {
+                max_items: 4,
+                max_bytes: 4096,
+            },
+            total_items: 8,
+            total_bytes: 8192,
+        })
+        .unwrap();
+        let approval = DriverAdmissionGate::evaluate(
+            "bacnet-a",
+            DriverProtocol::BacnetIp,
+            test_complete_evidence(),
+        )
+        .unwrap();
+        hub.register_worker(approval, "trusted:bacnet-site-a")
+            .unwrap();
+
+        writeln!(child.stdin.as_mut().unwrap(), "go").unwrap();
+        drop(child.stdin.take());
+        let (actual, header, _, count) =
+            endpoint.receive_and_enqueue(&mut hub, 100, 101).unwrap();
+        let mut child_output = String::new();
+        reader.read_to_string(&mut child_output).unwrap();
+        let exit = child.wait().unwrap();
+        assert!(exit.success(), "C client failed: {child_output}");
+        assert_eq!(child_output.trim(), "0 0");
+        assert_eq!(actual, peer);
+        assert_eq!(header.worker_id, "bacnet-a");
+        assert_eq!(header.correlation_id, 77);
+        assert_eq!(count, 1);
+        assert_eq!(hub.stats().queued_items, 1);
+
+        let mut runtime = StationRuntime::new("site-a", 1).unwrap();
+        runtime.start().unwrap();
+        assert_eq!(
+            hub.publish_next(&mut runtime),
+            WorkerPublishOutcome::Published {
+                worker_id: "bacnet-a".into()
+            }
+        );
+        let point = runtime.point_snapshot("ahu.supply_temp").unwrap();
+        assert_eq!(point.source_id, "trusted:bacnet-site-a");
+        assert_eq!(point.generation, 1);
+        assert_eq!(point.receive_timestamp_ns, 100);
+        assert_eq!(point.server_timestamp_ns, 101);
+        assert_eq!(point.quality, PointQuality::Good);
+
+        drop(endpoint);
+        fs::remove_dir_all(dir).unwrap();
+        let _ = fs::remove_file(executable);
     }
+
 }
