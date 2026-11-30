@@ -181,3 +181,10 @@ Windows Named Pipe transport с проверкой TokenUser/ACL остаётс�
 `WorkerUdsEndpoint` теперь принимает `source_id` из доверенной конфигурации Host при bind и предоставляет `receive_telemetry_batch(receive_ns, server_ns)`: после kernel PID/UID/GID authentication, Worker ID check, generation/sequence guard и frame validation он декодирует TELEMETRY_BATCH через strict codec. Декодер получает source_id из endpoint, generation из проверенного frame и timestamps от Host caller; Worker payload не может подменить эти значения.
 
 Добавлен Linux integration test на реальный UDS socket: frame проходит kernel peer validation, затем payload decoding и получает Host-bound source_id/generation. Это завершает локальный one-frame receive/decode slice, но не полный Worker loop: ещё нет Supervisor Registry/PID lifecycle integration, постоянной session loop, enqueue/publish автоматизации, reconnect/backpressure и Windows transport.
+
+## Атомарный приём телеметрических batch в Worker lane
+
+- Добавлен `WorkerIngressHub::enqueue_batch`: один декодированный batch принимается целиком либо отклоняется целиком.
+- До изменения очереди проверяются все point IDs, привязка каждого source_id, индивидуальные item/byte лимиты Worker и общий бюджет станции.
+- При превышении любого лимита или ошибке источника ни одна точка из batch не попадает в очередь; частичный batch запрещён.
+- Это гарантирует атомарность admission в локальную очередь, но не end-to-end delivery: ACK/NACK, повторная передача и durable queue ещё не реализованы. До появления подтверждения приёма транспорт не может обещать отсутствие потерь при разрыве соединения.
