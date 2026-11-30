@@ -1,0 +1,39 @@
+# Build/Test Log — DEV345 Runtime Host
+
+Дата: 30.11.2026  
+Ветка: runtime/standalone-host-worker-ownership-dev345  
+Статус: implementation in progress; CI results pending.
+
+## Изменения
+
+- Добавлен отдельный Rust executable avic-runtime-host.
+- Добавлен защищённый Worker Registry с SHA-256 pin, strict schema, path confinement, executable hash check, runtime profiles и secret-field rejection.
+- Host Control API v2: StartWorker/StopWorker только по ID из доверенного реестра; v1 read-only сохранён.
+- Добавлен staged Worker startup: initialize → configure → start; handshake correlation, RUNNING confirmation и watchdog deadline.
+- Host запускает Supervisor в отдельном owner thread с durable state directory/epoch.
+- Watchdog events записываются в JSONL journal.
+- Linux UDS permission model расширена для отдельной Core group: directory 0710, socket 0660 плюс SO_PEERCRED.
+- Python Linux client получил v2 lifecycle methods и unit tests.
+- Linux signal/Windows console shutdown hooks.
+
+## Проверки
+
+- Rust Supervisor CI на актуальном HEAD: ожидается после открытия PR.
+- Core CI на актуальном HEAD: ожидается после открытия PR.
+- Локальная сборка Windows/Linux в этой сессии не заявляется.
+- End-to-end тесты с реальными C Worker binaries пока не заявляются.
+
+## Известные ограничения
+
+- Native Windows SCM service entrypoint/installer и ACL provisioning не реализованы.
+- Python Windows Named Pipe client не реализован.
+- DriverManager пока не переключён на Host Control lifecycle; существующие Python adapters всё ещё содержат process ownership/recovery.
+- Core reconnect/reconciliation и BACnet per-device Worker registry generation mapping не завершены.
+- Direct Worker ↔ Rust Station Runtime data/command plane не реализован и не заменяется Host Control proxy.
+- Worker startup handshake проверяется по существующему IPC v1 initialized/configured/status(RUNNING) либо строгому ready; реальные бинарные C Workers должны пройти parity tests.
+- Registry signature/key rotation, secret handoff и journal rotation/tamper-evidence остаются отдельными этапами.
+
+## Готовность
+
+**Статус:** Host executable/control foundation — implementation in progress.  
+**Не готово:** production service acceptance и передача process ownership всех C adapters.
