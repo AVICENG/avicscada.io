@@ -53,3 +53,43 @@
 См. также:
 - `AVIC_STATION_ARCHITECTURE_NIAGARA_ALIGNMENT_DEV342_RU.md`
 - `AVIC_STATION_MANIFEST_CAPABILITIES_DEV343_RU.md`
+
+
+## 9. Обязательная политика реализации драйверов (DEV343 amendment)
+
+Это решение владельца AVIC от 30.11.2026 и обязательное ограничение для всех следующих DEV.
+
+### 9.1. Целевая матрица реализации
+
+| Протокол / драйвер | Целевая реализация | Статус текущего кода и миграции |
+|---|---|---|
+| BACnet/IP | C Worker | C Worker существует; запуск и process/recovery ownership ещё переходно находятся в Python NativeDriverWorker/adapters |
+| Modbus TCP/RTU | C Worker | C Worker существует; запуск и process/recovery ownership ещё переходно находятся в Python NativeDriverWorker/adapters |
+| MQTT | C Worker | C Worker существует; запуск и process/recovery ownership ещё переходно находятся в Python NativeDriverWorker/adapters |
+| KNX | Исключение: Python/XKNX integration | Сохраняется отдельной реализацией; не включать в C Worker migration без нового архитектурного решения |
+
+**Правило:** все AVIC protocol drivers реализуются как C Workers, кроме KNX. Это не означает, что весь текущий lifecycle уже перенесён в Rust: на дату аудита C Worker процессы ещё запускаются через Python NativeDriverWorker, а adapter-level recovery частично дублирует перезапуск. Перенос process ownership в Rust Supervisor не завершён.
+
+### 9.2. Что помечается как переходное
+
+- `NativeDriverWorker`: LEGACY / TRANSITIONAL PROCESS LAUNCHER — NOT TARGET OWNER. Пока сохраняется для совместимости C Workers; после полной миграции запуск, stdin/stdout/stderr, process tree и shutdown принадлежат Rust Runtime Host/Supervisor.
+- `NativeWorkerPointAdapter` и Modbus adapter recovery `_ensure_worker_available()`: LEGACY / TRANSITIONAL. Запросы/преобразование/публикация могут сохраняться до согласованного cutover, но adapter не должен оставаться владельцем spawn/restart/backoff.
+- `BacnetCWorkerPointAdapter`: LEGACY / TRANSITIONAL RECOVERY. Per-device worker isolation key `(host, UDP port, device instance)` и независимые generations должны быть сохранены; recovery decisions переходят Rust Supervisor.
+- `MqttCWorkerPointAdapter`: LEGACY / TRANSITIONAL RECOVERY. Adapter restart loop, health probe и backoff не должны конкурировать с Rust Supervisor; protocol session reconnect остаётся ответственностью C Worker.
+- `DriverManagerService`: CURRENT — ENGINEERING CATALOG/INVENTORY ONLY. Не создавать Python protocol implementations, subprocess launchers, polling loops или recovery owners.
+- KNX/XKNX: EXPLICIT EXCEPTION. Не переименовывать его в C Worker и не пытаться мигрировать автоматически.
+
+### 9.3. Обязательные ограничения
+
+1. Новые production драйверы (кроме KNX) создаются как C Worker; не создавать Python альтернативы или fallback.
+2. C Worker protocol semantics не смешивать с Host Control IPC и Station Protocol.
+3. Rust Supervisor — единственный владелец C Worker process lifecycle, restart, watchdog, quarantine и generation fencing.
+4. Python Driver Manager — каталог, конфигурация, inventory и инженерные операции; не процессный supervisor.
+5. Python adapters до cutover могут быть только явно помеченным переходным compatibility layer; не добавлять им новые recovery policy.
+6. Сохранить изоляцию: Modbus/MQTT — один Worker на DriverInstance; BACnet — Worker на device key (host, UDP port, device instance), пока измерения не докажут необходимость изменения.
+7. Мигрировать по одному протоколу с parity и fault acceptance: Modbus TCP/RTU → BACnet/IP → MQTT. KNX вне этой очереди.
+8. Не объявлять драйвер мигрированным, пока Rust Host действительно запускает его C Worker, переживает рестарт Python Core, исключает дубликаты/осиротевшие процессы и проходит Linux/Windows acceptance.
+
+### 9.4. Ссылка на фактический аудит
+
+DEV340-A зафиксировал, что NativeDriverWorker использует `subprocess.Popen`, владеет pipes/reader threads/shutdown, а Modbus/BACnet/MQTT adapters содержат собственные restart/recovery механизмы. Это аудит реального текущего поведения, а не утверждение о завершённой Rust миграции. См. PR #62 и `DRIVER_MANAGER_RUST_SUPERVISOR_MIGRATION_DEV340_RU.md`.
