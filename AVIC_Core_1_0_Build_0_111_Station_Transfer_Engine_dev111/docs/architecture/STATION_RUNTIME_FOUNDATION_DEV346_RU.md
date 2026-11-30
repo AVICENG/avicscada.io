@@ -19,7 +19,9 @@
 
 В `rust/avic-system-runtime/src/station_runtime.rs` добавлен отдельный модуль Station Runtime:
 
-- явное состояние `Prepared → Running → Stopped`;
+- явное состояние `Prepared → Running → Stopped / Faulted`;
+- явный переход `Running → Faulted`, после которого публикация точек запрещена;
+- восстановление из `Stopped` или `Faulted` только через строго новое Generation с очисткой старых point values;
 - generation-aware подготовка следующего поколения только после остановки текущего;
 - single-writer API на эксклюзивном `&mut self`, без глобальной блокировки;
 - канонический PointValue v1: typed JSON value, quality, source/receive/server timestamps, source_id, generation, sequence, status_flags, schema_version;
@@ -58,7 +60,9 @@ Unit tests добавлены для:
 - stale generation rejection;
 - stale sequence rejection;
 - generation switch только после Stop и очистки старого snapshot;
-- отсутствия fabricated source timestamp.
+- отсутствия fabricated source timestamp;
+- перехода в Faulted, блокировки публикации и восстановления только с новым Generation;
+- запрета Faulted transition вне Running.
 
 Точные результаты Rust CI и Core CI фиксируются после выполнения на HEAD DEV346. До этого статус — pending, не PASS.
 
@@ -94,3 +98,15 @@ Initial CI run #310 on the first DEV346 HEAD found only Rustfmt differences in `
 - Ethernet Remote I/O и протокольные шлюзы как общий сетевой путь обеих станций; последовательный порт, доступный только одному узлу, не считается резервируемым.
 
 Это архитектурные требования, не реализованные возможности текущего DEV346 PointStore. До подключения реальных Workers и реализации HA должны быть определены версионируемые контракты, replication consistency, failure semantics и аппаратно-программные acceptance tests. Supervisor остаётся вне локального синхронного control path.
+
+
+## 9. Уточнение lifecycle: Faulted и локальное восстановление
+
+DEV346 добавляет локальную модель отказа:
+- `fault()` переводит только работающий Runtime из Running в Faulted;
+- Faulted немедленно отклоняет новые публикации PointValue;
+- подготовка следующего поколения разрешена из Stopped или Faulted, но Generation обязано строго увеличиться;
+- при подготовке нового поколения старые PointValue очищаются;
+- повторный запуск того же поколения после Faulted запрещён.
+
+Это локальный lifecycle guard. Он **не** доказывает остановку OS-процесса, не выполняет Supervisor recovery, не выдаёт HA Lease, не выполняет Fencing и не разрешает takeover физического управления. Эти действия остаются за отдельными архитектурными компонентами и контрактами.
