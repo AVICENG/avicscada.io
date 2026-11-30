@@ -1,7 +1,7 @@
 # DEV341-C — Linux Runtime Host UDS listener
 
 Дата: 30.11.2026  
-Статус: код и тесты добавлены в ветку `runtime/host-control-uds-dev341c`; CI ожидается. До завершения CI и security acceptance этап не считается принятым.
+Статус: Rust CI Linux + Windows пройден на head `6d851ea86bdff827a2241d4ec5043042e4f4aa4d`. Этап имеет зелёный cross-platform compile/test baseline, но security acceptance и интеграция с реальным Host service ещё не завершены.
 
 ## Реализовано
 
@@ -38,7 +38,9 @@
 
 ## Не реализовано / не проверено
 
-- CI для этой ветки ещё не завершён; локальный запуск не заявляется.
+- GitHub Actions run `46389096752`: Linux — 71 passed, 0 failed; Windows — 69 passed, 0 failed.
+- На обеих платформах пройдены `cargo fmt -- --check` и `cargo clippy --all-targets -- -D warnings`.
+- Это Rust CI acceptance для текущей реализации, не локальный запуск и не полная security/OS-service acceptance.
 - Windows Named Pipe, DACL и client token verification.
 - Python Core client, reconnect/backoff и inventory reconciliation.
 - systemd/Windows Service и installer provisioning.
