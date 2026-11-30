@@ -329,7 +329,7 @@ mod tests {
             gid: unsafe { libc::getegid() },
         };
         assert!(matches!(
-            WorkerUdsEndpoint::bind(&path, "worker-a", peer, 1, Duration::from_secs(1)),
+            WorkerUdsEndpoint::bind(&path, "worker-a", "source:worker-a", peer, 1, Duration::from_secs(1)),
             Err(WorkerUdsError::Io(_))
         ));
     }
@@ -340,7 +340,7 @@ mod tests {
         let dir = private_test_dir("timeout");
         let path = dir.join("bacnet-a.sock");
         let peer = PeerIdentity { pid: std::process::id(), uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() } };
-        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", peer, 1, Duration::from_millis(20)).unwrap();
+        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", "source:bacnet-a", peer, 1, Duration::from_millis(20)).unwrap();
         let started = std::time::Instant::now();
         assert_eq!(endpoint.receive_one(), Err(WorkerUdsError::AcceptTimeout));
         assert!(started.elapsed() < Duration::from_secs(1));
@@ -360,7 +360,7 @@ mod tests {
             uid: unsafe { libc::geteuid() },
             gid: unsafe { libc::getegid() },
         };
-        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", peer, 1, Duration::from_secs(2)).unwrap();
+        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", "source:bacnet-a", peer, 1, Duration::from_secs(2)).unwrap();
         let send = |socket: PathBuf| {
             thread::spawn(move || {
                 let mut stream = UnixStream::connect(socket).unwrap();
@@ -387,7 +387,7 @@ mod tests {
         let dir = private_test_dir("mismatch");
         let path = dir.join("bacnet-a.sock");
         let peer = PeerIdentity { pid: std::process::id(), uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() } };
-        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", peer, 1, Duration::from_secs(2)).unwrap();
+        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", "source:bacnet-a", peer, 1, Duration::from_secs(2)).unwrap();
         let send_path = path.clone();
         let sender = thread::spawn(move || {
             let mut stream = UnixStream::connect(send_path).unwrap();
