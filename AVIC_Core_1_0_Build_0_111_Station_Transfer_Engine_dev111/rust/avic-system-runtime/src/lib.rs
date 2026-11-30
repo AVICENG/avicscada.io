@@ -447,10 +447,10 @@ impl ManagedWorker {
                     ));
                 }
                 match envelope.kind.as_str() {
-                    // Existing C Workers use initialized/configured/status(RUNNING).
-                    // The executable digest and immutable scope are verified by
-                    // the trusted registry before spawn; this confirms IPC v1.
-                    "initialized" => {
+                    // Legacy initialized is accepted only for unregistered
+                    // compatibility/test Workers. Production registry entries
+                    // must prove their catalog identity through READY v1.
+                    "initialized" if self.spec.initial_config.is_none() => {
                         let protocol = envelope
                             .payload
                             .get("protocol")
@@ -464,6 +464,12 @@ impl ManagedWorker {
                                 "initialized response contract/version mismatch".to_owned(),
                             ));
                         }
+                    }
+                    "initialized" => {
+                        return Err(SupervisorError::HandshakeRejected(
+                            "registered Worker attempted to downgrade from READY handshake"
+                                .to_owned(),
+                        ));
                     }
                     // New workers may additionally attest their complete runtime identity.
                     "ready" => {
@@ -1546,7 +1552,10 @@ impl WorkerSupervisor {
                 .get(id)
                 .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
             let payload = match worker.startup_phase {
-                StartupPhase::NeedInitialize => serde_json::json!({}),
+                StartupPhase::NeedInitialize => serde_json::json!({
+                    "handshake_version": 1,
+                    "driver_id": worker.spec.expected_identity.driver_id.as_str(),
+                }),
                 StartupPhase::NeedConfigure => worker
                     .spec
                     .initial_config
@@ -3170,9 +3179,21 @@ mod tests {
             .startup_correlation_id
             .clone()
             .unwrap();
-        supervisor.workers.get_mut("staged-startup").unwrap()
-            .accept_inbound_frame(&make_response(1, "initialized", init_correlation,
-                serde_json::json!({"protocol":"avic.driver.ipc","version":1,"worker_version":"test"})))
+        supervisor
+            .workers
+            .get_mut("staged-startup")
+            .unwrap()
+            .accept_inbound_frame(&make_response(
+                1,
+                "ready",
+                init_correlation,
+                serde_json::json!({
+                    "driver_id": spec.expected_identity.driver_id,
+                    "package_version": spec.expected_identity.package_version,
+                    "ipc_contract_version": spec.expected_identity.ipc_contract_version,
+                    "capabilities": spec.expected_identity.capabilities,
+                }),
+            ))
             .unwrap();
         assert_eq!(
             supervisor.workers["staged-startup"].startup_phase,
