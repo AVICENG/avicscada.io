@@ -198,6 +198,7 @@ def _transfer(handle, data_or_length, *, write: bool, deadline: float) -> bytes 
             wait = kernel32.WaitForSingleObject(event, max(1, int(remaining * 1000)))
             if wait != 0:  # WAIT_OBJECT_0
                 kernel32.CancelIoEx(handle, ctypes.byref(overlapped))
+                kernel32.WaitForSingleObject(event, 0xFFFFFFFF)
                 raise TimeoutError("Runtime Host Named Pipe I/O deadline exceeded")
             if not kernel32.GetOverlappedResult(handle, ctypes.byref(overlapped), ctypes.byref(transferred), 0):
                 raise ctypes.WinError(ctypes.get_last_error())
