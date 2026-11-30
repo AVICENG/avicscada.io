@@ -194,6 +194,9 @@ impl WorkerRegistry {
                 let arg = value.as_str().filter(|v| v.len() <= 4096).ok_or_else(|| {
                     invalid("each worker argument must be a string <= 4096 bytes")
                 })?;
+                if contains_secret_argument(arg) {
+                    return Err(permission("worker arguments must not contain credentials or secret material"));
+                }
                 args.push(arg.into());
             }
             validate_profile(runtime_profile, &executable, &args)?;
@@ -353,6 +356,16 @@ impl WorkerRegistry {
     pub fn is_empty(&self) -> bool {
         self.workers.is_empty()
     }
+}
+
+fn contains_secret_argument(value: &str) -> bool {
+    let normalized = value.to_ascii_lowercase();
+    [
+        "password", "passwd", "secret", "token", "api-key", "apikey",
+        "credential", "authorization", "private-key", "client-key",
+    ]
+    .iter()
+    .any(|needle| normalized.contains(needle))
 }
 
 fn contains_secret_key(value: &serde_json::Value) -> bool {
