@@ -88,7 +88,11 @@ impl HostControlRequest {
             .ok_or(HostControlError::InvalidPayload)?;
 
         let operation = match operation {
-            "ping" | "list_workers" if payload.is_empty() && version == HOST_CONTROL_VERSION => {
+            "ping" | "list_workers"
+                if payload.is_empty()
+                    && (version == HOST_CONTROL_VERSION
+                        || version == HOST_CONTROL_MUTATION_VERSION) =>
+            {
                 if operation == "ping" {
                     HostControlOperation::Ping
                 } else {
@@ -96,7 +100,8 @@ impl HostControlRequest {
                 }
             }
             "worker_status"
-                if version == HOST_CONTROL_VERSION
+                if (version == HOST_CONTROL_VERSION
+                    || version == HOST_CONTROL_MUTATION_VERSION)
                     && payload.len() == 1
                     && payload.contains_key("worker_id") =>
             {
@@ -139,11 +144,6 @@ impl HostControlRequest {
             }
             "start_worker" | "stop_worker" if version == HOST_CONTROL_MUTATION_VERSION => {
                 return Err(HostControlError::InvalidPayload)
-            }
-            "ping" | "list_workers" | "worker_status"
-                if version == HOST_CONTROL_MUTATION_VERSION =>
-            {
-                return Err(HostControlError::UnsupportedVersion)
             }
             "ping" | "list_workers" | "worker_status" => {
                 return Err(HostControlError::InvalidPayload)
