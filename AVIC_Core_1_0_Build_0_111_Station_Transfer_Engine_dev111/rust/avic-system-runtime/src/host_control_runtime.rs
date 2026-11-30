@@ -103,7 +103,10 @@ impl HostControlRuntime {
     /// then join the single owner thread.
     pub fn shutdown(mut self) -> std::thread::Result<()> {
         let _ = self.client.sender.send(Command::Shutdown);
-        self.join.take().expect("dispatcher join handle").join()
+        match self.join.take() {
+            Some(join) => join.join(),
+            None => Ok(()),
+        }
     }
 }
 
