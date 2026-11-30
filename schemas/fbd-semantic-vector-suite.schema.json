@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aviceng.com/schemas/fbd-semantic-vector-suite-1.0.0.schema.json",
+  "title": "AVIC FBD Semantic Vector Suite",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "suite_version",
+    "semantic_contract_version",
+    "status",
+    "quality_policy",
+    "blocks"
+  ],
+  "properties": {
+    "suite_version": {
+      "const": "1.0.0"
+    },
+    "semantic_contract_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "enum": [
+        "normative-draft-not-runtime-acceptance",
+        "accepted-contract",
+        "runtime-accepted"
+      ]
+    },
+    "quality_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "non_good_inputs",
+        "priority",
+        "preserve_all_causes",
+        "implicit_defaults"
+      ],
+      "properties": {
+        "non_good_inputs": {
+          "const": "fail-closed"
+        },
+        "priority": {
+          "type": "array",
+          "const": [
+            "COMM_LOST",
+            "BAD",
+            "UNCERTAIN"
+          ]
+        },
+        "preserve_all_causes": {
+          "const": true
+        },
+        "implicit_defaults": {
+          "const": false
+        }
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/block"
+      }
+    }
+  },
+  "$defs": {
+    "block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "legacy_alias",
+        "type_id",
+        "vectors"
+      ],
+      "properties": {
+        "legacy_alias": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]*\\\\.[a-z0-9][a-z0-9.-]*$"
+        },
+        "vectors": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/vector"
+          }
+        }
+      }
+    },
+    "vector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "inputs",
+        "expected"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "inputs": {
+          "type": "object"
+        },
+        "expected": {
+          "type": "object",
+          "required": [
+            "quality"
+          ],
+          "properties": {
+            "quality": {
+              "enum": [
+                "GOOD",
+                "UNCERTAIN",
+                "BAD",
+                "COMM_LOST"
+              ]
+            },
+            "value": {},
+            "unit": {
+              "type": "string"
+            },
+            "state": {},
+            "diagnostic": {
+              "type": "string"
+            },
+            "observed": {},
+            "physical_write": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    }
+  }
+}
