@@ -161,7 +161,7 @@ mod tests {
             worker_id: worker.into(),
             station_generation: generation,
             sequence,
-            correlation_id: 0,
+            correlation_id: 100 + sequence,
         }
     }
 
@@ -189,8 +189,10 @@ mod tests {
     fn rejects_duplicate_and_out_of_order_frames() {
         let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
         guard.accept(&frame("bacnet-a", 7, 3)).unwrap();
+        let mut changed_retry = frame("bacnet-a", 7, 3);
+        changed_retry.correlation_id = 9999;
         assert_eq!(
-            guard.accept(&frame("bacnet-a", 7, 3)),
+            guard.accept(&changed_retry),
             Err(WorkerSessionError::ReplayOrOutOfOrder {
                 last_accepted: 3,
                 received: 3
@@ -265,7 +267,10 @@ mod tests {
         ));
         assert_eq!(
             guard.accept(&frame("bacnet-a", 8, 1)),
-            Ok(SequenceAcceptance { gap: None })
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: false,
+            })
         );
         assert!(matches!(
             guard.advance_generation(8),
