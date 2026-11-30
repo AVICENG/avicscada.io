@@ -511,3 +511,22 @@ End-to-end тест компилирует C SDK helper системным C com
 The E2E test confirms real C SDK ↔ Rust Named Pipe interoperability in a separate-process Windows test, including PID/SID identity binding, telemetry lane admission, correlated ACK, and StationRuntime point publication.
 
 **Still pending:** deployed Windows service identity/process ACL acceptance, durable receipt across Host restart, reconnect/backoff, real field-device acceptance, and production BACnet/Modbus Worker migration.
+
+
+## DEV346 — bounded telemetry retry policy
+
+### Added
+- Common C API `avic_worker_send_telemetry_with_retry` plus platform convenience wrapper `avic_worker_uds_send_telemetry_with_retry`.
+- Exact immutable frame bytes are reused across attempts; no sequence/correlation/payload mutation.
+- Bounded attempts, total deadline, exponential backoff, capped delay and deterministic frame-derived jitter.
+- Retries only connection/timeouts/I/O transient errors and NACK code 1 (ingress backpressure). Identity, protocol, correlation and other NACK errors are non-retryable.
+- Per-attempt connect and I/O timeout budgets are constrained by the remaining overall deadline.
+- Shared retry C module is linked by Linux UDS and Windows Named Pipe clients.
+
+### CI acceptance
+- Rust Supervisor CI #46493825192: Linux + Windows PASS; rustfmt and Clippy PASS both.
+- Worker Data Plane SDK CI #46493825896: Linux 3/3 CTest PASS; Windows 3/3 CTest PASS; Linux ASan/UBSan PASS.
+- Retry tests verify transient retry, NACK backpressure retry, non-retryable NACK, peer identity non-retry, max-attempt limit and exact-frame preservation.
+
+### Reliability boundary
+The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to make a lost-ACK retry idempotent while the Host process remains alive. Durable receipt/ingress replay across Host restart remains a separate design stage; do not claim durable exactly-once delivery.

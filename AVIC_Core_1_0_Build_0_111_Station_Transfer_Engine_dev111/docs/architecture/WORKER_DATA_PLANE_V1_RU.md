@@ -392,3 +392,18 @@ Rust Supervisor CI `46491906001`, commit `d3d3c534642ebb4bdcb5a18fcd06462224333b
 The Windows E2E test compiles a real C helper through the CMake SDK target, starts it as a separate child process, passes the local Named Pipe name, Host PID and Host SID, and binds the Rust endpoint to the child's actual PID and Worker SID. The C process sends a TELEMETRY_BATCH through the C SDK client, validates the ACK correlation fields, and exits successfully. Rust verifies the authenticated peer PID, queue admission, trusted source identity, generation, timestamps and quality, then publishes the PointValue into StationRuntime.
 
 Worker Data Plane SDK CI `46491905883` also passes Windows and Linux CTest plus Linux ASan/UBSan.
+
+
+## Bounded C telemetry retry policy
+
+Added common transport retry API for Linux UDS and Windows Named Pipe:
+- reuses the exact immutable frame bytes on every attempt; sequence, correlation ID and payload are never regenerated or mutated;
+- bounded maximum attempts (1–16), total deadline (up to 60 seconds), exponential backoff, capped delay and deterministic per-frame jitter;
+- per-attempt connect and I/O timeouts are reduced to fit the remaining total deadline;
+- retries only transient CONNECT_TIMEOUT / CONNECT_ERROR / IO_TIMEOUT / IO_ERROR and NACK code 1 (ingress backpressure);
+- peer identity mismatch, invalid frame/response, correlation mismatch and all other NACK codes fail closed without retry;
+- retry wrapper is transport-neutral; platform adapters call the existing single-attempt UDS or Named Pipe client.
+
+The exact-frame retry is safe with the Host session receipt: a repeated accepted frame with identical Worker ID, generation, sequence, correlation ID and SHA-256 payload fingerprint receives a duplicate ACK without a second ingress enqueue. The receipt remains in-memory and covers only the last telemetry receipt; this is not durable exactly-once across Host restart.
+
+**C tests:** Linux and Windows include a dedicated retry-policy test covering transient retry, backpressure NACK retry, non-retryable NACK, peer identity failure, max-attempt limit and byte-for-byte frame preservation.
