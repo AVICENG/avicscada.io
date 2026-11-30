@@ -512,6 +512,10 @@ impl ManagedWorker {
                 }
             };
 
+            let is_internal_heartbeat_ack = serde_json::from_slice::<serde_json::Value>(&frame)
+                .ok()
+                .and_then(|value| value.get("kind").and_then(serde_json::Value::as_str).map(|kind| kind == "heartbeat_ack"))
+                .unwrap_or(false);
             match self.accept_inbound_frame(&frame) {
                 Ok(()) => {}
                 Err(SupervisorError::DeadlineExceeded) => {
@@ -538,6 +542,9 @@ impl ManagedWorker {
                 self.inbound_overflow.store(1, Ordering::Release);
                 let _ = self.isolate_inbound_overflow()?;
                 return Err(SupervisorError::QueueFull);
+            }
+            if is_internal_heartbeat_ack {
+                continue;
             }
             self.inbound_mailbox_bytes += frame.len();
             self.inbound_mailbox.push_back(frame);
@@ -1682,11 +1689,17 @@ impl WorkerSupervisor {
             let Some(worker) = self.workers.get(id) else { return Err(SupervisorError::UnknownWorker(id.to_owned())); };
             if worker.lifecycle_state != WorkerLifecycleState::Ready
                 || worker.heartbeat_correlation_id.is_some()
-                || !worker.outstanding_requests.is_empty()
                 || worker.next_heartbeat_at.is_none_or(|deadline| deadline > now)
             { return Ok(false); }
+            if !worker.outstanding_requests.is_empty() {
+                // A normal protocol operation may legitimately take up to its
+                // own bounded deadline (e.g. BACnet ReadProperty). Do not let
+                // the heartbeat lease race that operation.
+                return Ok(false);
+            }
             let sequence = worker.outbound_sequence.checked_add(1).ok_or_else(|| SupervisorError::Ipc("outbound IPC sequence exhausted".to_owned()))?;
-            let seed = format!("{}:{}:{}:{}", worker.spec.id, worker.generation.value(), sequence, now.elapsed().as_nanos());
+            let nonce_seed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+            let seed = format!("{}:{}:{}:{}", worker.spec.expected_scope.worker_id, worker.generation.value(), sequence, nonce_seed);
             let message_id = deterministic_uuid(&format!("message:{seed}"));
             let nonce = deterministic_uuid(&format!("nonce:{seed}"));
             let scope = &worker.spec.expected_scope;
@@ -2031,6 +2044,112 @@ mod tests {
                 maximum_backoff: Duration::from_millis(20),
             },
         }
+    }
+
+    #[test]
+    fn heartbeat_ack_requires_matching_correlation_version_and_nonce() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("heartbeat-ack-valid", true);
+        supervisor.start(spec.clone()).unwrap();
+        let worker = supervisor.workers.get_mut("heartbeat-ack-valid").unwrap();
+        let init_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d1";
+        worker.initialize_correlation_id = Some(init_id.to_owned());
+        worker.outstanding_requests.insert(init_id.to_owned(), Instant::now() + Duration::from_secs(10));
+        let ready = serde_json::json!({
+            "driver_id": spec.expected_identity.driver_id,
+            "package_version": spec.expected_identity.package_version,
+            "ipc_contract_version": spec.expected_identity.ipc_contract_version,
+            "capabilities": ["test.echo"]
+        });
+        worker.accept_inbound_frame(&ready_test_frame(&spec, 1, 1, init_id, ready)).unwrap();
+
+        let heartbeat_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d2";
+        let nonce = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d3";
+        worker.heartbeat_correlation_id = Some(heartbeat_id.to_owned());
+        worker.heartbeat_nonce = Some(nonce.to_owned());
+        worker.outstanding_requests.insert(heartbeat_id.to_owned(), Instant::now() + DEFAULT_HEARTBEAT_TIMEOUT);
+        let ack = serde_json::json!({
+            "contract":"avic.driver.ipc", "version":1, "message_id":"f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4",
+            "kind":"heartbeat_ack", "installation_id":spec.expected_scope.installation_id,
+            "project_id":spec.expected_scope.project_id, "station_id":spec.expected_scope.station_id,
+            "driver_instance_id":spec.expected_scope.driver_instance_id, "worker_id":spec.expected_scope.worker_id,
+            "generation":1, "sequence":2, "sent_at":"2026-11-29T16:40:00.123Z",
+            "correlation_id":heartbeat_id, "payload":{"heartbeat_version":1,"nonce":nonce}
+        });
+        worker.accept_inbound_frame(&serde_json::to_vec(&ack).unwrap()).unwrap();
+        assert!(worker.heartbeat_correlation_id.is_none());
+        assert!(worker.heartbeat_nonce.is_none());
+        assert!(worker.last_heartbeat_ack_at.is_some());
+        assert!(!worker.outstanding_requests.contains_key(heartbeat_id));
+        supervisor.stop("heartbeat-ack-valid").unwrap();
+    }
+
+    #[test]
+    fn heartbeat_ack_with_wrong_nonce_is_rejected() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("heartbeat-ack-invalid", true);
+        supervisor.start(spec.clone()).unwrap();
+        let worker = supervisor.workers.get_mut("heartbeat-ack-invalid").unwrap();
+        let init_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d1";
+        worker.initialize_correlation_id = Some(init_id.to_owned());
+        worker.outstanding_requests.insert(init_id.to_owned(), Instant::now() + Duration::from_secs(10));
+        let ready = serde_json::json!({
+            "driver_id": spec.expected_identity.driver_id,
+            "package_version": spec.expected_identity.package_version,
+            "ipc_contract_version": spec.expected_identity.ipc_contract_version,
+            "capabilities": ["test.echo"]
+        });
+        worker.accept_inbound_frame(&ready_test_frame(&spec, 1, 1, init_id, ready)).unwrap();
+
+        let heartbeat_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d2";
+        worker.heartbeat_correlation_id = Some(heartbeat_id.to_owned());
+        worker.heartbeat_nonce = Some("expected_nonce".to_owned());
+        worker.outstanding_requests.insert(heartbeat_id.to_owned(), Instant::now() + DEFAULT_HEARTBEAT_TIMEOUT);
+        let ack = serde_json::json!({
+            "contract":"avic.driver.ipc", "version":1, "message_id":"f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4",
+            "kind":"heartbeat_ack", "installation_id":spec.expected_scope.installation_id,
+            "project_id":spec.expected_scope.project_id, "station_id":spec.expected_scope.station_id,
+            "driver_instance_id":spec.expected_scope.driver_instance_id, "worker_id":spec.expected_scope.worker_id,
+            "generation":1, "sequence":2, "sent_at":"2026-11-29T16:40:00.123Z",
+            "correlation_id":heartbeat_id, "payload":{"heartbeat_version":1,"nonce":"wrong_nonce"}
+        });
+        assert!(matches!(worker.accept_inbound_frame(&serde_json::to_vec(&ack).unwrap()), Err(SupervisorError::Ipc(_))));
+        worker.quarantine().unwrap();
+        assert_eq!(worker.lifecycle_state(), WorkerLifecycleState::Quarantined);
+    }
+
+    #[test]
+    fn heartbeat_is_suppressed_while_normal_request_is_outstanding() {
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("heartbeat-suppressed", true);
+        supervisor.start(spec).unwrap();
+        let worker = supervisor.workers.get_mut("heartbeat-suppressed").unwrap();
+        worker.transition_to(WorkerLifecycleState::Ready).unwrap();
+        worker.startup_deadline = None;
+        worker.next_heartbeat_at = Some(Instant::now() - Duration::from_millis(1));
+        worker.outstanding_requests.insert("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d1".to_owned(), Instant::now() + Duration::from_secs(20));
+        assert!(!supervisor.enqueue_due_heartbeat("heartbeat-suppressed", Instant::now()).unwrap());
+        assert_eq!(supervisor.workers["heartbeat-suppressed"].outbound_sequence, 0);
+        supervisor.stop("heartbeat-suppressed").unwrap();
+    }
+
+    #[test]
+    fn heartbeat_timeout_uses_worker_scoped_recovery() {
+        let mut supervisor = WorkerSupervisor::new();
+        let mut spec = fixture_spec("heartbeat-timeout", true);
+        spec.restart.initial_backoff = Duration::from_secs(1);
+        supervisor.start(spec).unwrap();
+        let worker = supervisor.workers.get_mut("heartbeat-timeout").unwrap();
+        worker.transition_to(WorkerLifecycleState::Ready).unwrap();
+        worker.startup_deadline = None;
+        let heartbeat_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d1";
+        worker.heartbeat_correlation_id = Some(heartbeat_id.to_owned());
+        worker.heartbeat_nonce = Some("nonce".to_owned());
+        worker.outstanding_requests.insert(heartbeat_id.to_owned(), Instant::now() - Duration::from_millis(1));
+        let events = supervisor.watchdog_tick();
+        assert!(events.iter().any(|event| event.worker_id == "heartbeat-timeout" && event.action == WatchdogAction::HeartbeatTimedOut));
+        assert_eq!(supervisor.lifecycle_state("heartbeat-timeout").unwrap(), WorkerLifecycleState::Backoff);
+        supervisor.stop("heartbeat-timeout").unwrap();
     }
 
     #[test]
