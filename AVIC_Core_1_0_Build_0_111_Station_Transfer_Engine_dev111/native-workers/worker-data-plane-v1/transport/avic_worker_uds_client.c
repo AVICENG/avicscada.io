@@ -206,6 +206,27 @@ avic_worker_uds_status avic_worker_uds_send_telemetry(
     return AVIC_WORKER_UDS_NACK;
 }
 
+
+static avic_worker_uds_status transport_send_adapter(
+    const avic_worker_uds_config *config,
+    const uint8_t *frame,
+    size_t frame_length,
+    uint16_t *nack_code,
+    void *context) {
+    (void)context;
+    return avic_worker_uds_send_telemetry(config, frame, frame_length, nack_code);
+}
+
+avic_worker_uds_status avic_worker_uds_send_telemetry_with_retry(
+    const avic_worker_uds_config *config,
+    const uint8_t *frame,
+    size_t frame_length,
+    const avic_worker_retry_policy *policy,
+    uint16_t *nack_code) {
+    return avic_worker_send_telemetry_with_retry(
+        transport_send_adapter, NULL, config, frame, frame_length, policy, nack_code);
+}
+
 const char *avic_worker_uds_status_string(avic_worker_uds_status status) {
     static const char *const names[] = {
         "ok", "nack", "invalid_argument", "untrusted_socket_path", "socket_error",
