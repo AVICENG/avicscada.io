@@ -16,16 +16,16 @@ pub enum DriverProtocol {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DriverAdmissionEvidence {
-    pub registry_binding: bool,
-    pub os_authenticated_channel: bool,
-    pub resource_isolation: bool,
-    pub fairness_verified: bool,
-    pub fault_isolation_verified: bool,
-    pub sequence_generation_verified: bool,
-    pub quality_mapping_verified: bool,
-    pub exclusive_lifecycle_verified: bool,
-    pub observability_verified: bool,
-    pub ci_acceptance_passed: bool,
+    registry_binding: bool,
+    os_authenticated_channel: bool,
+    resource_isolation: bool,
+    fairness_verified: bool,
+    fault_isolation_verified: bool,
+    sequence_generation_verified: bool,
+    quality_mapping_verified: bool,
+    exclusive_lifecycle_verified: bool,
+    observability_verified: bool,
+    ci_acceptance_passed: bool,
 }
 
 impl DriverAdmissionEvidence {
@@ -79,6 +79,22 @@ pub enum DriverAdmissionError {
 }
 
 pub struct DriverAdmissionGate;
+
+#[cfg(test)]
+pub(crate) fn test_complete_evidence() -> DriverAdmissionEvidence {
+    DriverAdmissionEvidence {
+        registry_binding: true,
+        os_authenticated_channel: true,
+        resource_isolation: true,
+        fairness_verified: true,
+        fault_isolation_verified: true,
+        sequence_generation_verified: true,
+        quality_mapping_verified: true,
+        exclusive_lifecycle_verified: true,
+        observability_verified: true,
+        ci_acceptance_passed: true,
+    }
+}
 
 impl DriverAdmissionGate {
     pub fn evaluate(
