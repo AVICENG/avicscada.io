@@ -10,6 +10,7 @@ pub mod host_control;
 pub mod host_control_named_pipe;
 pub mod host_control_runtime;
 pub mod host_control_transport;
+pub mod worker_registry;
 #[cfg(target_os = "linux")]
 pub mod host_control_uds;
 pub mod ipc;
