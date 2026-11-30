@@ -20,18 +20,13 @@ pub mod station_ingress;
 pub mod station_runtime;
 pub mod worker_contract;
 pub mod worker_ingress;
+#[cfg(windows)]
+pub mod worker_named_pipe;
 pub mod worker_payload;
 pub mod worker_registry;
 pub mod worker_session;
 #[cfg(target_os = "linux")]
 pub mod worker_uds;
-#[cfg(windows)]
-pub mod worker_named_pipe;
-#[cfg(windows)]
-pub mod worker_named_pipe;
-#[cfg(windows)]
-pub mod worker_named_pipe;
-
 use epoch::SupervisorEpochLock;
 use ipc::{IpcEnvelope, WorkerScope};
 use lifecycle::{
