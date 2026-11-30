@@ -79,7 +79,7 @@ impl PointIngress {
         let limits = limits.validate()?;
         Ok(Self {
             limits,
-            queue: VecDeque::with_capacity(limits.max_items),
+            queue: VecDeque::new(),
             stats: PointIngressStats::default(),
         })
     }
