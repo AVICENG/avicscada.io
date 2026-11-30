@@ -704,7 +704,7 @@ fn write_delivery_reply(
     frame[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
     frame[10..12].copy_from_slice(&(kind as u16).to_be_bytes());
     frame[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
-    frame[20..84].copy_from_slice(request.worker_id.as_bytes());
+    frame[20..20 + request.worker_id.len()].copy_from_slice(request.worker_id.as_bytes());
     frame[84..92].copy_from_slice(&request.station_generation.to_be_bytes());
     frame[92..100].copy_from_slice(&request.sequence.to_be_bytes());
     frame[100..108].copy_from_slice(&request.correlation_id.to_be_bytes());
