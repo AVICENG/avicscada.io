@@ -83,16 +83,43 @@ pub struct HostControlRuntime {
 }
 
 impl HostControlRuntime {
-    /// Move the sole WorkerSupervisor into the dedicated dispatcher thread.
-    pub fn start(supervisor: WorkerSupervisor) -> std::io::Result<Self> {
+    /// Construct the sole WorkerSupervisor inside its dedicated owner thread.
+    /// The supervisor itself never crosses a thread boundary; this matters on
+    /// Windows where it owns process HANDLEs that are intentionally !Send.
+    pub fn start<F>(create_supervisor: F) -> std::io::Result<Self>
+    where
+        F: FnOnce() -> std::io::Result<WorkerSupervisor> + Send + 'static,
+    {
         let (sender, receiver) = mpsc::sync_channel(HOST_CONTROL_QUEUE_CAPACITY);
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let join = thread::Builder::new()
             .name("avic-runtime-host-control".to_owned())
-            .spawn(move || run_dispatcher(supervisor, receiver))?;
-        Ok(Self {
-            client: HostControlClient { sender },
-            join: Some(join),
-        })
+            .spawn(move || match create_supervisor() {
+                Ok(supervisor) => {
+                    let _ = ready_tx.send(Ok(()));
+                    run_dispatcher(supervisor, receiver);
+                }
+                Err(error) => {
+                    let _ = ready_tx.send(Err(error));
+                }
+            })?;
+
+        match ready_rx.recv() {
+            Ok(Ok(())) => Ok(Self {
+                client: HostControlClient { sender },
+                join: Some(join),
+            }),
+            Ok(Err(error)) => {
+                let _ = join.join();
+                Err(error)
+            }
+            Err(_) => {
+                let _ = join.join();
+                Err(std::io::Error::other(
+                    "Runtime Host dispatcher exited before initialization completed",
+                ))
+            }
+        }
     }
 
     pub fn client(&self) -> HostControlClient {
@@ -151,7 +178,7 @@ mod tests {
 
     #[test]
     fn bounded_queue_dispatches_requests_from_cloned_clients() {
-        let runtime = HostControlRuntime::start(WorkerSupervisor::new()).unwrap();
+        let runtime = HostControlRuntime::start(|| Ok(WorkerSupervisor::new())).unwrap();
         let client_a = runtime.client();
         let client_b = runtime.client();
 
