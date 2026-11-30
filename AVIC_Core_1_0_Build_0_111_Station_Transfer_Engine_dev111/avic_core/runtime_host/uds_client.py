@@ -76,33 +76,43 @@ class UnixHostControlClient:
         return result
 
     def worker_status(self, worker_id: str) -> dict[str, Any]:
-        if (
-            not isinstance(worker_id, str)
-            or not worker_id.strip()
-            or len(worker_id) > 128
-            or any(ord(char) < 32 or ord(char) == 127 for char in worker_id)
-        ):
-            raise ValueError("worker_id must be 1..128 printable characters")
-        result = self._request("worker_status", {"worker_id": worker_id})
+        _validate_worker_id(worker_id)
+        result = self._request("worker_status", {"worker_id": worker_id}, version=1)
         if not isinstance(result, dict):
             raise HostControlProtocolError("worker_status result must be an object")
         return result
 
-    def _request(self, operation: str, payload: dict[str, Any]) -> Any:
+    def start_worker(self, worker_id: str) -> dict[str, Any]:
+        """Ask the trusted Host registry to start one registered Worker ID."""
+        _validate_worker_id(worker_id)
+        result = self._request("start_worker", {"worker_id": worker_id}, version=2)
+        if not isinstance(result, dict):
+            raise HostControlProtocolError("start_worker result must be an object")
+        return result
+
+    def stop_worker(self, worker_id: str) -> dict[str, Any]:
+        """Stop one Worker owned by Runtime Host; never launches a local process."""
+        _validate_worker_id(worker_id)
+        result = self._request("stop_worker", {"worker_id": worker_id}, version=2)
+        if not isinstance(result, dict):
+            raise HostControlProtocolError("stop_worker result must be an object")
+        return result
+
+    def _request(self, operation: str, payload: dict[str, Any], *, version: int = 1) -> Any:
         if sys.platform != "linux" or not hasattr(socket, "AF_UNIX"):
             raise NotImplementedError("This Host Control transport is available only on Linux")
 
         request_id = uuid4().hex
         envelope = {
             "contract": HOST_CONTROL_CONTRACT,
-            "version": HOST_CONTROL_VERSION,
+            "version": version,
             "request_id": request_id,
             "operation": operation,
             "payload": payload,
         }
         body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
         if not 0 < len(body) <= MAX_HOST_CONTROL_FRAME_BYTES:
-            raise HostControlProtocolError("request body is outside Host Control v1 bounds")
+            raise HostControlProtocolError("request body is outside Host Control bounds")
 
         frame = struct.pack("!I", len(body)) + body
         deadline = time.monotonic() + self.timeout
@@ -124,7 +134,17 @@ class UnixHostControlClient:
             response = json.loads(response_body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raise HostControlProtocolError("response is not valid UTF-8 JSON") from error
-        return _validate_response(response, request_id)
+        return _validate_response(response, request_id, version)
+
+
+def _validate_worker_id(worker_id: str) -> None:
+    if (
+        not isinstance(worker_id, str)
+        or not worker_id.strip()
+        or len(worker_id) > 128
+        or any(ord(char) < 32 or ord(char) == 127 for char in worker_id)
+    ):
+        raise ValueError("worker_id must be 1..128 printable characters")
 
 
 def _set_remaining_timeout(connection: socket.socket, deadline: float) -> None:
@@ -145,13 +165,13 @@ def _recv_exact(connection: socket.socket, length: int, deadline: float) -> byte
     return bytes(chunks)
 
 
-def _validate_response(response: Any, request_id: str) -> Any:
+def _validate_response(response: Any, request_id: str, expected_version: int = 1) -> Any:
     if not isinstance(response, dict):
         raise HostControlProtocolError("response envelope must be an object")
     if (
         response.get("contract") != HOST_CONTROL_CONTRACT
         or type(response.get("version")) is not int
-        or response.get("version") != HOST_CONTROL_VERSION
+        or response.get("version") != expected_version
         or response.get("request_id") != request_id
         or type(response.get("ok")) is not bool
     ):
