@@ -55,8 +55,14 @@ pub struct PointIngressStats {
 pub enum PointIngressError {
     InvalidLimits,
     InvalidPointId,
-    PayloadTooLarge { accounted_bytes: usize, max_bytes: usize },
-    Full { queued_items: usize, queued_bytes: usize },
+    PayloadTooLarge {
+        accounted_bytes: usize,
+        max_bytes: usize,
+    },
+    Full {
+        queued_items: usize,
+        queued_bytes: usize,
+    },
     PublishRejected(PointPublishError),
 }
 
@@ -140,8 +146,13 @@ impl PointIngress {
 
     /// Deliver the queue head to StationRuntime. The item is removed only after
     /// publish_point succeeds; a rejected item remains available for inspection.
-    pub fn publish_next(&mut self, runtime: &mut StationRuntime) -> Result<bool, PointIngressError> {
-        let Some(queued) = self.queue.front() else { return Ok(false); };
+    pub fn publish_next(
+        &mut self,
+        runtime: &mut StationRuntime,
+    ) -> Result<bool, PointIngressError> {
+        let Some(queued) = self.queue.front() else {
+            return Ok(false);
+        };
         let item = queued.item.clone();
         if let Err(error) = runtime.publish_point(item.point_id.clone(), item.point) {
             self.stats.rejected_publish = self.stats.rejected_publish.saturating_add(1);
@@ -152,7 +163,9 @@ impl PointIngress {
     }
 
     /// Explicit removal for a quarantine/rejection workflow after handling.
-    pub fn discard_front(&mut self) -> Option<PointIngressItem> { self.pop() }
+    pub fn discard_front(&mut self) -> Option<PointIngressItem> {
+        self.pop()
+    }
 
     pub fn peek(&self) -> Option<&PointIngressItem> {
         self.queue.front().map(|queued| &queued.item)
@@ -161,7 +174,10 @@ impl PointIngress {
     pub fn pop(&mut self) -> Option<PointIngressItem> {
         let queued = self.queue.pop_front()?;
         self.stats.queued_items = self.queue.len();
-        self.stats.queued_bytes = self.stats.queued_bytes.saturating_sub(queued.accounted_bytes);
+        self.stats.queued_bytes = self
+            .stats
+            .queued_bytes
+            .saturating_sub(queued.accounted_bytes);
         self.stats.dequeued = self.stats.dequeued.saturating_add(1);
         Some(queued.item)
     }
@@ -203,11 +219,19 @@ mod tests {
     #[test]
     fn rejects_zero_capacity_or_byte_budget() {
         assert_eq!(
-            PointIngress::new(PointIngressLimits { max_items: 0, max_bytes: 10 }).err(),
+            PointIngress::new(PointIngressLimits {
+                max_items: 0,
+                max_bytes: 10
+            })
+            .err(),
             Some(PointIngressError::InvalidLimits)
         );
         assert_eq!(
-            PointIngress::new(PointIngressLimits { max_items: 1, max_bytes: 0 }).err(),
+            PointIngress::new(PointIngressLimits {
+                max_items: 1,
+                max_bytes: 0
+            })
+            .err(),
             Some(PointIngressError::InvalidLimits)
         );
     }
@@ -218,14 +242,16 @@ mod tests {
             PointIngress::new(PointIngressLimits {
                 max_items: MAX_INGRESS_ITEMS + 1,
                 max_bytes: 1024,
-            }).err(),
+            })
+            .err(),
             Some(PointIngressError::InvalidLimits)
         );
         assert_eq!(
             PointIngress::new(PointIngressLimits {
                 max_items: 1,
                 max_bytes: MAX_INGRESS_BYTES + 1,
-            }).err(),
+            })
+            .err(),
             Some(PointIngressError::InvalidLimits)
         );
     }
@@ -235,13 +261,17 @@ mod tests {
         let mut ingress = PointIngress::new(PointIngressLimits {
             max_items: 2,
             max_bytes: 4096,
-        }).unwrap();
+        })
+        .unwrap();
 
         ingress.try_push("p1", point(1)).unwrap();
         ingress.try_push("p2", point(2)).unwrap();
         assert!(matches!(
             ingress.try_push("p3", point(3)),
-            Err(PointIngressError::Full { queued_items: 2, .. })
+            Err(PointIngressError::Full {
+                queued_items: 2,
+                ..
+            })
         ));
 
         assert_eq!(ingress.pop().unwrap().point.sequence, 1);
@@ -261,7 +291,8 @@ mod tests {
         let mut ingress = PointIngress::new(PointIngressLimits {
             max_items: 10,
             max_bytes: 140,
-        }).unwrap();
+        })
+        .unwrap();
 
         assert!(matches!(
             ingress.try_push("temperature.sensor.with.long.identifier", point(1)),
@@ -276,7 +307,8 @@ mod tests {
         let mut ingress = PointIngress::new(PointIngressLimits {
             max_items: 10,
             max_bytes: 220,
-        }).unwrap();
+        })
+        .unwrap();
 
         ingress.try_push("p1", point(1)).unwrap();
         let first_bytes = ingress.stats().queued_bytes;
@@ -295,17 +327,21 @@ mod tests {
         let mut ingress = PointIngress::new(PointIngressLimits {
             max_items: 1,
             max_bytes: 1024,
-        }).unwrap();
+        })
+        .unwrap();
         assert_eq!(
             ingress.try_push("  ", point(1)),
             Err(PointIngressError::InvalidPointId)
         );
     }
-
-
+ 
     #[test]
     fn successful_runtime_publish_acknowledges_and_removes_queue_head() {
-        let mut ingress = PointIngress::new(PointIngressLimits { max_items: 2, max_bytes: 4096 }).unwrap();
+        let mut ingress = PointIngress::new(PointIngressLimits {
+            max_items: 2,
+            max_bytes: 4096,
+        })
+        .unwrap();
         ingress.try_push("space.temp", point(1)).unwrap();
         let mut runtime = StationRuntime::new("station-a", 1).unwrap();
         runtime.start().unwrap();
@@ -317,13 +353,23 @@ mod tests {
 
     #[test]
     fn rejected_runtime_publish_keeps_message_queued_for_inspection() {
-        let mut ingress = PointIngress::new(PointIngressLimits { max_items: 2, max_bytes: 4096 }).unwrap();
+        let mut ingress = PointIngress::new(PointIngressLimits {
+            max_items: 2,
+            max_bytes: 4096,
+        })
+        .unwrap();
         ingress.try_push("space.temp", point(1)).unwrap();
         let mut runtime = StationRuntime::new("station-a", 2).unwrap();
         runtime.start().unwrap();
-        assert_eq!(ingress.publish_next(&mut runtime), Err(PointIngressError::PublishRejected(
-            PointPublishError::StaleGeneration { expected: 2, received: 1 }
-        )));
+        assert_eq!(
+            ingress.publish_next(&mut runtime),
+            Err(PointIngressError::PublishRejected(
+                PointPublishError::StaleGeneration {
+                    expected: 2,
+                    received: 1
+                }
+            ))
+        );
         assert_eq!(ingress.stats().queued_items, 1);
         assert_eq!(ingress.stats().dequeued, 0);
         assert_eq!(ingress.stats().rejected_publish, 1);
@@ -333,7 +379,11 @@ mod tests {
 
     #[test]
     fn empty_ingress_delivery_is_a_noop() {
-        let mut ingress = PointIngress::new(PointIngressLimits { max_items: 1, max_bytes: 1024 }).unwrap();
+        let mut ingress = PointIngress::new(PointIngressLimits {
+            max_items: 1,
+            max_bytes: 1024,
+        })
+        .unwrap();
         let mut runtime = StationRuntime::new("station-a", 1).unwrap();
         runtime.start().unwrap();
         assert_eq!(ingress.publish_next(&mut runtime), Ok(false));
@@ -345,7 +395,8 @@ mod tests {
         let mut ingress = PointIngress::new(PointIngressLimits {
             max_items: 1,
             max_bytes: 1024,
-        }).unwrap();
+        })
+        .unwrap();
 
         ingress.try_push("p", point(1)).unwrap();
         assert_eq!(ingress.pop().unwrap().point.sequence, 1);
