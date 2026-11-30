@@ -285,3 +285,18 @@ Manager не запускает и не останавливает процес�
 ## Первичная проверка C SDK — найденная ошибка тестового вектора
 
 Первый самостоятельный CI прогон подтвердил успешную конфигурацию и сборку C SDK на Linux, но тест некорректно формировал negative case: он перезаписывал завершающий NUL в Worker ID, после чего получалась другая, но допустимая строка. Исправлен сам тест: теперь отдельно проверяются ненулевой байт после NUL-padding и недопустимый символ внутри ID. Это не дефект декодера; повторный CI должен подтвердить обе проверки на Linux, Windows и под ASan/UBSan.
+
+
+## Проверка C SDK и общего wire fixture — CI #46483188792
+
+На commit `c25ef270467a801589e15880efbfaed3acda52d4`:
+- C codec build + tests: Linux PASS;
+- C codec build + tests: Windows PASS;
+- ASan + UBSan: PASS;
+- общий golden vector читается C-тестом и Rust parser test.
+
+Rust CI на том же commit #46483188702:
+- Linux: 146 tests passed, Clippy PASS, formatting PASS;
+- Windows: 130 tests passed, Clippy PASS, formatting PASS.
+
+Это подтверждает framing/codec contract и byte-level совместимость тестового кадра. Это НЕ подтверждает транспорт, OS peer authentication, reconnect/session orchestration, production worker integration, field device interoperability или command safety.

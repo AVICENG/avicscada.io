@@ -391,3 +391,23 @@ CI Rust run #424 (ID `46477196930`) был запущен на предшест�
 
 
 Повторный C SDK CI запущен после исправления negative test vector. Новый run будет привязан к следующему PR HEAD; до его завершения C SDK остаётся NOT ACCEPTED.
+
+
+## DEV346 — C Worker Data Plane SDK acceptance results
+
+Точный проверенный code commit: `c25ef270467a801589e15880efbfaed3acda52d4`.
+
+**C SDK workflow #46483188792 — SUCCESS**
+- Ubuntu: configure, build, C codec tests — PASS.
+- Windows: configure, build, C codec tests — PASS.
+- Ubuntu ASan/UBSan — PASS.
+
+**Rust Supervisor workflow #46483188702 — SUCCESS**
+- Linux: 146 passed; Clippy `-D warnings` PASS; rustfmt PASS.
+- Windows: 130 passed; Clippy `-D warnings` PASS; rustfmt PASS.
+
+Первый прогон C SDK выявил ошибку тестового negative vector, а не codec. Тест был исправлен: отдельно проверяется ненулевой байт после NUL и запрещённый символ в Worker ID. Повторный Linux, Windows и sanitizer CI прошёл.
+
+**Core CI:** полный Core CI для итогового PR HEAD ещё ожидает выполнения; предыдущий большой matrix run на предшествующем commit остаётся в работе на Windows Python matrix. Не заявлять общий Core CI PASS до завершения точного HEAD.
+
+**Граница готовности:** C SDK — реализованный и проверенный codec foundation. Он пока не подключён к production C Workers и не является transport. Modbus C Worker продолжает legacy stdio Host Control handshake; миграция не начиналась.
