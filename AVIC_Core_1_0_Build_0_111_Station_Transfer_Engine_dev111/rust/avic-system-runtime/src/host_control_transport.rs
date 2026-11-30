@@ -172,12 +172,9 @@ mod tests {
             io::ErrorKind::InvalidInput
         );
         assert_eq!(
-            write_host_control_frame(
-                &mut output,
-                &vec![b'x'; HOST_CONTROL_MAX_FRAME_BYTES + 1]
-            )
-            .unwrap_err()
-            .kind(),
+            write_host_control_frame(&mut output, &vec![b'x'; HOST_CONTROL_MAX_FRAME_BYTES + 1])
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::InvalidInput
         );
         assert!(output.is_empty());
