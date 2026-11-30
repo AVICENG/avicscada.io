@@ -411,3 +411,16 @@ CI Rust run #424 (ID `46477196930`) был запущен на предшест�
 **Core CI:** полный Core CI для итогового PR HEAD ещё ожидает выполнения; предыдущий большой matrix run на предшествующем commit остаётся в работе на Windows Python matrix. Не заявлять общий Core CI PASS до завершения точного HEAD.
 
 **Граница готовности:** C SDK — реализованный и проверенный codec foundation. Он пока не подключён к production C Workers и не является transport. Modbus C Worker продолжает legacy stdio Host Control handshake; миграция не начиналась.
+
+
+## DEV346 — Linux C Worker UDS client (implementation in progress)
+
+Добавлен `avic_worker_uds_client`:
+- отдельное подключение к per-Worker Unix Domain Socket;
+- проверка socket file type/owner/private mode;
+- проверка peer PID/UID/GID через Linux SO_PEERCRED;
+- bounded connect/I/O deadlines и partial read/write;
+- только TELEMETRY_BATCH request, ACK/NACK correlation binding и bounded NACK payload;
+- caller-retained exact frame bytes для безопасного повтора после timeout.
+
+Добавлены fork-based mock-server tests для ACK, NACK, несовпадающего correlation_id, неверной peer identity и I/O timeout. В момент записи acceptance ещё не завершён. Windows Named Pipe, реальная связка с Rust endpoint и production Worker migration не реализованы.

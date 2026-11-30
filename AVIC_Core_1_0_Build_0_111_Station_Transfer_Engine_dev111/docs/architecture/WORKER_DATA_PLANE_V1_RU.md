@@ -300,3 +300,18 @@ Rust CI на том же commit #46483188702:
 - Windows: 130 tests passed, Clippy PASS, formatting PASS.
 
 Это подтверждает framing/codec contract и byte-level совместимость тестового кадра. Это НЕ подтверждает транспорт, OS peer authentication, reconnect/session orchestration, production worker integration, field device interoperability или command safety.
+
+
+## Linux UDS client — transport slice in progress
+
+Добавлен Linux-only `avic_worker_uds_client` поверх C codec:
+- клиент принимает только полностью сформированный `TELEMETRY_BATCH` кадр; сам не генерирует sequence, correlation_id или generation;
+- до connect проверяет, что endpoint — Unix socket, владелец совпадает с ожидаемым UID, а mode не разрешает доступ группе/остальным;
+- после connect сверяет kernel `SO_PEERCRED` по PID, UID и GID ожидаемого Rust Host;
+- connect и полный обмен имеют отдельные bounded deadlines; чтение/запись поддерживают partial I/O и EINTR/EAGAIN;
+- ответ ограничен ACK без payload либо NACK с двухбайтовым кодом; Worker ID, generation, sequence и correlation_id ответа обязаны совпасть с запросом;
+- timeout не меняет и не уничтожает исходный кадр: вызывающий Worker обязан сохранить exact bytes и повторять их с теми же sequence/correlation/payload для idempotent receipt.
+
+ACK здесь означает только admission в Host ingress lane. Клиент не интерпретирует его как device readback или выполнение команды.
+
+**Ограничения текущего среза:** Linux only; Windows Named Pipe client/server Data Plane отсутствуют; не проведён end-to-end тест с настоящим Rust `WorkerUdsEndpoint`; нет автоматической retry/backoff политики и durable receipt; production C Worker не переключён. До всех перечисленных acceptance этот транспорт не допускается к production worker.
