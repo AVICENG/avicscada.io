@@ -348,3 +348,35 @@ This is the first actual C-client ↔ Rust-endpoint integration test. It is Linu
 - StationRuntime опубликовал PointValue с доверенным source_id, generation, receive/server timestamps и GOOD quality.
 
 Это подтверждает Linux C↔Rust transport slice на loopback Unix Domain Socket. Это не подтверждает field-device interoperability, Windows transport, crash/reconnect recovery, durable receipt, command plane или production worker migration.
+
+
+## Windows Named Pipe Data Plane — implementation and CI acceptance
+
+Добавлен Windows telemetry transport slice:
+
+**C client**
+- local-only `\\.\pipe\avic-worker-{worker-id}` namespace; UNC/remote pipe paths are rejected;
+- validates the connected server PID via `GetNamedPipeServerProcessId`;
+- opens the Host process token and compares its `TokenUser` SID with the configured trusted Host SID;
+- uses overlapped read/write with bounded I/O deadlines and handles partial transfers;
+- validates ACK/NACK worker ID, generation, sequence and correlation ID against the original telemetry frame;
+- ACK means Host ingress admission only.
+
+**Rust Host endpoint**
+- dedicated first-instance Named Pipe per Worker, byte-stream protocol v1;
+- DACL grants access only to Host SID and the configured Worker SID; remote clients are rejected;
+- accepts only the Supervisor-pinned PID and validates the impersonated client `TokenUser` SID;
+- bounded overlapped connect/read/write; payload maximum and frame contract are checked before enqueue;
+- telemetry is admitted to the same per-Worker bounded ingress lane and uses the same sequence/correlation/SHA-256 duplicate-retry rules as Linux UDS;
+- `WorkerNamedPipeEndpointManager` binds only READY Worker PID + generation, rebinds on process/generation change, and removes endpoints when Worker leaves READY;
+- Windows Supervisor wrappers reconcile endpoints during watchdog and synchronously deactivate them before stop/restart/stop-all.
+
+**Acceptance already run**
+- Rust Supervisor CI on commit `e698f484eca6d7679451ec95bb128e452cf8a36a`: Windows 132 tests PASS; Linux tests, rustfmt and Clippy PASS on both platforms. The two additional Windows tests cover READY gating, unchanged binding, generation rebind and unbind, plus pipe-name registration validation.
+- Worker Data Plane SDK CI on commit `d835cc5f6fb80c4fa77b8371014971b7b33e8cbd`: Windows and Linux CTest PASS; Linux ASan/UBSan PASS. Windows now runs the actual C Named Pipe client against a local mock pipe server for ACK and NACK delivery.
+
+**Not yet accepted / not implemented**
+- No Windows C client ↔ Rust `WorkerNamedPipeEndpoint` end-to-end test yet. Current Windows C tests use a mock peer; Rust tests exercise endpoint lifecycle/binding but do not send a C Worker frame through the Rust endpoint.
+- No dedicated Worker service-account/SID provisioning and Windows process DACL acceptance proving that the Worker can query the Host process token in the deployed service configuration.
+- No durable ACK receipt across Host restart, automatic reconnect/backoff policy, or real field-device acceptance.
+- Production BACnet/Modbus C Workers have not migrated; legacy stdio Host Control remains the active path. Never run both owners for the same Worker.

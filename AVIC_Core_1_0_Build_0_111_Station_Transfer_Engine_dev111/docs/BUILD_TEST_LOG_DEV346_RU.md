@@ -472,3 +472,25 @@ End-to-end тест компилирует C SDK helper системным C com
 - Windows codec build/test PASS.
 
 **Ограничения:** Linux UDS only. Windows Named Pipe transport не реализован; no durable receipt/retry journal; нет production C Worker migration и field device acceptance. Core CI полного PR HEAD пока pending в очереди предыдущего долгого Core matrix run. PR не сливать только на основании этих узких acceptance.
+
+
+## DEV346 — Windows Named Pipe Data Plane implementation
+
+### Added
+- C Windows Named Pipe client with local-only AVIC pipe namespace, Host PID + TokenUser SID verification, overlapped bounded I/O, partial transfer handling, and strict ACK/NACK correlation.
+- Rust `WorkerNamedPipeEndpoint`: per-Worker first-instance pipe, DACL restricted to Host/Worker SIDs, remote-client rejection, client PID + impersonated TokenUser SID validation, bounded frame handling, telemetry-only admission.
+- `WorkerNamedPipeEndpointManager`: READY-only binding, PID/generation rebind, unbind on stop/degraded states, fail-closed reconciliation if Supervisor binding is unavailable.
+- Windows Supervisor orchestration methods for watchdog reconciliation and synchronous endpoint removal before stop/restart/stop-all.
+- Windows C mock-peer tests for actual C client ACK and NACK delivery.
+- Windows Rust manager tests for lifecycle binding and pipe-name validation.
+
+### CI acceptance
+- Rust Supervisor CI `46490495920`: Linux PASS, Windows PASS; Windows 132 tests, Linux 147 tests; rustfmt and Clippy PASS on both.
+- Worker Data Plane SDK CI `46490930237`: Linux CTest PASS, Windows CTest PASS (including Named Pipe C client ACK/NACK), Linux ASan/UBSan PASS.
+
+### Remaining limitations
+- Windows C↔Rust end-to-end transport test not yet implemented; do not treat mock-peer C tests + Rust manager tests as end-to-end acceptance.
+- Windows service account/SID provisioning and deployed process-token access acceptance pending.
+- No durable receipt across Host restart; no reconnect/backoff policy; no field-device acceptance.
+- Production BACnet/Modbus C Workers still use legacy stdio Host Control; no production migration and no dual-owner operation.
+- Core CI for the latest full PR HEAD is still pending; no full Core acceptance claim.
