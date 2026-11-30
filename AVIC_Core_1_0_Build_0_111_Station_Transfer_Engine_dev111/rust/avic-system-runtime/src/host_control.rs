@@ -202,3 +202,75 @@ mod tests {
         );
     }
 }
+
+impl HostControlRequest {
+    /// Dispatch an already-validated read-only request against the single
+    /// Supervisor owner. The response intentionally excludes process IDs,
+    /// executable paths, command lines and OS handles.
+    pub fn dispatch(self, supervisor: &mut crate::WorkerSupervisor) -> Vec<u8> {
+        let request_id = self.request_id;
+        let result = match self.operation {
+            HostControlOperation::Ping => Ok(serde_json::json!({
+                "service": HOST_CONTROL_CONTRACT,
+                "api_version": HOST_CONTROL_VERSION
+            })),
+            HostControlOperation::ListWorkers => supervisor
+                .list_statuses()
+                .map(|statuses| {
+                    serde_json::Value::Array(
+                        statuses.iter().map(worker_status_value).collect()
+                    )
+                }),
+            HostControlOperation::WorkerStatus { worker_id } => supervisor
+                .status(&worker_id)
+                .map(|status| worker_status_value(&status)),
+        };
+
+        let response = match result {
+            Ok(value) => serde_json::json!({
+                "contract": HOST_CONTROL_CONTRACT,
+                "version": HOST_CONTROL_VERSION,
+                "request_id": request_id,
+                "ok": true,
+                "result": value
+            }),
+            Err(crate::SupervisorError::UnknownWorker(_)) => serde_json::json!({
+                "contract": HOST_CONTROL_CONTRACT,
+                "version": HOST_CONTROL_VERSION,
+                "request_id": request_id,
+                "ok": false,
+                "error": {"code": "worker_not_found"}
+            }),
+            Err(_) => serde_json::json!({
+                "contract": HOST_CONTROL_CONTRACT,
+                "version": HOST_CONTROL_VERSION,
+                "request_id": request_id,
+                "ok": false,
+                "error": {"code": "supervisor_error"}
+            }),
+        };
+        // All response fields are bounded, owned JSON primitives. Serialization
+        // to Vec<u8> is infallible for this Value representation in practice.
+        serde_json::to_vec(&response).unwrap_or_else(|_| b"{}".to_vec())
+    }
+}
+
+fn worker_status_value(status: &crate::WorkerStatus) -> Value {
+    let state = match status.state {
+        crate::WorkerState::Starting => "starting",
+        crate::WorkerState::Ready => "ready",
+        crate::WorkerState::Running => "running",
+        crate::WorkerState::Backoff => "backoff",
+        crate::WorkerState::Quarantined => "quarantined",
+        crate::WorkerState::Exited => "exited",
+        crate::WorkerState::Stopped => "stopped",
+        crate::WorkerState::RestartLimitReached => "restart_limit_reached",
+    };
+    serde_json::json!({
+        "worker_id": status.id,
+        "state": state,
+        "restart_count": status.restart_count,
+        "last_exit_code": status.last_exit_code,
+        "last_signal_termination": status.last_signal_termination
+    })
+}
