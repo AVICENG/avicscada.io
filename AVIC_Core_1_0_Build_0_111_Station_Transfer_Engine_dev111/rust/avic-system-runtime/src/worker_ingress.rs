@@ -400,6 +400,29 @@ mod tests {
     }
 
     #[test]
+    fn batch_enqueue_is_atomic_when_station_budget_is_exceeded() {
+        let mut cfg = limits();
+        cfg.total_items = 1;
+        let mut hub = WorkerIngressHub::new(cfg).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let batch = vec![
+            WorkerPoint { point_id: "p1".into(), point: point("bacnet", 1, 1) },
+            WorkerPoint { point_id: "p2".into(), point: point("bacnet", 1, 2) },
+        ];
+        assert_eq!(hub.enqueue_batch("bacnet", batch), Err(WorkerIngressError::GlobalBudgetFull));
+        assert_eq!(hub.stats().queued_items, 0);
+        assert_eq!(hub.lane_stats("bacnet").unwrap().accepted, 0);
+    }
+
+    #[test]
+    fn empty_batch_is_rejected_without_queue_mutation() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        assert_eq!(hub.enqueue_batch("bacnet", Vec::new()), Err(WorkerIngressError::EmptyBatch));
+        assert_eq!(hub.stats().queued_items, 0);
+    }
+
+    #[test]
     fn batch_enqueue_rejects_source_spoof_without_partial_acceptance() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         hub.register_worker(approval("bacnet"), "bacnet").unwrap();
