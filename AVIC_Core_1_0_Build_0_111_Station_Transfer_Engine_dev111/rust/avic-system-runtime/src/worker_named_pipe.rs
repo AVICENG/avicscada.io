@@ -440,7 +440,8 @@ fn write_delivery_reply(
     frame[92..100].copy_from_slice(&request.sequence.to_be_bytes());
     frame[100..108].copy_from_slice(&request.correlation_id.to_be_bytes());
     frame[WORKER_HEADER_SIZE..].copy_from_slice(&payload);
-    validate_worker_frame(&frame).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+    validate_worker_frame(&frame)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
     let mut io = PipeDeadlineIo { pipe, deadline };
     io.write_all(&frame)
 }
@@ -475,13 +476,23 @@ fn token_user_sid_string(token: HANDLE) -> io::Result<String> {
     let mut required = 0u32;
     unsafe { GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut required) };
     if required == 0 || required > 64 * 1024 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid TOKEN_USER size"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid TOKEN_USER size",
+        ));
     }
     let words = (required as usize).div_ceil(std::mem::size_of::<usize>());
     let mut storage = vec![0usize; words];
     if unsafe {
-        GetTokenInformation(token, TokenUser, storage.as_mut_ptr().cast(), required, &mut required)
-    } == 0 {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            storage.as_mut_ptr().cast(),
+            required,
+            &mut required,
+        )
+    } == 0
+    {
         return Err(io::Error::last_os_error());
     }
     let user = unsafe { &*storage.as_ptr().cast::<TOKEN_USER>() };
