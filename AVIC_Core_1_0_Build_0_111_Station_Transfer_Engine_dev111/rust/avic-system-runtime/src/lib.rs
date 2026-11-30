@@ -14,6 +14,7 @@ pub mod host_control_transport;
 pub mod host_control_uds;
 pub mod ipc;
 pub mod lifecycle;
+pub mod station_runtime;
 mod process_host;
 pub mod worker_registry;
 
