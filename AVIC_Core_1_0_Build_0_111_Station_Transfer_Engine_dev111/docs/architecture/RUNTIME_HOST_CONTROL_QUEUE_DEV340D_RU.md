@@ -46,3 +46,14 @@ Unit tests добавлены для:
 - graceful shutdown.
 
 GitHub Actions Linux/Windows и Core CI должны подтвердить сборку. Локальные тесты не заявляются.
+
+
+## Дополнение: автономный watchdog в Host owner loop
+
+В DEV341-E Host Control owner loop дополнен автономным вызовом `WorkerSupervisor::watchdog_tick()`:
+- watchdog вызывается перед обработкой каждого запроса, поэтому непрерывная очередь запросов не должна вытеснять recovery цикл;
+- при отсутствии запросов owner loop просыпается по bounded интервалу 100 ms и выполняет watchdog независимо от опроса Python Core;
+- Supervisor остаётся в том же единственном owner thread; отдельный поток не получает доступ к WorkerSupervisor;
+- shutdown и disconnect очереди завершают loop штатно.
+
+Это закрывает только запуск watchdog cycle в dispatcher. Production Runtime Host executable/service, конфигурационная загрузка доверенных WorkerSpec, события/журнал watchdog и Start/Stop API остаются отдельными этапами. Фактическое восстановление Worker в production не объявляется готовым до интеграционных fault-injection тестов.
