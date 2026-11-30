@@ -166,7 +166,10 @@ pub fn validate_worker_frame(frame: &[u8]) -> Result<WorkerFrameHeader, WorkerFr
     {
         return Err(WorkerFrameError::InvalidMessageShape);
     }
-    if matches!(kind, WorkerFrameKind::Ack | WorkerFrameKind::Nack) && correlation_id == 0 {
+    if matches!(
+        kind,
+        WorkerFrameKind::TelemetryBatch | WorkerFrameKind::Ack | WorkerFrameKind::Nack
+    ) && correlation_id == 0 {
         return Err(WorkerFrameError::InvalidMessageShape);
     }
 
@@ -209,7 +212,7 @@ mod tests {
 
     #[test]
     fn accepts_valid_telemetry_frame() {
-        let bytes = frame(WorkerFrameKind::TelemetryBatch, b"{}", 7, 42, 0);
+        let bytes = frame(WorkerFrameKind::TelemetryBatch, b"{}", 7, 42, 99);
         let parsed = validate_worker_frame(&bytes).unwrap();
         assert_eq!(parsed.worker_id, "bacnet01");
         assert_eq!(parsed.station_generation, 7);
