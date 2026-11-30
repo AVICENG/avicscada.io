@@ -112,9 +112,9 @@ impl WorkerSessionGuard {
         let acceptance = self.preview(frame)?;
         if !acceptance.duplicate {
             self.last_sequence = frame.sequence;
-            self.last_telemetry_correlation_id =
-                (frame.kind == crate::worker_contract::WorkerFrameKind::TelemetryBatch)
-                    .then_some(frame.correlation_id);
+            self.last_telemetry_correlation_id = (frame.kind
+                == crate::worker_contract::WorkerFrameKind::TelemetryBatch)
+                .then_some(frame.correlation_id);
         }
         Ok(acceptance)
     }
@@ -170,7 +170,10 @@ mod tests {
         let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
         assert_eq!(
             guard.accept(&frame("bacnet-a", 7, 1)),
-            Ok(SequenceAcceptance { gap: None, duplicate: false })
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: false
+            })
         );
         assert_eq!(
             guard.accept(&frame("bacnet-a", 7, 4)),
