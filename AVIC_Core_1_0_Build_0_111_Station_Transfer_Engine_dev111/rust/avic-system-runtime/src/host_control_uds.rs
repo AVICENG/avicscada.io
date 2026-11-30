@@ -541,7 +541,9 @@ mod tests {
     fn rejects_runtime_directory_with_group_or_other_permissions() {
         let directory = test_directory("permissions");
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o750)).unwrap();
-        let error = UdsHostControlServer::bind(config(&directory)).err().unwrap();
+        let error = UdsHostControlServer::bind(config(&directory))
+            .err()
+            .unwrap();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
         fs::remove_dir(directory).unwrap();
