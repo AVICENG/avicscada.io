@@ -294,28 +294,31 @@ mod dispatch_tests {
     use super::*;
 
     fn request(operation: &str, payload: Value) -> HostControlRequest {
-        HostControlRequest::parse(&serde_json::to_vec(&serde_json::json!({
+        let bytes = serde_json::to_vec(&serde_json::json!({
             "contract": HOST_CONTROL_CONTRACT,
             "version": HOST_CONTROL_VERSION,
             "request_id": "dispatch-01",
             "operation": operation,
             "payload": payload
-        })).unwrap()).unwrap()
+        }))
+        .unwrap();
+        HostControlRequest::parse(&bytes).unwrap()
     }
 
     #[test]
     fn dispatches_ping_and_empty_inventory_with_correlated_responses() {
         let mut supervisor = crate::WorkerSupervisor::new();
-        let ping: Value = serde_json::from_slice(
-            &request("ping", serde_json::json!({})).dispatch(&mut supervisor)
-        ).unwrap();
+        let ping_bytes = request("ping", serde_json::json!({})).dispatch(&mut supervisor);
+        assert!(ping_bytes.len() <= MAX_HOST_CONTROL_RESPONSE_BYTES);
+        let ping: Value = serde_json::from_slice(&ping_bytes).unwrap();
         assert_eq!(ping["request_id"], "dispatch-01");
         assert_eq!(ping["ok"], true);
         assert_eq!(ping["result"]["service"], HOST_CONTROL_CONTRACT);
 
-        let inventory: Value = serde_json::from_slice(
-            &request("list_workers", serde_json::json!({})).dispatch(&mut supervisor)
-        ).unwrap();
+        let inventory_bytes =
+            request("list_workers", serde_json::json!({})).dispatch(&mut supervisor);
+        assert!(inventory_bytes.len() <= MAX_HOST_CONTROL_RESPONSE_BYTES);
+        let inventory: Value = serde_json::from_slice(&inventory_bytes).unwrap();
         assert_eq!(inventory["ok"], true);
         assert_eq!(inventory["result"], serde_json::json!([]));
     }
@@ -323,12 +326,12 @@ mod dispatch_tests {
     #[test]
     fn worker_status_failure_is_structured_and_does_not_leak_host_details() {
         let mut supervisor = crate::WorkerSupervisor::new();
-        let response: Value = serde_json::from_slice(
-            &request(
-                "worker_status",
-                serde_json::json!({"worker_id": "missing-worker"})
-            ).dispatch(&mut supervisor)
-        ).unwrap();
+        let response_bytes = request(
+            "worker_status",
+            serde_json::json!({"worker_id": "missing-worker"}),
+        )
+        .dispatch(&mut supervisor);
+        let response: Value = serde_json::from_slice(&response_bytes).unwrap();
         assert_eq!(response["ok"], false);
         assert_eq!(response["error"]["code"], "worker_not_found");
         assert!(response.get("pid").is_none());
