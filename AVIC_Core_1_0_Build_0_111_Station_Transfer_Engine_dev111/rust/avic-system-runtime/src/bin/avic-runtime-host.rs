@@ -1,0 +1,205 @@
+//! Standalone AVIC Runtime Host process.
+//!
+//! Service managers own OS startup/restart policy. This executable owns the
+//! Supervisor epoch, trusted Worker registry, authenticated Host Control
+//! listener and all Worker process lifecycles.
+
+use avic_system_runtime::host_control_runtime::HostControlRuntime;
+use avic_system_runtime::worker_registry::WorkerRegistry;
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug)]
+struct Arguments {
+    values: BTreeMap<String, String>,
+}
+
+impl Arguments {
+    fn parse() -> io::Result<Self> {
+        let mut values = BTreeMap::new();
+        let mut args = std::env::args().skip(1);
+        while let Some(key) = args.next() {
+            if key == "--help" || key == "-h" {
+                print_help();
+                std::process::exit(0);
+            }
+            if !key.starts_with("--") {
+                return Err(invalid(format!("unexpected argument: {key}")));
+            }
+            let value = args.next().ok_or_else(|| invalid(format!("missing value for {key}")))?;
+            if values.insert(key.clone(), value).is_some() {
+                return Err(invalid(format!("duplicate argument: {key}")));
+            }
+        }
+        Ok(Self { values })
+    }
+
+    fn required(&self, key: &str) -> io::Result<&str> {
+        self.values.get(key).map(String::as_str)
+            .ok_or_else(|| invalid(format!("required argument {key} is missing")))
+    }
+
+    fn path(&self, key: &str) -> io::Result<PathBuf> {
+        let path = PathBuf::from(self.required(key)?);
+        if !path.is_absolute() {
+            return Err(invalid(format!("{key} must be an absolute path")));
+        }
+        Ok(path)
+    }
+
+    fn number<T: std::str::FromStr>(&self, key: &str) -> io::Result<T> {
+        self.required(key)?.parse().map_err(|_| invalid(format!("{key} has an invalid number")))
+    }
+}
+
+fn print_help() {
+    println!(
+        "AVIC Runtime Host\n\
+         Required: --config PATH --config-sha256 HEX --state-dir PATH --runtime-dir PATH --installation-id ID\n\
+         Linux:    --core-uid UID --core-gid GID\n\
+         Windows:  --host-sid SID --core-sid SID\n\
+         Host Control v1 is read-only; v2 permits start_worker/stop_worker by trusted registry ID."
+    );
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("AVIC Runtime Host startup/runtime failure: {error}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> io::Result<()> {
+    let args = Arguments::parse()?;
+    install_shutdown_handler()?;
+
+    let config_path = args.path("--config")?;
+    let state_dir = args.path("--state-dir")?;
+    let runtime_dir = args.path("--runtime-dir")?;
+    let config_digest = args.required("--config-sha256")?;
+    let installation_id = args.required("--installation-id")?.to_owned();
+
+    prepare_private_directory(&state_dir)?;
+    prepare_private_directory(&runtime_dir)?;
+    let registry = WorkerRegistry::load(&config_path, config_digest)?;
+    eprintln!(
+        "AVIC Runtime Host starting: registered_workers={} registry_digest_pinned=true",
+        registry.len()
+    );
+
+    let host = HostControlRuntime::start_production(&state_dir, registry)?;
+    let client = host.client();
+    let shutdown = Arc::new(AtomicBool::new(false));
+
+    #[cfg(target_os = "linux")]
+    let result = {
+        use avic_system_runtime::host_control_uds::{
+            UdsHostControlConfig, UdsHostControlServer, UdsPeerCredentials,
+        };
+        use std::os::unix::fs::MetadataExt;
+        let core_uid: u32 = args.number("--core-uid")?;
+        let core_gid: u32 = args.number("--core-gid")?;
+        let host_uid = unsafe { libc::geteuid() };
+        let metadata = std::fs::symlink_metadata(&runtime_dir)?;
+        if metadata.uid() != host_uid {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "runtime directory owner does not match Host UID"));
+        }
+        let server = UdsHostControlServer::bind(UdsHostControlConfig {
+            socket_path: runtime_dir.join("runtime-host.sock"),
+            host_uid,
+            allowed_peers: vec![UdsPeerCredentials { uid: core_uid, gid: core_gid }],
+            connection_workers: 4,
+            request_timeout: std::time::Duration::from_secs(5),
+        })?;
+        eprintln!("AVIC Runtime Host ready: transport=linux-uds");
+        server.run(client, shutdown.clone())
+    };
+
+    #[cfg(windows)]
+    let result = {
+        use avic_system_runtime::host_control_named_pipe::{
+            NamedPipeHostControlConfig, NamedPipeHostControlServer,
+        };
+        let host_sid = args.required("--host-sid")?.to_owned();
+        let core_sid = args.required("--core-sid")?.to_owned();
+        let server = NamedPipeHostControlServer::bind(NamedPipeHostControlConfig {
+            pipe_name: format!(r"\\.\pipe\avic-runtime-host-{installation_id}"),
+            host_sid,
+            allowed_client_sids: vec![core_sid],
+            connection_workers: 4,
+            request_timeout: std::time::Duration::from_secs(5),
+        })?;
+        eprintln!("AVIC Runtime Host ready: transport=windows-named-pipe");
+        server.run(client, shutdown.clone())
+    };
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let result: io::Result<()> = Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "AVIC Runtime Host currently supports Linux and Windows only",
+    ));
+
+    shutdown.store(true, Ordering::Release);
+    let shutdown_result = host.shutdown().map_err(|_| io::Error::other("Supervisor owner thread panicked"));
+    result.and(shutdown_result)
+}
+
+fn prepare_private_directory(path: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(path)?;
+    let canonical = path.canonicalize()?;
+    if canonical != path {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Host directory path must be canonical and must not traverse symlinks",
+        ));
+    }
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.file_type().is_dir() || metadata.file_type().is_symlink() {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Host directory must be a real directory"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if metadata.uid() != unsafe { libc::geteuid() } {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Host directory owner mismatch"));
+        }
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn install_shutdown_handler() -> io::Result<()> {
+    extern "C" fn handle_signal(_: libc::c_int) {
+        SHUTDOWN.store(true, Ordering::Release);
+    }
+    unsafe {
+        if libc::signal(libc::SIGTERM, handle_signal as libc::sighandler_t) == libc::SIG_ERR
+            || libc::signal(libc::SIGINT, handle_signal as libc::sighandler_t) == libc::SIG_ERR
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn install_shutdown_handler() -> io::Result<()> {
+    unsafe extern "system" fn handle_console(_: u32) -> windows_sys::Win32::Foundation::BOOL {
+        SHUTDOWN.store(true, Ordering::Release);
+        1
+    }
+    let installed = unsafe {
+        windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(handle_console), 1)
+    };
+    if installed == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
