@@ -312,6 +312,37 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn endpoint_rejects_replayed_sequence_across_connections() {
+        use std::os::unix::net::UnixStream;
+        use std::thread;
+        let dir = private_test_dir("replay");
+        let path = dir.join("worker.sock");
+        let peer = PeerIdentity {
+            pid: std::process::id(),
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", peer, 1, Duration::from_secs(2)).unwrap();
+        let send = |socket: PathBuf| {
+            thread::spawn(move || {
+                let mut stream = UnixStream::connect(socket).unwrap();
+                use std::io::Write;
+                stream.write_all(&frame("bacnet-a")).unwrap();
+            })
+        };
+        send(path.clone()).join().unwrap();
+        assert!(endpoint.receive_one().is_ok());
+        send(path.clone()).join().unwrap();
+        assert!(matches!(
+            endpoint.receive_one(),
+            Err(WorkerUdsError::Session(WorkerSessionError::ReplayOrOutOfOrder { .. }))
+        ));
+        drop(endpoint);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn endpoint_rejects_frame_for_another_worker() {
         use std::os::unix::net::UnixStream;
         use std::thread;
