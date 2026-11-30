@@ -18,6 +18,7 @@ mod process_host;
 pub mod station_ingress;
 pub mod station_runtime;
 pub mod worker_contract;
+pub mod worker_ingress;
 pub mod worker_registry;
 
 use epoch::SupervisorEpochLock;
