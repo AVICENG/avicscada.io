@@ -26,7 +26,8 @@
 
 ## Проверки
 
-- CI for this branch is pending; local pytest is not claimed.
+- CI run `46389742071` выявил отдельную гонку в существующем Linux Supervisor test `process_group_termination_kills_worker_descendants`: файл PID становился видимым до завершения записи, и тест иногда читал пустое содержимое. Исправлен только тест: ожидание полного валидного PID до parse; production process termination logic не менялась.
+- Повторный CI для исправленного head ожидается; локальный pytest не заявляется.
 - Linux-only UDS integration tests are skipped on non-Linux platforms.
 - Windows Named Pipe support is not implemented.
 
