@@ -3,7 +3,13 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#ifdef _WIN32
+#include <windows.h>
+typedef DWORD avic_worker_pid_t;
+#else
 #include <sys/types.h>
+typedef pid_t avic_worker_pid_t;
+#endif
 
 typedef enum avic_worker_uds_status {
     AVIC_WORKER_UDS_OK = 0,
@@ -25,7 +31,11 @@ typedef struct avic_worker_uds_config {
     const char *socket_path;
     uint32_t connect_timeout_ms;
     uint32_t io_timeout_ms;
-    pid_t expected_server_pid;
+    avic_worker_pid_t expected_server_pid;
+#ifdef _WIN32
+    /* Exact TokenUser SID of the Runtime Host service account. */
+    const char *expected_server_sid;
+#endif
     uid_t expected_server_uid;
     gid_t expected_server_gid;
 } avic_worker_uds_config;
