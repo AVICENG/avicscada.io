@@ -6,12 +6,12 @@
 
 mod epoch;
 pub mod host_control;
+#[cfg(windows)]
+pub mod host_control_named_pipe;
 pub mod host_control_runtime;
 pub mod host_control_transport;
 #[cfg(target_os = "linux")]
 pub mod host_control_uds;
-#[cfg(windows)]
-pub mod host_control_named_pipe;
 pub mod ipc;
 pub mod lifecycle;
 mod process_host;
