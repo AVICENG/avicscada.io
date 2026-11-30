@@ -194,7 +194,7 @@ impl NamedPipeHostControlServer {
             match handle {
                 Ok(handle) => workers.push(handle),
                 Err(error) => {
-                    unsafe { SetEvent(shutdown_handle) };
+                    unsafe { SetEvent(shutdown_handle as HANDLE) };
                     for worker in workers {
                         let _ = worker.join();
                     }
@@ -220,7 +220,7 @@ impl NamedPipeHostControlServer {
             }
         };
 
-        unsafe { SetEvent(shutdown_handle) };
+        unsafe { SetEvent(shutdown_handle as HANDLE) };
         for worker in workers {
             if worker.join().is_err() && result.is_ok() {
                 return Err(io::Error::other("named-pipe connection worker panicked"));
