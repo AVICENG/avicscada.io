@@ -251,3 +251,11 @@ WorkerSessionGuard разделён на preview/commit. Linux UDS `receive_and_
 - Linux UDS: 8 (включая typed payload decode, replay rejection, PID mismatch, private directory/socket mode и bounded accept).
 
 Это число test cases в исходниках на текущем increment; оно не является фактом успешного выполнения. Требуется CI на точном HEAD.
+
+## DEV346 — transactional UDS → Worker lanes → Point Runtime integration
+
+Публичный production entrypoint UDS теперь только `receive_and_enqueue()`: raw receive и decode-only методы оставлены внутренними/test-only. Он сериализует приём на endpoint, выполняет peer/frame/session checks, strict decode, атомарный enqueue полного batch в индивидуальную Worker lane и только после успеха фиксирует frame sequence. Это не позволяет переполнению очереди привести к частичному batch или потере возможности retry того же sequence.
+
+Linux UDS integration test расширен до фактической цепочки: authenticated socket → typed telemetry decode → WorkerIngressHub → fair publish → StationRuntime Point snapshot. Отдельный retry test подтверждает, что batch, отклонённый из-за маленькой lane quota, не фиксирует sequence; тот же frame принимается после восстановления ёмкости.
+
+Актуальный test inventory в исходниках: WorkerIngressHub 12; DriverAdmissionGate 4; WorkerSessionGuard 4; Worker payload codec 4; Linux UDS 9. CI run на точном HEAD пока не подтверждён.
