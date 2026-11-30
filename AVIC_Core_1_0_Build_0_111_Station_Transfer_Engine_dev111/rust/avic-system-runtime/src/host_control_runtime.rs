@@ -77,8 +77,8 @@ impl HostControlClient {
     }
 }
 
-/// Owns the dispatcher thread. Dropping the service closes the command
-/// channel; the owner thread drains already accepted commands before exit.
+/// Owns the dispatcher thread. Explicit shutdown (also used by Drop) places
+/// a terminal command after already accepted work and joins the owner thread.
 pub struct HostControlRuntime {
     client: HostControlClient,
     join: Option<JoinHandle<()>>,
@@ -200,5 +200,14 @@ mod tests {
         let response: Value = serde_json::from_slice(&next).unwrap();
         assert_eq!(response["ok"], true);
         runtime.shutdown().unwrap();
+    }
+}
+
+impl Drop for HostControlRuntime {
+    fn drop(&mut self) {
+        if let Some(join) = self.join.take() {
+            let _ = self.client.sender.send(Command::Shutdown);
+            let _ = join.join();
+        }
     }
 }
