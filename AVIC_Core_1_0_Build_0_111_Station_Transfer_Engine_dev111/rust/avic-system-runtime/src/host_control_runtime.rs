@@ -99,7 +99,12 @@ impl HostControlRuntime {
     where
         F: FnOnce() -> std::io::Result<WorkerSupervisor> + Send + 'static,
     {
-        Self::start_internal(create_supervisor, Arc::new(WorkerRegistry::empty()), None, None)
+        Self::start_internal(
+            create_supervisor,
+            Arc::new(WorkerRegistry::empty()),
+            None,
+            None,
+        )
     }
 
     /// Start the production owner with a durable state directory, trusted
