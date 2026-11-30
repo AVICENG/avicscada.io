@@ -109,16 +109,17 @@ class PointRuntimeService:
             raise ValueError("Составные значения не поддерживаются в Point Runtime")
         return value
 
-    def _read_entity(self, point_id: str):
+    def _read_entity(self, point_id: str, *, connection=None):
+        """Read a point and its ownership records from one repository snapshot."""
         UUID(str(point_id))
-        row = self.repository.get_record(str(point_id))
+        row = self.repository.get_record(str(point_id), connection=connection)
         if row.get("entity_type") == "FBDExposedPoint":
-            point, version = self.repository.get(str(point_id), FBDExposedPoint)
+            point, version = self.repository.get(str(point_id), FBDExposedPoint, connection=connection)
             return point, version, None
         if row.get("entity_type") != "Point":
             raise ValueError("Объект не является доступной точкой Runtime")
-        point, version = self.repository.get(str(point_id), Point)
-        device = self.repository.get_record(point.device_id)
+        point, version = self.repository.get(str(point_id), Point, connection=connection)
+        device = self.repository.get_record(point.device_id, connection=connection)
         if device.get("entity_type") != "Device":
             raise ValueError("У точки отсутствует корректное устройство-источник")
         return point, version, device
@@ -149,10 +150,10 @@ class PointRuntimeService:
             values.append(self.read(row["entity_id"]))
         return values
 
-    def _assert_fbd_station(self, point: FBDExposedPoint, station_id: str) -> None:
+    def _assert_fbd_station(self, point: FBDExposedPoint, station_id: str, *, connection=None) -> None:
         if not station_id or point.station_id != station_id:
             raise ValueError("Нарушена изоляция станции FBD: виртуальная точка принадлежит другой станции")
-        document = self.repository.get_record(point.fbd_document_id)
+        document = self.repository.get_record(point.fbd_document_id, connection=connection)
         if (document.get("entity_type") != "LogicDocument"
                 or document.get("payload", {}).get("station_id") != station_id):
             raise ValueError("FBD virtual point is not owned by a LogicDocument in the same station")
@@ -165,14 +166,14 @@ class PointRuntimeService:
             raise ValueError("Недопустимое качество FBD-точки")
         if timestamp is not None and (timestamp.tzinfo is None or timestamp.utcoffset() is None):
             raise ValueError("Timestamp должен содержать часовой пояс")
-        with self._lock:
-            point, version, _ = self._read_entity(point_id)
+        with self._lock, self.repository.transaction() as connection:
+            point, version, _ = self._read_entity(point_id, connection=connection)
             if not isinstance(point, FBDExposedPoint):
                 raise ValueError("Публикация FBD разрешена только в виртуальную FBD-точку")
-            self._assert_fbd_station(point, station_id)
+            self._assert_fbd_station(point, station_id, connection=connection)
             checked = self._validate_value(point, value)
             point.update_value(checked, q, timestamp or _utcnow())
-            new_version = self.repository.save(point, expected_version=version)
+            new_version = self.repository.save(point, expected_version=version, connection=connection)
             result = PointRuntimeValue(point_id=point.id, value=point.value, quality=q, timestamp=point.timestamp,
                 unit=point.unit, data_type=point.data_type, source=point.native_identity, revision=new_version)
             subscribers = tuple(self._subscribers.get(point.id, {}).values())
@@ -185,9 +186,9 @@ class PointRuntimeService:
                     self._subscriber_errors = self._subscriber_errors[-100:]
         return result
 
-    def _assert_driver_station(self, source_driver_id: str, device: dict) -> None:
+    def _assert_driver_station(self, source_driver_id: str, device: dict, *, connection=None) -> None:
         """Require the publishing DriverInstance to belong to the target Device station."""
-        driver = self.repository.get_record(source_driver_id)
+        driver = self.repository.get_record(source_driver_id, connection=connection)
         if driver.get("entity_type") != "DriverInstance":
             raise ValueError("Источник публикации не является зарегистрированным экземпляром драйвера")
         driver_station_id = str(driver.get("payload", {}).get("station_id") or "")
@@ -199,8 +200,8 @@ class PointRuntimeService:
                 timestamp: datetime | None = None, source_driver_id: str | None = None) -> PointRuntimeValue:
         """Publish a sample from a trusted driver adapter; never performs field I/O."""
         q = self._quality(quality)
-        with self._lock:
-            point, version, device = self._read_entity(point_id)
+        with self._lock, self.repository.transaction() as connection:
+            point, version, device = self._read_entity(point_id, connection=connection)
             if not isinstance(point, Point) or device is None:
                 raise ValueError("Драйвер не может публиковать в виртуальную FBD-точку")
             direction = getattr(point.direction, "value", str(point.direction)).lower()
@@ -212,7 +213,7 @@ class PointRuntimeService:
             if source_driver_id is not None and source_driver_id != owner:
                 raise ValueError("Источник публикации не совпадает с драйвером устройства")
             if source_driver_id is not None:
-                self._assert_driver_station(source_driver_id, device)
+                self._assert_driver_station(source_driver_id, device, connection=connection)
             checked = self._validate_value(point, value)
             sample_timestamp = timestamp or _utcnow()
             if sample_timestamp.tzinfo is None or sample_timestamp.utcoffset() is None:
@@ -226,7 +227,7 @@ class PointRuntimeService:
                         "Запоздавшее измерение отклонено: timestamp старше последнего принятого значения"
                     )
             point.update_value(checked, q, sample_timestamp)
-            new_version = self.repository.save(point, expected_version=version)
+            new_version = self.repository.save(point, expected_version=version, connection=connection)
             result = PointRuntimeValue(
                 point_id=point.id, value=point.value, quality=q.value, timestamp=point.timestamp,
                 unit=point.unit, data_type=point.data_type,
@@ -249,14 +250,14 @@ class PointRuntimeService:
         q = str(quality).upper()
         if q not in {"UNCERTAIN", "BAD", "STALE", "COMM_LOST", "BAD_CONFIGURATION"}:
             raise ValueError("Недопустимое качество FBD-точки")
-        with self._lock:
-            point, version, _ = self._read_entity(point_id)
+        with self._lock, self.repository.transaction() as connection:
+            point, version, _ = self._read_entity(point_id, connection=connection)
             if not isinstance(point, FBDExposedPoint):
                 raise ValueError("Качество можно менять только у FBD virtual point")
-            self._assert_fbd_station(point, station_id)
+            self._assert_fbd_station(point, station_id, connection=connection)
             point.quality = q
             point.updated_at = _utcnow()
-            new_version = self.repository.save(point, expected_version=version)
+            new_version = self.repository.save(point, expected_version=version, connection=connection)
             result = PointRuntimeValue(point_id=point.id, value=point.value, quality=q, timestamp=point.timestamp,
                 unit=point.unit, data_type=point.data_type, source=point.native_identity, revision=new_version)
             subscribers = tuple(self._subscribers.get(point.id, {}).values())
@@ -274,8 +275,8 @@ class PointRuntimeService:
         q = self._quality(quality)
         if q == PointQuality.GOOD:
             raise ValueError("mark_quality cannot restore GOOD without a new sample")
-        with self._lock:
-            point, version, device = self._read_entity(point_id)
+        with self._lock, self.repository.transaction() as connection:
+            point, version, device = self._read_entity(point_id, connection=connection)
             if not isinstance(point, Point) or device is None:
                 raise ValueError("Only a physical input point can be marked by a driver")
             direction = getattr(point.direction, "value", str(point.direction)).lower()
@@ -287,10 +288,10 @@ class PointRuntimeService:
             if source_driver_id is not None and source_driver_id != owner:
                 raise ValueError("Quality source does not match point's owning driver")
             if source_driver_id is not None:
-                self._assert_driver_station(source_driver_id, device)
+                self._assert_driver_station(source_driver_id, device, connection=connection)
             point.quality = q
             point.updated_at = _utcnow()
-            new_version = self.repository.save(point, expected_version=version)
+            new_version = self.repository.save(point, expected_version=version, connection=connection)
             result = PointRuntimeValue(
                 point_id=point.id, value=point.value, quality=q.value, timestamp=point.timestamp,
                 unit=point.unit, data_type=point.data_type,
