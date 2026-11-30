@@ -9,9 +9,9 @@ use avic_system_runtime::worker_registry::WorkerRegistry;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(windows)]
 use std::sync::atomic::AtomicIsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
@@ -40,7 +40,9 @@ impl Arguments {
             if !key.starts_with("--") {
                 return Err(invalid(format!("unexpected argument: {key}")));
             }
-            let value = args.next().ok_or_else(|| invalid(format!("missing value for {key}")))?;
+            let value = args
+                .next()
+                .ok_or_else(|| invalid(format!("missing value for {key}")))?;
             if values.insert(key.clone(), value).is_some() {
                 return Err(invalid(format!("duplicate argument: {key}")));
             }
@@ -49,7 +51,9 @@ impl Arguments {
     }
 
     fn required(&self, key: &str) -> io::Result<&str> {
-        self.values.get(key).map(String::as_str)
+        self.values
+            .get(key)
+            .map(String::as_str)
             .ok_or_else(|| invalid(format!("required argument {key} is missing")))
     }
 
@@ -62,7 +66,9 @@ impl Arguments {
     }
 
     fn number<T: std::str::FromStr>(&self, key: &str) -> io::Result<T> {
-        self.required(key)?.parse().map_err(|_| invalid(format!("{key} has an invalid number")))
+        self.required(key)?
+            .parse()
+            .map_err(|_| invalid(format!("{key} has an invalid number")))
     }
 }
 
@@ -126,12 +132,18 @@ fn run() -> io::Result<()> {
         let host_uid = unsafe { libc::geteuid() };
         let metadata = std::fs::symlink_metadata(&runtime_dir)?;
         if metadata.uid() != host_uid {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "runtime directory owner does not match Host UID"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "runtime directory owner does not match Host UID",
+            ));
         }
         let server = UdsHostControlServer::bind(UdsHostControlConfig {
             socket_path: runtime_dir.join("runtime-host.sock"),
             host_uid,
-            allowed_peers: vec![UdsPeerCredentials { uid: core_uid, gid: core_gid }],
+            allowed_peers: vec![UdsPeerCredentials {
+                uid: core_uid,
+                gid: core_gid,
+            }],
             connection_workers: 4,
             request_timeout: std::time::Duration::from_secs(5),
         })?;
@@ -164,7 +176,9 @@ fn run() -> io::Result<()> {
     ));
 
     drop(bridge);
-    let shutdown_result = host.shutdown().map_err(|_| io::Error::other("Supervisor owner thread panicked"));
+    let shutdown_result = host
+        .shutdown()
+        .map_err(|_| io::Error::other("Supervisor owner thread panicked"));
     result.and(shutdown_result)
 }
 
@@ -185,7 +199,10 @@ impl ShutdownBridge {
                 }
                 thread_shutdown.store(true, Ordering::Release);
             })?;
-        Ok(Self { shutdown, join: Some(join) })
+        Ok(Self {
+            shutdown,
+            join: Some(join),
+        })
     }
 }
 
@@ -209,13 +226,19 @@ fn prepare_private_directory(path: &Path) -> io::Result<()> {
     }
     let metadata = std::fs::symlink_metadata(path)?;
     if !metadata.file_type().is_dir() || metadata.file_type().is_symlink() {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Host directory must be a real directory"));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Host directory must be a real directory",
+        ));
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         if metadata.uid() != unsafe { libc::geteuid() } {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Host directory owner mismatch"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Host directory owner mismatch",
+            ));
         }
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
     }
@@ -258,9 +281,7 @@ fn install_shutdown_handler() -> io::Result<()> {
 
 #[cfg(windows)]
 fn run_as_windows_service() -> io::Result<()> {
-    use windows_sys::Win32::System::Services::{
-        StartServiceCtrlDispatcherW, SERVICE_TABLE_ENTRYW,
-    };
+    use windows_sys::Win32::System::Services::{StartServiceCtrlDispatcherW, SERVICE_TABLE_ENTRYW};
     let mut service_name: Vec<u16> = "AVICRuntimeHost".encode_utf16().chain(Some(0)).collect();
     let table = [
         SERVICE_TABLE_ENTRYW {
@@ -290,7 +311,11 @@ unsafe extern "system" fn windows_service_main(_: u32, _: *mut windows_sys::core
     IS_WINDOWS_SERVICE.store(true, Ordering::Release);
     let name: Vec<u16> = "AVICRuntimeHost".encode_utf16().chain(Some(0)).collect();
     let handle = unsafe {
-        RegisterServiceCtrlHandlerExW(name.as_ptr(), Some(windows_service_control), std::ptr::null())
+        RegisterServiceCtrlHandlerExW(
+            name.as_ptr(),
+            Some(windows_service_control),
+            std::ptr::null(),
+        )
     };
     if handle == 0 {
         return;
