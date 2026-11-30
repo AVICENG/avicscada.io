@@ -893,9 +893,7 @@ mod tests {
         )
         .unwrap();
 
-        // PowerShell startup plus nested process creation is slow on loaded Windows CI.
-        // Keep the test bounded, but do not mistake runner scheduling delay for a
-        // Job Object containment regression.
+        // Allow a bounded 15 seconds for PowerShell startup on loaded Windows CI runners.
         let start_deadline = Instant::now() + Duration::from_secs(15);
         let grandchild_pid = loop {
             if let Ok(contents) = std::fs::read_to_string(&pid_file) {
