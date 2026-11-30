@@ -1,0 +1,684 @@
+{
+  "suite_version": "1.0.0",
+  "semantic_contract_version": "1.0.0-draft",
+  "status": "normative-draft-not-runtime-acceptance",
+  "quality_policy": {
+    "non_good_inputs": "fail-closed",
+    "priority": [
+      "COMM_LOST",
+      "BAD",
+      "UNCERTAIN"
+    ],
+    "preserve_all_causes": true,
+    "implicit_defaults": false
+  },
+  "blocks": [
+    {
+      "legacy_alias": "BOOL_INPUT",
+      "type_id": "com.avic.input.boolean",
+      "vectors": [
+        {
+          "id": "good_true",
+          "inputs": {
+            "override": true,
+            "context": "simulation"
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": true
+          }
+        },
+        {
+          "id": "production_unbound",
+          "inputs": {
+            "context": "production"
+          },
+          "expected": {
+            "quality": "BAD",
+            "diagnostic": "INPUT_SOURCE_NOT_BOUND"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "FLOAT_INPUT",
+      "type_id": "com.avic.input.float",
+      "vectors": [
+        {
+          "id": "good_finite",
+          "inputs": {
+            "override": 21.5,
+            "unit": "degC",
+            "context": "simulation"
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": 21.5,
+            "unit": "degC"
+          }
+        },
+        {
+          "id": "nan_rejected",
+          "inputs": {
+            "override": "NaN",
+            "unit": "degC",
+            "context": "simulation"
+          },
+          "expected": {
+            "quality": "BAD",
+            "diagnostic": "NON_FINITE_INPUT"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "POINT_INPUT",
+      "type_id": "com.avic.input.point",
+      "vectors": [
+        {
+          "id": "good_point",
+          "inputs": {
+            "value": 23.5,
+            "unit": "degC",
+            "source_quality": "GOOD",
+            "timestamp": "t1",
+            "provenance": "station/device/point"
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": 23.5,
+            "unit": "degC"
+          }
+        },
+        {
+          "id": "comm_lost",
+          "inputs": {
+            "value": null,
+            "unit": "degC",
+            "source_quality": "COMM_LOST"
+          },
+          "expected": {
+            "quality": "COMM_LOST",
+            "diagnostic": "INPUT_QUALITY_NOT_GOOD"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "SCHEDULE",
+      "type_id": "com.avic.schedule.output",
+      "vectors": [
+        {
+          "id": "resolved_boolean",
+          "inputs": {
+            "resolved_type": "bool",
+            "active_value": true,
+            "available": true
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": true
+          }
+        },
+        {
+          "id": "unresolved_type",
+          "inputs": {
+            "resolved_type": null,
+            "available": true
+          },
+          "expected": {
+            "quality": "BAD",
+            "diagnostic": "SCHEDULE_TYPE_UNRESOLVED"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "AND",
+      "type_id": "com.avic.logic.and",
+      "vectors": [
+        {
+          "id": "true_false",
+          "inputs": {
+            "A": true,
+            "B": false
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": false
+          }
+        },
+        {
+          "id": "comm_lost",
+          "inputs": {
+            "A": true,
+            "B": {
+              "quality": "COMM_LOST"
+            }
+          },
+          "expected": {
+            "quality": "COMM_LOST",
+            "diagnostic": "INPUT_QUALITY_NOT_GOOD"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "OR",
+      "type_id": "com.avic.logic.or",
+      "vectors": [
+        {
+          "id": "false_true",
+          "inputs": {
+            "A": false,
+            "B": true
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": true
+          }
+        },
+        {
+          "id": "uncertain",
+          "inputs": {
+            "A": {
+              "quality": "UNCERTAIN"
+            },
+            "B": false
+          },
+          "expected": {
+            "quality": "UNCERTAIN",
+            "diagnostic": "INPUT_QUALITY_NOT_GOOD"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "NOT",
+      "type_id": "com.avic.logic.not",
+      "vectors": [
+        {
+          "id": "not_false",
+          "inputs": {
+            "IN": false
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": true
+          }
+        },
+        {
+          "id": "bad_input",
+          "inputs": {
+            "IN": {
+              "quality": "BAD"
+            }
+          },
+          "expected": {
+            "quality": "BAD",
+            "diagnostic": "INPUT_QUALITY_NOT_GOOD"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "ADD",
+      "type_id": "com.avic.math.add",
+      "vectors": [
+        {
+          "id": "same_dimension",
+          "inputs": {
+            "A": {
+              "value": 4,
+              "unit": "kW"
+            },
+            "B": {
+              "value": 2,
+              "unit": "kW"
+            }
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": 6,
+            "unit": "kW"
+          }
+        },
+        {
+          "id": "unit_mismatch",
+          "inputs": {
+            "A": {
+              "value": 4,
+              "unit": "m"
+            },
+            "B": {
+              "value": 2,
+              "unit": "s"
+            }
+          },
+          "expected": {
+            "quality": "BAD",
+            "diagnostic": "UNIT_DIMENSION_MISMATCH"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "SUB",
+      "type_id": "com.avic.math.subtract",
+      "vectors": [
+        {
+          "id": "same_dimension",
+          "inputs": {
+            "A": {
+              "value": 9,
+              "unit": "kW"
+            },
+            "B": {
+              "value": 2,
+              "unit": "kW"
+            }
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": 7,
+            "unit": "kW"
+          }
+        },
+        {
+          "id": "unit_mismatch",
+          "inputs": {
+            "A": {
+              "value": 9,
+              "unit": "m"
+            },
+            "B": {
+              "value": 2,
+              "unit": "s"
+            }
+          },
+          "expected": {
+            "quality": "BAD",
+            "diagnostic": "UNIT_DIMENSION_MISMATCH"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "MUL",
+      "type_id": "com.avic.math.multiply",
+      "vectors": [
+        {
+          "id": "area",
+          "inputs": {
+            "A": {
+              "value": 2,
+              "unit": "m"
+            },
+            "B": {
+              "value": 3,
+              "unit": "m"
+            }
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": 6,
+            "unit": "m^2"
+          }
+        },
+        {
+          "id": "overflow",
+          "inputs": {
+            "A": {
+              "value": "MAX",
+              "unit": "1"
+            },
+            "B": {
+              "value": 2,
+              "unit": "1"
+            }
+          },
+          "expected": {
+            "quality": "BAD",
+            "diagnostic": "NUMERIC_OVERFLOW"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "DIV",
+      "type_id": "com.avic.math.divide",
+      "vectors": [
+        {
+          "id": "normal",
+          "inputs": {
+            "A": {
+              "value": 10,
+              "unit": "kPa"
+            },
+            "B": {
+              "value": 2,
+              "unit": "1"
+            }
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": 5,
+            "unit": "kPa"
+          }
+        },
+        {
+          "id": "zero",
+          "inputs": {
+            "A": {
+              "value": 10,
+              "unit": "kPa"
+            },
+            "B": {
+              "value": 0,
+              "unit": "1"
+            }
+          },
+          "expected": {
+            "quality": "BAD",
+            "diagnostic": "DIVIDE_BY_ZERO"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "SELECT",
+      "type_id": "com.avic.logic.select",
+      "vectors": [
+        {
+          "id": "select_a",
+          "inputs": {
+            "SEL": true,
+            "A": {
+              "value": 10,
+              "unit": "degC",
+              "quality": "GOOD"
+            },
+            "B": {
+              "value": 20,
+              "unit": "degC",
+              "quality": "COMM_LOST"
+            }
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": 10,
+            "unit": "degC"
+          }
+        },
+        {
+          "id": "selector_lost",
+          "inputs": {
+            "SEL": {
+              "quality": "COMM_LOST"
+            },
+            "A": {
+              "value": 10,
+              "unit": "degC"
+            },
+            "B": {
+              "value": 20,
+              "unit": "degC"
+            }
+          },
+          "expected": {
+            "quality": "COMM_LOST",
+            "diagnostic": "INPUT_QUALITY_NOT_GOOD"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "COMPARE_GT",
+      "type_id": "com.avic.compare.gt",
+      "vectors": [
+        {
+          "id": "strict_gt",
+          "inputs": {
+            "A": {
+              "value": 5,
+              "unit": "bar"
+            },
+            "B": {
+              "value": 4,
+              "unit": "bar"
+            }
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": true
+          }
+        },
+        {
+          "id": "dimension_mismatch",
+          "inputs": {
+            "A": {
+              "value": 5,
+              "unit": "bar"
+            },
+            "B": {
+              "value": 4,
+              "unit": "degC"
+            }
+          },
+          "expected": {
+            "quality": "BAD",
+            "diagnostic": "UNIT_DIMENSION_MISMATCH"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "COMPARE_LT",
+      "type_id": "com.avic.compare.lt",
+      "vectors": [
+        {
+          "id": "strict_lt",
+          "inputs": {
+            "A": {
+              "value": 3,
+              "unit": "1"
+            },
+            "B": {
+              "value": 4,
+              "unit": "1"
+            }
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": true
+          }
+        },
+        {
+          "id": "equal_is_false",
+          "inputs": {
+            "A": {
+              "value": 4,
+              "unit": "1"
+            },
+            "B": {
+              "value": 4,
+              "unit": "1"
+            }
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": false
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "LIMIT",
+      "type_id": "com.avic.analog.limit",
+      "vectors": [
+        {
+          "id": "clamp_high",
+          "inputs": {
+            "IN": 12,
+            "LOW": 0,
+            "HIGH": 10,
+            "unit": "%"
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": 10,
+            "unit": "%"
+          }
+        },
+        {
+          "id": "invalid_range",
+          "inputs": {
+            "IN": 5,
+            "LOW": 11,
+            "HIGH": 10,
+            "unit": "%"
+          },
+          "expected": {
+            "quality": "BAD",
+            "diagnostic": "INVALID_LIMIT_RANGE"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "SCALE",
+      "type_id": "com.avic.analog.scale",
+      "vectors": [
+        {
+          "id": "linear_midpoint",
+          "inputs": {
+            "IN": 5,
+            "IN_MIN": 0,
+            "IN_MAX": 10,
+            "OUT_MIN": 0,
+            "OUT_MAX": 100,
+            "clamp_output": false
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": 50
+          }
+        },
+        {
+          "id": "zero_input_range",
+          "inputs": {
+            "IN": 5,
+            "IN_MIN": 2,
+            "IN_MAX": 2,
+            "OUT_MIN": 0,
+            "OUT_MAX": 100
+          },
+          "expected": {
+            "quality": "BAD",
+            "diagnostic": "ZERO_INPUT_RANGE"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "HYSTERESIS",
+      "type_id": "com.avic.logic.hysteresis",
+      "vectors": [
+        {
+          "id": "cross_high",
+          "inputs": {
+            "IN": 10,
+            "LOW": 8,
+            "HIGH": 10,
+            "state": false
+          },
+          "expected": {
+            "quality": "GOOD",
+            "value": true,
+            "state": true
+          }
+        },
+        {
+          "id": "comm_lost_holds_state",
+          "inputs": {
+            "IN": {
+              "quality": "COMM_LOST"
+            },
+            "LOW": 8,
+            "HIGH": 10,
+            "state": true
+          },
+          "expected": {
+            "quality": "COMM_LOST",
+            "value": true,
+            "state": true,
+            "diagnostic": "INPUT_QUALITY_NOT_GOOD"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "BOOL_OUTPUT",
+      "type_id": "com.avic.output.boolean_sink",
+      "vectors": [
+        {
+          "id": "observe_good",
+          "inputs": {
+            "IN": true,
+            "quality": "GOOD"
+          },
+          "expected": {
+            "quality": "GOOD",
+            "observed": true,
+            "physical_write": false
+          }
+        },
+        {
+          "id": "bad_not_eligible",
+          "inputs": {
+            "IN": false,
+            "quality": "BAD"
+          },
+          "expected": {
+            "quality": "BAD",
+            "physical_write": false,
+            "diagnostic": "INPUT_QUALITY_NOT_GOOD"
+          }
+        }
+      ]
+    },
+    {
+      "legacy_alias": "FLOAT_OUTPUT",
+      "type_id": "com.avic.output.float_sink",
+      "vectors": [
+        {
+          "id": "observe_good",
+          "inputs": {
+            "IN": 22,
+            "unit": "degC",
+            "quality": "GOOD"
+          },
+          "expected": {
+            "quality": "GOOD",
+            "observed": 22,
+            "unit": "degC",
+            "physical_write": false
+          }
+        },
+        {
+          "id": "non_finite",
+          "inputs": {
+            "IN": "NaN",
+            "unit": "degC",
+            "quality": "GOOD"
+          },
+          "expected": {
+            "quality": "BAD",
+            "physical_write": false,
+            "diagnostic": "NON_FINITE_INPUT"
+          }
+        }
+      ]
+    }
+  ]
+}
