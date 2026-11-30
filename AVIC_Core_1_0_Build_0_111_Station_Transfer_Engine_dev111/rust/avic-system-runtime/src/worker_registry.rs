@@ -70,7 +70,7 @@ impl WorkerRegistry {
             }
         }
 
-        let mut file = File::open(&canonical_config)?;
+        let file = File::open(&canonical_config)?;
         let mut bytes = Vec::new();
         file.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
         if bytes.is_empty() || bytes.len() > 4 * 1024 * 1024 {
