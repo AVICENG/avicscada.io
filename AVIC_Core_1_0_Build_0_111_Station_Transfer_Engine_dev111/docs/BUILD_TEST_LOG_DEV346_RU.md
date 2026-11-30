@@ -160,3 +160,17 @@ CI на текущем HEAD после этих изменений должен 
 Это транспортный slice, не завершённый Data Plane: нет постоянной multi-frame сессии, write path, rate limiting, Supervisor Registry integration/reconnect manager, nonce/replay cache и Windows Named Pipe. Каталог сокетов должен заранее создаваться Host с ограниченными правами. При перезапуске Worker ожидаемый PID должен быть обновлён доверенным Supervisor.
 
 Текущая проверка CI должна выполняться на новом точном HEAD; локальный cargo test не запускался. Нельзя считать transport production-ready до Linux + Windows acceptance и полного Driver Admission Gate.
+
+## DEV346 — программное принуждение Driver Admission Gate
+
+Добавлен `rust/avic-system-runtime/src/driver_admission.rs`:
+- десять обязательных evidence на конкретный Worker: Registry, OS authentication, resource isolation, fairness, fault isolation, sequence/generation, quality mapping, exclusive lifecycle, observability, CI acceptance;
+- отказ с полным списком отсутствующих evidence;
+- approval с закрытыми полями, привязанный к Worker ID и DriverProtocol;
+- `WorkerIngressHub::register_worker()` теперь требует такой approval; свободная регистрация по Worker ID исключена.
+
+Добавлены четыре unit tests admission gate: пустые evidence дают отказ с 10 пробелами; approval привязан к конкретному Worker/protocol; небезопасный Worker ID отклоняется; отсутствие CI PASS блокирует допуск.
+
+Важно: тестовые fixtures создают синтетические evidence только для проверки API. Production-путь обязан собирать evidence из фактической OS transport/Registry/Runtime/CI интеграции; текущий Linux UDS slice ещё не подключён к WorkerIngressHub и не формирует автоматическое approval.
+
+Текущий точный HEAD после всех инкрементов должен пройти новый Rust CI и Core CI; пока результатов для этого HEAD нет, тестовый статус не подтверждён.
