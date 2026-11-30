@@ -1,0 +1,384 @@
+//! Per-Worker bounded telemetry lanes with round-robin service.
+//!
+//! A shared PointValue schema is not a shared driver queue. Each registered
+//! Worker has an independent lane, source binding, item/byte budget and stats.
+//! One blocked or overloaded lane cannot consume another Worker's quota.
+//! This is an in-process scheduling foundation, not an authenticated IPC
+//! transport or a claim that OS-level channels already exist.
+
+use crate::station_runtime::{PointPublishError, PointValue, StationRuntime};
+use std::collections::{BTreeMap, VecDeque};
+
+const ENVELOPE_OVERHEAD_BYTES: usize = 96;
+const MAX_WORKERS: usize = 256;
+const MAX_LANE_ITEMS: usize = 65_536;
+const MAX_LANE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_TOTAL_ITEMS: usize = 262_144;
+const MAX_TOTAL_BYTES: usize = 256 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkerLaneLimits {
+    pub max_items: usize,
+    pub max_bytes: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkerIngressLimits {
+    pub max_workers: usize,
+    pub per_worker: WorkerLaneLimits,
+    pub total_items: usize,
+    pub total_bytes: usize,
+}
+
+impl WorkerIngressLimits {
+    pub fn validate(self) -> Result<Self, WorkerIngressError> {
+        if self.max_workers == 0
+            || self.max_workers > MAX_WORKERS
+            || self.per_worker.max_items == 0
+            || self.per_worker.max_items > MAX_LANE_ITEMS
+            || self.per_worker.max_bytes == 0
+            || self.per_worker.max_bytes > MAX_LANE_BYTES
+            || self.total_items == 0
+            || self.total_items > MAX_TOTAL_ITEMS
+            || self.total_bytes == 0
+            || self.total_bytes > MAX_TOTAL_BYTES
+            || self.total_items < self.per_worker.max_items.min(self.total_items)
+            || self.total_bytes < self.per_worker.max_bytes.min(self.total_bytes)
+        {
+            return Err(WorkerIngressError::InvalidLimits);
+        }
+        Ok(self)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkerPoint {
+    pub point_id: String,
+    pub point: PointValue,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorkerLaneStats {
+    pub accepted: u64,
+    pub published: u64,
+    pub rejected_full: u64,
+    pub rejected_oversize: u64,
+    pub rejected_source_mismatch: u64,
+    pub rejected_publish: u64,
+    pub queued_items: usize,
+    pub queued_bytes: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorkerIngressStats {
+    pub queued_items: usize,
+    pub queued_bytes: usize,
+    pub registered_workers: usize,
+    pub active_lanes: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkerIngressError {
+    InvalidLimits,
+    InvalidWorkerId,
+    InvalidSourceId,
+    DuplicateWorker(String),
+    UnknownWorker(String),
+    WorkerLimitReached,
+    InvalidPointId,
+    SourceMismatch { expected: String, received: String },
+    PayloadTooLarge { accounted_bytes: usize, max_bytes: usize },
+    LaneFull,
+    GlobalBudgetFull,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkerPublishOutcome {
+    Idle,
+    Published { worker_id: String },
+    Rejected { worker_id: String, error: PointPublishError },
+}
+
+#[derive(Debug)]
+struct Queued {
+    item: WorkerPoint,
+    bytes: usize,
+}
+
+#[derive(Debug)]
+struct WorkerLane {
+    source_id: String,
+    queue: VecDeque<Queued>,
+    stats: WorkerLaneStats,
+}
+
+/// Single-writer hub. Registering a Worker is an explicit trusted-registry
+/// operation; telemetry cannot create new lanes or choose another source ID.
+#[derive(Debug)]
+pub struct WorkerIngressHub {
+    limits: WorkerIngressLimits,
+    lanes: BTreeMap<String, WorkerLane>,
+    round_robin: VecDeque<String>,
+    total_items: usize,
+    total_bytes: usize,
+}
+
+impl WorkerIngressHub {
+    pub fn new(limits: WorkerIngressLimits) -> Result<Self, WorkerIngressError> {
+        Ok(Self {
+            limits: limits.validate()?,
+            lanes: BTreeMap::new(),
+            round_robin: VecDeque::new(),
+            total_items: 0,
+            total_bytes: 0,
+        })
+    }
+
+    pub fn register_worker(
+        &mut self,
+        worker_id: impl Into<String>,
+        source_id: impl Into<String>,
+    ) -> Result<(), WorkerIngressError> {
+        let worker_id = worker_id.into();
+        let source_id = source_id.into();
+        if !valid_id(&worker_id) {
+            return Err(WorkerIngressError::InvalidWorkerId);
+        }
+        if !valid_id(&source_id) {
+            return Err(WorkerIngressError::InvalidSourceId);
+        }
+        if self.lanes.contains_key(&worker_id) {
+            return Err(WorkerIngressError::DuplicateWorker(worker_id));
+        }
+        if self.lanes.len() >= self.limits.max_workers {
+            return Err(WorkerIngressError::WorkerLimitReached);
+        }
+        self.lanes.insert(worker_id, WorkerLane {
+            source_id,
+            queue: VecDeque::new(),
+            stats: WorkerLaneStats::default(),
+        });
+        Ok(())
+    }
+
+    pub fn enqueue(
+        &mut self,
+        worker_id: &str,
+        point_id: impl Into<String>,
+        point: PointValue,
+    ) -> Result<(), WorkerIngressError> {
+        let point_id = point_id.into();
+        if !valid_id(&point_id) {
+            return Err(WorkerIngressError::InvalidPointId);
+        }
+        let lane = self.lanes.get(worker_id)
+            .ok_or_else(|| WorkerIngressError::UnknownWorker(worker_id.to_owned()))?;
+        if point.source_id != lane.source_id {
+            return Err(WorkerIngressError::SourceMismatch {
+                expected: lane.source_id.clone(),
+                received: point.source_id,
+            });
+        }
+        let value_bytes = serde_json::to_vec(&point.value)
+            .map_err(|_| WorkerIngressError::PayloadTooLarge {
+                accounted_bytes: usize::MAX,
+                max_bytes: self.limits.per_worker.max_bytes,
+            })?.len();
+        let bytes = ENVELOPE_OVERHEAD_BYTES
+            .checked_add(point_id.len())
+            .and_then(|n| n.checked_add(point.source_id.len()))
+            .and_then(|n| n.checked_add(value_bytes))
+            .unwrap_or(usize::MAX);
+        if bytes > self.limits.per_worker.max_bytes {
+            self.lanes.get_mut(worker_id).expect("registered lane").stats.rejected_oversize =
+                self.lanes[worker_id].stats.rejected_oversize.saturating_add(1);
+            return Err(WorkerIngressError::PayloadTooLarge {
+                accounted_bytes: bytes,
+                max_bytes: self.limits.per_worker.max_bytes,
+            });
+        }
+        let lane = self.lanes.get(worker_id).expect("registered lane");
+        if lane.queue.len() >= self.limits.per_worker.max_items
+            || lane.stats.queued_bytes.saturating_add(bytes) > self.limits.per_worker.max_bytes
+        {
+            self.lanes.get_mut(worker_id).expect("registered lane").stats.rejected_full =
+                self.lanes[worker_id].stats.rejected_full.saturating_add(1);
+            return Err(WorkerIngressError::LaneFull);
+        }
+        if self.total_items >= self.limits.total_items
+            || self.total_bytes.saturating_add(bytes) > self.limits.total_bytes
+        {
+            return Err(WorkerIngressError::GlobalBudgetFull);
+        }
+        let was_empty = self.lanes[worker_id].queue.is_empty();
+        let lane = self.lanes.get_mut(worker_id).expect("registered lane");
+        lane.queue.push_back(Queued { item: WorkerPoint { point_id, point }, bytes });
+        lane.stats.accepted = lane.stats.accepted.saturating_add(1);
+        lane.stats.queued_items = lane.queue.len();
+        lane.stats.queued_bytes = lane.stats.queued_bytes.saturating_add(bytes);
+        self.total_items += 1;
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        if was_empty {
+            self.round_robin.push_back(worker_id.to_owned());
+        }
+        Ok(())
+    }
+
+    /// Services at most one sample from one Worker lane. Rejected samples stay
+    /// at that lane's head, but the lane rotates so other Workers keep flowing.
+    pub fn publish_next(&mut self, runtime: &mut StationRuntime) -> WorkerPublishOutcome {
+        let Some(worker_id) = self.round_robin.pop_front() else {
+            return WorkerPublishOutcome::Idle;
+        };
+        let Some(head) = self.lanes.get(&worker_id).and_then(|lane| lane.queue.front()) else {
+            return WorkerPublishOutcome::Idle;
+        };
+        let item = head.item.clone();
+        match runtime.publish_point(item.point_id, item.point) {
+            Ok(()) => {
+                let lane = self.lanes.get_mut(&worker_id).expect("scheduled lane");
+                let removed = lane.queue.pop_front().expect("scheduled head");
+                lane.stats.queued_items = lane.queue.len();
+                lane.stats.queued_bytes = lane.stats.queued_bytes.saturating_sub(removed.bytes);
+                lane.stats.published = lane.stats.published.saturating_add(1);
+                self.total_items = self.total_items.saturating_sub(1);
+                self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
+                if !lane.queue.is_empty() {
+                    self.round_robin.push_back(worker_id.clone());
+                }
+                WorkerPublishOutcome::Published { worker_id }
+            }
+            Err(error) => {
+                let lane = self.lanes.get_mut(&worker_id).expect("scheduled lane");
+                lane.stats.rejected_publish = lane.stats.rejected_publish.saturating_add(1);
+                self.round_robin.push_back(worker_id.clone());
+                WorkerPublishOutcome::Rejected { worker_id, error }
+            }
+        }
+    }
+
+    pub fn lane_stats(&self, worker_id: &str) -> Option<WorkerLaneStats> {
+        self.lanes.get(worker_id).map(|lane| lane.stats)
+    }
+
+    pub fn stats(&self) -> WorkerIngressStats {
+        WorkerIngressStats {
+            queued_items: self.total_items,
+            queued_bytes: self.total_bytes,
+            registered_workers: self.lanes.len(),
+            active_lanes: self.round_robin.len(),
+        }
+    }
+}
+
+fn valid_id(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= 128
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::station_runtime::{PointQuality, POINT_VALUE_SCHEMA_VERSION};
+    use serde_json::Value;
+
+    fn limits() -> WorkerIngressLimits {
+        WorkerIngressLimits {
+            max_workers: 4,
+            per_worker: WorkerLaneLimits { max_items: 2, max_bytes: 4096 },
+            total_items: 4,
+            total_bytes: 8192,
+        }
+    }
+
+    fn point(source: &str, generation: u64, sequence: u64) -> PointValue {
+        PointValue {
+            value: Value::from(sequence),
+            quality: PointQuality::Good,
+            source_timestamp_ns: None,
+            receive_timestamp_ns: 10,
+            server_timestamp_ns: 11,
+            source_id: source.to_owned(),
+            generation,
+            sequence,
+            status_flags: 0,
+            schema_version: POINT_VALUE_SCHEMA_VERSION,
+        }
+    }
+
+    #[test]
+    fn workers_require_explicit_registration_and_unique_identity() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        assert_eq!(hub.enqueue("bacnet-a", "p", point("bacnet-a", 1, 1)), Err(WorkerIngressError::UnknownWorker("bacnet-a".into())));
+        hub.register_worker("bacnet-a", "bacnet-a").unwrap();
+        assert_eq!(hub.register_worker("bacnet-a", "bacnet-a"), Err(WorkerIngressError::DuplicateWorker("bacnet-a".into())));
+    }
+
+    #[test]
+    fn source_identity_is_bound_to_registered_worker() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker("bacnet-worker", "source:bacnet-site-a").unwrap();
+        assert!(matches!(hub.enqueue("bacnet-worker", "p", point("source:modbus-site-b", 1, 1)), Err(WorkerIngressError::SourceMismatch { .. })));
+    }
+
+    #[test]
+    fn each_worker_has_an_independent_item_budget() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker("bacnet", "bacnet").unwrap();
+        hub.register_worker("modbus", "modbus").unwrap();
+        hub.enqueue("bacnet", "b1", point("bacnet", 1, 1)).unwrap();
+        hub.enqueue("bacnet", "b2", point("bacnet", 1, 2)).unwrap();
+        assert_eq!(hub.enqueue("bacnet", "b3", point("bacnet", 1, 3)), Err(WorkerIngressError::LaneFull));
+        hub.enqueue("modbus", "m1", point("modbus", 1, 1)).unwrap();
+        assert_eq!(hub.lane_stats("modbus").unwrap().queued_items, 1);
+    }
+
+    #[test]
+    fn round_robin_prevents_busy_worker_from_monopolizing_runtime() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker("bacnet", "bacnet").unwrap();
+        hub.register_worker("modbus", "modbus").unwrap();
+        hub.enqueue("bacnet", "b1", point("bacnet", 1, 1)).unwrap();
+        hub.enqueue("bacnet", "b2", point("bacnet", 1, 2)).unwrap();
+        hub.enqueue("modbus", "m1", point("modbus", 1, 1)).unwrap();
+        let mut runtime = StationRuntime::new("site-a", 1).unwrap();
+        runtime.start().unwrap();
+        assert_eq!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Published { worker_id: "bacnet".into() });
+        assert_eq!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Published { worker_id: "modbus".into() });
+        assert_eq!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Published { worker_id: "bacnet".into() });
+    }
+
+    #[test]
+    fn rejected_head_does_not_block_another_workers_lane() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker("bacnet", "bacnet").unwrap();
+        hub.register_worker("modbus", "modbus").unwrap();
+        hub.enqueue("bacnet", "b1", point("bacnet", 9, 1)).unwrap();
+        hub.enqueue("modbus", "m1", point("modbus", 1, 1)).unwrap();
+        let mut runtime = StationRuntime::new("site-a", 1).unwrap();
+        runtime.start().unwrap();
+        assert!(matches!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Rejected { worker_id, .. } if worker_id == "bacnet"));
+        assert_eq!(hub.stats().queued_items, 2);
+        assert_eq!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Published { worker_id: "modbus".into() });
+        assert_eq!(hub.lane_stats("bacnet").unwrap().queued_items, 1);
+    }
+
+    #[test]
+    fn global_budget_is_a_separate_station_wide_ceiling() {
+        let mut cfg = limits();
+        cfg.total_items = 1;
+        let mut hub = WorkerIngressHub::new(cfg).unwrap();
+        hub.register_worker("bacnet", "bacnet").unwrap();
+        hub.register_worker("modbus", "modbus").unwrap();
+        hub.enqueue("bacnet", "b1", point("bacnet", 1, 1)).unwrap();
+        assert_eq!(hub.enqueue("modbus", "m1", point("modbus", 1, 1)), Err(WorkerIngressError::GlobalBudgetFull));
+    }
+
+    #[test]
+    fn enforces_registered_worker_ceiling() {
+        let mut cfg = limits();
+        cfg.max_workers = 1;
+        let mut hub = WorkerIngressHub::new(cfg).unwrap();
+        hub.register_worker("bacnet", "bacnet").unwrap();
+        assert_eq!(hub.register_worker("modbus", "modbus"), Err(WorkerIngressError::WorkerLimitReached));
+    }
+}
