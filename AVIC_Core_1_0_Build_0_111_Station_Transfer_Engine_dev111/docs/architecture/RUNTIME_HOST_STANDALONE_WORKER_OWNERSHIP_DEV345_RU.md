@@ -107,7 +107,7 @@ Host Control IPC не используется как hot data path. Прямо�
 ## Эксплуатация и ограничения
 
 - Linux: executable рассчитан на foreground service manager (systemd). Host и Core должны иметь согласованные service UID/GID; Host account должен иметь право назначить runtime directory/socket группе Core. Каталог socket: mode 0710, socket: 0660, peer identity дополнительно проверяется через SO_PEERCRED.
-- Windows: listener использует Named Pipe DACL и проверяет TokenUser SID. Нативная SCM service entrypoint/installer, provisioning service SIDs/ACL и Python Windows client пока не реализованы; до этого Host запускается как foreground process под внешним service wrapper.
+- Windows: executable имеет native SCM service entrypoint (service name AVICRuntimeHost), принимает STOP/SHUTDOWN и выполняет штатный shutdown. Для отладки доступен --console. Listener использует Named Pipe DACL и проверяет TokenUser SID. Installer, provisioning service account/SIDs/ACL и Python Windows client пока не реализованы.
 - Реестр должен быть защищён ОС; digest pin должен находиться в защищённой конфигурации service manager. Подпись пакета/manifest и ротация ключей остаются отдельным security этапом.
 - Core restart reconciliation, desired/observed state, reattach, BACnet per-device Worker mapping и migration C Worker ownership из Python adapters ещё не выполнены.
 - Существующие Python NativeDriverWorker/adapter process ownership нельзя считать удалённым. Нельзя включать новый Host backend для активных C adapters до отдельной migration и parity acceptance.
@@ -126,6 +126,6 @@ Host Control IPC не используется как hot data path. Прямо�
 - [ ] Duplicate start, stop, process exit, startup hang, heartbeat timeout, Core disconnect/reconnect, Host restart and orphan-process tests.
 - [ ] Реальные Modbus/BACnet/MQTT C Worker binary parity tests.
 - [ ] Python DriverManager migration and removal of adapter-owned recovery.
-- [ ] Windows SCM service/installer and Linux systemd install/upgrade acceptance.
+- [ ] Windows SCM registration/installer and Linux systemd install/upgrade acceptance.
 
 **Статус готовности:** Host executable/control foundation implementation in progress. Не считать Runtime Host production-ready и не считать C Worker ownership migration завершённой до выполнения acceptance checklist.
