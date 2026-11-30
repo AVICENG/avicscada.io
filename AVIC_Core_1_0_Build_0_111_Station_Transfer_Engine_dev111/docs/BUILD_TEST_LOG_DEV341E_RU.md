@@ -1,0 +1,47 @@
+# DEV341-E — Windows Runtime Host Named Pipe listener
+
+Дата: 30.11.2026  
+Статус: Windows-only listener and integration tests added to `runtime/host-control-named-pipe-dev341e`; Windows CI is required before acceptance.
+
+## Реализовано
+
+- Windows-only `host_control_named_pipe` module.
+- Local pipe name validation with fixed AVIC prefix; remote UNC names rejected.
+- DACL generated from explicit Host service user SID + AVIC Core client user SID allowlist.
+- First instance protection via `FILE_FLAG_FIRST_PIPE_INSTANCE`.
+- Remote clients rejected via `PIPE_REJECT_REMOTE_CLIENTS`.
+- Client identity verified before reading frame using `ImpersonateNamedPipeClient`, `OpenThreadToken`, `GetTokenInformation(TokenUser)`, SID string conversion and exact allowlist match.
+- Impersonation reverted and token handles released on all normal/error paths.
+- Fixed 1..16 named-pipe instances; overlapped connect/read/write and absolute request deadline.
+- Shutdown event interrupts pending overlapped I/O; no blocking synchronous pipe read in worker loop.
+- One read-only request per connection, dispatched only through HostControlClient.
+- Windows API features enabled in windows-sys for Security Authorization, FileSystem and overlapped I/O.
+
+## Архитектурная сверка
+
+- Host Control IPC remains distinct from C Worker IPC and Station Protocol.
+- No hot Point/Signal Data Plane routing through Supervisor.
+- No direct WorkerSupervisor access from transport threads.
+- Single-owner dispatcher remains sole Host operation executor.
+- Only read-only API v1 operations; process lifecycle mutation and Worker ownership migration are not included.
+
+## Тесты добавлены
+
+- First pipe instance prevents duplicate pipe-name precreation.
+- Authorized client token SID completes read-only ping.
+- Client whose token SID is not in allowlist is disconnected before request dispatch.
+- Invalid SID and non-local pipe names are rejected.
+
+## Проверки
+
+- Windows Rust CI for this branch is pending; local Windows build is not claimed.
+- Linux build excludes the module through `cfg(windows)`.
+- No Windows Service/installer or real AVIC service-account acceptance is claimed.
+
+## Не реализовано
+
+- Python Windows Named Pipe client.
+- Windows Service host executable, service registration and recovery policy integration.
+- Installer provisioning for Host/Core service SIDs and DACL.
+- TokenGroups service-SID support; current contract uses TokenUser user SID.
+- Start/Stop/SendRequest, C Worker lifecycle migration and production readiness.
