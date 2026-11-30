@@ -18,7 +18,7 @@ C Worker IPC v1 не меняется: его framing и лимит 1 MiB ост
 
 ## Тесты
 
-Unit tests покрывают round-trip, big-endian prefix, чистое закрытие, truncated header/body, нулевой и oversized length, invalid UTF-8 и ограничения записи.
+Unit tests покрывают round-trip, big-endian prefix, fragmented stream (по одному байту), Interrupted read, short writes, чистое закрытие, truncated header/body, нулевой и oversized length, invalid UTF-8 и ограничения записи.
 
 ## Ограничения
 
