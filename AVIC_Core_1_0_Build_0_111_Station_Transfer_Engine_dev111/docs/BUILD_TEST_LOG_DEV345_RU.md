@@ -13,7 +13,7 @@
 - Host запускает Supervisor в отдельном owner thread с durable state directory/epoch.
 - Watchdog events записываются в JSONL journal.
 - Linux UDS permission model расширена для отдельной Core group: directory 0710, socket 0660 плюс SO_PEERCRED.
-- Python Linux client получил v2 lifecycle methods и unit tests.
+- Python Linux UDS и Windows Named Pipe clients получили v2 lifecycle methods и unit tests; Windows overlapped I/O требует CI на Windows.
 - Linux SIGTERM/SIGINT and native Windows SCM STOP/SHUTDOWN handling; Windows console mode remains available via --console.
 - Trusted autostart/critical policy allows Host to restore configured Workers after Host/service restart.
 
