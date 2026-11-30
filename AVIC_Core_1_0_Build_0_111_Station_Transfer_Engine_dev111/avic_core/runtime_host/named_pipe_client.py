@@ -114,7 +114,11 @@ class WindowsNamedPipeHostControlClient:
 def _kernel32():
     import ctypes
 
+    from ctypes import wintypes
+
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     return kernel32
 
 
