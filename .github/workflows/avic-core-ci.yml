@@ -111,6 +111,7 @@ jobs:
   # their native build, simulator, negative-IPC and sanitizer test jobs.
 
   # Shared C/Rust wire fixture is a compatibility gate, not production IPC enablement.
+  # This gate validates only the codec; OS IPC and worker migration remain separate.
   worker-data-plane-c-sdk:
     name: C Worker Data Plane SDK / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
