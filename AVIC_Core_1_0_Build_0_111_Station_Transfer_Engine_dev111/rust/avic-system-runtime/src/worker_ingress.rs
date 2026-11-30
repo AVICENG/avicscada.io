@@ -6,7 +6,7 @@
 //! This is an in-process scheduling foundation, not an authenticated IPC
 //! transport or a claim that OS-level channels already exist.
 
-use crate::driver_admission::DriverAdmissionApproval;
+use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::station_runtime::{PointPublishError, PointValue, StationRuntime};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -107,6 +107,7 @@ struct Queued {
 #[derive(Debug)]
 struct WorkerLane {
     source_id: String,
+    protocol: DriverProtocol,
     queue: VecDeque<Queued>,
     stats: WorkerLaneStats,
 }
@@ -139,6 +140,7 @@ impl WorkerIngressHub {
         source_id: impl Into<String>,
     ) -> Result<(), WorkerIngressError> {
         let worker_id = approval.worker_id().to_owned();
+        let protocol = approval.protocol().clone();
         let source_id = source_id.into();
         if !valid_id(&worker_id) {
             return Err(WorkerIngressError::InvalidWorkerId);
@@ -154,6 +156,7 @@ impl WorkerIngressHub {
         }
         self.lanes.insert(worker_id, WorkerLane {
             source_id,
+            protocol,
             queue: VecDeque::new(),
             stats: WorkerLaneStats::default(),
         });
@@ -256,6 +259,10 @@ impl WorkerIngressHub {
         }
     }
 
+    pub fn worker_protocol(&self, worker_id: &str) -> Option<&DriverProtocol> {
+        self.lanes.get(worker_id).map(|lane| &lane.protocol)
+    }
+
     pub fn lane_stats(&self, worker_id: &str) -> Option<WorkerLaneStats> {
         self.lanes.get(worker_id).map(|lane| lane.stats)
     }
@@ -326,6 +333,29 @@ mod tests {
         assert_eq!(hub.enqueue("bacnet-a", "p", point("bacnet-a", 1, 1)), Err(WorkerIngressError::UnknownWorker("bacnet-a".into())));
         hub.register_worker(approval("bacnet-a"), "bacnet-a").unwrap();
         assert_eq!(hub.register_worker(approval("bacnet-a"), "bacnet-a"), Err(WorkerIngressError::DuplicateWorker("bacnet-a".into())));
+    }
+
+    #[test]
+    fn registered_lane_retains_its_approved_protocol_profile() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        let approved = DriverAdmissionGate::evaluate(
+            "bacnet-profile",
+            DriverProtocol::BacnetIp,
+            DriverAdmissionEvidence {
+                registry_binding: true,
+                os_authenticated_channel: true,
+                resource_isolation: true,
+                fairness_verified: true,
+                fault_isolation_verified: true,
+                sequence_generation_verified: true,
+                quality_mapping_verified: true,
+                exclusive_lifecycle_verified: true,
+                observability_verified: true,
+                ci_acceptance_passed: true,
+            },
+        ).unwrap();
+        hub.register_worker(approved, "source:bacnet").unwrap();
+        assert_eq!(hub.worker_protocol("bacnet-profile"), Some(&DriverProtocol::BacnetIp));
     }
 
     #[test]
