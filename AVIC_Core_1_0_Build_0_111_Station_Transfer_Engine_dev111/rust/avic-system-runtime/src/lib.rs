@@ -2778,6 +2778,39 @@ mod tests {
     }
 
     #[test]
+    fn production_registry_worker_rejects_legacy_initialized_downgrade() {
+        let mut supervisor = WorkerSupervisor::new();
+        let mut spec = fixture_spec("ready-downgrade", true);
+        spec.initial_config = Some(serde_json::json!({"protocol":"modbus-tcp"}));
+        supervisor.start(spec.clone()).unwrap();
+        let correlation = supervisor.workers["ready-downgrade"]
+            .startup_correlation_id
+            .clone()
+            .unwrap();
+        let frame = serde_json::to_vec(&serde_json::json!({
+            "contract":"avic.driver.ipc",
+            "version":1,
+            "message_id":"f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3e1",
+            "kind":"initialized",
+            "installation_id":spec.expected_scope.installation_id,
+            "project_id":spec.expected_scope.project_id,
+            "station_id":spec.expected_scope.station_id,
+            "driver_instance_id":spec.expected_scope.driver_instance_id,
+            "worker_id":spec.expected_scope.worker_id,
+            "generation":1,
+            "sequence":1,
+            "sent_at":"2026-11-30T10:00:00.000Z",
+            "correlation_id":correlation,
+            "payload":{"protocol":"avic.driver.ipc","version":1,"worker_version":"legacy"}
+        })).unwrap();
+
+        let result = supervisor.workers.get_mut("ready-downgrade").unwrap()
+            .accept_inbound_frame(&frame);
+        assert!(matches!(result, Err(SupervisorError::HandshakeRejected(_))));
+        supervisor.stop("ready-downgrade").unwrap();
+    }
+
+    #[test]
     fn legacy_restart_api_schedules_only_the_watchdog_recovery_path() {
         let spec = fixture_spec("exits", false);
         let mut supervisor = WorkerSupervisor::new();
