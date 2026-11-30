@@ -1,0 +1,99 @@
+{
+  "descriptor_version": "1.0.0",
+  "type_id": "com.avic.logic.and",
+  "type_version": "1.0.0",
+  "display_name": "AND",
+  "description": "Логическое И для двух булевых сигналов.",
+  "category": "Logic",
+  "icon": "logic-and",
+  "semantic_contract_version": "1.0.0",
+  "execution": {
+    "kind": "combinational",
+    "backend": "builtin-rust",
+    "abi": "avic-component-abi/1",
+    "determinism": "deterministic",
+    "state_model": "stateless",
+    "max_execution_budget_us": 50,
+    "max_memory_bytes": 0
+  },
+  "ports": [
+    {
+      "port_id": "a",
+      "name": "A",
+      "direction": "input",
+      "data_type": "bool",
+      "unit": null,
+      "cardinality": "one",
+      "required": true,
+      "quality_required": true
+    },
+    {
+      "port_id": "b",
+      "name": "B",
+      "direction": "input",
+      "data_type": "bool",
+      "unit": null,
+      "cardinality": "one",
+      "required": true,
+      "quality_required": true
+    },
+    {
+      "port_id": "out",
+      "name": "OUT",
+      "direction": "output",
+      "data_type": "bool",
+      "unit": null,
+      "cardinality": "one",
+      "required": true,
+      "quality_required": true
+    }
+  ],
+  "parameters": [],
+  "state_schema": null,
+  "quality_policy": {
+    "accepted_inputs": [
+      "GOOD"
+    ],
+    "propagation": "worst_input",
+    "invalid_input": "propagate_bad"
+  },
+  "diagnostics": [
+    {
+      "code": "INPUT_QUALITY_INVALID",
+      "severity": "WARNING",
+      "description": "Один или несколько входов имеют недопустимое качество."
+    }
+  ],
+  "compatibility": {
+    "minimum_runtime_abi": "avic-component-abi/1",
+    "targets": [
+      "server-station",
+      "controller-station"
+    ],
+    "required_capabilities": []
+  },
+  "test_vectors": [
+    {
+      "id": "and-true-true",
+      "inputs": {
+        "A": true,
+        "B": true
+      },
+      "expected_outputs": {
+        "OUT": true
+      },
+      "expected_quality": "GOOD"
+    },
+    {
+      "id": "and-true-false",
+      "inputs": {
+        "A": true,
+        "B": false
+      },
+      "expected_outputs": {
+        "OUT": false
+      },
+      "expected_quality": "GOOD"
+    }
+  ]
+}

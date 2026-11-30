@@ -199,3 +199,17 @@ DEV343 задаёт архитектурный контракт и явные н
 - Все решения отражены в русской документации и тестовых векторах.
 
 **Статус:** спецификация DEV343. Код и тесты не изменялись.
+
+
+## 14. Связь с FBD Component Extension Platform (DEV344)
+
+Manifest не должен дублировать семантику блоков или ссылаться только на короткое имя типа. Каждый используемый компонент обязан быть разрешён через Component Type Registry и зафиксирован в сборке следующими данными:
+- type_id, type_version;
+- descriptor_digest, semantic_contract_version, semantic_digest;
+- package_id, package_version, package_digest, publisher_id;
+- требуемые execution_abi, backend и target capabilities;
+- state schema version и ресурсные требования, если компонент stateful.
+
+Dependency closure фиксируется в Deployment Package/lockfile. Host Capabilities подтверждает фактическую поддержку точного пакета/ABI/backend и ресурсов. Отсутствие любой обязательной зависимости блокирует deployment fail-closed. Удаление пакета из Palette не снимает references существующих project/deployment/rollback revisions.
+
+См. AVIC_FBD_COMPONENT_EXTENSION_ARCHITECTURE_DEV344_RU.md. Эта ссылка уточняет Manifest DEV343; она не означает, что Component Registry или package loader уже реализованы.
