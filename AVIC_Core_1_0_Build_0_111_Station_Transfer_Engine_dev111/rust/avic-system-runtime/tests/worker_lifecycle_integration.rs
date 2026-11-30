@@ -1,9 +1,6 @@
 use avic_system_runtime::{
-    host_control_runtime::HostControlRuntime,
-    ipc::WorkerScope,
-    lifecycle::WorkerIdentity,
-    worker_registry::WorkerRegistry,
-    RestartPolicy, WorkerSpec, WorkerState, WorkerSupervisor,
+    host_control_runtime::HostControlRuntime, ipc::WorkerScope, lifecycle::WorkerIdentity,
+    worker_registry::WorkerRegistry, RestartPolicy, WorkerSpec, WorkerState, WorkerSupervisor,
 };
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
