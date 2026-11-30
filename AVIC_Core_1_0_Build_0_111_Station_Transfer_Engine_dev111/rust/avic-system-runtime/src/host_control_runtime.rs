@@ -9,6 +9,10 @@ use crate::host_control::{HostControlError, HostControlRequest, MAX_HOST_CONTROL
 use crate::WorkerSupervisor;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+/// Maximum interval between autonomous Supervisor watchdog cycles.
+pub const SUPERVISOR_WATCHDOG_INTERVAL: Duration = Duration::from_millis(100);
 
 pub const HOST_CONTROL_QUEUE_CAPACITY: usize = 128;
 
@@ -138,14 +142,24 @@ impl HostControlRuntime {
 }
 
 fn run_dispatcher(mut supervisor: WorkerSupervisor, receiver: Receiver<Command>) {
-    while let Ok(command) = receiver.recv() {
-        match command {
-            Command::Request { body, response } => {
+    loop {
+        // Recovery ownership belongs to this one Supervisor owner thread.
+        // Tick before handling each request so a continuously busy control
+        // queue cannot starve process/heartbeat/startup watchdog work.
+        let _watchdog_events = supervisor.watchdog_tick();
+
+        match receiver.recv_timeout(SUPERVISOR_WATCHDOG_INTERVAL) {
+            Ok(Command::Request { body, response }) => {
                 let result = HostControlRequest::parse(&body)
                     .map(|request| request.dispatch(&mut supervisor));
                 let _ = response.send(result);
             }
-            Command::Shutdown => break,
+            Ok(Command::Shutdown) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // Idle Host must still detect exits, missed heartbeats and
+                // startup/response deadlines without Core polling.
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
     // supervisor is dropped here, on its sole owner thread.
