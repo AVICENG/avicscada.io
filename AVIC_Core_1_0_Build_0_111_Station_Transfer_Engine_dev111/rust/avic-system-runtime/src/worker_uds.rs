@@ -393,6 +393,7 @@ mod tests {
             bytes[20..28].copy_from_slice(b"bacnet-a");
             bytes[84..92].copy_from_slice(&1u64.to_be_bytes());
             bytes[92..100].copy_from_slice(&1u64.to_be_bytes());
+            bytes[100..108].copy_from_slice(&77u64.to_be_bytes());
             bytes[WORKER_HEADER_SIZE..].copy_from_slice(payload);
             let mut stream = UnixStream::connect(send_path).unwrap();
             use std::io::Write;
@@ -443,6 +444,7 @@ mod tests {
         frame_bytes[20..28].copy_from_slice(b"bacnet-a");
         frame_bytes[84..92].copy_from_slice(&1u64.to_be_bytes());
         frame_bytes[92..100].copy_from_slice(&1u64.to_be_bytes());
+        frame_bytes[100..108].copy_from_slice(&77u64.to_be_bytes());
         frame_bytes[WORKER_HEADER_SIZE..].copy_from_slice(payload);
 
         let make_hub = |max_items| {
