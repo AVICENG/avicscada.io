@@ -21,7 +21,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING,
-    ERROR_OPERATION_ABORTED, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
+    ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
     WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::{
@@ -184,6 +184,7 @@ impl NamedPipeHostControlServer {
                 }
             }
         }
+        drop(failure_tx);
 
         let result = loop {
             if shutdown.load(Ordering::Acquire) {
@@ -605,8 +606,6 @@ fn current_process_sid() -> io::Result<String> {
 mod tests {
     use super::*;
     use std::fs::File;
-    use std::os::windows::io::FromRawHandle;
-    use std::sync::atomic::AtomicBool;
 
     fn config(pipe_name: String, allowed_client_sids: Vec<String>) -> NamedPipeHostControlConfig {
         let sid = current_process_sid().unwrap();
