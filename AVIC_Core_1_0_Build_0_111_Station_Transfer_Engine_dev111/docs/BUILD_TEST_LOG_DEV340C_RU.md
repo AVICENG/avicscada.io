@@ -5,6 +5,7 @@
 - Добавлен ограниченный ответный envelope с request_id, contract/version, ok/result или ok/error.
 - Исключены PID, пути executable и OS handles из публичного inventory.
 - Внутренние ошибки Supervisor не раскрываются вызывающей стороне.
+- Добавлены пределы ответа: 64 KiB и 128 Workers на inventory; большие ответы отклоняются структурированной ошибкой.
 - C Worker IPC v1 не изменён.
 
 ## Тесты
