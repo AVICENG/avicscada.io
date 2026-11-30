@@ -28,7 +28,6 @@ class WindowsNamedPipeHostControlClient:
         if (
             not isinstance(pipe_name, str)
             or not pipe_name.startswith(r"\\.\pipe\avic-runtime-host-")
-            or pipe_name.startswith(r"\\")
             or len(pipe_name) > 240
         ):
             raise ValueError("pipe_name must be a local AVIC Runtime Host pipe")
@@ -194,6 +193,7 @@ def _transfer(handle, data_or_length, *, write: bool, deadline: float) -> bytes 
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 kernel32.CancelIoEx(handle, ctypes.byref(overlapped))
+                kernel32.WaitForSingleObject(event, 0xFFFFFFFF)
                 raise TimeoutError("Runtime Host Named Pipe I/O deadline exceeded")
             wait = kernel32.WaitForSingleObject(event, max(1, int(remaining * 1000)))
             if wait != 0:  # WAIT_OBJECT_0
