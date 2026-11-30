@@ -555,6 +555,9 @@ impl ManagedWorker {
                 }
             }
 
+            if is_internal_heartbeat_ack {
+                continue;
+            }
             if self.inbound_mailbox.len() >= INBOUND_MAILBOX_CAPACITY
                 || self.inbound_mailbox_bytes.saturating_add(frame.len())
                     > INBOUND_MAILBOX_MAX_BYTES
@@ -564,9 +567,6 @@ impl ManagedWorker {
                 self.inbound_overflow.store(1, Ordering::Release);
                 let _ = self.isolate_inbound_overflow()?;
                 return Err(SupervisorError::QueueFull);
-            }
-            if is_internal_heartbeat_ack {
-                continue;
             }
             self.inbound_mailbox_bytes += frame.len();
             self.inbound_mailbox.push_back(frame);
@@ -878,6 +878,7 @@ impl ManagedWorker {
                 self.heartbeat_correlation_id = None;
                 self.heartbeat_nonce = None;
                 self.next_heartbeat_at = None;
+                self.last_heartbeat_ack_at = None;
                 self.initialize_correlation_id = None;
                 self.stderr_tail = io.stderr_tail;
                 self.last_exit = None;
