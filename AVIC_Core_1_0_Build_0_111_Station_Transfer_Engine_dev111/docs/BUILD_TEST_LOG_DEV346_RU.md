@@ -370,3 +370,16 @@ CI Rust run #424 (ID `46477196930`) был запущен на предшест�
 ## Повторная CI-проверка после rustfmt correction
 
 Форматирующие изменения включены в commit `9668906a4cce878eb430a36f1f0eac05e88e4ed6`. Поскольку перенос Git ref через Git Data API не инициировал Actions event, добавлена эта запись в build log обычным Contents API commit для запуска стандартных PR workflows. Новый SHA будет указан после появления workflow runs; пока успешный Rust/Core CI не подтверждён.
+
+
+## DEV346 — C Worker Data Plane SDK foundation (30.11.2026)
+
+Добавлен независимый C11 codec SDK:
+- encode/decode 108-byte v1.0 header с big-endian integer fields;
+- строгая валидация wire contract и fail-closed статусы;
+- bounded payload до 1 MiB и borrowed payload view;
+- общий golden vector `tests/golden_vector.hex`, используемый C и Rust tests;
+- C tests на byte-for-byte encode, decode, invalid fields/frames, максимальный payload и пустой HEARTBEAT;
+- CI matrix Linux + Windows и Linux ASan/UBSan job.
+
+На момент записи исходники и workflow внесены, но новый C SDK ещё не прошёл CI. Это codec foundation, не рабочий IPC transport и не интеграция production C Worker. Текущий Modbus C Worker продолжает использовать legacy stdio Host Control handshake.

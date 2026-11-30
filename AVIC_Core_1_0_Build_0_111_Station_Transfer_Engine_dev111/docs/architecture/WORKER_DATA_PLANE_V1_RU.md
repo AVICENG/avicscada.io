@@ -268,3 +268,15 @@ Manager не запускает и не останавливает процес�
 - fingerprint хранится только в памяти текущей Worker session и только для последнего telemetry frame.
 
 Это устраняет возможность случайно или намеренно получить ACK для изменённого содержимого при повторном использовании correlation_id. Это не криптографическая аутентификация Worker (она обеспечивается OS peer identity), не durable receipt journal и не exactly-once после рестарта Host.
+
+
+## C Worker Data Plane SDK — foundation implementation
+
+Добавлен самостоятельный dependency-free C11 SDK в `native-workers/worker-data-plane-v1`:
+- `include/avic_worker_data_v1.h`: публичные поля кадра, decoded view, статусы ошибок и API encode/decode;
+- `src/avic_worker_data_v1.c`: явное big-endian кодирование/декодирование без отправки packed struct в wire, строгая проверка размера, kind, flags, Worker ID, generation, sequence и message shape;
+- `tests/golden_vector.hex`: единый wire fixture, который читают и C tests, и Rust unit test;
+- `tests/test_worker_data_v1.c`: encode/decode, fixture byte-for-byte, malformed frames, границы и максимальный payload 1 MiB;
+- CMake targets с предупреждениями как ошибками и отдельным sanitizer режимом.
+
+Старый include в Rust runtime оставлен как compatibility wrapper на авторитетный SDK header. Это только codec/framing SDK: он не открывает IPC transport, не аутентифицирует peer, не выдает generation и не реализует ACK retry/session semantics. Production Workers не подключать до отдельной реализации и acceptance транспорта.

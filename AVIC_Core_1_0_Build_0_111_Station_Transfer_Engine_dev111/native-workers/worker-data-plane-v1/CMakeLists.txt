@@ -1,0 +1,37 @@
+cmake_minimum_required(VERSION 3.20)
+project(avic_worker_data_plane_v1 VERSION 1.0.0 LANGUAGES C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+add_library(avic_worker_data_v1 STATIC src/avic_worker_data_v1.c)
+target_include_directories(avic_worker_data_v1 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+if(MSVC)
+  target_compile_options(avic_worker_data_v1 PRIVATE /W4 /WX)
+else()
+  target_compile_options(avic_worker_data_v1 PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+enable_testing()
+add_executable(avic_worker_data_v1_tests tests/test_worker_data_v1.c)
+target_link_libraries(avic_worker_data_v1_tests PRIVATE avic_worker_data_v1)
+if(MSVC)
+  target_compile_options(avic_worker_data_v1_tests PRIVATE /W4 /WX)
+else()
+  target_compile_options(avic_worker_data_v1_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME avic_worker_data_v1_tests COMMAND avic_worker_data_v1_tests)
+set_tests_properties(avic_worker_data_v1_tests PROPERTIES
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+option(AVIC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(avic_worker_data_v1 PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  target_link_options(avic_worker_data_v1 PRIVATE -fsanitize=address,undefined)
+  target_compile_options(avic_worker_data_v1_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  target_link_options(avic_worker_data_v1_tests PRIVATE -fsanitize=address,undefined)
+elseif(AVIC_ENABLE_SANITIZERS)
+  message(FATAL_ERROR "AVIC_ENABLE_SANITIZERS requires GCC or Clang")
+endif()

@@ -301,6 +301,23 @@ mod tests {
     }
 
     #[test]
+    fn accepts_shared_c_sdk_golden_vector() {
+        let hex = include_str!("../../../native-workers/worker-data-plane-v1/tests/golden_vector.hex").trim();
+        assert_eq!(hex.len() % 2, 0);
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap())
+            .collect();
+        let parsed = validate_worker_frame(&bytes).unwrap();
+        assert_eq!(parsed.kind, WorkerFrameKind::TelemetryBatch);
+        assert_eq!(parsed.worker_id, "bacnet01");
+        assert_eq!(parsed.station_generation, 7);
+        assert_eq!(parsed.sequence, 42);
+        assert_eq!(parsed.correlation_id, 99);
+        assert_eq!(&bytes[WORKER_HEADER_SIZE..], b"{}");
+    }
+
+    #[test]
     fn rejects_payload_on_empty_control_frames_and_missing_correlation() {
         let bytes = frame(WorkerFrameKind::Heartbeat, b"x", 1, 1, 0);
         assert_eq!(

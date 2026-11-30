@@ -110,6 +110,51 @@ jobs:
   # BACnet, Modbus, MQTT, OPC UA and S7 field workers remain C and retain
   # their native build, simulator, negative-IPC and sanitizer test jobs.
 
+  worker-data-plane-c-sdk:
+    name: C Worker Data Plane SDK / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure standalone C Data Plane SDK
+        run: cmake -S native-workers/worker-data-plane-v1 -B build/worker-data-plane-v1 -DCMAKE_BUILD_TYPE=Release
+      - name: Build C Data Plane SDK and tests
+        run: cmake --build build/worker-data-plane-v1 --config Release --parallel 2
+      - name: Run C Data Plane codec and golden-vector tests
+        run: ctest --test-dir build/worker-data-plane-v1 -C Release --output-on-failure
+
+  worker-data-plane-c-sdk-sanitizers:
+    name: C Worker Data Plane SDK / ASan + UBSan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure C Data Plane SDK with sanitizers
+        run: cmake -S native-workers/worker-data-plane-v1 -B build/worker-data-plane-v1-sanitized -DCMAKE_BUILD_TYPE=Debug -DAVIC_ENABLE_SANITIZERS=ON
+      - name: Build sanitized C Data Plane SDK
+        run: cmake --build build/worker-data-plane-v1-sanitized --parallel 2
+      - name: Run codec tests with ASan and UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ctest --test-dir build/worker-data-plane-v1-sanitized --output-on-failure
+
   c-libmodbus-worker-linux:
     name: C libmodbus Worker / Ubuntu
     runs-on: ubuntu-latest
