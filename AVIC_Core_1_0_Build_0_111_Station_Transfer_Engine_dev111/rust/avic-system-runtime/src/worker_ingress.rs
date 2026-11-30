@@ -250,7 +250,7 @@ impl WorkerIngressHub {
                     max_bytes: self.limits.per_worker.max_bytes,
                 });
             }
-            batch_bytes = batch_bytes.checked_add(bytes).unwrap_or(usize::MAX);
+            batch_bytes = batch_bytes.saturating_add(bytes);
             prepared.push(Queued { item, bytes });
         }
         let lane = self.lanes.get(worker_id).expect("registered lane");
