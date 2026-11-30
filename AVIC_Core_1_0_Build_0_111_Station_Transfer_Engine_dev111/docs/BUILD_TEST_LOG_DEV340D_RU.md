@@ -2,7 +2,8 @@
 
 ## Изменения
 - Добавлен `host_control_runtime` и экспортирован из crate.
-- Supervisor передаётся одному выделенному owner thread.
+- Supervisor создаётся непосредственно в выделенном owner thread через startup factory; его Windows HANDLE не переносится между потоками.
+- Startup handshake возвращает ошибку создания Supervisor вызывающему коду до публикации client handle.
 - Введена bounded очередь ёмкостью 128 команд.
 - Client handles клонируются, но не получают доступа к Supervisor.
 - Добавлены лимит 64 KiB на запрос, неблокирующий enqueue, one-shot response и graceful shutdown/join.
@@ -10,6 +11,7 @@
 
 ## Тесты
 - Добавлены тесты нескольких client handles, ping/inventory, oversized/empty frame, invalid JSON и последующего успешного запроса.
+- Добавлен тест ошибки инициализации Supervisor в owner thread.
 - GitHub Actions DEV340-D: ожидают фактического запуска и завершения.
 - Локальное выполнение не выполнялось.
 
