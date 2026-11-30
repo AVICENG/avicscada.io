@@ -37,10 +37,9 @@ use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
     PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
-#[cfg(test)]
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentThread, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
+    CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcessToken, SetEvent,
+    WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
@@ -139,6 +138,13 @@ impl NamedPipeHostControlServer {
     /// another process from pre-creating the same pipe name.
     pub fn bind(config: NamedPipeHostControlConfig) -> io::Result<Self> {
         config.validate()?;
+        let actual_host_sid = current_process_sid()?;
+        if !actual_host_sid.eq_ignore_ascii_case(&config.host_sid) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "configured Host SID does not match the Runtime Host process token",
+            ));
+        }
         let first_instance = create_pipe_instance(&config, true)?;
         Ok(Self {
             first_instance: Some(first_instance),
@@ -647,7 +653,6 @@ impl Write for PipeDeadlineIo {
     }
 }
 
-#[cfg(test)]
 fn current_process_sid() -> io::Result<String> {
     let mut token: HANDLE = ptr::null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
