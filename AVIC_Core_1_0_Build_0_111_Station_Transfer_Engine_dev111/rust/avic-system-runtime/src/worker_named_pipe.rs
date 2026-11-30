@@ -1,0 +1,507 @@
+//! Windows per-Worker Named Pipe telemetry transport.
+//!
+//! The pipe DACL limits access to the configured Worker SID. Every accepted
+//! connection is additionally bound to the Supervisor-pinned PID and the
+//! impersonated client TokenUser SID. This endpoint carries telemetry only.
+
+#![cfg(windows)]
+
+use crate::worker_contract::{
+    validate_worker_frame, WorkerFrameHeader, WorkerFrameKind, WORKER_HEADER_SIZE,
+    WORKER_MAX_PAYLOAD_BYTES,
+};
+use crate::worker_ingress::{WorkerIngressError, WorkerIngressHub, WorkerPoint};
+use crate::worker_payload::decode_telemetry_batch;
+use crate::worker_session::{SequenceAcceptance, WorkerSessionGuard};
+use std::io::{self, Read, Write};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+use std::ptr;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING,
+    ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, ImpersonateNamedPipeClient, RevertToSelf, TokenUser,
+    SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
+};
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
+    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken,
+    SetEvent, WaitForSingleObject,
+};
+
+const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
+const SDDL_REVISION_1: u32 = 1;
+const PIPE_BUFFER_BYTES: u32 = (WORKER_HEADER_SIZE as u32) + 64 * 1024;
+
+#[derive(Clone, Debug)]
+pub struct WorkerNamedPipeConfig {
+    /// Local path: \\.\pipe\avic-worker-{worker-id}
+    pub pipe_name: String,
+    /// SID of the Runtime Host service account.
+    pub host_sid: String,
+    /// SID of the dedicated Worker service account.
+    pub worker_sid: String,
+    /// Exact process ID reported by WorkerSupervisor.
+    pub worker_pid: u32,
+    pub worker_id: String,
+    /// Host-bound source identity; never accepted from the frame payload.
+    pub source_id: String,
+    pub station_generation: u64,
+    pub io_timeout: Duration,
+}
+
+pub struct WorkerNamedPipeEndpoint {
+    pipe: OwnedHandle,
+    config: WorkerNamedPipeConfig,
+    session_guard: Mutex<WorkerSessionGuard>,
+}
+
+impl WorkerNamedPipeEndpoint {
+    pub fn bind(config: WorkerNamedPipeConfig) -> io::Result<Self> {
+        validate_config(&config)?;
+        let host_sid = current_process_sid()?;
+        if !host_sid.eq_ignore_ascii_case(&config.host_sid) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "configured Host SID does not match Runtime Host process token",
+            ));
+        }
+        let pipe = create_pipe(&config)?;
+        let session_guard = WorkerSessionGuard::new(
+            config.worker_id.clone(),
+            config.station_generation,
+        )
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
+        Ok(Self {
+            pipe,
+            config,
+            session_guard: Mutex::new(session_guard),
+        })
+    }
+
+    /// Accept exactly one authenticated telemetry frame and return its
+    /// admission result. ACK means lane admission, never device readback.
+    pub fn receive_and_enqueue(
+        &self,
+        hub: &mut WorkerIngressHub,
+        receive_timestamp_ns: u64,
+        server_timestamp_ns: u64,
+    ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
+        let result = self.receive_inner(hub, receive_timestamp_ns, server_timestamp_ns);
+        unsafe { DisconnectNamedPipe(self.pipe.as_raw_handle() as HANDLE) };
+        result
+    }
+
+    fn receive_inner(
+        &self,
+        hub: &mut WorkerIngressHub,
+        receive_timestamp_ns: u64,
+        server_timestamp_ns: u64,
+    ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
+        let pipe = self.pipe.as_raw_handle() as HANDLE;
+        let deadline = Instant::now() + self.config.io_timeout;
+        connect_pipe(pipe, deadline)?;
+
+        // Read a bounded frame before impersonation; do not parse or dispatch
+        // until both kernel PID and impersonated TokenUser SID are verified.
+        let mut io = PipeDeadlineIo { pipe, deadline };
+        let mut header_bytes = [0u8; WORKER_HEADER_SIZE];
+        io.read_exact(&mut header_bytes)?;
+        let payload_length =
+            u32::from_be_bytes(header_bytes[16..20].try_into().expect("fixed header")) as usize;
+        if payload_length > WORKER_MAX_PAYLOAD_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Worker Data Plane payload exceeds the protocol maximum",
+            ));
+        }
+        let mut frame = Vec::with_capacity(WORKER_HEADER_SIZE + payload_length);
+        frame.extend_from_slice(&header_bytes);
+        frame.resize(WORKER_HEADER_SIZE + payload_length, 0);
+        io.read_exact(&mut frame[WORKER_HEADER_SIZE..])?;
+
+        let mut actual_pid = 0u32;
+        if unsafe { GetNamedPipeClientProcessId(pipe, &mut actual_pid) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if actual_pid != self.config.worker_pid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Named Pipe client PID does not match Supervisor binding",
+            ));
+        }
+        let actual_sid = impersonated_client_sid(pipe)?;
+        if !actual_sid.eq_ignore_ascii_case(&self.config.worker_sid) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Named Pipe client SID is not the registered Worker identity",
+            ));
+        }
+
+        let parsed = validate_worker_frame(&frame)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+        if parsed.worker_id != self.config.worker_id {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Worker ID does not match the endpoint binding",
+            ));
+        }
+        if parsed.kind != WorkerFrameKind::TelemetryBatch {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "only TELEMETRY_BATCH is accepted by the telemetry endpoint",
+            ));
+        }
+        let payload = &frame[WORKER_HEADER_SIZE..];
+        let acceptance = self
+            .session_guard
+            .lock()
+            .map_err(|_| io::Error::other("Worker session guard poisoned"))?
+            .preview_with_payload(&parsed, payload)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+
+        if acceptance.duplicate {
+            write_delivery_reply(pipe, &parsed, WorkerFrameKind::Ack, 0, deadline)?;
+            return Ok((actual_pid, parsed, acceptance, 0));
+        }
+
+        let decoded = match decode_telemetry_batch(
+            payload,
+            &self.config.source_id,
+            parsed.station_generation,
+            receive_timestamp_ns,
+            server_timestamp_ns,
+        ) {
+            Ok(items) => items,
+            Err(error) => {
+                write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 2, deadline)?;
+                return Err(io::Error::new(io::ErrorKind::InvalidData, error.to_string()));
+            }
+        };
+        let count = decoded.len();
+        let items = decoded
+            .into_iter()
+            .map(|(point_id, point)| WorkerPoint { point_id, point })
+            .collect();
+        if let Err(error) = hub.enqueue_batch(&self.config.worker_id, items) {
+            write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, ingress_nack_code(&error), deadline)?;
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, error.to_string()));
+        }
+
+        self.session_guard
+            .lock()
+            .map_err(|_| io::Error::other("Worker session guard poisoned"))?
+            .commit_with_payload(&parsed, payload)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+        write_delivery_reply(pipe, &parsed, WorkerFrameKind::Ack, 0, deadline)?;
+        Ok((actual_pid, parsed, acceptance, count))
+    }
+
+    pub fn worker_id(&self) -> &str {
+        &self.config.worker_id
+    }
+}
+
+fn validate_config(config: &WorkerNamedPipeConfig) -> io::Result<()> {
+    const PREFIX: &str = r"\\.\pipe\avic-worker-";
+    let suffix = config.pipe_name.strip_prefix(PREFIX).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "Worker pipe must use the local AVIC prefix")
+    })?;
+    if suffix.is_empty()
+        || suffix.len() > 96
+        || !suffix.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        || !config.worker_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+        || config.worker_id.is_empty()
+        || config.worker_id.len() >= 64
+        || config.worker_pid == 0
+        || config.station_generation == 0
+        || config.source_id.trim().is_empty()
+        || config.source_id.len() > 128
+        || !valid_sid(&config.host_sid)
+        || !valid_sid(&config.worker_sid)
+        || config.io_timeout.is_zero()
+        || config.io_timeout > Duration::from_secs(60)
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Worker Named Pipe configuration"));
+    }
+    Ok(())
+}
+
+fn valid_sid(value: &str) -> bool {
+    value.starts_with("S-1-")
+        && value.len() >= 7
+        && value.len() <= 184
+        && value.is_ascii()
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+fn create_pipe(config: &WorkerNamedPipeConfig) -> io::Result<OwnedHandle> {
+    let name: Vec<u16> = config.pipe_name.encode_utf16().chain(Some(0)).collect();
+    let sddl = format!("D:P(A;;GA;;;{})(A;;GA;;;{})", config.host_sid, config.worker_sid);
+    let sddl: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
+    let mut descriptor = ptr::null_mut();
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, ptr::null_mut(),
+        )
+    } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor,
+        bInheritHandle: 0,
+    };
+    let pipe = unsafe {
+        CreateNamedPipeW(
+            name.as_ptr(),
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            PIPE_BUFFER_BYTES,
+            (WORKER_HEADER_SIZE as u32) + WORKER_MAX_PAYLOAD_BYTES as u32,
+            0,
+            &attributes,
+        )
+    };
+    unsafe { LocalFree(descriptor as HLOCAL) };
+    if pipe == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: CreateNamedPipeW returned a new owned kernel handle.
+    Ok(unsafe { OwnedHandle::from_raw_handle(pipe as RawHandle) })
+}
+
+fn create_event() -> io::Result<OwnedHandle> {
+    let handle = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
+    if handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: CreateEventW returned a new owned kernel handle.
+    Ok(unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) })
+}
+
+fn connect_pipe(pipe: HANDLE, deadline: Instant) -> io::Result<()> {
+    let event = create_event()?;
+    let event_handle = event.as_raw_handle() as HANDLE;
+    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+    overlapped.hEvent = event_handle;
+    if unsafe { ConnectNamedPipe(pipe, &mut overlapped) } != 0 {
+        return Ok(());
+    }
+    let error = unsafe { GetLastError() };
+    if error == ERROR_PIPE_CONNECTED {
+        unsafe { SetEvent(event_handle) };
+        return Ok(());
+    }
+    if error != ERROR_IO_PENDING {
+        return Err(io::Error::from_raw_os_error(error as i32));
+    }
+    wait_overlapped(pipe, &mut overlapped, event_handle, deadline).map(|_| ())
+}
+
+fn wait_overlapped(
+    pipe: HANDLE,
+    overlapped: &mut OVERLAPPED,
+    event: HANDLE,
+    deadline: Instant,
+) -> io::Result<u32> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        unsafe {
+            CancelIoEx(pipe, overlapped);
+            WaitForSingleObject(event, u32::MAX);
+        }
+        return Err(io::Error::new(io::ErrorKind::TimedOut, "Worker pipe deadline exceeded"));
+    }
+    let timeout = remaining.as_millis().saturating_add(1).min((u32::MAX - 1) as u128) as u32;
+    let result = unsafe { WaitForSingleObject(event, timeout) };
+    if result == WAIT_OBJECT_0 {
+        let mut transferred = 0u32;
+        if unsafe { GetOverlappedResult(pipe, overlapped, &mut transferred, 0) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        return Ok(transferred);
+    }
+    if result == WAIT_TIMEOUT {
+        unsafe {
+            CancelIoEx(pipe, overlapped);
+            WaitForSingleObject(event, u32::MAX);
+        }
+        return Err(io::Error::new(io::ErrorKind::TimedOut, "Worker pipe deadline exceeded"));
+    }
+    Err(io::Error::last_os_error())
+}
+
+fn read_pipe(pipe: HANDLE, buffer: &mut [u8], deadline: Instant) -> io::Result<usize> {
+    if buffer.is_empty() {
+        return Ok(0);
+    }
+    let event = create_event()?;
+    let event_handle = event.as_raw_handle() as HANDLE;
+    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+    overlapped.hEvent = event_handle;
+    let mut transferred = 0u32;
+    if unsafe {
+        ReadFile(
+            pipe, buffer.as_mut_ptr(), buffer.len().min(u32::MAX as usize) as u32,
+            &mut transferred, &mut overlapped,
+        )
+    } != 0 {
+        return Ok(transferred as usize);
+    }
+    let error = unsafe { GetLastError() };
+    if error == ERROR_BROKEN_PIPE {
+        return Ok(0);
+    }
+    if error != ERROR_IO_PENDING {
+        return Err(io::Error::from_raw_os_error(error as i32));
+    }
+    wait_overlapped(pipe, &mut overlapped, event_handle, deadline).map(|n| n as usize)
+}
+
+fn write_pipe(pipe: HANDLE, buffer: &[u8], deadline: Instant) -> io::Result<usize> {
+    if buffer.is_empty() {
+        return Ok(0);
+    }
+    let event = create_event()?;
+    let event_handle = event.as_raw_handle() as HANDLE;
+    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+    overlapped.hEvent = event_handle;
+    let mut transferred = 0u32;
+    if unsafe {
+        WriteFile(
+            pipe, buffer.as_ptr(), buffer.len().min(u32::MAX as usize) as u32,
+            &mut transferred, &mut overlapped,
+        )
+    } != 0 {
+        return Ok(transferred as usize);
+    }
+    if unsafe { GetLastError() } != ERROR_IO_PENDING {
+        return Err(io::Error::last_os_error());
+    }
+    wait_overlapped(pipe, &mut overlapped, event_handle, deadline).map(|n| n as usize)
+}
+
+struct PipeDeadlineIo {
+    pipe: HANDLE,
+    deadline: Instant,
+}
+
+impl Read for PipeDeadlineIo {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        read_pipe(self.pipe, buffer, self.deadline)
+    }
+}
+impl Write for PipeDeadlineIo {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        write_pipe(self.pipe, buffer, self.deadline)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn write_delivery_reply(
+    pipe: HANDLE,
+    request: &WorkerFrameHeader,
+    kind: WorkerFrameKind,
+    error_code: u16,
+    deadline: Instant,
+) -> io::Result<()> {
+    let payload = if kind == WorkerFrameKind::Nack { error_code.to_be_bytes().to_vec() } else { Vec::new() };
+    let mut frame = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
+    frame[0..4].copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
+    frame[4..6].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
+    frame[6..8].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
+    frame[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+    frame[10..12].copy_from_slice(&(kind as u16).to_be_bytes());
+    frame[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+    frame[20..84].copy_from_slice(request.worker_id.as_bytes());
+    frame[84..92].copy_from_slice(&request.station_generation.to_be_bytes());
+    frame[92..100].copy_from_slice(&request.sequence.to_be_bytes());
+    frame[100..108].copy_from_slice(&request.correlation_id.to_be_bytes());
+    frame[WORKER_HEADER_SIZE..].copy_from_slice(&payload);
+    validate_worker_frame(&frame).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    let mut io = PipeDeadlineIo { pipe, deadline };
+    io.write_all(&frame)
+}
+
+fn ingress_nack_code(error: &WorkerIngressError) -> u16 {
+    match error {
+        WorkerIngressError::LaneFull | WorkerIngressError::GlobalBudgetFull => 1,
+        _ => 3,
+    }
+}
+
+fn impersonated_client_sid(pipe: HANDLE) -> io::Result<String> {
+    if unsafe { ImpersonateNamedPipeClient(pipe) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let result = (|| {
+        let mut token: HANDLE = ptr::null_mut();
+        if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let result = token_user_sid_string(token);
+        unsafe { CloseHandle(token) };
+        result
+    })();
+    if unsafe { RevertToSelf() } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    result
+}
+
+fn token_user_sid_string(token: HANDLE) -> io::Result<String> {
+    let mut required = 0u32;
+    unsafe { GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut required) };
+    if required == 0 || required > 64 * 1024 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid TOKEN_USER size"));
+    }
+    let words = (required as usize).div_ceil(std::mem::size_of::<usize>());
+    let mut storage = vec![0usize; words];
+    if unsafe {
+        GetTokenInformation(token, TokenUser, storage.as_mut_ptr().cast(), required, &mut required)
+    } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let user = unsafe { &*storage.as_ptr().cast::<TOKEN_USER>() };
+    let mut sid_text = ptr::null_mut();
+    if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut sid_text) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut length = 0usize;
+    unsafe {
+        while *sid_text.add(length) != 0 {
+            length += 1;
+        }
+    }
+    let sid = unsafe { String::from_utf16(std::slice::from_raw_parts(sid_text, length)) }
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid SID UTF-16"))?;
+    unsafe { LocalFree(sid_text as HLOCAL) };
+    sid
+}
+
+fn current_process_sid() -> io::Result<String> {
+    let mut token: HANDLE = ptr::null_mut();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let result = token_user_sid_string(token);
+    unsafe { CloseHandle(token) };
+    result
+}
