@@ -2270,6 +2270,8 @@ mod tests {
             .unwrap();
         let worker = supervisor.workers.get_mut("heartbeat-send").unwrap();
         worker.transition_to(WorkerLifecycleState::Ready).unwrap();
+        worker.startup_phase = StartupPhase::Complete;
+        worker.started = true;
         worker.startup_deadline = None;
         // Sequence 1 is the initialize request in the production handshake.
         worker.outbound_sequence = 1;
@@ -2298,7 +2300,10 @@ mod tests {
         supervisor.start(spec.clone()).unwrap();
         let worker = supervisor.workers.get_mut("heartbeat-ack-valid").unwrap();
         let init_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d1";
+        worker.outstanding_requests.clear();
         worker.initialize_correlation_id = Some(init_id.to_owned());
+        worker.startup_phase = StartupPhase::AwaitInitialize;
+        worker.startup_correlation_id = Some(init_id.to_owned());
         worker
             .outstanding_requests
             .insert(init_id.to_owned(), Instant::now() + Duration::from_secs(10));
@@ -2311,6 +2316,9 @@ mod tests {
         worker
             .accept_inbound_frame(&ready_test_frame(&spec, 1, 1, init_id, ready))
             .unwrap();
+        worker.startup_phase = StartupPhase::Complete;
+        worker.started = true;
+        worker.startup_deadline = None;
 
         let heartbeat_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d2";
         let nonce = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d3";
@@ -2345,7 +2353,10 @@ mod tests {
         supervisor.start(spec.clone()).unwrap();
         let worker = supervisor.workers.get_mut("heartbeat-ack-invalid").unwrap();
         let init_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d1";
+        worker.outstanding_requests.clear();
         worker.initialize_correlation_id = Some(init_id.to_owned());
+        worker.startup_phase = StartupPhase::AwaitInitialize;
+        worker.startup_correlation_id = Some(init_id.to_owned());
         worker
             .outstanding_requests
             .insert(init_id.to_owned(), Instant::now() + Duration::from_secs(10));
@@ -2358,6 +2369,9 @@ mod tests {
         worker
             .accept_inbound_frame(&ready_test_frame(&spec, 1, 1, init_id, ready))
             .unwrap();
+        worker.startup_phase = StartupPhase::Complete;
+        worker.started = true;
+        worker.startup_deadline = None;
 
         let heartbeat_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d2";
         worker.heartbeat_correlation_id = Some(heartbeat_id.to_owned());
@@ -2389,6 +2403,8 @@ mod tests {
         supervisor.start(spec).unwrap();
         let worker = supervisor.workers.get_mut("heartbeat-suppressed").unwrap();
         worker.transition_to(WorkerLifecycleState::Ready).unwrap();
+        worker.startup_phase = StartupPhase::Complete;
+        worker.started = true;
         worker.startup_deadline = None;
         worker.next_heartbeat_at = Some(Instant::now() - Duration::from_millis(1));
         worker.outstanding_requests.insert(
@@ -2414,6 +2430,8 @@ mod tests {
         supervisor.start(spec).unwrap();
         let worker = supervisor.workers.get_mut("heartbeat-timeout").unwrap();
         worker.transition_to(WorkerLifecycleState::Ready).unwrap();
+        worker.startup_phase = StartupPhase::Complete;
+        worker.started = true;
         worker.startup_deadline = None;
         let heartbeat_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d1";
         worker.heartbeat_correlation_id = Some(heartbeat_id.to_owned());
@@ -2443,7 +2461,10 @@ mod tests {
 
         let worker = supervisor.workers.get_mut("ready-worker").unwrap();
         let correlation = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d1";
+        worker.outstanding_requests.clear();
         worker.initialize_correlation_id = Some(correlation.to_owned());
+        worker.startup_phase = StartupPhase::AwaitInitialize;
+        worker.startup_correlation_id = Some(correlation.to_owned());
         worker.outstanding_requests.insert(
             correlation.to_owned(),
             Instant::now() + Duration::from_secs(10),
@@ -2473,7 +2494,10 @@ mod tests {
 
         let worker = supervisor.workers.get_mut("spoofed-ready-worker").unwrap();
         let correlation = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d2";
+        worker.outstanding_requests.clear();
         worker.initialize_correlation_id = Some(correlation.to_owned());
+        worker.startup_phase = StartupPhase::AwaitInitialize;
+        worker.startup_correlation_id = Some(correlation.to_owned());
         worker.outstanding_requests.insert(
             correlation.to_owned(),
             Instant::now() + Duration::from_secs(10),
