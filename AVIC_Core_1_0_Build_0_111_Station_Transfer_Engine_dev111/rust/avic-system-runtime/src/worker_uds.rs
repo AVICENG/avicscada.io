@@ -5,12 +5,14 @@
 //! but never treated as OS authentication. This transport carries telemetry
 //! contract frames only; it does not dispatch commands or OWN operations.
 
-use crate::worker_contract::{validate_worker_frame, WorkerFrameError, WorkerFrameHeader, WORKER_HEADER_SIZE, WORKER_MAX_PAYLOAD_BYTES};
+use crate::worker_contract::{validate_worker_frame, WorkerFrameError, WorkerFrameHeader, WorkerFrameKind, WORKER_HEADER_SIZE, WORKER_MAX_PAYLOAD_BYTES};
+use crate::worker_session::{SequenceAcceptance, WorkerSessionError, WorkerSessionGuard};
 use std::fs;
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,12 +28,14 @@ pub enum WorkerUdsError {
     InvalidTimeout,
     SocketPathExists,
     InvalidSocketPath,
+    UnsupportedFrameKind,
     AcceptTimeout,
     Io(String),
     PeerCredentialsUnavailable,
     PeerIdentityMismatch { expected: PeerIdentity, actual: PeerIdentity },
     WorkerIdMismatch { expected: String, actual: String },
     Frame(WorkerFrameError),
+    Session(WorkerSessionError),
 }
 
 impl From<io::Error> for WorkerUdsError {
@@ -48,6 +52,7 @@ pub struct WorkerUdsEndpoint {
     listener: UnixListener,
     expected_peer: PeerIdentity,
     io_timeout: Duration,
+    session_guard: Mutex<WorkerSessionGuard>,
 }
 
 impl WorkerUdsEndpoint {
@@ -58,9 +63,12 @@ impl WorkerUdsEndpoint {
         path: impl AsRef<Path>,
         worker_id: impl Into<String>,
         expected_peer: PeerIdentity,
+        expected_generation: u64,
         io_timeout: Duration,
     ) -> Result<Self, WorkerUdsError> {
         let worker_id = worker_id.into();
+        let session_guard = WorkerSessionGuard::new(worker_id.clone(), expected_generation)
+            .map_err(WorkerUdsError::Session)?;
         if !valid_worker_id(&worker_id) { return Err(WorkerUdsError::InvalidWorkerId); }
         if io_timeout.is_zero() || io_timeout > Duration::from_secs(60) {
             return Err(WorkerUdsError::InvalidTimeout);
@@ -92,12 +100,12 @@ impl WorkerUdsEndpoint {
             let _ = fs::remove_file(&path);
             return Err(WorkerUdsError::Io(error.to_string()));
         }
-        Ok(Self { worker_id, path, listener, expected_peer, io_timeout })
+        Ok(Self { worker_id, path, listener, expected_peer, io_timeout, session_guard: Mutex::new(session_guard) })
     }
 
     /// Accept one connection, authenticate kernel-reported peer credentials,
     /// read exactly one bounded frame and validate its Worker binding.
-    pub fn receive_one(&self) -> Result<(PeerIdentity, WorkerFrameHeader, Vec<u8>), WorkerUdsError> {
+    pub fn receive_one(&self) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, Vec<u8>), WorkerUdsError> {
         let deadline = std::time::Instant::now() + self.io_timeout;
         let (mut stream, _) = loop {
             match self.listener.accept() {
@@ -130,7 +138,14 @@ impl WorkerUdsEndpoint {
         if parsed.worker_id != self.worker_id {
             return Err(WorkerUdsError::WorkerIdMismatch { expected: self.worker_id.clone(), actual: parsed.worker_id });
         }
-        Ok((actual, parsed, frame))
+        if !matches!(parsed.kind, WorkerFrameKind::TelemetryBatch | WorkerFrameKind::Heartbeat) {
+            return Err(WorkerUdsError::UnsupportedFrameKind);
+        }
+        let acceptance = self.session_guard.lock()
+            .map_err(|_| WorkerUdsError::Io("Worker session guard poisoned".into()))?
+            .accept(&parsed)
+            .map_err(WorkerUdsError::Session)?;
+        Ok((actual, parsed, acceptance, frame))
     }
 
     pub fn worker_id(&self) -> &str { &self.worker_id }
@@ -209,14 +224,15 @@ mod tests {
         let dir = private_test_dir("valid");
         let path = dir.join("bacnet-a.sock");
         let peer = PeerIdentity { pid: std::process::id(), uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() } };
-        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", peer, Duration::from_secs(2)).unwrap();
+        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", peer, 1, Duration::from_secs(2)).unwrap();
         let send_path = path.clone();
         let sender = thread::spawn(move || {
             let mut stream = UnixStream::connect(send_path).unwrap();
             use std::io::Write;
             stream.write_all(&frame("bacnet-a")).unwrap();
         });
-        let (actual, header, _) = endpoint.receive_one().unwrap();
+        let (actual, header, acceptance, _) = endpoint.receive_one().unwrap();
+        assert_eq!(acceptance.gap, None);
         sender.join().unwrap();
         assert_eq!(actual, peer);
         assert_eq!(header.worker_id, "bacnet-a");
@@ -235,7 +251,7 @@ mod tests {
             uid: unsafe { libc::geteuid() },
             gid: unsafe { libc::getegid() },
         };
-        let endpoint = WorkerUdsEndpoint::bind(&path, "worker-a", peer, Duration::from_secs(1)).unwrap();
+        let endpoint = WorkerUdsEndpoint::bind(&path, "worker-a", peer, 1, Duration::from_secs(1)).unwrap();
         let metadata = fs::symlink_metadata(&path).unwrap();
         assert_eq!(metadata.mode() & 0o777, 0o600);
         drop(endpoint);
@@ -254,7 +270,7 @@ mod tests {
             uid: unsafe { libc::geteuid() },
             gid: unsafe { libc::getegid() },
         };
-        let endpoint = WorkerUdsEndpoint::bind(&path, "worker-a", expected, Duration::from_secs(2)).unwrap();
+        let endpoint = WorkerUdsEndpoint::bind(&path, "worker-a", expected, 1, Duration::from_secs(2)).unwrap();
         let send_path = path.clone();
         let sender = thread::spawn(move || {
             let _stream = UnixStream::connect(send_path).unwrap();
@@ -286,7 +302,7 @@ mod tests {
         let dir = private_test_dir("timeout");
         let path = dir.join("bacnet-a.sock");
         let peer = PeerIdentity { pid: std::process::id(), uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() } };
-        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", peer, Duration::from_millis(20)).unwrap();
+        let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", peer, 1, Duration::from_millis(20)).unwrap();
         let started = std::time::Instant::now();
         assert_eq!(endpoint.receive_one(), Err(WorkerUdsError::AcceptTimeout));
         assert!(started.elapsed() < Duration::from_secs(1));
