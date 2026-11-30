@@ -482,7 +482,10 @@ mod tests {
         assert!(value
             .components()
             .any(|c| !matches!(c, Component::Normal(_))));
+        #[cfg(unix)]
         assert!(Path::new("/etc").is_absolute());
+        #[cfg(windows)]
+        assert!(Path::new(r"C:\Windows").is_absolute());
     }
 
     #[test]
