@@ -65,7 +65,16 @@ impl WorkerUdsEndpoint {
             return Err(WorkerUdsError::InvalidTimeout);
         }
         let path = path.as_ref().to_path_buf();
-        if path.exists() { return Err(WorkerUdsError::SocketPathExists); }
+        let parent = path.parent().ok_or_else(|| WorkerUdsError::Io("socket parent directory missing".into()))?;
+        let parent_meta = fs::symlink_metadata(parent)?;
+        use std::os::unix::fs::MetadataExt;
+        if !parent_meta.file_type().is_dir()
+            || parent_meta.uid() != unsafe { libc::geteuid() }
+            || parent_meta.mode() & 0o077 != 0
+        {
+            return Err(WorkerUdsError::Io("socket parent must be a Host-owned private directory (mode 0700 or stricter)".into()));
+        }
+        if fs::symlink_metadata(&path).is_ok() { return Err(WorkerUdsError::SocketPathExists); }
         let listener = UnixListener::bind(&path)?;
         listener.set_nonblocking(true)?;
         Ok(Self { worker_id, path, listener, expected_peer, io_timeout })
@@ -153,6 +162,15 @@ mod tests {
     use super::*;
     use crate::worker_contract::{WORKER_FRAME_MAGIC, WORKER_PROTOCOL_MAJOR, WORKER_PROTOCOL_MINOR};
 
+    fn private_test_dir(label: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("avic-uds-{label}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        path
+    }
+
     fn frame(worker_id: &str) -> Vec<u8> {
         let mut bytes = vec![0u8; WORKER_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&WORKER_FRAME_MAGIC.to_be_bytes());
@@ -173,8 +191,8 @@ mod tests {
     fn dedicated_endpoint_authenticates_current_process_and_worker_frame() {
         use std::os::unix::net::UnixStream;
         use std::thread;
-        let path = std::env::temp_dir().join(format!("avic-worker-uds-{}-{}.sock", std::process::id(), std::thread::current().name().unwrap_or("test")));
-        let _ = fs::remove_file(&path);
+        let dir = private_test_dir("valid");
+        let path = dir.join("bacnet-a.sock");
         let peer = PeerIdentity { pid: std::process::id(), uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() } };
         let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", peer, Duration::from_secs(2)).unwrap();
         let send_path = path.clone();
@@ -187,18 +205,22 @@ mod tests {
         sender.join().unwrap();
         assert_eq!(actual, peer);
         assert_eq!(header.worker_id, "bacnet-a");
+        drop(endpoint);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn idle_endpoint_has_a_bounded_accept_deadline() {
-        let path = std::env::temp_dir().join(format!("avic-worker-uds-timeout-{}.sock", std::process::id()));
-        let _ = fs::remove_file(&path);
+        let dir = private_test_dir("timeout");
+        let path = dir.join("bacnet-a.sock");
         let peer = PeerIdentity { pid: std::process::id(), uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() } };
         let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", peer, Duration::from_millis(20)).unwrap();
         let started = std::time::Instant::now();
         assert_eq!(endpoint.receive_one(), Err(WorkerUdsError::AcceptTimeout));
         assert!(started.elapsed() < Duration::from_secs(1));
+        drop(endpoint);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(target_os = "linux")]
@@ -206,8 +228,8 @@ mod tests {
     fn endpoint_rejects_frame_for_another_worker() {
         use std::os::unix::net::UnixStream;
         use std::thread;
-        let path = std::env::temp_dir().join(format!("avic-worker-uds-mismatch-{}.sock", std::process::id()));
-        let _ = fs::remove_file(&path);
+        let dir = private_test_dir("mismatch");
+        let path = dir.join("bacnet-a.sock");
         let peer = PeerIdentity { pid: std::process::id(), uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() } };
         let endpoint = WorkerUdsEndpoint::bind(&path, "bacnet-a", peer, Duration::from_secs(2)).unwrap();
         let send_path = path.clone();
@@ -218,5 +240,7 @@ mod tests {
         });
         assert!(matches!(endpoint.receive_one(), Err(WorkerUdsError::WorkerIdMismatch { .. })));
         sender.join().unwrap();
+        drop(endpoint);
+        fs::remove_dir_all(dir).unwrap();
     }
 }
