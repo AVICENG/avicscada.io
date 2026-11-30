@@ -8,6 +8,8 @@ use serde_json::Value;
 pub const HOST_CONTROL_CONTRACT: &str = "avic.runtime.host";
 pub const HOST_CONTROL_VERSION: u64 = 1;
 pub const MAX_HOST_CONTROL_FRAME_BYTES: usize = 64 * 1024;
+pub const MAX_HOST_CONTROL_RESPONSE_BYTES: usize = 64 * 1024;
+pub const MAX_HOST_CONTROL_WORKERS_PER_RESPONSE: usize = 128;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostControlOperation {
@@ -209,21 +211,30 @@ impl HostControlRequest {
     /// executable paths, command lines and OS handles.
     pub fn dispatch(self, supervisor: &mut crate::WorkerSupervisor) -> Vec<u8> {
         let request_id = self.request_id;
-        let result = match self.operation {
+        let result: Result<Value, &'static str> = match self.operation {
             HostControlOperation::Ping => Ok(serde_json::json!({
                 "service": HOST_CONTROL_CONTRACT,
                 "api_version": HOST_CONTROL_VERSION
             })),
-            HostControlOperation::ListWorkers => supervisor
-                .list_statuses()
-                .map(|statuses| {
-                    serde_json::Value::Array(
-                        statuses.iter().map(worker_status_value).collect()
-                    )
-                }),
+            HostControlOperation::ListWorkers => {
+                if supervisor.worker_count() > MAX_HOST_CONTROL_WORKERS_PER_RESPONSE {
+                    Err("inventory_limit_exceeded")
+                } else {
+                    supervisor
+                        .list_statuses()
+                        .map(|statuses| {
+                            Value::Array(statuses.iter().map(worker_status_value).collect())
+                        })
+                        .map_err(|_| "supervisor_error")
+                }
+            }
             HostControlOperation::WorkerStatus { worker_id } => supervisor
                 .status(&worker_id)
-                .map(|status| worker_status_value(&status)),
+                .map(|status| worker_status_value(&status))
+                .map_err(|error| match error {
+                    crate::SupervisorError::UnknownWorker(_) => "worker_not_found",
+                    _ => "supervisor_error",
+                }),
         };
 
         let response = match result {
@@ -234,25 +245,28 @@ impl HostControlRequest {
                 "ok": true,
                 "result": value
             }),
-            Err(crate::SupervisorError::UnknownWorker(_)) => serde_json::json!({
-                "contract": HOST_CONTROL_CONTRACT,
-                "version": HOST_CONTROL_VERSION,
-                "request_id": request_id,
-                "ok": false,
-                "error": {"code": "worker_not_found"}
-            }),
-            Err(_) => serde_json::json!({
-                "contract": HOST_CONTROL_CONTRACT,
-                "version": HOST_CONTROL_VERSION,
-                "request_id": request_id,
-                "ok": false,
-                "error": {"code": "supervisor_error"}
-            }),
+            Err(code) => host_control_error_response(&request_id, code),
         };
-        // All response fields are bounded, owned JSON primitives. Serialization
-        // to Vec<u8> is infallible for this Value representation in practice.
-        serde_json::to_vec(&response).unwrap_or_else(|_| b"{}".to_vec())
+        let encoded = serde_json::to_vec(&response).unwrap_or_else(|_| b"{}".to_vec());
+        if encoded.len() <= MAX_HOST_CONTROL_RESPONSE_BYTES {
+            return encoded;
+        }
+        serde_json::to_vec(&host_control_error_response(
+            &request_id,
+            "response_too_large",
+        ))
+        .unwrap_or_else(|_| b"{}".to_vec())
     }
+}
+
+fn host_control_error_response(request_id: &str, code: &str) -> Value {
+    serde_json::json!({
+        "contract": HOST_CONTROL_CONTRACT,
+        "version": HOST_CONTROL_VERSION,
+        "request_id": request_id,
+        "ok": false,
+        "error": {"code": code}
+    })
 }
 
 fn worker_status_value(status: &crate::WorkerStatus) -> Value {
