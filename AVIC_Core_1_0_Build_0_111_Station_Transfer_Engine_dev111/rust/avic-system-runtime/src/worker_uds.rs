@@ -10,7 +10,7 @@ use crate::worker_session::{SequenceAcceptance, WorkerSessionError, WorkerSessio
 use crate::worker_payload::{decode_telemetry_batch, WorkerPayloadError};
 use crate::worker_ingress::{WorkerIngressError, WorkerIngressHub, WorkerPoint};
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -122,12 +122,13 @@ impl WorkerUdsEndpoint {
     fn receive_one(&self) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, Vec<u8>), WorkerUdsError> {
         let _serial = self.receive_lock.lock()
             .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
-        let received = self.receive_one_unlocked()?;
-        self.commit_sequence(&received.1)?;
-        Ok(received)
+        let (stream, peer, header, acceptance, frame) = self.receive_one_unlocked()?;
+        drop(stream);
+        self.commit_sequence(&header)?;
+        Ok((peer, header, acceptance, frame))
     }
 
-    fn receive_one_unlocked(&self) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, Vec<u8>), WorkerUdsError> {
+    fn receive_one_unlocked(&self) -> Result<(UnixStream, PeerIdentity, WorkerFrameHeader, SequenceAcceptance, Vec<u8>), WorkerUdsError> {
         let deadline = std::time::Instant::now() + self.io_timeout;
         let (mut stream, _) = loop {
             match self.listener.accept() {
@@ -167,7 +168,7 @@ impl WorkerUdsEndpoint {
             .map_err(|_| WorkerUdsError::Io("Worker session guard poisoned".into()))?
             .preview(&parsed)
             .map_err(WorkerUdsError::Session)?;
-        Ok((actual, parsed, acceptance, frame))
+        Ok((stream, actual, parsed, acceptance, frame))
     }
 
     /// Atomically enqueue a complete telemetry batch and only then commit
@@ -181,24 +182,67 @@ impl WorkerUdsEndpoint {
     ) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, usize), WorkerUdsError> {
         let _serial = self.receive_lock.lock()
             .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
-        let (peer, header, sequence, frame) = self.receive_one_unlocked()?;
+        let (mut stream, peer, header, sequence, frame) = self.receive_one_unlocked()?;
         if header.kind != WorkerFrameKind::TelemetryBatch {
             return Err(WorkerUdsError::NotTelemetryBatch);
         }
-        let decoded = decode_telemetry_batch(
+        let decoded = match decode_telemetry_batch(
             &frame[WORKER_HEADER_SIZE..],
             &self.source_id,
             header.station_generation,
             receive_timestamp_ns,
             server_timestamp_ns,
-        ).map_err(WorkerUdsError::Payload)?;
+        ) {
+            Ok(value) => value,
+            Err(error) => {
+                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                return Err(WorkerUdsError::Payload(error));
+            }
+        };
         let count = decoded.len();
         let items = decoded.into_iter()
             .map(|(point_id, point)| WorkerPoint { point_id, point })
             .collect();
-        hub.enqueue_batch(&self.worker_id, items).map_err(WorkerUdsError::Ingress)?;
+        if let Err(error) = hub.enqueue_batch(&self.worker_id, items) {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, ingress_nack_code(&error))?;
+            return Err(WorkerUdsError::Ingress(error));
+        }
         self.commit_sequence(&header)?;
+        self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Ack, 0)?;
         Ok((peer, header, sequence, count))
+    }
+
+    /// Send a bounded delivery result on the same authenticated one-frame connection.
+    /// ACK means the complete batch entered the Host ingress lane, not that field I/O
+    /// completed or that a physical value was read back.
+    fn write_delivery_reply(
+        &self,
+        stream: &mut UnixStream,
+        request: &WorkerFrameHeader,
+        kind: WorkerFrameKind,
+        error_code: u16,
+    ) -> Result<(), WorkerUdsError> {
+        let payload = if kind == WorkerFrameKind::Nack {
+            error_code.to_be_bytes().to_vec()
+        } else {
+            Vec::new()
+        };
+        let mut frame = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
+        frame[0..4].copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
+        frame[4..6].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
+        frame[6..8].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
+        frame[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+        frame[10..12].copy_from_slice(&(kind as u16).to_be_bytes());
+        frame[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+        frame[20..20 + request.worker_id.len()].copy_from_slice(request.worker_id.as_bytes());
+        frame[84..92].copy_from_slice(&request.station_generation.to_be_bytes());
+        frame[92..100].copy_from_slice(&request.sequence.to_be_bytes());
+        frame[100..108].copy_from_slice(&request.correlation_id.to_be_bytes());
+        frame[WORKER_HEADER_SIZE..].copy_from_slice(&payload);
+        validate_worker_frame(&frame)?;
+        stream.set_write_timeout(Some(self.io_timeout))?;
+        stream.write_all(&frame)?;
+        Ok(())
     }
 
     fn commit_sequence(&self, header: &WorkerFrameHeader) -> Result<(), WorkerUdsError> {
@@ -216,6 +260,13 @@ impl WorkerUdsEndpoint {
 impl Drop for WorkerUdsEndpoint {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn ingress_nack_code(error: &WorkerIngressError) -> u16 {
+    match error {
+        WorkerIngressError::LaneFull => 1,
+        _ => 3,
     }
 }
 
