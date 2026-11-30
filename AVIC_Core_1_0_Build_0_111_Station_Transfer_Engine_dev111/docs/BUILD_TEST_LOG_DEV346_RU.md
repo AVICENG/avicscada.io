@@ -180,3 +180,7 @@ CI на текущем HEAD после этих изменений должен 
 `WorkerIngressHub` сохраняет одобренный `DriverProtocol` в конкретной lane и предоставляет read-only `worker_protocol(worker_id)`. Это не позволяет потерять различие между BACnet/Modbus/MQTT профилями после admission. Добавлен тест, проверяющий сохранение профиля BACnet.
 
 Тестовый объём новых модулей: WorkerIngressHub — 8 unit tests; DriverAdmissionGate — 4 unit tests; Linux Worker UDS — 3 unit tests. Это перечень добавленных тестов, не результат их запуска: CI для точного текущего HEAD пока не опубликован.
+
+## Linux UDS hardening tests
+
+Дополнительно добавлены проверки отказа при несовпадении kernel peer PID и при попытке bind в небезопасном общем каталоге (например, `/tmp`). UDS endpoint теперь требует существующий Host-owned private parent directory с отсутствием group/other permissions и отвергает symlink path collisions. Итого Linux UDS test cases: 5 (все добавлены в код; выполнение не подтверждено CI).
