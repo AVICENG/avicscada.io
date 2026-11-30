@@ -205,6 +205,14 @@ mod tests {
     }
 
     #[test]
+    fn supervisor_initialization_failure_is_returned_to_caller() {
+        let result = HostControlRuntime::start(|| {
+            Err(std::io::Error::other("test initialization failure"))
+        });
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn rejects_empty_and_oversized_frames_before_queueing() {
         let runtime = HostControlRuntime::start(WorkerSupervisor::new()).unwrap();
         let client = runtime.client();
