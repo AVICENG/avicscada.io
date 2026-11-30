@@ -474,6 +474,47 @@ mod tests {
     }
 
     #[test]
+    fn telemetry_batch_enqueue_is_all_or_nothing_at_lane_limit() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let batch = vec![
+            WorkerPoint { point_id: "p1".into(), point: point("bacnet", 1, 1) },
+            WorkerPoint { point_id: "p2".into(), point: point("bacnet", 1, 2) },
+            WorkerPoint { point_id: "p3".into(), point: point("bacnet", 1, 3) },
+        ];
+        assert_eq!(hub.enqueue_batch("bacnet", batch), Err(WorkerIngressError::LaneFull));
+        assert_eq!(hub.lane_stats("bacnet").unwrap().queued_items, 0);
+        assert_eq!(hub.stats().queued_items, 0);
+    }
+
+    #[test]
+    fn telemetry_batch_enqueue_is_all_or_nothing_at_global_limit() {
+        let mut cfg = limits();
+        cfg.total_items = 1;
+        let mut hub = WorkerIngressHub::new(cfg).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let batch = vec![
+            WorkerPoint { point_id: "p1".into(), point: point("bacnet", 1, 1) },
+            WorkerPoint { point_id: "p2".into(), point: point("bacnet", 1, 2) },
+        ];
+        assert_eq!(hub.enqueue_batch("bacnet", batch), Err(WorkerIngressError::GlobalBudgetFull));
+        assert_eq!(hub.stats().queued_items, 0);
+        assert_eq!(hub.lane_stats("bacnet").unwrap().accepted, 0);
+    }
+
+    #[test]
+    fn telemetry_batch_enqueue_rejects_source_spoof_without_partial_acceptance() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "trusted:bacnet").unwrap();
+        let batch = vec![
+            WorkerPoint { point_id: "p1".into(), point: point("trusted:bacnet", 1, 1) },
+            WorkerPoint { point_id: "p2".into(), point: point("spoofed:modbus", 1, 2) },
+        ];
+        assert!(matches!(hub.enqueue_batch("bacnet", batch), Err(WorkerIngressError::SourceMismatch { .. })));
+        assert_eq!(hub.stats().queued_items, 0);
+    }
+
+    #[test]
     fn enforces_registered_worker_ceiling() {
         let mut cfg = limits();
         cfg.max_workers = 1;
