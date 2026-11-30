@@ -263,3 +263,5 @@ Linux UDS integration test расширен до фактической цепо
 ## Коррекция payload timestamp contract
 
 Strict telemetry codec дополнительно требует `server_timestamp_ns >= receive_timestamp_ns`; пустой items[] теперь отклоняется как InvalidItems отдельно от превышения max batch size. Добавлен тест на обратный порядок Host timestamps.
+
+Дополнительная защита телеметрии: decoder отклоняет повторяющийся `point_id` в одном batch до admission в очередь. Это предотвращает poison head, который иначе мог бы блокировать конкретную FIFO lane при конфликте sequence. Добавлен unit test; фактическое выполнение ожидает CI на актуальном HEAD.
