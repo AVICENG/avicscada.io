@@ -336,3 +336,15 @@ Linux Rust unit test `c_uds_client_interoperates_with_rust_worker_endpoint_end_t
 The test binds the Rust endpoint to the C child PID/UID/GID, sends a valid telemetry batch, receives the real Rust ACK, checks correlation and queue admission, then publishes the decoded PointValue into StationRuntime and verifies the trusted source, generation, timestamps and quality.
 
 This is the first actual C-client ↔ Rust-endpoint integration test. It is Linux-only because the current Data Plane transport is Linux UDS. The test is added but not yet accepted until the Linux Rust CI completes. Windows Named Pipe transport and production C Worker migration remain separate work.
+
+
+## C ↔ Rust UDS end-to-end acceptance — PASS
+
+На code commit `ac6529a44d4914c54bfed2177dbe2e307ef98b21` Linux Rust CI #46485409128 выполнил тест `c_uds_client_interoperates_with_rust_worker_endpoint_end_to_end` успешно:
+- C helper скомпилирован из реального SDK codec и Linux UDS client;
+- C процесс аутентифицирован Rust endpoint по фактическому PID/UID/GID;
+- C отправил TELEMETRY_BATCH и получил ACK от настоящего Rust `WorkerUdsEndpoint`;
+- пакет принят в зарегистрированную Worker lane;
+- StationRuntime опубликовал PointValue с доверенным source_id, generation, receive/server timestamps и GOOD quality.
+
+Это подтверждает Linux C↔Rust transport slice на loopback Unix Domain Socket. Это не подтверждает field-device interoperability, Windows transport, crash/reconnect recovery, durable receipt, command plane или production worker migration.

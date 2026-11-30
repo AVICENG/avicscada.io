@@ -454,3 +454,21 @@ UDS test scenarios: ACK, NACK/error code, response correlation mismatch, peer PI
 - Rust проверяет correlation, admission в отдельную lane, затем публикацию PointValue в StationRuntime и trusted source/generation/timestamps/quality.
 
 Тест добавлен в код, CI на текущем HEAD ещё не завершён. Он Linux-only; Windows Named Pipe, реальная миграция Modbus/BACnet production Workers и field acceptance не включены.
+
+
+## DEV346 — C↔Rust UDS end-to-end acceptance — PASS
+
+Проверенный code commit: `ac6529a44d4914c54bfed2177dbe2e307ef98b21`.
+
+**Rust Supervisor CI #46485409128 — SUCCESS**
+- Linux: 147 passed; среди них `c_uds_client_interoperates_with_rust_worker_endpoint_end_to_end` — PASS; Clippy `-D warnings` и rustfmt PASS.
+- Windows: 130 passed; Clippy `-D warnings` и rustfmt PASS.
+
+End-to-end тест компилирует C SDK helper системным C compiler, запускает его как дочерний процесс, привязывает Rust endpoint к kernel peer PID/UID/GID, отправляет telemetry, получает ACK, проверяет admission в Worker lane и публикацию в StationRuntime.
+
+**Worker Data Plane SDK CI #46485409097 — SUCCESS**
+- Linux codec + UDS mock acceptance: 2/2 CTest PASS;
+- Linux ASan/UBSan PASS;
+- Windows codec build/test PASS.
+
+**Ограничения:** Linux UDS only. Windows Named Pipe transport не реализован; no durable receipt/retry journal; нет production C Worker migration и field device acceptance. Core CI полного PR HEAD пока pending в очереди предыдущего долгого Core matrix run. PR не сливать только на основании этих узких acceptance.
