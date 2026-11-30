@@ -69,15 +69,16 @@ ACK означает только подтверждение конкретно�
 
 ## 7. Что ещё НЕ реализовано
 
-- transport endpoint (Unix domain socket / Windows named pipe) and OS identity binding;
+- Windows Named Pipe Worker Data Plane endpoint with TokenUser/ACL identity binding and Windows acceptance; Linux-only UDS endpoint is implemented as a bounded one-frame slice but is not yet integrated with Supervisor Registry;
 - C SDK encode/decode helpers and compile-time cross-language golden-vector test;
 - typed telemetry payload schema/codec and mapping into PointValue;
 - runtime-issued session generation and registry capability binding;
-- per-channel sequence/gap/duplicate state and replay protection;
+- per-session sequence/gap/duplicate state and replay protection;
 - end-to-end transport backpressure, authenticated concurrent frame buffers, quarantine/dead-letter; fairness exists only in the in-process per-Worker lane scheduler and is not yet proven end-to-end;
 - ACK/NACK payload/status semantics and delivery durability;
 - command channel, OWN, leases, fencing, physical ACK/readback;
-- integration tests with real C Worker, crash/reconnect and hostile frames.
+- integration tests with real C Worker, crash/reconnect and hostile frames;
+- production evidence collection and Supervisor-to-admission approval flow (the admission API currently fails closed but has no automatic evidence provider).
 
 Не подключать production C Workers к этому framing foundation, пока не реализованы payload codec, OS-authenticated transport, generation/session binding и acceptance tests.
 
