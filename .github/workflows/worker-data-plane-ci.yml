@@ -11,6 +11,7 @@ on:
       - ".github/workflows/worker-data-plane-ci.yml"
   workflow_dispatch:
 
+# The C and Rust test suites consume the same checked-in wire fixture.
 permissions:
   contents: read
 
