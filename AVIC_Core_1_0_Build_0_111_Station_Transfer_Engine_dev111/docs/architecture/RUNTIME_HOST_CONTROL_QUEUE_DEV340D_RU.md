@@ -6,7 +6,7 @@
 
 ## Реализовано
 
-- `HostControlRuntime::start` перемещает единственный `WorkerSupervisor` в отдельный owner thread.
+- `HostControlRuntime::start` запускает owner thread и создаёт единственный `WorkerSupervisor` непосредственно внутри него. Сам Supervisor не пересекает границу потоков; это сохраняет Windows HANDLE ownership и не требует небезопасного Send.
 - `HostControlClient` — cloneable submission handle; все копии используют один bounded queue.
 - Queue capacity ограничена 128 командами.
 - `submit` не блокируется в ожидании свободного места: при переполнении возвращает `QueueFull`.
