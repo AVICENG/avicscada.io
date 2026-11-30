@@ -7,7 +7,7 @@
 
 DEV345 добавляет отдельный процесс avic-runtime-host, который может запускаться независимо от Python Core. Host единолично создаёт WorkerSupervisor в owner thread, удерживает durable state lock/epoch, принимает аутентифицированный Host Control IPC и управляет жизненным циклом только тех Workers, которые присутствуют в локальном доверенном реестре.
 
-Supervisor остаётся Control Plane. Он не становится маршрутизатором высокочастотных Point/Signal данных между Worker и Station Runtime.
+Supervisor остаётся исключительно process/lifecycle Control Plane. Он не становится Command Engine, не арбитрирует физические команды и не становится маршрутизатором высокочастотных Point/Signal данных между Worker и Station Runtime. Любая команда к оборудованию должна пройти через единственный Rust Station Runtime Command Ownership (OWN) по ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md, включая Authority/Lease, Priority Arbitration/Fencing, Generation/Quality/Interlock Validation, bounded queue, Worker dispatch и отдельную Readback Verification. Host Control Start/Stop управляет только процессами и не выдаёт разрешение на управление оборудованием.
 
 ## Реализовано в этой ветке
 
@@ -21,7 +21,7 @@ Supervisor остаётся Control Plane. Он не становится мар
 - Runtime profiles: native_c и python_xknx. Python XKNX запускается через закреплённый venv interpreter с -I -m module, а не притворяется C Worker.
 - Worker startup staged: initialize (Supervisor READY v1: handshake_version + catalog driver_id) → configure → start; ответы коррелируются, READY payload сверяется с trusted WorkerIdentity/capabilities, затем проверяется RUNNING. Production registry Workers не могут downgrade до legacy initialized. Legacy initialized оставлен только для unregistered compatibility/test Workers. Startup deadline контролируется Supervisor watchdog.
 - Watchdog выполняется в единственном Supervisor owner thread с периодом до 100 ms при idle.
-- Критические watchdog events дописываются в watchdog-events.jsonl с sync_data; ошибка журнала диагностируется и не блокирует recovery.
+- Критические watchdog events дописываются в watchdog-events.jsonl с sync_data. Ошибка сериализации/записи/sync_data не игнорируется: dispatcher выставляет fail-closed shutdown signal и завершает owner loop; Host останавливает IPC listener и возвращает ошибку процесса для restart policy service manager. Это намеренный fail-closed выбор, а не продолжение recovery при недостоверном audit journal. Физическое завершение дочерних Workers и OS-level restart policy должны подтверждаться отдельными fault-injection acceptance tests.
 - SIGTERM/SIGINT на Linux и console control events на Windows запускают штатное завершение Host; Supervisor останавливает принадлежащие ему process trees.
 
 ## Конфигурация Worker Registry
@@ -92,7 +92,7 @@ worker_root и executable — относительные пути без ..; к�
 
 native_c запускает нативный C executable. python_xknx требует конкретный Python interpreter и isolated module launch (-I -m ...). Оба профиля получают process isolation и lifecycle ownership от Supervisor, но не смешивают зависимости, event loop или interpreter runtime.
 
-## Разделение владельцев
+## Архитектурная сверка с утверждённой архитектурой 30.11.2026\n\n| Архитектурный компонент | Граница ответственности DEV345 | Статус в текущем коде |\n|---|---|---|\n| Rust Command Engine / OWN | Не реализуется и не заменяется Host Control; все физические команды остаются только через OWN | В DEV345 нет реализации OWN и нет права Host управлять outputs |\n| Rust Station Runtime | Единственный production FBD Runtime и владелец Point/Signal + Worker Data/Command Plane | Не реализован в этом PR; это обязательная зависимость до подключения реальных C Workers |\n| Rust Supervisor / Runtime Host | OS process lifecycle, trusted registry, startup, watchdog, stop/restart/quarantine | Частично реализован; OS/service acceptance остаётся |\n| Native C Workers | Изолированный протокольный I/O; не самостоятельные владельцы выходов | Реестр и lifecycle bootstrap есть; production cutover не выполнен |\n| Python Core / Engineering Plane | Инженерный inventory/configuration и desired-state orchestration; не production FBD/control loop | Reconciliation с Host пока отсутствует |\n| Point/Signal Runtime | Канонические значения, quality, generation/sequence, snapshots/readback | Rust data plane и канонический Worker contract пока отсутствуют |\n| Deployment / Release Coordinator | Единый Release/Artifact/Generation и Stage → Validate → Commit → Recover | Не является частью DEV345; не подменять запуск Worker публикацией артефакта |\n\n**Жёсткие запреты:** Host Control не принимает произвольные executable/args/config; Supervisor не исполняет FBD, не принимает физические команды и не владеет Point/Signal; нельзя иметь двух process owners для одного Worker или двух output owners для одной точки; ACK не равен Readback; старое поколение не может управлять после fencing; восстановление не должно слепо повторять физические команды.\n\n## Разделение владельцев
 
 | Компонент | Ответственность |
 |---|---|
@@ -129,7 +129,7 @@ Host Control IPC не используется как hot data path. Прямо�
 - Watchdog event journal имеет append-only JSONL; rotation/retention и tamper-evident audit chain пока не реализованы.
 - Supervisor process shutdown останавливает принадлежащие Workers; независимое переживание Host process crash и restart policy service manager проверяются отдельными fault-injection tests.
 
-## Acceptance checklist
+## Acceptance checklist\n\n- [x] До изменения сверены действующие ADR: `docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md` и `docs/architecture/ARCHITECTURE_CHANGE_GATE_RU.md`.\n- [x] Host Control отделён от Command Ownership, Station Data Plane и Deployment Release Coordinator.\n- [x] После изменения фактический diff повторно сверён с архитектурой.\n- [ ] Core ↔ Host Desired/Observed State reconciliation, generation-aware restart/reconnect.\n- [ ] Rust Station Runtime + canonical Point/Signal + Worker Data/Command contract + single OWN path.
 
 - [ ] Rust formatting, tests, Clippy на актуальном commit.
 - [ ] Core Python CI на актуальном commit.
