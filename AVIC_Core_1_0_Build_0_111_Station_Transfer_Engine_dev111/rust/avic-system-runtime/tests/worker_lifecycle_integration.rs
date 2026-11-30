@@ -127,8 +127,9 @@ fn standalone_host_autostarts_registered_worker_and_supports_stop_start_reconcil
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&registered_worker, std::fs::Permissions::from_mode(0o700))
+        std::fs::set_permissions(&registered_worker, std::fs::Permissions::from_mode(0o500))
             .unwrap();
+        std::fs::set_permissions(&worker_root, std::fs::Permissions::from_mode(0o500)).unwrap();
     }
     let executable_sha256 = format!(
         "{:x}",
