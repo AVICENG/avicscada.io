@@ -16,6 +16,7 @@ pub mod ipc;
 pub mod lifecycle;
 mod process_host;
 pub mod station_ingress;
+pub mod worker_contract;
 pub mod station_runtime;
 pub mod worker_registry;
 
