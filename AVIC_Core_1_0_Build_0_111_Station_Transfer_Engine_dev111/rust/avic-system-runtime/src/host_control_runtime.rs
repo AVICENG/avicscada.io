@@ -124,6 +124,16 @@ fn run_dispatcher(mut supervisor: WorkerSupervisor, receiver: Receiver<Command>)
     // supervisor is dropped here, on its sole owner thread.
 }
 
+
+impl Drop for HostControlRuntime {
+    fn drop(&mut self) {
+        if let Some(join) = self.join.take() {
+            let _ = self.client.sender.send(Command::Shutdown);
+            let _ = join.join();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,14 +211,5 @@ mod tests {
         let response: Value = serde_json::from_slice(&next).unwrap();
         assert_eq!(response["ok"], true);
         runtime.shutdown().unwrap();
-    }
-}
-
-impl Drop for HostControlRuntime {
-    fn drop(&mut self) {
-        if let Some(join) = self.join.take() {
-            let _ = self.client.sender.send(Command::Shutdown);
-            let _ = join.join();
-        }
     }
 }
