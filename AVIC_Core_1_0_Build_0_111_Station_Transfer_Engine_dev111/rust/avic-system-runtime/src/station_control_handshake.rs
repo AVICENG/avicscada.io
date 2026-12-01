@@ -642,7 +642,7 @@ mod tests {
 
         epoch.store(10, Ordering::Release);
         assert_eq!(
-            provider.resolve("key-auth-test", &context(9)).unwrap_err().kind(),
+            provider.resolve("key-auth-test", &context(9)).err().unwrap().kind(),
             io::ErrorKind::PermissionDenied
         );
         let renewed = provider.resolve("key-auth-test", &context(10)).unwrap();
@@ -665,7 +665,7 @@ mod tests {
                 .unwrap();
 
         assert_eq!(
-            provider.resolve("unknown-key", &context(9)).unwrap_err().kind(),
+            provider.resolve("unknown-key", &context(9)).err().unwrap().kind(),
             io::ErrorKind::PermissionDenied
         );
         let mut other_station = context(9);
@@ -673,7 +673,8 @@ mod tests {
         assert_eq!(
             provider
                 .resolve("key-auth-test", &other_station)
-                .unwrap_err()
+                .err()
+                .unwrap()
                 .kind(),
             io::ErrorKind::PermissionDenied
         );
