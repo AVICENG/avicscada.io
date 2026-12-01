@@ -318,6 +318,61 @@ pub struct WorkerRuntimeBinding {
     pub lifecycle_state: WorkerLifecycleState,
 }
 
+/// Immutable stop authority captured by the Supervisor before sending STOP.
+#[derive(Clone, Debug)]
+struct WorkerStopRequest {
+    worker_id: String,
+    generation: u64,
+    stop_correlation_id: String,
+    process_identity: ProcessIdentity,
+    stop_grace_deadline: Instant,
+}
+
+/// Parsed acknowledgement data. Process identity is never accepted from Worker
+/// payload; validation receives the identity measured by the Supervisor.
+#[derive(Clone, Debug)]
+struct WorkerStopAck {
+    worker_id: String,
+    generation: u64,
+    stop_correlation_id: Option<String>,
+    state: Option<String>,
+    shutdown: Option<bool>,
+}
+
+impl WorkerStopAck {
+    fn from_envelope(envelope: &IpcEnvelope) -> Self {
+        Self {
+            worker_id: envelope.worker_id.clone(),
+            generation: envelope.generation,
+            stop_correlation_id: envelope.correlation_id.clone(),
+            state: envelope.payload.get("state").and_then(serde_json::Value::as_str).map(str::to_owned),
+            shutdown: envelope.payload.get("shutdown").and_then(serde_json::Value::as_bool),
+        }
+    }
+
+    fn validate_stop_ack_identity(
+        &self,
+        request: &WorkerStopRequest,
+        observed_process_identity: &ProcessIdentity,
+    ) -> bool {
+        self.worker_id == request.worker_id
+            && self.generation == request.generation
+            && self.stop_correlation_id.as_deref() == Some(request.stop_correlation_id.as_str())
+            && self.state.as_deref() == Some("STOPPED")
+            && self.shutdown == Some(true)
+            && observed_process_identity == &request.process_identity
+    }
+}
+
+fn force_terminate_after_deadline(
+    now: Instant,
+    deadline: Instant,
+    ack_valid: bool,
+    process_exited: bool,
+) -> bool {
+    now >= deadline && !(ack_valid && process_exited)
+}
+
 struct OutboundFrame {
     bytes: Vec<u8>,
     deadline: std::time::Instant,
@@ -903,35 +958,34 @@ impl ManagedWorker {
         self.inbound_mailbox = deferred;
     }
 
-    fn wait_for_shutdown_ack(
+    fn await_stop_ack(
         &mut self,
-        correlation_id: &str,
-        deadline: Instant,
+        request: &WorkerStopRequest,
     ) -> Result<bool, SupervisorError> {
         let mut deferred = VecDeque::new();
         loop {
             while let Some(frame) = self.take_dispatched_frame() {
                 let envelope = IpcEnvelope::parse(&frame).map_err(SupervisorError::Ipc)?;
-                if envelope.correlation_id.as_deref() == Some(correlation_id) {
+                if envelope.correlation_id.as_deref() == Some(request.stop_correlation_id.as_str()) {
                     let accepted = envelope.kind == "status"
-                        && envelope.payload.get("state").and_then(serde_json::Value::as_str)
-                            == Some("STOPPED")
-                        && envelope.payload.get("shutdown").and_then(serde_json::Value::as_bool)
-                            == Some(true);
+                        && WorkerStopAck::from_envelope(&envelope).validate_stop_ack_identity(
+                            request,
+                            &request.process_identity,
+                        );
                     self.restore_deferred_inbound(deferred);
                     return Ok(accepted);
                 }
                 deferred.push_back(frame);
             }
             let now = Instant::now();
-            if now >= deadline {
+            if now >= request.stop_grace_deadline {
                 self.restore_deferred_inbound(deferred);
                 return Ok(false);
             }
             // The shared dispatcher remains the only reader of the raw IPC
             // stream. Drain the mailbox into deferred so it can wait for the
             // correlated STOP response without starving earlier events.
-            if let Err(error) = self.dispatch_inbound(Some(deadline.saturating_duration_since(now))) {
+            if let Err(error) = self.dispatch_inbound(Some(request.stop_grace_deadline.saturating_duration_since(now))) {
                 self.restore_deferred_inbound(deferred);
                 return Err(error);
             }
@@ -1786,12 +1840,19 @@ impl WorkerSupervisor {
 
         if ready {
             let identity = process_identity.expect("ready Worker identity captured");
-            let message_id = deterministic_uuid(&format!(
+            let stop_correlation_id = deterministic_uuid(&format!(
                 "worker-stop:{}:{}:{}:{}:{}:{}",
                 id, generation, sequence, identity.pid, identity.start_token, identity.executable_sha256
             ));
+            let stop_request = WorkerStopRequest {
+                worker_id: scope.worker_id.clone(),
+                generation,
+                stop_correlation_id: stop_correlation_id.clone(),
+                process_identity: identity.clone(),
+                stop_grace_deadline: deadline,
+            };
             let envelope = serde_json::json!({
-                "contract":"avic.driver.ipc", "version":1, "message_id":message_id,
+                "contract":"avic.driver.ipc", "version":1, "message_id":stop_correlation_id,
                 "kind":"shutdown", "installation_id":scope.installation_id,
                 "project_id":scope.project_id, "station_id":scope.station_id,
                 "driver_instance_id":scope.driver_instance_id, "worker_id":scope.worker_id,
@@ -1805,7 +1866,7 @@ impl WorkerSupervisor {
                 Ok(receipt) => match receipt.result.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                     Ok(Ok(())) => {
                         if let Some(worker) = self.workers.get_mut(id) {
-                            match worker.wait_for_shutdown_ack(&message_id, deadline) {
+                            match worker.await_stop_ack(&stop_request) {
                                 Ok(true) => {
                                     let same_process = match worker.child.try_wait().map_err(SupervisorError::Wait)? {
                                         Some(_) => true,
@@ -1836,6 +1897,7 @@ impl WorkerSupervisor {
                 let _ = worker.wait_for_process_exit_until(deadline)?;
             }
             let process_exited = worker.child.try_wait().map_err(SupervisorError::Wait)?.is_some();
+            let _deadline_forced = force_terminate_after_deadline(Instant::now(), deadline, ack_valid, process_exited);
             let outcome = if protocol_violation {
                 WorkerStopOutcome::ForcedOnProtocolViolation
             } else if process_exited {
