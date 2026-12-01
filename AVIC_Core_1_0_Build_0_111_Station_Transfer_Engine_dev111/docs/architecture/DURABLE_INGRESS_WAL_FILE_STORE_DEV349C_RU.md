@@ -142,7 +142,7 @@ The WAL codec is nested under `station_runtime::ingress_journal`; this is logica
 - проверка Station ID и непрерывного commit index;
 - truncate + sync только incomplete final tail; полная corruption оставляет файл неизменным и возвращает ошибку;
 - append с лимитами, write + sync_data и poison после write/flush error;
-- базовые tests на create/append/reopen, lock contention, torn tail, corruption, Station mismatch, Unix symlink и permissive mode.
+- tests на create/append/reopen, lock contention, torn tail, complete corruption at final and middle record, incomplete initial header vs complete invalid header, Station mismatch, record-count ceiling, Unix symlink и permissive mode.
 
 ### Оставшиеся обязательные блокеры
 
