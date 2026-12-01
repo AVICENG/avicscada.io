@@ -11,8 +11,11 @@ avic_snmp_retry_decision avic_snmp_retry_plan_for_error(
     if (delay_ms) {
         *delay_ms = 0u;
     }
-    if (!delay_ms || error_class < AVIC_SNMP_ERROR_NONE ||
-        error_class > AVIC_SNMP_ERROR_UNKNOWN) {
+    if (!delay_ms ||
+        (error_class != AVIC_SNMP_ERROR_NONE &&
+         error_class != AVIC_SNMP_ERROR_RETRYABLE &&
+         error_class != AVIC_SNMP_ERROR_TERMINAL &&
+         error_class != AVIC_SNMP_ERROR_UNKNOWN)) {
         return AVIC_SNMP_RETRY_INVALID_ARGUMENT;
     }
 
