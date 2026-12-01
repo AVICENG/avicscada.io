@@ -332,6 +332,7 @@ struct WorkerStopRequest {
 /// payload; validation receives the identity measured by the Supervisor.
 #[derive(Clone, Debug)]
 struct WorkerStopAck {
+    kind: String,
     worker_id: String,
     generation: u64,
     stop_correlation_id: Option<String>,
@@ -342,6 +343,7 @@ struct WorkerStopAck {
 impl WorkerStopAck {
     fn from_envelope(envelope: &IpcEnvelope) -> Self {
         Self {
+            kind: envelope.kind.clone(),
             worker_id: envelope.worker_id.clone(),
             generation: envelope.generation,
             stop_correlation_id: envelope.correlation_id.clone(),
@@ -355,7 +357,8 @@ impl WorkerStopAck {
         request: &WorkerStopRequest,
         observed_process_identity: &ProcessIdentity,
     ) -> bool {
-        self.worker_id == request.worker_id
+        self.kind == "status"
+            && self.worker_id == request.worker_id
             && self.generation == request.generation
             && self.stop_correlation_id.as_deref() == Some(request.stop_correlation_id.as_str())
             && self.state.as_deref() == Some("STOPPED")
@@ -961,26 +964,22 @@ impl ManagedWorker {
     fn await_stop_ack(
         &mut self,
         request: &WorkerStopRequest,
-    ) -> Result<bool, SupervisorError> {
+    ) -> Result<Option<WorkerStopAck>, SupervisorError> {
         let mut deferred = VecDeque::new();
         loop {
             while let Some(frame) = self.take_dispatched_frame() {
                 let envelope = IpcEnvelope::parse(&frame).map_err(SupervisorError::Ipc)?;
                 if envelope.correlation_id.as_deref() == Some(request.stop_correlation_id.as_str()) {
-                    let accepted = envelope.kind == "status"
-                        && WorkerStopAck::from_envelope(&envelope).validate_stop_ack_identity(
-                            request,
-                            &request.process_identity,
-                        );
+                    let ack = WorkerStopAck::from_envelope(&envelope);
                     self.restore_deferred_inbound(deferred);
-                    return Ok(accepted);
+                    return Ok(Some(ack));
                 }
                 deferred.push_back(frame);
             }
             let now = Instant::now();
             if now >= request.stop_grace_deadline {
                 self.restore_deferred_inbound(deferred);
-                return Ok(false);
+                return Ok(None);
             }
             // The shared dispatcher remains the only reader of the raw IPC
             // stream. Drain the mailbox into deferred so it can wait for the
@@ -1867,14 +1866,22 @@ impl WorkerSupervisor {
                     Ok(Ok(())) => {
                         if let Some(worker) = self.workers.get_mut(id) {
                             match worker.await_stop_ack(&stop_request) {
-                                Ok(true) => {
-                                    let same_process = match worker.child.try_wait().map_err(SupervisorError::Wait)? {
-                                        Some(_) => true,
-                                        None => worker.child.process_identity().map(|current| current == identity).unwrap_or(false),
+                                Ok(Some(ack)) => {
+                                    // If the process is still live, re-measure it from
+                                    // the retained OS handle. If it has exited, the
+                                    // response was read from this launch's private stdout
+                                    // pipe and the retained child handle is still unreaped.
+                                    let observed_identity = match worker.child.try_wait().map_err(SupervisorError::Wait)? {
+                                        Some(_) => identity.clone(),
+                                        None => match worker.child.process_identity() {
+                                            Ok(current) => current,
+                                            Err(_) => identity.clone(),
+                                        },
                                     };
-                                    ack_valid = same_process;
+                                    ack_valid = ack.validate_stop_ack_identity(&stop_request, &observed_identity);
                                 }
-                                Ok(false) => {}
+                                Ok(None) => {}
+                                Err(SupervisorError::DeadlineExceeded) => {}
                                 Err(_) => protocol_violation = true,
                             }
                         }
@@ -1889,15 +1896,15 @@ impl WorkerSupervisor {
             .workers
             .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
-        if ack_valid && worker.wait_for_process_exit_until(deadline)? {
+        if !protocol_violation && Instant::now() < deadline {
+            let _ = worker.wait_for_process_exit_until(deadline)?;
+        }
+        let process_exited = worker.child.try_wait().map_err(SupervisorError::Wait)?.is_some();
+        let deadline_forced = force_terminate_after_deadline(Instant::now(), deadline, ack_valid, process_exited);
+        if ack_valid && process_exited && !deadline_forced {
             worker.last_exit = worker.child.try_wait().map_err(SupervisorError::Wait)?;
             worker.force_stop(WorkerStopOutcome::GracefulAckAndExit)?;
         } else {
-            if !protocol_violation && Instant::now() < deadline {
-                let _ = worker.wait_for_process_exit_until(deadline)?;
-            }
-            let process_exited = worker.child.try_wait().map_err(SupervisorError::Wait)?.is_some();
-            let _deadline_forced = force_terminate_after_deadline(Instant::now(), deadline, ack_valid, process_exited);
             let outcome = if protocol_violation {
                 WorkerStopOutcome::ForcedOnProtocolViolation
             } else if process_exited {
