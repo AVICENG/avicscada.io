@@ -760,6 +760,46 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
     #[test]
+    fn abrupt_writer_process_exit_releases_station_wal_lock() {
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+
+        let d = dir();
+        let p = d.join("station.wal");
+        let ready = d.join("crash-child.ready");
+        let release = d.join("crash-child.release");
+        let (store, _) = open_store(&p, "station-a", limits()).unwrap();
+        drop(store);
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("station_runtime::ingress_journal_store::tests::exclusive_lock_child_process_holds_file")
+            .arg("--nocapture")
+            .env("AVIC_WAL_LOCK_CHILD_PATH", &p)
+            .env("AVIC_WAL_LOCK_CHILD_READY", &ready)
+            .env("AVIC_WAL_LOCK_CHILD_RELEASE", &release)
+            .spawn()
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("WAL lock child exited before acquiring lock: {status}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ready.exists(), "child did not acquire WAL lock");
+        child.kill().expect("terminate lock-owning child");
+        let status = child.wait().unwrap();
+        assert!(!status.success(), "killed lock child must not report success");
+
+        let (reopened, recovery) = open_store(&p, "station-a", limits()).unwrap();
+        assert_eq!(recovery.record_count, 0);
+        drop(reopened);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
     fn incomplete_tail_is_truncated_to_last_valid_boundary() {
         let d = dir();
         let p = d.join("station.wal");
