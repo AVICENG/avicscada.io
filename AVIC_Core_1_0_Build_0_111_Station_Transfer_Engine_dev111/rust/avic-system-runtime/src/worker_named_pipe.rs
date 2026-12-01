@@ -63,7 +63,7 @@ pub struct WorkerNamedPipeConfig {
     pub host_sid: String,
     /// SID of the dedicated Worker service account.
     pub worker_sid: String,
-    /// Exact process ID reported by WorkerSupervisor.
+    /// Exact process ID carried by the authenticated Station Runtime binding.
     pub worker_pid: u32,
     pub worker_id: String,
     /// Host-bound source identity; never accepted from the frame payload.
@@ -338,8 +338,8 @@ struct ActiveWorkerNamedPipeEndpoint {
     generation: u64,
 }
 
-/// Single-owner endpoint registry. The Supervisor remains the only process
-/// lifecycle owner; this manager only mirrors its READY PID/generation binding.
+/// Single-owner endpoint registry. It mirrors only Station Runtime's ACTIVE
+/// binding; it never starts/stops Workers or reads Supervisor process state.
 pub struct WorkerNamedPipeEndpointManager {
     registrations: BTreeMap<String, WorkerNamedPipeRegistration>,
     endpoints: BTreeMap<String, ActiveWorkerNamedPipeEndpoint>,
