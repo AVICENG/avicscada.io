@@ -135,6 +135,26 @@ def verify_fence(executable, field, stale_value):
         raise RuntimeError(f"stale {field} was not fenced; Worker exit={code}")
 
 
+def verify_invalid_stop(executable, payload, label):
+    scope = new_scope()
+    process = start(executable, scope)
+    request = {
+        "contract": "avic.driver.ipc", "version": 1,
+        "message_id": str(uuid.uuid4()), "kind": "stop", **scope,
+        "sequence": 3, "sent_at": utc_now(), "correlation_id": None,
+        "payload": payload,
+    }
+    body = json.dumps(request, separators=(",", ":")).encode()
+    process.stdin.write(struct.pack(">I", len(body)) + body)
+    process.stdin.close()
+    code = process.wait(timeout=5)
+    if process.stdout:
+        process.stdout.close()
+    if process.stderr:
+        process.stderr.close()
+    if code != 3:
+        raise RuntimeError(f"invalid STOP {label} was not rejected; exit={code}")
+
 def verify_rejected_request(executable, mutate, label):
     scope = new_scope()
     process = subprocess.Popen(
@@ -213,14 +233,15 @@ def main():
         executable, lambda request: request.update(sequence=2),
         "initialize sequence other than one",
     )
-    verify_rejected_request(
-        executable, lambda request: request.update(payload={"stop_version": 2, "lifecycle_attempt_id": str(uuid.uuid4())}),
-        "invalid STOP version",
+    verify_invalid_stop(
+        executable, {"stop_version": 2, "lifecycle_attempt_id": str(uuid.uuid4())},
+        "version",
     )
-    verify_rejected_request(
-        executable, lambda request: request.update(payload={"stop_version": 1, "lifecycle_attempt_id": "not-a-uuid"}),
-        "invalid lifecycle attempt UUID",
+    verify_invalid_stop(
+        executable, {"stop_version": 1, "lifecycle_attempt_id": "not-a-uuid"},
+        "lifecycle attempt UUID",
     )
+    verify_invalid_stop(executable, {"stop_version": 1}, "missing attempt ID")
     print("SNMP C Worker exact IPC v1 envelope, scope/sequence fencing, legacy shutdown rejection and correlated STOP_ACK passed")
 
 
