@@ -577,3 +577,14 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Теперь добавление нового варианта enum блокирует сборку до явного выбора retry/quarantine semantics. Это fail-closed policy и обязательная защита от незаметного изменения поведения.
 - Изменение ограничено Worker telemetry ingress; Host Control, Supervisor ownership, Command/OWN и Station Protocol не затронуты.
 - Новый exact-head Rust Linux/Windows, Clippy/rustfmt, C SDK и Core CI должен быть проверен отдельно; до завершения не заявлять PASS для нового HEAD.
+
+
+## DEV347 — exact-head CI result after exhaustive classifier (01.12.2026)
+
+Final branch HEAD: `f9b6bf0082b509e8a891a9a01bda752d4cd614f5`.
+
+- Rust Supervisor CI run `46584117028`: Linux PASS; Windows PASS. Both platform jobs completed successfully, including format/tests/Clippy workflow.
+- Worker Data Plane SDK CI run `46584120051`: Ubuntu PASS; Windows PASS; ASan/UBSan PASS.
+- AVIC Core CI run `46584116986`: pending; GitHub has not published jobs or a conclusion. Full Core CI is not accepted/claimed.
+- The tested code commit is `8867314c6dd69c1ef3c7d01c0c0e1ddea021bfdd`; final branch HEAD additionally contains documentation-only commits `139b4a2` and `f9b6bf0`. No Rust/C source changed after the tested code commit.
+- PR #84 remains Draft and merge-blocked pending Core CI plus ordered integration of PR #82 and #83.
