@@ -1075,6 +1075,43 @@ mod tests {
     use crate::station_runtime::StationRuntime;
     use std::fs::File;
 
+    #[test]
+    fn supervisor_named_pipe_client_requires_local_namespace_and_valid_server_sid() {
+        let context = session_context();
+        let client = SupervisorStationControlClient::new(
+            "pipe-client-test-key".into(),
+            vec![0x5a; 32],
+            context,
+            SessionTransport::WindowsNamedPipe,
+            16,
+        )
+        .unwrap();
+        let sid = current_process_sid().unwrap();
+        assert!(StationControlNamedPipeClient::new(
+            r"\\.\pipe\avic-station-control-client-test",
+            vec![sid],
+            Duration::from_secs(2),
+            client,
+        )
+        .is_ok());
+
+        let client = SupervisorStationControlClient::new(
+            "pipe-client-test-key".into(),
+            vec![0x5a; 32],
+            session_context(),
+            SessionTransport::WindowsNamedPipe,
+            16,
+        )
+        .unwrap();
+        assert!(StationControlNamedPipeClient::new(
+            r"\\.\pipe\not-an-avic-pipe",
+            vec!["S-1-5-18".into()],
+            Duration::from_secs(2),
+            client,
+        )
+        .is_err());
+    }
+
     fn config(
         pipe_name: String,
         allowed_client_sids: Vec<String>,
