@@ -7,7 +7,9 @@
 #![cfg(target_os = "linux")]
 
 use crate::control_protocol::ControlEnvelope;
-use crate::session_auth::{SessionDirection, SessionTransport};
+use crate::session_auth::SessionTransport;
+#[cfg(test)]
+use crate::session_auth::SessionDirection;
 use crate::station_control_handshake::{
     StationControlAdmission, SupervisorStationControlClient,
 };
@@ -591,6 +593,65 @@ impl Write for DeadlineUnixStream<'_> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn supervisor_uds_client_rejects_unallowlisted_server_before_handshake() {
+        use crate::session_auth::SessionContext;
+        use std::os::unix::net::UnixListener;
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "avic-station-control-uds-client-{nonce}"
+        ));
+        fs::create_dir_all(&base).unwrap();
+        let socket_path = base.join("runtime.sock");
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        let accepted = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut byte = [0u8; 1];
+            stream.read(&mut byte).unwrap()
+        });
+
+        let context = SessionContext {
+            station_id: "station-uds-client-test".into(),
+            worker_id: "worker-uds-client-test".into(),
+            driver_instance_id: "driver-uds-client-test".into(),
+            artifact_id: "artifact-uds-client-test".into(),
+            generation: 1,
+            epoch: 1,
+            session_id: "session-uds-client-test".into(),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        let client = SupervisorStationControlClient::new(
+            "uds-client-test-key".into(),
+            vec![0x5a; 32],
+            context,
+            SessionTransport::LinuxUds,
+            16,
+        )
+        .unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let gid = unsafe { libc::getegid() };
+        let uds_client = StationControlUdsClient::new(
+            socket_path,
+            vec![StationUdsPeerCredentials {
+                uid: uid ^ 0x8000_0000,
+                gid: gid ^ 0x8000_0000,
+            }],
+            Duration::from_secs(2),
+            client,
+        )
+        .unwrap();
+
+        let error = uds_client.connect_checked().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(accepted.join().unwrap(), 0);
+        fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn separate_uds_endpoint_uses_peer_credentials_and_signed_station_reply() {
