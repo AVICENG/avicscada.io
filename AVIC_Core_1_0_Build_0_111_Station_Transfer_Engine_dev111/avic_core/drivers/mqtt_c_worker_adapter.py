@@ -42,14 +42,19 @@ class MqttCWorkerPointAdapter:
         for binding in self.bindings:
             self._by_topic.setdefault(binding.topic, []).append(binding)
         self._PointQuality = PointQuality
+        tls_ca_file = config.get("tls_ca_certs")
+        transport_security = str(
+            config.get("transport_security") or ("tls" if tls_ca_file else "plaintext-test")
+        )
         self._worker_config = {
             "protocol": "mqtt",
             "host": str(config["host"]),
-            "port": int(config.get("port", 8883 if config.get("tls_ca_certs") else 1883)),
+            "port": int(config.get("port", 8883 if tls_ca_file else 1883)),
             "keepalive": int(config.get("keepalive", 60)),
             "client_id": str(config.get("client_id") or f"avic-{driver_instance_id[:12]}"),
             "mqtt_version": str(config.get("protocol", "3.1.1")),
-            "tls_ca_file": str(config["tls_ca_certs"]) if config.get("tls_ca_certs") else None,
+            "transport_security": transport_security,
+            "tls_ca_file": str(tls_ca_file) if tls_ca_file else None,
             "bindings": [
                 {
                     "point_id": item.point_id, "topic": item.topic, "qos": item.qos,

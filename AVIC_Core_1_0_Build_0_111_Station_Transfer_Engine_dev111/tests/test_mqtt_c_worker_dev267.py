@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import shutil
 import socket
 import subprocess
@@ -12,6 +12,10 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from avic_core.domain.models import PointQuality
 from avic_core.drivers.binding_contracts import MqttPointBinding
@@ -35,13 +39,34 @@ def _config(port: int):
     return {
         "protocol": "mqtt", "host": "127.0.0.1", "port": port,
         "keepalive": 30, "client_id": f"avic-ci-{suffix}",
-        "mqtt_version": "3.1.1", "tls_ca_file": None,
+        "mqtt_version": "3.1.1", "transport_security": "plaintext-test", "tls_ca_file": None,
         "bindings": [{
             "point_id": "point-ci", "topic": "avic/ci/telemetry",
             "qos": 1, "payload_format": "json", "value_path": "value",
             "scale": 1.0, "offset": 0.0,
         }],
     }
+
+
+@pytest.mark.parametrize(
+    ("host", "security", "ca_file"),
+    [
+        ("broker.example", "plaintext-test", None),
+        ("127.0.0.1", "tls", None),
+        ("127.0.0.1", "unknown", None),
+    ],
+)
+def test_mqtt_paho_c_worker_fails_closed_on_unsafe_transport_profile(host, security, ca_file):
+    worker = NativeDriverWorker(
+        [str(_worker())], installation_id="install-ci",
+        project_id="project-ci", station_id="station-ci",
+        driver_instance_id="driver-security-negative", generation=1, timeout_seconds=5,
+    )
+    config = _config(18884)
+    config.update({"host": host, "transport_security": security, "tls_ca_file": ca_file})
+    with pytest.raises(NativeWorkerError, match="MQTT C Worker accepts"):
+        worker.start(config)
+    assert worker.diagnostics()["process_alive"] is False
 
 
 def test_mqtt_paho_c_worker_ipc_handshake_and_shutdown():
@@ -271,6 +296,197 @@ def test_mqtt_paho_c_worker_reconnects_and_resubscribes(tmp_path):
             if process is not None and process.poll() is None:
                 process.terminate()
                 process.wait(timeout=5)
+
+
+def _create_mqtt_tls_material(tmp_path):
+    now = datetime.now(timezone.utc)
+    ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "AVIC CI Test Root CA")])
+    ca_cert = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name)
+        .issuer_name(ca_name)
+        .public_key(ca_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=2))
+        .not_valid_after(now + timedelta(days=2))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(ca_key, hashes.SHA256())
+    )
+
+    server_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    server_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    server_cert = (
+        x509.CertificateBuilder()
+        .subject_name(server_name)
+        .issuer_name(ca_cert.subject)
+        .public_key(server_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=2))
+        .not_valid_after(now + timedelta(days=2))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(
+            x509.SubjectAlternativeName([x509.DNSName("localhost")]),
+            critical=False,
+        )
+        .add_extension(
+            x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
+            critical=False,
+        )
+        .sign(ca_key, hashes.SHA256())
+    )
+
+    ca_path = tmp_path / "test-ca.pem"
+    cert_path = tmp_path / "server-cert.pem"
+    key_path = tmp_path / "server-key.pem"
+    ca_path.write_bytes(ca_cert.public_bytes(serialization.Encoding.PEM))
+    cert_path.write_bytes(server_cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(server_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption(),
+    ))
+    if os.name != "nt":
+        key_path.chmod(0o644)  # Ephemeral CI certificate only; readable by the broker service account.
+    return ca_path, cert_path, key_path
+
+
+def _start_local_mosquitto_tls(tmp_path, port):
+    executable = shutil.which("mosquitto")
+    if not executable:
+        pytest.fail("mosquitto executable is required for MQTT TLS acceptance")
+    ca_path, cert_path, key_path = _create_mqtt_tls_material(tmp_path)
+    config = tmp_path / f"mosquitto-tls-{port}.conf"
+    log = tmp_path / f"mosquitto-tls-{port}.log"
+    config.write_text(
+        "\\n".join([
+            f"listener {port} 127.0.0.1",
+            "allow_anonymous true",
+            "persistence false",
+            'tls_version tlsv1.2',
+            f'cafile "{ca_path.as_posix()}"',
+            f'certfile "{cert_path.as_posix()}"',
+            f'keyfile "{key_path.as_posix()}"',
+            "",
+        ]),
+        encoding="utf-8",
+    )
+    if os.name != "nt":
+        # Mosquitto may run under its dedicated service identity. Pytest's
+        # private 0700 temp parents would otherwise hide this test-only config.
+        for directory in (tmp_path, *tmp_path.parents):
+            if directory == Path("/"):
+                break
+            if directory == Path("/tmp") or Path("/tmp") in directory.parents:
+                directory.chmod(directory.stat().st_mode | 0o755)
+        config.chmod(0o644)
+    stream = log.open("wb")
+    process = subprocess.Popen(
+        [executable, "-c", str(config), "-v"],
+        stdout=stream, stderr=subprocess.STDOUT,
+    )
+    stream.close()
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            pytest.fail(
+                "Mosquitto TLS broker exited early: "
+                + (log.read_text(encoding="utf-8", errors="replace") if log.exists() else "")
+            )
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                return process, ca_path, log
+        except OSError:
+            time.sleep(0.1)
+    process.terminate()
+    process.wait(timeout=3)
+    pytest.fail(
+        "Mosquitto TLS broker did not start: "
+        + (log.read_text(encoding="utf-8", errors="replace") if log.exists() else "")
+    )
+
+
+@pytest.mark.skipif(
+    os.environ.get("AVIC_MQTT_C_TLS_TEST") != "1",
+    reason="MQTT TLS acceptance runs only in dedicated Linux/Windows native jobs",
+)
+def test_mqtt_paho_c_worker_tls_ca_and_hostname_verification(tmp_path):
+    publisher = shutil.which("mosquitto_pub")
+    if not publisher:
+        pytest.fail("mosquitto_pub is required for MQTT TLS acceptance")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    broker, ca_path, broker_log = _start_local_mosquitto_tls(tmp_path, port)
+    runtime = _PointRuntime()
+    adapter = MqttCWorkerPointAdapter(
+        worker_command=[str(_worker())],
+        core=SimpleNamespace(point_runtime=runtime),
+        driver_instance_id="driver-ci-tls",
+        config={
+            "host": "localhost", "port": port, "keepalive": 30,
+            "client_id": f"avic-ci-tls-{uuid4().hex[:12]}",
+            "protocol": "3.1.1", "tls_ca_certs": str(ca_path),
+        },
+        bindings=[MqttPointBinding(
+            "point-tls", "avic/ci/tls", qos=1,
+            payload_format="json", value_path="value",
+        )],
+        installation_id="install-ci", project_id="project-ci",
+        station_id="station-ci", generation=1,
+    )
+    bad_adapter = None
+    try:
+        adapter.start()
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline and not adapter.diagnostics()["connected"]:
+            time.sleep(0.05)
+        assert adapter.diagnostics()["connected"], (
+            "MQTT TLS connection with trusted CA did not establish: "
+            + repr(adapter.diagnostics())
+            + "; broker_log="
+            + (broker_log.read_text(encoding="utf-8", errors="replace") if broker_log.exists() else "")
+        )
+
+        subprocess.run(
+            [publisher, "-h", "localhost", "-p", str(port), "--cafile", str(ca_path),
+             "-t", "avic/ci/tls", "-q", "1", "-m", '{"value":84.25}'],
+            check=True, timeout=8, capture_output=True,
+        )
+        assert runtime.sample_event.wait(8), "TLS MQTT message did not reach Point Runtime"
+        assert runtime.samples[0][0:3] == ("point-tls", 84.25, PointQuality.GOOD)
+
+        # The same trusted CA must not permit a hostname mismatch. The server
+        # certificate is valid only for DNS:localhost, not 127.0.0.1.
+        bad_runtime = _PointRuntime()
+        bad_adapter = MqttCWorkerPointAdapter(
+            worker_command=[str(_worker())],
+            core=SimpleNamespace(point_runtime=bad_runtime),
+            driver_instance_id="driver-ci-tls-hostname-negative",
+            config={
+                "host": "127.0.0.1", "port": port, "keepalive": 30,
+                "client_id": f"avic-ci-bad-host-{uuid4().hex[:12]}",
+                "protocol": "3.1.1", "tls_ca_certs": str(ca_path),
+            },
+            bindings=[MqttPointBinding("point-bad-host", "avic/ci/bad-host", qos=1)],
+            installation_id="install-ci", project_id="project-ci",
+            station_id="station-ci", generation=1,
+        )
+        bad_adapter.start()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and "__worker__" not in bad_adapter.diagnostics()["last_errors"]:
+            time.sleep(0.05)
+        assert not bad_adapter.diagnostics()["connected"]
+        assert "__worker__" in bad_adapter.diagnostics()["last_errors"], (
+            "TLS hostname mismatch did not produce a worker connection failure"
+        )
+    finally:
+        if bad_adapter is not None:
+            bad_adapter.stop()
+        adapter.stop()
+        if broker.poll() is None:
+            broker.terminate()
+            broker.wait(timeout=5)
 
 
 class _PointRuntime:
