@@ -68,9 +68,13 @@ avic_snmp_resolver_status avic_snmp_resolver_complete(
     uint64_t now_monotonic_ms) {
     if (!guard || !token || now_monotonic_ms == 0u)
         return AVIC_SNMP_RESOLVER_INVALID_ARGUMENT;
-    if (guard->state == AVIC_SNMP_RESOLVER_IDLE ||
-        guard->callback_seen || !token_equal(&guard->active, token))
+    if (guard->state == AVIC_SNMP_RESOLVER_IDLE || guard->callback_seen)
         return AVIC_SNMP_RESOLVER_DUPLICATE_CALLBACK;
+    if (!token_equal(&guard->active, token)) {
+        guard->callback_seen = 1u;
+        guard->state = AVIC_SNMP_RESOLVER_CALLBACK_ACCEPTED;
+        return AVIC_SNMP_RESOLVER_CALLBACK_TOKEN_MISMATCH;
+    }
     guard->callback_seen = 1u;
     if (guard->state == AVIC_SNMP_RESOLVER_CANCEL_REQUESTED ||
         token->generation != guard->generation || token->epoch != guard->epoch) {
@@ -99,12 +103,3 @@ avic_snmp_resolver_status avic_snmp_resolver_retire(
     return AVIC_SNMP_RESOLVER_OK;
 }
 
-avic_snmp_resolver_status avic_snmp_resolver_shutdown_quiesced(
-    avic_snmp_resolver_guard *guard) {
-    if (!guard) return AVIC_SNMP_RESOLVER_INVALID_ARGUMENT;
-    /* Caller must destroy the c-ares channel and join the resolver owner first. */
-    memset(&guard->active, 0, sizeof(guard->active));
-    guard->callback_seen = 0u;
-    guard->state = AVIC_SNMP_RESOLVER_IDLE;
-    return AVIC_SNMP_RESOLVER_OK;
-}

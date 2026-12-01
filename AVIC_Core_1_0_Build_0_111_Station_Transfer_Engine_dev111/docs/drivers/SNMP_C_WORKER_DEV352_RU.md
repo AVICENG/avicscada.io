@@ -154,3 +154,12 @@ CMake linkage пока является dependency integration, а не заме
 CTest `snmp-resolver-lifecycle-guard` моделирует cancel без callback (hang), callback после cancel, поздний callback после Generation/Epoch fence, deadline, duplicate callback и повторный admission. Это fault-injection уровня lifecycle contract, не интеграционный тест c-ares.
 
 **Ограничение:** guard пока не вызывает `ares_getaddrinfo()`, не владеет c-ares channel/event loop и не заменяет синхронный `getaddrinfo()` в `snmp_udp.c`. Реальный DNS resolver, c-ares cancellation callback ordering, socket/event loop и shutdown/reap должны быть следующим отдельным шагом. Не считать DEV369B production resolver.
+
+
+## DEV369C — fail-closed callback ownership correction
+
+Code review DEV369B выявил опасную возможность: публичный shutdown_quiesced() позволял вызывающему коду очистить guard в состоянии pending/cancelled, хотя сам модуль не мог доказать уничтожение c-ares channel или отсутствие callback-а. Этот API удалён. Если callback завис или не пришёл, слот остаётся занятым; локальное освобождение запрещено. Окончательная reclamation выполняется только внешним lifecycle процесса после реального channel teardown и подтверждённого join/quiescence, не через reset guard.
+
+Дополнительно callback с token, не совпадающим с активным запросом, теперь возвращает CALLBACK_TOKEN_MISMATCH, никогда не принимает результат, но фиксирует факт callback drain, чтобы слот не завис навсегда после реально доставленного, но некорректного callback-а. Добавлен соответствующий тест.
+
+Это усиливает lifecycle guard, но не является c-ares adapter и не доказывает callback ordering реальной библиотеки.

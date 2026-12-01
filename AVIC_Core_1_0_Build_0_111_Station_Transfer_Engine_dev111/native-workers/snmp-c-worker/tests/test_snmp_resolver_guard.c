@@ -49,10 +49,10 @@ static void test_hung_query_requires_quiesced_shutdown(void) {
     avic_snmp_resolver_guard_init(&g,2u,3u);
     assert(avic_snmp_resolver_begin(&g,&t)==AVIC_SNMP_RESOLVER_OK);
     assert(avic_snmp_resolver_cancel(&g,5u)==AVIC_SNMP_RESOLVER_CANCEL_PENDING);
-    /* Simulated hang: no callback means the slot is never silently reused. */
+    /* Hang: no callback means the slot remains pinned; only process teardown reclaims it. */
     assert(avic_snmp_resolver_retire(&g)==AVIC_SNMP_RESOLVER_BUSY);
     assert(avic_snmp_resolver_begin(&g,&t)==AVIC_SNMP_RESOLVER_BUSY);
-    assert(avic_snmp_resolver_shutdown_quiesced(&g)==AVIC_SNMP_RESOLVER_OK);
+    assert(g.state==AVIC_SNMP_RESOLVER_CANCEL_REQUESTED);
 }
 
 static void test_stale_scope_and_bad_inputs(void) {
@@ -65,12 +65,25 @@ static void test_stale_scope_and_bad_inputs(void) {
     assert(avic_snmp_resolver_cancel(&g,999u)==AVIC_SNMP_RESOLVER_NOT_ACTIVE);
 }
 
+
+static void test_mismatched_callback_drains_but_is_rejected(void) {
+    avic_snmp_resolver_guard g;
+    avic_snmp_resolver_token active=token(7u,3u,4u,900u);
+    avic_snmp_resolver_token forged=token(8u,3u,4u,900u);
+    avic_snmp_resolver_guard_init(&g,3u,4u);
+    assert(avic_snmp_resolver_begin(&g,&active)==AVIC_SNMP_RESOLVER_OK);
+    assert(avic_snmp_resolver_complete(&g,&forged,100u)==AVIC_SNMP_RESOLVER_CALLBACK_TOKEN_MISMATCH);
+    assert(avic_snmp_resolver_retire(&g)==AVIC_SNMP_RESOLVER_OK);
+    assert(avic_snmp_resolver_complete(&g,&active,101u)==AVIC_SNMP_RESOLVER_DUPLICATE_CALLBACK);
+}
+
 int main(void) {
     test_cancel_waits_for_callback();
     test_fence_rejects_late_old_epoch();
     test_deadline_and_duplicate_callback();
     test_hung_query_requires_quiesced_shutdown();
     test_stale_scope_and_bad_inputs();
+    test_mismatched_callback_drains_but_is_rejected();
     puts("SNMP resolver lifecycle guard tests passed");
     return 0;
 }

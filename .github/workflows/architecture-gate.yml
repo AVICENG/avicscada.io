@@ -397,11 +397,11 @@ jobs:
           snmp_resolver_guard = (snmp_worker_root / "src/snmp_resolver_guard.c").read_text(encoding="utf-8")
           snmp_resolver_guard_header = (snmp_worker_root / "src/snmp_resolver_guard.h").read_text(encoding="utf-8")
           snmp_resolver_guard_test = (snmp_worker_root / "tests/test_snmp_resolver_guard.c").read_text(encoding="utf-8")
-          for marker in ["AVIC_SNMP_RESOLVER_CANCEL_REQUESTED", "callback_seen", "absolute_deadline_ms", "generation", "epoch", "shutdown_quiesced", "CALLBACK_ACCEPTED"]:
+          for marker in ["AVIC_SNMP_RESOLVER_CANCEL_REQUESTED", "callback_seen", "absolute_deadline_ms", "generation", "epoch", "CALLBACK_ACCEPTED"]:
               if marker not in snmp_resolver_guard + snmp_resolver_guard_header:
                   print(f"SNMP resolver lifecycle guard missing safety marker: {marker}")
                   sys.exit(1)
-          for marker in ["test_cancel_waits_for_callback", "test_fence_rejects_late_old_epoch", "test_deadline_and_duplicate_callback", "test_hung_query_requires_quiesced_shutdown"]:
+          for marker in ["test_cancel_waits_for_callback", "test_fence_rejects_late_old_epoch", "test_deadline_and_duplicate_callback", "test_hung_query_requires_quiesced_shutdown", "test_mismatched_callback_drains_but_is_rejected", "CALLBACK_TOKEN_MISMATCH"]:
               if marker not in snmp_resolver_guard_test:
                   print(f"SNMP resolver lifecycle fault-injection coverage missing: {marker}")
                   sys.exit(1)

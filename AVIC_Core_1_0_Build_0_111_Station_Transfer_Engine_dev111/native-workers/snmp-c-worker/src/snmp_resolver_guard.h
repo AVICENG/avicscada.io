@@ -17,6 +17,7 @@ typedef enum {
     AVIC_SNMP_RESOLVER_CANCELLED,
     AVIC_SNMP_RESOLVER_LATE,
     AVIC_SNMP_RESOLVER_DUPLICATE_CALLBACK,
+    AVIC_SNMP_RESOLVER_CALLBACK_TOKEN_MISMATCH,
     AVIC_SNMP_RESOLVER_NOT_ACTIVE
 } avic_snmp_resolver_status;
 
@@ -67,9 +68,6 @@ avic_snmp_resolver_status avic_snmp_resolver_complete(
 avic_snmp_resolver_status avic_snmp_resolver_retire(
     avic_snmp_resolver_guard *guard);
 
-/* Use only after c-ares channel destruction and proof that callbacks are quiesced. */
-avic_snmp_resolver_status avic_snmp_resolver_shutdown_quiesced(
-    avic_snmp_resolver_guard *guard);
 
 #ifdef __cplusplus
 }
