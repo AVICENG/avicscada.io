@@ -270,11 +270,50 @@ jobs:
               print("C Worker flow classification/disk ownership policy is missing:")
               print("\\n".join(f"- {item}" for item in missing_driver_flow_markers))
               sys.exit(1)
+          mstp_worker_root = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-mstp-c-worker")
+          mstp_required_files = [
+              mstp_worker_root / "CMakeLists.txt",
+              mstp_worker_root / "src/main.c",
+              mstp_worker_root / "src/mstp_config.c",
+              mstp_worker_root / "src/mstp_config.h",
+              mstp_worker_root / "tests/test_mstp_config.c",
+              Path(".github/workflows/bacnet-mstp-c-worker-ci.yml"),
+          ]
+          missing_mstp_files = [str(path) for path in mstp_required_files if not path.is_file()]
+          if missing_mstp_files:
+              print("BACnet MS/TP C Worker foundation/CI files are missing:")
+              print("\\n".join(f"- {item}" for item in missing_mstp_files))
+              sys.exit(1)
+          mstp_cmake = (mstp_worker_root / "CMakeLists.txt").read_text(encoding="utf-8")
+          mstp_main = (mstp_worker_root / "src/main.c").read_text(encoding="utf-8")
+          mstp_config = (mstp_worker_root / "src/mstp_config.c").read_text(encoding="utf-8")
+          mstp_tests = (mstp_worker_root / "tests/test_mstp_config.c").read_text(encoding="utf-8")
+          for marker in ["C_STANDARD 11", "Werror", "BUILD_TESTING", "avic_bacnet_mstp_config_tests"]:
+              if marker not in mstp_cmake:
+                  print(f"BACnet MS/TP CMake foundation is missing: {marker}")
+                  sys.exit(1)
+          for marker in ["AVIC_MSTP_CONFIG_INVALID_STATION_MAC", "AVIC_MSTP_CONFIG_STATION_ABOVE_MAX_MASTER", "AVIC_MSTP_CONFIG_UNSUPPORTED_BAUD", "AVIC_MSTP_DIRECTION_KERNEL_RS485"]:
+              if marker not in mstp_config:
+                  print(f"BACnet MS/TP configuration validation is missing: {marker}")
+                  sys.exit(1)
+          if "not operational" not in mstp_main or "return 78" not in mstp_main:
+              print("BACnet MS/TP Worker must fail closed until Supervisor IPC/serial lease/Data Plane are implemented")
+              sys.exit(1)
+          for marker in ["valid_windows_com", "valid_linux_path", "master_mac_range", "station_above_max_master", "unsupported_baud", "control_character_path"]:
+              if marker not in mstp_tests:
+                  print(f"BACnet MS/TP config negative/positive test is missing: {marker}")
+                  sys.exit(1)
+          mstp_doc = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/C_ONLY_DRIVER_NEXT_WAVE_DEV353_RU.md").read_text(encoding="utf-8")
+          for marker in ["dlmstp_receive()", "jitter не более 5 ms", "process-terminating", "собственным контролируемым RS-485 adaptation layer"]:
+              if marker not in mstp_doc:
+                  print(f"BACnet MS/TP upstream port audit is missing: {marker}")
+                  sys.exit(1)
           worker_roots = [
               # Production protocol workers: Modbus, BACnet, KNX, SNMP and MQTT.
               # Keep this list aligned with the normative C-Workers-only catalog.
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker"),
+              Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-mstp-c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker"),
