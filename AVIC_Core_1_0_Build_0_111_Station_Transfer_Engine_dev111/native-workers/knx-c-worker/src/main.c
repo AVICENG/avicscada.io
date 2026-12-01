@@ -178,10 +178,13 @@ static int parse_point_bindings(worker_t *worker, json_t *configuration)
     size_t count = json_array_size(items);
     for (size_t i = 0; i < count; ++i) {
         json_t *item = json_array_get(items, i);
-        const char *point_id = strval(item, "point_id");
-        const char *dpt = strval(item, "dpt");
+        const char *point_id;
+        const char *dpt;
         json_int_t group_address;
-        if (!json_is_object(item) || point_id == NULL || point_id[0] == 0 ||
+        if (!json_is_object(item)) return 0;
+        point_id = strval(item, "point_id");
+        dpt = strval(item, "dpt");
+        if (point_id == NULL || point_id[0] == 0 ||
             strlen(point_id) >= sizeof(worker->bindings[0].point_id) ||
             dpt == NULL || strlen(dpt) >= sizeof(worker->bindings[0].dpt) ||
             !intval(item, "group_address", &group_address) ||
