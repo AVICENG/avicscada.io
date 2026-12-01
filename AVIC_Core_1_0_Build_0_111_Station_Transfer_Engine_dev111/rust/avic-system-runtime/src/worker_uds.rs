@@ -225,7 +225,7 @@ impl WorkerUdsEndpoint {
         }
         if !matches!(
             parsed.kind,
-            WorkerFrameKind::TelemetryBatch | WorkerFrameKind::Heartbeat
+            WorkerFrameKind::TelemetryBatch
         ) {
             return Err(WorkerUdsError::UnsupportedFrameKind);
         }
@@ -618,7 +618,7 @@ mod tests {
         bytes[4..6].copy_from_slice(&WORKER_PROTOCOL_MAJOR.to_be_bytes());
         bytes[6..8].copy_from_slice(&WORKER_PROTOCOL_MINOR.to_be_bytes());
         bytes[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
-        bytes[10..12].copy_from_slice(&4u16.to_be_bytes()); // HEARTBEAT
+        bytes[10..12].copy_from_slice(&3u16.to_be_bytes()); // TELEMETRY_BATCH
         bytes[16..20].copy_from_slice(&0u32.to_be_bytes());
         bytes[20..20 + worker_id.len()].copy_from_slice(worker_id.as_bytes());
         bytes[84..92].copy_from_slice(&1u64.to_be_bytes());
