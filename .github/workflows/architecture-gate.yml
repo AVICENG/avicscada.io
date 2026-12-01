@@ -162,6 +162,73 @@ jobs:
               print("SNMP C Worker smoke suite is missing exact-envelope, correlated STOP_ACK or negative fencing coverage:")
               print("\\n".join(f"- {item}" for item in missing_snmp_smoke))
               sys.exit(1)
+
+          stop_smoke_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/worker_stop_ack_smoke.py")
+          if not stop_smoke_path.is_file():
+              print("Cross-protocol C Worker STOP v1 acceptance harness is missing")
+              sys.exit(1)
+          stop_smoke = stop_smoke_path.read_text(encoding="utf-8")
+          stop_smoke_markers = [
+              "expected_fields", 'response["correlation_id"]',
+              "STOP_ACK_REQUIRED", "def invalid_stop(", "lifecycle_attempt_id",
+          ]
+          missing_stop_smoke = [marker for marker in stop_smoke_markers if marker not in stop_smoke]
+          if missing_stop_smoke:
+              print("Cross-protocol STOP v1 acceptance harness is incomplete:")
+              print("\\n".join(f"- {item}" for item in missing_stop_smoke))
+              sys.exit(1)
+
+          worker_stop_specs = {
+              "Modbus": (
+                  Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker/src/main.c"),
+                  "valid_stop_payload",
+              ),
+              "BACnet": (
+                  Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/src/main.c"),
+                  "valid_stop_payload",
+              ),
+              "KNX": (
+                  Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker/src/main.c"),
+                  "valid_stop_payload",
+              ),
+              "MQTT": (
+                  Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker/src/main.c"),
+                  "valid_stop_payload",
+              ),
+              "SNMP": (snmp_worker_root / "src/main.c", "exact_stop_payload"),
+          }
+          for worker_name, (worker_path, validator_name) in worker_stop_specs.items():
+              if not worker_path.is_file():
+                  print(f"{worker_name} C Worker STOP implementation is missing: {worker_path}")
+                  sys.exit(1)
+              worker_source = worker_path.read_text(encoding="utf-8")
+              for marker in (validator_name, '"stop_ack"', "STOP_ACK_REQUIRED", "lifecycle_attempt_id"):
+                  if marker not in worker_source:
+                      print(f"{worker_name} C Worker STOP v1 contract is incomplete: missing {marker}")
+                      sys.exit(1)
+              if worker_name == "MQTT" and "stop_event_writer" not in worker_source:
+                  print("MQTT STOP must quiesce its asynchronous event writer before STOP_ACK")
+                  sys.exit(1)
+
+          stop_ci_specs = {
+              ".github/workflows/avic-core-ci.yml": [" modbus", " bacnet", " mqtt"],
+              ".github/workflows/knx-c-worker-ci.yml": [" knx"],
+              ".github/workflows/snmp-c-worker-ci.yml": [" snmp"],
+          }
+          for workflow_name, required_args in stop_ci_specs.items():
+              workflow_path = Path(workflow_name)
+              if not workflow_path.is_file():
+                  print(f"STOP v1 CI workflow is missing: {workflow_name}")
+                  sys.exit(1)
+              workflow_text = workflow_path.read_text(encoding="utf-8")
+              if "worker_stop_ack_smoke.py" not in workflow_text:
+                  print(f"STOP v1 CI workflow does not execute the shared acceptance harness: {workflow_name}")
+                  sys.exit(1)
+              for driver_arg in required_args:
+                  if f"worker_stop_ack_smoke.py" not in workflow_text or driver_arg not in workflow_text:
+                      print(f"STOP v1 CI workflow {workflow_name} is missing driver target {driver_arg.strip()}")
+                      sys.exit(1)
+
           if '"mqtt": self._build_mqtt_adapter' in driver_manager or "PROTOTYPE / LEGACY INTEGRATION PATH" not in driver_manager:
               print("MQTT DEV267 prototype must remain disabled in Python DriverManager until Rust Supervisor and direct Station Runtime acceptance")
               sys.exit(1)
