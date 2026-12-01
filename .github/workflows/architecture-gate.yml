@@ -61,6 +61,21 @@ jobs:
           if "KNX Python Adapter Host" in data_plane_adr or "KNX/xknx — единственное исключение по языку" in data_plane_adr:
               print("Obsolete KNX Python exception remains in Worker Data Plane policy")
               sys.exit(1)
+          for marker in [
+              "Linux: Unix Domain Socket (UDS)",
+              "Windows: local Named Pipe",
+              "shared-memory ring buffer не выбирается текущим production transport",
+              "VOLATILE_ACCEPTED",
+              "DURABLE_COMMITTED",
+              "TRANSPORT_ACK",
+              "протокольный ACK источнику",
+              "MS/TP token/service loop",
+              "critical events имеют отдельную очередь",
+              "MS/TP timing/jitter",
+          ]:
+              if marker not in data_plane_adr:
+                  print(f"Worker Data Plane backpressure/receipt policy is missing: {marker}")
+                  sys.exit(1)
           next_wave = next_wave_path.read_text(encoding="utf-8")
           required_next_wave_ids = [
               "modbus-tcp", "modbus-rtu", "bacnet-ip", "bacnet-mstp",
