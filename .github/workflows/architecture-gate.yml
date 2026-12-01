@@ -296,6 +296,9 @@ jobs:
               if marker not in mstp_config:
                   print(f"BACnet MS/TP configuration validation is missing: {marker}")
                   sys.exit(1)
+          if "bacnet-stack" in mstp_cmake or "FetchContent" in mstp_cmake:
+              print("BACnet MS/TP must not bundle the pinned FSM until the file-level GPL license gate is cleared")
+              sys.exit(1)
           if "not operational" not in mstp_main or "return 78" not in mstp_main:
               print("BACnet MS/TP Worker must fail closed until Supervisor IPC/serial lease/Data Plane are implemented")
               sys.exit(1)
@@ -304,7 +307,7 @@ jobs:
                   print(f"BACnet MS/TP config negative/positive test is missing: {marker}")
                   sys.exit(1)
           mstp_doc = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/C_ONLY_DRIVER_NEXT_WAVE_DEV353_RU.md").read_text(encoding="utf-8")
-          for marker in ["dlmstp_receive()", "jitter не более 5 ms", "process-terminating", "собственным контролируемым RS-485 adaptation layer"]:
+          for marker in ["dlmstp_receive()", "jitter не более 5 ms", "process-terminating", "собственным контролируемым RS-485 adaptation layer", "GPL-2.0-or-later WITH GCC-exception-2.0", "license gate", "не включает upstream BACnet Stack"]:
               if marker not in mstp_doc:
                   print(f"BACnet MS/TP upstream port audit is missing: {marker}")
                   sys.exit(1)
