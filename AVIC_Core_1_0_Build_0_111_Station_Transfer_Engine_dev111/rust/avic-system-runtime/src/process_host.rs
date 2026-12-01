@@ -522,7 +522,7 @@ impl ProcessContainment {
     }
 
     #[cfg(all(test, windows))]
-    fn set_accounting_query_failure_for_test(&self, enabled: bool) {
+    pub(crate) fn set_accounting_query_failure_for_test(&self, enabled: bool) {
         self.fail_accounting_query_for_test.store(enabled, Ordering::SeqCst);
     }
 
