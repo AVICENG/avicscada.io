@@ -641,6 +641,158 @@ mod tests {
     }
 
     #[test]
+    fn startup_readiness_is_driven_only_by_active_binding_samples() {
+        use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+        use crate::session_auth::{
+            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+        };
+        use std::collections::BTreeSet;
+
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime
+            .configure_startup_readiness(
+                [StartupDependencyPolicy {
+                    dependency_id: "space.temp".into(),
+                    required: true,
+                    freshness_limit_ns: 5_000_000_000,
+                    grace_period_ns: 10_000_000_000,
+                    suppressible_transient_codes: BTreeSet::new(),
+                }],
+                0,
+            )
+            .unwrap();
+        runtime.start().unwrap();
+
+        let descriptor = BindingDescriptor {
+            station_id: "station-a".into(),
+            worker_id: "worker-a".into(),
+            driver_instance_id: "bacnet-segment-a".into(),
+            artifact_id: "artifact-42".into(),
+            generation: 42,
+            epoch: 7,
+            session_id: "session-readiness".into(),
+            control_revision: 1,
+            protocol_version: 1,
+            lease_duration_ms: 1_000,
+        };
+        let identity = ProcessIdentity {
+            pid: 1234,
+            start_token: 88,
+            executable_sha256: "b".repeat(64),
+        };
+        let context = SessionContext {
+            station_id: descriptor.station_id.clone(),
+            worker_id: descriptor.worker_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(),
+            artifact_id: descriptor.artifact_id.clone(),
+            generation: descriptor.generation,
+            epoch: descriptor.epoch,
+            session_id: descriptor.session_id.clone(),
+            control_revision: descriptor.control_revision,
+            protocol_version: descriptor.protocol_version,
+        };
+        let secret = [0x5a; 32];
+        let supervisor_nonce = [0x11; 32];
+        let runtime_nonce = [0x22; 32];
+        let proof = create_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+        )
+        .unwrap();
+        let verified = verify_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+            &proof,
+        )
+        .unwrap();
+        let bindings = runtime.control_bindings_mut();
+        bindings.prepare(descriptor).unwrap();
+        bindings
+            .authenticate_session("session-readiness", verified)
+            .unwrap();
+        bindings
+            .process_started("session-readiness", identity.clone())
+            .unwrap();
+        bindings
+            .worker_ready("session-readiness", &identity)
+            .unwrap();
+        bindings.activate("session-readiness", 100).unwrap();
+
+        let mut uncertain = point(42, 1);
+        uncertain.quality = PointQuality::Uncertain;
+        runtime
+            .publish_point_from_binding(
+                "session-readiness",
+                "worker-a",
+                7,
+                101,
+                "space.temp",
+                uncertain,
+            )
+            .unwrap();
+        assert_eq!(
+            runtime.dependency_readiness("space.temp").unwrap(),
+            DependencyReadiness::Uncertain
+        );
+        assert!(!runtime
+            .command_dependency_admission(&["space.temp".into()])
+            .unwrap()
+            .allowed);
+
+        runtime
+            .publish_point_from_binding(
+                "session-readiness",
+                "worker-a",
+                7,
+                102,
+                "space.temp",
+                point(42, 2),
+            )
+            .unwrap();
+        assert_eq!(
+            runtime.dependency_readiness("space.temp").unwrap(),
+            DependencyReadiness::Ready
+        );
+        assert!(runtime
+            .command_dependency_admission(&["space.temp".into()])
+            .unwrap()
+            .allowed);
+    }
+
+    #[test]
+    fn startup_readiness_policy_is_not_carried_into_a_new_generation() {
+        use std::collections::BTreeSet;
+
+        let mut runtime = StationRuntime::new("station-a", 1).unwrap();
+        runtime
+            .configure_startup_readiness(
+                [StartupDependencyPolicy {
+                    dependency_id: "space.temp".into(),
+                    required: true,
+                    freshness_limit_ns: 1_000_000_000,
+                    grace_period_ns: 1_000_000_000,
+                    suppressible_transient_codes: BTreeSet::new(),
+                }],
+                0,
+            )
+            .unwrap();
+        runtime.start().unwrap();
+        runtime.stop().unwrap();
+        runtime.prepare_generation(2).unwrap();
+
+        assert_eq!(
+            runtime.command_dependency_admission(&["space.temp".into()]),
+            Err(StartupReadinessError::NotConfigured)
+        );
+    }
+
+    #[test]
     fn source_timestamp_is_not_fabricated() {
         let mut runtime = StationRuntime::new("station-a", 1).unwrap();
         runtime.start().unwrap();
