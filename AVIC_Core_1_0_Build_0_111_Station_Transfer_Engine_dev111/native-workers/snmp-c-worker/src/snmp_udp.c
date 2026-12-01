@@ -33,6 +33,23 @@ static avic_socket unpack_socket(const avic_snmp_udp *t) {
     return (int)t->native_socket;
 #endif
 }
+uint16_t avic_snmp_udp_local_port(const avic_snmp_udp *t) {
+    struct sockaddr_storage addr;
+#ifdef _WIN32
+    int length = (int)sizeof(addr);
+#else
+    socklen_t length = (socklen_t)sizeof(addr);
+#endif
+    if (!t || !t->open) return 0u;
+    memset(&addr, 0, sizeof(addr));
+    if (getsockname(unpack_socket(t), (struct sockaddr *)&addr, &length) != 0)
+        return 0u;
+    if (addr.ss_family == AF_INET)
+        return ntohs(((const struct sockaddr_in *)&addr)->sin_port);
+    if (addr.ss_family == AF_INET6)
+        return ntohs(((const struct sockaddr_in6 *)&addr)->sin6_port);
+    return 0u;
+}
 void avic_snmp_udp_close(avic_snmp_udp *t) {
     if (!t) return;
     if (t->open) {
