@@ -702,6 +702,7 @@ jobs:
                   "startup_quarantine_blocks_worker_id_reuse",
                   "restart_identity_failure_retains_quarantined_spawn",
                   "partial_spawn_stage_failures_preserve_all_started_ownership",
+                  "stop_all_retries_quarantined_partial_spawns",
                   "started.elapsed() >= DEFAULT_STOP_GRACE",
               ],
               "worker_stop.rs": [
