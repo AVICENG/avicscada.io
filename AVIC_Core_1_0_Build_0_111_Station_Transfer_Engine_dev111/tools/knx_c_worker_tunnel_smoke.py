@@ -72,8 +72,8 @@ def main() -> int:
                     server.sendto(response, peer)
                     connected.set()
                 elif service == 0x0421:
-                    if len(body) == 4 and body[0] == 7 and body[2] == 0 and body[3] == 0:
-                        ack_sequences.append(body[1])
+                    if len(body) == 4 and body[0] == 4 and body[1] == 7 and body[3] == 0:
+                        ack_sequences.append(body[2])
                 elif service == 0x0207:
                     response_body = bytes([7, 0])
                     response = b"\\x06\\x10\\x02\\x08" + struct.pack(">H", 8) + response_body
@@ -118,7 +118,7 @@ def main() -> int:
             raise RuntimeError(f"KNX CONNECT_REQUEST/RESPONSE failed: {started!r}")
 
         cemi = bytes([0x29, 0x00, 0xBC, 0xE0, 0x11, 0x01, 0x00, 0x02, 0x01, 0x00, 0x81])
-        body = bytes([7, 0, 0, 0]) + cemi
+        body = bytes([4, 7, 0, 0]) + cemi
         packet = b"\x06\x10\x04\x20" + struct.pack(">H", 6 + len(body)) + body
         server.sendto(packet, client_endpoint["value"])
         telegram = exchange(process, 4, "poll", {"timeout_ms": 1500}, scope)
@@ -139,7 +139,7 @@ def main() -> int:
             raise RuntimeError("duplicate KNX tunneling frame was not ACKed")
 
         # Preserve a telegram that arrives while connection-state keepalive is in flight.
-        body_next = bytes([7, 1, 0, 0]) + cemi
+        body_next = bytes([4, 7, 1, 0]) + cemi
         packet_next = b"\\x06\\x10\\x04\\x20" + struct.pack(">H", 6 + len(body_next)) + body_next
         server.sendto(packet_next, client_endpoint["value"])
         keepalive = exchange(process, 6, "keepalive", {"timeout_ms": 1000}, scope)
