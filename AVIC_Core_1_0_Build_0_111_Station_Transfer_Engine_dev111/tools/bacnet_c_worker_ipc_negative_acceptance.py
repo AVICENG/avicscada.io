@@ -7,10 +7,15 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
+from datetime import datetime, timezone
 from uuid import uuid4
 
 
 MAX_FRAME = 1024 * 1024
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def read_exact(stream, size: int) -> bytes:
@@ -33,7 +38,8 @@ def send(process: subprocess.Popen[bytes], frame: dict) -> None:
 def handshake(process: subprocess.Popen[bytes], scope: dict) -> None:
     send(process, {
         "contract": "avic.driver.ipc", "version": 1, "message_id": str(uuid4()),
-        "kind": "initialize", "sequence": 1, **scope, "payload": {},
+        "kind": "initialize", "sequence": 1, **scope,
+        "sent_at": utc_now(), "correlation_id": None, "payload": {},
     })
     assert process.stdout is not None
     size = struct.unpack(">I", read_exact(process.stdout, 4))[0]
@@ -71,7 +77,8 @@ def expect_rejected(executable: Path, attack: str) -> None:
             frame = {
                 "contract": "avic.driver.ipc", "version": 1,
                 "message_id": str(uuid4()), "kind": "get_status",
-                "sequence": 2, **scope, "payload": {},
+                "sequence": 2, **scope, "sent_at": utc_now(),
+                "correlation_id": None, "payload": {},
             }
             if attack == "wrong_worker_id":
                 frame["worker_id"] = str(uuid4())
@@ -89,6 +96,12 @@ def expect_rejected(executable: Path, attack: str) -> None:
                 frame["sequence"] = 1
             elif attack == "invalid_message_uuid":
                 frame["message_id"] = "not-a-uuid"
+            elif attack == "extra_top_level_field":
+                frame["epoch"] = 1
+            elif attack == "missing_sent_at":
+                frame.pop("sent_at")
+            elif attack == "non_null_request_correlation":
+                frame["correlation_id"] = str(uuid4())
             else:
                 raise AssertionError(f"unknown attack: {attack}")
             send(process, frame)
@@ -112,7 +125,8 @@ def main() -> int:
     attacks = (
         "wrong_worker_id", "wrong_installation", "wrong_project",
         "wrong_station", "wrong_driver", "stale_generation",
-        "replayed_sequence", "invalid_message_uuid", "oversized_frame",
+        "replayed_sequence", "invalid_message_uuid", "extra_top_level_field",
+        "missing_sent_at", "non_null_request_correlation", "oversized_frame",
         "invalid_json", "duplicate_json_key",
     )
     for attack in attacks:
