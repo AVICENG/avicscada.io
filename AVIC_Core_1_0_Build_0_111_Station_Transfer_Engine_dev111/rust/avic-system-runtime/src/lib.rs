@@ -3321,6 +3321,49 @@ sys.stdout.buffer.flush()
         supervisor.stop(&spec.id).unwrap();
     }
 
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn partial_spawn_tree_quiescence_timeout_retains_ownership_until_retry() {
+        let spec = fixture_spec("partial-spawn-tree-timeout", true);
+        let io = match spawn_child_io(&spec) {
+            Ok(io) => io,
+            Err(failure) => panic!("fixture spawn failed: {}", failure.error),
+        };
+        let mut quarantine = io.into_quarantine(spec.id.clone());
+        quarantine
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_tree_active_for_test(true);
+
+        assert!(
+            !quarantine.try_cleanup(Duration::from_millis(80)).unwrap(),
+            "injected non-empty containment must hit the bounded cleanup deadline"
+        );
+        assert!(quarantine.observed_exit.is_some(), "leader exit must be retained");
+        assert!(quarantine.containment.is_some(), "containment handle must remain owned");
+        assert!(
+            quarantine.writer.is_some()
+                && quarantine.stdout_reader.is_some()
+                && quarantine.stderr_drainer.is_some(),
+            "all started I/O thread handles must remain owned after timeout"
+        );
+
+        quarantine
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_tree_active_for_test(false);
+        assert!(
+            quarantine.try_cleanup(Duration::from_secs(2)).unwrap(),
+            "cleanup must complete after containment quiescence is confirmed"
+        );
+        assert!(quarantine.containment.is_none());
+        assert!(quarantine.writer.is_none());
+        assert!(quarantine.stdout_reader.is_none());
+        assert!(quarantine.stderr_drainer.is_none());
+    }
+
     #[test]
     fn supervisor_stop_records_process_exit_before_ack() {
         let mut supervisor = WorkerSupervisor::new();
