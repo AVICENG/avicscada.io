@@ -1176,6 +1176,80 @@ mod tests {
         }
     }
 
+    struct CountingRejectCredentialProvider(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl crate::station_control_handshake::StationControlCredentialProvider
+        for CountingRejectCredentialProvider
+    {
+        fn resolve(
+            &self,
+            _key_id: &str,
+            _requested: &SessionContext,
+        ) -> io::Result<crate::station_control_handshake::StationControlCredential> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "test provider must not be reached before peer admission",
+            ))
+        }
+    }
+
+    #[test]
+    fn supervisor_named_pipe_client_rejects_server_sid_before_handshake() {
+        let server_sid = current_process_sid().unwrap();
+        if server_sid == "S-1-5-18" {
+            return;
+        }
+        let name = unique_pipe_name();
+        let mut pipe_config = config(name.clone(), vec![server_sid.clone()]);
+        pipe_config.connection_workers = 1;
+        let server = StationControlNamedPipeServer::bind(pipe_config).unwrap();
+
+        let mut runtime = StationRuntime::new("station-pipe-client-test", 1).unwrap();
+        runtime.start().unwrap();
+        let service = StationRuntimeControlService::start(
+            runtime,
+            StationMonotonicClock::new(),
+        )
+        .unwrap();
+        let station_client = service.client();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let server_shutdown = Arc::clone(&shutdown);
+        let provider_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let admission = Arc::new(StationControlAdmission::new(
+            Arc::new(CountingRejectCredentialProvider(Arc::clone(&provider_calls))),
+            crate::session_auth::SessionReplayGuard::new(16).unwrap(),
+        ));
+        let server_thread = thread::spawn(move || {
+            server
+                .run(station_client, admission, server_shutdown)
+                .unwrap()
+        });
+
+        let supervisor = SupervisorStationControlClient::new(
+            "pipe-client-test-key".into(),
+            vec![0x5a; 32],
+            session_context(),
+            SessionTransport::WindowsNamedPipe,
+            16,
+        )
+        .unwrap();
+        let client = StationControlNamedPipeClient::new(
+            &name,
+            vec!["S-1-5-18".into()],
+            Duration::from_secs(2),
+            supervisor,
+        )
+        .unwrap();
+        let error = client.connect_checked().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+
+        shutdown.store(true, Ordering::Release);
+        server_thread.join().unwrap();
+        service.shutdown().unwrap();
+    }
+
     #[test]
     fn first_pipe_instance_prevents_name_precreation() {
         let name = unique_pipe_name();
