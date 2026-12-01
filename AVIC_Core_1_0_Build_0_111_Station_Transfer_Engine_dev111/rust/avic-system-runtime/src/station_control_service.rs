@@ -385,14 +385,19 @@ mod tests {
         let capability_digest = [0x55; 32];
         let mut runtime =
             StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
-        runtime
-            .register_control_session_key(signing_key, &context, capability_digest)
-            .unwrap();
         runtime.start().unwrap();
 
         let clock = StationMonotonicClock::new();
         let service = StationRuntimeControlService::start(runtime, clock.clone()).unwrap();
         let client = service.client();
+        client
+            .register_session_key(
+                signing_key,
+                context.clone(),
+                capability_digest,
+                Duration::from_secs(2),
+            )
+            .unwrap();
         let request = ControlEnvelope {
             message_type: ControlMessageType::PrepareBinding,
             message_id: [1; 16],
