@@ -173,6 +173,7 @@ jobs:
               'response["sequence"] != sequence',
               'response["sent_at"] == request["sent_at"]', "def invalid_stop(",
               "def invalid_envelope(", "STOP_ACK_REQUIRED", "lifecycle_attempt_id",
+              'timespec="milliseconds"',
           ]
           missing_stop_smoke = [marker for marker in stop_smoke_markers if marker not in stop_smoke]
           if missing_stop_smoke:
@@ -211,6 +212,19 @@ jobs:
                       sys.exit(1)
               if worker_name == "MQTT" and "stop_event_writer" not in worker_source:
                   print("MQTT STOP must quiesce its asynchronous event writer before STOP_ACK")
+                  sys.exit(1)
+
+          fractional_timestamp_specs = {
+              "KNX": (
+                  Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker/src/main.c"),
+                  "value",
+              ),
+              "SNMP": (snmp_worker_root / "src/main.c", "s"),
+          }
+          for worker_name, (worker_path, timestamp_var) in fractional_timestamp_specs.items():
+              worker_source = worker_path.read_text(encoding="utf-8")
+              if "body >= 21" not in worker_source or f"{timestamp_var}[19] == '.'" not in worker_source:
+                  print(f"{worker_name} C Worker rejects Supervisor RFC3339 millisecond timestamps")
                   sys.exit(1)
 
           stop_ci_specs = {
