@@ -155,12 +155,8 @@ mod tests {
     use crate::point_class_registry::{
         ManifestPointClassBinding, PointClassRegistry, StationManifestPointClassCatalog,
     };
-    use crate::point_freshness::{
-        PointClassDescriptor, PointSamplingPolicy, SequenceSemantics,
-    };
-    use crate::point_value_v2::{
-        SourceTimestampBasis, POINT_VALUE_V2_SCHEMA_VERSION,
-    };
+    use crate::point_freshness::{PointClassDescriptor, PointSamplingPolicy, SequenceSemantics};
+    use crate::point_value_v2::{SourceTimestampBasis, POINT_VALUE_V2_SCHEMA_VERSION};
     use serde_json::Value;
 
     fn evaluation(state: FreshnessState, basis: FreshnessBasis) -> FreshnessEvaluation {
@@ -190,18 +186,16 @@ mod tests {
     }
 
     fn registry() -> PointClassRegistry {
-        PointClassRegistry::load_after_manifest_verification(
-            StationManifestPointClassCatalog {
-                generation: 7,
-                classes: vec![descriptor()],
-                bindings: vec![ManifestPointClassBinding {
-                    point_id: "ahu.supply.temp".to_owned(),
-                    source_id: "worker:bacnet-01".to_owned(),
-                    class_id: "avic:periodic-analog".to_owned(),
-                    class_version: "1.0.0".to_owned(),
-                }],
-            },
-        )
+        PointClassRegistry::load_after_manifest_verification(StationManifestPointClassCatalog {
+            generation: 7,
+            classes: vec![descriptor()],
+            bindings: vec![ManifestPointClassBinding {
+                point_id: "ahu.supply.temp".to_owned(),
+                source_id: "worker:bacnet-01".to_owned(),
+                class_id: "avic:periodic-analog".to_owned(),
+                class_version: "1.0.0".to_owned(),
+            }],
+        })
         .unwrap()
     }
 
@@ -397,12 +391,7 @@ mod tests {
         let mut old = sample();
         old.generation = 6;
         assert!(matches!(
-            evaluate_sample_quality(
-                &registry(),
-                &old,
-                FreshnessObservation::default(),
-                2_000,
-            ),
+            evaluate_sample_quality(&registry(), &old, FreshnessObservation::default(), 2_000,),
             Err(PointQualityPolicyError::Registry(
                 PointClassRegistryError::GenerationMismatch { .. }
             ))
