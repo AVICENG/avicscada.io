@@ -7,7 +7,7 @@
 use crate::session_auth::{
     create_runtime_proof, create_supervisor_proof, derive_session_key, generate_nonce,
     verify_runtime_proof, verify_supervisor_proof, SessionAuthError, SessionContext,
-    SessionKeyMaterial, SessionProof, SessionReplayGuard, SessionTransport,
+    SessionKeyMaterial, SessionProof, SessionReplayGuard, SessionDirection, SessionTransport,
 };
 use std::fmt;
 use zeroize::Zeroize;
@@ -545,7 +545,11 @@ impl PendingSupervisorSession {
         }
         if !self
             .key
-            .verify_frame_mac(CONFIRM_DOMAIN, &confirm.session_mac)?
+            .verify_frame_mac(
+                SessionDirection::RuntimeToSupervisor,
+                CONFIRM_DOMAIN,
+                &confirm.session_mac,
+            )?
         {
             return Err(HandshakeError::SessionAuth(SessionAuthError::InvalidProof));
         }
@@ -660,7 +664,10 @@ impl RuntimeHandshake {
         let confirm = HandshakeConfirm {
             key_id: key.key_id().to_owned(),
             transcript_sha256: verified.transcript_sha256().to_owned(),
-            session_mac: key.authenticate_frame(CONFIRM_DOMAIN)?,
+            session_mac: key.authenticate_frame(
+                SessionDirection::RuntimeToSupervisor,
+                CONFIRM_DOMAIN,
+            )?,
         };
         Ok((confirm, key))
     }
@@ -723,8 +730,8 @@ mod tests {
         let supervisor_key = pending.accept_confirm(confirm).unwrap();
 
         let frame = b"same authenticated control message";
-        let mac = supervisor_key.authenticate_frame(frame).unwrap();
-        assert!(runtime_key.verify_frame_mac(frame, &mac).unwrap());
+        let mac = supervisor_key.authenticate_frame(SessionDirection::SupervisorToRuntime, frame).unwrap();
+        assert!(runtime_key.verify_frame_mac(SessionDirection::SupervisorToRuntime, frame, &mac).unwrap());
     }
 
     #[test]
