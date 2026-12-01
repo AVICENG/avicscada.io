@@ -341,12 +341,12 @@ jobs:
               "worker_uds.rs": {
                   "name": "Linux UDS",
                   "receive_signature": "pub fn receive_and_enqueue_trusted(",
-                  "identity_guard": "verify_peer_process_identity(",
+                  "identity_guard": "verify_process_identity(",
               },
               "worker_named_pipe.rs": {
                   "name": "Windows Named Pipe",
                   "receive_signature": "fn receive_inner(",
-                  "identity_guard": "verify_named_pipe_client_process_identity(",
+                  "identity_guard": "verify_process_identity(",
               },
           }
 
@@ -374,6 +374,7 @@ jobs:
 
               required_calls = [
                   "validate_worker_ingress_binding(",
+                  "verify_process_identity(",
                   "enqueue_trusted_batch(",
                   "WorkerFrameKind::Ack",
               ]
@@ -383,7 +384,7 @@ jobs:
                   sys.exit(1)
 
               if contract["identity_guard"] not in source_text:
-                  print(f"{contract['name']} does not verify the complete OS process identity (PID + start token + executable hash)")
+                  print(f"{contract['name']} does not verify the complete OS process identity (PID + start token + executable hash) in the actual receive path")
                   sys.exit(1)
 
               duplicate_branch_match = re.search(r"if (?:sequence|acceptance)\.duplicate", receive_body)
