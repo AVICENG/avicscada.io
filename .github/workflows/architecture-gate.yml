@@ -383,11 +383,11 @@ jobs:
           snmp_retry_gate = (snmp_worker_root / "src/snmp_retry_gate.c").read_text(encoding="utf-8")
           snmp_retry_gate_header = (snmp_worker_root / "src/snmp_retry_gate.h").read_text(encoding="utf-8")
           snmp_retry_gate_test = (snmp_worker_root / "tests/test_snmp_retry_gate.c").read_text(encoding="utf-8")
-          for marker in ["avic_snmp_retry_plan_for_error", "AVIC_SNMP_ERROR_RETRYABLE", "AVIC_SNMP_RETRY_INVALID_ARGUMENT"]:
+          for marker in ["avic_snmp_retry_plan_for_native_error", "avic_snmp_udp_classify_error", "AVIC_SNMP_RETRY_INVALID_ARGUMENT"]:
               if marker not in snmp_retry_gate + snmp_retry_gate_header:
                   print(f"SNMP mandatory error-to-retry gate is missing marker: {marker}")
                   sys.exit(1)
-          for marker in ["AVIC_SNMP_ERROR_NONE", "AVIC_SNMP_ERROR_TERMINAL", "AVIC_SNMP_ERROR_UNKNOWN", "AVIC_SNMP_ERROR_RETRYABLE", "AVIC_SNMP_RETRY_NO", "AVIC_SNMP_RETRY_YES"]:
+          for marker in ["WSAEWOULDBLOCK", "WSAEINVAL", "WSAECONNRESET", "EAGAIN", "EINVAL", "ECONNREFUSED", "INT32_MAX", "AVIC_SNMP_RETRY_NO", "AVIC_SNMP_RETRY_YES"]:
               if marker not in snmp_retry_gate_test:
                   print(f"SNMP retry-gate tests are missing class coverage: {marker}")
                   sys.exit(1)
