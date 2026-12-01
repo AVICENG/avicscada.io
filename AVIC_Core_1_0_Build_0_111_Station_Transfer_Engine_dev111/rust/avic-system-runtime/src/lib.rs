@@ -3037,6 +3037,28 @@ if {wrong_attempt}:
     }
 
     #[test]
+    fn supervisor_stop_ignores_duplicate_correlated_ack_frames() {
+        let mut spec = stop_ack_fixture_spec("stop-ack-duplicate", false);
+        let script = spec.args[1]
+            .to_string_lossy()
+            .replace(
+                "sys.stdout.buffer.flush()",
+                "sys.stdout.buffer.write(struct.pack(\">I\", len(body)) + body); sys.stdout.buffer.flush()",
+            );
+        spec.args[1] = OsString::from(script);
+
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(spec).unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-ack-duplicate");
+        let (status, outcome) = supervisor
+            .stop_with_outcome("stop-ack-duplicate")
+            .unwrap();
+        assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(status.stop_outcome, Some(WorkerStopOutcome::StopAcknowledged));
+        assert_eq!(outcome, WorkerStopOutcome::StopAcknowledged);
+    }
+
+    #[test]
     fn supervisor_stop_rejects_mismatched_lifecycle_attempt_and_records_forced_outcome() {
         let mut supervisor = WorkerSupervisor::new();
         supervisor
