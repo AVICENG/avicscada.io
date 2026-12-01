@@ -747,7 +747,7 @@ jobs:
               if token not in supervisor_text + host_text: missing_runtime_source.append(f"Supervisor STOP/ACK protocol missing: {token}")
           for test_name in ["rejects_stop_ack_wrong_correlation", "rejects_stop_ack_wrong_worker", "rejects_stop_ack_wrong_process_identity", "rejects_stale_stop_ack_after_restart", "forces_termination_after_stop_deadline", "does_not_force_terminate_before_stop_deadline", "reaps_original_process_identity_before_release", "stop_ack_lost_uses_bounded_termination"]:
               if test_name not in supervisor_text + host_text: missing_runtime_source.append(f"Supervisor STOP/ACK fault-injection test missing: {test_name}")
-          stop_start = supervisor_text.find("fn stop(&mut self)")
+          stop_start = supervisor_text.find("pub fn stop(&mut self, id:")
           if stop_start < 0:
               missing_runtime_source.append("lib.rs: Worker stop() implementation not found")
           else:
