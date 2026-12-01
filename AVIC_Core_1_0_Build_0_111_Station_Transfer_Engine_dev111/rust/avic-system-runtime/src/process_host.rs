@@ -1384,11 +1384,6 @@ mod tests {
         assert!(worker.try_wait().unwrap().is_none());
 
         containment.terminate_tree().unwrap();
-        assert!(
-            containment.wait_for_tree_exit_until(Instant::now() + Duration::from_secs(5)).unwrap(),
-            "Windows Job Object still has active processes after TerminateJobObject"
-        );
-        drop(containment);
 
         let worker_deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -1397,10 +1392,11 @@ mod tests {
             }
             assert!(
                 Instant::now() < worker_deadline,
-                "Worker survived closing the Job Object"
+                "Worker survived TerminateJobObject"
             );
             thread::sleep(Duration::from_millis(20));
         }
+        worker.release_process_handle_after_exit();
 
         let descendant_deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -1408,7 +1404,7 @@ mod tests {
                 WAIT_OBJECT_0 => break,
                 WAIT_TIMEOUT => assert!(
                     Instant::now() < descendant_deadline,
-                    "Worker descendant survived closing the Job Object"
+                    "Worker descendant survived TerminateJobObject"
                 ),
                 _ => panic!(
                     "WaitForSingleObject on Worker descendant failed: {}",
@@ -1418,9 +1414,17 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
 
+        // ActiveProcesses is decremented after references to terminated
+        // process objects are released; close the test's descendant handle
+        // before checking Job accounting.
         unsafe {
             CloseHandle(grandchild);
         }
+        assert!(
+            containment.wait_for_tree_exit_until(Instant::now() + Duration::from_secs(5)).unwrap(),
+            "Windows Job Object still has active processes after all process handles closed"
+        );
+        drop(containment);
         let _ = std::fs::remove_file(pid_file);
     }
 
