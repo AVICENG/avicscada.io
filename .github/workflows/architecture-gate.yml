@@ -191,6 +191,9 @@ jobs:
           if "PAHO_WITH_SSL ON" not in mqtt_cmake or "Eclipse Paho MQTTAsync" not in mqtt_cmake + mqtt_doc or "PROTOTYPE / LEGACY INTEGRATION PATH" not in mqtt_doc:
               print("MQTT prototype must explicitly remain non-production until TLS and architecture gates are closed")
               sys.exit(1)
+          if "libssl-dev" not in mqtt_ci or "vcpkg install openssl:x64-windows" not in mqtt_ci:
+              print("MQTT TLS CI must install OpenSSL on both Linux and Windows")
+              sys.exit(1)
           for marker in ["_make_tls_material", "tls_version tlsv1.2", "--cafile", "test_mqtt_paho_c_worker_rejects_tls_hostname_mismatch"]:
               if marker not in mqtt_tests:
                   print(f"MQTT TLS 1.2 acceptance coverage is missing: {marker}")
