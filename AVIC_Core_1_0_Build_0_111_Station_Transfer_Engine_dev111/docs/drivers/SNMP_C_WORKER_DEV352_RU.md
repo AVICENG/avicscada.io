@@ -96,3 +96,19 @@ Added a pure retry planner with `max_attempts` (1–10), base delay, capped expo
 Текущий Python SecretStore не предоставляет native credential broker. Поэтому DEV366 не реализует получение community/v3 secrets, не помещает секреты в обычный IPC/configuration и не подключает очередь к `main.c` или UDP polling. До запуска polling требуется отдельный аутентифицированный, scoped, short-lived credential broker/session contract, согласованный с Rust Supervisor; Worker не получает доступ к SecretStore-файлам или Core DB.
 
 **Проверки:** добавлен CTest `snmp-bounded-poll-queue` для FIFO-порядка, duplicate pending IDs, capacity, cancellation, reactivation, stale generation/epoch, timeout, host и OID validation. CI/Architecture Gate должны подтвердить компиляцию на Windows/Linux; до этого статус IMPLEMENTED / CI-PENDING, не TESTED / ACCEPTED.
+
+
+## DEV367 — native socket error classification
+
+UDP transport теперь сохраняет исходный native error последнего exchange и предоставляет явный классификатор:
+- `RETRYABLE`: только ограниченный перечень временных ошибок платформы (EINTR, EAGAIN/EWOULDBLOCK, ETIMEDOUT, ENOBUFS; Windows WSAEINTR, WSAEWOULDBLOCK, WSAETIMEDOUT, WSAENOBUFS);
+- `TERMINAL`: известные постоянные ошибки аргументов/доступа/адреса/endpoint/размера;
+- `UNKNOWN`: неизвестный ненулевой код; по умолчанию повтор запрещён;
+- `NONE`: native error отсутствует; повтор также не разрешается только на основании этого результата.
+
+POSIX EINTR больше не маскируется под timeout: exchange возвращает IO_ERROR, сохраняет EINTR, а отдельный classifier сообщает, что ошибка допускает повтор. Тайм-аут остаётся отдельным UDP_TIMEOUT и сохраняет EAGAIN/EWOULDBLOCK либо ETIMEDOUT. Ошибки send/recv фиксируются до любых следующих socket-вызовов. Усечённая датаграмма получает EMSGSIZE/WSAEMSGSIZE и terminal-класс.
+
+Добавлен `snmp-native-error-policy` CTest для платформенных временных/постоянных/неизвестных кодов; loopback UDP test дополнен проверкой, что реальный receive timeout сохраняет native error и классифицируется как retryable. Architecture Gate требует source/header/test/CMake markers.
+
+**Ограничение:** DEV367 пока предоставляет классификатор, но ещё не подключает его к polling task (task не реализован). Retry planner по-прежнему получает retryable boolean от вызывающего слоя. Никаких повторов внутри UDP transport нет.
+**Статус:** IMPLEMENTED / CI-PENDING. До Windows/Linux CI и sanitizer PASS не считать платформенную реализацию подтверждённой.
