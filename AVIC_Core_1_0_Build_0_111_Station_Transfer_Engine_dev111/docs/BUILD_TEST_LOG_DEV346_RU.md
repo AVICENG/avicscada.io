@@ -784,3 +784,13 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Correction commit: `50de49497e504ca112e455c42685da9fa6da8725`.
 - Exact-head Rust Linux/Windows CI, C SDK Linux/Windows + ASan/UBSan and full AVIC Core CI must rerun and pass before DEV349B is considered merge-ready.
 - Architecture recheck: WAL codec remains owned by Rust Station Runtime; Supervisor remains process-lifecycle-only; Worker Data Plane v1.0 remains volatile; no Python WAL ownership, telemetry proxy, command journal or physical command replay added.
+
+
+### DEV349B exact corrected-head CI — `8d9a40b99b52437796dae79722bd4bc87d0899a6` (01.12.2026)
+
+- Rust Supervisor CI run `46606929225`: Linux PASS (format, Rust tests, Clippy); Windows PASS (Named Pipe helper build, format, Rust tests, Clippy).
+- Worker Data Plane SDK CI run `46606929425`: Linux PASS; Windows PASS; ASan + UBSan PASS.
+- AVIC Core CI run `46606929257`: queued/pending at this checkpoint; full Core CI is NOT claimed.
+- These results are for exact corrected HEAD `8d9a40b99b52437796dae79722bd4bc87d0899a6`.
+- Architecture Gate check is not present in the current PR #97 check-run set. PR body now contains the required architecture review sections/checks, but automated gate execution must be restored/verified for this stacked PR base before merge.
+- No filesystem durability, durable ACK, replay, checkpoint, compaction, production or hardware acceptance is claimed.
