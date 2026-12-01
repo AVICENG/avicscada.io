@@ -12,12 +12,37 @@ use std::fmt;
 use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
-const DOMAIN_TRANSCRIPT: &[u8] = b"AVIC/CONTROL-SESSION/V1/TRANSCRIPT";
+const DOMAIN_TRANSCRIPT: &[u8] = b"AVIC/CONTROL-SESSION/V2/TRANSPORT-BOUND-TRANSCRIPT";
 const DOMAIN_KEY: &[u8] = b"AVIC/CONTROL-SESSION/V1/KEY";
 const DOMAIN_SUPERVISOR_PROOF: &[u8] = b"AVIC/CONTROL-SESSION/V1/PROOF/SUPERVISOR";
 const DOMAIN_RUNTIME_PROOF: &[u8] = b"AVIC/CONTROL-SESSION/V1/PROOF/RUNTIME";
 const DOMAIN_FRAME_MAC: &[u8] = b"AVIC/CONTROL-SESSION/V1/FRAME-MAC";
 pub const MAX_AUTHENTICATED_FRAME_BYTES: usize = 1024 * 1024;
+
+/// Authenticated local IPC transport; included in every session proof and key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SessionTransport {
+    LinuxUds = 1,
+    WindowsNamedPipe = 2,
+}
+
+impl SessionTransport {
+    fn validate_platform(self) -> Result<(), SessionAuthError> {
+        #[cfg(target_os = "linux")]
+        if self != Self::LinuxUds {
+            return Err(SessionAuthError::TransportMismatch);
+        }
+        #[cfg(windows)]
+        if self != Self::WindowsNamedPipe {
+            return Err(SessionAuthError::TransportMismatch);
+        }
+        Ok(())
+    }
+}
+
+const DIRECTION_SUPERVISOR_TO_RUNTIME: u8 = 1;
+const DIRECTION_RUNTIME_TO_SUPERVISOR: u8 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionContext {
@@ -45,6 +70,7 @@ pub enum SessionAuthError {
     Replay,
     ReplayGuardFull,
     FrameTooLarge,
+    TransportMismatch,
 }
 
 impl SessionContext {
@@ -77,6 +103,7 @@ impl SessionContext {
         &self,
         supervisor_nonce: &[u8; 32],
         runtime_nonce: &[u8; 32],
+        transport: SessionTransport,
     ) -> Result<Vec<u8>, SessionAuthError> {
         self.validate()?;
         if supervisor_nonce.iter().all(|b| *b == 0)
@@ -85,8 +112,12 @@ impl SessionContext {
         {
             return Err(SessionAuthError::InvalidNonce);
         }
-        let mut out = Vec::with_capacity(512);
+        transport.validate_platform()?;
+        let mut out = Vec::with_capacity(520);
         out.extend_from_slice(DOMAIN_TRANSCRIPT);
+        out.push(transport as u8);
+        out.push(DIRECTION_SUPERVISOR_TO_RUNTIME);
+        out.push(DIRECTION_RUNTIME_TO_SUPERVISOR);
         out.extend_from_slice(&self.protocol_version.to_be_bytes());
         for value in [
             self.station_id.as_str(),
@@ -248,9 +279,10 @@ pub fn create_supervisor_proof(
     context: &SessionContext,
     supervisor_nonce: &[u8; 32],
     runtime_nonce: &[u8; 32],
+    transport: SessionTransport,
 ) -> Result<SessionProof, SessionAuthError> {
     validate_key(key_id, secret)?;
-    let transcript = context.transcript(supervisor_nonce, runtime_nonce)?;
+    let transcript = context.transcript(supervisor_nonce, runtime_nonce, transport)?;
     Ok(SessionProof {
         key_id: key_id.to_owned(),
         transcript_sha256: Sha256::digest(&transcript).into(),
@@ -264,6 +296,7 @@ pub fn verify_supervisor_proof(
     context: &SessionContext,
     supervisor_nonce: &[u8; 32],
     runtime_nonce: &[u8; 32],
+    transport: SessionTransport,
     received: &SessionProof,
 ) -> Result<VerifiedSession, SessionAuthError> {
     if received.key_id != expected_key_id {
@@ -275,6 +308,7 @@ pub fn verify_supervisor_proof(
         context,
         supervisor_nonce,
         runtime_nonce,
+        transport,
     )?;
     if !constant_time_eq(&expected.transcript_sha256, &received.transcript_sha256) {
         return Err(SessionAuthError::TranscriptMismatch);
@@ -295,9 +329,10 @@ pub fn create_runtime_proof(
     context: &SessionContext,
     supervisor_nonce: &[u8; 32],
     runtime_nonce: &[u8; 32],
+    transport: SessionTransport,
 ) -> Result<SessionProof, SessionAuthError> {
     validate_key(key_id, secret)?;
-    let transcript = context.transcript(supervisor_nonce, runtime_nonce)?;
+    let transcript = context.transcript(supervisor_nonce, runtime_nonce, transport)?;
     Ok(SessionProof {
         key_id: key_id.to_owned(),
         transcript_sha256: Sha256::digest(&transcript).into(),
@@ -311,6 +346,7 @@ pub fn verify_runtime_proof(
     context: &SessionContext,
     supervisor_nonce: &[u8; 32],
     runtime_nonce: &[u8; 32],
+    transport: SessionTransport,
     received: &SessionProof,
 ) -> Result<VerifiedSession, SessionAuthError> {
     if received.key_id != expected_key_id {
@@ -322,6 +358,7 @@ pub fn verify_runtime_proof(
         context,
         supervisor_nonce,
         runtime_nonce,
+        transport,
     )?;
     if !constant_time_eq(&expected.transcript_sha256, &received.transcript_sha256) {
         return Err(SessionAuthError::TranscriptMismatch);
@@ -342,9 +379,10 @@ pub fn derive_session_key(
     context: &SessionContext,
     supervisor_nonce: &[u8; 32],
     runtime_nonce: &[u8; 32],
+    transport: SessionTransport,
 ) -> Result<SessionKeyMaterial, SessionAuthError> {
     validate_key(key_id, secret)?;
-    let transcript = context.transcript(supervisor_nonce, runtime_nonce)?;
+    let transcript = context.transcript(supervisor_nonce, runtime_nonce, transport)?;
     let mut input = Vec::with_capacity(DOMAIN_KEY.len() + transcript.len());
     input.extend_from_slice(DOMAIN_KEY);
     input.extend_from_slice(&transcript);
@@ -385,7 +423,7 @@ impl SessionReplayGuard {
         supervisor_nonce: &[u8; 32],
         runtime_nonce: &[u8; 32],
     ) -> Result<(), SessionAuthError> {
-        let transcript = context.transcript(supervisor_nonce, runtime_nonce)?;
+        let transcript = context.transcript(supervisor_nonce, runtime_nonce, transport)?;
         if context.epoch < self.highest_epoch {
             return Err(SessionAuthError::Replay);
         }
