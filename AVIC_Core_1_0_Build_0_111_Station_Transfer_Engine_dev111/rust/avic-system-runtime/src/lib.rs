@@ -1833,13 +1833,14 @@ impl WorkerSupervisor {
                 let outcome = worker
                     .last_stop_outcome
                     .unwrap_or(WorkerStopOutcome::AlreadyStopped);
-                let status = status_from(
+                let mut status = status_from(
                     id,
                     WorkerState::Stopped,
                     None,
                     worker.restart_count,
                     worker.last_exit,
                 );
+                status.stop_outcome = Some(outcome);
                 return Ok((status, outcome));
             }
             let (body, expectation) = worker.build_stop_request()?;
