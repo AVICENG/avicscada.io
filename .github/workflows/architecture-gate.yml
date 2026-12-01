@@ -53,7 +53,7 @@ jobs:
               "VOLATILE_ACCEPTED",
               "OUTCOME_UNKNOWN",
               "Python protocol adapters, Python Adapter Host и Python subprocess runner в production",
-              "Rust Supervisor является единственным владельцем OS lifecycle",
+              "Rust Supervisor является единственным владельцем их OS lifecycle",
               "monotonic Station/Worker Epoch",
               "Linux UDS",
               "Windows Named Pipes",
@@ -121,7 +121,7 @@ jobs:
               "Проверен command outcome: QUEUED/SENT/PROTOCOL_ACK/READBACK_CONFIRMED/OUTCOME_UNKNOWN",
               "Проверены cold start, signed active manifest, Last-Known-Good и rollback без Python Core",
               "Проверены rate limits, deadband/coalescing, event priority и WAL/FBD backpressure",
-              "Проверена KNX OS containment: Windows Job Object, Linux cgroup и resource ceilings",
+              "Проверена KNX C Worker OS containment: Windows Job Object, Linux cgroup и resource ceilings",
               "Проверены Generation warm-up, dependency readiness, quality/freshness и alarm suppression scope",
               "Указаны статусы SPECIFIED/IMPLEMENTED/TESTED/ACCEPTED без завышения готовности",
           ]
