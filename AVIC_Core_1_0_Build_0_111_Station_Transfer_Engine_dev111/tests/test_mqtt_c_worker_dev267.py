@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import os
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
@@ -186,7 +187,7 @@ def _make_tls_material(tmp_path):
         .not_valid_before(now - timedelta(minutes=1))
         .not_valid_after(now + timedelta(days=2))
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False)
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
         .sign(ca_key, hashes.SHA256())
     )
@@ -278,7 +279,7 @@ def test_mqtt_paho_c_worker_reconnects_and_resubscribes(tmp_path):
         core=SimpleNamespace(point_runtime=runtime),
         driver_instance_id="driver-ci-reconnect",
         config={
-            "host": "localhost", "port": port, "keepalive": 30,
+            "host": "127.0.0.1", "port": port, "keepalive": 30,
             "client_id": f"avic-ci-{uuid4().hex[:12]}", "protocol": "3.1.1",
             "tls_ca_certs": str(ca_file),
         },
@@ -429,7 +430,7 @@ def test_mqtt_paho_c_worker_rejects_tls_hostname_mismatch(tmp_path):
     )
     try:
         worker.start({
-            "protocol": "mqtt", "host": "127.0.0.1", "port": port,
+            "protocol": "mqtt", "host": "localhost", "port": port,
             "keepalive": 30, "client_id": f"avic-ci-{uuid4().hex[:12]}",
             "mqtt_version": "3.1.1", "tls_ca_file": str(ca_file),
             "bindings": [{
