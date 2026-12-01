@@ -3465,6 +3465,63 @@ sys.stdout.buffer.flush()
 
     #[cfg(any(target_os = "linux", windows))]
     #[test]
+    fn partial_spawn_stage_failures_preserve_all_started_ownership() {
+        let stages = [
+            SpawnStage::StdinPipe,
+            SpawnStage::StdoutPipe,
+            SpawnStage::StderrPipe,
+            SpawnStage::StdinWriter,
+            SpawnStage::StdoutReader,
+            SpawnStage::StderrDrainer,
+        ];
+
+        for stage in stages {
+            let id = format!("partial-stage-{stage:?}");
+            let spec = fixture_spec(&id, true);
+            fail_next_spawn_stage_for_test(stage);
+            let mut quarantine = match spawn_child_io(&spec) {
+                Ok(_) => panic!("injected {stage:?} failure unexpectedly succeeded"),
+                Err(mut failure) => {
+                    assert!(failure.quarantine.is_some(), "missing quarantine for {stage:?}");
+                    failure.quarantine.take().unwrap()
+                }
+            };
+
+            let (writer_started, stdout_started, stderr_started) = match stage {
+                SpawnStage::StdoutReader => (true, false, false),
+                SpawnStage::StderrDrainer => (true, true, false),
+                _ => (false, false, false),
+            };
+            assert_eq!(quarantine.writer.is_some(), writer_started, "{stage:?}");
+            assert_eq!(quarantine.stdout_reader.is_some(), stdout_started, "{stage:?}");
+            assert_eq!(quarantine.stderr_drainer.is_some(), stderr_started, "{stage:?}");
+            assert!(quarantine.containment.is_some(), "{stage:?}");
+            assert!(quarantine.child.try_wait().unwrap().is_none(), "{stage:?}");
+
+            quarantine
+                .containment
+                .as_ref()
+                .unwrap()
+                .set_termination_failure_for_test(true);
+            assert!(
+                quarantine.try_cleanup(Duration::from_millis(100)).is_err(),
+                "{stage:?}: termination failure must retain ownership"
+            );
+            assert!(quarantine.containment.is_some(), "{stage:?}");
+            quarantine
+                .containment
+                .as_ref()
+                .unwrap()
+                .set_termination_failure_for_test(false);
+            assert!(
+                quarantine.try_cleanup(Duration::from_secs(2)).unwrap(),
+                "{stage:?}: confirmed cleanup must release retained ownership"
+            );
+        }
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
     fn initial_identity_failure_retains_quarantined_spawn_and_blocks_reuse() {
         let id = "initial-identity-quarantine";
         let mut supervisor = WorkerSupervisor::new();
