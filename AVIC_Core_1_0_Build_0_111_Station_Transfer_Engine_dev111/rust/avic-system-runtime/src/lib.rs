@@ -1509,7 +1509,21 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
     let (mut child, containment) = WorkerProcess::spawn(verified.path(), &spec.args)
         .map_err(|error| SpawnFailure::plain(SupervisorError::Spawn(error)))?;
     let containment = Arc::new(containment);
-    let mut stdin = match child.take_stdin() {
+    let stdin_pipe = {
+        #[cfg(test)]
+        {
+            if should_fail_spawn_stage(SpawnStage::StdinPipe) {
+                None
+            } else {
+                child.take_stdin()
+            }
+        }
+        #[cfg(not(test))]
+        {
+            child.take_stdin()
+        }
+    };
+    let mut stdin = match stdin_pipe {
         Some(pipe) => pipe,
         None => {
             return Err(SpawnFailure::owned(
@@ -1526,7 +1540,21 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
             ))
         }
     };
-    let mut stdout = match child.take_stdout() {
+    let stdout_pipe = {
+        #[cfg(test)]
+        {
+            if should_fail_spawn_stage(SpawnStage::StdoutPipe) {
+                None
+            } else {
+                child.take_stdout()
+            }
+        }
+        #[cfg(not(test))]
+        {
+            child.take_stdout()
+        }
+    };
+    let mut stdout = match stdout_pipe {
         Some(pipe) => pipe,
         None => {
             return Err(SpawnFailure::owned(
@@ -1543,7 +1571,21 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
             ))
         }
     };
-    let mut stderr = match child.take_stderr() {
+    let stderr_pipe = {
+        #[cfg(test)]
+        {
+            if should_fail_spawn_stage(SpawnStage::StderrPipe) {
+                None
+            } else {
+                child.take_stderr()
+            }
+        }
+        #[cfg(not(test))]
+        {
+            child.take_stderr()
+        }
+    };
+    let mut stderr = match stderr_pipe {
         Some(pipe) => pipe,
         None => {
             return Err(SpawnFailure::owned(
@@ -1566,9 +1608,14 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
         mpsc::sync_channel::<OutboundFrame>(IPC_QUEUE_CAPACITY);
     let outbound_bytes = Arc::new(AtomicUsize::new(0));
     let writer_bytes = Arc::clone(&outbound_bytes);
-    let writer = match thread::Builder::new()
-        .name(format!("avic-worker-{}-stdin", spec.id))
-        .spawn(move || {
+    #[cfg(test)]
+    let fail_writer = should_fail_spawn_stage(SpawnStage::StdinWriter);
+    #[cfg(not(test))]
+    let fail_writer = false;
+    let writer = match spawn_named_thread(
+        format!("avic-worker-{}-stdin", spec.id),
+        fail_writer,
+        move || {
             while let Ok(item) = outbound_receiver.recv() {
                 let result =
                     match item
@@ -1587,7 +1634,8 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
                 writer_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
                 let _ = item.completion.send(result);
             }
-        }) {
+        },
+    ) {
         Ok(handle) => handle,
         Err(error) => {
             return Err(SpawnFailure::owned(
@@ -1609,9 +1657,14 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
     let inbound_overflow = Arc::new(AtomicU8::new(0));
     let reader_overflow = Arc::clone(&inbound_overflow);
     let reader_containment = Arc::clone(&containment);
-    let stdout_reader = match thread::Builder::new()
-        .name(format!("avic-worker-{}-stdout", spec.id))
-        .spawn(move || loop {
+    #[cfg(test)]
+    let fail_stdout_reader = should_fail_spawn_stage(SpawnStage::StdoutReader);
+    #[cfg(not(test))]
+    let fail_stdout_reader = false;
+    let stdout_reader = match spawn_named_thread(
+        format!("avic-worker-{}-stdout", spec.id),
+        fail_stdout_reader,
+        move || loop {
             match read_ipc_frame(&mut stdout) {
                 Ok(Some(frame)) => {
                     if !deliver_inbound_frame(
@@ -1655,9 +1708,14 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
 
     let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_CAPACITY)));
     let tail_writer = Arc::clone(&stderr_tail);
-    let stderr_drainer = match thread::Builder::new()
-        .name(format!("avic-worker-{}-stderr", spec.id))
-        .spawn(move || {
+    #[cfg(test)]
+    let fail_stderr_drainer = should_fail_spawn_stage(SpawnStage::StderrDrainer);
+    #[cfg(not(test))]
+    let fail_stderr_drainer = false;
+    let stderr_drainer = match spawn_named_thread(
+        format!("avic-worker-{}-stderr", spec.id),
+        fail_stderr_drainer,
+        move || {
             let mut chunk = [0u8; 1024];
             loop {
                 match stderr.read(&mut chunk) {
