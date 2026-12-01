@@ -152,12 +152,12 @@ int main(void) {
     assert(avic_snmp_udp_exchange(&transport, request, request_length,
                                   response, sizeof(response),
                                   &response_length) == AVIC_SNMP_UDP_TIMEOUT);
-    assert(avic_snmp_udp_exchange(&transport, request, sizeof(request),
+    assert(avic_snmp_udp_exchange(&transport, request, request_length,
                                   response, 8u,
                                   &response_length) == AVIC_SNMP_UDP_LIMIT_EXCEEDED);
     avic_snmp_udp_close(&transport);
     assert(!transport.open);
-    assert(avic_snmp_udp_exchange(&transport, request, sizeof(request),
+    assert(avic_snmp_udp_exchange(&transport, request, request_length,
                                   response, sizeof(response),
                                   &response_length) == AVIC_SNMP_UDP_INVALID_ARGUMENT);
 #ifdef _WIN32
