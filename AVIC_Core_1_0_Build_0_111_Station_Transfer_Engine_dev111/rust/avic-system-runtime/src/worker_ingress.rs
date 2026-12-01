@@ -350,9 +350,10 @@ impl WorkerIngressHub {
         Ok(())
     }
 
-    /// Services at most one sample from one Worker lane. Transient runtime-state
-    /// failures remain queued; permanent point-contract failures move to a bounded
-    /// in-memory quarantine so one poison sample cannot block its own Worker lane.
+    /// Services at most one sample from one Worker lane. Only samples accepted
+    /// with enqueue_bound_batch carry a Session/Epoch binding and may reach Runtime.
+    /// Legacy unbound samples are permanently rejected and quarantined. Transient
+    /// runtime-state failures remain queued; permanent failures use bounded quarantine.
     pub fn publish_next(
         &mut self,
         runtime: &mut StationRuntime,
