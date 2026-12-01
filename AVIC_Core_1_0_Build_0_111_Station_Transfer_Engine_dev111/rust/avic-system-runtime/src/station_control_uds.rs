@@ -588,6 +588,8 @@ mod tests {
         )
         .unwrap();
         let mut runtime =
+            SessionTransport::LinuxUds,
+            SessionTransport::LinuxUds,
             StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
         runtime
             .register_control_session_key(key, &context, [0x66; 32])
