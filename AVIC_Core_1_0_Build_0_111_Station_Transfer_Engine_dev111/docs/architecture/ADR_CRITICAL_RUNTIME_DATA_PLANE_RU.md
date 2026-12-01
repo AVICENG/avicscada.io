@@ -475,12 +475,14 @@ Message types v1: `PREPARE_BINDING`, `BINDING_PREPARED`, `WORKER_READY`, `WORKER
 
 ### 18.10 Station Runtime control owner и stream framing
 
+Все компоненты Station Runtime должны использовать один process-scoped `StationMonotonicClock`; создание независимой временной шкалы для lease, point freshness, Startup Grace и control IPC запрещено. Clock создаётся при bootstrap Station, до загрузки per-dependency readiness policies, и передаётся всем подсистемам через общий handle.
+
 Control Plane transport использует отдельный bounded byte-stream framing поверх AVCS v1: 4-byte unsigned big-endian length prefix, длина включает полный authenticated AVCS frame; ноль, превышение 64 KiB, неполный prefix/body или truncated stream — protocol error. После снятия framing AVCS codec обязан проверить HMAC и все identity/deadline/replay правила до side effect.
 
 `StationRuntimeControlService` является отдельным single-writer owner queue для `StationRuntime` и не объединяется с `HostControlRuntime`:
 - очередь строго bounded: 128 запросов; каждый входной frame ≤ 64 KiB, следовательно worst-case queued frame memory ограничена 8 MiB;
 - transport adapter вызывает `StationRuntimeControlClient.submit`; очередь full немедленно возвращает `QueueFull`, не принимает сообщение и не потребляет sequence;
-- владелец Runtime сам берёт monotonic timestamp, применяет lifecycle message и возвращает подписанный ACK с correlation ID;
+- owner thread берёт monotonic timestamp из одного injected `StationMonotonicClock`, применяет lifecycle message и возвращает подписанный ACK с correlation ID; этот же clock handle передаётся telemetry ingress, FBD scheduler, Startup Grace и другим Runtime consumers;
 - timeout вызывающего клиента может произойти после admission и не доказывает, что side effect не выполнен. Повторяется только тот же frame/message ID/digest; replay guard возвращает duplicate результат;
 - shutdown передаётся в отдельную очередь owner thread и join подтверждает завершение владельца.
 
