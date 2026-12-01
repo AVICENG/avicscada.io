@@ -7,6 +7,8 @@
 #include <string.h>
 #include <time.h>
 #include <errno.h>
+#include <sys/stat.h>
+#include <ctype.h>
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
@@ -57,6 +59,8 @@ typedef struct worker {
     uint64_t generation, incoming_sequence, outgoing_sequence;
     int initialized, supervisor_handshake, configured, started, stopping, connected, fatal;
     char host[256], client_id[129], tls_ca_file[512];
+    int tls_enabled;
+    MQTTAsync_SSLOptions ssl_options;
     int port, keepalive, mqtt_version;
     binding_t bindings[MAX_BINDINGS];
     size_t binding_count;
@@ -353,6 +357,14 @@ static int on_message(void *context,char *topic,int topic_len,MQTTAsync_message 
 }
 static void connect_client(worker_t *w) {
     MQTTAsync_connectOptions opts=MQTTAsync_connectOptions_initializer;
+    if(w->tls_enabled) {
+        w->ssl_options=(MQTTAsync_SSLOptions)MQTTAsync_SSLOptions_initializer;
+        w->ssl_options.trustStore=w->tls_ca_file;
+        w->ssl_options.enableServerCertAuth=1;
+        w->ssl_options.verify=1;
+        w->ssl_options.sslVersion=MQTT_SSL_VERSION_TLS_1_2;
+        opts.ssl=&w->ssl_options;
+    }
     opts.keepAliveInterval=w->keepalive; opts.cleansession=1;
     opts.MQTTVersion=w->mqtt_version; opts.context=w;
     opts.automaticReconnect=1; opts.minRetryInterval=1; opts.maxRetryInterval=30;
@@ -374,17 +386,54 @@ static void close_client(worker_t *w) {
     }
     set_connected(w,0);
 }
+static int is_loopback_host(const char *host) {
+    return host && (!strcmp(host, "localhost") || !strcmp(host, "127.0.0.1")
+        || !strcmp(host, "::1") || !strcmp(host, "[::1]"));
+}
+
+static int is_absolute_ca_path(const char *path) {
+    if (!path || !*path) return 0;
+#ifdef _WIN32
+    return isalpha((unsigned char)path[0]) && path[1] == ':'
+        && (path[2] == '\\\\' || path[2] == '/');
+#else
+    return path[0] == '/';
+#endif
+}
+
+static int is_regular_ca_file(const char *path) {
+    struct stat info;
+    return is_absolute_ca_path(path) && stat(path, &info) == 0
+        && (info.st_mode & S_IFMT) == S_IFREG;
+}
+
 static int configure(worker_t *w,json_t *p) {
     const char *host=js(p,"host"),*cid=js(p,"client_id"),*version=js(p,"mqtt_version");
+    const char *security=js(p,"transport_security");
+    const char *ca_file=js(p,"tls_ca_file");
     json_int_t port,keepalive;
-    json_t *tls=json_object_get(p,"tls_ca_file");
     json_t *arr=json_object_get(p,"bindings");
-    if(contains_secret_key(p))return 0;
+    if(contains_secret_key(p) || json_object_get(p,"username")
+       || json_object_get(p,"password") || json_object_get(p,"client_certificate")
+       || json_object_get(p,"private_key")) return 0;
     if(!host||!copy_string(w->host,sizeof(w->host),host)||!cid||!copy_string(w->client_id,sizeof(w->client_id),cid)
        ||!ji(p,"port",&port)||port<1||port>65535||!ji(p,"keepalive",&keepalive)||keepalive<10||keepalive>3600
-       ||!version||(!strcmp(version,"3.1.1")?0:1)||!json_is_array(arr)||json_array_size(arr)==0||json_array_size(arr)>MAX_BINDINGS)
+       ||!version||strcmp(version,"3.1.1")||!security||!json_is_array(arr)||json_array_size(arr)==0||json_array_size(arr)>MAX_BINDINGS)
        return 0;
-    if(!json_is_null(tls)&&tls!=NULL) return 0; /* TLS credential broker integration is a separate gate. */
+
+    if(!strcmp(security,"tls")) {
+        if(!ca_file || !copy_string(w->tls_ca_file,sizeof(w->tls_ca_file),ca_file)
+           ||!is_regular_ca_file(w->tls_ca_file)) return 0;
+        w->tls_enabled=1;
+    } else if(!strcmp(security,"plaintext-test")) {
+        json_t *tls_value=json_object_get(p,"tls_ca_file");
+        if(!is_loopback_host(host) || (tls_value && !json_is_null(tls_value))) return 0;
+        w->tls_enabled=0;
+        w->tls_ca_file[0]='\\0';
+    } else {
+        return 0;
+    }
+
     w->port=(int)port; w->keepalive=(int)keepalive; w->mqtt_version=MQTTVERSION_3_1_1;
     w->binding_count=json_array_size(arr);
     for(size_t i=0;i<w->binding_count;i++) {
@@ -474,12 +523,12 @@ static int process(worker_t *w,json_t *r,int *quit) {
         else{reply="heartbeat_ack";out=json_pack("{s:i,s:s}","heartbeat_version",1,"nonce",nonce_value);}
     }
     else if(!strcmp(kind,"configure")) {
-        if(w->started||!configure(w,p))out=err_payload("INVALID_CONFIGURATION","MQTT C Worker accepts anonymous MQTT 3.1.1 only; TLS and credentials are disabled");
-        else {w->configured=1;reply="configured";out=json_pack("{s:b,s:s,s:b}","configured",1,"protocol","mqtt","write_supported",0);}
+        if(w->started||!configure(w,p))out=err_payload("INVALID_CONFIGURATION","MQTT C Worker requires explicit TLS or loopback-only plaintext-test profile; broker credentials are not enabled");
+        else {w->configured=1;reply="configured";out=json_pack("{s:b,s:s,s:s,s:b}","configured",1,"protocol","mqtt","transport_security",w->tls_enabled?"tls":"plaintext-test","write_supported",0);}
     } else if(!strcmp(kind,"start")) {
         if(!w->configured)out=err_payload("CONFIGURE_REQUIRED","Configure worker first");
         else {
-            char uri[320]; snprintf(uri,sizeof(uri),"tcp://%s:%d",w->host,w->port);
+            char uri[320]; snprintf(uri,sizeof(uri),"%s://%s:%d",w->tls_enabled?"ssl":"tcp",w->host,w->port);
             int rc=MQTTAsync_create(&w->client,uri,w->client_id,MQTTCLIENT_PERSISTENCE_NONE,NULL);
             if(rc!=MQTTASYNC_SUCCESS||!w->client)out=err_payload("MQTT_CREATE_FAILED","MQTTAsync_create failed");
             else if(MQTTAsync_setCallbacks(w->client,w,on_connection_lost,on_message,NULL)!=MQTTASYNC_SUCCESS
