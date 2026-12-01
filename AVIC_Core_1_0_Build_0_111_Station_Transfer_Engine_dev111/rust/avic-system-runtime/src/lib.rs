@@ -2778,8 +2778,16 @@ impl WorkerSupervisor {
             let result = spawn.retry_cleanup_until(Instant::now() + timeout_per_spawn);
             if matches!(&result, Ok(true)) {
                 worker.quarantined_spawn = None;
+                // Once the partial process is confirmed gone, resume the
+                // normal bounded restart policy rather than leaving a permanent
+                // identity-failure lockout with no owned process remaining.
+                let recovery = worker
+                    .transition_to(WorkerLifecycleState::Recovering)
+                    .and_then(|_| worker.schedule_watchdog_restart(Instant::now()).map(|_| ()));
+                results.push((id, recovery.map(|_| true)));
+            } else {
+                results.push((id, result));
             }
-            results.push((id, result));
         }
         results
     }
