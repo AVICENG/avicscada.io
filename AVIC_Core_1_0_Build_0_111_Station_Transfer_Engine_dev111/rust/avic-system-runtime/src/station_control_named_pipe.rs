@@ -1346,6 +1346,135 @@ mod tests {
     }
 
     #[test]
+    fn authenticated_reconnects_complete_full_binding_lifecycle_over_named_pipe() {
+        use crate::station_control_handshake::{
+            ProvisionedStationControlCredential, SupervisorEpochSource,
+        };
+        use crate::station_runtime_node::StationRuntimeNode;
+
+        let name = unique_pipe_name();
+        let sid = current_process_sid().unwrap();
+        let pipe_config = config(name.clone(), vec![sid.clone()]);
+        let key_id = "lifecycle-pipe-key".to_owned();
+        let secret = vec![0x5a; 32];
+        let capability_digest = [0x33; 32];
+        let mut context_template = SessionContext {
+            station_id: "station-lifecycle-pipe".into(),
+            worker_id: "worker-lifecycle-pipe".into(),
+            driver_instance_id: "driver-lifecycle-pipe".into(),
+            artifact_id: "artifact-lifecycle-pipe".into(),
+            generation: 9,
+            epoch: 0,
+            session_id: "session-lifecycle-pipe".into(),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        let provision = ProvisionedStationControlCredential::new(
+            key_id.clone(),
+            context_template.clone(),
+            capability_digest,
+            secret.clone(),
+        ).unwrap();
+        context_template.epoch = 1;
+        let epoch_source: Arc<dyn SupervisorEpochSource> = Arc::new(|| Ok(1));
+        let mut runtime = StationRuntime::new(
+            context_template.station_id.clone(),
+            context_template.generation,
+        ).unwrap();
+        runtime.start().unwrap();
+        let node = StationRuntimeNode::start_named_pipe_with_provisioned_credentials(
+            runtime,
+            StationMonotonicClock::new(),
+            pipe_config,
+            vec![provision],
+            epoch_source,
+            128,
+        ).unwrap();
+
+        let supervisor = SupervisorStationControlClient::new(
+            key_id.clone(),
+            secret,
+            context_template.clone(),
+            SessionTransport::WindowsNamedPipe,
+            128,
+        ).unwrap();
+        let client = StationControlNamedPipeClient::new(
+            &name,
+            vec![sid],
+            Duration::from_secs(3),
+            supervisor,
+        ).unwrap();
+        let make_request = |message_type, sequence: u64, payload: Vec<u8>| ControlEnvelope {
+            message_type,
+            message_id: [sequence as u8; 16],
+            correlation_id: [0xa5; 16],
+            control_revision: context_template.control_revision,
+            sequence,
+            deadline_monotonic_ns: u64::MAX,
+            station_id: context_template.station_id.clone(),
+            worker_id: context_template.worker_id.clone(),
+            driver_instance_id: context_template.driver_instance_id.clone(),
+            artifact_id: context_template.artifact_id.clone(),
+            generation: context_template.generation,
+            epoch: context_template.epoch,
+            session_id: context_template.session_id.clone(),
+            key_id: key_id.clone(),
+            capability_digest,
+            payload,
+        };
+
+        assert_eq!(
+            client.execute(
+                &make_request(ControlMessageType::PrepareBinding, 1, 10_000u64.to_be_bytes().to_vec()),
+                0,
+            ).unwrap().message_type,
+            ControlMessageType::BindingPrepared
+        );
+
+        let mut identity_payload = Vec::with_capacity(44);
+        identity_payload.extend_from_slice(&4321u32.to_be_bytes());
+        identity_payload.extend_from_slice(&88u64.to_be_bytes());
+        identity_payload.extend_from_slice(&[0xbcu8; 32]);
+        assert_eq!(
+            client.execute(
+                &make_request(ControlMessageType::WorkerReady, 2, identity_payload.clone()),
+                0,
+            ).unwrap().message_type,
+            ControlMessageType::WorkerReadyAccepted
+        );
+        assert_eq!(
+            client.execute(
+                &make_request(ControlMessageType::ActivateBinding, 3, Vec::new()),
+                0,
+            ).unwrap().message_type,
+            ControlMessageType::BindingActive
+        );
+        assert_eq!(
+            client.execute(
+                &make_request(ControlMessageType::RenewBinding, 4, Vec::new()),
+                0,
+            ).unwrap().message_type,
+            ControlMessageType::LeaseRenewed
+        );
+        assert_eq!(
+            client.execute(
+                &make_request(ControlMessageType::RevokeBinding, 5, Vec::new()),
+                0,
+            ).unwrap().message_type,
+            ControlMessageType::BindingRevoking
+        );
+        assert_eq!(
+            client.execute(
+                &make_request(ControlMessageType::BindingRevoked, 6, identity_payload),
+                0,
+            ).unwrap().message_type,
+            ControlMessageType::BindingRevoked
+        );
+
+        node.shutdown().unwrap();
+    }
+
+    #[test]
     fn rejects_unallowlisted_sid_at_dacl_or_connection_boundary() {
         let name = unique_pipe_name();
         let host_sid = current_process_sid().unwrap();
