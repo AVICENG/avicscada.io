@@ -67,6 +67,7 @@ const MAX_OUTSTANDING_REQUESTS: usize = 128;
 const DEFAULT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 const IPC_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_SEND_TIMEOUT: Duration = Duration::from_secs(2);
+const STOP_GRACE_TIMEOUT: Duration = if cfg!(test) { Duration::from_millis(100) } else { Duration::from_secs(5) };
 const STDERR_TAIL_CAPACITY: usize = 16 * 1024;
 const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
@@ -280,6 +281,19 @@ pub enum WorkerState {
     RestartLimitReached,
 }
 
+/// Observable outcome of the most recent operator-requested Worker stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerStopOutcome {
+    /// Correlated STOPPED/shutdown ACK received and the original process exited.
+    GracefulAckAndExit,
+    /// No valid ACK or no exit before the monotonic grace deadline; containment was terminated.
+    ForcedAfterDeadline,
+    /// Worker had not completed READY, so no protocol shutdown request was trusted.
+    ForcedBeforeReady,
+    /// Process had already exited before the stop request was issued.
+    AlreadyExited,
+}
+
 #[derive(Debug)]
 pub struct WorkerStatus {
     pub id: String,
@@ -369,6 +383,7 @@ struct ManagedWorker {
     heartbeat_nonce: Option<String>,
     next_heartbeat_at: Option<Instant>,
     last_heartbeat_ack_at: Option<Instant>,
+    last_stop_outcome: Option<WorkerStopOutcome>,
 }
 
 impl ManagedWorker {
@@ -415,6 +430,7 @@ impl ManagedWorker {
             heartbeat_nonce: None,
             next_heartbeat_at: None,
             last_heartbeat_ack_at: None,
+            last_stop_outcome: None,
         };
         worker.transition_to(WorkerLifecycleState::Starting)?;
         Ok(worker)
@@ -877,8 +893,63 @@ impl ManagedWorker {
         Ok(())
     }
 
-    fn stop(&mut self) -> Result<(), SupervisorError> {
+    fn restore_deferred_inbound(&mut self, mut deferred: VecDeque<Vec<u8>>) {
+        deferred.append(&mut self.inbound_mailbox);
+        self.inbound_mailbox_bytes = deferred.iter().map(Vec::len).sum();
+        self.inbound_mailbox = deferred;
+    }
+
+    fn wait_for_shutdown_ack(
+        &mut self,
+        correlation_id: &str,
+        deadline: Instant,
+    ) -> Result<bool, SupervisorError> {
+        let mut deferred = VecDeque::new();
+        loop {
+            while let Some(frame) = self.take_dispatched_frame() {
+                let envelope = IpcEnvelope::parse(&frame).map_err(SupervisorError::Ipc)?;
+                if envelope.correlation_id.as_deref() == Some(correlation_id) {
+                    let accepted = envelope.kind == "status"
+                        && envelope.payload.get("state").and_then(serde_json::Value::as_str)
+                            == Some("STOPPED")
+                        && envelope.payload.get("shutdown").and_then(serde_json::Value::as_bool)
+                            == Some(true);
+                    self.restore_deferred_inbound(deferred);
+                    return Ok(accepted);
+                }
+                deferred.push_back(frame);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                self.restore_deferred_inbound(deferred);
+                return Ok(false);
+            }
+            // The shared dispatcher remains the only reader of the raw IPC
+            // stream. Drain the mailbox into deferred so it can wait for the
+            // correlated STOP response without starving earlier events.
+            if let Err(error) = self.dispatch_inbound(Some(deadline.saturating_duration_since(now))) {
+                self.restore_deferred_inbound(deferred);
+                return Err(error);
+            }
+        }
+    }
+
+    fn wait_for_process_exit_until(&mut self, deadline: Instant) -> Result<bool, SupervisorError> {
+        loop {
+            if self.child.try_wait().map_err(SupervisorError::Wait)?.is_some() {
+                return Ok(true);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Ok(false);
+            }
+            thread::sleep(deadline.saturating_duration_since(now).min(Duration::from_millis(10)));
+        }
+    }
+
+    fn force_stop(&mut self, outcome: WorkerStopOutcome) -> Result<(), SupervisorError> {
         if self.stopped {
+            self.last_stop_outcome = Some(outcome);
             return Ok(());
         }
         if self.lifecycle_state != WorkerLifecycleState::Stopping
@@ -886,22 +957,18 @@ impl ManagedWorker {
         {
             self.transition_to(WorkerLifecycleState::Stopping)?;
         }
-        if let Some(containment) = self.containment.as_ref() {
-            containment
-                .terminate(&mut self.child)
-                .map_err(SupervisorError::Stop)?;
-        } else if self
-            .child
-            .try_wait()
-            .map_err(SupervisorError::Wait)?
-            .is_none()
-        {
-            self.child.kill().map_err(SupervisorError::Stop)?;
+        if self.child.try_wait().map_err(SupervisorError::Wait)?.is_none() {
+            if let Some(containment) = self.containment.as_ref() {
+                containment.terminate(&mut self.child).map_err(SupervisorError::Stop)?;
+            } else {
+                self.child.kill().map_err(SupervisorError::Stop)?;
+            }
         }
         self.containment.take();
         self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
         self.close_io_threads()?;
         self.stopped = true;
+        self.last_stop_outcome = Some(outcome);
         self.transition_to(WorkerLifecycleState::Stopped)?;
         Ok(())
     }
@@ -1574,7 +1641,7 @@ impl WorkerSupervisor {
         if startup_enabled {
             if let Err(error) = self.advance_worker_startup(&id) {
                 if let Some(mut worker) = self.workers.remove(&id) {
-                    let _ = worker.stop();
+                    let _ = worker.force_stop(WorkerStopOutcome::ForcedBeforeReady);
                 }
                 return Err(error);
             }
