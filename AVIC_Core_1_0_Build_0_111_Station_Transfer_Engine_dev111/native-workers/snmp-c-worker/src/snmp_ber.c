@@ -15,7 +15,9 @@ static int tlv(uint8_t*out,size_t cap,size_t*at,uint8_t tag,const uint8_t*p,size
  else{size_t k=0,t=n;while(t){k++;t>>=8;}if(k>4u||cap-*at<k+1u)return 0;
  out[(*at)++]=(uint8_t)(0x80u|k);for(size_t i=k;i;i--)out[(*at)++]=(uint8_t)(n>>((i-1u)*8u));}
  if(cap-*at<n)return 0;
- if(n)memcpy(out+*at,p,n);*at+=n;return 1;
+ if(n) { memcpy(out+*at,p,n); }
+ *at+=n;
+ return 1;
 }
 static size_t sint(int32_t v,uint8_t b[4]){uint32_t u=(uint32_t)v;b[0]=(uint8_t)(u>>24);b[1]=(uint8_t)(u>>16);b[2]=(uint8_t)(u>>8);b[3]=(uint8_t)u;size_t s=0;while(s<3u&&((b[s]==0u&&(b[s+1u]&128u)==0u)||(b[s]==255u&&(b[s+1u]&128u)!=0u)))s++;memmove(b,b+s,4u-s);return 4u-s;}
 static int integer(uint8_t*b,size_t cap,size_t*at,int32_t v){uint8_t x[4];size_t n=sint(v,x);return tlv(b,cap,at,T_INT,x,n);}
@@ -31,7 +33,9 @@ avic_snmp_status avic_snmp_build_get_v2c(const char*c,int32_t id,const avic_snmp
  uint8_t ob[512],vb[1024],list[1100],pdu[1200],get[1300],msg[1400],ver[4];size_t on=0,va=0,la=0,pa=0,ga=0,ma=0;
  if(!oid_encode(o,ob,sizeof(ob),&on))return AVIC_SNMP_INVALID_ARGUMENT;
  if(!tlv(vb,sizeof(vb),&va,T_OID,ob,on)||!tlv(vb,sizeof(vb),&va,0x05u,NULL,0)||!tlv(list,sizeof(list),&la,T_SEQ,vb,va)||!integer(pdu,sizeof(pdu),&pa,id)||!integer(pdu,sizeof(pdu),&pa,0)||!integer(pdu,sizeof(pdu),&pa,0)||!tlv(pdu,sizeof(pdu),&pa,T_SEQ,list,la)||!tlv(get,sizeof(get),&ga,T_GET,pdu,pa))return AVIC_SNMP_BUFFER_TOO_SMALL;
- size_t vn=sint(1,ver);if(!tlv(msg,sizeof(msg),&ma,T_INT,ver,vn)||!tlv(msg,sizeof(msg),&ma,T_STR,(const uint8_t*)c,strlen(c))||!tlv(msg,sizeof(msg),&ma,T_SEQ,get,ga)||!tlv(out,cap,written,T_SEQ,msg,ma))return AVIC_SNMP_BUFFER_TOO_SMALL;return AVIC_SNMP_OK;
+ size_t vn=sint(1,ver);
+ if(!tlv(msg,sizeof(msg),&ma,T_INT,ver,vn)||!tlv(msg,sizeof(msg),&ma,T_STR,(const uint8_t*)c,strlen(c))||!tlv(msg,sizeof(msg),&ma,T_SEQ,get,ga)||!tlv(out,cap,written,T_SEQ,msg,ma)) return AVIC_SNMP_BUFFER_TOO_SMALL;
+ return AVIC_SNMP_OK;
 }
 avic_snmp_status avic_snmp_decode_response_v2c(const uint8_t*p,size_t n,const char*c,int32_t id,const avic_snmp_oid*expected,avic_snmp_response*out){
  if(!p||!c||!expected||!out)return AVIC_SNMP_INVALID_ARGUMENT;
