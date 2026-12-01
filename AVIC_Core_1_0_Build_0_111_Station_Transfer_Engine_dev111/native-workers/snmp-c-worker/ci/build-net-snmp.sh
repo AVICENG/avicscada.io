@@ -47,7 +47,7 @@ fi
 read -r -a SNMP_CFLAGS <<< "$("${NETSNMP_CONFIG}" --cflags)"
 read -r -a SNMP_LIBS <<< "$("${NETSNMP_CONFIG}" --libs)"
 
-"${CC:-cc}" "${SNMP_CFLAGS[@]}" \
+"${CC:-cc}" -std=c11 "${SNMP_CFLAGS[@]}" \
   "${SCRIPT_DIR}/snmp_usm_build_probe.c" \
   "${SNMP_LIBS[@]}" \
   -o "${BUILD_ROOT}/snmp-usm-build-probe"
