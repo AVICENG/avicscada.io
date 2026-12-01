@@ -31,6 +31,7 @@ typedef struct {
     uint8_t local_ip[4];
     uint16_t local_port;
     uint8_t channel_id;
+    uint16_t individual_address;
     uint8_t next_tx_sequence;
     uint8_t next_rx_sequence;
     int have_rx_sequence;
