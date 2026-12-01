@@ -2467,6 +2467,7 @@ impl Drop for WorkerSupervisor {
 mod tests {
     use super::*;
     use std::path::Path;
+    use std::process::Command;
     use std::time::Instant;
 
     #[test]
@@ -2764,6 +2765,88 @@ mod tests {
                 maximum_backoff: Duration::from_millis(20),
             },
         }
+    }
+
+    fn stop_ack_fixture_spec(id: &str, wrong_attempt: bool) -> WorkerSpec {
+        #[cfg(windows)]
+        let python = "python";
+        #[cfg(not(windows))]
+        let python = "python3";
+        let output = Command::new(python)
+            .args(["-c", "import sys; print(sys.executable)"])
+            .output()
+            .expect("Python must be available for Rust Supervisor IPC fixture tests");
+        assert!(output.status.success());
+        let executable = PathBuf::from(
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        );
+        let executable_hash = {
+            use sha2::{Digest, Sha256};
+            format!("{:x}", Sha256::digest(std::fs::read(&executable).unwrap()))
+        };
+        let script = format!(r#"
+import datetime, json, struct, sys, uuid
+header = sys.stdin.buffer.read(4)
+if len(header) != 4:
+    raise SystemExit(21)
+length = struct.unpack(">I", header)[0]
+request = json.loads(sys.stdin.buffer.read(length))
+if request.get("kind") != "stop" or request.get("payload", {{}}).get("stop_version") != 1:
+    raise SystemExit(22)
+attempt = request["payload"]["lifecycle_attempt_id"]
+if {wrong_attempt}:
+    attempt = str(uuid.uuid4())
+response = dict(request)
+response.update({{
+    "message_id": str(uuid.uuid4()),
+    "kind": "stop_ack",
+    "sequence": 1,
+    "sent_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+    "correlation_id": request["message_id"],
+    "payload": {{"stop_version": 1, "lifecycle_attempt_id": attempt}},
+}})
+body = json.dumps(response, separators=(",", ":")).encode()
+sys.stdout.buffer.write(struct.pack(">I", len(body)) + body)
+sys.stdout.buffer.flush()
+"#, wrong_attempt=if wrong_attempt { "True" } else { "False" });
+        let mut spec = fixture_spec(id, true);
+        spec.executable = executable;
+        spec.args = vec!["-c".into(), script.into()];
+        spec.expected_executable_sha256 = executable_hash.clone();
+        spec.expected_identity.executable_sha256 = executable_hash;
+        spec
+    }
+
+    fn prepare_worker_for_stop_test(supervisor: &mut WorkerSupervisor, id: &str) {
+        let worker = supervisor.workers.get_mut(id).unwrap();
+        worker.transition_to(WorkerLifecycleState::Ready).unwrap();
+        worker.startup_phase = StartupPhase::Complete;
+        worker.started = true;
+        worker.startup_deadline = None;
+    }
+
+    #[test]
+    fn supervisor_stop_waits_for_exact_correlated_ack_and_process_reap() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(stop_ack_fixture_spec("stop-ack-valid", false)).unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-ack-valid");
+        let (status, outcome) = supervisor.stop_with_outcome("stop-ack-valid").unwrap();
+        assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(outcome, WorkerStopOutcome::StopAcknowledged);
+        assert_eq!(
+            supervisor.last_stop_outcome("stop-ack-valid").unwrap(),
+            Some(WorkerStopOutcome::StopAcknowledged)
+        );
+    }
+
+    #[test]
+    fn supervisor_stop_rejects_mismatched_lifecycle_attempt_and_records_forced_outcome() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(stop_ack_fixture_spec("stop-ack-invalid", true)).unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-ack-invalid");
+        let (status, outcome) = supervisor.stop_with_outcome("stop-ack-invalid").unwrap();
+        assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(outcome, WorkerStopOutcome::InvalidAckForced);
     }
 
     #[test]
