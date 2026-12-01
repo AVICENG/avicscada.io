@@ -223,10 +223,7 @@ impl WorkerUdsEndpoint {
                 actual: parsed.worker_id,
             });
         }
-        if !matches!(
-            parsed.kind,
-            WorkerFrameKind::TelemetryBatch
-        ) {
+        if parsed.kind != WorkerFrameKind::TelemetryBatch {
             return Err(WorkerUdsError::UnsupportedFrameKind);
         }
         let acceptance = self
