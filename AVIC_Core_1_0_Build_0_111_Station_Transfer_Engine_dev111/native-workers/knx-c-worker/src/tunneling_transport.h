@@ -2,6 +2,9 @@
 #define AVIC_KNX_TUNNEL_TRANSPORT_H
 
 #include <stdint.h>
+
+#define AVIC_KNX_PENDING_CAPACITY 8u
+#define AVIC_KNX_PENDING_MAX_DATAGRAM 2048u
 #include "knxnetip_codec.h"
 
 #ifdef _WIN32
@@ -23,6 +26,12 @@ typedef struct {
     int have_rx_sequence;
     int connected;
     uint64_t last_keepalive_ms;
+    uint8_t pending_datagrams[AVIC_KNX_PENDING_CAPACITY][AVIC_KNX_PENDING_MAX_DATAGRAM];
+    size_t pending_lengths[AVIC_KNX_PENDING_CAPACITY];
+    struct sockaddr_in pending_peers[AVIC_KNX_PENDING_CAPACITY];
+    unsigned pending_read_index;
+    unsigned pending_write_index;
+    unsigned pending_count;
 } avic_knx_tunnel_transport;
 
 void avic_knx_tunnel_init(avic_knx_tunnel_transport *transport);
