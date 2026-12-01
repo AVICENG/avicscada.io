@@ -237,6 +237,13 @@ jobs:
                       print(f"C Worker must not implement disk WAL/spool ({source_path}): {found}")
                       sys.exit(1)
           required_runtime_markers = [
+              "### 24.1 Implementation truth — Supervisor / Runtime seam",
+              "ControlBindingRegistry",
+              "OS-level local peer authentication, а не криптографическая session-key protocol",
+              "cryptographic session handshake",
+              "binding Epoch/Session ID в каждом Data Plane frame",
+              "Startup Grace / Dependency Readiness Graph в исполняемом Station Runtime",
+              "PARTIAL / NOT PRODUCTION READY",
               "### 18.5 Session key establishment, rotation and revocation",
               "nonce/challenge",
               "transcript binding",
