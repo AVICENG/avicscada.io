@@ -109,6 +109,7 @@ static THREAD_RETURN server_main(void *arg) {
 int main(void) {
     avic_snmp_udp transport;
     server_state server;
+    test_socket rogue;
     avic_snmp_oid oid = {{1,3,6,1,2,1,1,3,0},9};
     avic_snmp_response decoded;
     uint8_t request[2048], response[256];
@@ -149,6 +150,29 @@ int main(void) {
     assert(avic_snmp_decode_response_v2c(response, response_length, "public",
                                          42, &oid, &decoded) == AVIC_SNMP_OK);
     assert(decoded.value_tag == 0x43u && decoded.value_length == 7u);
+    {
+        struct sockaddr_in target;
+        const uint8_t forged[] = {0x30u, 0x00u};
+        uint16_t local_port = avic_snmp_udp_local_port(&transport);
+        assert(local_port != 0u);
+        rogue = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        assert(rogue != TEST_INVALID_SOCKET);
+        memset(&target, 0, sizeof(target));
+        target.sin_family = AF_INET;
+        target.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        target.sin_port = htons(local_port);
+#ifdef _WIN32
+        assert(sendto(rogue, (const char *)forged, (int)sizeof(forged), 0,
+                      (struct sockaddr *)&target, (int)sizeof(target)) ==
+               (int)sizeof(forged));
+        closesocket(rogue);
+#else
+        assert(sendto(rogue, forged, sizeof(forged), 0,
+                      (struct sockaddr *)&target, sizeof(target)) ==
+               (ssize_t)sizeof(forged));
+        close(rogue);
+#endif
+    }
     assert(avic_snmp_udp_exchange(&transport, request, request_length,
                                   response, sizeof(response),
                                   &response_length) == AVIC_SNMP_UDP_TIMEOUT);
