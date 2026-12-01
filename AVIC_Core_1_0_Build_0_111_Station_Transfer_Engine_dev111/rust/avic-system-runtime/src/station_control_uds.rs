@@ -437,7 +437,7 @@ mod tests {
         use crate::station_control_service::{
             StationMonotonicClock, StationRuntimeControlService,
         };
-        use crate::station_runtime::{RuntimeControlOutcome, StationRuntime};
+        use crate::station_runtime::StationRuntime;
         use std::os::unix::net::UnixStream;
 
         let nonce = std::time::SystemTime::now()
@@ -488,7 +488,8 @@ mod tests {
             &[0x22; 32],
         )
         .unwrap();
-        let mut runtime = StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        let mut runtime =
+            StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
         runtime
             .register_control_session_key(key, &context, [0x66; 32])
             .unwrap();
@@ -533,10 +534,6 @@ mod tests {
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
         assert_eq!(decoded.correlation_id, [0x11; 16]);
         assert_eq!(decoded.sequence, 1);
-        assert_eq!(
-            crate::station_runtime::RuntimeControlOutcome::BindingPrepared,
-            RuntimeControlOutcome::BindingPrepared
-        );
 
         shutdown.store(true, Ordering::Release);
         join.join().unwrap();
