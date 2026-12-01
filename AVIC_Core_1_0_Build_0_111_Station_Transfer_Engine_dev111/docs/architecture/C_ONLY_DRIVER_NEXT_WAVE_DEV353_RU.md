@@ -68,7 +68,7 @@ DEV353 не меняет catalog lifecycle и не объявляет ни од�
 | modbus-tcp | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Закрыть Windows/Linux serial/TCP parity, IPC lifecycle, fault/soak и hardware matrix | До acceptance не включать READY |
 | modbus-rtu | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Проверить COM/tty ownership, serial timing, reconnect и bus contention | Отдельная RTU acceptance, не наследовать TCP результат |
 | bacnet-ip | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Довести typed polling/COV, RPM/segmentation и Rust lifecycle/Data Plane | Не считать probe эквивалентом Worker |
-| bacnet-mstp | ACTIVE_WORKSTREAM | NOT_IMPLEMENTED | Создать самостоятельный MS/TP C Worker и datalink lifecycle на pinned Steve Karg stack; не копировать BIP main.c | BIP Worker проверяет MAC length == 6 и собирается с BACDL_MSTP=OFF; нужны token/timing, serial lease и hardware |
+| bacnet-mstp | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Создан отдельный C Worker target и проверка конфигурации RS-485/MAC/baud; протокольный datalink и Supervisor IPC ещё не реализованы | Нужны собственный serial lifecycle + MS/TP FSM integration, Rust serial lease, Data Plane admission и hardware |
 | knxnet-ip | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Продолжить IPC/Data Plane + Supervisor process identity/STOP-ACK + lease recovery | Не создавать второй KNX runtime; только существующий C Worker |
 | mqtt | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Довести MQTT 5, TLS/mTLS через SecretStore reference, session/ACL/QoS и delivery ACK | Python adapter остаётся NON-EXECUTING |
 | snmp | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Расширить GET foundation до GETNEXT/GETBULK, SNMPv3 authPriv, traps/informs | BER bounds/fuzz и Data Plane обязательны |
@@ -114,3 +114,36 @@ DEV353 не меняет catalog lifecycle и не объявляет ни од�
 - Следующий кодовый этап: выделить protocol client core от CLI probe, подключить единый Worker IPC/identity contract и bounded Browse paging/Read request path; credentials/certificates должны поступать только через SecretStore reference/approved handoff, не через произвольные CLI secrets.
 
 Эти результаты — source audit, а не успешная сборка MS/TP или OPC UA Worker. Hardware acceptance и точные CI результаты не заявляются.
+
+
+## 8. DEV355 — BACnet MS/TP C Worker: первый исполняемый foundation
+
+Создан отдельный каталог:
+
+`native-workers/bacnet-mstp-c-worker/`
+
+Состав:
+- `CMakeLists.txt` — самостоятельный C11 target, strict warnings и sanitizer option;
+- `src/mstp_config.h/.c` — bounded serial path и fail-closed проверка конфигурации;
+- `tests/test_mstp_config.c` — негативные/позитивные проверки MAC, Max_Master, Max_Info_Frames, baud rate, parity, stop/data bits, RS-485 direction mode и пути COM/tty;
+- `src/main.c` — version probe; operational start намеренно закрыт с кодом 78, пока нет Supervisor IPC, serial lease и Station Runtime Data Plane admission;
+- `.github/workflows/bacnet-mstp-c-worker-ci.yml` — Windows/Linux CMake build + CTest.
+
+### 8.1. Upstream Steve Karg audit — критическое ограничение
+
+Pinned upstream commit остаётся `45f9831996f1a17504a790da91a4113f2974595c`. Изучены `dlmstp.h`, `dlmstp.c`, `mstp.h`, upstream Linux и Windows port sources и CMake:
+
+1. В Steve Karg MS/TP datalink `dlmstp_receive()` должен вызываться как минимум раз в 1 ms с jitter не более 5 ms. Это hard real-time scheduling constraint для отдельного protocol service loop; JSON, IPC и обработка больших payload не должны выполняться в этом loop.
+2. Upstream Linux и Windows RS-485 port implementations содержат process-terminating `exit()` на ошибках открытия/инициализации serial port. Upstream Linux port также владеет внутренним pthread loop и блокирующим serial I/O.
+3. Upstream Windows port имеет отдельные timing/response limitations (в комментариях указано forced Reply Postponed из-за невозможности выдержать timing в текущей реализации).
+4. Поэтому нельзя без аудита включить `BACDL_MSTP=ON` и использовать штатный platform port как production AVIC transport: это нарушит требования восстановления serial device, предсказуемого STOP/ACK и единственного владельца process lifecycle.
+5. AVIC должен использовать Steve Karg protocol state machine/core с собственным контролируемым RS-485 adaptation layer, без upstream port thread/process exit paths. Нужны отдельные Windows COM и Linux tty implementations, monotonic timers, bounded RX/TX queues и контролируемое close/reopen при USB disconnect.
+
+**Текущий DEV355 не содержит протокольного MS/TP FSM, не открывает COM/tty и не заявляет BACnet discovery/read.** Это первый компилируемый конфигурационный foundation, а не operational driver. Следующая вертикаль: собственный RS-485 HAL и доказанный 1 ms service-loop scheduler; затем интеграция Steve Karg FSM и APDU path. Только после этого — Supervisor lifecycle/Data Plane admission.
+
+### 8.2. Архитектурные запреты
+
+- Не включать upstream Linux/Windows `ports/*/dlmstp.c` / `rs485.c` в production AVIC Worker без замены их lifecycle/error paths.
+- Не запускать второй protocol thread внутри Worker, который нельзя остановить/наблюдать через Worker lifecycle; если protocol service thread нужен, его join/termination и timing evidence должны принадлежать Worker process lifecycle и проходить STOP/ACK tests.
+- Не использовать realtime priority как замену измерению jitter; проверять максимальный jitter под CPU/IPC load и поведение при пропуске deadline.
+- Serial lease выдаёт и отзывает Rust Supervisor/Runtime согласно принятому ownership contract; конфигурационная проверка сама по себе lease не создаёт.
