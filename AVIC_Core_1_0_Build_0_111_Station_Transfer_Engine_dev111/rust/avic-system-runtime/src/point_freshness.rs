@@ -74,7 +74,7 @@ pub struct PointClassDescriptor {
     pub sampling: PointSamplingPolicy,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointClassValidationError {
     InvalidClassId,
     InvalidClassVersion,
@@ -382,9 +382,9 @@ pub fn evaluate_point_freshness(
             subscription_lease_ns,
             at_risk_window_ns,
         } => {
-            let Some(lease_ns) = subscription_lease_ns else {
+            if subscription_lease_ns.is_none() {
                 return Ok(FreshnessEvaluation::not_applicable());
-            };
+            }
             let Some(expiry) = observation.subscription_lease_expires_monotonic_ns else {
                 return Ok(FreshnessEvaluation::not_applicable());
             };
@@ -395,7 +395,8 @@ pub fn evaluate_point_freshness(
             } else {
                 FreshnessState::Fresh
             };
-            let _ = lease_ns; // lease duration is validated; expiry is renewed by the protocol session.
+            // The protocol/session owner supplies the absolute lease expiry;
+            // this evaluator only compares it against the monotonic clock.
             Ok(FreshnessEvaluation {
                 state,
                 basis: FreshnessBasis::SubscriptionLease,
