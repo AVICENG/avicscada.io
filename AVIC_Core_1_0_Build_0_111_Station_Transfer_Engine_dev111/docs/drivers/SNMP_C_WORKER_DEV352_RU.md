@@ -187,3 +187,6 @@ DEV369H test/gate completion: c-ares is process-global, therefore the Worker enf
 
 
 DEV369J absolute-deadline enforcement: resolver owner-thread step now checks the request's monotonic absolute deadline before waiting for socket readiness. On expiry it transitions the lifecycle guard to cancellation, calls ares_cancel() on the owner thread, drains the callback, and reports ARES_ETIMEOUT (distinct from operator cancellation/fencing, which report ARES_ECANCELLED). Added a deterministic already-expired-deadline test. This deadline is enforced by the resolver event pump; caller must continue pumping it and must not block the owner thread elsewhere.
+
+
+DEV369J refinement: a resolver callback that arrives after its absolute deadline is now reported as ARES_ETIMEOUT even if c-ares completed it synchronously before the event pump had an opportunity to run its deadline cancellation path. Added a numeric-address regression case to cover immediate/early callback timing.

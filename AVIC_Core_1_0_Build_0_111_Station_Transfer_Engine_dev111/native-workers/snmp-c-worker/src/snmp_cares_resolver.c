@@ -91,9 +91,10 @@ static void resolved(void *arg, int status, int timeouts,
             r->result(r->result_user, status,
                       (const struct sockaddr *)&copy, length);
         } else {
-            r->result(r->result_user,
-                      r->callback_override_status ? r->callback_override_status : ARES_ECANCELLED,
-                      NULL, 0);
+            int rejected_status = guard_status == AVIC_SNMP_RESOLVER_LATE
+                ? ARES_ETIMEOUT
+                : (r->callback_override_status ? r->callback_override_status : ARES_ECANCELLED);
+            r->result(r->result_user, rejected_status, NULL, 0);
         }
     }
     r->callback_dispatching = 0;

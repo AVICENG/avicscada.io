@@ -422,7 +422,7 @@ jobs:
               if marker not in snmp_cares_resolver + snmp_cares_header:
                   print(f"SNMP c-ares adapter missing generation/epoch fencing: {marker}")
                   sys.exit(1)
-          for marker in ["test_cancel_drains_callback", "test_generation_fence_cancels_old_callback", "test_absolute_deadline_cancels_and_drains", "ARES_ETIMEOUT", "ARES_ECANCELLED", "127.0.0.1"]:
+          for marker in ["test_cancel_drains_callback", "test_generation_fence_cancels_old_callback", "test_absolute_deadline_cancels_and_drains", "test_expired_numeric_lookup_reports_timeout", "ARES_ETIMEOUT", "ARES_ECANCELLED", "127.0.0.1"]:
               if marker not in snmp_cares_test:
                   print(f"SNMP c-ares adapter fault-injection/loopback coverage missing: {marker}")
                   sys.exit(1)
