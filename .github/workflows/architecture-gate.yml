@@ -269,7 +269,7 @@ jobs:
               "проверка подписи и загрузка Dependency Readiness Graph из реального Artifact manifest",
               "единый readiness snapshot/revision",
               "фактический Command Engine dispatch/inhibit",
-              "transport integration обоих binary modules в Windows Named Pipes/Linux UDS и HostControlRuntime",
+              "actual OS transport integration этих двоичных модулей в отдельный Supervisor ↔ Station Runtime Windows Named Pipes/Linux UDS endpoint",
               "Частично интегрирован Supervisor → Station Runtime control dispatch",
               "`ControlMessageReplayGuard` отделяет classify от commit",
               "bounded terminal tombstone",
@@ -449,7 +449,7 @@ jobs:
                   "ControlMessageType::RevokeBinding",
                   "ControlMessageType::BindingRevoked",
                   ".record(envelope.sequence, envelope.message_id, canonical_digest)",
-                  "self.revoked_control_tombstones.insert("
+                  "self.revoked_control_tombstones.insert(",
                   "ControlMessageType::Duplicate",
                   "REVOKED_CONTROL_TOMBSTONE_CAPACITY",
                   "pub fn configure_startup_readiness(",
