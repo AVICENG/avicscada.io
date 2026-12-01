@@ -6,8 +6,8 @@
 //! the peer and supply a ProcessIdentity obtained from a verified OS process handle.
 //! No telemetry payload passes through this control-plane module.
 
-use crate::session_auth::{SessionContext, VerifiedSession};
-use std::collections::BTreeMap;
+use crate::session_auth::{SessionContext, SessionKeyMaterial, VerifiedSession};
+use std::collections::{BTreeMap, VecDeque};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcessIdentity {
@@ -41,6 +41,7 @@ pub struct BindingDescriptor {
     pub worker_id: String,
     pub driver_instance_id: String,
     pub artifact_id: String,
+    pub capability_digest: [u8; 32],
     pub generation: u64,
     pub epoch: u64,
     pub session_id: String,
@@ -68,6 +69,7 @@ impl BindingDescriptor {
             || self.epoch == 0
             || self.control_revision == 0
             || self.protocol_version == 0
+            || self.capability_digest.iter().all(|byte| *byte == 0)
             || self.lease_duration_ms == 0
             || self.lease_duration_ms > 300_000
         {
@@ -96,6 +98,7 @@ pub struct BindingSnapshot {
     pub lease_deadline_ms: Option<u64>,
     pub lease_revision: u64,
     pub authenticated_key_id: Option<String>,
+    pub authenticated_transcript_sha256: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,9 +129,93 @@ pub enum ControlSyncError {
         received: u64,
     },
     ArithmeticOverflow,
+    InvalidControlMessage,
+    ControlMessageIdConflict,
+    StaleControlSequence { last: u64, received: u64 },
+    ControlSequenceGap { expected: u64, received: u64 },
 }
 
 #[derive(Debug, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlMessageAcceptance {
+    New,
+    Duplicate,
+}
+
+/// Bounded control-message idempotency guard. A monotonic sequence high-water
+/// mark continues to reject stale frames even after old IDs leave the cache.
+#[derive(Debug)]
+pub struct ControlMessageReplayGuard {
+    capacity: usize,
+    last_sequence: u64,
+    order: VecDeque<[u8; 16]>,
+    seen: BTreeMap<[u8; 16], (u64, [u8; 32])>,
+}
+
+impl ControlMessageReplayGuard {
+    pub fn new(capacity: usize) -> Result<Self, ControlSyncError> {
+        if capacity == 0 || capacity > 16_384 {
+            return Err(ControlSyncError::InvalidControlMessage);
+        }
+        Ok(Self {
+            capacity,
+            last_sequence: 0,
+            order: VecDeque::with_capacity(capacity),
+            seen: BTreeMap::new(),
+        })
+    }
+
+    pub fn accept(
+        &mut self,
+        sequence: u64,
+        message_id: [u8; 16],
+        canonical_digest: [u8; 32],
+    ) -> Result<ControlMessageAcceptance, ControlSyncError> {
+        if sequence == 0
+            || message_id.iter().all(|byte| *byte == 0)
+            || canonical_digest.iter().all(|byte| *byte == 0)
+        {
+            return Err(ControlSyncError::InvalidControlMessage);
+        }
+        if let Some((previous_sequence, previous_digest)) = self.seen.get(&message_id) {
+            return if *previous_sequence == sequence && *previous_digest == canonical_digest {
+                Ok(ControlMessageAcceptance::Duplicate)
+            } else {
+                Err(ControlSyncError::ControlMessageIdConflict)
+            };
+        }
+        let expected = self
+            .last_sequence
+            .checked_add(1)
+            .ok_or(ControlSyncError::ArithmeticOverflow)?;
+        if sequence < expected {
+            return Err(ControlSyncError::StaleControlSequence {
+                last: self.last_sequence,
+                received: sequence,
+            });
+        }
+        if sequence > expected {
+            return Err(ControlSyncError::ControlSequenceGap {
+                expected,
+                received: sequence,
+            });
+        }
+        if self.order.len() == self.capacity {
+            if let Some(expired_id) = self.order.pop_front() {
+                self.seen.remove(&expired_id);
+            }
+        }
+        self.order.push_back(message_id);
+        self.seen.insert(message_id, (sequence, canonical_digest));
+        self.last_sequence = sequence;
+        Ok(ControlMessageAcceptance::New)
+    }
+
+    pub fn last_sequence(&self) -> u64 {
+        self.last_sequence
+    }
+}
+
 pub struct ControlBindingRegistry {
     last_control_revision: u64,
     last_epoch_by_driver: BTreeMap<String, u64>,
@@ -197,6 +284,7 @@ impl ControlBindingRegistry {
             lease_deadline_ms: None,
             lease_revision: 0,
             authenticated_key_id: None,
+            authenticated_transcript_sha256: None,
         };
         let _ = self
             .bindings_by_session
@@ -237,6 +325,46 @@ impl ControlBindingRegistry {
             return Err(ControlSyncError::SessionAlreadyAuthenticated);
         }
         binding.authenticated_key_id = Some(verified.key_id().to_owned());
+        binding.authenticated_transcript_sha256 = Some(*verified.transcript_sha256());
+        Ok(())
+    }
+
+    /// Accept session material only after the pre-session mutual handshake has
+    /// completed and the identity tuple exactly matches the prepared binding.
+    pub fn authenticate_session_key(
+        &mut self,
+        session_id: &str,
+        key: &SessionKeyMaterial,
+    ) -> Result<(), ControlSyncError> {
+        let binding = self.binding_mut(session_id)?;
+        if binding.state != BindingState::Prepared {
+            return Err(ControlSyncError::InvalidTransition {
+                state: binding.state,
+                operation: "authenticate_session_key",
+            });
+        }
+        let expected = SessionContext {
+            station_id: binding.descriptor.station_id.clone(),
+            worker_id: binding.descriptor.worker_id.clone(),
+            driver_instance_id: binding.descriptor.driver_instance_id.clone(),
+            artifact_id: binding.descriptor.artifact_id.clone(),
+            generation: binding.descriptor.generation,
+            epoch: binding.descriptor.epoch,
+            session_id: binding.descriptor.session_id.clone(),
+            control_revision: binding.descriptor.control_revision,
+            protocol_version: binding.descriptor.protocol_version,
+        };
+        if key.context() != &expected
+            || key.key_id().trim().is_empty()
+            || binding.descriptor.capability_digest.iter().all(|byte| *byte == 0)
+        {
+            return Err(ControlSyncError::SessionContextMismatch);
+        }
+        if binding.authenticated_key_id.is_some() {
+            return Err(ControlSyncError::SessionAlreadyAuthenticated);
+        }
+        binding.authenticated_key_id = Some(key.key_id().to_owned());
+        binding.authenticated_transcript_sha256 = Some(*key.transcript_sha256());
         Ok(())
     }
 
@@ -511,6 +639,42 @@ mod tests {
         registry.worker_ready(session, &identity).unwrap();
         registry.activate(session, 100).unwrap();
         identity
+    }
+
+    #[test]
+    fn control_message_replay_guard_is_bounded_and_idempotent() {
+        let mut guard = ControlMessageReplayGuard::new(2).unwrap();
+        let first_id = [1u8; 16];
+        let first_digest = [10u8; 32];
+        assert_eq!(
+            guard.accept(1, first_id, first_digest),
+            Ok(ControlMessageAcceptance::New)
+        );
+        assert_eq!(
+            guard.accept(1, first_id, first_digest),
+            Ok(ControlMessageAcceptance::Duplicate)
+        );
+        assert_eq!(
+            guard.accept(1, first_id, [11u8; 32]),
+            Err(ControlSyncError::ControlMessageIdConflict)
+        );
+        assert_eq!(
+            guard.accept(3, [3u8; 16], [30u8; 32]),
+            Err(ControlSyncError::ControlSequenceGap {
+                expected: 2,
+                received: 3
+            })
+        );
+        guard.accept(2, [2u8; 16], [20u8; 32]).unwrap();
+        guard.accept(3, [3u8; 16], [30u8; 32]).unwrap();
+        assert_eq!(guard.last_sequence(), 3);
+        assert_eq!(
+            guard.accept(1, first_id, first_digest),
+            Err(ControlSyncError::StaleControlSequence {
+                last: 3,
+                received: 1
+            })
+        );
     }
 
     #[test]
