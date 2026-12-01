@@ -299,8 +299,129 @@ static int start_routing(worker_t *worker)
 }
 static json_t *make_telegram_payload(const worker_t *worker, const avic_knx_cemi_view *cemi, const char *source_ip)
 {
+    char tpdu_hex[AVIC_KNX_CEMI_MAX_TPDU * 2u + 1u];
+    static const char hex[] = "0123456789abcdef";
+    uint16_t apci = UINT16_MAX;
+    const point_binding_t *binding = NULL;
+    json_t *payload = json_object();
+    json_t *typed_value = NULL;
+    const char *quality = "NOT_BOUND";
+    if (payload == NULL) return NULL;
+    for (size_t i = 0; i < cemi->tpdu_length; ++i) {
+        tpdu_hex[i * 2u] = hex[cemi->tpdu[i] >> 4];
+        tpdu_hex[i * 2u + 1u] = hex[cemi->tpdu[i] & 0x0fu];
+    }
+    tpdu_hex[cemi->tpdu_length * 2u] = 0;
+    (void)avic_knx_apci_decode(cemi->tpdu, cemi->tpdu_length, &apci);
+    if (cemi->destination_is_group) binding = find_point_binding(worker, cemi->destination_address);
+    if (binding == NULL) quality = "NOT_BOUND";
+    else if (apci != 0x040u && apci != 0x080u) quality = "NO_VALUE";
+    else if (strcmp(binding->dpt, "1.001") == 0) {
+        uint8_t value = 0u;
+        if (avic_knx_dpt1_decode(cemi->tpdu, cemi->tpdu_length, &value) == AVIC_KNX_OK) {
+            typed_value = json_boolean(value != 0u); quality = "GOOD";
+        } else quality = "BAD_VALUE";
+    } else if (strcmp(binding->dpt, "5.001") == 0) {
+        float value = 0.0f;
+        if (avic_knx_dpt5_001_decode(cemi->tpdu, cemi->tpdu_length, &value) == AVIC_KNX_OK) {
+            typed_value = json_real((double)value); quality = "GOOD";
+        } else quality = "BAD_VALUE";
+    } else if (strcmp(binding->dpt, "9.001") == 0) {
+        float value = 0.0f;
+        if (avic_knx_dpt9_decode(cemi->tpdu, cemi->tpdu_length, &value) == AVIC_KNX_OK) {
+            typed_value = json_real((double)value); quality = "GOOD";
+        } else quality = "BAD_VALUE";
+    } else if (strcmp(binding->dpt, "14.000") == 0) {
+        float value = 0.0f;
+        if (avic_knx_dpt14_decode(cemi->tpdu, cemi->tpdu_length, &value) == AVIC_KNX_OK) {
+            typed_value = json_real((double)value); quality = "GOOD";
+        } else quality = "BAD_VALUE";
+    } else quality = "UNSUPPORTED_DPT";
+    json_object_set_new(payload, "source_ip", json_string(source_ip));
+    json_object_set_new(payload, "worker_id", json_string(worker->worker_id));
+    json_object_set_new(payload, "driver_instance_id", json_string(worker->driver_instance_id));
+    json_object_set_new(payload, "generation", json_integer((json_int_t)worker->generation));
+    json_object_set_new(payload, "source_address", json_integer((json_int_t)cemi->source_address));
+    json_object_set_new(payload, "destination_address", json_integer((json_int_t)cemi->destination_address));
+    json_object_set_new(payload, "destination_is_group", json_boolean(cemi->destination_is_group != 0u));
+    json_object_set_new(payload, "hop_count", json_integer((json_int_t)cemi->hop_count));
+    json_object_set_new(payload, "message_code", json_integer((json_int_t)cemi->message_code));
+    json_object_set_new(payload, "apci", json_integer((json_int_t)apci));
+    json_object_set_new(payload, "tpdu_hex", json_string(tpdu_hex));
+    json_object_set_new(payload, "tpdu_length", json_integer((json_int_t)cemi->tpdu_length));
+    json_object_set_new(payload, "quality", json_string(quality));
+    json_object_set_new(payload, "server_timestamp_unix_ms", json_integer((json_int_t)time(NULL) * 1000));
+    if (binding != NULL) {
+        json_object_set_new(payload, "point_id", json_string(binding->point_id));
+        json_object_set_new(payload, "dpt", json_string(binding->dpt));
+    }
+    if (typed_value != NULL) json_object_set_new(payload, "value", typed_value);
+    return payload;
+}
+
+static json_t *poll_routing(worker_t *worker, unsigned timeout_ms, const char **kind)
+{
+    fd_set read_set; struct timeval timeout; uint8_t datagram[AVIC_KNXNETIP_MAX_DATAGRAM];
+    struct sockaddr_in peer;
+#ifdef _WIN32
+    int peer_length = (int)sizeof(peer);
+#else
+    socklen_t peer_length = (socklen_t)sizeof(peer);
+#endif
+    int ready; avic_knxnetip_view packet; avic_knx_cemi_view cemi;
+    FD_ZERO(&read_set); FD_SET(worker->socket_fd, &read_set);
+    timeout.tv_sec = (long)(timeout_ms / 1000u);
+    timeout.tv_usec = (long)((timeout_ms % 1000u) * 1000u);
+#ifdef _WIN32
+    ready = select(0, &read_set, NULL, NULL, &timeout);
+#else
+    ready = select(worker->socket_fd + 1, &read_set, NULL, NULL, &timeout);
+#endif
+    if (ready == 0) { *kind = "poll_timeout"; return json_pack("{s:i}", "timeout_ms", (int)timeout_ms); }
+    if (ready < 0) { *kind = "poll_error"; return error_payload("SOCKET_SELECT_FAILED", "KNX routing socket select failed"); }
+    int received = (int)recvfrom(worker->socket_fd, (char *)datagram, (int)sizeof(datagram), 0,
+                                 (struct sockaddr *)&peer, &peer_length);
+    if (received <= 0) { *kind = "poll_error"; return error_payload("SOCKET_RECEIVE_FAILED", "KNX UDP receive failed"); }
+    avic_knx_status status = avic_knxnetip_decode(datagram, (size_t)received, &packet);
+    if (status != AVIC_KNX_OK || packet.service_type != 0x0530u) {
+        *kind = "frame_rejected";
+        return json_pack("{s:s,s:i}", "reason", avic_knx_status_string(status),
+                         "service_type", status == AVIC_KNX_OK ? (int)packet.service_type : -1);
+    }
+    status = avic_knx_cemi_decode(packet.body, packet.body_length, &cemi);
+    if (status != AVIC_KNX_OK) {
+        *kind = "frame_rejected";
+        return json_pack("{s:s}", "reason", avic_knx_status_string(status));
+    }
+    char peer_text[INET_ADDRSTRLEN] = {0};
+    (void)inet_ntop(AF_INET, &peer.sin_addr, peer_text, sizeof(peer_text));
+    *kind = "telegram";
+    return make_telegram_payload(worker, &cemi, peer_text);
+}
+
+static json_t *poll_tunneling(worker_t *worker, unsigned timeout_ms, const char **kind)
+{
+    avic_knx_cemi_view cemi;
+    char source_ip[16] = {0};
+    int duplicate = 0;
+    int result = avic_knx_tunnel_poll(&worker->tunnel, timeout_ms, &cemi, source_ip, &duplicate);
+    if (result == 0) {
+        if (duplicate) {
+            *kind = "duplicate_frame";
+            return json_pack("{s:s}", "disposition", "ACKED_NOT_REPUBLISHED");
+        }
+        *kind = "poll_timeout";
+        return json_pack("{s:i}", "timeout_ms", (int)timeout_ms);
+    }
+    if (result < 0) {
+        *kind = "poll_error";
+        return error_payload("TUNNEL_FRAME_REJECTED",
+            "KNX tunneling frame failed peer, channel, sequence or cEMI validation");
+    }
     *kind = "telegram";
     return make_telegram_payload(worker, &cemi, source_ip);
+}
+
 static int process(worker_t *worker, json_t *request, int *exit_after)
 {
     const char *kind = strval(request, "kind");
