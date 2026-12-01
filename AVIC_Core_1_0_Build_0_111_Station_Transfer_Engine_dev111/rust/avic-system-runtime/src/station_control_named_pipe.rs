@@ -1379,7 +1379,9 @@ mod tests {
         let client = service.client();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
-        let join = thread::spawn(move || server.run_legacy_for_tests(client, server_shutdown).unwrap());
+        let join = thread::spawn(move || {
+            server.run_legacy_for_tests(client, server_shutdown).unwrap()
+        });
 
         match open_pipe(&name) {
             Ok(mut pipe) => {
