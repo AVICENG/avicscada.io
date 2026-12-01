@@ -775,7 +775,7 @@ jobs:
               "native-workers/bacnet-c-worker/src/main.c": ("valid_stop_payload", "validate_v1_request"),
               "native-workers/knx-c-worker/src/main.c": ("valid_stop_payload", "validate_v1_request"),
               "native-workers/mqtt-c-worker/src/main.c": ("valid_stop_payload", "validate_v1_request"),
-              "native-workers/snmp-c-worker/src/main.c": ("exact_stop_payload", "validate_request"),
+              "native-workers/snmp-c-worker/src/main.c": ("exact_stop_payload", "valid_request_envelope"),
           }
           for relative, (stop_validator, envelope_validator) in worker_stop_specs.items():
               main_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111") / relative
