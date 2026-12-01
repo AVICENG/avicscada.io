@@ -114,6 +114,12 @@ impl StationControlUdsClient {
 /// deadline. UnixStream::connect is intentionally avoided because it can block
 /// before the authenticated exchange's I/O deadline is installed.
 fn connect_unix_stream_until(path: &std::path::Path, deadline: Instant) -> io::Result<UnixStream> {
+    if Instant::now() >= deadline {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Station UDS connect deadline exceeded before socket creation",
+        ));
+    }
     let path_bytes = path.as_os_str().as_bytes();
     let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
     if path_bytes.is_empty() || path_bytes.len() >= address.sun_path.len() {
@@ -714,6 +720,13 @@ impl Write for DeadlineUnixStream<'_> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn uds_nonblocking_connect_rejects_an_expired_absolute_deadline() {
+        let path = std::env::temp_dir().join("avic-uds-expired-deadline.sock");
+        let error = connect_unix_stream_until(&path, Instant::now()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
 
     #[test]
     fn supervisor_uds_client_rejects_unallowlisted_server_before_handshake() {
