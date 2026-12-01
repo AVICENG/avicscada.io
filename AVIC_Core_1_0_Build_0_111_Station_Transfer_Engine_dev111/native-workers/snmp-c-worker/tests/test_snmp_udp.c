@@ -122,6 +122,7 @@ int main(void) {
     test_thread thread;
 #endif
     memset(&transport, 0, sizeof(transport));
+    avic_snmp_udp_init(&transport);
     memset(&server, 0, sizeof(server));
     assert(avic_snmp_build_get_v2c("public", 42, &oid, request,
                                    sizeof(request), &request_length) == AVIC_SNMP_OK);
@@ -143,6 +144,8 @@ int main(void) {
 #endif
     assert(avic_snmp_udp_open(&transport, "127.0.0.1", server.port, 100u) ==
            AVIC_SNMP_UDP_OK);
+    assert(avic_snmp_udp_open(&transport, "127.0.0.1", server.port, 100u) ==
+           AVIC_SNMP_UDP_INVALID_ARGUMENT);
     assert(avic_snmp_udp_exchange(&transport, request, request_length,
                                   response, sizeof(response),
                                   &response_length) == AVIC_SNMP_UDP_OK);
