@@ -1828,7 +1828,11 @@ impl WorkerSupervisor {
                     .last_stop_outcome
                     .unwrap_or(WorkerStopOutcome::AlreadyStopped);
                 let status = status_from(
-                    id, WorkerState::Stopped, None, worker.restart_count, worker.last_exit,
+                    id,
+                    WorkerState::Stopped,
+                    None,
+                    worker.restart_count,
+                    worker.last_exit,
                 );
                 return Ok((status, outcome));
             }
@@ -1934,7 +1938,8 @@ impl WorkerSupervisor {
                 WorkerStopOutcome::AckedProcessExitTimeoutForced,
             )?,
             (false, Some(exit)) => {
-                let outcome = forced_outcome.unwrap_or(WorkerStopOutcome::ProcessExitedBeforeAck);
+                let outcome =
+                    forced_outcome.unwrap_or(WorkerStopOutcome::ProcessExitedBeforeAck);
                 worker.complete_stop(exit, outcome)?;
                 outcome
             }
