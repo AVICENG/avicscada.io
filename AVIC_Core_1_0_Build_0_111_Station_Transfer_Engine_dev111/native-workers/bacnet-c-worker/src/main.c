@@ -124,6 +124,15 @@ static int uuid_ok(const char *s) {
     }
     return 1;
 }
+static int valid_stop_payload(json_t *payload, const char **attempt) {
+    json_t *version = json_object_get(payload, "stop_version");
+    json_t *id = json_object_get(payload, "lifecycle_attempt_id");
+    if (!json_is_object(payload) || json_object_size(payload) != 2 ||
+        !json_is_integer(version) || json_integer_value(version) != 1 ||
+        !json_is_string(id) || !uuid_ok(json_string_value(id))) return 0;
+    *attempt = json_string_value(id);
+    return 1;
+}
 static int secret_key(const char *key) {
     char k[96]; size_t n=0;
     for (const char *p=key; *p && n<sizeof(k)-1; ++p)
@@ -349,7 +358,14 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read(w,p,&out_kind);
-    } else if(!strcmp(kind,"stop")){if(w->started)stop_stack(w);w->started=0;out_kind="status";out=json_pack("{s:s,s:b}","state","STOPPED","write_supported",0);}
+    } else if(!strcmp(kind,"stop")){
+        const char *attempt = NULL;
+        if (!valid_stop_payload(p, &attempt)) return 0;
+        if(w->started)stop_stack(w);
+        w->started=0;out_kind="stop_ack";
+        out=json_pack("{s:i,s:s}","stop_version",1,"lifecycle_attempt_id",attempt);
+        *exit_after=1;
+    }
     else if(!strcmp(kind,"get_status")){out_kind="status";out=json_pack("{s:s,s:b,s:b}","state",w->started?"RUNNING":"STOPPED","configured",w->configured,"write_supported",0);}
     else if(!strcmp(kind,"shutdown")){if(w->started)stop_stack(w);w->started=0;*exit_after=1;out_kind="status";out=json_pack("{s:s,s:b}","state","STOPPED","shutdown",1);}
     else if(!strcmp(kind,"write")||!strcmp(kind,"write_point"))out=error_payload("WRITE_DISABLED","BACnet C Worker v1 is read-only");
