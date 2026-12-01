@@ -82,7 +82,7 @@ def main() -> int:
             probe.bind(("127.0.0.1", 0))
             local_port = probe.getsockname()[1]
         configured = exchange(process, 3, "configure",
-            {"mode": "routing", "local_port": local_port}, scope)
+            {"mode": "routing", "local_port": local_port, "bindings": [{"point_id": "knx-p1", "group_address": 2, "dpt": "1.001"}]}, scope)
         if require(configured, "configured").get("mode") != "routing":
             raise RuntimeError("KNX routing configuration was not accepted")
         started = exchange(process, 4, "start", {}, scope)
@@ -100,8 +100,10 @@ def main() -> int:
             sender.sendto(telegram, ("224.0.23.12", local_port))
         event = exchange(process, 5, "poll", {"timeout_ms": 1500}, scope)
         event_payload = require(event, "telegram")
-        if event_payload.get("destination_address") != 2 or event_payload.get("tpdu_hex") != "0081":
-            raise RuntimeError(f"KNX multicast telegram was not decoded as expected: {event_payload!r}")
+        if (event_payload.get("destination_address") != 2 or event_payload.get("tpdu_hex") != "0081"
+                or event_payload.get("point_id") != "knx-p1" or event_payload.get("quality") != "GOOD"
+                or event_payload.get("value") is not True):
+            raise RuntimeError(f"KNX multicast telegram/typed point was not decoded as expected: {event_payload!r}")
 
         stopped = exchange(process, 6, "stop", {}, scope)
         if require(stopped, "status").get("state") != "STOPPED":
