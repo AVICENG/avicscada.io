@@ -16,6 +16,7 @@ pub mod host_control_uds;
 pub mod ipc;
 pub mod lifecycle;
 mod process_host;
+pub mod point_value_v2;
 pub mod station_ingress;
 pub mod station_runtime;
 pub mod worker_contract;
