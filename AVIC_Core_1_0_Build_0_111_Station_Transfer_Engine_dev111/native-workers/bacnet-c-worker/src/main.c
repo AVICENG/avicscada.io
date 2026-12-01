@@ -244,7 +244,7 @@ static json_t *response(worker_t *w,json_t *request,const char *kind,json_t *pay
     json_object_set_new(r,"kind",json_string(kind));
     json_object_set_new(r,"sequence",json_integer((json_int_t)++w->outgoing_sequence));
     char stamp[32];
-    if(!utc_now(stamp)){json_decref(r);return NULL;}
+    if(!utc_now(stamp)){json_decref(r);if(payload)json_decref(payload);return NULL;}
     json_object_set_new(r,"sent_at",json_string(stamp));
     json_object_set_new(r,"correlation_id",json_deep_copy(json_object_get(request,"message_id")));
     json_object_set_new(r,"payload",payload); return r;
