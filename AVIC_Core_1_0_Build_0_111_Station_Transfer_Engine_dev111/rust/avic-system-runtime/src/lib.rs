@@ -3322,7 +3322,7 @@ sys.stdout.buffer.flush()
         assert!(!supervisor.quarantined_spawns.contains_key(id));
 
         supervisor.start(fixture_spec(id, false)).unwrap();
-        supervisor.stop(id).unwrap();
+        supervisor.force_stop_for_test(id).unwrap();
     }
 
     #[cfg(any(target_os = "linux", windows))]
