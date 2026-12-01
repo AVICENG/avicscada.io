@@ -10,13 +10,11 @@
 
 ## 2. Выбранная техническая линия
 
-Рассматривать **c-ares** как единый кроссплатформенный асинхронный DNS backend для Windows и Linux. До добавления зависимости требуется подтвердить:
-- доступность и поддерживаемую версию пакета на обеих CI-платформах;
-- точные CMake imported target / pkg-config имя;
-- лицензию, ABI и статическую/динамическую поставку;
-- корректную обработку IPv4/IPv6 и системной DNS-конфигурации;
-- cancel/drain semantics и корректное освобождение callback context;
-- работу с monotonic deadline и ограниченным числом sockets/queries.
+Рассматривать **c-ares** как единый кроссплатформенный асинхронный DNS backend для Windows и Linux. Предварительный dependency audit подтверждает кроссплатформенную доступность c-ares и MIT license в vcpkg; vcpkg listing показывает 1.34.8. Ubuntu package index показывает разные версии по релизам (например, Noble 1.27.0 и Resolute 1.34.6), поэтому системный пакет не гарантирует одинаковый API/поведение между CI образами. Для воспроизводимости требуется единая закреплённая upstream версия c-ares для Windows/Linux (предпочтительно pinned source archive + SHA-256 либо проверенный vcpkg overlay/manifest), а не плавающий пакет ОС. Точный CMake target/pkg-config контракт ещё нужно подтвердить на выбранном pinned release до изменения CMake.
+
+Режим интеграции: **один владеющий transport task, без c-ares event thread**. Канал, запросы, `ares_process_fd` и callbacks обслуживаются только этим task. Это исключает cross-thread callback race и позволяет использовать фиксированный socket set. Event loop получает ограниченный список sockets через c-ares API, обрабатывает только готовые события и ближайший timeout; максимум активных DNS queries = 1 на Worker. Callback копирует ограниченный список адресов в request-owned fixed buffer, освобождает c-ares result и не вызывает c-ares повторно, не создаёт sockets и не запускает retry.
+
+Документация c-ares подтверждает, что `ares_getaddrinfo()` асинхронен и callback завершается при обработке событий; `ares_cancel()` отменяет запросы канала и вызывает callbacks с `ARES_ECANCELLED`. В выбранном однопоточном режиме cancel/drain выполняется тем же владельцем канала; callback должен быть reentrancy-free. Нельзя включать `ARES_OPT_EVENT_THREAD` без отдельного ADR и межпоточного контракта.
 
 Не вводить разные resolver реализации для Windows/Linux без отдельного ADR. Не использовать собственные DNS UDP/TCP пакеты и не реализовывать частичный DNS parser.
 
@@ -78,4 +76,4 @@
 
 ## 8. Текущий статус и следующий шаг
 
-Сейчас DNS по-прежнему синхронный в `avic_snmp_udp_open()`. Production polling task не реализован. Следующая реализация должна начаться с dependency/license/CI audit c-ares, затем отдельного resolver module и его state-machine tests; только после этого transport open будет переведён на async API. До завершения этого этапа SNMP C Worker остаётся foundation, не operational-ready.
+Сейчас DNS по-прежнему синхронный в `avic_snmp_udp_open()`. Production polling task не реализован. Предварительный аудит: c-ares — MIT; vcpkg предоставляет 1.34.8 и поддерживает Windows triplets; Ubuntu package index показывает отличающиеся версии по релизам, поэтому pinning обязателен. `ares_getaddrinfo` и `ares_cancel` дают нужную асинхронную модель, но конкретная pinned версия и CMake linkage ещё не зафиксированы. Следующая реализация: закрепить upstream c-ares release и SHA-256, подтвердить CMake target на обеих CI платформах, затем отдельный single-owner resolver module и state-machine tests; только после этого transport open будет переведён на async API. До завершения этого этапа SNMP C Worker остаётся foundation, не operational-ready.
