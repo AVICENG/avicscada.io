@@ -16,7 +16,7 @@ enum avic_worker_frame_kind {
     AVIC_WORKER_HELLO = 1,
     AVIC_WORKER_READY = 2,
     AVIC_WORKER_TELEMETRY_BATCH = 3,
-    AVIC_WORKER_HEARTBEAT = 4,
+    /* Kind 4 reserved: process heartbeat uses the Supervisor-owned lifecycle control stream. */
     AVIC_WORKER_ACK = 5,
     AVIC_WORKER_NACK = 6
 };

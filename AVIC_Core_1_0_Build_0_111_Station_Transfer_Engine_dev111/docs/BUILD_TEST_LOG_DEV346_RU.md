@@ -577,3 +577,15 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Теперь добавление нового варианта enum блокирует сборку до явного выбора retry/quarantine semantics. Это fail-closed policy и обязательная защита от незаметного изменения поведения.
 - Изменение ограничено Worker telemetry ingress; Host Control, Supervisor ownership, Command/OWN и Station Protocol не затронуты.
 - Новый exact-head Rust Linux/Windows, Clippy/rustfmt, C SDK и Core CI должен быть проверен отдельно; до завершения не заявлять PASS для нового HEAD.
+
+
+## DEV348 — Heartbeat ownership / Worker Data Plane v1 alignment (01.12.2026)
+
+- Decision: process heartbeat is owned only by Rust Supervisor via its Worker lifecycle control stream, distinct from Python Core ↔ Supervisor Host Control IPC and Worker Data Plane. Worker Data Plane v1 no longer defines a HEARTBEAT message; wire kind 4 is reserved and rejected as UnknownKind in Rust and C SDK.
+- Worker frame sequence v1 is now telemetry-only. `WorkerSessionGuard` explicitly rejects non-`TELEMETRY_BATCH` frames before sequence preview/commit.
+- Linux UDS endpoint no longer admits heartbeat frames. Windows Named Pipe endpoint already admitted only TELEMETRY_BATCH and uses the same strict Rust decoder; kind 4 is rejected before session sequence mutation.
+- C SDK kind validation is explicit (HELLO, READY, TELEMETRY_BATCH, ACK, NACK), rather than accepting the full numeric range. The numeric values of remaining kinds are unchanged.
+- Added Rust contract test for reserved kind 4, Rust session test for non-telemetry rejection/no sequence mutation, and C SDK encode/decode tests for reserved kind 4.
+- Updated `WORKER_DATA_PLANE_V1_RU.md` and `WORKER_SEQUENCE_QUALITY_LOSS_CONTRACT_DEV348_RU.md`.
+- This increment does not implement full Quality/Loss Engine, Point Class sampling policy, durable sequence/ACK receipt, WAL/replay, Command Engine/OWN, FBD Scheduler, or Site HA.
+- Exact-head CI is pending; no PASS is claimed until GitHub Actions completes for this implementation branch.

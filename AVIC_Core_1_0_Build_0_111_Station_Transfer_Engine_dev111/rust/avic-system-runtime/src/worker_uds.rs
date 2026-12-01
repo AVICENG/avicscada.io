@@ -223,10 +223,7 @@ impl WorkerUdsEndpoint {
                 actual: parsed.worker_id,
             });
         }
-        if !matches!(
-            parsed.kind,
-            WorkerFrameKind::TelemetryBatch | WorkerFrameKind::Heartbeat
-        ) {
+        if parsed.kind != WorkerFrameKind::TelemetryBatch {
             return Err(WorkerUdsError::UnsupportedFrameKind);
         }
         let acceptance = self
@@ -618,7 +615,7 @@ mod tests {
         bytes[4..6].copy_from_slice(&WORKER_PROTOCOL_MAJOR.to_be_bytes());
         bytes[6..8].copy_from_slice(&WORKER_PROTOCOL_MINOR.to_be_bytes());
         bytes[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
-        bytes[10..12].copy_from_slice(&4u16.to_be_bytes()); // HEARTBEAT
+        bytes[10..12].copy_from_slice(&3u16.to_be_bytes()); // TELEMETRY_BATCH
         bytes[16..20].copy_from_slice(&0u32.to_be_bytes());
         bytes[20..20 + worker_id.len()].copy_from_slice(worker_id.as_bytes());
         bytes[84..92].copy_from_slice(&1u64.to_be_bytes());
@@ -1136,16 +1133,19 @@ mod tests {
             Duration::from_secs(2),
         )
         .unwrap();
-        let send = |socket: PathBuf| {
+        let send = |socket: PathBuf, correlation_id: u64| {
             thread::spawn(move || {
+                let mut bytes = frame("bacnet-a");
+                bytes[100..108].copy_from_slice(&correlation_id.to_be_bytes());
                 let mut stream = UnixStream::connect(socket).unwrap();
                 use std::io::Write;
-                stream.write_all(&frame("bacnet-a")).unwrap();
+                stream.write_all(&bytes).unwrap();
             })
         };
-        send(path.clone()).join().unwrap();
+        send(path.clone(), 1).join().unwrap();
         assert!(endpoint.receive_one().is_ok());
-        send(path.clone()).join().unwrap();
+        // Same frame sequence with a different correlation is not an exact retry.
+        send(path.clone(), 2).join().unwrap();
         assert!(matches!(
             endpoint.receive_one(),
             Err(WorkerUdsError::Session(

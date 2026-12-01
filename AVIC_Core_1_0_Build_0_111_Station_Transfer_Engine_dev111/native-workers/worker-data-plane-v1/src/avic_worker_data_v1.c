@@ -29,7 +29,9 @@ static uint64_t get_u64(const uint8_t *in) {
     return value;
 }
 static int valid_kind(uint16_t kind) {
-    return kind >= AVIC_WORKER_HELLO && kind <= AVIC_WORKER_NACK;
+    return kind == AVIC_WORKER_HELLO || kind == AVIC_WORKER_READY
+        || kind == AVIC_WORKER_TELEMETRY_BATCH || kind == AVIC_WORKER_ACK
+        || kind == AVIC_WORKER_NACK;
 }
 static int valid_worker_id(const char *id, size_t *length) {
     if (!id || !*id) return 0;
@@ -56,10 +58,10 @@ static avic_worker_frame_status validate_fields(
     if (!valid_worker_id(worker_id, NULL)) return AVIC_WORKER_FRAME_INVALID_WORKER_ID;
     if (kind != AVIC_WORKER_HELLO && generation == 0)
         return AVIC_WORKER_FRAME_INVALID_GENERATION;
-    if ((kind == AVIC_WORKER_TELEMETRY_BATCH || kind == AVIC_WORKER_HEARTBEAT)
-        && sequence == 0) return AVIC_WORKER_FRAME_INVALID_SEQUENCE;
-    if ((kind == AVIC_WORKER_HELLO || kind == AVIC_WORKER_READY
-         || kind == AVIC_WORKER_HEARTBEAT) && payload_length != 0)
+    if (kind == AVIC_WORKER_TELEMETRY_BATCH && sequence == 0)
+        return AVIC_WORKER_FRAME_INVALID_SEQUENCE;
+    if ((kind == AVIC_WORKER_HELLO || kind == AVIC_WORKER_READY)
+        && payload_length != 0)
         return AVIC_WORKER_FRAME_INVALID_MESSAGE_SHAPE;
     if ((kind == AVIC_WORKER_TELEMETRY_BATCH || kind == AVIC_WORKER_ACK
          || kind == AVIC_WORKER_NACK) && correlation == 0)

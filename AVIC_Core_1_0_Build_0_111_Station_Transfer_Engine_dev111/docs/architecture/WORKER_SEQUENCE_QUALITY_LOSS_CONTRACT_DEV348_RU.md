@@ -124,15 +124,15 @@ Freshness deadline нельзя назначать универсально вс
 
 Причины:
 - Worker Data Plane v1 использует bounded one-frame request/response transport, а не постоянно открытую сессию; отдельный heartbeat frame не даёт надёжной независимой гарантии живости.
-- Процессный heartbeat уже принадлежит Rust Supervisor через Host Control / Supervisor watchdog. Дублирование в Station Runtime создало бы два потенциально расходящихся источника process liveness.
+- Процессный heartbeat уже принадлежит Rust Supervisor через свой Worker lifecycle control stream (отдельно от Python Core ↔ Supervisor Host Control IPC и Worker Data Plane). Дублирование в Station Runtime создало бы два потенциально расходящихся источника process liveness.
 - Состояние Data Plane определяется по аутентифицированным соединениям, успешному приёму telemetry, ошибкам/таймаутам транспорта и per-point freshness policy. Оно не подтверждает жизнь процесса само по себе.
 - Point freshness/CommLost остаётся семантикой конкретной точки и её sampling policy, а не глобальным выводом из отсутствия heartbeat frame.
 
 Обязательные границы:
-- Rust Supervisor — единственный владелец process heartbeat, process watchdog, restart и lifecycle.
+- Rust Supervisor — единственный владелец process heartbeat, process watchdog, restart и lifecycle через отдельный Worker lifecycle control stream; он не смешивается с telemetry Data Plane и Python Host Control IPC.
 - Rust Station Runtime — владелец Data Plane ingress и Point/Signal freshness/quality, но не process lifecycle.
 - Worker frame sequence v1 относится только к `TELEMETRY_BATCH`.
-- HELLO/READY/lifecycle handshakes не должны обходить Host Control/Registry authority; их дальнейшее wire usage определяется отдельным версионированным contract.
+- HELLO/READY/lifecycle handshakes не должны обходить Supervisor Worker Registry и его lifecycle control authority; их дальнейшее wire usage определяется отдельным версионированным contract.
 - Linux UDS и Windows Named Pipe обязаны отклонять kind `4` одинаково до sequence preview/commit и без изменения session state.
 - C SDK и Rust decoder обязаны одинаково считать kind `4` unsupported; ACK/NACK, sequence и generation номера других kinds не меняются.
 
@@ -157,13 +157,13 @@ Freshness deadline нельзя назначать универсально вс
 | Reconnect without valid sample | Не восстанавливать Good |
 | First valid sample after reconnect | Восстановление Quality по фактическому quality источника |
 | Host/Runtime restart | Никаких claims durable sequence receipt до DEV349 |
-| Heartbeat | Поведение определено отдельно и одинаково для Linux/Windows |
+| Reserved kind 4 (former HEARTBEAT) | Reject до sequence preview/commit; одинаково Linux UDS / Windows Named Pipe / C SDK |
 
 ## 10. Изменяемые / неизменяемые компоненты
 
 Потенциально затрагиваются:
 - `worker_session.rs` — gap state/diagnostics;
-- Linux UDS и Windows Named Pipe endpoints — единый frame/heartbeat contract;
+- Linux UDS и Windows Named Pipe endpoints — единый TELEMETRY_BATCH-only Data Plane v1 contract;
 - telemetry decode adapters — quality mapping;
 - Point/Signal Runtime — freshness policy only after Point Class contract exists;
 - per-driver tests and acceptance vectors.
@@ -187,13 +187,21 @@ Freshness deadline нельзя назначать универсально вс
 - Site HA, Witness, fencing физического выхода.
 - Production freshness defaults без утверждённых Point Classes и sampling policy.
 
-## 12. Условие реализации
+## 12. Реализованный объём DEV348 и оставшиеся условия
 
-До изменения кода:
-1. Утвердить семантику frame sequence vs point sequence.
-2. Утвердить Heartbeat ownership and wire behavior.
-3. Утвердить quality mapping table и неизвестные protocol status handling для каждого драйвера.
-4. Добавить Point Class / sampling policy contract, прежде чем трактовать point sequence gap как потерю.
-5. Сверить изменения с ADR и Architecture Change Gate.
+Реализовано в отдельном implementation increment:
+- Worker Data Plane v1 не принимает HEARTBEAT; wire kind 4 зарезервирован и отклоняется Rust decoder и C SDK.
+- Worker frame sequence v1 относится только к TELEMETRY_BATCH.
+- Linux UDS не включает kind 4 в допустимые session frames; Windows Named Pipe использует тот же строгий Rust decoder и принимает только TELEMETRY_BATCH.
+- Process heartbeat остаётся исключительно в Supervisor-owned Worker lifecycle control stream, отдельно от Python Host Control IPC и Worker Data Plane. Отсутствие Data Plane telemetry не может самостоятельно перезапустить процесс и не заменяет watchdog.
+- C SDK, Rust contract и общая документация синхронизированы; добавлены проверки reserved kind 4.
 
-**Статус:** контрактный проект для review; не является реализацией Quality/Loss Engine и не подтверждает production readiness.
+Остаётся вне этого implementation increment:
+1. Полная реализация Quality/Loss Engine и per-point freshness — после утверждения Point Class / sampling policy.
+2. Protocol-specific quality mapping и неизвестные status handling — отдельные vectors для каждого драйвера.
+3. Durable sequence/ACK receipt, WAL, replay after process restart — DEV349.
+4. Production Driver Admission и hardware acceptance — отдельный этап.
+
+Изменения сверены с ADR и не меняют Host Control, Supervisor ownership, Point owner, Command Engine / OWN, Deployment, FBD или Site HA.
+
+**Статус:** DEV348 wire-level Heartbeat inconsistency resolved in code; sequence/quality/loss contract documented. Полная реализация Quality/Loss Engine и production readiness не заявляются.

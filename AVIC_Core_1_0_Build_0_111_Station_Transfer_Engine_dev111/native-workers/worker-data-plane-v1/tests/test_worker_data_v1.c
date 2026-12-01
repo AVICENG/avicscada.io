@@ -98,7 +98,10 @@ static void test_encode_rejects_invalid_inputs(void) {
     fields.message_kind = 99;
     CHECK(avic_worker_frame_encode(output, sizeof(output), &fields, NULL, 0, &written)
           == AVIC_WORKER_FRAME_UNKNOWN_KIND);
-    fields.message_kind = AVIC_WORKER_HEARTBEAT;
+    fields.message_kind = 4; /* reserved process-heartbeat kind */
+    CHECK(avic_worker_frame_encode(output, sizeof(output), &fields, NULL, 0, &written)
+          == AVIC_WORKER_FRAME_UNKNOWN_KIND);
+    fields.message_kind = AVIC_WORKER_READY;
     const uint8_t one_byte = 0x01;
     CHECK(avic_worker_frame_encode(output, sizeof(output), &fields, &one_byte, 1, &written)
           == AVIC_WORKER_FRAME_INVALID_MESSAGE_SHAPE);
@@ -173,9 +176,9 @@ static void test_decode_rejects_malformed_frames(void) {
           == AVIC_WORKER_FRAME_INVALID_MESSAGE_SHAPE);
 
     length = read_hex_fixture(frame, sizeof(frame));
-    frame[11] = AVIC_WORKER_HEARTBEAT;
+    frame[11] = 4; /* reserved process-heartbeat kind */
     CHECK(avic_worker_frame_decode(frame, length, &view)
-          == AVIC_WORKER_FRAME_INVALID_MESSAGE_SHAPE);
+          == AVIC_WORKER_FRAME_UNKNOWN_KIND);
 }
 
 static void test_maximum_payload_and_empty_control_frame(void) {
@@ -196,7 +199,7 @@ static void test_maximum_payload_and_empty_control_frame(void) {
     CHECK(avic_worker_frame_decode(frame, written, &view) == AVIC_WORKER_FRAME_OK);
     CHECK(view.payload_length == AVIC_WORKER_MAX_PAYLOAD_BYTES);
 
-    fields.message_kind = AVIC_WORKER_HEARTBEAT;
+    fields.message_kind = AVIC_WORKER_READY;
     fields.sequence = 2;
     CHECK(avic_worker_frame_encode(frame, AVIC_WORKER_MAX_FRAME_BYTES, &fields,
                                    NULL, 0, &written) == AVIC_WORKER_FRAME_OK);
