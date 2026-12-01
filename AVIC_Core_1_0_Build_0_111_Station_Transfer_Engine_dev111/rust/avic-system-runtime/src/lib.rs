@@ -341,6 +341,7 @@ struct WorkerStopAck {
     stop_correlation_id: Option<String>,
     stop_version: Option<u64>,
     lifecycle_attempt_id: Option<String>,
+    stop_payload_exact: bool,
 }
 
 impl WorkerStopAck {
@@ -352,6 +353,11 @@ impl WorkerStopAck {
             stop_correlation_id: envelope.correlation_id.clone(),
             stop_version: envelope.payload.get("stop_version").and_then(serde_json::Value::as_u64),
             lifecycle_attempt_id: envelope.payload.get("lifecycle_attempt_id").and_then(serde_json::Value::as_str).map(str::to_owned),
+            stop_payload_exact: envelope.payload.as_object().is_some_and(|payload| {
+                payload.len() == 2
+                    && payload.contains_key("stop_version")
+                    && payload.contains_key("lifecycle_attempt_id")
+            }),
         }
     }
 
@@ -366,6 +372,7 @@ impl WorkerStopAck {
             && self.stop_correlation_id.as_deref() == Some(request.stop_correlation_id.as_str())
             && self.stop_version == Some(1)
             && self.lifecycle_attempt_id.as_deref() == Some(request.lifecycle_attempt_id.as_str())
+            && self.stop_payload_exact
             && observed_process_identity == &request.process_identity
     }
 }
@@ -3806,6 +3813,7 @@ mod tests {
             stop_correlation_id: Some("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d8".into()),
             stop_version: Some(1),
             lifecycle_attempt_id: Some(request.lifecycle_attempt_id.clone()),
+            stop_payload_exact: true,
         };
         assert!(!ack.validate_stop_ack_identity(&request, &identity));
     }
@@ -3828,6 +3836,7 @@ mod tests {
             stop_correlation_id: Some(request.stop_correlation_id.clone()),
             stop_version: Some(1),
             lifecycle_attempt_id: Some(request.lifecycle_attempt_id.clone()),
+            stop_payload_exact: true,
         };
         assert!(!ack.validate_stop_ack_identity(&request, &identity));
     }
@@ -3850,6 +3859,7 @@ mod tests {
             stop_correlation_id: Some(request.stop_correlation_id.clone()),
             stop_version: Some(1),
             lifecycle_attempt_id: Some(request.lifecycle_attempt_id.clone()),
+            stop_payload_exact: true,
         };
         let replaced = ProcessIdentity { pid: 42, start_token: 8, executable_sha256: "a".repeat(64) };
         assert!(!ack.validate_stop_ack_identity(&request, &replaced));
@@ -3873,6 +3883,7 @@ mod tests {
             stop_correlation_id: Some(request.stop_correlation_id.clone()),
             stop_version: Some(1),
             lifecycle_attempt_id: Some(request.lifecycle_attempt_id.clone()),
+            stop_payload_exact: true,
         };
         assert!(!ack.validate_stop_ack_identity(&request, &identity));
     }
@@ -3895,6 +3906,7 @@ mod tests {
             stop_correlation_id: Some(request.stop_correlation_id.clone()),
             stop_version: Some(1),
             lifecycle_attempt_id: Some(request.lifecycle_attempt_id.clone()),
+            stop_payload_exact: true,
         };
         let mut wrong_kind = base.clone();
         wrong_kind.kind = "status".into();
@@ -3902,9 +3914,12 @@ mod tests {
         let mut wrong_version = base.clone();
         wrong_version.stop_version = Some(2);
         assert!(!wrong_version.validate_stop_ack_identity(&request, &identity));
-        let mut replayed_attempt = base;
+        let mut replayed_attempt = base.clone();
         replayed_attempt.lifecycle_attempt_id = Some("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d9".into());
         assert!(!replayed_attempt.validate_stop_ack_identity(&request, &identity));
+        let mut extra_payload_field = base;
+        extra_payload_field.stop_payload_exact = false;
+        assert!(!extra_payload_field.validate_stop_ack_identity(&request, &identity));
     }
 
     #[test]
