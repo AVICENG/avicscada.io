@@ -1,0 +1,170 @@
+#include "snmp_udp.h"
+#include <string.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+typedef SOCKET avic_socket;
+#define AVIC_INVALID_SOCKET INVALID_SOCKET
+static int socket_error(void) { return WSAGetLastError(); }
+static void close_socket(avic_socket s) { closesocket(s); }
+#else
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <unistd.h>
+typedef int avic_socket;
+#define AVIC_INVALID_SOCKET (-1)
+static int socket_error(void) { return errno; }
+static void close_socket(avic_socket s) { (void)close(s); }
+#endif
+static avic_socket unpack_socket(const avic_snmp_udp *t) {
+#ifdef _WIN32
+    return (SOCKET)(uintptr_t)t->native_socket;
+#else
+    return (int)t->native_socket;
+#endif
+}
+void avic_snmp_udp_close(avic_snmp_udp *t) {
+    if (!t) return;
+    if (t->open) {
+        close_socket(unpack_socket(t));
+#ifdef _WIN32
+        WSACleanup();
+#endif
+    }
+    t->native_socket = (intptr_t)-1;
+    t->open = 0;
+}
+avic_snmp_udp_status avic_snmp_udp_open(avic_snmp_udp *t, const char *host,
+                                        uint16_t port, uint32_t timeout_ms) {
+    struct addrinfo hints, *list = NULL, *it;
+    char service[6];
+    avic_socket selected = AVIC_INVALID_SOCKET;
+    int gai;
+    if (!t || !host || !*host || strlen(host) > 253u || !port ||
+        timeout_ms < 10u || timeout_ms > 60000u)
+        return AVIC_SNMP_UDP_INVALID_ARGUMENT;
+    t->native_socket = (intptr_t)-1;
+    t->open = 0;
+#ifdef _WIN32
+    {
+        WSADATA data;
+        if (WSAStartup(MAKEWORD(2, 2), &data) != 0)
+            return AVIC_SNMP_UDP_SOCKET_FAILED;
+    }
+#endif
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_protocol = IPPROTO_UDP;
+    (void)snprintf(service, sizeof(service), "%u", (unsigned)port);
+    gai = getaddrinfo(host, service, &hints, &list);
+    if (gai != 0) {
+#ifdef _WIN32
+        WSACleanup();
+#endif
+        return AVIC_SNMP_UDP_RESOLVE_FAILED;
+    }
+    for (it = list; it; it = it->ai_next) {
+        avic_socket s = socket(it->ai_family, it->ai_socktype, it->ai_protocol);
+        if (s == AVIC_INVALID_SOCKET) continue;
+#ifdef _WIN32
+        {
+            DWORD ms = (DWORD)timeout_ms;
+            (void)SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0);
+            if (setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&ms,
+                           (int)sizeof(ms)) != 0 ||
+                setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&ms,
+                           (int)sizeof(ms)) != 0) {
+                close_socket(s);
+                continue;
+            }
+        }
+#else
+        {
+            struct timeval tv;
+            int flags = fcntl(s, F_GETFD);
+            tv.tv_sec = (time_t)(timeout_ms / 1000u);
+            tv.tv_usec = (suseconds_t)((timeout_ms % 1000u) * 1000u);
+            if (flags < 0 || fcntl(s, F_SETFD, flags | FD_CLOEXEC) < 0 ||
+                setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0 ||
+                setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) < 0) {
+                close_socket(s);
+                continue;
+            }
+        }
+#endif
+        /* Connected UDP lets the kernel reject datagrams from other peers. */
+        if (connect(s, it->ai_addr, (int)it->ai_addrlen) == 0) {
+            selected = s;
+            break;
+        }
+        close_socket(s);
+    }
+    freeaddrinfo(list);
+    if (selected == AVIC_INVALID_SOCKET) {
+#ifdef _WIN32
+        WSACleanup();
+#endif
+        return AVIC_SNMP_UDP_SOCKET_FAILED;
+    }
+#ifdef _WIN32
+    t->native_socket = (intptr_t)(uintptr_t)selected;
+#else
+    t->native_socket = (intptr_t)selected;
+#endif
+    t->open = 1;
+    return AVIC_SNMP_UDP_OK;
+}
+avic_snmp_udp_status avic_snmp_udp_exchange(avic_snmp_udp *t,
+                                             const uint8_t *request,
+                                             size_t request_length,
+                                             uint8_t *response,
+                                             size_t response_capacity,
+                                             size_t *response_length) {
+    avic_socket s;
+#ifdef _WIN32
+    int sent, received;
+#else
+    ssize_t sent, received;
+#endif
+    if (!t || !t->open || !request || !request_length || !response ||
+        !response_capacity || !response_length)
+        return AVIC_SNMP_UDP_INVALID_ARGUMENT;
+    *response_length = 0;
+    if (request_length > AVIC_SNMP_UDP_MAX_DATAGRAM ||
+        response_capacity > AVIC_SNMP_UDP_MAX_DATAGRAM)
+        return AVIC_SNMP_UDP_LIMIT_EXCEEDED;
+    s = unpack_socket(t);
+#ifdef _WIN32
+    sent = send(s, (const char *)request, (int)request_length, 0);
+#else
+    sent = send(s, request, request_length, 0);
+#endif
+    if (sent < 0 || (size_t)sent != request_length)
+        return AVIC_SNMP_UDP_IO_ERROR;
+#ifdef _WIN32
+    received = recv(s, (char *)response, (int)response_capacity, 0);
+    if (received == SOCKET_ERROR) {
+        int e = socket_error();
+        return (e == WSAETIMEDOUT || e == WSAEWOULDBLOCK)
+                   ? AVIC_SNMP_UDP_TIMEOUT : AVIC_SNMP_UDP_IO_ERROR;
+    }
+#else
+    received = recv(s, response, response_capacity, 0);
+    if (received < 0) {
+        int e = socket_error();
+        return (e == EAGAIN || e == EWOULDBLOCK || e == EINTR)
+                   ? AVIC_SNMP_UDP_TIMEOUT : AVIC_SNMP_UDP_IO_ERROR;
+    }
+#endif
+    if (received == 0) return AVIC_SNMP_UDP_IO_ERROR;
+    *response_length = (size_t)received;
+    return AVIC_SNMP_UDP_OK;
+}
