@@ -459,7 +459,7 @@ jobs:
                   "try_send(command)",
                   "recv_timeout(timeout)",
                   "pub struct StationRuntimeControlService",
-                  "pub fn start(runtime: StationRuntime)",
+                  "pub fn start(",
                   "pub fn client(",
                   "pub fn shutdown(",
                   "impl Drop for StationRuntimeControlService",
