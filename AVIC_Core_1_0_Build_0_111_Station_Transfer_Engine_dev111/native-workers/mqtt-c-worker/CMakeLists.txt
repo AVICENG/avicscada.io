@@ -17,7 +17,8 @@ set(PAHO_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
 set(PAHO_BUILD_DOCUMENTATION OFF CACHE BOOL "" FORCE)
 set(PAHO_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 set(PAHO_ENABLE_CPACK OFF CACHE BOOL "" FORCE)
-set(PAHO_WITH_SSL OFF CACHE BOOL "" FORCE)
+set(PAHO_WITH_SSL ON CACHE BOOL "" FORCE)
+find_package(OpenSSL REQUIRED)
 FetchContent_Declare(paho_mqtt_c
   GIT_REPOSITORY https://github.com/eclipse-paho/paho.mqtt.c.git
   GIT_TAG v1.3.16 GIT_SHALLOW TRUE)
@@ -37,7 +38,7 @@ if(NOT WIN32)
 endif()
 
 add_executable(avic-mqtt-paho-c-worker src/main.c)
-target_link_libraries(avic-mqtt-paho-c-worker PRIVATE paho-mqtt3a-static jansson)
+target_link_libraries(avic-mqtt-paho-c-worker PRIVATE paho-mqtt3a-static jansson OpenSSL::SSL OpenSSL::Crypto)
 target_include_directories(avic-mqtt-paho-c-worker PRIVATE
   "${jansson_BINARY_DIR}/include"
   "${jansson_SOURCE_DIR}/src")
