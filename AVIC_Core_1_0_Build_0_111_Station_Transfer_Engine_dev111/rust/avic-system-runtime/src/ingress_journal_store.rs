@@ -208,7 +208,7 @@ fn is_lock_contention(error: &io::Error) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[derive(Clone, Copy)]
 enum AppendFailureInjection {
     AfterPartialWrite,
@@ -225,7 +225,7 @@ pub struct IngressJournalFileStore {
     next_commit_index: u64,
     valid_bytes: u64,
     poisoned: bool,
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fail_next_append: Option<AppendFailureInjection>,
 }
 impl std::fmt::Debug for IngressJournalFileStore {
@@ -284,7 +284,7 @@ impl IngressJournalFileStore {
             next_commit_index: 1,
             valid_bytes: 0,
             poisoned: false,
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             fail_next_append: None,
         };
         let recovery = store.recover()?;
@@ -349,7 +349,7 @@ impl IngressJournalFileStore {
         }
         let result = (|| -> io::Result<()> {
             self.file.seek(SeekFrom::Start(self.valid_bytes))?;
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             if let Some(injection) = self.fail_next_append.take() {
                 match injection {
                     AppendFailureInjection::AfterPartialWrite => {
@@ -513,18 +513,13 @@ fn verify_parent_directory(path: &Path) -> Result<(), IngressJournalStoreError> 
     Ok(())
 }
 #[cfg(windows)]
-fn verify_parent_directory(path: &Path) -> Result<(), IngressJournalStoreError> {
-    use std::os::windows::fs::MetadataExt;
-    const REPARSE: u32 = 0x0400;
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let m = std::fs::symlink_metadata(parent)?;
-    if !m.is_dir() || m.file_attributes() & REPARSE != 0 {
-        return Err(IngressJournalStoreError::Security(
-            "parent must be a non-reparse directory".into(),
-        ));
-    }
-    // Service-account ACL verification remains a separate Host/installer acceptance prerequisite.
-    Ok(())
+fn verify_parent_directory(_: &Path) -> Result<(), IngressJournalStoreError> {
+    // DEV349D-3: do not open the Windows WAL until a protected ExpectedHostIdentity
+    // is supplied by Host bootstrap and handle-based owner/DACL/effective-access
+    // verification is implemented. A path/reparse check is not an ACL boundary.
+    Err(IngressJournalStoreError::Security(
+        "Windows WAL is disabled until trusted Host identity and handle-based directory ACL verification are enforced".into(),
+    ))
 }
 #[cfg(not(any(unix, windows)))]
 fn verify_parent_directory(_: &Path) -> Result<(), IngressJournalStoreError> {
@@ -589,16 +584,13 @@ fn verify_open_file(file: &File) -> Result<(), IngressJournalStoreError> {
     Ok(())
 }
 #[cfg(windows)]
-fn verify_open_file(file: &File) -> Result<(), IngressJournalStoreError> {
-    use std::os::windows::fs::MetadataExt;
-    const REPARSE: u32 = 0x0400;
-    let m = file.metadata()?;
-    if !m.is_file() || m.file_attributes() & REPARSE != 0 {
-        return Err(IngressJournalStoreError::Security(
-            "journal must be regular and non-reparse".into(),
-        ));
-    }
-    Ok(())
+fn verify_open_file(_: &File) -> Result<(), IngressJournalStoreError> {
+    // Defense in depth: this path must remain closed until the opened handle's
+    // owner, DACL, ACE inheritance and effective access are checked against the
+    // protected Host identity using the same handle used for WAL I/O.
+    Err(IngressJournalStoreError::Security(
+        "Windows WAL handle security verification is not implemented".into(),
+    ))
 }
 #[cfg(not(any(unix, windows)))]
 fn verify_open_file(_: &File) -> Result<(), IngressJournalStoreError> {
@@ -651,6 +643,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
     fn open_store(
         path: &Path,
         station_id: &str,
@@ -718,6 +711,7 @@ mod tests {
         ));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn creates_appends_and_recovers_after_reopen() {
         let d = dir();
@@ -735,6 +729,7 @@ mod tests {
         drop(_s);
         std::fs::remove_dir_all(d).unwrap();
     }
+    #[cfg(not(windows))]
     #[test]
     fn exclusive_lock_child_process_holds_file() {
         let Ok(path) = std::env::var("AVIC_WAL_LOCK_CHILD_PATH") else {
@@ -754,6 +749,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn exclusive_lock_rejects_second_process() {
         use std::process::Command;
@@ -798,6 +794,7 @@ mod tests {
         drop(store);
         std::fs::remove_dir_all(d).unwrap();
     }
+    #[cfg(not(windows))]
     #[test]
     fn abrupt_writer_process_exit_releases_station_wal_lock() {
         use std::process::Command;
@@ -841,6 +838,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn incomplete_tail_is_truncated_to_last_valid_boundary() {
         let d = dir();
@@ -864,6 +862,7 @@ mod tests {
         drop(_s);
         std::fs::remove_dir_all(d).unwrap();
     }
+    #[cfg(not(windows))]
     #[test]
     fn complete_corruption_fails_closed_without_modifying_file() {
         let d = dir();
@@ -884,6 +883,7 @@ mod tests {
         assert_eq!(std::fs::read(&p).unwrap(), before);
         std::fs::remove_dir_all(d).unwrap();
     }
+    #[cfg(not(windows))]
     #[test]
     fn middle_record_corruption_is_not_skipped_or_repaired() {
         let d = dir();
@@ -920,6 +920,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn append_rejects_foreign_station_record_without_advancing_store() {
         let d = dir();
@@ -938,6 +939,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn station_mismatch_and_limits_are_rejected() {
         let d = dir();
@@ -951,6 +953,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn truncated_initial_header_fails_closed_without_modifying_file() {
         let d = dir();
@@ -1019,6 +1022,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn partial_write_failure_poisons_handle_and_recovery_discards_torn_tail() {
         let d = dir();
@@ -1047,6 +1051,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn sync_failure_poisons_handle_and_does_not_return_append_success() {
         let d = dir();
@@ -1072,6 +1077,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn record_count_limit_stops_append_without_poisoning_store() {
         let d = dir();
@@ -1103,7 +1109,23 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn refuses_preprovisioned_windows_wal_until_identity_acl_enforcement_exists() {
+        let d = dir();
+        let p = d.join("preprovisioned.wal");
+        std::fs::write(&p, b"installer-provisioned").unwrap();
+        let before = std::fs::read(&p).unwrap();
+        assert!(matches!(
+            IngressJournalFileStore::open(&p, "station-a", limits()),
+            Err(IngressJournalStoreError::Security(_))
+        ));
+        assert_eq!(std::fs::read(&p).unwrap(), before);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
     #[cfg(unix)]
+    #[cfg(not(windows))]
     #[test]
     fn rejects_symlink_and_permissive_existing_file() {
         use std::os::unix::fs::{symlink, PermissionsExt};
