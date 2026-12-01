@@ -1,4 +1,5 @@
 #include "snmp_udp.h"
+#include "snmp_ber.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -76,7 +77,8 @@ static THREAD_RETURN server_main(void *arg) {
 #endif
         if (n <= 0) break;
         if (stage == 0) {
-            const uint8_t reply[] = {0x30u, 0x03u, 0x02u};
+            const uint8_t reply[] = {0x30,0x2d,0x02,0x01,0x01,0x04,0x06,'p','u','b','l','i','c',0xa2,0x20,0x02,0x01,0x2a,0x02,0x01,0x00,0x02,0x01,0x00,0x30,0x15,0x30,0x13,0x06,0x08,0x2b,0x06,0x01,0x02,0x01,0x01,0x03,0x00,0x43,0x07,1,2,3,4,5,6,7};
+            if (n < 2 || buf[0] != 0x30u) break;
 #ifdef _WIN32
             (void)sendto(s, (const char *)reply, (int)sizeof(reply), 0,
                          (struct sockaddr *)&peer, peer_len);
@@ -107,8 +109,10 @@ static THREAD_RETURN server_main(void *arg) {
 int main(void) {
     avic_snmp_udp transport;
     server_state server;
-    uint8_t request[3] = {0x30u, 0x01u, 0x00u}, response[16];
-    size_t response_length = 0;
+    avic_snmp_oid oid = {{1,3,6,1,2,1,1,3,0},9};
+    avic_snmp_response decoded;
+    uint8_t request[2048], response[256];
+    size_t request_length = 0, response_length = 0;
 #ifdef _WIN32
     WSADATA data;
     test_thread thread;
@@ -118,6 +122,9 @@ int main(void) {
 #endif
     memset(&transport, 0, sizeof(transport));
     memset(&server, 0, sizeof(server));
+    assert(avic_snmp_build_get_v2c("public", 42, &oid, request,
+                                   sizeof(request), &request_length) == AVIC_SNMP_OK);
+    assert(request_length > 20u && request[0] == 0x30u);
     assert(avic_snmp_udp_open(NULL, "127.0.0.1", 161u, 100u) ==
            AVIC_SNMP_UDP_INVALID_ARGUMENT);
     assert(avic_snmp_udp_open(&transport, NULL, 161u, 100u) ==
@@ -135,10 +142,13 @@ int main(void) {
 #endif
     assert(avic_snmp_udp_open(&transport, "127.0.0.1", server.port, 100u) ==
            AVIC_SNMP_UDP_OK);
-    assert(avic_snmp_udp_exchange(&transport, request, sizeof(request),
+    assert(avic_snmp_udp_exchange(&transport, request, request_length,
                                   response, sizeof(response),
                                   &response_length) == AVIC_SNMP_UDP_OK);
-    assert(response_length == 3u && response[0] == 0x30u);
+    memset(&decoded, 0, sizeof(decoded));
+    assert(avic_snmp_decode_response_v2c(response, response_length, "public",
+                                         42, &oid, &decoded) == AVIC_SNMP_OK);
+    assert(decoded.value_tag == 0x43u && decoded.value_length == 7u);
     assert(avic_snmp_udp_exchange(&transport, request, sizeof(request),
                                   response, sizeof(response),
                                   &response_length) == AVIC_SNMP_UDP_TIMEOUT);
