@@ -325,15 +325,19 @@ pub struct ProvisionedStationControlCredentialProvider {
     epoch_source: Arc<dyn SupervisorEpochSource>,
 }
 
+const MAX_PROVISIONED_STATION_CONTROL_CREDENTIALS: usize = 1024;
+
 impl ProvisionedStationControlCredentialProvider {
     pub fn new(
         provisions: Vec<ProvisionedStationControlCredential>,
         epoch_source: Arc<dyn SupervisorEpochSource>,
     ) -> io::Result<Self> {
-        if provisions.is_empty() {
+        if provisions.is_empty()
+            || provisions.len() > MAX_PROVISIONED_STATION_CONTROL_CREDENTIALS
+        {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "at least one provisioned Station Control credential is required",
+                "provisioned Station Control credential count is outside 1..=1024",
             ));
         }
         let mut entries = std::collections::BTreeMap::new();
@@ -676,6 +680,25 @@ mod tests {
                 .err()
                 .unwrap()
                 .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn provisioned_provider_fails_closed_when_supervisor_epoch_source_is_unavailable() {
+        let epoch_source: Arc<dyn SupervisorEpochSource> = Arc::new(|| Ok(0));
+        let provision = ProvisionedStationControlCredential::new(
+            "key-auth-test".into(),
+            provisioned_context(),
+            [0x55; 32],
+            vec![0x5a; 32],
+        )
+        .unwrap();
+        let provider =
+            ProvisionedStationControlCredentialProvider::new(vec![provision], epoch_source)
+                .unwrap();
+        assert_eq!(
+            provider.resolve("key-auth-test", &context(9)).err().unwrap().kind(),
             io::ErrorKind::PermissionDenied
         );
     }
