@@ -43,16 +43,16 @@ avic_snmp_status avic_snmp_message_decode(const uint8_t *p,size_t n,avic_snmp_me
  out->varbind_list.ptr=list.value; out->varbind_list.length=list.length; return AVIC_SNMP_OK;
 }
 avic_snmp_status avic_snmp_oid_decode(const uint8_t *p,size_t n,avic_snmp_oid *out) {
- tlv t; avic_snmp_status s; size_t i=0; uint64_t value=0; int first=1;
+ tlv t; avic_snmp_status s; size_t i=0; uint64_t value=0; int first=1, continuing=0;
  if(!p||!out) return AVIC_SNMP_INVALID_ARGUMENT;
  s=read_tlv(p,n,&t); if(s!=AVIC_SNMP_OK) return s; if(t.tag!=0x06||t.total!=n||t.length==0) return AVIC_SNMP_BAD_OID;
  out->count=0;
- while(i<t.length) { uint8_t b=t.value[i++]; if(value>(UINT32_MAX>>7)) return AVIC_SNMP_BAD_OID; value=(value<<7)|(b&0x7fu);
+ while(i<t.length) { uint8_t b=t.value[i++]; if(!continuing && b==0x80u) return AVIC_SNMP_BAD_OID; if(value>(UINT32_MAX>>7)) return AVIC_SNMP_BAD_OID; value=(value<<7)|(b&0x7fu); continuing=(b&0x80u)!=0;
   if(!(b&0x80u)) { if(first) { uint32_t a=value<40?0u:(value<80?1u:2u); uint32_t second=(uint32_t)(value-(uint64_t)a*40u); out->arcs[out->count++]=a; out->arcs[out->count++]=second; first=0; }
    else { if(out->count>=AVIC_SNMP_MAX_OID_ARCS) return AVIC_SNMP_BAD_OID; out->arcs[out->count++]=(uint32_t)value; } value=0;
   }
  }
- return value==0?AVIC_SNMP_OK:AVIC_SNMP_BAD_OID;
+ return continuing?AVIC_SNMP_BAD_OID:AVIC_SNMP_OK;
 }
 avic_snmp_status avic_snmp_value_decode(const uint8_t *p,size_t n,avic_snmp_value *out) {
  tlv t; avic_snmp_status s; if(!out) return AVIC_SNMP_INVALID_ARGUMENT;
