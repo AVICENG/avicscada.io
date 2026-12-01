@@ -192,6 +192,22 @@ avic_knx_status avic_knx_cemi_group_write_encode(uint16_t source_address, uint16
                              output, capacity, written);
 }
 
+avic_knx_status avic_knx_tunneling_ack_decode(const uint8_t *datagram, size_t length,
+                                                avic_knx_tunneling_ack *ack)
+{
+    avic_knxnetip_view packet;
+    avic_knx_status status;
+    if (ack == NULL) return AVIC_KNX_INVALID_ARGUMENT;
+    status = avic_knxnetip_decode(datagram, length, &packet);
+    if (status != AVIC_KNX_OK) return status;
+    if (packet.service_type != 0x0421u) return AVIC_KNX_UNSUPPORTED_SERVICE;
+    if (packet.body_length != 4u || packet.body[2] != 0u) return AVIC_KNX_LENGTH_MISMATCH;
+    ack->channel_id = packet.body[0];
+    ack->sequence = packet.body[1];
+    ack->status = packet.body[3];
+    return AVIC_KNX_OK;
+}
+
 avic_knx_status avic_knx_tunneling_ack_encode(uint8_t channel_id, uint8_t sequence,
                                                uint8_t status, uint8_t *output,
                                                size_t capacity, size_t *written)
