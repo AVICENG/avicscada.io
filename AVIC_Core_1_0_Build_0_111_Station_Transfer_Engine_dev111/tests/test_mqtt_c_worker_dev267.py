@@ -317,7 +317,7 @@ def test_mqtt_paho_c_worker_reconnects_and_resubscribes(tmp_path):
         time.sleep(0.5)  # allow the resubscribe request to be acknowledged
 
         subprocess.run(
-            [publisher, "-h", "localhost", "-p", str(port), "--cafile", str(ca_file),
+            [publisher, "-h", "127.0.0.1", "-p", str(port), "--cafile", str(ca_file),
              "-t", "avic/ci/reconnect", "-q", "1", "-m", '{"value":42.5}'],
             check=True, timeout=5, capture_output=True,
         )
@@ -365,7 +365,7 @@ def test_mqtt_paho_c_worker_mosquitto_to_point_runtime(tmp_path):
         core=SimpleNamespace(point_runtime=runtime),
         driver_instance_id="driver-ci-point-runtime",
         config={
-            "host": "localhost", "port": port, "keepalive": 30,
+            "host": "127.0.0.1", "port": port, "keepalive": 30,
             "client_id": f"avic-ci-{uuid4().hex[:12]}", "protocol": "3.1.1",
             "tls_ca_certs": str(ca_file),
         },
@@ -390,8 +390,8 @@ def test_mqtt_paho_c_worker_mosquitto_to_point_runtime(tmp_path):
                 break
             time.sleep(0.05)
         if not connected:
-            broker_log = os.environ.get("AVIC_MQTT_BROKER_LOG")
-            detail = Path(broker_log).read_text(encoding="utf-8", errors="replace") if broker_log and Path(broker_log).exists() else "broker log unavailable"
+            broker_log = tmp_path / f"mosquitto-{port}.log"
+            detail = broker_log.read_text(encoding="utf-8", errors="replace") if broker_log.exists() else "broker log unavailable"
             raise AssertionError("Paho C Worker did not connect to local Mosquitto: " + repr(adapter.diagnostics()) + "; broker_log=" + detail)
         time.sleep(0.25)
         subprocess.run(
