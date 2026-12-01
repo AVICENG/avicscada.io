@@ -50,12 +50,14 @@ static void test_generation_fence_cancels_old_callback(void) {
 
 int main(void) {
     avic_snmp_cares_resolver resolver;
+    avic_snmp_cares_resolver second_resolver;
     avic_snmp_resolver_token token = {1u, 1u, 1u, UINT64_C(9999999999999)};
     test_result result;
     int i;
     memset(&result, 0, sizeof(result));
     result.resolver = &resolver;
     assert(avic_snmp_cares_resolver_init(&resolver, 1u, 1u) == AVIC_SNMP_CARES_OK);
+    assert(avic_snmp_cares_resolver_init(&second_resolver, 2u, 2u) == AVIC_SNMP_CARES_BUSY);
     assert(avic_snmp_cares_resolver_submit(&resolver, "127.0.0.1", &token,
                                            on_result, &result) == AVIC_SNMP_CARES_OK);
     for (i = 0; i < 4 && !result.called; i++)
@@ -67,6 +69,8 @@ int main(void) {
     assert(result.destroy_during_callback == AVIC_SNMP_CARES_BUSY);
     assert(avic_snmp_cares_resolver_retire(&resolver) == AVIC_SNMP_CARES_OK);
     assert(avic_snmp_cares_resolver_destroy(&resolver) == AVIC_SNMP_CARES_OK);
+    assert(avic_snmp_cares_resolver_init(&second_resolver, 2u, 2u) == AVIC_SNMP_CARES_OK);
+    assert(avic_snmp_cares_resolver_destroy(&second_resolver) == AVIC_SNMP_CARES_OK);
     test_cancel_drains_callback();
     test_generation_fence_cancels_old_callback();
     puts("SNMP c-ares resolver adapter tests passed");

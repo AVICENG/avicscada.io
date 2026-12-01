@@ -426,6 +426,14 @@ jobs:
               if marker not in snmp_cares_test:
                   print(f"SNMP c-ares adapter fault-injection/loopback coverage missing: {marker}")
                   sys.exit(1)
+          for marker in ["callback_dispatching", "g_library_claimed"]:
+              if marker not in snmp_cares_resolver:
+                  print(f"SNMP c-ares adapter missing reentrancy/global lifecycle guard: {marker}")
+                  sys.exit(1)
+          for marker in ["retire_during_callback == AVIC_SNMP_CARES_BUSY", "destroy_during_callback == AVIC_SNMP_CARES_BUSY", "second_resolver", "AVIC_SNMP_CARES_BUSY"]:
+              if marker not in snmp_cares_test:
+                  print(f"SNMP c-ares adapter reentrancy/singleton regression test missing: {marker}")
+                  sys.exit(1)
           for marker in ["snmp-c-ares-resolver-adapter", "avic-snmp-cares-resolver", "c-ares::cares"]:
               if marker not in snmp_udp_cmake:
                   print(f"SNMP c-ares adapter is not compiled/tested/linked: {marker}")

@@ -181,3 +181,6 @@ DEV369F hardening note: resolver socket registry now fails closed if a POSIX des
 
 
 DEV369H callback reentrancy hardening: resolver API calls made from inside the c-ares result callback are rejected until callback dispatch returns; callback context cannot be retired or destroyed reentrantly. The process-global c-ares library lifecycle is guarded so a second resolver instance cannot independently call library init/cleanup while the first owns it. The API remains single-owner-thread by contract. Sanitizer CMake targets are now split so BUILD_TESTING=OFF does not reference test executables that were not created.
+
+
+DEV369H test/gate completion: c-ares is process-global, therefore the Worker enforces exactly one resolver instance per process. Added regression test that a concurrent second instance is rejected and a new instance can be initialized after the first has been fully destroyed. Architecture Gate now checks callback reentrancy guard, process-global lifecycle guard, and corresponding regression assertions.

@@ -43,7 +43,7 @@ typedef struct {
     int socket_overflow;
 } avic_snmp_cares_resolver;
 
-/* All functions and callback delivery belong to one dedicated resolver owner thread. */
+/* One resolver instance per Worker process; all calls/callbacks belong to its dedicated owner thread. */
 avic_snmp_cares_status avic_snmp_cares_resolver_init(
     avic_snmp_cares_resolver *resolver, uint64_t generation, uint64_t epoch);
 avic_snmp_cares_status avic_snmp_cares_resolver_submit(
