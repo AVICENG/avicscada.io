@@ -8,15 +8,21 @@ set(CMAKE_C_EXTENSIONS OFF)
 add_library(avic_worker_data_v1 STATIC src/avic_worker_data_v1.c)
 target_include_directories(avic_worker_data_v1 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
+add_library(avic_worker_payload_v1 STATIC src/avic_worker_payload_v1.c)
+target_include_directories(avic_worker_payload_v1 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(avic_worker_payload_v1 PUBLIC avic_worker_data_v1)
+
 add_library(avic_worker_retry STATIC transport/avic_worker_retry.c)
 target_include_directories(avic_worker_retry PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/transport)
 
 if(MSVC)
   target_compile_options(avic_worker_data_v1 PRIVATE /W4 /WX)
+  target_compile_options(avic_worker_payload_v1 PRIVATE /W4 /WX)
   target_compile_options(avic_worker_retry PRIVATE /W4 /WX)
 else()
   target_compile_options(avic_worker_data_v1 PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  target_compile_options(avic_worker_payload_v1 PRIVATE -Wall -Wextra -Wpedantic -Werror)
   target_compile_options(avic_worker_retry PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
@@ -45,6 +51,15 @@ else()
   target_compile_options(avic_worker_data_v1_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 add_test(NAME avic_worker_data_v1_tests COMMAND avic_worker_data_v1_tests)
+
+add_executable(avic_worker_payload_v1_tests tests/test_worker_payload_v1.c)
+target_link_libraries(avic_worker_payload_v1_tests PRIVATE avic_worker_payload_v1)
+if(MSVC)
+  target_compile_options(avic_worker_payload_v1_tests PRIVATE /W4 /WX)
+else()
+  target_compile_options(avic_worker_payload_v1_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME avic_worker_payload_v1_tests COMMAND avic_worker_payload_v1_tests)
 
 add_executable(avic_worker_retry_tests tests/test_worker_retry.c)
 target_link_libraries(avic_worker_retry_tests PRIVATE avic_worker_retry)
