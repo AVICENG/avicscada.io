@@ -391,7 +391,9 @@ mod tests {
         };
         let bindings = runtime.control_bindings_mut();
         bindings.prepare(descriptor).unwrap();
-        bindings.process_started("session-7", identity.clone()).unwrap();
+        bindings
+            .process_started("session-7", identity.clone())
+            .unwrap();
         bindings.worker_ready("session-7", &identity).unwrap();
         bindings.activate("session-7", 100).unwrap();
 
@@ -418,14 +420,7 @@ mod tests {
             Err(PointPublishError::SessionNotAdmitted)
         );
         runtime
-            .publish_point_from_binding(
-                "session-7",
-                "worker-a",
-                7,
-                101,
-                "space.temp",
-                point(42, 1),
-            )
+            .publish_point_from_binding("session-7", "worker-a", 7, 101, "space.temp", point(42, 1))
             .unwrap();
         assert_eq!(runtime.point_snapshot("space.temp").unwrap().generation, 42);
     }
