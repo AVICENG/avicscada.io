@@ -7,6 +7,7 @@
 pub mod driver_admission;
 mod epoch;
 pub mod host_control;
+pub mod ingress_journal;
 #[cfg(windows)]
 pub mod host_control_named_pipe;
 pub mod host_control_runtime;
