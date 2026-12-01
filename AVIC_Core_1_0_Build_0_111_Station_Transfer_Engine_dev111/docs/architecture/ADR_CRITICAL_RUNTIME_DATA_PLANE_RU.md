@@ -73,7 +73,7 @@ C Worker владеет только конкретным протокольны
 
 ### 2.5 KNX — отдельное Python-исключение
 
-KNX остаётся Python/xknx protocol implementation, но исполняется в отдельном изолированном Python Adapter Host/runner profile. Rust Supervisor владеет его process lifecycle, watchdog, graceful shutdown и recovery, однако KNX не смешивается с Native C Worker Host, C SDK или C Worker restart/fencing policy. Python DriverManager отвечает только за catalog/configuration/inventory и не запускает, не перезапускает и не владеет production driver processes. Python Adapter Host передаёт telemetry напрямую в Rust Station Runtime по binary bounded authenticated Data Plane contract; Supervisor не проксирует payload. In-process KNX adapter внутри Python Core — transitional legacy path, не целевая production архитектура.
+KNX остаётся Python/xknx protocol implementation, но исполняется в отдельном изолированном Python Adapter Host/runner profile с выделенным/pinned venv и явным набором зависимостей. Rust Supervisor владеет его process lifecycle, watchdog, resource limits, graceful shutdown, restart и recovery, однако KNX не смешивается с Native C Worker Host, C SDK или C Worker restart/fencing policy. Python DriverManager отвечает только за catalog/configuration/inventory и не запускает, не перезапускает и не владеет production driver processes. Python Adapter Host передаёт telemetry напрямую в Rust Station Runtime по asynchronous binary bounded authenticated Data Plane contract; Supervisor не проксирует payload. GIL/GC pause, asyncio stall, reconnect/flood или зависание KNX не должны блокировать FBD Scheduler либо соседние C Worker lanes. In-process KNX adapter внутри Python Core — transitional legacy path, не целевая production архитектура.
 
 ## 3. Обязательная языковая политика драйверов
 
@@ -203,7 +203,7 @@ Worker Data Plane v1.0:
 
 - Power loss, process crash, IPC loss, device disconnect и host restart обрабатываются явными lifecycle/recovery state machines.
 - После рестарта Worker получает новое Generation; сообщения старого поколения fenced.
-- Fencing проверяет process identity вместе с Worker ID, Station/Driver scope, Generation и активным epoch/session/sequence; PID сам по себе не доказывает идентичность процесса или право публикации.
+- Fencing проверяет process identity вместе с Worker ID, Station/Driver scope, Artifact ID, Generation и активным epoch/session/sequence; PID сам по себе не доказывает идентичность процесса или право публикации.
 - Station Runtime отвергает stale Generation/epoch/session и sequence regression; Supervisor подтверждает остановку старого process tree до разрешения нового C/Python Adapter Host generation.
 - Serial resource ownership не освобождается, пока завершение старого process tree не подтверждено.
 - Protocol reconnect и process restart — разные состояния; сетевой disconnect сам по себе не всегда требует перезапуска процесса.
