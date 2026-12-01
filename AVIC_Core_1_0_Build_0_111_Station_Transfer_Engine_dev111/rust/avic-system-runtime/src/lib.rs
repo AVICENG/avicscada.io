@@ -1546,7 +1546,15 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
         Err(error) => {
             return Err(SpawnFailure::owned(
                 SupervisorError::Ipc(format!("stdin writer spawn failed: {error}")),
-                QuarantinedSpawn { worker_id: spec.id.clone(), child, containment: Some(containment), writer: None, stdout_reader: None, stderr_drainer: None, observed_exit: None },
+                QuarantinedSpawn {
+                    worker_id: spec.id.clone(),
+                    child,
+                    containment: Some(containment),
+                    writer: None,
+                    stdout_reader: None,
+                    stderr_drainer: None,
+                    observed_exit: None,
+                },
             ))
         }
     };
@@ -1586,7 +1594,15 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
             drop(outbound_sender);
             return Err(SpawnFailure::owned(
                 SupervisorError::Ipc(format!("stdout reader spawn failed: {error}")),
-                QuarantinedSpawn { worker_id: spec.id.clone(), child, containment: Some(containment), writer: Some(writer), stdout_reader: None, stderr_drainer: None, observed_exit: None },
+                QuarantinedSpawn {
+                    worker_id: spec.id.clone(),
+                    child,
+                    containment: Some(containment),
+                    writer: Some(writer),
+                    stdout_reader: None,
+                    stderr_drainer: None,
+                    observed_exit: None,
+                },
             ));
         }
     };
@@ -1621,7 +1637,15 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
             drop(receiver);
             return Err(SpawnFailure::owned(
                 SupervisorError::Ipc(format!("stderr drainer spawn failed: {error}")),
-                QuarantinedSpawn { worker_id: spec.id.clone(), child, containment: Some(containment), writer: Some(writer), stdout_reader: Some(stdout_reader), stderr_drainer: None, observed_exit: None },
+                QuarantinedSpawn {
+                    worker_id: spec.id.clone(),
+                    child,
+                    containment: Some(containment),
+                    writer: Some(writer),
+                    stdout_reader: Some(stdout_reader),
+                    stderr_drainer: None,
+                    observed_exit: None,
+                },
             ));
         }
     };
