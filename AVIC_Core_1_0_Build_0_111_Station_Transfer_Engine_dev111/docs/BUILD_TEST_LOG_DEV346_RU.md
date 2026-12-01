@@ -581,7 +581,7 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 
 ## DEV348 — Heartbeat ownership / Worker Data Plane v1 alignment (01.12.2026)
 
-- Decision: process heartbeat is owned only by Rust Supervisor via Host Control/watchdog. Worker Data Plane v1 no longer defines a HEARTBEAT message; wire kind 4 is reserved and rejected as UnknownKind in Rust and C SDK.
+- Decision: process heartbeat is owned only by Rust Supervisor via its Worker lifecycle control stream, distinct from Python Core ↔ Supervisor Host Control IPC and Worker Data Plane. Worker Data Plane v1 no longer defines a HEARTBEAT message; wire kind 4 is reserved and rejected as UnknownKind in Rust and C SDK.
 - Worker frame sequence v1 is now telemetry-only. `WorkerSessionGuard` explicitly rejects non-`TELEMETRY_BATCH` frames before sequence preview/commit.
 - Linux UDS endpoint no longer admits heartbeat frames. Windows Named Pipe endpoint already admitted only TELEMETRY_BATCH and uses the same strict Rust decoder; kind 4 is rejected before session sequence mutation.
 - C SDK kind validation is explicit (HELLO, READY, TELEMETRY_BATCH, ACK, NACK), rather than accepting the full numeric range. The numeric values of remaining kinds are unchanged.
