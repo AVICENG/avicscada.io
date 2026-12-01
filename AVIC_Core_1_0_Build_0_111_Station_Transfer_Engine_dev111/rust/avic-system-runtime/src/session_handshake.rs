@@ -777,6 +777,7 @@ mod tests {
             "key-7",
             secret(),
             context(),
+            SessionTransport::LinuxUds,
             [0x11; NONCE_BYTES],
         )
         .unwrap();
