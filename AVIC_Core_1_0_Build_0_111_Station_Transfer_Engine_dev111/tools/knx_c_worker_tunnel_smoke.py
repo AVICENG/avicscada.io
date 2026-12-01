@@ -54,6 +54,7 @@ def main() -> int:
     server_errors: list[str] = []
 
     def router() -> None:
+        nonlocal connect_count
         try:
             while not disconnected.is_set():
                 packet, peer = server.recvfrom(65535)
