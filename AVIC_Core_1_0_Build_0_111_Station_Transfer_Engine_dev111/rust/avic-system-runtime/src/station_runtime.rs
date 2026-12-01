@@ -1440,6 +1440,85 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn authenticated_reconnect_rekeys_session_without_resetting_lifecycle_state() {
+        let session_id = "control-session-reconnect";
+        let context = control_session_context(session_id);
+        let first_key = control_session_key(&context);
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime
+            .register_control_session_key(first_key, &context, [0x33; 32])
+            .unwrap();
+        runtime.start().unwrap();
+
+        let first_key = runtime.control_session_keys.get(session_id).unwrap();
+        let prepare = control_frame(
+            &context,
+            ControlMessageType::PrepareBinding,
+            1,
+            1_000u64.to_be_bytes().to_vec(),
+            [0x33; 32],
+            first_key,
+        );
+        assert_eq!(
+            runtime.apply_supervisor_control_frame(session_id, &prepare, 100).unwrap(),
+            RuntimeControlOutcome::BindingPrepared
+        );
+        assert_eq!(
+            runtime.control_bindings.snapshot(session_id).unwrap().state,
+            crate::control_sync::BindingState::Prepared
+        );
+
+        // A fresh mutual handshake produces a different key for the same
+        // provisioned identity. Reconnect may rotate that key but must retain
+        // the existing binding, inbound replay guard and outbound sequence.
+        let replacement_key = crate::session_auth::derive_session_key(
+            "runtime-control-key-v1",
+            &[0x5a; 32],
+            &context,
+            &[0x31; 32],
+            &[0x42; 32],
+        ).unwrap();
+        runtime
+            .register_control_session_key(replacement_key, &context, [0x33; 32])
+            .unwrap();
+        assert_eq!(
+            runtime.control_bindings.snapshot(session_id).unwrap().state,
+            crate::control_sync::BindingState::Prepared
+        );
+        assert!(runtime.control_replay_guards.contains_key(session_id));
+        assert_eq!(
+            runtime.control_outbound_sequences.get(session_id),
+            Some(&0)
+        );
+
+        let replacement = runtime.control_session_keys.get(session_id).unwrap();
+        let stale_frame = control_frame(
+            &context,
+            ControlMessageType::ActivateBinding,
+            2,
+            Vec::new(),
+            [0x33; 32],
+            &control_session_key(&context),
+        );
+        assert_eq!(
+            runtime.apply_supervisor_control_frame(session_id, &stale_frame, 101),
+            Err(RuntimeControlError::InvalidControlFrame)
+        );
+        let fresh_frame = control_frame(
+            &context,
+            ControlMessageType::ActivateBinding,
+            2,
+            Vec::new(),
+            [0x33; 32],
+            replacement,
+        );
+        assert_eq!(
+            runtime.apply_supervisor_control_frame(session_id, &fresh_frame, 101).unwrap(),
+            RuntimeControlOutcome::BindingActive
+        );
+    }
+
     fn process_identity_payload(
         pid: u32,
         start_token: u64,
