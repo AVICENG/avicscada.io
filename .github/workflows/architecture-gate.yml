@@ -131,6 +131,7 @@ jobs:
           critical_event_store = critical_event_store_path.read_text(encoding="utf-8")
           for marker in [
               "FileExt::try_lock_exclusive",
+              "CriticalEventReceiptLevel::DurableCommitted",
               "CRITICAL_EVENT_MAX_JOURNAL_BYTES",
               "scan_journal_bytes",
               "set_len(scan.valid_bytes as u64)",
