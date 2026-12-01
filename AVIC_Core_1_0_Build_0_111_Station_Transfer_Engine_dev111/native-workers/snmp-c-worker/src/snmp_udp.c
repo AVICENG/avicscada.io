@@ -118,7 +118,11 @@ avic_snmp_udp_status avic_snmp_udp_open_resolved(avic_snmp_udp *t, const struct 
 #ifdef _WIN32
     if (WSAStartup(MAKEWORD(2,2),&data)!=0) return AVIC_SNMP_UDP_SOCKET_FAILED;
 #endif
+#ifdef _WIN32
+    selected=WSASocket(target.ss_family,SOCK_DGRAM,IPPROTO_UDP,NULL,0,WSA_FLAG_NO_HANDLE_INHERIT);
+#else
     selected=socket(target.ss_family,SOCK_DGRAM,IPPROTO_UDP);
+#endif
     if (selected==AVIC_INVALID_SOCKET) {
 #ifdef _WIN32
         WSACleanup();
