@@ -511,7 +511,9 @@ mod tests {
 
     #[test]
     fn control_stream_frame_round_trips_and_rejects_truncation_or_oversize() {
-        let frame = envelope().encode_authenticated(&key(), SessionDirection::SupervisorToRuntime).unwrap();
+        let frame = envelope()
+            .encode_authenticated(&key(), SessionDirection::SupervisorToRuntime)
+            .unwrap();
         let mut stream = Vec::new();
         write_control_stream_frame(&mut stream, &frame).unwrap();
         let mut cursor = std::io::Cursor::new(stream);
@@ -550,7 +552,9 @@ mod tests {
     fn session_routing_hint_is_bounded_and_never_replaces_authentication() {
         let key = key();
         let expected = envelope();
-        let frame = expected.encode_authenticated(&key, SessionDirection::SupervisorToRuntime).unwrap();
+        let frame = expected
+            .encode_authenticated(&key, SessionDirection::SupervisorToRuntime)
+            .unwrap();
         assert_eq!(
             ControlEnvelope::peek_session_id(&frame).unwrap(),
             expected.session_id
@@ -563,7 +567,12 @@ mod tests {
             expected.session_id
         );
         assert_eq!(
-            ControlEnvelope::decode_authenticated(&tampered, &key, 1, SessionDirection::SupervisorToRuntime),
+            ControlEnvelope::decode_authenticated(
+                &tampered,
+                &key,
+                1,
+                SessionDirection::SupervisorToRuntime,
+            ),
             Err(ControlProtocolError::InvalidMac)
         );
 
@@ -577,10 +586,18 @@ mod tests {
     fn authenticated_binary_envelope_round_trips() {
         let key = key();
         let expected = envelope();
-        let frame = expected.encode_authenticated(&key, SessionDirection::SupervisorToRuntime).unwrap();
+        let frame = expected
+            .encode_authenticated(&key, SessionDirection::SupervisorToRuntime)
+            .unwrap();
         assert!(frame.len() <= MAX_CONTROL_FRAME_BYTES);
         assert_eq!(
-            ControlEnvelope::decode_authenticated(&frame, &key, 9_999, SessionDirection::SupervisorToRuntime).unwrap(),
+            ControlEnvelope::decode_authenticated(
+                &frame,
+                &key,
+                9_999,
+                SessionDirection::SupervisorToRuntime,
+            )
+            .unwrap(),
             expected
         );
     }
@@ -588,11 +605,18 @@ mod tests {
     #[test]
     fn tampered_identity_or_payload_fails_mac_before_admission() {
         let key = key();
-        let mut frame = envelope().encode_authenticated(&key, SessionDirection::SupervisorToRuntime).unwrap();
+        let mut frame = envelope()
+            .encode_authenticated(&key, SessionDirection::SupervisorToRuntime)
+            .unwrap();
         let payload_index = frame.len() - MAC_BYTES - 1;
         frame[payload_index] ^= 0x01;
         assert_eq!(
-            ControlEnvelope::decode_authenticated(&frame, &key, 1, SessionDirection::SupervisorToRuntime),
+            ControlEnvelope::decode_authenticated(
+                &frame,
+                &key,
+                1,
+                SessionDirection::SupervisorToRuntime,
+            ),
             Err(ControlProtocolError::InvalidMac)
         );
     }
@@ -614,10 +638,17 @@ mod tests {
         const GENERATION_OFFSET: usize = 70;
         frame[GENERATION_OFFSET..GENERATION_OFFSET + 8].copy_from_slice(&43u64.to_be_bytes());
         let body_len = frame.len() - MAC_BYTES;
-        let mac = key.authenticate_frame(SessionDirection::SupervisorToRuntime, &frame[..body_len]).unwrap();
+        let mac = key
+            .authenticate_frame(SessionDirection::SupervisorToRuntime, &frame[..body_len])
+            .unwrap();
         frame[body_len..].copy_from_slice(&mac);
         assert_eq!(
-            ControlEnvelope::decode_authenticated(&frame, &key, 1, SessionDirection::SupervisorToRuntime),
+            ControlEnvelope::decode_authenticated(
+                &frame,
+                &key,
+                1,
+                SessionDirection::SupervisorToRuntime,
+            ),
             Err(ControlProtocolError::SessionContextMismatch)
         );
     }
@@ -655,11 +686,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            ControlEnvelope::decode_authenticated(&frame, &other_key, 1, SessionDirection::SupervisorToRuntime),
+            ControlEnvelope::decode_authenticated(
+                &frame,
+                &other_key,
+                1,
+                SessionDirection::SupervisorToRuntime,
+            ),
             Err(ControlProtocolError::InvalidMac)
         );
         assert_eq!(
-            ControlEnvelope::decode_authenticated(&frame, &key, 10_000, SessionDirection::SupervisorToRuntime),
+            ControlEnvelope::decode_authenticated(
+                &frame,
+                &key,
+                10_000,
+                SessionDirection::SupervisorToRuntime,
+            ),
             Err(ControlProtocolError::DeadlineExpired)
         );
     }
@@ -667,26 +708,47 @@ mod tests {
     #[test]
     fn malformed_length_unknown_type_and_oversized_frame_fail_closed() {
         let key = key();
-        let mut truncated = envelope().encode_authenticated(&key, SessionDirection::SupervisorToRuntime).unwrap();
+        let mut truncated = envelope()
+            .encode_authenticated(&key, SessionDirection::SupervisorToRuntime)
+            .unwrap();
         truncated.truncate(12);
         assert_eq!(
-            ControlEnvelope::decode_authenticated(&truncated, &key, 1, SessionDirection::SupervisorToRuntime),
+            ControlEnvelope::decode_authenticated(
+                &truncated,
+                &key,
+                1,
+                SessionDirection::SupervisorToRuntime,
+            ),
             Err(ControlProtocolError::Truncated)
         );
         assert_eq!(
-            ControlEnvelope::decode_authenticated(&vec![0; MAX_CONTROL_FRAME_BYTES + 1], &key, 1, SessionDirection::SupervisorToRuntime),
+            ControlEnvelope::decode_authenticated(
+                &vec![0; MAX_CONTROL_FRAME_BYTES + 1],
+                &key,
+                1,
+                SessionDirection::SupervisorToRuntime,
+            ),
             Err(ControlProtocolError::FrameTooLarge)
         );
         let mut unknown = envelope();
         unknown.message_type = ControlMessageType::PrepareBinding;
-        let mut frame = unknown.encode_authenticated(&key, SessionDirection::SupervisorToRuntime).unwrap();
+        let mut frame = unknown
+            .encode_authenticated(&key, SessionDirection::SupervisorToRuntime)
+            .unwrap();
         // Message type is encoded immediately after magic and protocol version.
         frame[6..8].copy_from_slice(&u16::MAX.to_be_bytes());
         let body_len = frame.len() - MAC_BYTES;
-        let mac = key.authenticate_frame(SessionDirection::SupervisorToRuntime, &frame[..body_len]).unwrap();
+        let mac = key
+            .authenticate_frame(SessionDirection::SupervisorToRuntime, &frame[..body_len])
+            .unwrap();
         frame[body_len..].copy_from_slice(&mac);
         assert_eq!(
-            ControlEnvelope::decode_authenticated(&frame, &key, 1, SessionDirection::SupervisorToRuntime),
+            ControlEnvelope::decode_authenticated(
+                &frame,
+                &key,
+                1,
+                SessionDirection::SupervisorToRuntime,
+            ),
             Err(ControlProtocolError::UnknownMessageType)
         );
     }
