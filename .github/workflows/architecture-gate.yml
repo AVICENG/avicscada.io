@@ -833,6 +833,8 @@ jobs:
                       depth -= 1
                       if depth == 0: return source_text[opening:offset + 1]
               return ""
+          if "fn stale_stop_ack_is_a_protocol_violation_during_active_stop(" not in supervisor_text or "assert!(is_unrelated_stop_ack(&stale, expected))" not in supervisor_text:
+              missing_runtime_source.append("lib.rs: Rust regression test for stale STOP_ACK quarantine is required")
           stop_ack_body = rust_fn_body(supervisor_text, "fn await_stop_ack(")
           for token in ['envelope.kind == "stop_ack"', "uncorrelated or stale STOP_ACK", "STOP response correlation matched but message kind was not stop_ack"]:
               if token not in stop_ack_body:
