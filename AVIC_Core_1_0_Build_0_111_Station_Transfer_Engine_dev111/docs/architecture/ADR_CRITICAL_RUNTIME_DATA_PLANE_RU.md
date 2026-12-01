@@ -71,9 +71,9 @@ Station Runtime — единственный авторитетный владе
 
 C Worker владеет только конкретным протокольным обменом, сетевыми/serial соединениями, преобразованием протокольных сообщений и ограниченными локальными буферами/диагностикой. Rust Supervisor единолично управляет OS lifecycle этих C Workers. C Worker не владеет Point Runtime, RBAC, лицензированием, командной арбитрацией, WAL или Station Artifact activation.
 
-### 2.5 KNX — отдельное Python-исключение
+### 2.5 KNX Python Adapter Host — isolated exception
 
-KNX остаётся Python/xknx protocol implementation, но исполняется в отдельном изолированном Python Adapter Host/runner profile с выделенным/pinned venv и явным набором зависимостей. Rust Supervisor владеет его process lifecycle, watchdog, resource limits, graceful shutdown, restart и recovery, однако KNX не смешивается с Native C Worker Host, C SDK или C Worker restart/fencing policy. Python DriverManager отвечает только за catalog/configuration/inventory и не запускает, не перезапускает и не владеет production driver processes. Python Adapter Host передаёт telemetry напрямую в Rust Station Runtime по asynchronous binary bounded authenticated Data Plane contract; Supervisor не проксирует payload. GIL/GC pause, asyncio stall, reconnect/flood или зависание KNX не должны блокировать FBD Scheduler либо соседние C Worker lanes. In-process KNX adapter внутри Python Core — transitional legacy path, не целевая production архитектура.
+KNX остаётся Python/xknx protocol implementation, но исполняется в отдельном изолированном Python Adapter Host/runner profile с выделенным/pinned venv и явным набором зависимостей. Rust Supervisor owns its OS process lifecycle, watchdog, resource limits, graceful shutdown, restart and recovery through a dedicated runner profile; KNX is not mixed с Native C Worker Host, C SDK или C Worker restart/fencing policy. Python DriverManager отвечает только за catalog/configuration/inventory и не запускает, не перезапускает и не владеет production driver processes. Python Adapter Host передаёт telemetry напрямую в Rust Station Runtime по asynchronous binary bounded authenticated Data Plane contract; Supervisor не проксирует payload. GIL/GC pause, asyncio stall, reconnect/flood или зависание KNX не должны блокировать FBD Scheduler либо соседние C Worker lanes. In-process KNX adapter внутри Python Core — transitional legacy path, не целевая production архитектура.
 
 ## 3. Обязательная языковая политика драйверов
 
@@ -146,7 +146,8 @@ Worker Data Plane v1.0:
 - Python Core может author/compile/inspect FBD, но не является production execution engine для deployed controller logic.
 - FBD Scheduler не находится в Rust Supervisor и не запускается как независимый конкурирующий scheduler в Python после migration.
 - Каждый FBD block имеет stable Block ID, block type и versioned state schema; Station Artifact фиксирует используемые block versions и dependencies. Добавление/удаление/обновление блока не должно молча ломать существующий проект или менять состояние блоков без явной migration policy.
-- При activate Runtime проверяет совместимость block/state schemas и выполняет только объявленную детерминированную migration; если обязательная migration невозможна, activate отклоняется и активная Generation остаётся неизменной. Таймеры, интеграторы, PID, latch и edge-trigger state нельзя молча сбрасывать.
+- При activate Runtime создаёт FBD state snapshot на commit barrier, проверяет совместимость block/state schemas и выполняет только объявленную детерминированную migration; если обязательная migration невозможна, activate отклоняется и активная Generation остаётся неизменной. Таймеры, интеграторы, PID, latch и edge-trigger state нельзя молча сбрасывать.
+- Кандидатные имена migration policies для реализации: PRESERVE_COMPATIBLE, MIGRATE, RESET_DECLARED. Их точная enum/schema семантика требует отдельной реализации и acceptance; наличие этих названий не объявляет migration engine готовым.
 - HMI/mimic и API читают авторитетный Point Runtime snapshot; любые команды из UI/FBD/API проходят через Command Engine.
 
 ## 6. Command Gateway / Engine — обязательный путь команд
@@ -203,7 +204,7 @@ Worker Data Plane v1.0:
 
 - Power loss, process crash, IPC loss, device disconnect и host restart обрабатываются явными lifecycle/recovery state machines.
 - После рестарта Worker получает новое Generation; сообщения старого поколения fenced.
-- Fencing проверяет process identity вместе с Worker ID, Station/Driver scope, Artifact ID, Generation и активным epoch/session/sequence; PID сам по себе не доказывает идентичность процесса или право публикации.
+- Fencing проверяет process identity вместе с Worker ID, Station/Driver scope, Artifact ID, Generation и monotonic Station/Worker Epoch plus session/sequence; PID сам по себе не доказывает идентичность процесса или право публикации.
 - Station Runtime отвергает stale Generation/epoch/session и sequence regression; Supervisor подтверждает остановку старого process tree до разрешения нового C/Python Adapter Host generation.
 - Serial resource ownership не освобождается, пока завершение старого process tree не подтверждено.
 - Protocol reconnect и process restart — разные состояния; сетевой disconnect сам по себе не всегда требует перезапуска процесса.
