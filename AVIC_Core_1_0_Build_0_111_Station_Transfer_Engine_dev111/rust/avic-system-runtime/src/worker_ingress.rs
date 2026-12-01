@@ -351,7 +351,8 @@ impl WorkerIngressHub {
                         let lane = self.lanes.get_mut(&worker_id).expect("scheduled lane");
                         let removed = lane.queue.pop_front().expect("scheduled head");
                         lane.stats.queued_items = lane.queue.len();
-                        lane.stats.queued_bytes = lane.stats.queued_bytes.saturating_sub(removed.bytes);
+                        lane.stats.queued_bytes =
+                            lane.stats.queued_bytes.saturating_sub(removed.bytes);
                         lane.stats.quarantined = lane.stats.quarantined.saturating_add(1);
                         self.total_items = self.total_items.saturating_sub(1);
                         self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
@@ -368,7 +369,8 @@ impl WorkerIngressHub {
                         WorkerPublishOutcome::Quarantined { worker_id, error }
                     } else {
                         let lane = self.lanes.get_mut(&worker_id).expect("scheduled lane");
-                        lane.stats.quarantine_blocked = lane.stats.quarantine_blocked.saturating_add(1);
+                        lane.stats.quarantine_blocked =
+                            lane.stats.quarantine_blocked.saturating_add(1);
                         lane.stats.rejected_publish = lane.stats.rejected_publish.saturating_add(1);
                         self.round_robin.push_back(worker_id.clone());
                         WorkerPublishOutcome::QuarantineFull { worker_id, error }
@@ -651,7 +653,10 @@ mod tests {
         let quarantined = hub.take_quarantined().unwrap();
         assert_eq!(quarantined.worker_id, "bacnet");
         assert_eq!(quarantined.item.point_id, "b1");
-        assert!(matches!(quarantined.reason, PointPublishError::StaleGeneration { .. }));
+        assert!(matches!(
+            quarantined.reason,
+            PointPublishError::StaleGeneration { .. }
+        ));
         assert_eq!(hub.stats().quarantined_items, 0);
     }
 
@@ -679,13 +684,19 @@ mod tests {
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
         runtime.start().unwrap();
         for sequence in 1..=MAX_QUARANTINE_ITEMS as u64 {
-            hub.enqueue("bacnet", format!("bad-{sequence}"), point("bacnet", 9, sequence)).unwrap();
+            hub.enqueue(
+                "bacnet",
+                format!("bad-{sequence}"),
+                point("bacnet", 9, sequence),
+            )
+            .unwrap();
             assert!(matches!(
                 hub.publish_next(&mut runtime),
                 WorkerPublishOutcome::Quarantined { .. }
             ));
         }
-        hub.enqueue("bacnet", "still-bad", point("bacnet", 9, 2000)).unwrap();
+        hub.enqueue("bacnet", "still-bad", point("bacnet", 9, 2000))
+            .unwrap();
         assert!(matches!(
             hub.publish_next(&mut runtime),
             WorkerPublishOutcome::QuarantineFull { .. }
