@@ -171,8 +171,13 @@ def main() -> int:
                 or event_payload.get("value") is not True):
             raise RuntimeError(f"KNX multicast telegram/typed point was not decoded as expected: {event_payload!r}")
 
+        invalid_stop = exchange(process, 6, "stop", {
+            "stop_version": 1, "lifecycle_attempt_id": str(uuid.uuid4()), "unexpected": True,
+        }, scope)
+        if invalid_stop.get("kind") != "error" or invalid_stop.get("payload", {}).get("code") != "INVALID_STOP":
+            raise RuntimeError("KNX Worker did not reject malformed STOP v1 payload")
         lifecycle_attempt_id = str(uuid.uuid4())
-        stopped = exchange(process, 6, "stop",
+        stopped = exchange(process, 7, "stop",
             {"stop_version": 1, "lifecycle_attempt_id": lifecycle_attempt_id}, scope)
         if stopped.get("kind") != "stop_ack":
             raise RuntimeError(f"KNX Worker did not return STOP_ACK: {stopped!r}")
