@@ -6,6 +6,7 @@
 
 #![cfg(target_os = "linux")]
 
+use crate::session_auth::SessionTransport;
 use crate::station_control_handshake::StationControlAdmission;
 #[cfg(test)]
 use crate::station_control_service::serve_one_control_stream;
@@ -382,7 +383,7 @@ fn connection_worker_authenticated(
                     stream: &mut stream,
                     deadline,
                 };
-                let _ = admission.serve(&mut io, &client, timeout);
+                let _ = admission.serve(&mut io, &client, timeout, SessionTransport::LinuxUds);
             }
             Ok(ConnectionWork::Shutdown) | Err(_) => return,
         }
