@@ -326,6 +326,13 @@ impl CanonicalPointValueV2 {
         {
             return Err(CanonicalPointValueV2Error::InvalidEffectiveQualityCombination);
         }
+        if matches!(
+            self.quality_reason,
+            QualityReason::FreshnessExpired | QualityReason::SubscriptionLeaseExpired
+        ) && self.freshness_state != FreshnessState::Expired
+        {
+            return Err(CanonicalPointValueV2Error::InvalidEffectiveQualityCombination);
+        }
         if self.source_quality == SourceQuality::Unknown
             && self.effective_quality == EffectiveQuality::Good
         {
@@ -480,6 +487,11 @@ mod tests {
         let mut value = canonical();
         value.effective_quality = EffectiveQuality::CommLost;
         value.quality_reason = QualityReason::FreshnessExpired;
+        assert_eq!(
+            value.validate(),
+            Err(CanonicalPointValueV2Error::InvalidEffectiveQualityCombination)
+        );
+        value.freshness_state = FreshnessState::Expired;
         assert_eq!(value.validate(), Ok(()));
         value.quality_reason = QualityReason::SourceBad;
         assert_eq!(
