@@ -181,7 +181,7 @@ impl CriticalEventJournalStore {
         let mut bytes = Vec::with_capacity(file_len as usize);
         store.file.seek(SeekFrom::Start(0))
             .map_err(|error| io_error("seek_recovery", error))?;
-        store.file.take(CRITICAL_EVENT_MAX_JOURNAL_BYTES as u64 + 1)
+        (&mut store.file).take(CRITICAL_EVENT_MAX_JOURNAL_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|error| io_error("read_recovery", error))?;
 
@@ -303,10 +303,12 @@ mod tests {
 
     fn test_path() -> PathBuf {
         let id = NEXT_TEST_FILE.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!(
+        let path = std::env::temp_dir().join(format!(
             "avic-critical-event-journal-{}-{id}.bin",
             std::process::id()
-        ))
+        ));
+        let _ = std::fs::remove_file(&path);
+        path
     }
 
     fn sample_record(station_id: &str) -> CriticalEventBatchRecord {
