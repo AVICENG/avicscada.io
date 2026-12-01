@@ -20,6 +20,7 @@ pub enum WorkerStopOutcome {
     StopAcknowledged,
     GracefulTimeoutForced,
     ProcessExitedBeforeAck,
+    StopRequestBuildFailedForced,
     StopSendFailedForced,
     StopRejectedForced,
     InvalidAckForced,
