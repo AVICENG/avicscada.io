@@ -539,7 +539,7 @@ impl StationRuntime {
     /// Produce a signed Runtime → Supervisor acknowledgement correlated to
     /// the exact inbound control message. The Runtime response sequence is
     /// independent from the Supervisor request sequence.
-    pub fn encode_supervisor_control_reply(
+    fn encode_supervisor_control_reply(
         &mut self,
         session_id: &str,
         request_frame: &[u8],
