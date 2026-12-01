@@ -691,9 +691,13 @@ mod tests {
             [0x11; NONCE_BYTES],
         )
         .unwrap();
-        let (runtime, challenge) =
-            RuntimeHandshake::accept_hello_with_nonce(hello, vec![0x6b; 32], [0x22; NONCE_BYTES])
-                .unwrap();
+        let (runtime, challenge) = RuntimeHandshake::accept_hello_with_nonce(
+            hello,
+            &context(),
+            vec![0x6b; 32],
+            [0x22; NONCE_BYTES],
+        )
+        .unwrap();
         let mut replay = SessionReplayGuard::new(16).unwrap();
         assert_eq!(
             supervisor
@@ -715,16 +719,15 @@ mod tests {
         .unwrap();
         let mut expected = context();
         expected.generation += 1;
-        assert_eq!(
+        assert!(matches!(
             RuntimeHandshake::accept_hello_with_nonce(
                 hello,
                 &expected,
                 secret(),
                 [0x22; NONCE_BYTES]
-            )
-            .unwrap_err(),
-            HandshakeError::SessionContextMismatch
-        );
+            ),
+            Err(HandshakeError::SessionContextMismatch)
+        ));
     }
 
     #[test]
