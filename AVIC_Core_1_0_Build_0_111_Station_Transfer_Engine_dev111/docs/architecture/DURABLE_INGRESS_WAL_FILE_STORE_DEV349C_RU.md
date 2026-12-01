@@ -148,7 +148,7 @@ The WAL codec is nested under `station_runtime::ingress_journal`; this is logica
 
 ### Оставшиеся обязательные блокеры
 
-- На commit 850d5ae40c71dd6ff96b8dbf5a30fa3770450ca6 Rust Supervisor CI прошёл на Linux и Windows: formatting, tests и Clippy PASS; Worker Data Plane SDK CI прошёл на Linux/Windows и ASan/UBSan; Architecture Gate PASS. AVIC Core CI оставался pending. Эти результаты относятся к указанному commit, а не к последующим изменениям.
+- На commit 109eb9158c2df45cdc3181338664b0e20353ee6b Rust Supervisor CI прошёл на Linux и Windows: formatting, tests и Clippy PASS (241 Linux tests, 226 Windows tests); Worker Data Plane SDK CI прошёл на Linux/Windows и ASan/UBSan; Architecture Gate PASS. AVIC Core CI оставался pending. Эти результаты относятся к указанному commit, а не к последующим изменениям.
 - Windows restrictive service-account ACL verification пока не реализована в runtime. Проверка reparse points не эквивалентна проверке DACL; Host/installer должен обеспечить durable directory-entry publication и restrictive service ACL. Production open на Windows нельзя считать принятым до отдельной ACL реализации и service-identity acceptance.
 - Deterministic fault-injection tests для partial write и sync failure реализованы; реальный OS/disk failure injection, disk-full и подтверждение поведения на физическом носителе остаются pending.
 - Не проверены power-loss, файловая система/диск cache guarantees и field acceptance.
