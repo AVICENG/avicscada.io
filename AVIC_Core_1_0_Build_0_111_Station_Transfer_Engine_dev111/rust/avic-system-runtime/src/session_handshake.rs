@@ -500,6 +500,7 @@ impl SupervisorHandshake {
             &self.hello.context,
             &self.hello.supervisor_nonce,
             &challenge.runtime_nonce,
+            self.transport,
         )?;
         let finish = HandshakeFinish {
             key_id: supervisor_proof.key_id,
@@ -674,7 +675,7 @@ mod tests {
     fn full_mutual_handshake_round_trips_over_binary_frames() {
         let ctx = context();
         let (supervisor, hello) =
-            SupervisorHandshake::begin_with_nonce("key-7", secret(), ctx, [0x11; NONCE_BYTES])
+            SupervisorHandshake::begin_with_nonce("key-7", secret(), ctx, SessionTransport::LinuxUds, [0x11; NONCE_BYTES])
                 .unwrap();
         let hello = HandshakeHello::decode(&hello.encode().unwrap()).unwrap();
 
@@ -682,6 +683,7 @@ mod tests {
             hello,
             &context(),
             secret(),
+            SessionTransport::LinuxUds,
             [0x22; NONCE_BYTES],
         )
         .unwrap();
@@ -708,6 +710,7 @@ mod tests {
             "key-7",
             secret(),
             context(),
+            SessionTransport::LinuxUds,
             [0x11; NONCE_BYTES],
         )
         .unwrap();
@@ -715,6 +718,7 @@ mod tests {
             hello,
             &context(),
             vec![0x6b; 32],
+            SessionTransport::LinuxUds,
             [0x22; NONCE_BYTES],
         )
         .unwrap();
@@ -744,6 +748,7 @@ mod tests {
                 hello,
                 &expected,
                 secret(),
+                SessionTransport::LinuxUds,
                 [0x22; NONCE_BYTES]
             ),
             Err(HandshakeError::SessionContextMismatch)
@@ -757,10 +762,10 @@ mod tests {
         let runtime_nonce = [0x22; NONCE_BYTES];
         let mut replay = SessionReplayGuard::new(16).unwrap();
         replay
-            .record(&ctx, &supervisor_nonce, &runtime_nonce)
+            .record(&ctx, &supervisor_nonce, &runtime_nonce, SessionTransport::LinuxUds)
             .unwrap();
         assert_eq!(
-            replay.record(&ctx, &supervisor_nonce, &runtime_nonce),
+            replay.record(&ctx, &supervisor_nonce, &runtime_nonce, SessionTransport::LinuxUds),
             Err(SessionAuthError::Replay)
         );
     }
