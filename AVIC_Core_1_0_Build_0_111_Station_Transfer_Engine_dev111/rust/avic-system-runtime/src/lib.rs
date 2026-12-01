@@ -760,13 +760,11 @@ impl ManagedWorker {
             return Ok(false);
         }
         if !self.stopped && self.lifecycle_state != WorkerLifecycleState::Exited {
-            if let Some(containment) = self.containment.as_ref() {
-                containment
-                    .terminate(&mut self.child)
-                    .map_err(SupervisorError::Stop)?;
-            }
-            self.containment.take();
-            self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
+            let exit = self.terminate_and_confirm_tree_until(
+                None,
+                Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+            )?;
+            self.last_exit = Some(exit);
             self.close_io_threads()?;
             self.transition_to(WorkerLifecycleState::Exited)?;
         }
@@ -834,13 +832,11 @@ impl ManagedWorker {
                 ))
             }
             Some(exit) => {
-                if let Some(containment) = self.containment.as_ref() {
-                    containment
-                        .terminate(&mut self.child)
-                        .map_err(SupervisorError::Stop)?;
-                }
-                self.containment.take();
-                self.last_exit = Some(exit);
+                let confirmed_exit = self.terminate_and_confirm_tree_until(
+                    Some(exit),
+                    Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                )?;
+                self.last_exit = Some(confirmed_exit);
                 if self.lifecycle_state != WorkerLifecycleState::Exited {
                     self.transition_to(WorkerLifecycleState::Exited)?;
                 }
@@ -878,28 +874,20 @@ impl ManagedWorker {
         if self.lifecycle_state == WorkerLifecycleState::Quarantined {
             return Ok(());
         }
-        if self
-            .child
-            .try_wait()
-            .map_err(SupervisorError::Wait)?
-            .is_none()
-        {
-            if let Some(containment) = self.containment.as_ref() {
-                containment
-                    .terminate(&mut self.child)
-                    .map_err(SupervisorError::Stop)?;
-            } else {
-                self.child.kill().map_err(SupervisorError::Stop)?;
-            }
+        let exit = self.terminate_and_confirm_tree_until(
+            None,
+            Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+        )?;
+        // Keep the lifecycle quarantined after confirmed process-tree cleanup.
+        // On failure the helper leaves containment retained and already marks
+        // this Worker Quarantined; no restart or ownership release is allowed.
+        if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+            self.transition_to(WorkerLifecycleState::Quarantined)?;
         }
-        // Mark quarantine before joining I/O threads. Even if cleanup hits its
-        // bounded join deadline, the watchdog must never restart an untrusted Worker.
-        self.transition_to(WorkerLifecycleState::Quarantined)?;
         self.stopped = true;
-        self.containment.take();
         self.outstanding_requests.clear();
         self.initialize_correlation_id = None;
-        self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
+        self.last_exit = Some(exit);
         self.close_io_threads()?;
         Ok(())
     }
