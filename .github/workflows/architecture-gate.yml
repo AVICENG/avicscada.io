@@ -44,7 +44,7 @@ jobs:
 
           adr = adr_path.read_text(encoding="utf-8")
           runtime_adr = runtime_adr_path.read_text(encoding="utf-8")
-          required_adr_markers = [
+          required_runtime_markers = [
               "Дата утверждения: 30.11.2026",
               "Rust Supervisor — Process Control Plane",
               "Rust Station Runtime — Execution / Data Plane",
@@ -76,6 +76,14 @@ jobs:
               "Control-to-Data Sync Gate",
               "Implementation Truth Gate",
               "SPECIFIED / IMPLEMENTED / TESTED / ACCEPTED",
+          ]
+          missing_runtime = [marker for marker in required_runtime_markers if marker not in runtime_adr]
+          required_adr_markers = [
+              "Все протокольные драйверы AVIC — отдельные C Worker-процессы",
+              "KNX — только C Worker, только KNXnet/IP",
+              "USB/UART/TPUART/serial и knxd исключены из scope",
+              "Python-драйверы, Python Adapter Host",
+              "Rust Supervisor — единственный владелец",
           ]
           missing_adr = [marker for marker in required_adr_markers if marker not in adr]
           runtime_policy_markers = [
@@ -131,10 +139,13 @@ jobs:
           if adr_reference not in body:
               missing.append(f"PR must reference normative ADR: {adr_reference}")
 
-          if missing_adr or missing_policy or missing or unchecked:
+          if missing_adr or missing_runtime or missing_policy or missing or unchecked:
               if missing_adr:
                   print("Normative ADR is missing required architecture markers:")
                   print("\\n".join(f"- {item}" for item in missing_adr))
+              if missing_runtime:
+                  print("Runtime ADR is missing required architecture markers:")
+                  print("\\n".join(f"- {item}" for item in missing_runtime))
               if missing_policy:
                   print("Runtime architecture ADR is missing required C-only/KNX policy markers:")
                   print("\\n".join(f"- {item}" for item in missing_policy))
