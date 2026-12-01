@@ -742,7 +742,7 @@ fn wait_until_client_consumes_response(pipe: HANDLE, deadline: Instant) -> io::R
     }
 }
 
-fn authenticated_server_sid(pipe: HANDLE) -> io::Result<String> {
+pub(crate) fn authenticated_server_sid(pipe: HANDLE) -> io::Result<String> {
     let mut server_pid = 0u32;
     if unsafe { GetNamedPipeServerProcessId(pipe, &mut server_pid) } == 0 || server_pid == 0 {
         return Err(io::Error::last_os_error());
@@ -1033,10 +1033,10 @@ fn write_pipe(
     .map(|count| count as usize)
 }
 
-struct PipeDeadlineIo {
-    pipe: HANDLE,
-    shutdown_event: HANDLE,
-    deadline: Instant,
+pub(crate) struct PipeDeadlineIo {
+    pub(crate) pipe: HANDLE,
+    pub(crate) shutdown_event: HANDLE,
+    pub(crate) deadline: Instant,
 }
 
 impl Read for PipeDeadlineIo {
