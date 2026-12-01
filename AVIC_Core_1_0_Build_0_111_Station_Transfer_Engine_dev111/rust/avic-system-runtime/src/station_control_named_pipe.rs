@@ -20,7 +20,7 @@ use std::os::windows::io::{FromRawHandle, OwnedHandle, RawHandle};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
@@ -198,7 +198,7 @@ impl StationControlNamedPipeServer {
             let handle = thread::Builder::new()
                 .name(format!("avic-station-control-pipe-{index}"))
                 .spawn(move || {
-                    if let Err(error) = connection_worker(
+                    if let Err(error) = connection_worker_authenticated(
                         pipe,
                         worker_config,
                         worker_client,
@@ -397,7 +397,7 @@ fn create_pipe_instance(
     Ok(unsafe { OwnedHandle::from_raw_handle(pipe as RawHandle) })
 }
 
-fn connection_worker(
+fn connection_worker_authenticated(
     pipe: OwnedHandle,
     config: StationControlNamedPipeConfig,
     client: StationRuntimeControlClient,
@@ -442,6 +442,42 @@ fn connection_worker(
             }
         }
 
+        unsafe { DisconnectNamedPipe(pipe_handle) };
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn connection_worker(
+    pipe: OwnedHandle,
+    config: StationControlNamedPipeConfig,
+    client: StationRuntimeControlClient,
+    shutdown_event: HANDLE,
+    shutdown: &AtomicBool,
+) -> io::Result<()> {
+    let pipe_handle = pipe.as_raw_handle() as HANDLE;
+    while !shutdown.load(Ordering::Acquire) {
+        connect_pipe(pipe_handle, shutdown_event)?;
+        if let Err(error) = serve_one_request(
+            pipe_handle,
+            shutdown_event,
+            &client,
+            &config.allowed_client_sids,
+            config.request_timeout,
+        ) {
+            if !matches!(
+                error.kind(),
+                io::ErrorKind::TimedOut
+                    | io::ErrorKind::Interrupted
+                    | io::ErrorKind::UnexpectedEof
+                    | io::ErrorKind::InvalidData
+                    | io::ErrorKind::BrokenPipe
+                    | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::PermissionDenied
+            ) {
+                return Err(error);
+            }
+        }
         unsafe { DisconnectNamedPipe(pipe_handle) };
     }
     Ok(())
