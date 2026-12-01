@@ -16,7 +16,7 @@ use crate::control_protocol::{
 use crate::session_auth::{SessionContext, SessionReplayGuard, SessionTransport};
 use crate::session_handshake::{
     HandshakeChallenge, HandshakeConfirm, HandshakeFinish, HandshakeHello,
-    RuntimeHandshake, SupervisorHandshake, SessionAuthError, MAX_HANDSHAKE_FRAME_BYTES,
+    RuntimeHandshake, SupervisorHandshake, MAX_HANDSHAKE_FRAME_BYTES,
 };
 use crate::station_control_service::StationRuntimeControlClient;
 use std::io::{self, Read, Write};
