@@ -421,6 +421,18 @@ jobs:
                   "pub fn command_dependency_admission(",
                   ".tick(now_monotonic_ns)",
                   "self.startup_readiness = None",
+                  "pub fn publish_point_from_binding(",
+                  "    fn publish_point(",
+              ],
+              "worker_ingress.rs": [
+                  "pub fn enqueue_bound_batch(",
+                  "runtime.publish_point_from_binding(",
+                  "now_monotonic_ms: u64",
+                  "InvalidSessionBinding",
+              ],
+              "station_ingress.rs": [
+                  "Legacy unbound queue",
+                  "SessionNotAdmitted",
               ],
           }
           missing_runtime_source = []
@@ -433,6 +445,16 @@ jobs:
               for token in required_tokens:
                   if token not in source_text:
                       missing_runtime_source.append(f"{source_path}: missing {token}")
+
+          # Worker and legacy station ingress must never call the unchecked
+          # Point Runtime publication API. Only ACTIVE binding publication is allowed.
+          for ingress_name in ("worker_ingress.rs", "station_ingress.rs"):
+              ingress_text = (runtime_src / ingress_name).read_text(encoding="utf-8", errors="replace")
+              if "runtime.publish_point(" in ingress_text:
+                  missing_runtime_source.append(f"{ingress_name}: unchecked runtime.publish_point bypass")
+          station_runtime_text = (runtime_src / "station_runtime.rs").read_text(encoding="utf-8", errors="replace")
+          if "pub fn publish_point(" in station_runtime_text:
+              missing_runtime_source.append("station_runtime.rs: unchecked publish_point must not be public")
 
           required_adr_markers = [
               "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
