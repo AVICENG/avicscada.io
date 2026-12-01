@@ -80,6 +80,7 @@ pub enum ControlProtocolError {
     InvalidField,
     InvalidMac,
     KeyIdMismatch,
+    SessionContextMismatch,
     DeadlineExpired,
     TrailingBytes,
 }
@@ -116,6 +117,27 @@ impl ControlEnvelope {
             {
                 return Err(ControlProtocolError::InvalidField);
             }
+        }
+        Ok(())
+    }
+
+    fn validate_session_binding(
+        &self,
+        key: &SessionKeyMaterial,
+    ) -> Result<(), ControlProtocolError> {
+        let context = key.context();
+        if self.key_id != key.key_id()
+            || self.station_id != context.station_id
+            || self.worker_id != context.worker_id
+            || self.driver_instance_id != context.driver_instance_id
+            || self.artifact_id != context.artifact_id
+            || self.generation != context.generation
+            || self.epoch != context.epoch
+            || self.session_id != context.session_id
+            || self.control_revision < context.control_revision
+            || context.protocol_version != CONTROL_PROTOCOL_VERSION
+        {
+            return Err(ControlProtocolError::SessionContextMismatch);
         }
         Ok(())
     }
@@ -162,9 +184,7 @@ impl ControlEnvelope {
         &self,
         key: &SessionKeyMaterial,
     ) -> Result<Vec<u8>, ControlProtocolError> {
-        if self.key_id != key.key_id() {
-            return Err(ControlProtocolError::KeyIdMismatch);
-        }
+        self.validate_session_binding(key)?;
         let mut frame = self.encode_without_mac()?;
         let mac = key
             .authenticate_frame(&frame)
@@ -260,6 +280,7 @@ impl ControlEnvelope {
             payload,
         };
         envelope.validate()?;
+        envelope.validate_session_binding(key)?;
         if now_monotonic_ns >= envelope.deadline_monotonic_ns {
             return Err(ControlProtocolError::DeadlineExpired);
         }
