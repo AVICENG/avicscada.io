@@ -5,7 +5,9 @@
 //! Workers, proxies telemetry, or accepts physical command payloads.
 
 use crate::control_protocol::MAX_CONTROL_FRAME_BYTES;
-use crate::station_runtime::{RuntimeControlError, RuntimeControlOutcome, StationRuntime};
+use crate::station_runtime::{
+    RuntimeControlError, RuntimeControlOutcome, StationRuntime, StationRuntimeState,
+};
 use std::io;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
@@ -84,6 +86,12 @@ impl StationRuntimeControlService {
     /// Transfer exclusive mutable ownership of a started StationRuntime to its
     /// dedicated control thread. The queue is count- and frame-size-bounded.
     pub fn start(runtime: StationRuntime) -> io::Result<Self> {
+        if runtime.state() != StationRuntimeState::Running {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station Runtime must be running before control service startup",
+            ));
+        }
         let (sender, receiver) = mpsc::sync_channel(STATION_CONTROL_QUEUE_CAPACITY);
         let join = thread::Builder::new()
             .name("avic-station-runtime-control".to_owned())
@@ -103,6 +111,15 @@ impl StationRuntimeControlService {
         match self.join.take() {
             Some(join) => join.join(),
             None => Ok(()),
+        }
+    }
+}
+
+impl Drop for StationRuntimeControlService {
+    fn drop(&mut self) {
+        let _ = self.client.sender.send(Command::Shutdown);
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
         }
     }
 }
