@@ -61,6 +61,22 @@ jobs:
               "PRESERVE_COMPATIBLE",
               "RESET_DECLARED",
               "FBD state snapshot",
+              "## 18. Supervisor ↔ Station Runtime Control-to-Data Synchronization",
+              "PREPARE_BINDING",
+              "CONTROL_SNAPSHOT",
+              "## 19. Cold Start, автономный запуск и Last-Known-Good Artifact",
+              "Last-Known-Good",
+              "## 20. Telemetry Admission, event reliability и overload control",
+              "VOLATILE_ACCEPTED",
+              "## 21. KNX Python Adapter Host resource containment",
+              "Windows Job Object",
+              "Linux cgroup v2",
+              "## 22. Generation Warm-up, Startup Grace и безопасное восстановление",
+              "Dependency Readiness Graph",
+              "## 23. Расширение обязательных Architecture Gates",
+              "Control-to-Data Sync Gate",
+              "Implementation Truth Gate",
+              "SPECIFIED / IMPLEMENTED / TESTED / ACCEPTED",
           ]
           missing_adr = [marker for marker in required_adr_markers if marker not in adr]
 
@@ -95,6 +111,14 @@ jobs:
               "Проверен fencing: process identity, Generation, Epoch/session/sequence",
               "Проверен бинарный bounded IPC и отсутствие Supervisor telemetry proxy",
               "Проверена FBD state migration policy для Artifact Generation",
+              "Проверена Control-to-Data Sync: binding revision, Epoch, session, lease, revoke и resync",
+              "Проверена семантика VOLATILE_ACCEPTED отдельно для telemetry и critical events",
+              "Проверен command outcome: QUEUED/SENT/PROTOCOL_ACK/READBACK_CONFIRMED/OUTCOME_UNKNOWN",
+              "Проверены cold start, signed active manifest, Last-Known-Good и rollback без Python Core",
+              "Проверены rate limits, deadband/coalescing, event priority и WAL/FBD backpressure",
+              "Проверена KNX OS containment: Windows Job Object, Linux cgroup и resource ceilings",
+              "Проверены Generation warm-up, dependency readiness, quality/freshness и alarm suppression scope",
+              "Указаны статусы SPECIFIED/IMPLEMENTED/TESTED/ACCEPTED без завышения готовности",
           ]
           missing = [section for section in required_sections if section not in body]
           unchecked = []
