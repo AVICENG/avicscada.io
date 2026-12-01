@@ -870,6 +870,8 @@ jobs:
               for marker in ["expected_fields", 'response["correlation_id"]', 'response["sequence"] != sequence', "STOP_ACK_REQUIRED", "def invalid_stop(", "def invalid_envelope(", "lifecycle_attempt_id"]:
                   if marker not in stop_smoke:
                       missing_runtime_source.append(f"Cross-protocol STOP v1 harness incomplete: {marker}")
+              if "trusted_binding" in stop_smoke:
+                  missing_runtime_source.append("Cross-protocol STOP harness must not send Runtime-owned Session/Epoch/Lease to KNX Worker")
           stop_ci_specs = {
               ".github/workflows/avic-core-ci.yml": [" modbus", " bacnet", " mqtt"],
               ".github/workflows/knx-c-worker-ci.yml": [" knx"],
