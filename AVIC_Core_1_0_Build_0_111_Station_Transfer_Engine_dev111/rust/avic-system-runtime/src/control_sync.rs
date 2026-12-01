@@ -1,0 +1,540 @@
+//! Supervisor ↔ Station Runtime binding lifecycle state machine (DEV350A).
+//!
+//! This module is the single-writer admission model for control-to-data bindings.
+//! It deliberately does NOT implement transport authentication, OS process inspection,
+//! secret storage, or process termination. The transport/Host adapter must authenticate
+//! the peer and supply a ProcessIdentity obtained from a verified OS process handle.
+//! No telemetry payload passes through this control-plane module.
+
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcessIdentity {
+    pub pid: u32,
+    /// OS process creation time / start token; PID alone is never an identity.
+    pub start_token: u64,
+    /// SHA-256 of the executable measured by the trusted launcher.
+    pub executable_sha256: String,
+}
+
+impl ProcessIdentity {
+    fn validate(&self) -> Result<(), ControlSyncError> {
+        if self.pid == 0 || self.start_token == 0 {
+            return Err(ControlSyncError::InvalidProcessIdentity);
+        }
+        if self.executable_sha256.len() != 64
+            || !self.executable_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(ControlSyncError::InvalidProcessIdentity);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BindingDescriptor {
+    pub station_id: String,
+    pub worker_id: String,
+    pub driver_instance_id: String,
+    pub artifact_id: String,
+    pub generation: u64,
+    pub epoch: u64,
+    pub session_id: String,
+    /// Monotonic control revision allocated by Supervisor.
+    pub control_revision: u64,
+    /// Bounded lease duration; renewal uses a monotonic clock supplied by caller.
+    pub lease_duration_ms: u64,
+}
+
+impl BindingDescriptor {
+    fn validate(&self) -> Result<(), ControlSyncError> {
+        for value in [
+            &self.station_id,
+            &self.worker_id,
+            &self.driver_instance_id,
+            &self.artifact_id,
+            &self.session_id,
+        ] {
+            if value.trim().is_empty() || value.len() > 128 {
+                return Err(ControlSyncError::InvalidDescriptor);
+            }
+        }
+        if self.generation == 0
+            || self.epoch == 0
+            || self.control_revision == 0
+            || self.lease_duration_ms == 0
+            || self.lease_duration_ms > 300_000
+        {
+            return Err(ControlSyncError::InvalidDescriptor);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingState {
+    Prepared,
+    Launching,
+    Ready,
+    Active,
+    Expired,
+    Revoking,
+    Revoked,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BindingSnapshot {
+    pub descriptor: BindingDescriptor,
+    pub state: BindingState,
+    pub process_identity: Option<ProcessIdentity>,
+    pub lease_deadline_ms: Option<u64>,
+    pub lease_revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ControlSyncError {
+    InvalidDescriptor,
+    InvalidProcessIdentity,
+    StaleControlRevision { current: u64, received: u64 },
+    EpochMustIncrease { current: u64, received: u64 },
+    DriverInstanceBusy(String),
+    UnknownSession(String),
+    InvalidTransition { state: BindingState, operation: &'static str },
+    ProcessIdentityMismatch,
+    LeaseExpired,
+    LeaseRevisionMustIncrease { current: u64, received: u64 },
+    ArithmeticOverflow,
+}
+
+#[derive(Debug, Default)]
+pub struct ControlBindingRegistry {
+    last_control_revision: u64,
+    last_epoch_by_driver: BTreeMap<String, u64>,
+    owner_by_driver: BTreeMap<String, String>,
+    bindings_by_session: BTreeMap<String, BindingSnapshot>,
+}
+
+impl ControlBindingRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Reserve an exclusive driver instance. A previous owner remains fenced as
+    /// owner until its process has been confirmed reaped; expiry alone is not reap.
+    pub fn prepare(
+        &mut self,
+        descriptor: BindingDescriptor,
+    ) -> Result<BindingSnapshot, ControlSyncError> {
+        descriptor.validate()?;
+        if descriptor.control_revision <= self.last_control_revision {
+            return Err(ControlSyncError::StaleControlRevision {
+                current: self.last_control_revision,
+                received: descriptor.control_revision,
+            });
+        }
+        if self.bindings_by_session.contains_key(&descriptor.session_id) {
+            return Err(ControlSyncError::DriverInstanceBusy(
+                descriptor.driver_instance_id,
+            ));
+        }
+        if self.owner_by_driver.contains_key(&descriptor.driver_instance_id) {
+            return Err(ControlSyncError::DriverInstanceBusy(
+                descriptor.driver_instance_id,
+            ));
+        }
+        let previous_epoch = self
+            .last_epoch_by_driver
+            .get(&descriptor.driver_instance_id)
+            .copied()
+            .unwrap_or(0);
+        if descriptor.epoch <= previous_epoch {
+            return Err(ControlSyncError::EpochMustIncrease {
+                current: previous_epoch,
+                received: descriptor.epoch,
+            });
+        }
+
+        self.last_control_revision = descriptor.control_revision;
+        self.last_epoch_by_driver
+            .insert(descriptor.driver_instance_id.clone(), descriptor.epoch);
+        self.owner_by_driver.insert(
+            descriptor.driver_instance_id.clone(),
+            descriptor.session_id.clone(),
+        );
+        let snapshot = BindingSnapshot {
+            descriptor,
+            state: BindingState::Prepared,
+            process_identity: None,
+            lease_deadline_ms: None,
+            lease_revision: 0,
+        };
+        self.bindings_by_session.insert(
+            snapshot.descriptor.session_id.clone(),
+            snapshot.clone(),
+        );
+        Ok(snapshot)
+    }
+
+    /// Called only after Supervisor has spawned the process and verified its OS
+    /// identity using a retained process handle / platform-specific start token.
+    pub fn process_started(
+        &mut self,
+        session_id: &str,
+        identity: ProcessIdentity,
+    ) -> Result<(), ControlSyncError> {
+        identity.validate()?;
+        let binding = self.binding_mut(session_id)?;
+        if binding.state != BindingState::Prepared {
+            return Err(ControlSyncError::InvalidTransition {
+                state: binding.state,
+                operation: "process_started",
+            });
+        }
+        binding.process_identity = Some(identity);
+        binding.state = BindingState::Launching;
+        Ok(())
+    }
+
+    /// Accept READY only for the exact process identity verified by Supervisor.
+    pub fn worker_ready(
+        &mut self,
+        session_id: &str,
+        identity: &ProcessIdentity,
+    ) -> Result<(), ControlSyncError> {
+        let binding = self.binding_mut(session_id)?;
+        if binding.state != BindingState::Launching {
+            return Err(ControlSyncError::InvalidTransition {
+                state: binding.state,
+                operation: "worker_ready",
+            });
+        }
+        if binding.process_identity.as_ref() != Some(identity) {
+            return Err(ControlSyncError::ProcessIdentityMismatch);
+        }
+        binding.state = BindingState::Ready;
+        Ok(())
+    }
+
+    /// Activate only after authenticated READY and successful process identity
+    /// verification. now_ms must come from a monotonic clock, not wall clock.
+    pub fn activate(
+        &mut self,
+        session_id: &str,
+        now_ms: u64,
+    ) -> Result<(), ControlSyncError> {
+        let binding = self.binding_mut(session_id)?;
+        if binding.state != BindingState::Ready {
+            return Err(ControlSyncError::InvalidTransition {
+                state: binding.state,
+                operation: "activate",
+            });
+        }
+        let deadline = now_ms
+            .checked_add(binding.descriptor.lease_duration_ms)
+            .ok_or(ControlSyncError::ArithmeticOverflow)?;
+        binding.lease_deadline_ms = Some(deadline);
+        binding.lease_revision = 1;
+        binding.state = BindingState::Active;
+        Ok(())
+    }
+
+    /// Renew an ACTIVE binding using a strictly increasing renewal revision.
+    pub fn renew_lease(
+        &mut self,
+        session_id: &str,
+        renewal_revision: u64,
+        now_ms: u64,
+    ) -> Result<(), ControlSyncError> {
+        let binding = self.binding_mut(session_id)?;
+        if binding.state != BindingState::Active {
+            return Err(ControlSyncError::InvalidTransition {
+                state: binding.state,
+                operation: "renew_lease",
+            });
+        }
+        if renewal_revision <= binding.lease_revision {
+            return Err(ControlSyncError::LeaseRevisionMustIncrease {
+                current: binding.lease_revision,
+                received: renewal_revision,
+            });
+        }
+        let deadline = now_ms
+            .checked_add(binding.descriptor.lease_duration_ms)
+            .ok_or(ControlSyncError::ArithmeticOverflow)?;
+        binding.lease_revision = renewal_revision;
+        binding.lease_deadline_ms = Some(deadline);
+        Ok(())
+    }
+
+    /// Admission predicate for a data-plane frame. It binds worker, generation,
+    /// epoch, session and lease; callers must additionally validate frame sequence.
+    pub fn admits(
+        &mut self,
+        session_id: &str,
+        worker_id: &str,
+        generation: u64,
+        epoch: u64,
+        now_ms: u64,
+    ) -> bool {
+        let Some(binding) = self.bindings_by_session.get_mut(session_id) else {
+            return false;
+        };
+        if binding.state == BindingState::Active
+            && binding.lease_deadline_ms.is_some_and(|deadline| now_ms >= deadline)
+        {
+            binding.state = BindingState::Expired;
+        }
+        binding.state == BindingState::Active
+            && binding.descriptor.worker_id == worker_id
+            && binding.descriptor.generation == generation
+            && binding.descriptor.epoch == epoch
+            && binding.lease_deadline_ms.is_some_and(|deadline| now_ms < deadline)
+    }
+
+    /// Revoke immediately disables admission. The driver reservation is retained
+    /// until confirm_process_reaped proves the old process can no longer publish.
+    pub fn revoke(&mut self, session_id: &str) -> Result<(), ControlSyncError> {
+        let binding = self.binding_mut(session_id)?;
+        match binding.state {
+            BindingState::Prepared
+            | BindingState::Launching
+            | BindingState::Ready
+            | BindingState::Active
+            | BindingState::Expired => binding.state = BindingState::Revoking,
+            state => {
+                return Err(ControlSyncError::InvalidTransition {
+                    state,
+                    operation: "revoke",
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Release the exclusive driver reservation only after the OS process tree
+    /// has been terminated and reaped by Supervisor.
+    pub fn confirm_process_reaped(
+        &mut self,
+        session_id: &str,
+        identity: &ProcessIdentity,
+    ) -> Result<(), ControlSyncError> {
+        let binding = self.binding_mut(session_id)?;
+        if binding.state != BindingState::Revoking {
+            return Err(ControlSyncError::InvalidTransition {
+                state: binding.state,
+                operation: "confirm_process_reaped",
+            });
+        }
+        if binding.process_identity.as_ref() != Some(identity) {
+            return Err(ControlSyncError::ProcessIdentityMismatch);
+        }
+        let driver_id = binding.descriptor.driver_instance_id.clone();
+        binding.state = BindingState::Revoked;
+        self.owner_by_driver.remove(&driver_id);
+        Ok(())
+    }
+
+    pub fn snapshot(&self, session_id: &str) -> Option<BindingSnapshot> {
+        self.bindings_by_session.get(session_id).cloned()
+    }
+
+    pub fn last_control_revision(&self) -> u64 {
+        self.last_control_revision
+    }
+
+    fn binding_mut(
+        &mut self,
+        session_id: &str,
+    ) -> Result<&mut BindingSnapshot, ControlSyncError> {
+        self.bindings_by_session
+            .get_mut(session_id)
+            .ok_or_else(|| ControlSyncError::UnknownSession(session_id.to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn descriptor(session: &str, revision: u64, epoch: u64) -> BindingDescriptor {
+        BindingDescriptor {
+            station_id: "station-a".into(),
+            worker_id: "bacnet-a".into(),
+            driver_instance_id: "bacnet-site-a".into(),
+            artifact_id: "artifact-42".into(),
+            generation: 42,
+            epoch,
+            session_id: session.into(),
+            control_revision: revision,
+            lease_duration_ms: 1_000,
+        }
+    }
+
+    fn process() -> ProcessIdentity {
+        ProcessIdentity {
+            pid: 1234,
+            start_token: 99,
+            executable_sha256: "a".repeat(64),
+        }
+    }
+
+    fn activate(registry: &mut ControlBindingRegistry, session: &str) -> ProcessIdentity {
+        let identity = process();
+        registry.prepare(descriptor(session, 1, 1)).unwrap();
+        registry.process_started(session, identity.clone()).unwrap();
+        registry.worker_ready(session, &identity).unwrap();
+        registry.activate(session, 100).unwrap();
+        identity
+    }
+
+    #[test]
+    fn binding_requires_prepare_verified_process_ready_then_activate() {
+        let mut registry = ControlBindingRegistry::new();
+        let identity = process();
+        registry.prepare(descriptor("s1", 1, 1)).unwrap();
+        assert!(!registry.admits("s1", "bacnet-a", 42, 1, 101));
+        registry.process_started("s1", identity.clone()).unwrap();
+        assert!(!registry.admits("s1", "bacnet-a", 42, 1, 101));
+        registry.worker_ready("s1", &identity).unwrap();
+        assert!(!registry.admits("s1", "bacnet-a", 42, 1, 101));
+        registry.activate("s1", 100).unwrap();
+        assert!(registry.admits("s1", "bacnet-a", 42, 1, 101));
+    }
+
+    #[test]
+    fn rejects_wrong_process_identity_even_when_pid_matches() {
+        let mut registry = ControlBindingRegistry::new();
+        let identity = process();
+        registry.prepare(descriptor("s1", 1, 1)).unwrap();
+        registry.process_started("s1", identity.clone()).unwrap();
+        let mut reused_pid = identity;
+        reused_pid.start_token += 1;
+        assert_eq!(
+            registry.worker_ready("s1", &reused_pid),
+            Err(ControlSyncError::ProcessIdentityMismatch)
+        );
+        assert_eq!(registry.snapshot("s1").unwrap().state, BindingState::Launching);
+    }
+
+    #[test]
+    fn rejects_stale_control_revision_and_non_increasing_epoch() {
+        let mut registry = ControlBindingRegistry::new();
+        registry.prepare(descriptor("s1", 5, 7)).unwrap();
+        assert!(matches!(
+            registry.prepare(descriptor("s2", 5, 8)),
+            Err(ControlSyncError::StaleControlRevision { .. })
+        ));
+        registry.revoke("s1").unwrap();
+        registry.confirm_process_reaped("s1", &process()).unwrap();
+        assert!(matches!(
+            registry.prepare(descriptor("s2", 6, 7)),
+            Err(ControlSyncError::EpochMustIncrease { .. })
+        ));
+    }
+
+    #[test]
+    fn lease_expiry_fences_frames_and_does_not_release_driver_reservation() {
+        let mut registry = ControlBindingRegistry::new();
+        let identity = activate(&mut registry, "s1");
+        assert!(registry.admits("s1", "bacnet-a", 42, 1, 1_099));
+        assert!(!registry.admits("s1", "bacnet-a", 42, 1, 1_100));
+        assert_eq!(registry.snapshot("s1").unwrap().state, BindingState::Expired);
+        assert!(matches!(
+            registry.prepare(descriptor("s2", 2, 2)),
+            Err(ControlSyncError::DriverInstanceBusy(_))
+        ));
+        registry.revoke("s1").unwrap();
+        registry.confirm_process_reaped("s1", &identity).unwrap();
+        registry.prepare(descriptor("s2", 2, 2)).unwrap();
+    }
+
+    #[test]
+    fn revoke_immediately_blocks_admission_but_keeps_exclusive_owner_until_reap() {
+        let mut registry = ControlBindingRegistry::new();
+        let identity = activate(&mut registry, "s1");
+        registry.revoke("s1").unwrap();
+        assert!(!registry.admits("s1", "bacnet-a", 42, 1, 101));
+        assert!(matches!(
+            registry.prepare(descriptor("s2", 2, 2)),
+            Err(ControlSyncError::DriverInstanceBusy(_))
+        ));
+        registry.confirm_process_reaped("s1", &identity).unwrap();
+        registry.prepare(descriptor("s2", 2, 2)).unwrap();
+    }
+
+    #[test]
+    fn duplicate_and_stale_lease_renewals_are_rejected() {
+        let mut registry = ControlBindingRegistry::new();
+        activate(&mut registry, "s1");
+        assert_eq!(
+            registry.renew_lease("s1", 1, 200),
+            Err(ControlSyncError::LeaseRevisionMustIncrease {
+                current: 1,
+                received: 1
+            })
+        );
+        registry.renew_lease("s1", 2, 200).unwrap();
+        assert!(registry.admits("s1", "bacnet-a", 42, 1, 1_199));
+        assert!(!registry.admits("s1", "bacnet-a", 42, 1, 1_200));
+    }
+
+    #[test]
+    fn unknown_session_and_invalid_descriptor_fail_closed() {
+        let mut registry = ControlBindingRegistry::new();
+        assert_eq!(
+            registry.revoke("missing"),
+            Err(ControlSyncError::UnknownSession("missing".into()))
+        );
+        let mut invalid = descriptor("s1", 1, 1);
+        invalid.lease_duration_ms = 0;
+        assert_eq!(
+            registry.prepare(invalid),
+            Err(ControlSyncError::InvalidDescriptor)
+        );
+    }
+
+    #[test]
+    fn old_generation_and_epoch_are_never_admitted() {
+        let mut registry = ControlBindingRegistry::new();
+        activate(&mut registry, "s1");
+        assert!(!registry.admits("s1", "bacnet-a", 41, 1, 101));
+        assert!(!registry.admits("s1", "bacnet-a", 42, 0, 101));
+        assert!(!registry.admits("s1", "other-worker", 42, 1, 101));
+    }
+
+    #[test]
+    fn expired_lease_cannot_be_renewed_or_reactivated() {
+        let mut registry = ControlBindingRegistry::new();
+        activate(&mut registry, "s1");
+        assert!(!registry.admits("s1", "bacnet-a", 42, 1, 1_100));
+        assert!(matches!(
+            registry.renew_lease("s1", 2, 1_101),
+            Err(ControlSyncError::InvalidTransition {
+                state: BindingState::Expired,
+                operation: "renew_lease"
+            })
+        ));
+        assert!(matches!(
+            registry.activate("s1", 1_101),
+            Err(ControlSyncError::InvalidTransition {
+                state: BindingState::Expired,
+                operation: "activate"
+            })
+        ));
+    }
+
+    #[test]
+    fn process_reap_must_match_original_verified_identity() {
+        let mut registry = ControlBindingRegistry::new();
+        let identity = activate(&mut registry, "s1");
+        registry.revoke("s1").unwrap();
+        let mut different_process = identity.clone();
+        different_process.pid += 1;
+        assert_eq!(
+            registry.confirm_process_reaped("s1", &different_process),
+            Err(ControlSyncError::ProcessIdentityMismatch)
+        );
+        assert_eq!(registry.snapshot("s1").unwrap().state, BindingState::Revoking);
+        registry.confirm_process_reaped("s1", &identity).unwrap();
+    }
+}
