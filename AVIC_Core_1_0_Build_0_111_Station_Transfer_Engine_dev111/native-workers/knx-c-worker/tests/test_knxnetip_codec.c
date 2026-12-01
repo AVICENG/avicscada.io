@@ -142,6 +142,9 @@ static void test_dpt9_and_dpt14(void)
     assert(avic_knx_dpt9_encode(21.5f,tpdu,sizeof(tpdu),&n)==AVIC_KNX_OK && n==4);
     assert(avic_knx_dpt9_decode(tpdu,n,&value)==AVIC_KNX_OK);
     assert(fabsf(value-21.5f)<0.02f);
+    assert(avic_knx_dpt9_encode(-21.5f,tpdu,sizeof(tpdu),&n)==AVIC_KNX_OK);
+    assert(avic_knx_dpt9_decode(tpdu,n,&value)==AVIC_KNX_OK);
+    assert(fabsf(value+21.5f)<0.02f);
     assert(avic_knx_dpt14_encode(123.25f,tpdu,sizeof(tpdu),&n)==AVIC_KNX_OK && n==6);
     assert(avic_knx_dpt14_decode(tpdu,n,&value)==AVIC_KNX_OK);
     assert(fabsf(value-123.25f)<0.0001f);
