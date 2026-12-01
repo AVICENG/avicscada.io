@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::Child;
 
+#[cfg(any(unix, all(windows, test)))]
 const SAFE_ENVIRONMENT_KEYS: [&str; 8] = [
     "LANG",
     "LC_ALL",
@@ -20,6 +21,7 @@ const SAFE_ENVIRONMENT_KEYS: [&str; 8] = [
     "WINDIR",
 ];
 
+#[cfg(any(unix, all(windows, test)))]
 fn safe_environment() -> Vec<(OsString, OsString)> {
     SAFE_ENVIRONMENT_KEYS
         .iter()
@@ -27,7 +29,7 @@ fn safe_environment() -> Vec<(OsString, OsString)> {
         .collect()
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 fn windows_environment_block() -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
 
@@ -179,7 +181,21 @@ impl WorkerProcess {
             ))
         }
 
-        #[cfg(windows)]
+        // Production Windows Worker launch is deliberately fail-closed until
+        // installer-provisioned Host SID, handle-based ACL/reparse verification,
+        // and same-handle hash-to-CreateProcess protection are implemented and
+        // accepted by real Windows security tests. Unit tests retain the process
+        // fixture path; it is not compiled into production binaries.
+        #[cfg(all(windows, not(test)))]
+        {
+            let _ = (path, args);
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Windows Worker launch is disabled until trusted registry ACL and same-handle executable verification are accepted",
+            ))
+        }
+
+        #[cfg(all(windows, test))]
         {
             windows_spawn(path, args)
         }
@@ -431,7 +447,7 @@ impl Drop for ProcessContainment {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 fn windows_spawn(
     path: &Path,
     args: &[std::ffi::OsString],
@@ -881,7 +897,7 @@ fn linux_process_start_token(pid: u32) -> io::Result<u64> {
     Ok(start_token)
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 fn build_windows_command_line(path: &Path, args: &[OsString]) -> io::Result<(Vec<u16>, Vec<u16>)> {
     use std::os::windows::ffi::OsStrExt;
 

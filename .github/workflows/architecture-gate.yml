@@ -736,6 +736,10 @@ jobs:
           # Windows registry ACL/reparse/TOCTOU and graceful STOP/ACK are hard fail-closed requirements.
           pipe_text = (runtime_src / "worker_named_pipe.rs").read_text(encoding="utf-8", errors="replace")
           host_text = (runtime_src / "process_host.rs").read_text(encoding="utf-8", errors="replace")
+          if "#[cfg(all(windows, not(test)))]" not in host_text or "Windows Worker launch is disabled until trusted registry ACL and same-handle executable verification are accepted" not in host_text:
+              missing_runtime_source.append("process_host.rs: production Windows Worker launch must remain fail-closed until ACL/reparse/same-handle security acceptance")
+          if "#[cfg(all(windows, test))]" not in host_text or "#[cfg(all(windows, test))]\nfn windows_spawn(" not in host_text:
+              missing_runtime_source.append("process_host.rs: Windows process-spawn fixture must be test-only until security acceptance")
           supervisor_text = (runtime_src / "lib.rs").read_text(encoding="utf-8", errors="replace")
           for token in ["verify_windows_registry_file_handle(", "verify_windows_worker_root_handle(", "verify_windows_executable_handle(", "FILE_FLAG_OPEN_REPARSE_POINT", "GetFileInformationByHandleEx", "GetFinalPathNameByHandleW", "GetSecurityInfo(", "GetEffectiveRightsFromAclW(", "OWNER_SECURITY_INFORMATION", "DACL_SECURITY_INFORMATION", "SE_DACL_PROTECTED", "TokenUser", "verified_handle_sha256"]:
               if token not in registry_text: missing_runtime_source.append(f"worker_registry.rs: missing Windows handle/ACL enforcement {token}")
