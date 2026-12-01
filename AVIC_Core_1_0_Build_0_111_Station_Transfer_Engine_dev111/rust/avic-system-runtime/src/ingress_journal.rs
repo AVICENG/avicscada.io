@@ -261,6 +261,21 @@ pub fn decode_ingress_record(
     if flags != 0 {
         return Err(IngressJournalCodecError::UnsupportedFlags(flags));
     }
+    if station_len == 0 || station_len > 128 {
+        return Err(IngressJournalCodecError::InvalidIdentity("station_id"));
+    }
+    if artifact_len == 0 || artifact_len > 128 {
+        return Err(IngressJournalCodecError::InvalidIdentity("artifact_id"));
+    }
+    if worker_len == 0 || worker_len > 64 {
+        return Err(IngressJournalCodecError::InvalidIdentity("worker_id"));
+    }
+    if session_len == 0 || session_len > 64 {
+        return Err(IngressJournalCodecError::InvalidIdentity("session_id"));
+    }
+    if payload_len == 0 {
+        return Err(IngressJournalCodecError::EmptyPayload);
+    }
     if payload_len > INGRESS_JOURNAL_MAX_PAYLOAD_BYTES {
         return Err(IngressJournalCodecError::PayloadTooLarge(
             payload_len as u32,
@@ -426,7 +441,35 @@ pub fn scan_ingress_journal(
             return Err(IngressJournalScanError::CorruptRecord { offset, reason });
         }
 
+        let commit_index = read_u64(header, 20);
+        let generation = read_u64(header, 28);
+        let frame_sequence = read_u64(header, 36);
+        let correlation_id = read_u64(header, 44);
         let total_len = read_u32(header, 16);
+        if commit_index == 0 {
+            return Err(IngressJournalScanError::CorruptRecord {
+                offset,
+                reason: IngressJournalCodecError::InvalidCommitIndex,
+            });
+        }
+        if generation == 0 {
+            return Err(IngressJournalScanError::CorruptRecord {
+                offset,
+                reason: IngressJournalCodecError::InvalidGeneration,
+            });
+        }
+        if frame_sequence == 0 {
+            return Err(IngressJournalScanError::CorruptRecord {
+                offset,
+                reason: IngressJournalCodecError::InvalidFrameSequence,
+            });
+        }
+        if correlation_id == 0 {
+            return Err(IngressJournalScanError::CorruptRecord {
+                offset,
+                reason: IngressJournalCodecError::InvalidCorrelationId,
+            });
+        }
         if (total_len as usize)
             < INGRESS_JOURNAL_HEADER_SIZE + INGRESS_JOURNAL_DIGEST_SIZE
         {
