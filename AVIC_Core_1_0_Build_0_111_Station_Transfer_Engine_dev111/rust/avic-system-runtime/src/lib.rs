@@ -1774,7 +1774,7 @@ impl WorkerSupervisor {
         &mut self,
         id: &str,
     ) -> Result<(WorkerStatus, WorkerStopOutcome), SupervisorError> {
-        let (body, expectation, scope) = {
+        let (body, expectation, scope, expected_process_identity) = {
             let worker = self
                 .workers
                 .get_mut(id)
@@ -1789,8 +1789,34 @@ impl WorkerSupervisor {
             if worker.lifecycle_state != WorkerLifecycleState::Stopping {
                 worker.transition_to(WorkerLifecycleState::Stopping)?;
             }
+            if let Some(exit) = worker.child.try_wait().map_err(SupervisorError::Wait)? {
+                worker.complete_stop(exit, WorkerStopOutcome::ProcessExitedBeforeAck)?;
+                let status = status_from(
+                    id, WorkerState::Stopped, None, worker.restart_count, worker.last_exit,
+                );
+                return Ok((status, WorkerStopOutcome::ProcessExitedBeforeAck));
+            }
+            let identity = worker.child.process_identity().map_err(SupervisorError::Wait)?;
+            if !process_host::verify_process_identity(&identity).map_err(SupervisorError::Wait)? {
+                let outcome = worker.force_terminate_and_reap(
+                    Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                    WorkerStopOutcome::InvalidAckForced,
+                )?;
+                let status = status_from(
+                    id,
+                    if worker.lifecycle_state == WorkerLifecycleState::Quarantined {
+                        WorkerState::Quarantined
+                    } else {
+                        WorkerState::Stopped
+                    },
+                    None,
+                    worker.restart_count,
+                    worker.last_exit,
+                );
+                return Ok((status, outcome));
+            }
             let (body, expectation) = worker.build_stop_request()?;
-            (body, expectation, worker.spec.expected_scope.clone())
+            (body, expectation, worker.spec.expected_scope.clone(), identity)
         };
 
         let grace_deadline = Instant::now() + DEFAULT_STOP_GRACE;
@@ -1827,10 +1853,25 @@ impl WorkerSupervisor {
                         }
                         if envelope.kind == "error" {
                             forced_outcome = Some(WorkerStopOutcome::StopRejectedForced);
-                        } else if expectation.validate(&scope, &envelope).is_ok() {
-                            acknowledged = true;
                         } else {
-                            forced_outcome = Some(WorkerStopOutcome::InvalidAckForced);
+                            let same_process = {
+                                let worker = self.workers.get_mut(id)
+                                    .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+                                match worker.child.try_wait().map_err(SupervisorError::Wait)? {
+                                    Some(_) => expected_process_identity.pid == worker.child.id(),
+                                    None => worker.child.process_identity()
+                                        .map(|observed| {
+                                            observed == expected_process_identity
+                                                && process_host::verify_process_identity(&observed).unwrap_or(false)
+                                        })
+                                        .unwrap_or(false),
+                                }
+                            };
+                            if same_process && expectation.validate(&scope, &envelope).is_ok() {
+                                acknowledged = true;
+                            } else {
+                                forced_outcome = Some(WorkerStopOutcome::InvalidAckForced);
+                            }
                         }
                         break;
                     }
