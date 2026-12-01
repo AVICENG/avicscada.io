@@ -348,12 +348,18 @@ impl StationRuntime {
     /// Command Engine integration point: every command must supply its exact
     /// dependency set; no deferred command queue is created by Startup Grace.
     pub fn command_dependency_admission(
-        &self,
+        &mut self,
         dependency_ids: &[String],
+        now_monotonic_ns: u64,
     ) -> Result<CommandAdmission, StartupReadinessError> {
-        self.startup_readiness
-            .as_ref()
-            .ok_or(StartupReadinessError::NotConfigured)?
+        let readiness = self
+            .startup_readiness
+            .as_mut()
+            .ok_or(StartupReadinessError::NotConfigured)?;
+        readiness
+            .tick(now_monotonic_ns)
+            .map_err(StartupReadinessError::Policy)?;
+        readiness
             .command_admission(dependency_ids)
             .map_err(StartupReadinessError::Policy)
     }
@@ -654,7 +660,7 @@ mod tests {
                 [StartupDependencyPolicy {
                     dependency_id: "space.temp".into(),
                     required: true,
-                    freshness_limit_ns: 5_000_000_000,
+                    freshness_limit_ns: 100_000_000,
                     grace_period_ns: 10_000_000_000,
                     suppressible_transient_codes: BTreeSet::new(),
                 }],
@@ -741,7 +747,7 @@ mod tests {
             DependencyReadiness::Uncertain
         );
         assert!(!runtime
-            .command_dependency_admission(&["space.temp".into()])
+            .command_dependency_admission(&["space.temp".into()], 101_000_000)
             .unwrap()
             .allowed);
 
@@ -760,9 +766,17 @@ mod tests {
             DependencyReadiness::Ready
         );
         assert!(runtime
-            .command_dependency_admission(&["space.temp".into()])
+            .command_dependency_admission(&["space.temp".into()], 102_000_000)
             .unwrap()
             .allowed);
+        assert!(!runtime
+            .command_dependency_admission(&["space.temp".into()], 203_000_000)
+            .unwrap()
+            .allowed);
+        assert_eq!(
+            runtime.dependency_readiness("space.temp").unwrap(),
+            DependencyReadiness::Stale
+        );
     }
 
     #[test]
@@ -787,7 +801,7 @@ mod tests {
         runtime.prepare_generation(2).unwrap();
 
         assert_eq!(
-            runtime.command_dependency_admission(&["space.temp".into()]),
+            runtime.command_dependency_admission(&["space.temp".into()], 1_000_000_000),
             Err(StartupReadinessError::NotConfigured)
         );
     }
