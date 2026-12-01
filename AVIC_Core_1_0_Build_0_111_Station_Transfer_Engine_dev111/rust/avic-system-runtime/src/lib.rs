@@ -1764,24 +1764,136 @@ impl WorkerSupervisor {
     }
 
     pub fn stop(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        self.stop_with_outcome(id).map(|(status, _)| status)
+    }
+
+    /// Stop one Worker using the correlated application STOP/ACK contract,
+    /// then wait for process exit. Forced containment termination is a distinct
+    /// outcome and is never reported as a graceful acknowledgement.
+    pub fn stop_with_outcome(
+        &mut self,
+        id: &str,
+    ) -> Result<(WorkerStatus, WorkerStopOutcome), SupervisorError> {
+        let (body, expectation, scope) = {
+            let worker = self
+                .workers
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            if worker.stopped {
+                let outcome = worker.last_stop_outcome.unwrap_or(WorkerStopOutcome::AlreadyStopped);
+                let status = status_from(
+                    id, WorkerState::Stopped, None, worker.restart_count, worker.last_exit,
+                );
+                return Ok((status, outcome));
+            }
+            if worker.lifecycle_state != WorkerLifecycleState::Stopping {
+                worker.transition_to(WorkerLifecycleState::Stopping)?;
+            }
+            let (body, expectation) = worker.build_stop_request()?;
+            (body, expectation, worker.spec.expected_scope.clone())
+        };
+
+        let grace_deadline = Instant::now() + DEFAULT_STOP_GRACE;
+        let mut forced_outcome = None;
+        let write_timeout = grace_deadline.saturating_duration_since(Instant::now());
+        if write_timeout.is_zero()
+            || self.send_frame_with_timeout(id, &body, write_timeout).is_err()
+        {
+            forced_outcome = Some(WorkerStopOutcome::StopSendFailedForced);
+        }
+
+        let mut acknowledged = false;
+        if forced_outcome.is_none() {
+            loop {
+                let remaining = grace_deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                match self.receive_frame(id, remaining) {
+                    Ok(Some(frame)) => {
+                        let envelope = match IpcEnvelope::parse(&frame) {
+                            Ok(envelope) => envelope,
+                            Err(_) => {
+                                forced_outcome = Some(WorkerStopOutcome::InvalidAckForced);
+                                break;
+                            }
+                        };
+                        if envelope.correlation_id.as_deref()
+                            != Some(expectation.correlation_id.as_str())
+                        {
+                            // A response to another already-outstanding request is
+                            // consumed by the single dispatcher; keep waiting for STOP_ACK.
+                            continue;
+                        }
+                        if envelope.kind == "error" {
+                            forced_outcome = Some(WorkerStopOutcome::StopRejectedForced);
+                        } else if expectation.validate(&scope, &envelope).is_ok() {
+                            acknowledged = true;
+                        } else {
+                            forced_outcome = Some(WorkerStopOutcome::InvalidAckForced);
+                        }
+                        break;
+                    }
+                    Ok(None) | Err(SupervisorError::DeadlineExceeded) => break,
+                    Err(error) => {
+                        if let Some(worker) = self.workers.get_mut(id) {
+                            worker.last_stop_outcome = Some(WorkerStopOutcome::InvalidAckForced);
+                        }
+                        return Err(error);
+                    }
+                }
+                if acknowledged || forced_outcome.is_some() {
+                    break;
+                }
+            }
+        }
+
+        let reap_deadline = Instant::now() + DEFAULT_STOP_REAP_TIMEOUT;
         let worker = self
             .workers
             .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
-        worker.stop()?;
-        Ok(status_from(
-            id,
-            WorkerState::Stopped,
-            None,
-            worker.restart_count,
-            worker.last_exit,
-        ))
+        let outcome = if acknowledged {
+            if let Some(exit) = worker.wait_for_exit_until(grace_deadline)? {
+                worker.complete_stop(exit, WorkerStopOutcome::StopAcknowledged)?;
+                WorkerStopOutcome::StopAcknowledged
+            } else {
+                worker.force_terminate_and_reap(
+                    reap_deadline,
+                    WorkerStopOutcome::AckedProcessExitTimeoutForced,
+                )?
+            }
+        } else if let Some(exit) = worker.child.try_wait().map_err(SupervisorError::Wait)? {
+            worker.complete_stop(exit, WorkerStopOutcome::ProcessExitedBeforeAck)?;
+            WorkerStopOutcome::ProcessExitedBeforeAck
+        } else {
+            worker.force_terminate_and_reap(
+                reap_deadline,
+                forced_outcome.unwrap_or(WorkerStopOutcome::GracefulTimeoutForced),
+            )?
+        };
+        let final_outcome = worker.last_stop_outcome.unwrap_or(outcome);
+        let status = self.status(id)?;
+        Ok((status, final_outcome))
+    }
+
+    pub fn last_stop_outcome(
+        &self,
+        id: &str,
+    ) -> Result<Option<WorkerStopOutcome>, SupervisorError> {
+        self.workers
+            .get(id)
+            .map(|worker| worker.last_stop_outcome)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))
     }
 
     pub fn stop_all(&mut self) -> Vec<(String, Result<(), SupervisorError>)> {
-        self.workers
-            .iter_mut()
-            .map(|(id, worker)| (id.clone(), worker.stop()))
+        let ids: Vec<String> = self.workers.keys().cloned().collect();
+        ids.into_iter()
+            .map(|id| {
+                let result = self.stop(&id).map(|_| ());
+                (id, result)
+            })
             .collect()
     }
 
