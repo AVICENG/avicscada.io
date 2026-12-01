@@ -1861,6 +1861,25 @@ impl WorkerSupervisor {
         Ok(true)
     }
 
+    /// Retry every retained partial-spawn cleanup. Entries are removed only
+    /// after leader reap, containment quiescence and I/O thread completion.
+    pub fn retry_quarantined_spawns(&mut self) -> Result<Vec<String>, SupervisorError> {
+        let mut ids: Vec<String> = self.quarantined_spawns.keys().cloned().collect();
+        ids.extend(self.workers.iter().filter_map(|(id, worker)| {
+            worker.pending_spawn_quarantine.as_ref().map(|_| id.clone())
+        }));
+        ids.sort();
+        ids.dedup();
+
+        let mut cleaned = Vec::new();
+        for id in ids {
+            if self.retry_quarantined_spawn(&id)? {
+                cleaned.push(id);
+            }
+        }
+        Ok(cleaned)
+    }
+
     pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
         validate_spec(&spec)?;
         let id = spec.id.clone();
