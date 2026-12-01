@@ -205,3 +205,21 @@ Freshness deadline нельзя назначать универсально вс
 Изменения сверены с ADR и не меняют Host Control, Supervisor ownership, Point owner, Command Engine / OWN, Deployment, FBD или Site HA.
 
 **Статус:** DEV348 wire-level Heartbeat inconsistency resolved in code; sequence/quality/loss contract documented. Полная реализация Quality/Loss Engine и production readiness не заявляются.
+
+
+## DEV348A — bounded frame-gap observability (01.12.2026)
+
+Реализован узкий in-memory increment в `WorkerSessionGuard`:
+- На успешном commit нового TELEMETRY_BATCH обновляется bounded generation-scoped snapshot: accepted frame count, frame-gap event count, суммарное число пропущенных frame sequence, last accepted sequence и последний диапазон пропуска.
+- Exact duplicate retry не увеличивает счётчики и не создаёт повторный gap event.
+- Preview без успешного downstream admission не меняет diagnostics; счётчики меняются только в commit после успешного admission.
+- При advance_generation diagnostics сбрасываются и привязываются к новой Generation.
+- Диагностика доступна через snapshot API и хранится только в памяти текущей Worker session.
+
+Ограничения:
+- Это не durable journal, WAL, replay или crash recovery.
+- Frame gap остаётся Worker/channel-level событием; Point Quality не меняется и состав пропущенных точек не угадывается.
+- Нет per-point freshness engine, Point Class policy, source-quality/effective-quality split, event persistence или операторского UI.
+- Нет автоматического retry пропущенных frame sequence.
+
+**Статус:** код добавлен; exact-head Linux/Windows Rust, Clippy/rustfmt и AVIC Core CI ожидаются. Production readiness не заявляется.
