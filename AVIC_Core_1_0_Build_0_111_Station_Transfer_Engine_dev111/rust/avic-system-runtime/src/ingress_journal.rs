@@ -356,8 +356,13 @@ pub struct JournalRecordIndex {
     pub total_len: usize,
     pub commit_index: u64,
     pub generation: u64,
+    pub station_id: String,
+    pub artifact_id: String,
     pub worker_id: String,
+    pub session_id: String,
     pub frame_sequence: u64,
+    pub correlation_id: u64,
+    pub payload_digest: [u8; INGRESS_JOURNAL_DIGEST_SIZE],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -552,13 +557,20 @@ pub fn scan_ingress_journal(
             });
         }
 
+        let mut payload_digest = [0u8; INGRESS_JOURNAL_DIGEST_SIZE];
+        payload_digest.copy_from_slice(&header[68..100]);
         records.push(JournalRecordIndex {
             offset,
             total_len: total_len as usize,
             commit_index: record.commit_index,
             generation: record.generation,
+            station_id: record.station_id,
+            artifact_id: record.artifact_id,
             worker_id: record.worker_id,
+            session_id: record.session_id,
             frame_sequence: record.frame_sequence,
+            correlation_id: record.correlation_id,
+            payload_digest,
         });
         offset += total_len as usize;
         expected_commit_index = expected_commit_index
