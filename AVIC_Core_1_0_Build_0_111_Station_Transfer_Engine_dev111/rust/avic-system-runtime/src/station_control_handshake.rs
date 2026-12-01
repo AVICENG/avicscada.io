@@ -161,11 +161,11 @@ impl SupervisorStationControlClient {
         let request_frame = request
             .encode_authenticated(&session_key, SessionDirection::SupervisorToRuntime)
             .map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "control request does not match authenticated session",
-            )
-        })?;
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "control request does not match authenticated session",
+                )
+            })?;
         write_control_stream_frame(stream, &request_frame)?;
         stream.flush()?;
 
@@ -180,11 +180,11 @@ impl SupervisorStationControlClient {
             SessionDirection::RuntimeToSupervisor,
         )
         .map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "Runtime reply authentication or validation failed",
-                )
-            })?;
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Runtime reply authentication or validation failed",
+            )
+        })?;
         if reply.session_id != self.context.session_id
             || reply.correlation_id != request.message_id
         {
