@@ -7,16 +7,18 @@
 
 #![cfg(windows)]
 
-use crate::control_protocol::write_control_stream_frame;
+use crate::control_protocol::{write_control_stream_frame, ControlEnvelope};
 use crate::session_auth::SessionTransport;
 #[cfg(test)]
 use crate::session_auth::SessionDirection;
-use crate::station_control_handshake::StationControlAdmission;
+use crate::station_control_handshake::{
+    StationControlAdmission, SupervisorStationControlClient,
+};
 #[cfg(test)]
 use crate::control_protocol::read_control_stream_frame;
 use crate::station_control_service::StationRuntimeControlClient;
 use std::io::{self, Read, Write};
-use std::os::windows::io::{FromRawHandle, OwnedHandle, RawHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -24,7 +26,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING,
+    CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_BUSY,
     ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
@@ -34,12 +36,12 @@ use windows_sys::Win32::Security::{
     GetTokenInformation, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
+    CreateFileW, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
-    PeekNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-    PIPE_TYPE_BYTE, PIPE_WAIT,
+    GetNamedPipeServerProcessId, PeekNamedPipe, WaitNamedPipeW, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcess, OpenProcessToken,
@@ -133,6 +135,105 @@ fn valid_sid(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+/// Supervisor-side Named Pipe connector. It validates the connected server
+/// process token SID before sending the first authenticated handshake byte.
+pub struct StationControlNamedPipeClient {
+    pipe_name: Vec<u16>,
+    allowed_server_sids: Vec<String>,
+    request_timeout: Duration,
+    client: SupervisorStationControlClient,
+}
+
+impl StationControlNamedPipeClient {
+    pub fn new(
+        pipe_name: &str,
+        allowed_server_sids: Vec<String>,
+        request_timeout: Duration,
+        client: SupervisorStationControlClient,
+    ) -> io::Result<Self> {
+        if pipe_name.trim().is_empty()
+            || pipe_name.len() > 240
+            || allowed_server_sids.is_empty()
+            || allowed_server_sids.len() > 32
+            || allowed_server_sids.iter().any(|sid| {
+                sid.trim().is_empty()
+                    || sid.len() > 184
+                    || !sid.starts_with("S-")
+            })
+            || request_timeout.is_zero()
+            || request_timeout > Duration::from_secs(300)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Supervisor Station Named Pipe client configuration",
+            ));
+        }
+        let mut wide_name: Vec<u16> = pipe_name.encode_utf16().collect();
+        wide_name.push(0);
+        Ok(Self {
+            pipe_name: wide_name,
+            allowed_server_sids,
+            request_timeout,
+            client,
+        })
+    }
+
+    fn connect_checked(&self) -> io::Result<OwnedHandle> {
+        let wait_ms = self
+            .request_timeout
+            .as_millis()
+            .min(u32::MAX as u128) as u32;
+        if unsafe { WaitNamedPipeW(self.pipe_name.as_ptr(), wait_ms) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let pipe = unsafe {
+            CreateFileW(
+                self.pipe_name.as_ptr(),
+                0x8000_0000 | 0x4000_0000,
+                0,
+                ptr::null(),
+                3,
+                FILE_FLAG_OVERLAPPED,
+                ptr::null_mut(),
+            )
+        };
+        if pipe == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let owned = unsafe { OwnedHandle::from_raw_handle(pipe as RawHandle) };
+        let server_sid = authenticated_server_sid(pipe)?;
+        if !self
+            .allowed_server_sids
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(&server_sid))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Named Pipe server SID is not allowlisted",
+            ));
+        }
+        Ok(owned)
+    }
+
+    pub fn execute(
+        &self,
+        request: &ControlEnvelope,
+        now_monotonic_ns: u64,
+    ) -> io::Result<ControlEnvelope> {
+        let pipe = self.connect_checked()?;
+        let shutdown_event = create_event()?;
+        let shutdown_handle = shutdown_event.as_raw_handle() as HANDLE;
+        let deadline = Instant::now() + self.request_timeout;
+        let mut io = PipeDeadlineIo {
+            pipe: pipe.as_raw_handle() as HANDLE,
+            shutdown_event: shutdown_handle,
+            deadline,
+        };
+        self.client
+            .execute(&mut io, request, now_monotonic_ns, self.request_timeout)
+    }
 }
 
 pub struct StationControlNamedPipeServer {
@@ -634,6 +735,43 @@ fn wait_until_client_consumes_response(pipe: HANDLE, deadline: Instant) -> io::R
         }
         thread::sleep(Duration::from_millis(1));
     }
+}
+
+fn authenticated_server_sid(pipe: HANDLE) -> io::Result<String> {
+    let mut server_pid = 0u32;
+    if unsafe { GetNamedPipeServerProcessId(pipe, &mut server_pid) } == 0 || server_pid == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, server_pid) };
+    if process.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let result = (|| {
+        if unsafe { WaitForSingleObject(process, 0) } != WAIT_TIMEOUT {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "named-pipe server process exited during peer authentication",
+            ));
+        }
+        let mut confirmed_pid = 0u32;
+        if unsafe { GetNamedPipeServerProcessId(pipe, &mut confirmed_pid) } == 0
+            || confirmed_pid != server_pid
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "named-pipe server process identity changed during authentication",
+            ));
+        }
+        let mut token: HANDLE = ptr::null_mut();
+        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let sid = token_user_sid_string(token);
+        unsafe { CloseHandle(token) };
+        sid
+    })();
+    unsafe { CloseHandle(process) };
+    result
 }
 
 fn authenticated_client_sid(pipe: HANDLE) -> io::Result<String> {
