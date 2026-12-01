@@ -126,8 +126,10 @@ impl ControlEnvelope {
         key: &SessionKeyMaterial,
     ) -> Result<(), ControlProtocolError> {
         let context = key.context();
-        if self.key_id != key.key_id()
-            || self.station_id != context.station_id
+        if self.key_id != key.key_id() {
+            return Err(ControlProtocolError::KeyIdMismatch);
+        }
+        if self.station_id != context.station_id
             || self.worker_id != context.worker_id
             || self.driver_instance_id != context.driver_instance_id
             || self.artifact_id != context.artifact_id
@@ -413,6 +415,32 @@ mod tests {
         assert_eq!(
             ControlEnvelope::decode_authenticated(&frame, &key, 1),
             Err(ControlProtocolError::InvalidMac)
+        );
+    }
+
+    #[test]
+    fn envelope_identity_cannot_escape_the_session_transcript() {
+        let key = key();
+        let mut wrong_identity = envelope();
+        wrong_identity.epoch += 1;
+        assert_eq!(
+            wrong_identity.encode_authenticated(&key),
+            Err(ControlProtocolError::SessionContextMismatch)
+        );
+
+        // Simulate a sender that owns the session key but attempts to reuse it
+        // for a frame whose Generation does not match the negotiated context.
+        let expected = envelope();
+        let mut frame = expected.encode_authenticated(&key).unwrap();
+        const GENERATION_OFFSET: usize = 70;
+        frame[GENERATION_OFFSET..GENERATION_OFFSET + 8]
+            .copy_from_slice(&43u64.to_be_bytes());
+        let body_len = frame.len() - MAC_BYTES;
+        let mac = key.authenticate_frame(&frame[..body_len]).unwrap();
+        frame[body_len..].copy_from_slice(&mac);
+        assert_eq!(
+            ControlEnvelope::decode_authenticated(&frame, &key, 1),
+            Err(ControlProtocolError::SessionContextMismatch)
         );
     }
 
