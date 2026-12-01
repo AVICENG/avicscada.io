@@ -185,7 +185,16 @@ impl ControlEnvelope {
         for _ in 0..4 {
             let _ = read_string(body, &mut cursor)?;
         }
-        read_string(body, &mut cursor)
+        let session_id = read_string(body, &mut cursor)?;
+        let _key_id = read_string(body, &mut cursor)?;
+        if body.len().saturating_sub(cursor) != payload_len {
+            return Err(ControlProtocolError::InvalidField);
+        }
+        let _ = take(body, &mut cursor, payload_len)?;
+        if cursor != body.len() {
+            return Err(ControlProtocolError::TrailingBytes);
+        }
+        Ok(session_id)
     }
 
     fn validate(&self) -> Result<(), ControlProtocolError> {
