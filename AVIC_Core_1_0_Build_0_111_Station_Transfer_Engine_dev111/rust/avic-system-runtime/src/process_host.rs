@@ -7,6 +7,8 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+#[cfg(test)]
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(unix)]
 use std::process::Child;
 
@@ -393,6 +395,8 @@ pub(crate) struct ProcessContainment {
     process_group_id: i32,
     #[cfg(windows)]
     job: windows_sys::Win32::Foundation::HANDLE,
+    #[cfg(all(test, windows))]
+    fail_accounting_query_for_test: AtomicBool,
 }
 
 // SAFETY: the process-group identifier is an immutable integer. A Windows Job
@@ -489,6 +493,13 @@ impl ProcessContainment {
 
     #[cfg(windows)]
     fn active_process_count(&self) -> io::Result<u32> {
+        #[cfg(test)]
+        if self.fail_accounting_query_for_test.load(Ordering::SeqCst) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "injected Job Object accounting query failure",
+            ));
+        }
         use std::mem::zeroed;
         use windows_sys::Win32::System::JobObjects::{
             QueryInformationJobObject, JobObjectBasicAccountingInformation,
@@ -508,6 +519,11 @@ impl ProcessContainment {
             return Err(io::Error::last_os_error());
         }
         Ok(accounting.ActiveProcesses)
+    }
+
+    #[cfg(all(test, windows))]
+    fn set_accounting_query_failure_for_test(&self, enabled: bool) {
+        self.fail_accounting_query_for_test.store(enabled, Ordering::SeqCst);
     }
 
     #[cfg(all(unix, not(target_os = "linux")))]
@@ -815,6 +831,8 @@ fn windows_spawn(
     let process_handle = process.into_raw();
     let containment = ProcessContainment {
         job: job.into_raw(),
+        #[cfg(test)]
+        fail_accounting_query_for_test: AtomicBool::new(false),
     };
     let stdin = unsafe { File::from_raw_handle(parent_stdin.into_raw() as RawHandle) };
     let stdout = unsafe { File::from_raw_handle(parent_stdout.into_raw() as RawHandle) };
@@ -1437,6 +1455,48 @@ mod tests {
         );
         drop(containment);
         let _ = std::fs::remove_file(pid_file);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_job_accounting_query_failure_is_reported_and_recoverable() {
+        use std::ffi::OsString;
+
+        let executable = Path::new(r"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+        let (mut worker, containment) = WorkerProcess::spawn(
+            executable,
+            &[
+                OsString::from("-NoProfile"),
+                OsString::from("-Command"),
+                OsString::from("while ($true) { [System.Threading.Thread]::Sleep(1000) }"),
+            ],
+        )
+        .unwrap();
+
+        assert!(worker.try_wait().unwrap().is_none());
+        containment.set_accounting_query_failure_for_test(true);
+        let query = containment.wait_for_tree_exit_until(
+            Instant::now() + Duration::from_secs(1),
+        );
+        assert_eq!(
+            query.unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied,
+            "accounting query failure must not be interpreted as an empty Job"
+        );
+
+        containment.terminate_tree().unwrap();
+        let exit = worker.wait().unwrap();
+        assert!(exit.code.is_some(), "terminated Worker exit must be observed");
+        worker.release_process_handle_after_exit();
+
+        containment.set_accounting_query_failure_for_test(false);
+        assert!(
+            containment
+                .wait_for_tree_exit_until(Instant::now() + Duration::from_secs(5))
+                .unwrap(),
+            "Job accounting must recover after the injected query failure is removed"
+        );
+        drop(containment);
     }
 
     #[cfg(windows)]
