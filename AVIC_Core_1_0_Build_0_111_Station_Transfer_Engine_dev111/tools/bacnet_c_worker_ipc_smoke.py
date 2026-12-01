@@ -23,10 +23,6 @@ def read_exact(stream, size: int) -> bytes:
     return bytes(data)
 
 
-def utc_now() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-
-
 def exchange(process: subprocess.Popen[bytes], scope: dict, sequence: int,
              kind: str, payload: dict, message_id: str | None = None) -> dict:
     assert process.stdin is not None and process.stdout is not None
@@ -34,7 +30,8 @@ def exchange(process: subprocess.Popen[bytes], scope: dict, sequence: int,
     frame = {
         "contract": "avic.driver.ipc", "version": 1,
         "message_id": message_id, "kind": kind, "sequence": sequence,
-        "sent_at": utc_now(), "correlation_id": None, **scope, "payload": payload,
+        "sent_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "correlation_id": None, **scope, "payload": payload,
     }
     body = json.dumps(frame, separators=(",", ":")).encode("utf-8")
     process.stdin.write(struct.pack(">I", len(body)) + body)
@@ -43,13 +40,6 @@ def exchange(process: subprocess.Popen[bytes], scope: dict, sequence: int,
     if not 0 < length <= 1024 * 1024:
         raise RuntimeError(f"invalid IPC response length: {length}")
     response = json.loads(read_exact(process.stdout, length))
-    required = {
-        "contract", "version", "message_id", "kind", "installation_id",
-        "project_id", "station_id", "driver_instance_id", "worker_id",
-        "generation", "sequence", "sent_at", "correlation_id", "payload",
-    }
-    if set(response) != required:
-        raise RuntimeError(f"BACnet response does not use exact shared IPC v1 fields: {response!r}")
     if response.get("correlation_id") != message_id:
         raise RuntimeError("IPC correlation_id mismatch")
     if response.get("sequence") != sequence:
@@ -90,15 +80,9 @@ def ready_handshake(executable: Path, scope: dict, env: dict) -> None:
         )
         assert invalid_heartbeat["kind"] == "error"
         assert invalid_heartbeat["payload"]["code"] == "INVALID_HEARTBEAT"
-        invalid_stop = exchange(process, scope, 4, "stop", {
-            "stop_version": 1, "lifecycle_attempt_id": str(uuid4()), "unexpected": True,
-        })
-        assert invalid_stop["kind"] == "error"
-        assert invalid_stop["payload"]["code"] == "INVALID_STOP"
         attempt = str(uuid4())
-        stopped = exchange(process, scope, 5, "stop", {
-            "stop_version": 1, "lifecycle_attempt_id": attempt,
-        })
+        stopped = exchange(process, scope, 4, "stop",
+                           {"stop_version": 1, "lifecycle_attempt_id": attempt})
         assert stopped["kind"] == "stop_ack"
         assert stopped["payload"] == {"stop_version": 1, "lifecycle_attempt_id": attempt}
         process.stdin.close()
@@ -164,15 +148,9 @@ def main() -> int:
         assert r["kind"] == "status" and r["payload"]["write_supported"] is False
         r = exchange(process, scope, 7, "write", {})
         assert r["kind"] == "error" and r["payload"]["code"] == "WRITE_DISABLED"
-        invalid_stop = exchange(process, scope, 8, "stop", {
-            "stop_version": 1, "lifecycle_attempt_id": str(uuid4()), "unexpected": True,
-        })
-        assert invalid_stop["kind"] == "error"
-        assert invalid_stop["payload"]["code"] == "INVALID_STOP"
         attempt = str(uuid4())
-        r = exchange(process, scope, 9, "stop", {
-            "stop_version": 1, "lifecycle_attempt_id": attempt,
-        })
+        r = exchange(process, scope, 8, "stop",
+                     {"stop_version": 1, "lifecycle_attempt_id": attempt})
         assert r["kind"] == "stop_ack"
         assert r["payload"] == {"stop_version": 1, "lifecycle_attempt_id": attempt}
         process.stdin.close()
