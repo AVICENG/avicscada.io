@@ -526,7 +526,7 @@ jobs:
       - name: Install native dependencies and Mosquitto
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config libjansson-dev uuid-dev mosquitto mosquitto-clients
+          sudo apt-get install -y build-essential cmake pkg-config libjansson-dev uuid-dev libssl-dev mosquitto mosquitto-clients
       - name: Configure Paho MQTT C Worker
         run: cmake -S native-workers/mqtt-c-worker -B build/mqtt-c-worker -DCMAKE_BUILD_TYPE=Release
       - name: Build Paho MQTT C Worker
@@ -582,8 +582,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Install OpenSSL for Paho MQTT C Worker
+        run: vcpkg install openssl:x64-windows
       - name: Configure Paho MQTT C Worker with MSVC
-        run: cmake -S native-workers/mqtt-c-worker -B build/mqtt-c-worker -A x64
+        run: cmake -S native-workers/mqtt-c-worker -B build/mqtt-c-worker -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
       - name: Build Paho MQTT C Worker
         run: cmake --build build/mqtt-c-worker --config Release --parallel 2
       - name: Install AVIC Core test dependencies
