@@ -194,7 +194,7 @@ jobs:
               "### 5.3 Гарантии доставки и поведение при сбоях",
               "### 5.4 Разделение ACK для Uplink / MQTT",
               "### 5.5 Исполнение команд и fencing",
-              "ни один C Worker не владеет дисковым WAL",
+              "Ни один C Worker не владеет дисковым WAL",
               "Last Value Cache",
               "слот освобождается после получения `VOLATILE_ACCEPTED`",
               "TRANSPORT_ACCEPTED",
