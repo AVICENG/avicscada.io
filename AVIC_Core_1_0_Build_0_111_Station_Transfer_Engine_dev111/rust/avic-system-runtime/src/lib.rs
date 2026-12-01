@@ -976,6 +976,10 @@ impl ManagedWorker {
                 }
                 return Err(SupervisorError::Stop(error));
             }
+            // The leader is already signaled (complete_stop receives its
+            // observed exit). Release its retained Windows process handle so
+            // Job ActiveProcesses accounting can reach zero.
+            self.child.release_process_handle_after_exit();
             match containment.wait_for_tree_exit_until(reap_deadline) {
                 Ok(true) => {}
                 Ok(false) => {
