@@ -59,7 +59,7 @@ MQTT является обязательным C Worker, а не Python-клие
 - Sparkplug B (Eclipse Tahu / protobuf profile) — отдельный целевой interoperability слой поверх MQTT: NBIRTH/NDEATH, DBIRTH/DDEATH, metric aliases/types/timestamps, payload schema и state transitions. Нельзя объявлять Sparkplug B support до protobuf/Tahu implementation, conformance vectors и broker/edge acceptance. Birth/Death не являются сертификатами; это protocol lifecycle messages.
 - MQTT publish/control не обходит Rust Station Runtime Command Engine. Publish в поле остаётся выключенным, пока не пройдены LEASE → ARB → VALID, fencing, idempotency, ACK/readback и authorization gates.
 
-Первый уже существующий DEV267 C executable — только ранний read-only subscribe prototype: MQTT 3.1.1 anonymous TCP, без TLS/SecretStore, без MQTT 5/Sparkplug B, с in-memory bounded callback queue и Python adapter/launcher integration. Он не является production Edge-to-Cloud или автономным Store-and-Forward решением. Его статус — `PROTOTYPE / LEGACY INTEGRATION PATH`, пока lifecycle не передан Rust Supervisor, телеметрия не подключена напрямую к Station Runtime и не закрыты security/durability gates.
+DEV267 был ранним read-only subscribe prototype. По состоянию DEV353 C Worker использует MQTT 3.1.1 over TLS 1.2 с обязательной CA-chain и hostname verification; plain TCP отклоняется. Это не означает production readiness: mTLS/SecretStore credential handoff, MQTT 5/Sparkplug B, durable Outbox/ACK, lifecycle под Rust Supervisor и прямой authenticated Data Plane в Station Runtime остаются незакрыты. Текущий Python adapter/launcher — только `PROTOTYPE / LEGACY INTEGRATION PATH`; он не является целевым production runtime.
 
 ### MQTT-specific Architecture Gates
 
@@ -116,6 +116,14 @@ MQTT inbound и полевой ingress не наследуют эту семан
 3. Передачей данных и приёмом команд через согласованный Authenticated Binary IPC.
 
 C Worker не создаёт собственные protocol spool, telemetry/event WAL, historian, alarm journal или долговременные retry-файлы. Исключение — временные credential/certificate/config materials, управляемые SecretStore/Deployment policy; они не могут содержать телеметрию, события или очереди повторной отправки. Rust Supervisor также не является владельцем data persistence.
+
+#### Enforcement in repository
+
+- Architecture Gate требует пять production C Worker roots: Modbus (`native-workers/c-worker`), BACnet (`bacnet-c-worker`), KNX (`knx-c-worker`), SNMP (`snmp-c-worker`) и MQTT (`mqtt-c-worker`).
+- Gate выполняет heuristic source scan по C/C++ исходникам и заголовкам всех пяти roots; блокируются SQLite open, `fopen/open/freopen`, `wal_path/spool_path`, `telemetry.wal/event.wal`. Отсутствующий Worker root также блокирует gate.
+- Для MQTT Paho задан `MQTTCLIENT_PERSISTENCE_NONE`; durable history/outbox не хранится в MQTT Worker.
+- Это source-level guard, а не доказательство отсутствия любого возможного filesystem API: обязательны review, platform CI, overflow/fault injection и runtime acceptance.
+
 
 ### 5.3 Гарантии доставки и поведение при сбоях
 
