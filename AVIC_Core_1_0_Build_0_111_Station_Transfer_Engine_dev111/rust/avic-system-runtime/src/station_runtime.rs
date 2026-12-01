@@ -420,6 +420,7 @@ impl StationRuntime {
                 .get(&session_id)
                 .ok_or(RuntimeControlError::InvalidSessionContext)?;
             if existing_key.context() != expected_context
+                || existing_key.key_id() != key.key_id()
                 || existing_digest != &expected_capability_digest
             {
                 return Err(RuntimeControlError::InvalidSessionContext);
