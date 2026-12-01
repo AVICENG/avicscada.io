@@ -19,7 +19,7 @@ impl<T: Read + Write + Send> EpochRpcStream for T {}
 /// OS connector contract for a one-shot Supervisor epoch query.
 /// Implementations must authenticate the Supervisor peer before returning.
 pub trait SupervisorEpochRpcConnector: Send + Sync {
-    fn connect_authenticated(&self, deadline: Instant) -> io::Result<Box<dyn EpochRpcStream>>;
+    fn connect_authenticated(\n        &self,\n        deadline: Instant,\n        request_id: &str,\n    ) -> io::Result<Box<dyn EpochRpcStream>>;
 }
 
 /// A live remote epoch source. A fresh authenticated connection and owner
@@ -50,7 +50,7 @@ impl<C: SupervisorEpochRpcConnector> SupervisorEpochRpcSource<C> {
         ).map_err(|_| io::Error::other("Supervisor epoch RPC sequence exhausted"))?;
         let request_id = format!("epoch-rpc-{sequence}");
         let deadline = Instant::now() + self.timeout;
-        let mut stream = self.connector.connect_authenticated(deadline)?;
+        let mut stream = self.connector.connect_authenticated(deadline, &request_id)?;
         if Instant::now() >= deadline {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -122,12 +122,12 @@ mod tests {
     }
 
     impl SupervisorEpochRpcConnector for TestConnector {
-        fn connect_authenticated(&self, _deadline: Instant) -> io::Result<Box<dyn EpochRpcStream>> {
+        fn connect_authenticated(\n            &self,\n            _deadline: Instant,\n            request_id: &str,\n        ) -> io::Result<Box<dyn EpochRpcStream>> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             let response = serde_json::to_vec(&json!({
                 "contract": HOST_CONTROL_CONTRACT,
                 "version": HOST_CONTROL_VERSION,
-                "request_id": "epoch-rpc-1",
+                "request_id": request_id,
                 "ok": true,
                 "result": {"epoch": self.epoch}
             })).unwrap();
