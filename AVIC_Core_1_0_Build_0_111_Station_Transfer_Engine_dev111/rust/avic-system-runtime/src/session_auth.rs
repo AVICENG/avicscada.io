@@ -572,6 +572,17 @@ mod tests {
         let mac = key.authenticate_frame(frame).unwrap();
         assert!(key.verify_frame_mac(frame, &mac).unwrap());
         assert!(!key.verify_frame_mac(b"tampered-control-frame", &mac).unwrap());
+        let mut other_context = context();
+        other_context.epoch += 1;
+        let other_key = derive_session_key(
+            "key-1",
+            &secret,
+            &other_context,
+            &supervisor_nonce,
+            &runtime_nonce,
+        )
+        .unwrap();
+        assert!(!other_key.verify_frame_mac(frame, &mac).unwrap());
         assert_eq!(
             key.authenticate_frame(&vec![0; MAX_AUTHENTICATED_FRAME_BYTES + 1]),
             Err(SessionAuthError::FrameTooLarge)
