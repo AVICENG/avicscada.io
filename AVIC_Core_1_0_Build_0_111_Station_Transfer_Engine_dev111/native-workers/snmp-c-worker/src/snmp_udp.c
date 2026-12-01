@@ -2,10 +2,6 @@
 #include <string.h>
 #include <stdio.h>
 #ifdef _WIN32
-#else
-#include <errno.h>
-#endif
-#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -50,16 +46,14 @@ avic_snmp_error_class avic_snmp_udp_classify_error(int32_t error) {
         return AVIC_SNMP_ERROR_RETRYABLE;
     if (error == WSAEINVAL || error == WSAEACCES ||
         error == WSAEAFNOSUPPORT || error == WSAEADDRNOTAVAIL ||
-        error == WSAECONNRESET || error == WSAEHOSTUNREACH ||
-        error == WSAENETUNREACH || error == WSAEMSGSIZE)
+        error == WSAEMSGSIZE)
         return AVIC_SNMP_ERROR_TERMINAL;
 #else
     if (error == EINTR || error == EAGAIN || error == EWOULDBLOCK ||
         error == ETIMEDOUT || error == ENOBUFS)
         return AVIC_SNMP_ERROR_RETRYABLE;
     if (error == EINVAL || error == EACCES || error == EAFNOSUPPORT ||
-        error == EADDRNOTAVAIL || error == ECONNREFUSED ||
-        error == EHOSTUNREACH || error == ENETUNREACH || error == EMSGSIZE)
+        error == EADDRNOTAVAIL || error == EMSGSIZE)
         return AVIC_SNMP_ERROR_TERMINAL;
 #endif
     return AVIC_SNMP_ERROR_UNKNOWN;
