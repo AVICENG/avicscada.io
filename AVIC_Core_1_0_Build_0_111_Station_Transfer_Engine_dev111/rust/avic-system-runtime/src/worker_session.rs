@@ -17,6 +17,18 @@ pub struct SequenceAcceptance {
     pub duplicate: bool,
 }
 
+/// Bounded, generation-scoped counters for accepted Worker telemetry frames.
+/// These diagnostics are in-memory only; they are not a durable loss journal.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkerSequenceDiagnostics {
+    pub generation: u64,
+    pub accepted_frames: u64,
+    pub frame_gap_events: u64,
+    pub missing_frames: u64,
+    pub last_accepted_sequence: u64,
+    pub last_gap: Option<SequenceGap>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkerSessionError {
     InvalidWorkerId,
@@ -37,6 +49,7 @@ pub struct WorkerSessionGuard {
     last_sequence: u64,
     last_telemetry_correlation_id: Option<u64>,
     last_telemetry_payload_hash: Option<[u8; 32]>,
+    diagnostics: WorkerSequenceDiagnostics,
 }
 
 impl WorkerSessionGuard {
@@ -59,6 +72,7 @@ impl WorkerSessionGuard {
             last_sequence: 0,
             last_telemetry_correlation_id: None,
             last_telemetry_payload_hash: None,
+            diagnostics: WorkerSequenceDiagnostics { generation, ..Default::default() },
         })
     }
 
@@ -156,6 +170,16 @@ impl WorkerSessionGuard {
     ) -> Result<SequenceAcceptance, WorkerSessionError> {
         let acceptance = self.preview_with_hash(frame, payload_hash)?;
         if !acceptance.duplicate {
+            // Commit diagnostics only after the caller has successfully admitted
+            // the complete frame to the bounded downstream ingress.
+            self.diagnostics.accepted_frames = self.diagnostics.accepted_frames.saturating_add(1);
+            self.diagnostics.last_accepted_sequence = frame.sequence;
+            if let Some(gap) = acceptance.gap.as_ref() {
+                let missing = gap.last_missing.saturating_sub(gap.first_missing).saturating_add(1);
+                self.diagnostics.frame_gap_events = self.diagnostics.frame_gap_events.saturating_add(1);
+                self.diagnostics.missing_frames = self.diagnostics.missing_frames.saturating_add(missing);
+                self.diagnostics.last_gap = Some(gap.clone());
+            }
             self.last_sequence = frame.sequence;
             let is_telemetry =
                 frame.kind == crate::worker_contract::WorkerFrameKind::TelemetryBatch;
@@ -184,6 +208,7 @@ impl WorkerSessionGuard {
         self.last_sequence = 0;
         self.last_telemetry_correlation_id = None;
         self.last_telemetry_payload_hash = None;
+        self.diagnostics = WorkerSequenceDiagnostics { generation, ..Default::default() };
         Ok(())
     }
 
@@ -192,6 +217,11 @@ impl WorkerSessionGuard {
     }
     pub fn last_sequence(&self) -> u64 {
         self.last_sequence
+    }
+
+    /// Snapshot of bounded in-memory frame-gap diagnostics for this generation.
+    pub fn diagnostics(&self) -> WorkerSequenceDiagnostics {
+        self.diagnostics.clone()
     }
 }
 
@@ -233,6 +263,13 @@ mod tests {
             })
         );
         assert_eq!(guard.last_sequence(), 4);
+        let diagnostics = guard.diagnostics();
+        assert_eq!(diagnostics.generation, 7);
+        assert_eq!(diagnostics.accepted_frames, 2);
+        assert_eq!(diagnostics.frame_gap_events, 1);
+        assert_eq!(diagnostics.missing_frames, 2);
+        assert_eq!(diagnostics.last_accepted_sequence, 4);
+        assert_eq!(diagnostics.last_gap, Some(SequenceGap { first_missing: 2, last_missing: 3 }));
     }
 
     #[test]
@@ -292,6 +329,8 @@ mod tests {
             Err(WorkerSessionError::ReplayOrOutOfOrder { .. })
         ));
         assert_eq!(guard.last_sequence(), 1);
+        assert_eq!(guard.diagnostics().accepted_frames, 1);
+        assert_eq!(guard.diagnostics().frame_gap_events, 0);
     }
 
     #[test]
@@ -304,6 +343,7 @@ mod tests {
             Err(WorkerSessionError::UnsupportedFrameKind)
         );
         assert_eq!(guard.last_sequence(), 0);
+        assert_eq!(guard.diagnostics().accepted_frames, 0);
     }
 
     #[test]
@@ -328,6 +368,10 @@ mod tests {
         guard.accept(&frame("bacnet-a", 7, 12)).unwrap();
         guard.advance_generation(8).unwrap();
         assert_eq!(guard.last_sequence(), 0);
+        assert_eq!(guard.diagnostics().generation, 8);
+        assert_eq!(guard.diagnostics().accepted_frames, 0);
+        assert_eq!(guard.diagnostics().frame_gap_events, 0);
+        assert_eq!(guard.diagnostics().last_gap, None);
         assert!(matches!(
             guard.accept(&frame("bacnet-a", 7, 13)),
             Err(WorkerSessionError::StaleGeneration { .. })
