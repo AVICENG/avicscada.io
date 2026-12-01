@@ -163,3 +163,12 @@ Code review DEV369B выявил опасную возможность: публ
 Дополнительно callback с token, не совпадающим с активным запросом, теперь возвращает CALLBACK_TOKEN_MISMATCH, никогда не принимает результат, но фиксирует факт callback drain, чтобы слот не завис навсегда после реально доставленного, но некорректного callback-а. Добавлен соответствующий тест.
 
 Это усиливает lifecycle guard, но не является c-ares adapter и не доказывает callback ordering реальной библиотеки.
+
+
+## DEV369D — первый c-ares adapter (owner-thread event pump)
+
+Добавлен отдельный avic-snmp-cares-resolver, связанный с закреплённым c-ares::cares. Канал и callbacks обслуживаются только одним выделенным resolver owner thread. Реализованы init/channel lifecycle, bounded socket registry (16), socket readiness через select(), dispatch через ares_process_fds(), timeout через ares_timeout(), один активный lookup, guard token с Generation/Epoch/deadline, cancel через ares_cancel(), callback drain и явный retire. Адрес копируется из c-ares результата до ares_freeaddrinfo(); callback-контекст остаётся частью resolver до drain.
+
+Добавлен loopback/numeric-address adapter test без внешнего DNS. CMake/CTest, warnings-as-errors, sanitizer target и install обновлены.
+
+Ограничения: adapter пока не подключён к snmp_udp_open() или SNMP polling worker; текущий getaddrinfo() не заменён. Отдельно требуются проверка cancellation callback ordering на реальных DNS timeout/late response, multi-socket stress, Windows/Linux CI и process shutdown/reap fault injection. API вызывается только на одном owner thread; select() ограничен 16 сокетами и 1-секундным шагом. Один процесс — один владелец c-ares library init/cleanup.
