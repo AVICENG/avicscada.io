@@ -963,6 +963,7 @@ impl ManagedWorker {
         &mut self,
         exit: ProcessExit,
         outcome: WorkerStopOutcome,
+        reap_deadline: Instant,
     ) -> Result<(), SupervisorError> {
         // The leader may have exited while descendants remain in its
         // containment boundary. Do not release the Job Object/process-group
@@ -974,6 +975,23 @@ impl ManagedWorker {
                     self.transition_to(WorkerLifecycleState::Quarantined)?;
                 }
                 return Err(SupervisorError::Stop(error));
+            }
+            match containment.wait_for_tree_exit_until(reap_deadline) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.last_stop_outcome = Some(WorkerStopOutcome::ReapTimeout);
+                    if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                        self.transition_to(WorkerLifecycleState::Quarantined)?;
+                    }
+                    return Err(SupervisorError::DeadlineExceeded);
+                }
+                Err(error) => {
+                    self.last_stop_outcome = Some(WorkerStopOutcome::ForceTerminationFailed);
+                    if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                        self.transition_to(WorkerLifecycleState::Quarantined)?;
+                    }
+                    return Err(SupervisorError::Stop(error));
+                }
             }
         }
         self.containment.take();
@@ -994,7 +1012,7 @@ impl ManagedWorker {
         outcome_on_success: WorkerStopOutcome,
     ) -> Result<WorkerStopOutcome, SupervisorError> {
         if let Some(exit) = self.child.try_wait().map_err(SupervisorError::Wait)? {
-            self.complete_stop(exit, outcome_on_success)?;
+            self.complete_stop(exit, outcome_on_success, deadline)?;
             return Ok(outcome_on_success);
         }
         let termination = if let Some(containment) = self.containment.as_ref() {
