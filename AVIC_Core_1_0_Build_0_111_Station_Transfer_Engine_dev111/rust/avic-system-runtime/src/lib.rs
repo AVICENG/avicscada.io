@@ -1872,13 +1872,12 @@ impl WorkerSupervisor {
                                     // response was read from this launch's private stdout
                                     // pipe and the retained child handle is still unreaped.
                                     let observed_identity = match worker.child.try_wait().map_err(SupervisorError::Wait)? {
-                                        Some(_) => identity.clone(),
-                                        None => match worker.child.process_identity() {
-                                            Ok(current) => current,
-                                            Err(_) => identity.clone(),
-                                        },
+                                        Some(_) => Some(identity.clone()),
+                                        None => worker.child.process_identity().ok(),
                                     };
-                                    ack_valid = ack.validate_stop_ack_identity(&stop_request, &observed_identity);
+                                    ack_valid = observed_identity.as_ref().is_some_and(|observed| {
+                                        ack.validate_stop_ack_identity(&stop_request, observed)
+                                    });
                                 }
                                 Ok(None) => {}
                                 Err(SupervisorError::DeadlineExceeded) => {}
@@ -3740,4 +3739,138 @@ mod tests {
         );
         supervisor.stop("staged-startup").unwrap();
     }
+    #[test]
+    fn rejects_stop_ack_wrong_correlation() {
+        let identity = ProcessIdentity { pid: 42, start_token: 7, executable_sha256: "a".repeat(64) };
+        let request = WorkerStopRequest {
+            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+            generation: 9,
+            stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+            process_identity: identity.clone(),
+            stop_grace_deadline: Instant::now() + Duration::from_secs(1),
+        };
+        let ack = WorkerStopAck {
+            kind: "status".into(),
+            worker_id: request.worker_id.clone(),
+            generation: request.generation,
+            stop_correlation_id: Some("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7".into()),
+            state: Some("STOPPED".into()),
+            shutdown: Some(true),
+        };
+        assert!(!ack.validate_stop_ack_identity(&request, &identity));
+    }
+
+    #[test]
+    fn rejects_stop_ack_wrong_worker() {
+        let identity = ProcessIdentity { pid: 42, start_token: 7, executable_sha256: "a".repeat(64) };
+        let request = WorkerStopRequest {
+            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+            generation: 9,
+            stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+            process_identity: identity.clone(),
+            stop_grace_deadline: Instant::now() + Duration::from_secs(1),
+        };
+        let ack = WorkerStopAck {
+            kind: "status".into(),
+            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d8".into(),
+            generation: request.generation,
+            stop_correlation_id: Some(request.stop_correlation_id.clone()),
+            state: Some("STOPPED".into()),
+            shutdown: Some(true),
+        };
+        assert!(!ack.validate_stop_ack_identity(&request, &identity));
+    }
+
+    #[test]
+    fn rejects_stop_ack_wrong_process_identity() {
+        let identity = ProcessIdentity { pid: 42, start_token: 7, executable_sha256: "a".repeat(64) };
+        let request = WorkerStopRequest {
+            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+            generation: 9,
+            stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+            process_identity: identity.clone(),
+            stop_grace_deadline: Instant::now() + Duration::from_secs(1),
+        };
+        let ack = WorkerStopAck {
+            kind: "status".into(),
+            worker_id: request.worker_id.clone(),
+            generation: request.generation,
+            stop_correlation_id: Some(request.stop_correlation_id.clone()),
+            state: Some("STOPPED".into()),
+            shutdown: Some(true),
+        };
+        let replaced = ProcessIdentity { pid: 42, start_token: 8, executable_sha256: "a".repeat(64) };
+        assert!(!ack.validate_stop_ack_identity(&request, &replaced));
+    }
+
+    #[test]
+    fn rejects_stale_stop_ack_after_restart() {
+        let identity = ProcessIdentity { pid: 42, start_token: 7, executable_sha256: "a".repeat(64) };
+        let request = WorkerStopRequest {
+            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+            generation: 9,
+            stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+            process_identity: identity.clone(),
+            stop_grace_deadline: Instant::now() + Duration::from_secs(1),
+        };
+        let ack = WorkerStopAck {
+            kind: "status".into(),
+            worker_id: request.worker_id.clone(),
+            generation: request.generation + 1,
+            stop_correlation_id: Some(request.stop_correlation_id.clone()),
+            state: Some("STOPPED".into()),
+            shutdown: Some(true),
+        };
+        assert!(!ack.validate_stop_ack_identity(&request, &identity));
+    }
+
+    #[test]
+    fn forces_termination_after_stop_deadline() {
+        let now = Instant::now();
+        assert!(force_terminate_after_deadline(now + Duration::from_millis(1), now, false, false));
+    }
+
+    #[test]
+    fn does_not_force_terminate_before_stop_deadline() {
+        let now = Instant::now();
+        assert!(!force_terminate_after_deadline(now, now + Duration::from_secs(1), false, false));
+    }
+
+    #[test]
+    fn reaps_original_process_identity_before_release() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec("stop-reap", true)).unwrap();
+        let worker = supervisor.workers.get_mut("stop-reap").unwrap();
+        worker.started = true;
+        worker.startup_phase = StartupPhase::Complete;
+        worker.outbound_sequence = 1;
+        worker.transition_to(WorkerLifecycleState::Ready).unwrap();
+        let original = worker.child.process_identity().unwrap();
+        let status = supervisor.stop("stop-reap").unwrap();
+        assert_eq!(status.state, WorkerState::Stopped);
+        let worker = supervisor.workers.get("stop-reap").unwrap();
+        assert!(worker.last_exit.is_some());
+        assert_eq!(worker.last_stop_outcome, Some(WorkerStopOutcome::ForcedAfterDeadline));
+        assert_eq!(original.pid, worker.child.id());
+        assert!(worker.child.try_wait().unwrap().is_some());
+    }
+
+    #[test]
+    fn stop_ack_lost_uses_bounded_termination() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec("stop-ack-lost", true)).unwrap();
+        let worker = supervisor.workers.get_mut("stop-ack-lost").unwrap();
+        worker.started = true;
+        worker.startup_phase = StartupPhase::Complete;
+        worker.outbound_sequence = 1;
+        worker.transition_to(WorkerLifecycleState::Ready).unwrap();
+        let started = Instant::now();
+        supervisor.stop("stop-ack-lost").unwrap();
+        assert!(started.elapsed() < STOP_GRACE_TIMEOUT + Duration::from_secs(2));
+        assert_eq!(
+            supervisor.stop_outcome("stop-ack-lost").unwrap(),
+            Some(WorkerStopOutcome::ForcedAfterDeadline)
+        );
+    }
+
 }
