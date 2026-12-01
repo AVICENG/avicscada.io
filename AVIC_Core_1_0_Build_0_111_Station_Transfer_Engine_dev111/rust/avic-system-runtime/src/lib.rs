@@ -1855,18 +1855,33 @@ impl WorkerSupervisor {
             )
         };
 
-        let grace_deadline = Instant::now() + DEFAULT_STOP_GRACE;
-        let mut forced_outcome = match identity_check {
-            Ok(true) => None,
-            Ok(false) | Err(_) => Some(WorkerStopOutcome::InvalidAckForced),
-        };
-        if forced_outcome.is_none() {
-            let write_timeout = grace_deadline.saturating_duration_since(Instant::now());
-            if write_timeout.is_zero()
-                || self.send_frame_with_timeout(id, &body, write_timeout).is_err()
+        if !matches!(identity_check, Ok(true)) {
+            let worker = self
+                .workers
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            let outcome = if let Some(exit) =
+                worker.child.try_wait().map_err(SupervisorError::Wait)?
             {
-                forced_outcome = Some(WorkerStopOutcome::StopSendFailedForced);
-            }
+                worker.complete_stop(exit, WorkerStopOutcome::ProcessExitedBeforeAck)?;
+                WorkerStopOutcome::ProcessExitedBeforeAck
+            } else {
+                worker.force_terminate_and_reap(
+                    Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                    WorkerStopOutcome::ProcessIdentityMismatchForced,
+                )?
+            };
+            let status = self.status(id)?;
+            return Ok((status, outcome));
+        }
+
+        let grace_deadline = Instant::now() + DEFAULT_STOP_GRACE;
+        let mut forced_outcome = None;
+        let write_timeout = grace_deadline.saturating_duration_since(Instant::now());
+        if write_timeout.is_zero()
+            || self.send_frame_with_timeout(id, &body, write_timeout).is_err()
+        {
+            forced_outcome = Some(WorkerStopOutcome::StopSendFailedForced);
         }
 
         let mut acknowledged = false;
@@ -1927,8 +1942,12 @@ impl WorkerSupervisor {
                 Err(_) => false,
             };
             if !identity_still_bound {
-                acknowledged = false;
-                forced_outcome = Some(WorkerStopOutcome::InvalidAckForced);
+                let outcome = worker.force_terminate_and_reap(
+                    Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                    WorkerStopOutcome::ProcessIdentityMismatchForced,
+                )?;
+                let status = self.status(id)?;
+                return Ok((status, outcome));
             }
         }
         // Even malformed/rejected ACKs and send/receive failures must not
