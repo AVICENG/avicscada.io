@@ -13,7 +13,7 @@ use std::fmt;
 use zeroize::Zeroize;
 
 const MAGIC: &[u8; 4] = b"AVCH";
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
 const HEADER_BYTES: usize = 12;
 pub const MAX_HANDSHAKE_FRAME_BYTES: usize = 4096;
 const NONCE_BYTES: usize = 32;
@@ -702,6 +702,56 @@ mod tests {
         let frame = b"same authenticated control message";
         let mac = supervisor_key.authenticate_frame(frame).unwrap();
         assert!(runtime_key.verify_frame_mac(frame, &mac).unwrap());
+    }
+
+    #[test]
+    fn runtime_proof_cannot_be_reflected_between_transports() {
+        let secret = secret();
+        let ctx = context();
+        let supervisor_nonce = [0x11; NONCE_BYTES];
+        let runtime_nonce = [0x22; NONCE_BYTES];
+        let (_, hello) = SupervisorHandshake::begin_with_nonce(
+            "key-7",
+            secret.clone(),
+            ctx.clone(),
+            SessionTransport::LinuxUds,
+            supervisor_nonce,
+        )
+        .unwrap();
+        let (runtime, challenge) = RuntimeHandshake::accept_hello_with_nonce(
+            hello,
+            &ctx,
+            secret,
+            SessionTransport::LinuxUds,
+            runtime_nonce,
+        )
+        .unwrap();
+        let mut replay = SessionReplayGuard::new(16).unwrap();
+        let (finish, _) = SupervisorHandshake::begin_with_nonce(
+            "key-7",
+            secret(),
+            ctx.clone(),
+            SessionTransport::WindowsNamedPipe,
+            supervisor_nonce,
+        )
+        .unwrap();
+        let _ = finish;
+        let supervisor_proof = verify_runtime_proof(
+            "key-7",
+            &[0x5a; 32],
+            &ctx,
+            &supervisor_nonce,
+            &runtime_nonce,
+            SessionTransport::WindowsNamedPipe,
+            &SessionProof {
+                key_id: challenge.key_id,
+                transcript_sha256: challenge.transcript_sha256,
+                proof: challenge.runtime_proof,
+            },
+        );
+        assert_eq!(supervisor_proof, Err(SessionAuthError::TranscriptMismatch));
+        drop(runtime);
+        drop(replay);
     }
 
     #[test]
