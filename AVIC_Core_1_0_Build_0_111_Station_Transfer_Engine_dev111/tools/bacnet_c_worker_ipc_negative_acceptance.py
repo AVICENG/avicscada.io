@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 import struct
 import subprocess
@@ -33,7 +34,9 @@ def send(process: subprocess.Popen[bytes], frame: dict) -> None:
 def handshake(process: subprocess.Popen[bytes], scope: dict) -> None:
     send(process, {
         "contract": "avic.driver.ipc", "version": 1, "message_id": str(uuid4()),
-        "kind": "initialize", "sequence": 1, **scope, "payload": {},
+        "kind": "initialize", "sequence": 1, **scope,
+        "sent_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "correlation_id": None, "payload": {},
     })
     assert process.stdout is not None
     size = struct.unpack(">I", read_exact(process.stdout, 4))[0]
@@ -71,7 +74,9 @@ def expect_rejected(executable: Path, attack: str) -> None:
             frame = {
                 "contract": "avic.driver.ipc", "version": 1,
                 "message_id": str(uuid4()), "kind": "get_status",
-                "sequence": 2, **scope, "payload": {},
+                "sequence": 2, **scope,
+                "sent_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                "correlation_id": None, "payload": {},
             }
             if attack == "wrong_worker_id":
                 frame["worker_id"] = str(uuid4())
