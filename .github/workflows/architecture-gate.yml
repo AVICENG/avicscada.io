@@ -60,6 +60,38 @@ jobs:
               print(f"DEV357 durable event ingress decision is missing: {event_ingress_adr_path}")
               sys.exit(1)
           event_ingress_adr = event_ingress_adr_path.read_text(encoding="utf-8")
+          event_journal_format_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/CRITICAL_EVENT_JOURNAL_FORMAT_DEV358_RU.md")
+          if not event_journal_format_path.is_file():
+              print(f"DEV358 Critical Event Journal format decision is missing: {event_journal_format_path}")
+              sys.exit(1)
+          event_journal_format = event_journal_format_path.read_text(encoding="utf-8")
+          for marker in [
+              "AVICEVT1",
+              "AVICEVR1",
+              "Fixed 180-byte header",
+              "fixed 160 bytes",
+              "CRITICAL_EVENT_BATCH_COMMIT",
+              "event journal commit index",
+              "same key + same payload digest",
+              "same key + different payload digest",
+              "DURABLE_COMMITTED",
+              "existing telemetry IngressJournal golden vector unchanged",
+              "Do not add rotation/compaction",
+          ]:
+              if marker not in event_journal_format:
+                  print(f"DEV358 event journal format is missing required marker: {marker}")
+                  sys.exit(1)
+          telemetry_journal_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/ingress_journal.rs")
+          telemetry_journal = telemetry_journal_path.read_text(encoding="utf-8")
+          for marker in [
+              "const RECORD_KIND_TELEMETRY_BATCH_COMMIT: u16 = 1;",
+              "fn encodes_and_decodes_fixed_golden_vector()",
+              "fn rejects_unknown_version_kind_and_flags()",
+              "fn scanner_fails_closed_on_complete_corrupt_record()",
+          ]:
+              if marker not in telemetry_journal:
+                  print(f"Telemetry WAL compatibility guard is missing: {marker}")
+                  sys.exit(1)
           for marker in [
               "RECORD_KIND_TELEMETRY_BATCH_COMMIT = 1",
               "Worker Data Plane v1",
