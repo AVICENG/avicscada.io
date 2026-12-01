@@ -643,3 +643,14 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Определены compile/load-time fail-closed validation и acceptance vectors.
 - Это только design draft; production Point Class registry, PointValue v2, freshness scheduler, protocol mapping и tests не реализованы.
 - Кодовые CI результаты PR #87 не являются acceptance этого design-only PR; #87 остаётся отдельной implementation dependency.
+
+
+## DEV348C — PointValue v2 Source / Effective Quality Contract (01.12.2026)
+
+- Добавлен Draft contract `docs/architecture/POINT_VALUE_V2_SOURCE_EFFECTIVE_QUALITY_CONTRACT_DEV348C_RU.md`.
+- Проверен текущий код DEV346: `PointValue v1` имеет единое поле `quality` и enum Good/Uncertain/Bad/CommLost. Это combined legacy field, а не гарантированно source-only quality.
+- Исправлена формулировка DEV348B: v1 нельзя losslessly разделить на source/effective во всех случаях; неизвестную provenance нельзя угадывать.
+- DEV348C разделяет WorkerSampleV2 (только source-observed fields) и Runtime-owned Canonical PointValueV2 (source_quality + effective_quality + reason/freshness metadata).
+- Worker не может назначить Point Class, EffectiveQuality, Runtime deadline или command ownership.
+- Определены Quality domains, reason codes, sequence/generation, clocks, acceptance matrix, v1 compatibility/migration and explicit non-claims.
+- Это design-only contract; Rust types/codecs, migration, Point Class registry, Freshness Engine, WAL/replay, driver maps and production acceptance are not implemented.
