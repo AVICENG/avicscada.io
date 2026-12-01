@@ -26,7 +26,14 @@ fi
 cd "${SOURCE_DIR}"
 ./configure \
   --prefix="${INSTALL_PREFIX}" \
-  --with-openssl="${OPENSSL_PREFIX}"
+  --with-openssl="${OPENSSL_PREFIX}" \
+  --without-perl-modules \
+  --disable-embedded-perl \
+  --disable-agent \
+  --disable-applications \
+  --disable-manuals \
+  --disable-scripts \
+  --disable-mibs
 
 make -j"${JOBS}"
 make install
