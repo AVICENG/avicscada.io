@@ -370,6 +370,41 @@ mod tests {
     }
 
     #[test]
+    fn supervisor_client_requires_valid_secret_context_and_replay_capacity() {
+        assert!(SupervisorStationControlClient::new(
+            "key-client-test".into(),
+            vec![0x5a; 32],
+            context(9),
+            SessionTransport::LinuxUds,
+            16,
+        ).is_ok());
+
+        assert!(SupervisorStationControlClient::new(
+            "key-client-test".into(),
+            vec![0x5a; 31],
+            context(9),
+            SessionTransport::LinuxUds,
+            16,
+        ).is_err());
+
+        assert!(SupervisorStationControlClient::new(
+            "key-client-test".into(),
+            vec![0x5a; 32],
+            context(9),
+            SessionTransport::LinuxUds,
+            0,
+        ).is_err());
+
+        assert!(SupervisorStationControlClient::new(
+            "key-client-test".into(),
+            vec![0x5a; 32],
+            context(0),
+            SessionTransport::LinuxUds,
+            16,
+        ).is_err());
+    }
+
+    #[test]
     fn credential_scope_requires_nonzero_trusted_current_supervisor_epoch() {
         let valid = StationControlCredential::new(context(9), 9, [0x55; 32], vec![0x5a; 32]);
         assert!(validate_credential_scope(&valid, &hello(9)).is_ok());
