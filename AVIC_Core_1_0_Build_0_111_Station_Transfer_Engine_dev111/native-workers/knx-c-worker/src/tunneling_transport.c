@@ -159,6 +159,7 @@ int avic_knx_tunnel_open(avic_knx_tunnel_transport *transport,
     if (transport->data_endpoint.sin_port == 0)
         transport->data_endpoint.sin_port = transport->remote_endpoint.sin_port;
     transport->next_rx_sequence = 0u;
+    transport->have_rx_sequence = 0;
     transport->connected = 1;
     return 1;
 }
@@ -185,7 +186,7 @@ int avic_knx_tunnel_poll(avic_knx_tunnel_transport *transport,
     status = avic_knx_tunneling_decode(datagram, (size_t)received, &tunnel);
     if (status != AVIC_KNX_OK || tunnel.channel_id != transport->channel_id) return -1;
 
-    if (tunnel.sequence == (uint8_t)(transport->next_rx_sequence - 1u)) {
+    if (transport->have_rx_sequence && tunnel.sequence == (uint8_t)(transport->next_rx_sequence - 1u)) {
         *duplicate = 1;
         if (avic_knx_tunneling_ack_encode(transport->channel_id, tunnel.sequence, 0u,
                 ack, sizeof(ack), &ack_length) != AVIC_KNX_OK ||
@@ -203,6 +204,7 @@ int avic_knx_tunnel_poll(avic_knx_tunnel_transport *transport,
             ack, sizeof(ack), &ack_length) != AVIC_KNX_OK ||
         !send_datagram(transport, &transport->data_endpoint, ack, ack_length)) return -1;
     transport->next_rx_sequence++;
+    transport->have_rx_sequence = 1;
     if (inet_ntop(AF_INET, &peer.sin_addr, source_ip, 16) == NULL) return -1;
     return 1;
 }
