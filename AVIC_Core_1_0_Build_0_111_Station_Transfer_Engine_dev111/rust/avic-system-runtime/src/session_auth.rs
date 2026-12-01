@@ -15,6 +15,8 @@ const DOMAIN_TRANSCRIPT: &[u8] = b"AVIC/CONTROL-SESSION/V1/TRANSCRIPT";
 const DOMAIN_KEY: &[u8] = b"AVIC/CONTROL-SESSION/V1/KEY";
 const DOMAIN_SUPERVISOR_PROOF: &[u8] = b"AVIC/CONTROL-SESSION/V1/PROOF/SUPERVISOR";
 const DOMAIN_RUNTIME_PROOF: &[u8] = b"AVIC/CONTROL-SESSION/V1/PROOF/RUNTIME";
+const DOMAIN_FRAME_MAC: &[u8] = b"AVIC/CONTROL-SESSION/V1/FRAME-MAC";
+pub const MAX_AUTHENTICATED_FRAME_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionContext {
@@ -40,6 +42,7 @@ pub enum SessionAuthError {
     InvalidProof,
     EntropyUnavailable,
     Replay,
+    FrameTooLarge,
 }
 
 impl SessionContext {
@@ -135,6 +138,7 @@ pub struct SessionProof {
 pub struct SessionKeyMaterial {
     key_id: String,
     bytes: [u8; 32],
+    transcript_sha256: [u8; 32],
 }
 
 impl fmt::Debug for SessionKeyMaterial {
@@ -161,6 +165,32 @@ impl SessionKeyMaterial {
 
     pub fn key_id(&self) -> &str {
         &self.key_id
+    }
+
+    /// Authenticate the exact canonical frame bytes (excluding the MAC field).
+    /// The derived key and transcript are already scoped to one session identity.
+    pub fn authenticate_frame(
+        &self,
+        frame_without_mac: &[u8],
+    ) -> Result<[u8; 32], SessionAuthError> {
+        if frame_without_mac.len() > MAX_AUTHENTICATED_FRAME_BYTES {
+            return Err(SessionAuthError::FrameTooLarge);
+        }
+        let mut message =
+            Vec::with_capacity(DOMAIN_FRAME_MAC.len() + self.transcript_sha256.len() + frame_without_mac.len());
+        message.extend_from_slice(DOMAIN_FRAME_MAC);
+        message.extend_from_slice(&self.transcript_sha256);
+        message.extend_from_slice(frame_without_mac);
+        Ok(hmac_sha256(&self.bytes, &message))
+    }
+
+    pub fn verify_frame_mac(
+        &self,
+        frame_without_mac: &[u8],
+        received_mac: &[u8; 32],
+    ) -> Result<bool, SessionAuthError> {
+        let expected = self.authenticate_frame(frame_without_mac)?;
+        Ok(constant_time_eq(&expected, received_mac))
     }
 }
 
@@ -315,6 +345,7 @@ pub fn derive_session_key(
     Ok(SessionKeyMaterial {
         key_id: key_id.to_owned(),
         bytes: hmac_sha256(secret, &input),
+        transcript_sha256: Sha256::digest(&transcript).into(),
     })
 }
 
@@ -522,6 +553,28 @@ mod tests {
         let first_bytes = first.with_key(|key| *key);
         let second_bytes = second.with_key(|key| *key);
         assert_ne!(first_bytes, second_bytes);
+    }
+
+    #[test]
+    fn session_key_authenticates_exact_bounded_frame_bytes() {
+        let secret = [0x5a; 32];
+        let (supervisor_nonce, runtime_nonce) = nonces();
+        let key = derive_session_key(
+            "key-1",
+            &secret,
+            &context(),
+            &supervisor_nonce,
+            &runtime_nonce,
+        )
+        .unwrap();
+        let frame = b"canonical-control-frame-v1";
+        let mac = key.authenticate_frame(frame).unwrap();
+        assert!(key.verify_frame_mac(frame, &mac).unwrap());
+        assert!(!key.verify_frame_mac(b"tampered-control-frame", &mac).unwrap());
+        assert_eq!(
+            key.authenticate_frame(&vec![0; MAX_AUTHENTICATED_FRAME_BYTES + 1]),
+            Err(SessionAuthError::FrameTooLarge)
+        );
     }
 
     #[test]
