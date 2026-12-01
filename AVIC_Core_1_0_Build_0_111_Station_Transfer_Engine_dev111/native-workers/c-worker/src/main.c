@@ -489,7 +489,11 @@ static json_t *make_response(worker_t *w, json_t *request, const char *kind, jso
     json_object_set_new(response, "kind", json_string(kind));
     json_object_set_new(response, "sequence", json_integer((json_int_t)++w->outgoing_sequence));
     char stamp[32];
-    if (!utc_now(stamp)) { json_decref(response); return NULL; }
+    if (!utc_now(stamp)) {
+        json_decref(response);
+        if (payload != NULL) json_decref(payload);
+        return NULL;
+    }
     json_object_set_new(response, "sent_at", json_string(stamp));
     json_object_set_new(response, "correlation_id", json_deep_copy(json_object_get(request, "message_id")));
     json_object_set_new(response, "payload", payload);
