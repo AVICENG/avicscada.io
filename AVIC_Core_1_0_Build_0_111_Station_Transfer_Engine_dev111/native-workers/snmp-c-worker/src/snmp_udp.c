@@ -1,5 +1,6 @@
 #include "snmp_udp.h"
 #include <string.h>
+#include <stdio.h>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -16,6 +17,7 @@ static void close_socket(avic_socket s) { closesocket(s); }
 #include <fcntl.h>
 #include <netdb.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <unistd.h>
 typedef int avic_socket;
