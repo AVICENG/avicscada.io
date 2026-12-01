@@ -294,6 +294,8 @@ pub enum WorkerStopOutcome {
     ForcedBeforeReady,
     /// Process had already exited before the stop request was issued.
     AlreadyExited,
+    /// Process exited without returning the required correlated STOP acknowledgement.
+    ExitedWithoutAck,
 }
 
 #[derive(Debug)]
@@ -1733,7 +1735,7 @@ impl WorkerSupervisor {
     }
 
     pub fn stop(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
-        let (ready, scope, generation, sequence, process_identity, already_exited) = {
+        let (ready, scope, generation, sequence, process_identity) = {
             let worker = self
                 .workers
                 .get_mut(id)
@@ -1767,7 +1769,6 @@ impl WorkerSupervisor {
                     SupervisorError::Ipc("Worker STOP sequence exhausted".to_owned())
                 })?,
                 identity,
-                false,
             )
         };
         let deadline = Instant::now() + STOP_GRACE_TIMEOUT;
@@ -1825,8 +1826,15 @@ impl WorkerSupervisor {
             if !protocol_violation && Instant::now() < deadline {
                 let _ = worker.wait_for_process_exit_until(deadline)?;
             }
+            let process_exited = worker.child.try_wait().map_err(SupervisorError::Wait)?.is_some();
             let outcome = if protocol_violation {
                 WorkerStopOutcome::ForcedOnProtocolViolation
+            } else if process_exited {
+                if ready {
+                    WorkerStopOutcome::ExitedWithoutAck
+                } else {
+                    WorkerStopOutcome::AlreadyExited
+                }
             } else if !ready {
                 WorkerStopOutcome::ForcedBeforeReady
             } else {
@@ -2407,7 +2415,7 @@ impl Default for WorkerSupervisor {
 impl Drop for WorkerSupervisor {
     fn drop(&mut self) {
         for worker in self.workers.values_mut() {
-            let _ = worker.stop();
+            let _ = worker.force_stop(WorkerStopOutcome::ForcedBeforeReady);
         }
     }
 }
