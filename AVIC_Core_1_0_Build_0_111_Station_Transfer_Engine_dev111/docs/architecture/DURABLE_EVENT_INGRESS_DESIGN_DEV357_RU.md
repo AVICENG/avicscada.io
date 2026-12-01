@@ -65,22 +65,24 @@ Idempotency key детерминированно строится из trusted s
 
 Если протокол не предоставляет стабильного source event ID/sequence, допускается только ограниченная protocol-specific deduplication window по документированным полям. В таком режиме нельзя обещать exactly-once; reliability profile прямо указывает остаточный риск дублей/потерь.
 
-## 5. WAL: отдельный тип записи и обратная совместимость
+## 5. WAL ownership: сохранить telemetry v1 и изолировать critical events
 
-Текущий WAL codec/store — telemetry-only record kind 1. Нельзя переинтерпретировать старые записи и нельзя заставлять старый reader молча пропускать неизвестные kinds.
+Текущий IngressJournal codec/store — telemetry-only record kind 1. Его golden vector, file header, recovery и unknown-kind fail-closed поведение являются существующим контрактом. Нельзя переинтерпретировать старые записи или расширять этот WAL незаметным новым kind.
 
-До implementation требуется отдельный WAL format evolution design:
-- добавить типизированные записи TelemetryBatchCommit и CriticalEventBatchCommit;
-- сохранить чтение существующих format v1 файлов; новый reader распознаёт оба типа;
-- старый reader при неизвестном record kind обязан fail closed (текущее поведение сохраняется);
-- выбрать и зафиксировать стратегию versioning: major format bump либо строго совместимый minor extension с явным reader capability; никаких неявных изменений layout;
-- event record хранит station/artifact/generation, trusted source/worker, protocol event identity, event sequence, idempotency key, payload digest и точный payload;
-- один durable commit batch имеет однозначную границу: все события в batch либо восстанавливаются как committed, либо batch не считается committed;
-- commit index общий для WAL stream, строго монотонный; receipt ссылается на commit index и event identity;
-- DURABLE_COMMITTED выдаётся только после успешного append + выбранной платформенной durability barrier. Ошибка write/sync/flush/rotation переводит store в fail-closed poisoned state; до reopen+recovery durable receipt не выдаётся;
-- текущий sync_data() нельзя автоматически объявлять доказательством полной power-loss durability для всех целевых файловых систем/Windows. Нужна отдельная Windows/Linux acceptance матрица, включая directory/rename/rotation semantics;
-- ограничить WAL bytes, records, event payload, event batch и retention; при заполнении диска event admission прекращается с явным NACK/diagnostic;
-- WAL compaction/checkpoint не удаляет idempotency evidence раньше согласованного retention horizon. Recovery восстанавливает commit index и dedup state.
+DEV358 уточняет безопасный выбор: **critical events получают отдельный Station-owned Critical Event Journal file и собственный versioned format**, а существующий telemetry WAL v1 остаётся неизменным. Это решение:
+- не смешивает разные гарантии и квоты в одном файле;
+- не требует мигрировать/переписывать уже существующий telemetry WAL;
+- не ломает telemetry WAL golden vector и recovery;
+- даёт event journal собственные commit index, limits, retention, recovery и dedup index;
+- не создаёт фиктивного глобального порядка между telemetry и events. Порядок задаётся source event identity/sequence/timestamps, а не общим commit index двух файлов.
+
+Critical Event Journal должен иметь отдельные file magic, format major/minor, header, record kind/schema, bounded sizes, payload digest и record digest. Reader принимает только известные версии/kinds и fail closed на неизвестных/повреждённых записях. Формат определяется до кода в DEV358.
+
+Каждая event record хранит station/artifact/generation, trusted source/worker, protocol event identity, event sequence, idempotency key, payload digest и точный payload. Batch имеет атомарную границу: все события batch восстанавливаются как committed либо весь batch считается не committed. Event journal commit index строго монотонен внутри event journal; receipt ссылается на него и event identity.
+
+DURABLE_COMMITTED выдаётся только после успешного append + выбранной платформенной durability barrier. Ошибка write/sync/flush/rotation переводит event store в fail-closed poisoned state; до reopen+recovery durable receipt не выдаётся. Текущий telemetry sync_data() нельзя автоматически объявлять доказательством полной power-loss durability для всех целевых файловых систем/Windows.
+
+Ограничить event WAL bytes, records, payload, batch и retention; при заполнении диска event admission прекращается с явным NACK/diagnostic. Compaction/checkpoint не удаляет idempotency evidence раньше согласованного retention horizon. Recovery восстанавливает event commit index и dedup state.
 
 Не объединять event commit с Alarm DB write под ложной транзакционной гарантией. WAL commit означает durable ingress receipt; последующая публикация в Alarm/Event Engine должна быть replayable и идемпотентной по event ID. Для end-to-end однократного эффекта downstream consumer обязан иметь durable inbox/dedup transaction или эквивалент.
 
