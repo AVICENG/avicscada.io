@@ -22,7 +22,7 @@ pub enum CriticalEventStoreError {
         raw_os_error: Option<i32>,
     },
     Codec(CriticalEventCodecError),
-    Scan(CriticalEventScanError),
+    Scan { error: CriticalEventScanError, recovery_corruption_count: u64 },
     LockUnavailable,
     NotRegularFile,
     Poisoned,
@@ -77,7 +77,10 @@ fn open_options(path: &Path, create_new: bool) -> Result<File, CriticalEventStor
 fn sync_parent_directory(path: &Path) -> Result<(), CriticalEventStoreError> {
     #[cfg(unix)]
     {
-        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        let parent = path
+            .parent()
+            .filter(|value| !value.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
         let directory = File::open(parent)
             .map_err(|error| io_error("open_parent_directory", error))?;
         directory
@@ -190,9 +193,10 @@ impl CriticalEventJournalStore {
                 .read_to_end(&mut prefix)
                 .map_err(|error| io_error("read_partial_header", error))?;
             if !expected_header.starts_with(&prefix) {
-                return Err(CriticalEventStoreError::Scan(
-                    CriticalEventScanError::Codec(CriticalEventCodecError::Truncated)
-                ));
+                return Err(CriticalEventStoreError::Scan {
+                    error: CriticalEventScanError::Codec(CriticalEventCodecError::Truncated),
+                    recovery_corruption_count: 1,
+                });
             }
             store.file.seek(SeekFrom::Start(0))
                 .map_err(|error| io_error("seek_header_repair", error))?;
@@ -219,7 +223,10 @@ impl CriticalEventJournalStore {
             Err(error) => {
                 store.diagnostics.recovery_corruption_count =
                     store.diagnostics.recovery_corruption_count.saturating_add(1);
-                return Err(CriticalEventStoreError::Scan(error));
+                return Err(CriticalEventStoreError::Scan {
+                    error,
+                    recovery_corruption_count: store.diagnostics.recovery_corruption_count,
+                });
             }
         };
         if scan.header.station_id != station_id {
@@ -239,6 +246,9 @@ impl CriticalEventJournalStore {
         store.last_commit_index = scan.last_commit_index;
         store.file.seek(SeekFrom::End(0))
             .map_err(|error| io_error("seek_append", error))?;
+        // Re-establish the parent-directory barrier on every successful open;
+        // this also retries a barrier that may have failed during first create.
+        sync_parent_directory(&store.path)?;
         Ok(store)
     }
 
@@ -259,9 +269,13 @@ impl CriticalEventJournalStore {
 
         let encoded = encode_record(&record)
             .map_err(CriticalEventStoreError::Codec)?;
-        let current_len = self.file.metadata()
-            .map_err(|error| io_error("metadata_before_append", error))?
-            .len();
+        let current_len = match self.file.metadata() {
+            Ok(metadata) => metadata.len(),
+            Err(error) => {
+                self.poison_after_append_failure(false);
+                return Err(io_error("metadata_before_append", error));
+            }
+        };
         if current_len
             .checked_add(encoded.len() as u64)
             .filter(|size| *size <= CRITICAL_EVENT_MAX_JOURNAL_BYTES as u64)
@@ -461,7 +475,7 @@ mod tests {
         let corrupt_len = std::fs::metadata(&path).unwrap().len();
         assert!(matches!(
             CriticalEventJournalStore::open(&path, "station-a"),
-            Err(CriticalEventStoreError::Scan(_))
+            Err(CriticalEventStoreError::Scan { .. })
         ));
         assert_eq!(std::fs::metadata(&path).unwrap().len(), corrupt_len);
         assert_eq!(original_len, corrupt_len);
