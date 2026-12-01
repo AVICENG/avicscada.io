@@ -220,6 +220,48 @@ jobs:
               print("C Worker flow classification/disk ownership policy is missing:")
               print("\\n".join(f"- {item}" for item in missing_driver_flow_markers))
               sys.exit(1)
+
+          # These are the owner's ratified invariants, not optional PR prose.
+          # The gate fails if the normative ADR silently loses or weakens one.
+          required_architecture_invariants = [
+              "Единый владелец каждого ресурса и состояния",
+              "Control Plane отдельно от Data Plane",
+              "Fail-closed",
+              "No silent fallback",
+              "Одинаковая модель для Windows и Linux",
+              "Rust Supervisor — единственный владелец OS lifecycle управляемых Worker",
+              "Rust Station Runtime — авторитетный владелец исполнения станции",
+              "C Worker Data Plane подключается непосредственно к Station Runtime",
+              "C Worker не владеет Point Runtime, RBAC, лицензированием, командной арбитрацией, WAL или Station Artifact activation",
+              "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
+              "Python fallback при отказе C Worker",
+              "VOLATILE_ACCEPTED",
+              "LEASE",
+              "ARB",
+              "VALID",
+              "OUTCOME_UNKNOWN",
+              "READBACK_CONFIRMED",
+              "Last-Known-Good",
+              "PRESERVE_COMPATIBLE",
+              "MIGRATE",
+              "RESET_DECLARED",
+              "Durable Ack Cursor",
+              "STORAGE_DURABLE_ACK",
+              "REMOTE_DURABLE_ACK",
+              "Windows Job Object",
+              "Linux cgroup v2",
+              "только Rust Station Runtime владеет дисковым WAL",
+              "C Workers — bounded stateless/in-memory процессы",
+              "не допускается автоматически объявлять всю станцию READY",
+          ]
+          missing_architecture_invariants = [
+              marker for marker in required_architecture_invariants
+              if marker not in runtime_adr
+          ]
+          if missing_architecture_invariants:
+              print("Normative runtime ADR is missing ratified architecture invariants:")
+              print("\\n".join(f"- {item}" for item in missing_architecture_invariants))
+              sys.exit(1)
           worker_roots = [
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker"),
@@ -240,60 +282,79 @@ jobs:
               "worker_uds.rs": "UDS",
               "worker_named_pipe.rs": "Windows Named Pipe",
           }
+          def rust_function_body(source_text: str, signature: str) -> str:
+              start = source_text.find(signature)
+              if start < 0:
+                  return ""
+              # The production receive function is indented four spaces and its
+              # closing brace is the first line-level four-space closing brace.
+              end = re.search(r"\\n    \\}", source_text[start:])
+              if end is None:
+                  return ""
+              return source_text[start:start + end.end()]
+
           for source_name, transport_name in transport_contracts.items():
               source_path = runtime_src / source_name
               if not source_path.is_file():
                   print(f"{transport_name} production transport source is missing: {source_path}")
                   sys.exit(1)
               source_text = source_path.read_text(encoding="utf-8", errors="replace")
+              receive_body = rust_function_body(source_text, "pub fn receive_and_enqueue(")
+              if not receive_body:
+                  print(f"{transport_name} has no inspectable production receive_and_enqueue() body")
+                  sys.exit(1)
               required_calls = [
                   "validate_active_control_binding(",
                   "enqueue_bound_batch(",
-                  "commit_with_payload(",
                   "WorkerFrameKind::Ack",
               ]
-              missing_calls = [call for call in required_calls if call not in source_text]
+              missing_calls = [call for call in required_calls if call not in receive_body]
               if missing_calls:
-                  print(f"{transport_name} does not enforce trusted admission/ACK contract: {missing_calls}")
+                  print(f"{transport_name} does not enforce trusted admission/ACK contract in its receive path: {missing_calls}")
                   sys.exit(1)
-              if ".enqueue_batch(" in source_text:
+              if ".enqueue_batch(" in receive_body:
                   print(f"{transport_name} production ingress must not call unbound enqueue_batch()")
                   sys.exit(1)
-              binding_check = source_text.index("validate_active_control_binding(")
-              duplicate_branch_positions = [
-                  position for token in ("if sequence.duplicate", "if acceptance.duplicate")
-                  if (position := source_text.find(token)) >= 0
-              ]
+
+              binding_check = receive_body.index("validate_active_control_binding(")
+              duplicate_branch_match = re.search(r"if (?:sequence|acceptance)\\.duplicate", receive_body)
+              if duplicate_branch_match is None:
+                  print(f"{transport_name} has no explicit duplicate-retry branch")
+                  sys.exit(1)
+              duplicate_branch = duplicate_branch_match.start()
               ack_call_positions = [
                   match.start()
                   for match in re.finditer(
-                      r"write_delivery_reply\\s*\\([^;]*?WorkerFrameKind::Ack",
-                      source_text,
+                      r"(?:self\\.)?write_delivery_reply\\s*\\([^;]*?WorkerFrameKind::Ack",
+                      receive_body,
                       re.DOTALL,
                   )
               ]
-              if not ack_call_positions:
-                  print(f"{transport_name} has no explicit delivery ACK call site")
+              if len(ack_call_positions) < 2:
+                  print(f"{transport_name} must have distinct duplicate-retry and newly-admitted positive ACK paths")
                   sys.exit(1)
-              first_ack = min(ack_call_positions)
-              last_ack = max(ack_call_positions)
-              # The duplicate ACK is legal only after active ControlBinding validation.
-              if duplicate_branch_positions:
-                  duplicate_branch = min(duplicate_branch_positions)
-                  if not (binding_check < duplicate_branch < first_ack):
-                      print(f"{transport_name} duplicate ACK path does not revalidate active binding first")
-                      sys.exit(1)
-              bound_admission = source_text.index("enqueue_bound_batch(")
-              sequence_commit_candidates = [
-                  position for token in ("commit_sequence(", "commit_with_payload(")
-                  if (position := source_text.find(token)) >= 0
-              ]
-              if not sequence_commit_candidates:
-                  print(f"{transport_name} has no sequence commit call")
+
+              bound_admission = receive_body.index("enqueue_bound_batch(")
+              sequence_commit_match = re.search(
+                  r"(?:self\\.)?commit_sequence\\s*\\(|\\.commit_with_payload\\s*\\(",
+                  receive_body,
+              )
+              if sequence_commit_match is None:
+                  print(f"{transport_name} has no receive-path sequence commit")
                   sys.exit(1)
-              sequence_commit = min(sequence_commit_candidates)
-              if not (binding_check < bound_admission < sequence_commit < last_ack):
-                  print(f"{transport_name} must order trusted binding → bound admission → sequence commit → ACK")
+              sequence_commit = sequence_commit_match.start()
+              duplicate_ack = ack_call_positions[0]
+              admitted_ack = ack_call_positions[-1]
+
+              # Retry ACK is legal only after revalidating the currently ACTIVE
+              # binding. A new frame is ACKed only after bounded admission and
+              # successful sequence commit. Duplicate retries do not enqueue or
+              # mutate sequence a second time.
+              if not (binding_check < duplicate_branch < duplicate_ack < bound_admission):
+                  print(f"{transport_name} duplicate ACK must follow active binding validation and precede new-frame admission")
+                  sys.exit(1)
+              if not (bound_admission < sequence_commit < admitted_ack):
+                  print(f"{transport_name} new-frame path must order bound admission → sequence commit → positive ACK")
                   sys.exit(1)
 
           # Heuristic source scan only: match filesystem APIs as identifiers, not
@@ -309,8 +370,10 @@ jobs:
               re.compile(r"event\.wal"),
           ]
           for worker_root in worker_roots:
-              if not worker_root.is_dir():
-                  continue
+              c_sources = list(worker_root.rglob("*.c"))
+              if not c_sources:
+                  print(f"Required protocol Worker has no C implementation sources: {worker_root}")
+                  sys.exit(1)
               for source_path in worker_root.rglob("*"):
                   if source_path.suffix.lower() not in {".c", ".h", ".cc", ".cpp"}:
                       continue
