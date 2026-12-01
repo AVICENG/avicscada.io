@@ -833,6 +833,10 @@ jobs:
                       depth -= 1
                       if depth == 0: return source_text[opening:offset + 1]
               return ""
+          stop_ack_body = rust_fn_body(supervisor_text, "fn await_stop_ack(")
+          for token in ['envelope.kind == "stop_ack"', "uncorrelated or stale STOP_ACK", "STOP response correlation matched but message kind was not stop_ack"]:
+              if token not in stop_ack_body:
+                  missing_runtime_source.append(f"lib.rs: await_stop_ack must reject stale/unrelated STOP_ACK as protocol violation ({token})")
           force_stop_body = rust_fn_body(supervisor_text, "fn force_stop(")
           if "ForcedOnProtocolViolation" not in force_stop_body or "WorkerLifecycleState::Quarantined" not in force_stop_body:
               missing_runtime_source.append("lib.rs: STOP protocol violations must terminate, reap and transition Worker to Quarantined")
