@@ -664,6 +664,7 @@ jobs:
                   "StopSendFailedForced",
                   "StopRejectedForced",
                   "InvalidAckForced",
+                  "ProcessIdentityMismatchForced",
                   "AckedProcessExitTimeoutForced",
                   "AlreadyStopped",
                   "ForceTerminationFailed",
