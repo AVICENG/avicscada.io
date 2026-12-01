@@ -29,6 +29,10 @@ pub mod startup_grace;
 pub mod station_ingress;
 pub mod station_runtime;
 pub mod station_control_service;
+#[cfg(target_os = "linux")]
+pub mod station_control_uds;
+#[cfg(windows)]
+pub mod station_control_named_pipe;
 pub mod worker_contract;
 pub mod worker_ingress;
 #[cfg(windows)]
