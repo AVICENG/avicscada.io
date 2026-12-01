@@ -165,7 +165,7 @@ def test_mqtt_paho_c_worker_rejects_unsupported_or_invalid_configuration(field, 
     assert worker.diagnostics()["process_alive"] is False
 
 
-def _make_tls_material(tmp_path):
+def _make_tls_material(tmp_path, server_ip="127.0.0.1"):
     ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     server_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = datetime.utcnow()
@@ -187,7 +187,7 @@ def _make_tls_material(tmp_path):
         .not_valid_before(now - timedelta(minutes=1))
         .not_valid_after(now + timedelta(days=2))
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False)
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address(server_ip))]), critical=False)
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
         .sign(ca_key, hashes.SHA256())
     )
@@ -421,7 +421,7 @@ def test_mqtt_paho_c_worker_rejects_tls_hostname_mismatch(tmp_path):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    ca_file, cert_file, key_file = _make_tls_material(tmp_path)
+    ca_file, cert_file, key_file = _make_tls_material(tmp_path, server_ip="127.0.0.2")
     broker = _start_local_mosquitto(tmp_path, port, ca_file, cert_file, key_file)
     worker = NativeDriverWorker(
         [str(_worker())], installation_id="install-mqtt-hostname",
@@ -430,7 +430,7 @@ def test_mqtt_paho_c_worker_rejects_tls_hostname_mismatch(tmp_path):
     )
     try:
         worker.start({
-            "protocol": "mqtt", "host": "localhost", "port": port,
+            "protocol": "mqtt", "host": "127.0.0.1", "port": port,
             "keepalive": 30, "client_id": f"avic-ci-{uuid4().hex[:12]}",
             "mqtt_version": "3.1.1", "tls_ca_file": str(ca_file),
             "bindings": [{
