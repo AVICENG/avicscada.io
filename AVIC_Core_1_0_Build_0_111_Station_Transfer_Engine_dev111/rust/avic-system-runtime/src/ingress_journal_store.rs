@@ -193,6 +193,21 @@ fn validated_record_total_len(
     Ok(total)
 }
 
+fn is_lock_contention(error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::WouldBlock {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        // LockFileEx reports ERROR_LOCK_VIOLATION (33) for a conflicting lock.
+        return error.raw_os_error() == Some(33);
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 pub struct IngressJournalFileStore {
     path: PathBuf,
     file: File,
@@ -243,11 +258,11 @@ impl IngressJournalFileStore {
         verify_parent_directory(&path)?;
         let (file, created_new) = secure_open(&path)?;
         verify_open_file(&file)?;
-        FileExt::try_lock_exclusive(&file).map_err(|e| {
-            if e.kind() == io::ErrorKind::WouldBlock {
+        FileExt::try_lock_exclusive(&file).map_err(|error| {
+            if is_lock_contention(&error) {
                 IngressJournalStoreError::Busy
             } else {
-                IngressJournalStoreError::Io(e)
+                IngressJournalStoreError::Io(error)
             }
         })?;
         let mut store = Self {
@@ -658,17 +673,52 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
     #[test]
-    fn exclusive_lock_rejects_second_writer() {
+    fn exclusive_lock_child_process_holds_file() {
+        let Ok(path) = std::env::var("AVIC_WAL_LOCK_CHILD_PATH") else {
+            return;
+        };
+        let ready = std::env::var("AVIC_WAL_LOCK_CHILD_READY").unwrap();
+        let (_store, _) = open_store(Path::new(&path), "station-a", limits()).unwrap();
+        std::fs::write(ready, b"ready").unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(3));
+    }
+
+    #[test]
+    fn exclusive_lock_rejects_second_process() {
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+
         let d = dir();
         let p = d.join("station.wal");
-        let (s, _) = open_store(&p, "station-a", limits()).unwrap();
+        let ready = d.join("child.ready");
+        let (store, _) = open_store(&p, "station-a", limits()).unwrap();
+        drop(store);
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("station_runtime::ingress_journal_store::tests::exclusive_lock_child_process_holds_file")
+            .arg("--nocapture")
+            .env("AVIC_WAL_LOCK_CHILD_PATH", &p)
+            .env("AVIC_WAL_LOCK_CHILD_READY", &ready)
+            .spawn()
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("WAL lock child exited before acquiring lock: {status}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ready.exists(), "WAL lock child did not acquire lock in time");
         assert!(matches!(
             open_store(&p, "station-a", limits()),
             Err(IngressJournalStoreError::Busy)
         ));
-        drop(s);
-        let (s2, _) = open_store(&p, "station-a", limits()).unwrap();
-        drop(s2);
+        assert!(child.wait().unwrap().success());
+
+        let (store, _) = open_store(&p, "station-a", limits()).unwrap();
+        drop(store);
         std::fs::remove_dir_all(d).unwrap();
     }
     #[test]
