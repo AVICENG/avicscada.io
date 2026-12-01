@@ -3300,6 +3300,71 @@ sys.stdout.buffer.flush()
 
     #[cfg(any(target_os = "linux", windows))]
     #[test]
+    fn initial_identity_failure_retains_quarantined_spawn_and_blocks_reuse() {
+        let id = "initial-identity-quarantine";
+        let mut supervisor = WorkerSupervisor::new();
+        crate::process_host::fail_next_process_identity_for_test();
+
+        assert!(
+            supervisor.start(fixture_spec(id, true)).is_err(),
+            "injected identity capture failure must fail initial start"
+        );
+        assert!(supervisor.quarantined_spawns.contains_key(id));
+        assert!(
+            matches!(
+                supervisor.start(fixture_spec(id, false)),
+                Err(SupervisorError::DuplicateWorker(_))
+            ),
+            "Worker ID must remain fenced while failed-start ownership is retained"
+        );
+        let cleaned = supervisor.retry_quarantined_spawns().unwrap();
+        assert_eq!(cleaned, vec![id.to_owned()]);
+        assert!(!supervisor.quarantined_spawns.contains_key(id));
+
+        supervisor.start(fixture_spec(id, false)).unwrap();
+        supervisor.stop(id).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn restart_identity_failure_retains_quarantined_spawn() {
+        let id = "restart-identity-quarantine";
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec(id, true)).unwrap();
+        {
+            let worker = supervisor.workers.get_mut(id).unwrap();
+            worker
+                .force_terminate_and_reap(
+                    Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                    WorkerStopOutcome::GracefulTimeoutForced,
+                )
+                .unwrap();
+            worker.stopped = false;
+            worker.lifecycle_state = WorkerLifecycleState::Backoff;
+            worker.next_restart_at = Some(Instant::now());
+        }
+
+        crate::process_host::fail_next_process_identity_for_test();
+        {
+            let worker = supervisor.workers.get_mut(id).unwrap();
+            assert!(worker.watchdog_start_if_due(Instant::now()).is_err());
+            assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Quarantined);
+            let quarantine = worker.pending_spawn_quarantine.as_ref().unwrap();
+            assert!(quarantine.containment.is_some());
+            assert!(quarantine.writer.is_some());
+            assert!(quarantine.stdout_reader.is_some());
+            assert!(quarantine.stderr_drainer.is_some());
+            assert_eq!(worker.restart().unwrap().state, WorkerState::Quarantined);
+        }
+
+        assert_eq!(supervisor.retry_quarantined_spawns().unwrap(), vec![id.to_owned()]);
+        let worker = supervisor.workers.get(id).unwrap();
+        assert!(worker.pending_spawn_quarantine.is_none());
+        assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Quarantined);
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
     fn startup_cleanup_failure_retains_process_and_containment() {
         let spec = fixture_spec("startup-cleanup-retained-ownership", true);
         let io = match spawn_child_io(&spec) {
