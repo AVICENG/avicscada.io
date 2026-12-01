@@ -692,7 +692,13 @@ mod tests {
     fn full_mutual_handshake_round_trips_over_binary_frames() {
         let ctx = context();
         let (supervisor, hello) =
-            SupervisorHandshake::begin_with_nonce("key-7", secret(), ctx, SessionTransport::LinuxUds, [0x11; NONCE_BYTES])
+            SupervisorHandshake::begin_with_nonce(
+                "key-7",
+                secret(),
+                ctx,
+                SessionTransport::LinuxUds,
+                [0x11; NONCE_BYTES],
+            )
                 .unwrap();
         let hello = HandshakeHello::decode(&hello.encode().unwrap()).unwrap();
 
