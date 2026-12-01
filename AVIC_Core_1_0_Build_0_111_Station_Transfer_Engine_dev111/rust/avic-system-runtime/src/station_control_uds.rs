@@ -577,6 +577,7 @@ mod tests {
             &context,
             &[0x11; 32],
             &[0x22; 32],
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         let verification_key = derive_session_key(
@@ -585,11 +586,10 @@ mod tests {
             &context,
             &[0x11; 32],
             &[0x22; 32],
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         let mut runtime =
-            SessionTransport::LinuxUds,
-            SessionTransport::LinuxUds,
             StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
         runtime
             .register_control_session_key(key, &context, [0x66; 32])
