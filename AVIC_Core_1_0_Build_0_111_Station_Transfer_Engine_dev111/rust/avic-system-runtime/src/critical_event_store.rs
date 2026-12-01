@@ -38,7 +38,7 @@ impl From<CriticalEventCodecError> for CriticalEventStoreError {
 
 impl From<CriticalEventScanError> for CriticalEventStoreError {
     fn from(value: CriticalEventScanError) -> Self {
-        Self::Scan(value)
+        Self::Scan { error: value, recovery_corruption_count: 1 }
     }
 }
 
