@@ -169,6 +169,16 @@ static int valid_uuid(const char *s) {
     return 1;
 }
 
+static int valid_stop_payload(json_t *payload, const char **attempt) {
+    json_t *version = json_object_get(payload, "stop_version");
+    json_t *id = json_object_get(payload, "lifecycle_attempt_id");
+    if (!json_is_object(payload) || json_object_size(payload) != 2 ||
+        !json_is_integer(version) || json_integer_value(version) != 1 ||
+        !json_is_string(id) || !valid_uuid(json_string_value(id))) return 0;
+    *attempt = json_string_value(id);
+    return 1;
+}
+
 static int contains_secret_key(json_t *value) {
     if (json_is_object(value)) {
         const char *key;
@@ -571,8 +581,14 @@ configure_done:
         else if (contains_secret_key(payload)) response_payload = error_payload("SECRET_IN_REQUEST", "Secret field rejected");
         else response_payload = handle_read(w, payload, &response_kind);
     } else if (strcmp(kind, "stop") == 0) {
-        w->started = 0; close_modbus(w); response_kind = "status";
-        response_payload = json_pack("{s:s,s:b}", "state", "STOPPED", "write_supported", 0);
+        const char *attempt = NULL;
+        if (!valid_stop_payload(payload, &attempt)) return 0;
+        w->started = 0;
+        close_modbus(w);
+        response_kind = "stop_ack";
+        response_payload = json_pack("{s:i,s:s}", "stop_version", 1,
+                                      "lifecycle_attempt_id", attempt);
+        *exit_after = 1;
     } else if (strcmp(kind, "get_status") == 0) {
         response_kind = "status";
         response_payload = json_pack("{s:s,s:b,s:b}", "state", w->started ? "RUNNING" : "STOPPED",
