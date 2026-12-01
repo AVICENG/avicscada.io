@@ -158,7 +158,9 @@ impl SupervisorStationControlClient {
                 io::Error::new(io::ErrorKind::PermissionDenied, "Runtime confirmation rejected")
             })?;
 
-        let request_frame = request.encode_authenticated(&session_key, SessionDirection::SupervisorToRuntime).map_err(|_| {
+        let request_frame = request
+            .encode_authenticated(&session_key, SessionDirection::SupervisorToRuntime)
+            .map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "control request does not match authenticated session",
@@ -177,7 +179,7 @@ impl SupervisorStationControlClient {
             now_monotonic_ns,
             SessionDirection::RuntimeToSupervisor,
         )
-            .map_err(|_| {
+        .map_err(|_| {
                 io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "Runtime reply authentication or validation failed",
