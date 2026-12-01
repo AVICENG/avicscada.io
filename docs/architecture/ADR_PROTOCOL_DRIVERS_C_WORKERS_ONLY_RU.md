@@ -37,7 +37,22 @@
 
 KNX IP Secure и KNX Data Secure не заявляются поддерживаемыми в первой реализации. Они могут быть добавлены только отдельным ADR/расширением scope, реализацией key management и security tests.
 
-## 3. Единый контракт каждого C Worker
+## 3. SNMP — отдельный C Worker
+
+SNMP входит в обязательный набор C Workers и не реализуется как Python-плагин или Python Adapter Host.
+
+Целевой профиль SNMP Worker:
+- manager/poller: SNMP GET, GETNEXT и GETBULK для чтения OID;
+- приём SNMP TRAP и INFORM на выделенном UDP endpoint с ограниченной очередью и защитой от flood;
+- SNMPv3 authPriv (аутентификация и шифрование) — обязательный целевой защищённый профиль для production;
+- SNMPv1/v2c допускаются только как явно включаемый legacy/interoperability режим, преимущественно read-only, с community из SecretStore; community не попадает в логи, конфигурационные экспорты и диагностические сообщения;
+- SNMP SET выключен по умолчанию и может быть реализован только через Station Runtime Command Engine, с OWN/lease, fencing, deadline, idempotency policy и отдельным readback;
+- UDP timeout/retry ограничены; повтор GET допустим по read policy, повтор SET после неопределённого исхода запрещён без явной idempotency/readback стратегии;
+- OID bindings типизированы, ограничены по количеству/размеру и имеют явную конвертацию SNMP ASN.1 types → AVIC value/quality.
+
+Первый C slice включает отдельный Worker process, общий IPC identity/fencing scope и ограниченный BER/SNMPv2c GET/Response codec с malformed-packet tests. Наличие codec не означает готовность сетевого polling, SNMPv3 security, traps/informs, SecretStore delivery или команд. Эти части остаются отдельными acceptance gates и не должны обозначаться как поддерживаемые до реализации и CI.
+
+## 4. Единый контракт каждого C Worker
 
 Каждый Worker обязан:
 - запускаться и завершаться только через Rust Supervisor;
@@ -53,7 +68,7 @@ KNX IP Secure и KNX Data Secure не заявляются поддержива�
 - публиковать канонические value/quality/timestamps/source_id/generation/sequence/status_flags/schema_version;
 - не создавать параллельный Python путь к тому же физическому устройству.
 
-## 4. Владение и потоки
+## 5. Владение и потоки
 
 **Control Plane:** Python Engineering → Rust Supervisor → lifecycle C Worker.  
 **Telemetry Data Plane:** C Worker → Rust Station Runtime → Point/Signal Runtime → FBD / consumers.  
@@ -61,7 +76,7 @@ KNX IP Secure и KNX Data Secure не заявляются поддержива�
 
 Supervisor не маршрутизирует высокочастотные значения и команды. Python не запускает, не перезапускает и не завершает Workers.
 
-## 5. Legacy и миграция
+## 6. Legacy и миграция
 
 Любая существующая Python-реализация драйвера, Python Adapter Host или прежний launcher:
 - помечается `LEGACY / NON-EXECUTING` в целевой конфигурации и документации;
@@ -71,7 +86,7 @@ Supervisor не маршрутизирует высокочастотные зн
 
 Запрещено считать старый Python код частью целевой runtime-архитектуры или добавлять новые функции в него.
 
-## 6. Architecture Gates — обязательные проверки для каждого драйвера
+## 7. Architecture Gates — обязательные проверки для каждого драйвера
 
 PR/изменение драйвера блокируется, если:
 1. Worker не является C-процессом (KNX также);
@@ -96,7 +111,7 @@ PR/изменение драйвера блокируется, если:
 - Windows и Linux, если обе платформы заявлены;
 - ресурсные пределы и длительный soak test.
 
-## 7. Порядок реализации
+## 8. Порядок реализации
 
 1. Закрыть Rust Supervisor и реальный Supervisor ↔ Station Runtime control/admission transport.
 2. Завершить C Worker contract и общий harness/conformance suite.
@@ -108,7 +123,7 @@ PR/изменение драйвера блокируется, если:
 
 Порядок не разрешает начинать KNX или любой другой драйвер в обход незакрытых архитектурных gates.
 
-## 8. Критерии завершения
+## 9. Критерии завершения
 
 Решение считается внедрённым только после:
 - фактического C Worker для каждого заявленного протокола;
