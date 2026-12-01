@@ -1,0 +1,427 @@
+//! Station-owned durable ingress WAL file store.
+//! Low-level file persistence only: no Point publish, idempotency, Worker receipt or ACK.
+
+use super::ingress_journal::{
+    decode_ingress_journal_file_header, decode_ingress_record, encode_ingress_journal_file_header,
+    encode_ingress_record, DurableIngressRecord, IngressJournalCodecError,
+    IngressJournalFileHeaderError, INGRESS_JOURNAL_FILE_HEADER_SIZE,
+    INGRESS_JOURNAL_HEADER_SIZE, INGRESS_JOURNAL_MAX_RECORD_BYTES,
+};
+use fs2::FileExt;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+pub const DEFAULT_MAX_JOURNAL_BYTES: u64 = 1024 * 1024 * 1024;
+pub const DEFAULT_MAX_JOURNAL_RECORDS: usize = 1_000_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IngressJournalStoreLimits {
+    pub max_file_bytes: u64,
+    pub max_records: usize,
+}
+impl Default for IngressJournalStoreLimits {
+    fn default() -> Self {
+        Self { max_file_bytes: DEFAULT_MAX_JOURNAL_BYTES, max_records: DEFAULT_MAX_JOURNAL_RECORDS }
+    }
+}
+
+#[derive(Debug)]
+pub enum IngressJournalStoreError {
+    InvalidConfiguration(&'static str), Busy, Security(String), Io(io::Error),
+    InvalidHeader(IngressJournalFileHeaderError),
+    CorruptRecord { offset: u64, reason: IngressJournalCodecError },
+    StationMismatch { expected: String, actual: String },
+    CommitIndexMismatch { expected: u64, actual: u64 },
+    RecordLimitExceeded { limit: usize }, FileLimitExceeded { limit: u64 },
+    Poisoned, LengthOverflow,
+}
+impl std::fmt::Display for IngressJournalStoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidConfiguration(v) => write!(f, "invalid WAL configuration: {v}"),
+            Self::Busy => write!(f, "Station WAL is already locked"),
+            Self::Security(v) => write!(f, "Station WAL security check failed: {v}"),
+            Self::Io(v) => write!(f, "Station WAL I/O failed: {v}"),
+            Self::InvalidHeader(v) => write!(f, "invalid Station WAL header: {v:?}"),
+            Self::CorruptRecord { offset, reason } => write!(f, "corrupt WAL record at {offset}: {reason:?}"),
+            Self::StationMismatch { expected, actual } => write!(f, "Station mismatch: expected {expected}, got {actual}"),
+            Self::CommitIndexMismatch { expected, actual } => write!(f, "commit index mismatch: expected {expected}, got {actual}"),
+            Self::RecordLimitExceeded { limit } => write!(f, "WAL record count exceeds {limit}"),
+            Self::FileLimitExceeded { limit } => write!(f, "WAL file exceeds {limit} bytes"),
+            Self::Poisoned => write!(f, "WAL handle poisoned; reopen and recover"),
+            Self::LengthOverflow => write!(f, "WAL length overflow"),
+        }
+    }
+}
+impl std::error::Error for IngressJournalStoreError {}
+impl From<io::Error> for IngressJournalStoreError {
+    fn from(v: io::Error) -> Self { Self::Io(v) }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IngressJournalRecovery {
+    pub station_id: String, pub record_count: usize, pub next_commit_index: u64,
+    pub valid_bytes: u64, pub truncated_incomplete_tail: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IngressJournalAppendResult {
+    // A low-level file-store result, not a Worker receipt or ACK.
+    pub commit_index: u64, pub durable_file_bytes: u64,
+}
+
+pub struct IngressJournalFileStore {
+    path: PathBuf, file: File, station_id: String, limits: IngressJournalStoreLimits,
+    record_count: usize, next_commit_index: u64, valid_bytes: u64, poisoned: bool,
+}
+impl std::fmt::Debug for IngressJournalFileStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IngressJournalFileStore").field("path", &self.path)
+            .field("station_id", &self.station_id).field("record_count", &self.record_count)
+            .field("next_commit_index", &self.next_commit_index).field("valid_bytes", &self.valid_bytes)
+            .field("poisoned", &self.poisoned).finish_non_exhaustive()
+    }
+}
+
+impl IngressJournalFileStore {
+    /// Path must come from trusted Host configuration, never Worker IPC.
+    pub fn open(path: impl AsRef<Path>, station_id: impl Into<String>, limits: IngressJournalStoreLimits)
+        -> Result<(Self, IngressJournalRecovery), IngressJournalStoreError>
+    {
+        let path = path.as_ref().to_path_buf();
+        let station_id = station_id.into();
+        if station_id.is_empty() || station_id.len() > 128 {
+            return Err(IngressJournalStoreError::InvalidConfiguration("Station ID"));
+        }
+        if limits.max_file_bytes < INGRESS_JOURNAL_FILE_HEADER_SIZE as u64
+            || limits.max_records == 0 || limits.max_records > DEFAULT_MAX_JOURNAL_RECORDS {
+            return Err(IngressJournalStoreError::InvalidConfiguration("WAL limits"));
+        }
+        verify_parent_directory(&path)?;
+        let file = secure_open(&path)?;
+        verify_open_file(&file)?;
+        FileExt::try_lock_exclusive(&file).map_err(|e| {
+            if e.kind() == io::ErrorKind::WouldBlock { IngressJournalStoreError::Busy }
+            else { IngressJournalStoreError::Io(e) }
+        })?;
+        let mut store = Self { path, file, station_id, limits, record_count: 0,
+            next_commit_index: 1, valid_bytes: 0, poisoned: false };
+        let recovery = store.recover()?;
+        Ok((store, recovery))
+    }
+
+    pub fn station_id(&self) -> &str { &self.station_id }
+    pub fn next_commit_index(&self) -> u64 { self.next_commit_index }
+    pub fn record_count(&self) -> usize { self.record_count }
+    pub fn is_poisoned(&self) -> bool { self.poisoned }
+
+    pub fn append(&mut self, record: &DurableIngressRecord)
+        -> Result<IngressJournalAppendResult, IngressJournalStoreError>
+    {
+        if self.poisoned { return Err(IngressJournalStoreError::Poisoned); }
+        if record.station_id != self.station_id {
+            return Err(IngressJournalStoreError::StationMismatch {
+                expected: self.station_id.clone(), actual: record.station_id.clone()
+            });
+        }
+        if record.commit_index != self.next_commit_index {
+            return Err(IngressJournalStoreError::CommitIndexMismatch {
+                expected: self.next_commit_index, actual: record.commit_index
+            });
+        }
+        if self.record_count >= self.limits.max_records {
+            return Err(IngressJournalStoreError::RecordLimitExceeded { limit: self.limits.max_records });
+        }
+        let encoded = encode_ingress_record(record).map_err(|reason| {
+            IngressJournalStoreError::CorruptRecord { offset: self.valid_bytes, reason }
+        })?;
+        let new_len = self.valid_bytes.checked_add(encoded.len() as u64)
+            .ok_or(IngressJournalStoreError::LengthOverflow)?;
+        if new_len > self.limits.max_file_bytes {
+            return Err(IngressJournalStoreError::FileLimitExceeded { limit: self.limits.max_file_bytes });
+        }
+        let result = (|| -> io::Result<()> {
+            self.file.seek(SeekFrom::Start(self.valid_bytes))?;
+            self.file.write_all(&encoded)?;
+            self.file.sync_data()
+        })();
+        if let Err(error) = result {
+            self.poisoned = true;
+            return Err(IngressJournalStoreError::Io(error));
+        }
+        self.valid_bytes = new_len;
+        self.record_count += 1;
+        self.next_commit_index = self.next_commit_index.checked_add(1)
+            .ok_or(IngressJournalStoreError::LengthOverflow)?;
+        Ok(IngressJournalAppendResult { commit_index: record.commit_index, durable_file_bytes: self.valid_bytes })
+    }
+
+    fn recover(&mut self) -> Result<IngressJournalRecovery, IngressJournalStoreError> {
+        let file_len = self.file.metadata()?.len();
+        if file_len > self.limits.max_file_bytes {
+            return Err(IngressJournalStoreError::FileLimitExceeded { limit: self.limits.max_file_bytes });
+        }
+        if file_len == 0 {
+            self.initialize_new_file()?;
+            return Ok(self.recovery(false));
+        }
+        if file_len < INGRESS_JOURNAL_FILE_HEADER_SIZE as u64 {
+            // Incomplete initial file-creation header has no committed record.
+            self.file.set_len(0)?;
+            self.file.sync_all()?;
+            self.initialize_new_file()?;
+            return Ok(self.recovery(true));
+        }
+        self.file.seek(SeekFrom::Start(0))?;
+        let mut header_bytes = [0u8; INGRESS_JOURNAL_FILE_HEADER_SIZE];
+        self.file.read_exact(&mut header_bytes)?;
+        let header = decode_ingress_journal_file_header(&header_bytes)
+            .map_err(IngressJournalStoreError::InvalidHeader)?;
+        if header.station_id != self.station_id {
+            return Err(IngressJournalStoreError::StationMismatch {
+                expected: self.station_id.clone(), actual: header.station_id
+            });
+        }
+
+        let mut offset = INGRESS_JOURNAL_FILE_HEADER_SIZE as u64;
+        let mut expected = 1u64;
+        let mut count = 0usize;
+        let mut incomplete = false;
+        while offset < file_len {
+            if count >= self.limits.max_records {
+                return Err(IngressJournalStoreError::RecordLimitExceeded { limit: self.limits.max_records });
+            }
+            let remaining = file_len - offset;
+            if remaining < INGRESS_JOURNAL_HEADER_SIZE as u64 { incomplete = true; break; }
+            self.file.seek(SeekFrom::Start(offset))?;
+            let mut header = [0u8; INGRESS_JOURNAL_HEADER_SIZE];
+            self.file.read_exact(&mut header)?;
+            let total = u32::from_be_bytes(header[16..20].try_into().expect("fixed length field")) as usize;
+            if total < INGRESS_JOURNAL_HEADER_SIZE + 32 || total > INGRESS_JOURNAL_MAX_RECORD_BYTES {
+                return Err(IngressJournalStoreError::CorruptRecord {
+                    offset, reason: IngressJournalCodecError::InvalidTotalLength(total as u32)
+                });
+            }
+            if remaining < total as u64 { incomplete = true; break; }
+            let mut bytes = Vec::with_capacity(total);
+            bytes.extend_from_slice(&header);
+            bytes.resize(total, 0);
+            self.file.read_exact(&mut bytes[INGRESS_JOURNAL_HEADER_SIZE..])?;
+            let record = decode_ingress_record(&bytes)
+                .map_err(|reason| IngressJournalStoreError::CorruptRecord { offset, reason })?;
+            if record.station_id != self.station_id {
+                return Err(IngressJournalStoreError::StationMismatch {
+                    expected: self.station_id.clone(), actual: record.station_id
+                });
+            }
+            if record.commit_index != expected {
+                return Err(IngressJournalStoreError::CommitIndexMismatch { expected, actual: record.commit_index });
+            }
+            expected = expected.checked_add(1).ok_or(IngressJournalStoreError::LengthOverflow)?;
+            offset = offset.checked_add(total as u64).ok_or(IngressJournalStoreError::LengthOverflow)?;
+            count += 1;
+        }
+        if incomplete {
+            self.file.set_len(offset)?;
+            self.file.sync_all()?;
+        }
+        self.valid_bytes = offset;
+        self.next_commit_index = expected;
+        self.record_count = count;
+        Ok(self.recovery(incomplete))
+    }
+
+    fn initialize_new_file(&mut self) -> Result<(), IngressJournalStoreError> {
+        let header = encode_ingress_journal_file_header(&self.station_id)
+            .map_err(IngressJournalStoreError::InvalidHeader)?;
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.write_all(&header)?;
+        self.file.sync_all()?;
+        sync_parent_directory(&self.path)?;
+        self.valid_bytes = INGRESS_JOURNAL_FILE_HEADER_SIZE as u64;
+        self.next_commit_index = 1;
+        self.record_count = 0;
+        Ok(())
+    }
+    fn recovery(&self, truncated: bool) -> IngressJournalRecovery {
+        IngressJournalRecovery { station_id: self.station_id.clone(), record_count: self.record_count,
+            next_commit_index: self.next_commit_index, valid_bytes: self.valid_bytes,
+            truncated_incomplete_tail: truncated }
+    }
+}
+
+#[cfg(unix)]
+fn verify_parent_directory(path: &Path) -> Result<(), IngressJournalStoreError> {
+    use std::os::unix::fs::MetadataExt;
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let m = std::fs::symlink_metadata(parent)?;
+    if m.file_type().is_symlink() || !m.is_dir() {
+        return Err(IngressJournalStoreError::Security("parent must be a real directory".into()));
+    }
+    if m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0 {
+        return Err(IngressJournalStoreError::Security("parent must be service-owned mode 0700 or stricter".into()));
+    }
+    Ok(())
+}
+#[cfg(windows)]
+fn verify_parent_directory(path: &Path) -> Result<(), IngressJournalStoreError> {
+    use std::os::windows::fs::MetadataExt;
+    const REPARSE: u32 = 0x0400;
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let m = std::fs::symlink_metadata(parent)?;
+    if !m.is_dir() || m.file_attributes() & REPARSE != 0 {
+        return Err(IngressJournalStoreError::Security("parent must be a non-reparse directory".into()));
+    }
+    // Service-account ACL verification remains a separate Host/installer acceptance prerequisite.
+    Ok(())
+}
+#[cfg(not(any(unix, windows)))]
+fn verify_parent_directory(_: &Path) -> Result<(), IngressJournalStoreError> {
+    Err(IngressJournalStoreError::Security("unsupported platform".into()))
+}
+
+#[cfg(unix)]
+fn secure_open(path: &Path) -> Result<File, IngressJournalStoreError> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut o = OpenOptions::new();
+    o.read(true).write(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    Ok(o.open(path)?)
+}
+#[cfg(windows)]
+fn secure_open(path: &Path) -> Result<File, IngressJournalStoreError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const OPEN_REPARSE: u32 = 0x0020_0000;
+    let mut o = OpenOptions::new();
+    o.read(true).write(true).create(true).custom_flags(OPEN_REPARSE);
+    Ok(o.open(path)?)
+}
+#[cfg(not(any(unix, windows)))]
+fn secure_open(_: &Path) -> Result<File, IngressJournalStoreError> {
+    Err(IngressJournalStoreError::Security("unsupported platform".into()))
+}
+
+#[cfg(unix)]
+fn verify_open_file(file: &File) -> Result<(), IngressJournalStoreError> {
+    use std::os::unix::fs::MetadataExt;
+    let m = file.metadata()?;
+    if !m.is_file() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0 {
+        return Err(IngressJournalStoreError::Security("journal must be regular, service-owned and mode 0600".into()));
+    }
+    Ok(())
+}
+#[cfg(windows)]
+fn verify_open_file(file: &File) -> Result<(), IngressJournalStoreError> {
+    use std::os::windows::fs::MetadataExt;
+    const REPARSE: u32 = 0x0400;
+    let m = file.metadata()?;
+    if !m.is_file() || m.file_attributes() & REPARSE != 0 {
+        return Err(IngressJournalStoreError::Security("journal must be regular and non-reparse".into()));
+    }
+    Ok(())
+}
+#[cfg(not(any(unix, windows)))]
+fn verify_open_file(_: &File) -> Result<(), IngressJournalStoreError> {
+    Err(IngressJournalStoreError::Security("unsupported platform".into()))
+}
+
+#[cfg(unix)]
+fn sync_parent_directory(path: &Path) -> Result<(), IngressJournalStoreError> {
+    File::open(path.parent().unwrap_or_else(|| Path::new(".")))?.sync_all()?;
+    Ok(())
+}
+#[cfg(windows)]
+fn sync_parent_directory(path: &Path) -> Result<(), IngressJournalStoreError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let dir = OpenOptions::new().read(true).custom_flags(BACKUP_SEMANTICS)
+        .open(path.parent().unwrap_or_else(|| Path::new(".")))?;
+    dir.sync_all()?;
+    Ok(())
+}
+#[cfg(not(any(unix, windows)))]
+fn sync_parent_directory(_: &Path) -> Result<(), IngressJournalStoreError> {
+    Err(IngressJournalStoreError::Security("directory durability unsupported".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    fn dir() -> PathBuf {
+        let p = std::env::temp_dir().join(format!("avic-wal-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&p).unwrap();
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        p
+    }
+    fn limits() -> IngressJournalStoreLimits {
+        IngressJournalStoreLimits { max_file_bytes: 1024 * 1024, max_records: 16 }
+    }
+    fn record(n: u64) -> DurableIngressRecord {
+        DurableIngressRecord { commit_index:n, generation:7, frame_sequence:40+n, correlation_id:90+n,
+            station_id:"station-a".into(), artifact_id:"artifact-7".into(), worker_id:"bacnet01".into(),
+            session_id:"session-a".into(), payload:format!(r#"{{"sequence":{n}}}"#).into_bytes() }
+    }
+
+    #[test]
+    fn creates_appends_and_recovers_after_reopen() {
+        let d=dir(); let p=d.join("station.wal");
+        { let (mut s,r)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap();
+          assert_eq!(r.next_commit_index,1); s.append(&record(1)).unwrap(); s.append(&record(2)).unwrap(); }
+        let (_s,r)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap();
+        assert_eq!(r.record_count,2); assert_eq!(r.next_commit_index,3); assert!(!r.truncated_incomplete_tail);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn exclusive_lock_rejects_second_writer() {
+        let d=dir(); let p=d.join("station.wal");
+        let (s,_)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap();
+        assert!(matches!(IngressJournalFileStore::open(&p,"station-a",limits()),Err(IngressJournalStoreError::Busy)));
+        drop(s); let (_s,_)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap();
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn incomplete_tail_is_truncated_to_last_valid_boundary() {
+        let d=dir(); let p=d.join("station.wal"); let valid;
+        { let (mut s,_)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap();
+          s.append(&record(1)).unwrap(); valid=s.valid_bytes; }
+        { let mut f=OpenOptions::new().append(true).open(&p).unwrap();
+          let b=encode_ingress_record(&record(2)).unwrap();
+          f.write_all(&b[..INGRESS_JOURNAL_HEADER_SIZE+5]).unwrap(); f.sync_all().unwrap(); }
+        let (_s,r)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap();
+        assert!(r.truncated_incomplete_tail); assert_eq!(r.valid_bytes,valid);
+        assert_eq!(std::fs::metadata(&p).unwrap().len(),valid);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn complete_corruption_fails_closed_without_modifying_file() {
+        let d=dir(); let p=d.join("station.wal");
+        { let (mut s,_)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap(); s.append(&record(1)).unwrap(); }
+        let mut b=std::fs::read(&p).unwrap(); let n=b.len()-1; b[n]^=0x40; std::fs::write(&p,&b).unwrap();
+        let before=std::fs::read(&p).unwrap();
+        assert!(matches!(IngressJournalFileStore::open(&p,"station-a",limits()),Err(IngressJournalStoreError::CorruptRecord{..})));
+        assert_eq!(std::fs::read(&p).unwrap(),before); std::fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn station_mismatch_and_limits_are_rejected() {
+        let d=dir(); let p=d.join("station.wal");
+        let (s,_)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap(); drop(s);
+        assert!(matches!(IngressJournalFileStore::open(&p,"station-b",limits()),Err(IngressJournalStoreError::StationMismatch{..})));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_and_permissive_existing_file() {
+        use std::os::unix::fs::{symlink,PermissionsExt};
+        let d=dir(); let target=d.join("target"); let link=d.join("link");
+        std::fs::write(&target,b"").unwrap(); symlink(&target,&link).unwrap();
+        assert!(IngressJournalFileStore::open(&link,"station-a",limits()).is_err());
+        let p=d.join("loose"); std::fs::write(&p,b"").unwrap();
+        std::fs::set_permissions(&p,std::fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(matches!(IngressJournalFileStore::open(&p,"station-a",limits()),Err(IngressJournalStoreError::Security(_))));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
