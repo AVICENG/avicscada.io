@@ -170,7 +170,8 @@ jobs:
           stop_smoke = stop_smoke_path.read_text(encoding="utf-8")
           stop_smoke_markers = [
               "expected_fields", 'response["correlation_id"]',
-              "STOP_ACK_REQUIRED", "def invalid_stop(", "lifecycle_attempt_id",
+              'response["sequence"] != sequence', "def invalid_stop(",
+              "def invalid_envelope(", "STOP_ACK_REQUIRED", "lifecycle_attempt_id",
           ]
           missing_stop_smoke = [marker for marker in stop_smoke_markers if marker not in stop_smoke]
           if missing_stop_smoke:
