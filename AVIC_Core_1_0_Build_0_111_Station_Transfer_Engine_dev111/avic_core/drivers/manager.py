@@ -84,7 +84,6 @@ class DriverManagerService:
             "modbus-tcp": self._build_modbus_adapter,
             "modbus-rtu": self._build_modbus_rtu_adapter,
             "bacnet-ip": self._build_bacnet_adapter,
-            "mqtt": self._build_mqtt_adapter,
         }
         self._sessions: dict[str, PollingSession] = {}
         self._adapters: dict[str, Any] = {}
@@ -354,7 +353,9 @@ class DriverManagerService:
         )
 
     def _build_mqtt_adapter(self, core, instance: DriverInstance):
-        """Create a subscribe-only MQTT adapter; credentials never live in driver config."""
+        """Fail closed: DEV267 is a migration prototype, not a production Supervisor-managed Worker."""
+        raise RuntimeError("MQTT C Worker DEV267 is PROTOTYPE / LEGACY INTEGRATION PATH; runtime activation is disabled until Rust Supervisor lifecycle, authenticated IPC and direct Station Runtime Data Plane acceptance")
+        """Legacy prototype builder retained below only for migration tests; never reachable from the DriverManager factory."""
         from pathlib import Path
         cfg = dict(instance.config)
         allowed = {"host", "port", "keepalive", "bindings", "protocol", "client_id",
@@ -398,7 +399,7 @@ class DriverManagerService:
                  "runtime_start_supported": x.driver_id in self._factories,
                  "supported_engines": (["c"] if x.driver_id in {"modbus-tcp", "modbus-rtu", "bacnet-ip", "mqtt", "knxnet-ip", "snmp"} else []),
                  "rust_engine_available": False,
-                 "c_engine_available": ((self._c_worker_command is not None and x.driver_id in {"modbus-tcp", "modbus-rtu"}) or (self._mqtt_c_worker_command is not None and x.driver_id == "mqtt") or (self._bacnet_c_worker_command is not None and x.driver_id == "bacnet-ip")),
+                 "c_engine_available": ((self._c_worker_command is not None and x.driver_id in {"modbus-tcp", "modbus-rtu"}) or (self._bacnet_c_worker_command is not None and x.driver_id == "bacnet-ip")),
                  "license_feature": x.license_feature, "notes": x.notes} for x in list_builtin_drivers()]
 
     def list_instances(self, station_id: str):
