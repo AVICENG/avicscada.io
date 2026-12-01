@@ -138,12 +138,12 @@ The WAL codec is nested under `station_runtime::ingress_journal`; this is logica
 - Unix: runtime-created WAL открывается через O_NOFOLLOW/O_CLOEXEC с mode 0600; проверяются owner/mode WAL и private parent directory; header sync_all и parent-directory sync_all после создания;
 - Windows: runtime открывает только уже существующий Host/installer-preprovisioned WAL через reparse-point handle; reparse file/directory отвергаются, отсутствие файла завершается fail-closed. Runtime не создаёт Windows WAL, пока directory-entry durability не подтверждена;
 - Station header записывается и sync_all выполняется до возврата успешного open; для Windows это относится только к предварительно созданной записи каталога;
-- последовательный recovery по одному ограниченному record buffer, проверка total length по полям до выделения record buffer;
+- последовательный recovery по одному ограниченному record buffer, проверка total length/identity/payload ceiling/flags по полям до выделения record buffer с отдельным негативным тестом;
 - проверка Station ID и непрерывного commit index;
 - truncate + sync только incomplete final tail; полная corruption оставляет файл неизменным и возвращает ошибку;
 - append с лимитами, write + sync_data и poison после write/flush error;
 - deterministic test-only fault injection: partial write and sync failure; обе ошибки poison handle, append не возвращает успех, torn tail восстанавливается только до последней проверенной границы;
-- tests на create/append/reopen, cross-process exclusive lock и освобождение lock после принудительного завершения writer process, torn tail, complete corruption at final and middle record, incomplete initial header vs complete invalid header, Station mismatch, foreign-Station append rejection, record-count ceiling, Unix symlink/permissive mode и Windows refusal to runtime-create WAL;
+- tests на create/append/reopen, cross-process exclusive lock и освобождение lock после принудительного завершения writer process, bounded-header parser validation, torn tail, complete corruption at final and middle record, incomplete initial header vs complete invalid header, Station mismatch, foreign-Station append rejection, record-count ceiling, Unix symlink/permissive mode и Windows refusal to runtime-create WAL;
 - test-only Windows named-pipe ping fixture isolated to one worker and 10-second timeout; production timeout defaults не менялись.
 
 ### Оставшиеся обязательные блокеры
