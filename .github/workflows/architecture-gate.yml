@@ -214,7 +214,7 @@ jobs:
               "ни один AVIC C Worker и ни Rust Supervisor не создаёт собственный protocol spool",
               "Дисковый WAL, журналы, retention, compaction, storage quota и flash-wear policy принадлежат исключительно Rust Station Runtime",
           ]
-          missing_driver_flow_markers = [item for item in required_driver_flow_markers if item not in adr]
+          missing_driver_flow_markers = [item for item in required_driver_flow_markers if item not in (adr + runtime_adr)]
           if missing_driver_flow_markers:
               print("C Worker flow classification/disk ownership policy is missing:")
               print("\\n".join(f"- {item}" for item in missing_driver_flow_markers))
