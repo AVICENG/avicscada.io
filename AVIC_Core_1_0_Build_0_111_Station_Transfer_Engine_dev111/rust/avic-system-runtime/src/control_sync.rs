@@ -691,6 +691,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            crate::session_auth::SessionTransport::LinuxUds,
             &proof,
         )
         .unwrap()
