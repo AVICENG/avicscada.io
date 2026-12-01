@@ -4579,7 +4579,7 @@ sys.stdout.buffer.flush()
         supervisor.force_stop_for_test("staged-startup").unwrap();
     }
     #[test]
-    fn quarantined_spawn_retains_owner_on_failure_and_blocks_id_until_retry_succeeds() {
+    fn startup_quarantine_blocks_worker_id_reuse() {
         use std::time::Duration;
 
         let fixture = fixture_spec("quarantined-reuse", true);
@@ -4626,7 +4626,7 @@ sys.stdout.buffer.flush()
     }
 
     #[test]
-    fn restart_quarantine_cleanup_returns_worker_to_bounded_restart_policy() {
+    fn restart_identity_failure_retains_quarantined_spawn() {
         use std::time::Duration;
 
         let mut worker = ManagedWorker::spawn(
@@ -4658,6 +4658,35 @@ sys.stdout.buffer.flush()
         assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Backoff);
         assert!(worker.next_restart_at.is_some());
         supervisor.force_stop_for_test("restart-quarantine").unwrap();
+    }
+
+    #[test]
+    fn startup_cleanup_failure_retains_process_and_containment() {
+        use std::time::Duration;
+
+        let fixture = fixture_spec("startup-quarantine-retain", true);
+        let (child, containment) = WorkerProcess::spawn(&fixture.executable, &fixture.args)
+            .expect("spawn partial startup fixture");
+        let containment = Arc::new(containment);
+        containment.set_termination_failure_for_test(true);
+        let mut spawn = QuarantinedSpawn {
+            worker_id: fixture.id,
+            child,
+            containment: Arc::clone(&containment),
+            io_threads: Vec::new(),
+            leader_reaped: false,
+            reason: "injected startup cleanup failure".to_owned(),
+        };
+
+        let failed = spawn.retry_cleanup_until(Instant::now() + Duration::from_millis(50));
+        assert!(failed.is_err());
+        assert!(!spawn.leader_reaped, "failed containment must not release leader ownership");
+        assert!(spawn.child.try_wait().expect("retained child handle").is_none());
+        assert!(Arc::strong_count(&containment) >= 2, "containment owner must remain retained");
+
+        containment.set_termination_failure_for_test(false);
+        assert!(spawn.retry_cleanup_until(Instant::now() + Duration::from_secs(3)).unwrap());
+        assert!(spawn.leader_reaped);
     }
 
     #[test]
