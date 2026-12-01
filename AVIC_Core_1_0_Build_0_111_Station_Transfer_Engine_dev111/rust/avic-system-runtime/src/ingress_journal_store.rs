@@ -956,6 +956,17 @@ mod tests {
         let d = dir();
         let p = d.join("partial.wal");
         {
+            #[cfg(unix)]
+            let mut f = {
+                use std::os::unix::fs::OpenOptionsExt;
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&p)
+                    .unwrap()
+            };
+            #[cfg(windows)]
             let mut f = OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -965,12 +976,16 @@ mod tests {
             f.sync_all().unwrap();
         }
         let before = std::fs::read(&p).unwrap();
-        assert!(matches!(
-            open_store(&p, "station-a", limits()),
-            Err(IngressJournalStoreError::InvalidHeader(
-                IngressJournalFileHeaderError::TruncatedHeader
-            ))
-        ));
+        let open_result = open_store(&p, "station-a", limits());
+        assert!(
+            matches!(
+                &open_result,
+                Err(IngressJournalStoreError::InvalidHeader(
+                    IngressJournalFileHeaderError::TruncatedHeader
+                ))
+            ),
+            "unexpected open result: {open_result:?}"
+        );
         assert_eq!(std::fs::read(&p).unwrap(), before);
 
         let bad = d.join("bad.wal");
