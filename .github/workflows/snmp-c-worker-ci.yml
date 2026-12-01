@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Linux Jansson dependency
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libjansson-dev
+        run: sudo apt-get update && sudo apt-get install -y libjansson-dev uuid-dev
       - name: Install Windows Jansson dependency
         if: runner.os == 'Windows'
         run: vcpkg install jansson:x64-windows
