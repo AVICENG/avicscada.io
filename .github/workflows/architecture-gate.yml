@@ -123,6 +123,31 @@ jobs:
           if "filesystem-free" not in critical_event_codec or "receipt issuance" not in critical_event_codec:
               print("Critical Event Journal codec must remain codec-only; persistence/receipt belongs to Station Runtime store")
               sys.exit(1)
+          critical_event_store_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/critical_event_store.rs")
+          if not critical_event_store_path.is_file():
+              print("Critical Event Journal bounded file store is missing")
+              sys.exit(1)
+          critical_event_store = critical_event_store_path.read_text(encoding="utf-8")
+          for marker in [
+              "FileExt::try_lock_exclusive",
+              "CRITICAL_EVENT_MAX_JOURNAL_BYTES",
+              "scan_journal_bytes",
+              "set_len(scan.valid_bytes as u64)",
+              "sync_all()",
+              "recovery_tail_truncation_count",
+              "recovery_corruption_count",
+              "CriticalEventStoreError::Poisoned",
+              "fn creates_appends_and_recovers_durable_records()",
+              "fn second_runtime_cannot_open_same_journal()",
+              "fn recovers_and_counts_incomplete_tail()",
+              "fn complete_record_corruption_fails_closed_and_is_not_truncated()",
+          ]:
+              if marker not in critical_event_store:
+                  print(f"Critical Event Journal file store is missing required behavior/test: {marker}")
+                  sys.exit(1)
+          if "DURABLE_COMMITTED" in critical_event_store and "physical protocol acknowledgement" not in critical_event_store:
+              print("Critical Event Journal receipt must remain distinct from physical protocol acknowledgement")
+              sys.exit(1)
           telemetry_journal_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/ingress_journal.rs")
           telemetry_journal = telemetry_journal_path.read_text(encoding="utf-8")
           for marker in [
