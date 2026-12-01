@@ -418,6 +418,21 @@ Acceptance: preserve-compatible and each migration version, declared reset audit
 
 Acceptance: потеря канала до/после PREPARE, потеря каждого ACK, reorder/duplicate/stale revision, Supervisor crash, Runtime crash, process zombie, PID reuse, delayed old frame, expiry, reconnect/resync, Epoch rollback и simultaneous activation race. Проверки обязательны на Windows и Linux.
 
+### 18.5 Session key establishment, rotation and revocation
+
+Сессионная аутентификация является обязательной частью Control-to-Data и Worker Data IPC; PID, локальный адрес сокета или знание Station ID сами по себе не являются доказательством подлинности.
+
+- Supervisor и Station Runtime взаимно аутентифицируются через доверенную локальную идентичность узла и защищённый IPC endpoint. На Windows обязательна проверка OS peer identity/ACL для Named Pipes; на Linux — peer credentials и права UDS. Сетевой/удалённый control channel, если появится, требует отдельного взаимно аутентифицированного TLS профиля.
+- Сессионный ключ создаётся для конкретной пары Station ID + Worker ID + Driver Instance ID + Artifact ID + Generation + Epoch + Session ID. Ключи разных Worker/session не переиспользуются; ключ не выбирается самим Worker.
+- Предпочтительный механизм — OS-protected secret handle или короткоживущий credential, доставленный через защищённый локальный механизм. Запрещены открытые ключи/секреты в argv, environment variables, обычных логах, crash dumps, telemetry и общедоступном control payload.
+- Handshake включает обе стороны, nonce/challenge, подтверждение владения credential, transcript binding ко всем identity/revision/generation/epoch полям, алгоритмическую версию и защиту от replay. Повтор handshake с тем же message ID идемпотентен; повторное использование nonce/session запрещено.
+- После успешного handshake Runtime выдаёт/активирует scoped session capability с минимальными правами: отдельные разрешения на telemetry publish, command receive и health/control response. Worker не получает право менять binding, Generation, Epoch или самостоятельно создавать новые сессии.
+- Ключи имеют key ID, срок действия и revision. Ротация выполняется make-before-break только через подтверждённый новый handshake; после переключения старый ключ/Session ID немедленно отзывается на Runtime стороне. При сомнении, потере control channel или ошибке проверки — fail closed.
+- REVOKE_BINDING отзывает session capability до завершения process teardown. Запоздавшие пакеты со старым key ID, Session ID, Epoch или Generation отвергаются и учитываются в security diagnostics; они не обновляют point quality и не доходят до Command Engine.
+- Секреты и временные credentials очищаются из доступной Worker памяти при revoke/exit настолько, насколько позволяет платформа; секреты никогда не сохраняются в Worker-owned files. Audit фиксирует key ID/revision и причину ротации/отзыва, но не секретное содержимое.
+
+Acceptance: peer identity spoofing, неверный ACL/UDS credential, replay handshake, повтор nonce, cross-worker key reuse, session/key expiry, rotation race, revoke race, delayed packet under old key, generation/epoch mismatch, process crash during rotation и проверка отсутствия секретов в argv/env/logs/dumps. Выполнять на Windows и Linux.
+
 ## 19. Cold Start, автономный запуск и Last-Known-Good Artifact
 
 Будущий контроллер обязан запускать локальную Station без доступности Python AVIC Core/центрального Deployment Manager.
@@ -512,6 +527,23 @@ KNX — обычный изолированный C Worker под теми же 
 - Rollback и повторный warm-up не сбрасывают таймеры/PID/integrator/latch state без объявленной migration policy и не replay-ят физические команды.
 
 Acceptance: один обязательный Worker недоступен, optional Worker недоступен, stale/uncertain/bad input, sensor short/open circuit, startup transient, active safety alarm during boot, FBD dependency graph cycles, delayed first poll, warm-up timeout, command during warming, partial generation activation and rollback. Проверять отсутствие ложного GOOD и отсутствие опасного command dispatch.
+
+### 22.1 Per-dependency startup policy и конечный автомат
+
+Startup Grace задаётся в подписанном Artifact manifest отдельно для каждой точки/сигнала, alarm rule и command/FBD dependency set. У каждой политики явно указаны: `required|optional`, допустимые initial qualities, freshness limit, timeout budget, список подавляемых transient startup diagnostics, разрешённые функции до готовности и fail action по timeout. Неопределённые/отсутствующие поля не получают permissive defaults.
+
+Нормативный порядок Generation: `STAGED → ACTIVATING → WARMING → READY` либо `DEGRADED` / `ROLLBACK`. Для каждой зависимости: `UNINITIALIZED → WAITING_FOR_FIRST_VALID_SAMPLE → READY`, либо `STALE|UNCERTAIN|BAD|TIMED_OUT`. Состояние READY достигается только после валидного sample, допустимого source identity/generation/sequence и freshness проверки.
+
+- Grace timer запускается по monotonic clock при входе конкретной Generation/dependency в WARMING; смена wall clock/NTP не может продлить или обнулить его.
+- Suppression действует только на перечисленные transient startup alarm conditions, имеет deadline и audit record (Artifact/Generation, rule, start/end, причина). Время истечения снимает suppression автоматически; бесконечная/неограниченная suppression запрещена.
+- Communication Failure, BAD/UNCERTAIN quality, hardware fault, safety interlock, sensor short/open circuit и явно critical alarm не подавляются grace policy. Событие остаётся видимым даже если зависимая FBD task ещё не готова.
+- При недоступности обязательной зависимости управляющий путь переходит в объявленное fail action (например, inhibit command / safe-state request по проектной safety policy); последнее значение не становится автоматически GOOD и не используется как валидный feedback.
+- Optional dependency может оставить Generation в DEGRADED, но не блокирует независимые функции. Список degraded dependencies и влияние на FBD/alarm/command paths доступны диагностике.
+- Команды, созданные во время WARMING, не ставятся в скрытую очередь для позднего исполнения. Они отклоняются с конкретной причиной, если их dependency set не READY; повторная отправка требует нового решения Command Engine и нового Command ID.
+- Timeout обязательной зависимости вызывает policy-defined DEGRADED/ROLLBACK или fail-safe mode; не допускается автоматически объявлять всю станцию READY ради обхода ошибки.
+- Повторный warm-up после restart/revoke начинается с повторной валидации binding и свежести данных. Сохранённые FBD state/timers/latches восстанавливаются только по объявленной migration policy; физические команды не replay-ятся.
+
+Acceptance: wall-clock jump, monotonic timeout, grace expiry, обязательная и optional dependency, startup alarm versus genuine safety alarm, stale first sample, old-generation sample, duplicate/out-of-order sequence, command submitted during WARMING, timeout/rollback, restart during grace и доказательство отсутствия скрытого command queue.
 
 ## 23. Расширение обязательных Architecture Gates
 
