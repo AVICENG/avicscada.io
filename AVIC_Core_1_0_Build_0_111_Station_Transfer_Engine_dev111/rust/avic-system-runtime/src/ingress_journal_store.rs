@@ -284,7 +284,7 @@ impl IngressJournalFileStore {
             next_commit_index: 1,
             valid_bytes: 0,
             poisoned: false,
-            #[cfg(test)]
+            #[cfg(all(test, not(windows)))]
             fail_next_append: None,
         };
         let recovery = store.recover()?;
