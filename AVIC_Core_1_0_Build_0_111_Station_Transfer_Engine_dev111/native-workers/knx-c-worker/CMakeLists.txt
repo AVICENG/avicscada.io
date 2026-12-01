@@ -33,7 +33,7 @@ else()
   target_compile_options(avic-knx-codec PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
-add_executable(avic-knx-c-worker src/main.c)
+add_executable(avic-knx-c-worker src/main.c src/tunneling_transport.c)
 target_link_libraries(avic-knx-c-worker PRIVATE avic-knx-codec ${JANSSON_TARGET})
 if(WIN32)
   target_link_libraries(avic-knx-c-worker PRIVATE ws2_32 Rpcrt4)
