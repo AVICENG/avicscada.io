@@ -206,6 +206,7 @@ mod windows_tests {
             runtime,
             StationMonotonicClock::new(),
             config,
+            rejecting_test_admission(),
         )
         .unwrap();
         node.shutdown().unwrap();
