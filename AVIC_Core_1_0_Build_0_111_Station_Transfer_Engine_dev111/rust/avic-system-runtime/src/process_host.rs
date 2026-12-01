@@ -91,6 +91,83 @@ impl VerifiedExecutable {
     }
 }
 
+#[cfg(windows)]
+pub(crate) struct VerifiedWorkerProcessHandle(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Drop for VerifiedWorkerProcessHandle {
+    fn drop(&mut self) {
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
+/// Opens and pins the exact PID observed on the Named Pipe connection. The
+/// retained process handle prevents PID reuse from changing the process object
+/// during the caller's admission decision. Creation time and the launch digest
+/// are checked against the Supervisor-issued identity before the handle escapes.
+///
+/// NOTE: executable digest measurement still reopens the image path. This
+/// helper closes the PID-reuse window; it does NOT establish same-file-object
+/// image provenance. Windows executable handle verification remains a separate
+/// acceptance blocker.
+#[cfg(windows)]
+pub(crate) fn open_verified_worker_process(
+    identity: &ProcessIdentity,
+) -> io::Result<Option<VerifiedWorkerProcessHandle>> {
+    use std::mem::zeroed;
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Foundation::{FILETIME, HANDLE};
+    use windows_sys::Win32::System::Threading::{
+        GetProcessId, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    if identity.pid == 0 || identity.start_token == 0 || identity.executable_sha256.len() != 64 {
+        return Ok(None);
+    }
+    let handle: HANDLE = unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, identity.pid)
+    };
+    if handle.is_null() {
+        return Ok(None);
+    }
+    let retained = VerifiedWorkerProcessHandle(handle);
+    if unsafe { GetProcessId(handle) } != identity.pid {
+        return Ok(None);
+    }
+
+    let mut creation: FILETIME = unsafe { zeroed() };
+    let mut exit: FILETIME = unsafe { zeroed() };
+    let mut kernel: FILETIME = unsafe { zeroed() };
+    let mut user: FILETIME = unsafe { zeroed() };
+    if unsafe {
+        GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user)
+    } == 0 {
+        return Ok(None);
+    }
+    let start_token =
+        ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64;
+    if start_token != identity.start_token {
+        return Ok(None);
+    }
+
+    let mut image = vec![0u16; 32_768];
+    let mut image_len = image.len() as u32;
+    if unsafe {
+        QueryFullProcessImageNameW(handle, 0, image.as_mut_ptr(), &mut image_len)
+    } == 0 {
+        return Ok(None);
+    }
+    let image_path = PathBuf::from(std::ffi::OsString::from_wide(
+        &image[..image_len as usize],
+    ));
+    let executable_sha256 = sha256_file(&image_path)?;
+    if !executable_sha256.eq_ignore_ascii_case(&identity.executable_sha256) {
+        return Ok(None);
+    }
+    Ok(Some(retained))
+}
+
 fn sha256_file(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
