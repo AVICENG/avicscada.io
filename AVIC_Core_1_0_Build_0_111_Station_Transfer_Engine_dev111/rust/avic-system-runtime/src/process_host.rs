@@ -735,12 +735,66 @@ pub(crate) fn verify_process_identity(identity: &ProcessIdentity) -> io::Result<
     }
     #[cfg(target_os = "linux")]
     {
-        let start_token = linux_process_start_token(identity.pid)?;
-        if start_token != identity.start_token {
+        // Pin the kernel process object before inspecting /proc. A PID-only
+        // sequence of reads is vulnerable to exit/reuse between stat and exe.
+        // If pidfd_open is unavailable or the process exits at any point,
+        // admission fails closed rather than falling back to PID-only checks.
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+        let pidfd_raw = unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_open,
+                identity.pid as libc::pid_t,
+                0u32,
+            ) as libc::c_int
+        };
+        if pidfd_raw < 0 {
             return Ok(false);
         }
+        let pidfd = unsafe { OwnedFd::from_raw_fd(pidfd_raw) };
+
+        fn pidfd_is_live(fd: std::os::fd::RawFd) -> io::Result<bool> {
+            let mut descriptor = libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let result = unsafe { libc::poll(&mut descriptor, 1, 0) };
+            if result < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(result == 0 && descriptor.revents == 0)
+        }
+
+        if !pidfd_is_live(pidfd.as_raw_fd())? {
+            return Ok(false);
+        }
+        if linux_process_start_token(identity.pid)? != identity.start_token {
+            return Ok(false);
+        }
+
+        // Opening /proc/<pid>/exe pins the executable file object; hash the
+        // opened handle rather than reopening a pathname after inspection.
         let image_path = PathBuf::from(format!("/proc/{}/exe", identity.pid));
-        let executable_sha256 = sha256_file(&image_path)?;
+        let mut image = File::open(image_path)?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let count = image.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            hasher.update(&buffer[..count]);
+        }
+        let executable_sha256 = format!("{:x}", hasher.finalize());
+
+        // Re-check the pinned process and its start token after hashing. A
+        // process exit/reap/PID reuse during inspection is rejected.
+        if !pidfd_is_live(pidfd.as_raw_fd())?
+            || linux_process_start_token(identity.pid)? != identity.start_token
+        {
+            return Ok(false);
+        }
         Ok(executable_sha256.eq_ignore_ascii_case(&identity.executable_sha256))
     }
 
@@ -971,6 +1025,29 @@ mod tests {
         );
 
         std::env::remove_var(secret_key);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pidfd_identity_verification_accepts_current_process_and_rejects_mismatch() {
+        let pid = std::process::id();
+        let start_token = linux_process_start_token(pid).expect("current process stat");
+        let executable_sha256 = sha256_file(Path::new("/proc/self/exe"))
+            .expect("current executable hash");
+        let identity = ProcessIdentity {
+            pid,
+            start_token,
+            executable_sha256: executable_sha256.clone(),
+        };
+        assert!(verify_process_identity(&identity).expect("pidfd verification"));
+
+        let mut wrong_hash = identity.clone();
+        wrong_hash.executable_sha256 = "0".repeat(64);
+        assert!(!verify_process_identity(&wrong_hash).expect("wrong hash check"));
+
+        let mut wrong_start = identity;
+        wrong_start.start_token = wrong_start.start_token.saturating_add(1);
+        assert!(!verify_process_identity(&wrong_start).expect("wrong start token check"));
     }
 
     #[cfg(target_os = "linux")]
