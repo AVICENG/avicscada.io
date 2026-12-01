@@ -688,7 +688,7 @@ jobs:
                   "supervisor_containment_failure_quarantines_worker_and_retains_ownership",
                   "supervisor_reap_timeout_quarantines_worker_until_reap_is_confirmed",
                   "supervisor_tree_reap_timeout_quarantines_until_quiescence_is_confirmed",
-                  "supervisor_reaps_worker_descendants_before_releasing_containment",
+                  "supervisor_quiesces_worker_descendants_before_releasing_containment",
                   "started.elapsed() >= DEFAULT_STOP_GRACE",
               ],
               "worker_stop.rs": [
