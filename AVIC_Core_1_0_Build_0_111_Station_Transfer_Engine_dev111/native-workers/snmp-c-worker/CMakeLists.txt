@@ -2,6 +2,9 @@ cmake_minimum_required(VERSION 3.20)
 project(avic_snmp_c_worker VERSION 0.1.0 LANGUAGES C)
 include(CTest)
 find_package(Threads REQUIRED)
+if(POLICY CMP0135)
+  cmake_policy(SET CMP0135 NEW)
+endif()
 include(FetchContent)
 include(${CMAKE_CURRENT_SOURCE_DIR}/deps/c-ares.lock.cmake)
 set(CARES_STATIC ON CACHE BOOL "Build pinned c-ares as a static library" FORCE)
@@ -14,7 +17,6 @@ set(CARES_THREADS ON CACHE BOOL "Enable c-ares thread safety" FORCE)
 FetchContent_Declare(avic_cares
   URL ${AVIC_CARES_URL}
   URL_HASH SHA256=${AVIC_CARES_SHA256}
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(avic_cares)
 if(NOT TARGET c-ares::cares)
