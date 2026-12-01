@@ -156,6 +156,11 @@ int avic_knx_tunnel_open(avic_knx_tunnel_transport *transport,
     transport->data_endpoint.sin_family = AF_INET;
     memcpy(&transport->data_endpoint.sin_addr.s_addr, response.data_endpoint.address, 4u);
     transport->data_endpoint.sin_port = htons(response.data_endpoint.port);
+    if (transport->data_endpoint.sin_addr.s_addr != htonl(INADDR_ANY) &&
+        transport->data_endpoint.sin_addr.s_addr != transport->remote_endpoint.sin_addr.s_addr) {
+        avic_knx_tunnel_close(transport);
+        return 0;
+    }
     if (transport->data_endpoint.sin_addr.s_addr == htonl(INADDR_ANY))
         transport->data_endpoint.sin_addr = transport->remote_endpoint.sin_addr;
     if (transport->data_endpoint.sin_port == 0)
