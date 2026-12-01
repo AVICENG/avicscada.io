@@ -515,7 +515,7 @@ impl WorkerUdsEndpointManager {
 
     /// Reconcile one endpoint. An endpoint exists only while the Supervisor
     /// reports READY and a live PID; PID or generation change forces close+rebind.
-    pub fn reconcile(
+    fn reconcile(
         &mut self,
         binding: &WorkerRuntimeBinding,
     ) -> Result<WorkerUdsReconcileOutcome, WorkerUdsError> {
@@ -568,19 +568,35 @@ impl WorkerUdsEndpointManager {
 
     /// Reconcile every registered endpoint from the Supervisor's current
     /// process handles. Each Worker is handled independently.
+    /// Bind endpoints only when both Supervisor process identity and the
+    /// Station Runtime's authenticated ACTIVE binding agree. READY alone is
+    /// insufficient authority to expose a telemetry endpoint.
     pub fn reconcile_from_supervisor(
         &mut self,
         supervisor: &mut WorkerSupervisor,
+        runtime: &StationRuntime,
+        now_monotonic_ms: u64,
     ) -> Vec<(String, Result<WorkerUdsReconcileOutcome, WorkerUdsError>)> {
         let worker_ids: Vec<String> = self.registrations.keys().cloned().collect();
         worker_ids
             .into_iter()
             .map(|worker_id| {
                 let result = match supervisor.runtime_binding(&worker_id) {
-                    Ok(binding) => self.reconcile(&binding),
+                    Ok(binding) => {
+                        let trusted = runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms);
+                        let matches = trusted.as_ref().is_some_and(|token| {
+                            binding.pid == Some(token.process_identity().pid)
+                                && binding.generation == token.generation()
+                                && binding.lifecycle_state == WorkerLifecycleState::Ready
+                        });
+                        if matches {
+                            self.reconcile(&binding)
+                        } else {
+                            self.deactivate(&worker_id);
+                            Ok(WorkerUdsReconcileOutcome::Inactive)
+                        }
+                    }
                     Err(error) => {
-                        // A failed status/identity query must never leave a stale
-                        // endpoint accepting telemetry from a possibly reused PID.
                         self.deactivate(&worker_id);
                         Err(WorkerUdsError::Supervisor(error.to_string()))
                     }
@@ -594,6 +610,8 @@ impl WorkerUdsEndpointManager {
         &self,
         worker_id: &str,
         hub: &mut WorkerIngressHub,
+        runtime: &mut StationRuntime,
+        now_monotonic_ms: u64,
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
     ) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, usize), WorkerUdsError> {
@@ -601,9 +619,22 @@ impl WorkerUdsEndpointManager {
             .endpoints
             .get(worker_id)
             .ok_or(WorkerUdsError::WorkerNotReady)?;
-        active
-            .endpoint
-            .receive_and_enqueue(hub, receive_timestamp_ns, server_timestamp_ns)
+        let binding = runtime
+            .active_worker_ingress_binding(worker_id, now_monotonic_ms)
+            .ok_or(WorkerUdsError::BindingNotAdmitted)?;
+        if binding.process_identity().pid != active.pid
+            || binding.generation() != active.generation
+        {
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        active.endpoint.receive_and_enqueue_trusted(
+            hub,
+            runtime,
+            &binding,
+            now_monotonic_ms,
+            receive_timestamp_ns,
+            server_timestamp_ns,
+        )
     }
 
     /// Synchronously remove one endpoint before a Worker stop/restart operation.
