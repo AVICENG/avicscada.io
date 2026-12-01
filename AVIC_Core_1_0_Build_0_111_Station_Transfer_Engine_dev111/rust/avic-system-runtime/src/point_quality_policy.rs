@@ -225,9 +225,7 @@ mod tests {
     use crate::point_class_registry::{
         ManifestPointClassBinding, PointClassRegistry, StationManifestPointClassCatalog,
     };
-    use crate::point_freshness::{
-        PointClassDescriptor, PointSamplingPolicy, SequenceSemantics,
-    };
+    use crate::point_freshness::{PointClassDescriptor, PointSamplingPolicy, SequenceSemantics};
     use crate::point_value_v2::{SourceTimestampBasis, POINT_VALUE_V2_SCHEMA_VERSION};
     use serde_json::Value;
 
@@ -452,8 +450,7 @@ mod tests {
 
     #[test]
     fn registry_and_freshness_are_resolved_for_each_sample() {
-        let result =
-            evaluate_sample_quality(&registry(), &sample(), observation(), 1_500).unwrap();
+        let result = evaluate_sample_quality(&registry(), &sample(), observation(), 1_500).unwrap();
         assert_eq!(result.point_id, "ahu.supply.temp");
         assert_eq!(result.point_class_id, "avic:periodic-analog");
         assert_eq!(result.point_class_version, "1.0.0");
@@ -495,7 +492,10 @@ mod tests {
             1_500,
         )
         .unwrap();
-        assert_eq!(second.decision.effective_quality, EffectiveQuality::Uncertain);
+        assert_eq!(
+            second.decision.effective_quality,
+            EffectiveQuality::Uncertain
+        );
         assert_eq!(second.decision.reason, QualityReason::PointSequenceGap);
         assert_eq!(second.freshness.state, FreshnessState::Fresh);
     }
