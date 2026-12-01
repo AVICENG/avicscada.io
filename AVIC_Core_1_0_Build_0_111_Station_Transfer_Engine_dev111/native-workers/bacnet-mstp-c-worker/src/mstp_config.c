@@ -53,13 +53,22 @@ avic_mstp_config_status avic_mstp_config_validate(const avic_mstp_config *config
     if (!supported_baud(config->baud_rate)) {
         return AVIC_MSTP_CONFIG_UNSUPPORTED_BAUD;
     }
-    if (config->station_mac > 127u) {
-        return AVIC_MSTP_CONFIG_INVALID_STATION_MAC;
+    if (config->node_role == AVIC_MSTP_NODE_MASTER) {
+        if (config->station_mac > 127u) {
+            return AVIC_MSTP_CONFIG_INVALID_STATION_MAC;
+        }
+    } else if (config->node_role == AVIC_MSTP_NODE_SLAVE) {
+        if (config->station_mac < 128u || config->station_mac > 254u) {
+            return AVIC_MSTP_CONFIG_INVALID_STATION_MAC;
+        }
+    } else {
+        return AVIC_MSTP_CONFIG_INVALID_NODE_ROLE;
     }
     if (config->max_master == 0u || config->max_master > 127u) {
         return AVIC_MSTP_CONFIG_INVALID_MAX_MASTER;
     }
-    if (config->station_mac > config->max_master) {
+    if (config->node_role == AVIC_MSTP_NODE_MASTER &&
+        config->station_mac > config->max_master) {
         return AVIC_MSTP_CONFIG_STATION_ABOVE_MAX_MASTER;
     }
     if (config->max_info_frames == 0u) {
@@ -91,6 +100,7 @@ const char *avic_mstp_config_status_string(avic_mstp_config_status status)
     case AVIC_MSTP_CONFIG_SERIAL_PATH_INVALID: return "serial_path_invalid";
     case AVIC_MSTP_CONFIG_UNSUPPORTED_BAUD: return "unsupported_baud";
     case AVIC_MSTP_CONFIG_INVALID_STATION_MAC: return "invalid_station_mac";
+    case AVIC_MSTP_CONFIG_INVALID_NODE_ROLE: return "invalid_node_role";
     case AVIC_MSTP_CONFIG_INVALID_MAX_MASTER: return "invalid_max_master";
     case AVIC_MSTP_CONFIG_STATION_ABOVE_MAX_MASTER: return "station_above_max_master";
     case AVIC_MSTP_CONFIG_INVALID_MAX_INFO_FRAMES: return "invalid_max_info_frames";
