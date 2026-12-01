@@ -131,17 +131,7 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
     let mut credential = credentials
         .resolve(&hello.key_id, &hello.context)
         .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "control credential unavailable"))?;
-    if credential.supervisor_epoch == 0
-        || hello.context.epoch != credential.supervisor_epoch
-        || credential.expected_context.epoch != credential.supervisor_epoch
-        || credential.expected_context != hello.context
-        || credential.capability_digest.iter().all(|byte| *byte == 0)
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Supervisor epoch, session scope or capability digest is not authorized",
-        ));
-    }
+    validate_credential_scope(&credential, &hello)?;
 
     let (runtime_handshake, challenge) = RuntimeHandshake::accept_hello(
         hello,
@@ -198,6 +188,83 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
         .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime rejected control frame"))?;
     write_control_stream_frame(stream, &reply)?;
     stream.flush()
+}
+
+fn validate_credential_scope(
+    credential: &StationControlCredential,
+    hello: &HandshakeHello,
+) -> io::Result<()> {
+    if credential.supervisor_epoch == 0
+        || hello.context.epoch != credential.supervisor_epoch
+        || credential.expected_context.epoch != credential.supervisor_epoch
+        || credential.expected_context != hello.context
+        || credential.capability_digest.iter().all(|byte| *byte == 0)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Supervisor epoch, session scope or capability digest is not authorized",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn context(epoch: u64) -> SessionContext {
+        SessionContext {
+            station_id: "station-auth-test".into(),
+            worker_id: "worker-auth-test".into(),
+            driver_instance_id: "driver-auth-test".into(),
+            artifact_id: "artifact-auth-test".into(),
+            generation: 3,
+            epoch,
+            session_id: "session-auth-test".into(),
+            control_revision: 1,
+            protocol_version: 1,
+        }
+    }
+
+    fn hello(epoch: u64) -> HandshakeHello {
+        HandshakeHello {
+            key_id: "key-auth-test".into(),
+            context: context(epoch),
+            supervisor_nonce: [0x11; 32],
+        }
+    }
+
+    #[test]
+    fn credential_scope_requires_nonzero_trusted_current_supervisor_epoch() {
+        let valid = StationControlCredential::new(context(9), 9, [0x55; 32], vec![0x5a; 32]);
+        assert!(validate_credential_scope(&valid, &hello(9)).is_ok());
+
+        let stale = StationControlCredential::new(context(8), 9, [0x55; 32], vec![0x5a; 32]);
+        assert_eq!(
+            validate_credential_scope(&stale, &hello(8)).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+
+        let zero = StationControlCredential::new(context(0), 0, [0x55; 32], vec![0x5a; 32]);
+        assert_eq!(
+            validate_credential_scope(&zero, &hello(0)).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn credential_scope_rejects_context_or_capability_substitution() {
+        let wrong_context = StationControlCredential::new(context(9), 9, [0x55; 32], vec![0x5a; 32]);
+        assert_eq!(
+            validate_credential_scope(&wrong_context, &hello(10)).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        let empty_capability = StationControlCredential::new(context(9), 9, [0; 32], vec![0x5a; 32]);
+        assert_eq!(
+            validate_credential_scope(&empty_capability, &hello(9)).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
 }
 
 fn read_handshake_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
