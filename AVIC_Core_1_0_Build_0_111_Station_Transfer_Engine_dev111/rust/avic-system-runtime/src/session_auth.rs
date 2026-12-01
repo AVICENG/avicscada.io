@@ -472,6 +472,8 @@ mod tests {
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         let runtime = create_runtime_proof(
@@ -480,6 +482,8 @@ mod tests {
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         verify_supervisor_proof(
@@ -488,6 +492,8 @@ mod tests {
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
+            SessionTransport::LinuxUds,
             &supervisor,
         )
         .unwrap();
@@ -497,6 +503,8 @@ mod tests {
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
+            SessionTransport::LinuxUds,
             &runtime,
         )
         .unwrap();
@@ -513,6 +521,8 @@ mod tests {
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         assert_eq!(
@@ -522,6 +532,7 @@ mod tests {
                 &context(),
                 &supervisor_nonce,
                 &runtime_nonce,
+            SessionTransport::LinuxUds,
                 &proof,
             ),
             Err(SessionAuthError::InvalidProof)
@@ -535,6 +546,7 @@ mod tests {
                 &changed,
                 &supervisor_nonce,
                 &runtime_nonce,
+            SessionTransport::LinuxUds,
                 &proof,
             ),
             Err(SessionAuthError::TranscriptMismatch)
@@ -551,6 +563,8 @@ mod tests {
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         assert_eq!(
@@ -560,6 +574,7 @@ mod tests {
                 &context(),
                 &supervisor_nonce,
                 &runtime_nonce,
+            SessionTransport::LinuxUds,
                 &proof,
             ),
             Err(SessionAuthError::KeyIdMismatch)
@@ -580,6 +595,8 @@ mod tests {
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         let mut changed = context();
@@ -590,6 +607,8 @@ mod tests {
             &changed,
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         let first_bytes = first.with_key(|key| *key);
@@ -607,6 +626,8 @@ mod tests {
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         let frame = b"canonical-control-frame-v1";
@@ -623,6 +644,8 @@ mod tests {
             &other_context,
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         assert!(!other_key.verify_frame_mac(frame, &mac).unwrap());
@@ -637,20 +660,20 @@ mod tests {
         let (supervisor_nonce, runtime_nonce) = nonces();
         let mut guard = SessionReplayGuard::new(1).unwrap();
         guard
-            .record(&context(), &supervisor_nonce, &runtime_nonce)
+            .record(&context(), &supervisor_nonce, &runtime_nonce, SessionTransport::LinuxUds)
             .unwrap();
         assert_eq!(
-            guard.record(&context(), &supervisor_nonce, &runtime_nonce),
+            guard.record(&context(), &supervisor_nonce, &runtime_nonce, SessionTransport::LinuxUds),
             Err(SessionAuthError::Replay)
         );
         let mut next = context();
         next.epoch += 1;
         guard
-            .record(&next, &supervisor_nonce, &runtime_nonce)
+            .record(&next, &supervisor_nonce, &runtime_nonce, SessionTransport::LinuxUds)
             .unwrap();
         assert_eq!(guard.order.len(), 1);
         assert_eq!(
-            guard.record(&context(), &supervisor_nonce, &runtime_nonce),
+            guard.record(&context(), &supervisor_nonce, &runtime_nonce, SessionTransport::LinuxUds),
             Err(SessionAuthError::Replay),
             "a validly authenticated session from an older Supervisor epoch must be fenced"
         );
