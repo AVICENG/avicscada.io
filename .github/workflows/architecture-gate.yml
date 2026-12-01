@@ -353,6 +353,49 @@ jobs:
               "SPECIFIED / IMPLEMENTED / TESTED / ACCEPTED",
           ]
           missing_runtime = [marker for marker in required_runtime_markers if marker not in runtime_adr]
+          runtime_src = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src")
+          runtime_source_requirements = {
+              "session_auth.rs": [
+                  "pub fn generate_nonce()",
+                  "pub fn verify_supervisor_proof(",
+                  "pub fn verify_runtime_proof(",
+                  "pub struct SessionReplayGuard",
+                  "self.bytes.zeroize()",
+              ],
+              "control_sync.rs": [
+                  "pub struct ControlBindingRegistry",
+                  "pub fn authenticate_session(",
+                  "pub fn worker_ready(",
+                  "pub fn activate(",
+                  "pub fn revoke(",
+                  "pub fn confirm_process_reaped(",
+              ],
+              "startup_grace.rs": [
+                  "pub struct StartupGraceCoordinator",
+                  "pub fn observe_sample(",
+                  "pub fn tick(",
+                  "pub fn command_admission(",
+              ],
+              "station_runtime.rs": [
+                  "startup_readiness: Option<StartupGraceCoordinator>",
+                  "pub fn configure_startup_readiness(",
+                  ".observe_sample(",
+                  "pub fn command_dependency_admission(",
+                  ".tick(now_monotonic_ns)",
+                  "self.startup_readiness = None",
+              ],
+          }
+          missing_runtime_source = []
+          for source_name, required_tokens in runtime_source_requirements.items():
+              source_path = runtime_src / source_name
+              if not source_path.is_file():
+                  missing_runtime_source.append(f"{source_path}: file missing")
+                  continue
+              source_text = source_path.read_text(encoding="utf-8", errors="replace")
+              for token in required_tokens:
+                  if token not in source_text:
+                      missing_runtime_source.append(f"{source_path}: missing {token}")
+
           required_adr_markers = [
               "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
               "KNX реализуется как C Worker и поддерживает только KNXnet/IP",
@@ -414,13 +457,16 @@ jobs:
           if adr_reference not in body:
               missing.append(f"PR must reference normative ADR: {adr_reference}")
 
-          if missing_adr or missing_runtime or missing_policy or missing or unchecked:
+          if missing_adr or missing_runtime or missing_runtime_source or missing_policy or missing or unchecked:
               if missing_adr:
                   print("Normative ADR is missing required architecture markers:")
                   print("\\n".join(f"- {item}" for item in missing_adr))
               if missing_runtime:
                   print("Runtime ADR is missing required architecture markers:")
                   print("\\n".join(f"- {item}" for item in missing_runtime))
+              if missing_runtime_source:
+                  print("Rust runtime implementation is missing required source markers:")
+                  print("\\n".join(f"- {item}" for item in missing_runtime_source))
               if missing_policy:
                   print("Runtime architecture ADR is missing required C-only/KNX policy markers:")
                   print("\\n".join(f"- {item}" for item in missing_policy))
@@ -431,5 +477,5 @@ jobs:
                   print("Required architecture checks must be checked [x]:")
                   print("\\n".join(f"- {item}" for item in unchecked))
               sys.exit(1)
-          print("Architecture Gate passed: C-only driver ADR, runtime C-only policy and all mandatory PR reviews are present.")
+          print("Architecture Gate passed: normative ADRs, Rust runtime source markers, C-only driver policy and mandatory PR reviews are present.")
           PY
