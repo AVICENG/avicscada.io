@@ -292,14 +292,14 @@ jobs:
               if marker not in mstp_cmake:
                   print(f"BACnet MS/TP CMake foundation is missing: {marker}")
                   sys.exit(1)
-          for marker in ["AVIC_MSTP_CONFIG_INVALID_STATION_MAC", "AVIC_MSTP_CONFIG_STATION_ABOVE_MAX_MASTER", "AVIC_MSTP_CONFIG_UNSUPPORTED_BAUD", "AVIC_MSTP_DIRECTION_KERNEL_RS485"]:
+          for marker in ["AVIC_MSTP_NODE_MASTER", "AVIC_MSTP_NODE_SLAVE", "AVIC_MSTP_CONFIG_INVALID_STATION_MAC", "AVIC_MSTP_CONFIG_INVALID_NODE_ROLE", "AVIC_MSTP_CONFIG_STATION_ABOVE_MAX_MASTER", "AVIC_MSTP_CONFIG_UNSUPPORTED_BAUD", "AVIC_MSTP_DIRECTION_KERNEL_RS485"]:
               if marker not in mstp_config:
                   print(f"BACnet MS/TP configuration validation is missing: {marker}")
                   sys.exit(1)
           if "not operational" not in mstp_main or "return 78" not in mstp_main:
               print("BACnet MS/TP Worker must fail closed until Supervisor IPC/serial lease/Data Plane are implemented")
               sys.exit(1)
-          for marker in ["valid_windows_com", "valid_linux_path", "master_mac_range", "station_above_max_master", "unsupported_baud", "control_character_path"]:
+          for marker in ["valid_windows_com", "valid_linux_path", "master_mac_range", "master_mac_upper_boundary", "slave_mac_lower_boundary", "slave_mac_upper_boundary", "broadcast_mac_rejected", "invalid_node_role", "station_above_max_master", "unsupported_baud", "control_character_path"]:
               if marker not in mstp_tests:
                   print(f"BACnet MS/TP config negative/positive test is missing: {marker}")
                   sys.exit(1)
