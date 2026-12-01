@@ -484,6 +484,19 @@ mod tests {
     }
 
     #[test]
+    fn append_rejects_foreign_station_record_without_advancing_store() {
+        let d=dir(); let p=d.join("station.wal");
+        let (mut s,_)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap();
+        let mut foreign=record(1); foreign.station_id="station-b".into();
+        assert!(matches!(s.append(&foreign),Err(IngressJournalStoreError::StationMismatch{..})));
+        assert_eq!(s.next_commit_index(),1);
+        assert_eq!(s.record_count(),0);
+        s.append(&record(1)).unwrap();
+        drop(s);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
     fn station_mismatch_and_limits_are_rejected() {
         let d=dir(); let p=d.join("station.wal");
         let (s,_)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap(); drop(s);
