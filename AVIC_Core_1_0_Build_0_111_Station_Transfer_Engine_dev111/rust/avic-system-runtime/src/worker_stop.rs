@@ -24,6 +24,51 @@ pub enum WorkerStopOutcome {
     ReapTimeout,
 }
 
+/// Build one immutable STOP v1 request and the exact ACK expectation for it.
+/// The caller supplies fresh CSPRNG UUIDs and a UTC RFC3339 timestamp.
+pub fn build_stop_request(
+    scope: &WorkerScope,
+    generation: u64,
+    sequence: u64,
+    message_id: &str,
+    lifecycle_attempt_id: &str,
+    sent_at: &str,
+) -> Result<(Vec<u8>, StopAckExpectation), String> {
+    scope.validate()?;
+    if generation == 0 || sequence == 0 {
+        return Err("STOP generation and sequence must be positive".to_owned());
+    }
+    if !is_uuid(message_id) || !is_uuid(lifecycle_attempt_id) {
+        return Err("STOP message and lifecycle attempt IDs must be UUIDs".to_owned());
+    }
+    let envelope = serde_json::json!({
+        "contract": "avic.driver.ipc", "version": 1,
+        "message_id": message_id, "kind": "stop",
+        "installation_id": scope.installation_id,
+        "project_id": scope.project_id, "station_id": scope.station_id,
+        "driver_instance_id": scope.driver_instance_id,
+        "worker_id": scope.worker_id,
+        "generation": generation, "sequence": sequence,
+        "sent_at": sent_at, "correlation_id": null,
+        "payload": {"stop_version": WORKER_STOP_PROTOCOL_VERSION,
+                    "lifecycle_attempt_id": lifecycle_attempt_id}
+    });
+    let body = serde_json::to_vec(&envelope)
+        .map_err(|error| format!("STOP request serialization failed: {error}"))?;
+    let parsed = IpcEnvelope::parse(&body)?;
+    if parsed.kind != "stop" || parsed.correlation_id.is_some() {
+        return Err("constructed STOP request violates request envelope semantics".to_owned());
+    }
+    let expectation = StopAckExpectation {
+        worker_id: scope.worker_id.clone(), generation,
+        // IPC correlation points to the request message_id; the lifecycle
+        // attempt is independently bound in the STOP_ACK payload.
+        correlation_id: message_id.to_owned(),
+        lifecycle_attempt_id: lifecycle_attempt_id.to_owned(),
+    };
+    Ok((body, expectation))
+}
+
 impl StopAckExpectation {
     pub fn validate(&self, scope: &WorkerScope, envelope: &IpcEnvelope) -> Result<(), String> {
         scope.validate()?;
@@ -101,6 +146,36 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn stop_request_builder_binds_request_correlation_and_lifecycle_attempt_separately() {
+        let (scope, _, _) = fixture();
+        let request_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6";
+        let attempt_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7";
+        let (body, expectation) = build_stop_request(
+            &scope, 9, 13, request_id, attempt_id, "2026-12-01T12:00:00.000Z",
+        ).unwrap();
+        let request = IpcEnvelope::parse(&body).unwrap();
+        assert_eq!(request.kind, "stop");
+        assert_eq!(request.message_id, request_id);
+        assert_eq!(request.correlation_id, None);
+        assert_eq!(request.payload["stop_version"], 1);
+        assert_eq!(request.payload["lifecycle_attempt_id"], attempt_id);
+        assert_eq!(expectation.correlation_id, request_id);
+        assert_eq!(expectation.lifecycle_attempt_id, attempt_id);
+    }
+
+    #[test]
+    fn stop_request_builder_rejects_invalid_ids_generation_sequence_and_timestamp() {
+        let (mut scope, _, _) = fixture();
+        let valid = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6";
+        assert!(build_stop_request(&scope, 0, 1, valid, valid, "2026-12-01T12:00:00Z").is_err());
+        assert!(build_stop_request(&scope, 1, 0, valid, valid, "2026-12-01T12:00:00Z").is_err());
+        assert!(build_stop_request(&scope, 1, 1, "bad-id", valid, "2026-12-01T12:00:00Z").is_err());
+        assert!(build_stop_request(&scope, 1, 1, valid, valid, "2026-12-01T12:00:00+03:00").is_err());
+        scope.worker_id = "not-a-uuid".into();
+        assert!(build_stop_request(&scope, 1, 1, valid, valid, "2026-12-01T12:00:00Z").is_err());
+    }
+
     fn stop_ack_accepts_only_exact_worker_generation_correlation_and_attempt() {
         let (scope, expectation, envelope) = fixture();
         assert!(expectation.validate(&scope, &envelope).is_ok());
