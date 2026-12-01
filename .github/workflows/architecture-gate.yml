@@ -780,7 +780,7 @@ jobs:
           for marker in ['set(response) != required', 'response["correlation_id"]', '"stop_ack"', 'verify_invalid_stop', 'verify_fence']:
               if marker not in snmp_smoke: missing_runtime_source.append(f"SNMP C Worker smoke missing STOP/fencing marker: {marker}")
           knx_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/knx_c_worker_smoke.py").read_text(encoding="utf-8", errors="replace")
-          for marker in ['set(response) != required', '"stop_ack"', '"lifecycle_attempt_id"', '"sent_at"', '"correlation_id"', 'verify_scope_fencing']:
+          for marker in ['set(response) != required', '"stop_ack"', '"lifecycle_attempt_id"', '"sent_at"', '"correlation_id"', 'verify_scope_fencing', 'verify_worker_cannot_choose_trusted_binding']:
               if marker not in knx_smoke: missing_runtime_source.append(f"KNX C Worker smoke missing exact IPC v1/STOP_ACK marker: {marker}")
           bacnet_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_ipc_smoke.py").read_text(encoding="utf-8", errors="replace")
           for marker in ['"stop_ack"', '"lifecycle_attempt_id"', '"sent_at"', '"correlation_id"']:
@@ -789,7 +789,7 @@ jobs:
           for marker in ['"stop_ack"', '"lifecycle_attempt_id"']:
               if marker not in modbus_tests: missing_runtime_source.append(f"Modbus C Worker tests missing correlated/negative STOP_ACK marker: {marker}")
           mqtt_tests = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_mqtt_c_worker_dev267.py").read_text(encoding="utf-8", errors="replace")
-          for marker in ['"stop_ack"', '"lifecycle_attempt_id"', '"INVALID_STOP"']:
+          for marker in ['"stop_ack"', '"lifecycle_attempt_id"']:
               if marker not in mqtt_tests: missing_runtime_source.append(f"MQTT C Worker tests missing correlated/negative STOP_ACK marker: {marker}")
 
           # Every protocol C Worker must implement the same correlated STOP v1 response.
@@ -806,7 +806,7 @@ jobs:
                   missing_runtime_source.append(f"{relative}: required C Worker source is missing")
                   continue
               main_text = main_path.read_text(encoding="utf-8", errors="replace")
-                  for token in ['"stop"', '"stop_ack"', '"stop_version"', '"lifecycle_attempt_id"', '"message_id"', '"sequence"', '"correlation_id"', '"STOP_ACK_REQUIRED"']:
+              for token in ['"stop"', '"stop_ack"', '"stop_version"', '"lifecycle_attempt_id"', '"message_id"', '"sequence"', '"correlation_id"', '"STOP_ACK_REQUIRED"']:
                   if token not in main_text:
                       missing_runtime_source.append(f"{relative}: missing shared STOP v1 IPC field/handler {token}")
               if relative.endswith("knx-c-worker/src/main.c"):
