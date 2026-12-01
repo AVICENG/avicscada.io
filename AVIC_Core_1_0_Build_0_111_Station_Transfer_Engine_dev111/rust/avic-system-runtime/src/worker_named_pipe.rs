@@ -14,7 +14,7 @@ use crate::worker_contract::{
 };
 use crate::worker_ingress::{WorkerIngressError, WorkerIngressHub, WorkerPoint};
 use crate::worker_payload::decode_telemetry_batch;
-use crate::worker_session::{SequenceAcceptance, WorkerSessionGuard};
+use crate::worker_session::{SequenceAcceptance, WorkerSequenceDiagnostics, WorkerSessionGuard};
 use crate::{WorkerRuntimeBinding, WorkerSupervisor};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
@@ -234,6 +234,13 @@ impl WorkerNamedPipeEndpoint {
     pub fn worker_id(&self) -> &str {
         &self.config.worker_id
     }
+
+    pub fn sequence_diagnostics(&self) -> io::Result<WorkerSequenceDiagnostics> {
+        self.session_guard
+            .lock()
+            .map(|guard| guard.diagnostics())
+            .map_err(|_| io::Error::other("Worker session guard poisoned"))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -438,6 +445,14 @@ impl WorkerNamedPipeEndpointManager {
 
     pub fn registered_worker_ids(&self) -> Vec<String> {
         self.registrations.keys().cloned().collect()
+    }
+
+    pub fn sequence_diagnostics(&self, worker_id: &str) -> io::Result<WorkerSequenceDiagnostics> {
+        self.endpoints
+            .get(worker_id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Worker is not READY"))?
+            .endpoint
+            .sequence_diagnostics()
     }
 }
 
