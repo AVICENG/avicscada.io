@@ -469,7 +469,9 @@ mod tests {
     #[test]
     fn generation_switch_waits_for_worker_binding_revoke_and_process_reap() {
         use crate::control_sync::{BindingDescriptor, ProcessIdentity};
-        use crate::session_auth::{create_supervisor_proof, verify_supervisor_proof, SessionContext};
+        use crate::session_auth::{
+            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+        };
 
         let mut runtime = StationRuntime::new("station-a", 42).unwrap();
         runtime.start().unwrap();
@@ -523,7 +525,9 @@ mod tests {
         .unwrap();
         let bindings = runtime.control_bindings_mut();
         bindings.prepare(descriptor).unwrap();
-        bindings.authenticate_session("session-7", verified).unwrap();
+        bindings
+            .authenticate_session("session-7", verified)
+            .unwrap();
         bindings
             .process_started("session-7", identity.clone())
             .unwrap();
@@ -746,10 +750,12 @@ mod tests {
             runtime.dependency_readiness("space.temp").unwrap(),
             DependencyReadiness::Uncertain
         );
-        assert!(!runtime
-            .command_dependency_admission(&["space.temp".into()], 101_000_000)
-            .unwrap()
-            .allowed);
+        assert!(
+            !runtime
+                .command_dependency_admission(&["space.temp".into()], 101_000_000)
+                .unwrap()
+                .allowed
+        );
 
         runtime
             .publish_point_from_binding(
@@ -765,14 +771,18 @@ mod tests {
             runtime.dependency_readiness("space.temp").unwrap(),
             DependencyReadiness::Ready
         );
-        assert!(runtime
-            .command_dependency_admission(&["space.temp".into()], 102_000_000)
-            .unwrap()
-            .allowed);
-        assert!(!runtime
-            .command_dependency_admission(&["space.temp".into()], 203_000_000)
-            .unwrap()
-            .allowed);
+        assert!(
+            runtime
+                .command_dependency_admission(&["space.temp".into()], 102_000_000)
+                .unwrap()
+                .allowed
+        );
+        assert!(
+            !runtime
+                .command_dependency_admission(&["space.temp".into()], 203_000_000)
+                .unwrap()
+                .allowed
+        );
         assert_eq!(
             runtime.dependency_readiness("space.temp").unwrap(),
             DependencyReadiness::Stale
