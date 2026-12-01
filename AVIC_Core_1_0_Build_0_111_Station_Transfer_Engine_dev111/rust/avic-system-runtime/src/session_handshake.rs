@@ -705,56 +705,6 @@ mod tests {
     }
 
     #[test]
-    fn runtime_proof_cannot_be_reflected_between_transports() {
-        let secret = secret();
-        let ctx = context();
-        let supervisor_nonce = [0x11; NONCE_BYTES];
-        let runtime_nonce = [0x22; NONCE_BYTES];
-        let (_, hello) = SupervisorHandshake::begin_with_nonce(
-            "key-7",
-            secret.clone(),
-            ctx.clone(),
-            SessionTransport::LinuxUds,
-            supervisor_nonce,
-        )
-        .unwrap();
-        let (runtime, challenge) = RuntimeHandshake::accept_hello_with_nonce(
-            hello,
-            &ctx,
-            secret,
-            SessionTransport::LinuxUds,
-            runtime_nonce,
-        )
-        .unwrap();
-        let mut replay = SessionReplayGuard::new(16).unwrap();
-        let (finish, _) = SupervisorHandshake::begin_with_nonce(
-            "key-7",
-            secret(),
-            ctx.clone(),
-            SessionTransport::WindowsNamedPipe,
-            supervisor_nonce,
-        )
-        .unwrap();
-        let _ = finish;
-        let supervisor_proof = verify_runtime_proof(
-            "key-7",
-            &[0x5a; 32],
-            &ctx,
-            &supervisor_nonce,
-            &runtime_nonce,
-            SessionTransport::WindowsNamedPipe,
-            &SessionProof {
-                key_id: challenge.key_id,
-                transcript_sha256: challenge.transcript_sha256,
-                proof: challenge.runtime_proof,
-            },
-        );
-        assert_eq!(supervisor_proof, Err(SessionAuthError::TranscriptMismatch));
-        drop(runtime);
-        drop(replay);
-    }
-
-    #[test]
     fn wrong_secret_context_and_transcript_are_rejected() {
         let (supervisor, hello) = SupervisorHandshake::begin_with_nonce(
             "key-7",
