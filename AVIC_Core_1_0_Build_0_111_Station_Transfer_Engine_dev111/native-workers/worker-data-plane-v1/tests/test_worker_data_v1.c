@@ -35,7 +35,7 @@ static size_t read_hex_fixture(uint8_t *out, size_t capacity) {
 }
 
 static void test_shared_golden_vector(void) {
-    uint8_t expected[AVIC_WORKER_MAX_FRAME_BYTES];
+    uint8_t expected[512];
     size_t expected_length = read_hex_fixture(expected, sizeof(expected));
     CHECK(expected_length > AVIC_WORKER_HEADER_SIZE);
 
@@ -56,7 +56,7 @@ static void test_shared_golden_vector(void) {
     avic_worker_frame_fields fields = {
         AVIC_WORKER_TELEMETRY_BATCH, 0, "bacnet01", 7, 42, 99
     };
-    uint8_t encoded[AVIC_WORKER_MAX_FRAME_BYTES];
+    uint8_t encoded[512];
     size_t written = 0;
     CHECK(avic_worker_frame_encode(encoded, sizeof(encoded), &fields,
         payload, payload_length, &written) == AVIC_WORKER_FRAME_OK);
@@ -120,7 +120,7 @@ static void test_encode_rejects_invalid_inputs(void) {
 }
 
 static void test_decode_rejects_malformed_frames(void) {
-    uint8_t frame[AVIC_WORKER_MAX_FRAME_BYTES];
+    uint8_t frame[512];
     size_t length = read_hex_fixture(frame, sizeof(frame));
     avic_worker_frame_view view;
     CHECK(length == sizeof(frame));
