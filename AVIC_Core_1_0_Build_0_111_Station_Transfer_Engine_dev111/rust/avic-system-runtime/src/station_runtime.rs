@@ -14,8 +14,16 @@ pub mod ingress_journal;
 #[path = "ingress_journal_store.rs"]
 pub mod ingress_journal_store;
 
-use crate::control_sync::ControlBindingRegistry;
+use crate::control_protocol::{
+    ControlEnvelope, ControlMessageType, ControlProtocolError, CONTROL_PROTOCOL_VERSION,
+};
+use crate::control_sync::{
+    BindingDescriptor, ControlBindingRegistry, ControlMessageAcceptance,
+    ControlMessageReplayGuard, ControlSyncError, ProcessIdentity,
+};
 use crate::point_value_v2::EffectiveQuality;
+use crate::session_auth::SessionKeyMaterial;
+use sha2::{Digest, Sha256};
 use crate::startup_grace::{
     CommandAdmission, DependencyReadiness, StartupDependencyPolicy, StartupGraceCoordinator,
     StartupGraceError,
@@ -81,6 +89,71 @@ pub enum StartupReadinessError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RuntimeControlError {
+    InvalidRuntimeState(StationRuntimeState),
+    InvalidSessionContext,
+    UnknownSession(String),
+    CapabilityDigestMismatch,
+    WrongStation,
+    WrongGeneration,
+    InvalidPayload,
+    UnexpectedMessageDirection(ControlMessageType),
+    Frame(ControlProtocolError),
+    Binding(ControlSyncError),
+    MonotonicOverflow,
+}
+
+impl From<ControlProtocolError> for RuntimeControlError {
+    fn from(value: ControlProtocolError) -> Self {
+        Self::Frame(value)
+    }
+}
+
+impl From<ControlSyncError> for RuntimeControlError {
+    fn from(value: ControlSyncError) -> Self {
+        Self::Binding(value)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeControlOutcome {
+    BindingPrepared,
+    WorkerReady,
+    BindingActive,
+    LeaseRenewed,
+    BindingRevoking,
+    BindingRevoked,
+    Duplicate,
+}
+
+fn decode_process_identity(payload: &[u8]) -> Result<ProcessIdentity, RuntimeControlError> {
+    if payload.len() != 44 {
+        return Err(RuntimeControlError::InvalidPayload);
+    }
+    let pid = u32::from_be_bytes(
+        payload[0..4]
+            .try_into()
+            .map_err(|_| RuntimeControlError::InvalidPayload)?,
+    );
+    let start_token = u64::from_be_bytes(
+        payload[4..12]
+            .try_into()
+            .map_err(|_| RuntimeControlError::InvalidPayload)?,
+    );
+    let mut executable_sha256 = String::with_capacity(64);
+    for byte in &payload[12..44] {
+        use std::fmt::Write as _;
+        write!(&mut executable_sha256, "{byte:02x}")
+            .map_err(|_| RuntimeControlError::InvalidPayload)?;
+    }
+    Ok(ProcessIdentity {
+        pid,
+        start_token,
+        executable_sha256,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuntimeTransitionError {
     InvalidStationId,
     InvalidGeneration,
@@ -107,6 +180,12 @@ pub struct StationRuntime {
     control_bindings: ControlBindingRegistry,
     /// Per-dependency warm-up policy compiled from the active Artifact manifest.
     startup_readiness: Option<StartupGraceCoordinator>,
+    /// Session keys exist only after a completed mutual handshake.
+    control_session_keys: BTreeMap<String, SessionKeyMaterial>,
+    /// Trusted Artifact capability digest for each pending/active control session.
+    control_capability_digests: BTreeMap<String, [u8; 32]>,
+    /// Per-session idempotency and strict in-order control message admission.
+    control_replay_guards: BTreeMap<String, ControlMessageReplayGuard>,
 }
 
 impl StationRuntime {
@@ -128,6 +207,9 @@ impl StationRuntime {
             points: BTreeMap::new(),
             control_bindings: ControlBindingRegistry::new(),
             startup_readiness: None,
+            control_session_keys: BTreeMap::new(),
+            control_capability_digests: BTreeMap::new(),
+            control_replay_guards: BTreeMap::new(),
         })
     }
 
@@ -196,7 +278,10 @@ impl StationRuntime {
                 requested: generation,
             });
         }
-        if self.control_bindings.has_unreleased_bindings() {
+        if self.control_bindings.has_unreleased_bindings()
+            || !self.control_session_keys.is_empty()
+            || !self.control_replay_guards.is_empty()
+        {
             return Err(RuntimeTransitionError::BindingsStillOwned);
         }
         self.generation = generation;
