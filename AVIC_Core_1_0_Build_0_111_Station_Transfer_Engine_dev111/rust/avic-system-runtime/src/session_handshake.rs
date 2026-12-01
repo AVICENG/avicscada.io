@@ -54,6 +54,7 @@ pub enum HandshakeError {
     InvalidLength,
     InvalidField,
     KeyIdMismatch,
+    SessionContextMismatch,
     TranscriptMismatch,
     Replay,
     InvalidState,
@@ -543,17 +544,23 @@ pub struct RuntimeHandshake {
 impl RuntimeHandshake {
     pub fn accept_hello(
         hello: HandshakeHello,
+        expected_context: &SessionContext,
         secret: Vec<u8>,
     ) -> Result<(Self, HandshakeChallenge), HandshakeError> {
-        Self::accept_hello_with_nonce(hello, secret, generate_nonce()?)
+        Self::accept_hello_with_nonce(hello, expected_context, secret, generate_nonce()?)
     }
 
     pub fn accept_hello_with_nonce(
         hello: HandshakeHello,
+        expected_context: &SessionContext,
         secret: Vec<u8>,
         runtime_nonce: [u8; NONCE_BYTES],
     ) -> Result<(Self, HandshakeChallenge), HandshakeError> {
         hello.encode()?;
+        expected_context.validate()?;
+        if &hello.context != expected_context {
+            return Err(HandshakeError::SessionContextMismatch);
+        }
         let secret = SecretBytes::new(secret)?;
         let proof = create_runtime_proof(
             &hello.key_id,
@@ -656,7 +663,7 @@ mod tests {
         let hello = HandshakeHello::decode(&hello.encode().unwrap()).unwrap();
 
         let (runtime, challenge) =
-            RuntimeHandshake::accept_hello_with_nonce(hello, secret(), [0x22; NONCE_BYTES])
+            RuntimeHandshake::accept_hello_with_nonce(hello, &context(), secret(), [0x22; NONCE_BYTES])
                 .unwrap();
         let challenge = HandshakeChallenge::decode(&challenge.encode().unwrap()).unwrap();
 
@@ -695,6 +702,29 @@ mod tests {
             HandshakeError::SessionAuth(SessionAuthError::InvalidProof)
         );
         drop(runtime);
+    }
+
+    #[test]
+    fn runtime_rejects_hello_outside_trusted_artifact_context() {
+        let (_, hello) = SupervisorHandshake::begin_with_nonce(
+            "key-7",
+            secret(),
+            context(),
+            [0x11; NONCE_BYTES],
+        )
+        .unwrap();
+        let mut expected = context();
+        expected.generation += 1;
+        assert_eq!(
+            RuntimeHandshake::accept_hello_with_nonce(
+                hello,
+                &expected,
+                secret(),
+                [0x22; NONCE_BYTES]
+            )
+            .unwrap_err(),
+            HandshakeError::SessionContextMismatch
+        );
     }
 
     #[test]
