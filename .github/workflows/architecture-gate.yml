@@ -185,7 +185,7 @@ jobs:
           if "mqtt-paho-c-worker-linux:" not in mqtt_ci or "mqtt-paho-c-worker-windows:" not in mqtt_ci or "test_mqtt_c_worker_dev267.py" not in mqtt_ci:
               print("MQTT C Worker Linux/Windows broker acceptance jobs are missing")
               sys.exit(1)
-          if '"mqtt", "MQTT", "MQTT 3.1.1 / 5.0"' not in driver_catalog or "anonymous TCP prototype only" not in driver_catalog:
+          if '"mqtt", "MQTT", "MQTT 3.1.1 / 5.0"' not in driver_catalog or "anonymous TCP" not in driver_catalog or "without TLS" not in driver_catalog:
               print("MQTT catalog must accurately disclose the current anonymous/no-TLS prototype")
               sys.exit(1)
           required_runtime_markers = [
