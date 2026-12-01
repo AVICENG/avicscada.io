@@ -581,6 +581,7 @@ jobs:
               ],
               "worker_uds.rs": [
                   "pub fn receive_and_enqueue_trusted(",
+                  "pub fn reconcile_from_runtime(",
                   "runtime.validate_worker_ingress_binding(binding, now_monotonic_ms)",
                   "hub.enqueue_trusted_batch(binding, items)",
                   "runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms)",
@@ -588,6 +589,7 @@ jobs:
               ],
               "worker_named_pipe.rs": [
                   "pub fn receive_and_enqueue_trusted(",
+                  "pub fn reconcile_from_runtime(",
                   "runtime.validate_worker_ingress_binding(binding, *now_monotonic_ms)",
                   "hub.enqueue_trusted_batch(binding, items)",
                   "runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms)",
