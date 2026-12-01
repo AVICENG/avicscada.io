@@ -349,7 +349,9 @@ mod tests {
         read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
         ControlMessageType,
     };
-    use crate::session_auth::{derive_session_key, SessionContext, SessionDirection, SessionTransport};
+    use crate::session_auth::{
+        derive_session_key, SessionContext, SessionDirection, SessionTransport,
+    };
     use crate::station_runtime::StationRuntime;
 
     fn context() -> SessionContext {
@@ -434,7 +436,13 @@ mod tests {
             )
             .unwrap();
         assert_eq!(outcome, RuntimeControlOutcome::BindingPrepared);
-        let decoded = ControlEnvelope::decode_authenticated(&reply, &verification_key, 0, SessionDirection::RuntimeToSupervisor).unwrap();
+        let decoded = ControlEnvelope::decode_authenticated(
+            &reply,
+            &verification_key,
+            0,
+            SessionDirection::RuntimeToSupervisor,
+        )
+        .unwrap();
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
         assert_eq!(decoded.correlation_id, [1; 16]);
 
