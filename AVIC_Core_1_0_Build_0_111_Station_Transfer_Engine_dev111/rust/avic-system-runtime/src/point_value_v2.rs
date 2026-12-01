@@ -157,6 +157,7 @@ pub enum CanonicalPointValueV2Error {
     InvalidSourceId,
     InvalidGeneration,
     InvalidPointSequence,
+    InvalidNativeSourceSequence,
     InvalidPointClassId,
     InvalidPointClassVersion,
     InvalidSourceStatus,
@@ -197,7 +198,7 @@ fn timestamp_metadata_matches(
             SourceTimestampBasis::Unknown | SourceTimestampBasis::UtcUnixEpochNanoseconds,
             precision,
             SourceTimestampQuality::Invalid | SourceTimestampQuality::Untrusted,
-        ) => precision.is_none_or(|value| value > 0),
+        ) => precision.map_or(true, |value| value > 0),
         (
             None,
             SourceTimestampBasis::NotProvided,
@@ -261,6 +262,9 @@ impl CanonicalPointValueV2 {
         if self.point_sequence == 0 {
             return Err(CanonicalPointValueV2Error::InvalidPointSequence);
         }
+        if self.native_source_sequence.is_some_and(|sequence| sequence == 0) {
+            return Err(CanonicalPointValueV2Error::InvalidNativeSourceSequence);
+        }
         if !valid_identifier(&self.point_class_id, MAX_POINT_CLASS_ID_BYTES) {
             return Err(CanonicalPointValueV2Error::InvalidPointClassId);
         }
@@ -292,6 +296,21 @@ impl CanonicalPointValueV2 {
                 || self.source_timestamp_quality == SourceTimestampQuality::Invalid
                 || self.source_timestamp_quality == SourceTimestampQuality::Untrusted
                 || self.quality_reason != QualityReason::None)
+        {
+            return Err(CanonicalPointValueV2Error::InvalidEffectiveQualityCombination);
+        }
+        if self.source_quality == SourceQuality::Bad
+            && matches!(
+                self.effective_quality,
+                EffectiveQuality::Good | EffectiveQuality::Uncertain
+            )
+        {
+            return Err(CanonicalPointValueV2Error::InvalidEffectiveQualityCombination);
+        }
+        if matches!(
+            self.effective_quality,
+            EffectiveQuality::Uncertain | EffectiveQuality::Bad
+        ) && self.quality_reason == QualityReason::None
         {
             return Err(CanonicalPointValueV2Error::InvalidEffectiveQualityCombination);
         }
@@ -468,6 +487,16 @@ mod tests {
     }
 
     #[test]
+    fn canonical_rejects_zero_native_source_sequence() {
+        let mut value = canonical();
+        value.native_source_sequence = Some(0);
+        assert_eq!(
+            value.validate(),
+            Err(CanonicalPointValueV2Error::InvalidNativeSourceSequence)
+        );
+    }
+
+    #[test]
     fn canonical_freshness_state_and_basis_must_match() {
         let mut value = canonical();
         value.freshness_state = FreshnessState::NotApplicable;
@@ -507,5 +536,8 @@ mod tests {
             value.validate(),
             Err(CanonicalPointValueV2Error::InvalidEffectiveQualityCombination)
         );
+        value.effective_quality = EffectiveQuality::Uncertain;
+        value.quality_reason = QualityReason::SourceTimestampInvalid;
+        assert_eq!(value.validate(), Ok(()));
     }
 }
