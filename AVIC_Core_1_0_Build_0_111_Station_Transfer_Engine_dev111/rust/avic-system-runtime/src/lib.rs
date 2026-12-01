@@ -964,21 +964,31 @@ impl ManagedWorker {
         exit: ProcessExit,
         outcome: WorkerStopOutcome,
     ) -> Result<(), SupervisorError> {
+        // A reaped leader is not sufficient evidence of a stopped Worker tree.
+        // Missing containment means the Supervisor cannot prove descendant
+        // termination, so retain ownership and fail closed on every platform.
+        let Some(containment) = self.containment.as_ref() else {
+            self.last_exit = Some(exit);
+            self.last_stop_outcome = Some(WorkerStopOutcome::ForceTerminationFailed);
+            if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                self.transition_to(WorkerLifecycleState::Quarantined)?;
+            }
+            return Err(SupervisorError::Stop(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Worker containment is missing; process-tree termination is unverified",
+            )));
+        };
         // On Unix, reaping the Worker leader does not prove that descendants
         // in its process group are gone. Terminate and confirm the whole
         // containment group before releasing its handle or lifecycle ownership.
         #[cfg(unix)]
-        if let Some(containment) = self.containment.as_ref() {
-            if let Err(error) =
-                containment.terminate_tree_and_wait(DEFAULT_STOP_REAP_TIMEOUT)
-            {
-                self.last_exit = Some(exit);
-                self.last_stop_outcome = Some(WorkerStopOutcome::ReapTimeout);
-                if self.lifecycle_state != WorkerLifecycleState::Quarantined {
-                    self.transition_to(WorkerLifecycleState::Quarantined)?;
-                }
-                return Err(SupervisorError::Stop(error));
+        if let Err(error) = containment.terminate_tree_and_wait(DEFAULT_STOP_REAP_TIMEOUT) {
+            self.last_exit = Some(exit);
+            self.last_stop_outcome = Some(WorkerStopOutcome::ReapTimeout);
+            if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                self.transition_to(WorkerLifecycleState::Quarantined)?;
             }
+            return Err(SupervisorError::Stop(error));
         }
         self.containment.take();
         self.last_exit = Some(exit);
@@ -1001,10 +1011,12 @@ impl ManagedWorker {
             self.complete_stop(exit, outcome_on_success)?;
             return Ok(outcome_on_success);
         }
-        let termination = if let Some(containment) = self.containment.as_ref() {
-            containment.terminate(&mut self.child)
-        } else {
-            self.child.kill()
+        let termination = match self.containment.as_ref() {
+            Some(containment) => containment.terminate(&mut self.child),
+            None => Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Worker containment is missing; refusing uncontained child termination",
+            )),
         };
         if let Err(error) = termination {
             self.last_stop_outcome = Some(WorkerStopOutcome::ForceTerminationFailed);
@@ -3235,6 +3247,49 @@ sys.stdout.buffer.flush()
             .unwrap();
         assert_eq!(again.state, WorkerState::Stopped);
         assert_eq!(repeated, WorkerStopOutcome::StopAcknowledged);
+    }
+
+    #[test]
+    fn supervisor_missing_containment_quarantines_worker_and_retains_ownership() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(stop_ack_fixture_spec("stop-missing-containment", false))
+            .unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-missing-containment");
+
+        let containment = supervisor
+            .workers
+            .get_mut("stop-missing-containment")
+            .unwrap()
+            .containment
+            .take()
+            .expect("spawn must establish containment");
+
+        let result = supervisor.stop_with_outcome("stop-missing-containment");
+        assert!(
+            result.is_err(),
+            "missing containment must never be reported as a completed stop"
+        );
+
+        let worker = supervisor
+            .workers
+            .get_mut("stop-missing-containment")
+            .unwrap();
+        assert!(!worker.stopped, "missing containment must retain lifecycle ownership");
+        assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Quarantined);
+        assert_eq!(
+            worker.last_stop_outcome,
+            Some(WorkerStopOutcome::ForceTerminationFailed)
+        );
+
+        // Restore the real containment handle only for deterministic fixture
+        // cleanup, then prove that ownership is released after tree verification.
+        worker.containment = Some(containment);
+        let exit = worker.last_exit.expect("leader exit must remain recorded");
+        worker
+            .complete_stop(exit, WorkerStopOutcome::StopAcknowledged)
+            .unwrap();
+        assert!(worker.stopped, "ownership releases only after containment verification");
     }
 
     #[test]
