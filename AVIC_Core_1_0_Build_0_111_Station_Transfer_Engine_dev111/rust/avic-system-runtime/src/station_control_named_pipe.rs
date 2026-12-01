@@ -10,7 +10,7 @@
 use crate::control_protocol::{read_control_stream_frame, write_control_stream_frame};
 use crate::station_control_service::StationRuntimeControlClient;
 use std::io::{self, Read, Write};
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+use std::os::windows::io::{FromRawHandle, OwnedHandle, RawHandle};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
