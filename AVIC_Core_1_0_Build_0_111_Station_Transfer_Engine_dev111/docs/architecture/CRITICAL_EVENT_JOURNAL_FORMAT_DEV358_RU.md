@@ -179,6 +179,46 @@ Compatibility:
 - telemetry scanner continues to reject unknown record kinds;
 - event journal code does not modify or import telemetry record layout as an event schema.
 
-## 10. Explicit non-goals
+## 10. DEV359 — scanner, torn-tail recovery и diagnostics
+
+Scanner v1 rules:
+- Validate the file header, station identity, every fixed record-header field, all declared lengths, hard ceilings, reserved bytes, record digest, payload digest, per-event schema and contiguous commit index.
+- Validate fixed header fields before classifying a body as incomplete. A malformed version/kind/flags/length/commit index is corruption even if EOF occurs before the declared body.
+- A short final record header is a recoverable torn tail only when every available byte is a prefix of AVICEVR1.
+- A full fixed header with a valid bounded declared length whose body extends beyond EOF is a recoverable torn tail.
+- A complete record with bad digest, invalid payload, unknown kind/version, identity mismatch or commit-index gap is corruption and MUST fail closed. Do not truncate it automatically.
+- Garbage after the last complete record, including zero-filled preallocation, is not a torn record and fails closed. V1 does not support preallocated files.
+- Scanner returns valid_bytes, discarded_tail_bytes, last_commit_index and the validated records. It performs no file mutation.
+- File Store alone may truncate exactly discarded_tail_bytes from EOF. It must call the selected file durability barrier after set_len before enabling event admission.
+- Truncation is counted in monotonic diagnostics: recovery_tail_truncation_count and recovery_tail_truncation_bytes. Do not log event payloads or secrets.
+- If truncation or its durability barrier fails, Store stays POISONED and does not issue receipts.
+- A corrupt complete record increments recovery_corruption_count and prevents the journal from opening for admission. Preserve the file for forensic inspection; no auto-repair.
+
+The scanner's recoverable condition is intentionally narrower than "checksum mismatch at EOF". A checksum mismatch in a complete record may be post-commit media corruption; truncating it could erase an event for which a durable receipt was already issued.
+
+## 11. DEV359 — file-store commit protocol
+
+Single writer per journal, enforced by an exclusive OS file lock held for the complete lifetime of the open store. A second Station Runtime must fail to open the same journal; no lock stealing or stale-PID heuristic.
+
+Open:
+1. Open without following a final-component symlink/reparse point where supported; reject non-regular files and unsafe parent paths.
+2. Acquire exclusive lock before reading or mutating.
+3. Reject files larger than 64 MiB; no preallocation and no implicit rotation in v1.
+4. If empty, create the file header, flush file contents/metadata, then apply the platform-specific parent-directory creation barrier before admission.
+5. If existing, scan the entire bounded file, verify Station identity and rebuild commit/dedup state.
+6. If scanner reports a provably incomplete tail, truncate exactly to valid_bytes, flush the truncation and only then open admission.
+7. Any ambiguous I/O result poisons the handle. Close and reopen through full recovery; never continue by guessing the next index.
+
+Append:
+1. Serialize one complete event batch as one record with next contiguous commit index.
+2. Enforce max file, record, batch, event count and payload before writing.
+3. Seek EOF and append the complete encoded record. No event sub-record is independently committed.
+4. Apply File::sync_all() as the file-data/metadata barrier. Platform acceptance must separately validate Linux directory semantics and Windows FlushFileBuffers behavior on supported filesystems/devices.
+5. Only after successful barrier update in-memory index and issue DURABLE_COMMITTED.
+6. Any write/flush error returns explicit storage-unavailable/unknown-outcome, emits no DURABLE_COMMITTED, marks Store POISONED and requires reopen+scan. A retry may discover that the complete record actually reached disk; idempotency must return its original receipt.
+
+Disk full, quota exceeded, permission loss, partial write, sync failure and lock contention are first-class outcomes, not panic or silent event drop. File size ceiling is a hard stop. Rotation, compaction and segment manifests are out of scope until a separate crash-consistent design is accepted.
+
+## 12. Explicit non-goals
 
 This format does not implement the event lane, Worker Data Plane v2, C event SDK, receipt service, Alarm Engine publication, replay orchestration, or field protocol ACK behavior. No durable event delivery claim is permitted until those layers and all DEV357 gates are implemented and tested.
