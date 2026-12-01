@@ -282,7 +282,7 @@ jobs:
               "### 18.8 Authenticated Binary Control Frame v1",
               "### 18.9 Pre-session HELLO / CHALLENGE / FINISH / CONFIRM",
               "session_handshake.rs` реализует бинарные `AVCH` v1 frames",
-              "transport integration обоих binary modules в Windows Named Pipes/Linux UDS и HostControlRuntime",
+              "подключение `session_handshake.rs` и `control_protocol.rs` к production Supervisor",
               "64 KiB total / 48 KiB payload bounds",
               "Codec transport-agnostic",
               "protocol_version",
