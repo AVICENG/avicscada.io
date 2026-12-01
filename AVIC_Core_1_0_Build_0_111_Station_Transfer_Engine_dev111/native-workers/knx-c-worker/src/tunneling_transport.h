@@ -15,6 +15,15 @@ typedef SOCKET avic_knx_socket_t;
 typedef int avic_knx_socket_t;
 #endif
 
+typedef enum {
+    AVIC_KNX_SEND_ACKED = 0,
+    AVIC_KNX_SEND_NOT_CONNECTED,
+    AVIC_KNX_SEND_INVALID_FRAME,
+    AVIC_KNX_SEND_IO_ERROR,
+    AVIC_KNX_SEND_PROTOCOL_NACK,
+    AVIC_KNX_SEND_TIMEOUT_UNCERTAIN
+} avic_knx_tunnel_send_result;
+
 typedef struct {
     avic_knx_socket_t socket_fd;
     struct sockaddr_in remote_endpoint;
@@ -22,6 +31,7 @@ typedef struct {
     uint8_t local_ip[4];
     uint16_t local_port;
     uint8_t channel_id;
+    uint8_t next_tx_sequence;
     uint8_t next_rx_sequence;
     int have_rx_sequence;
     int connected;
@@ -38,6 +48,9 @@ void avic_knx_tunnel_init(avic_knx_tunnel_transport *transport);
 int avic_knx_tunnel_open(avic_knx_tunnel_transport *transport,
                          const char *remote_ipv4, uint16_t remote_port,
                          unsigned timeout_ms);
+avic_knx_tunnel_send_result avic_knx_tunnel_send_cemi(avic_knx_tunnel_transport *transport,
+                                                        const uint8_t *cemi, size_t cemi_length,
+                                                        unsigned timeout_ms);
 int avic_knx_tunnel_keepalive(avic_knx_tunnel_transport *transport, unsigned timeout_ms);
 int avic_knx_tunnel_poll(avic_knx_tunnel_transport *transport,
                          unsigned timeout_ms, avic_knx_cemi_view *cemi,
