@@ -582,6 +582,38 @@ impl ControlBindingRegistry {
         self.bindings_by_session.get(session_id).cloned()
     }
 
+    /// Resolve the one ACTIVE, unexpired binding for a Worker identity.
+    ///
+    /// This is a read-only lookup for the Station Runtime ingress adapter. It
+    /// deliberately returns no result for expired, revoked, incomplete, or
+    /// ambiguous Worker bindings. Callers must still revalidate admission at
+    /// the point of enqueue/publication; this snapshot is not a lease token.
+    pub fn active_binding_for_worker(
+        &self,
+        worker_id: &str,
+        now_ms: u64,
+    ) -> Option<BindingSnapshot> {
+        let mut active = None;
+        for binding in self.bindings_by_session.values() {
+            if binding.descriptor.worker_id != worker_id
+                || binding.state != BindingState::Active
+                || binding.process_identity.is_none()
+                || binding.authenticated_key_id.is_none()
+                || !binding
+                    .lease_deadline_ms
+                    .is_some_and(|deadline| now_ms < deadline)
+            {
+                continue;
+            }
+            if active.is_some() {
+                // Never guess when one Worker ID resolves to multiple sessions.
+                return None;
+            }
+            active = Some(binding.clone());
+        }
+        active
+    }
+
     pub fn last_control_revision(&self) -> u64 {
         self.last_control_revision
     }
@@ -710,6 +742,57 @@ mod tests {
                 received: 1
             })
         );
+    }
+
+    #[test]
+    fn active_worker_lookup_returns_only_one_live_authenticated_binding() {
+        let mut registry = ControlBindingRegistry::new();
+        let identity = activate(&mut registry, "session-live");
+        let active = registry
+            .active_binding_for_worker("bacnet-a", 101)
+            .expect("active unexpired binding must be discoverable");
+        assert_eq!(active.descriptor.session_id, "session-live");
+        assert_eq!(active.process_identity, Some(identity));
+        assert!(registry
+            .active_binding_for_worker("bacnet-a", 1_100)
+            .is_none(), "expired leases must never be returned");
+        assert!(registry
+            .active_binding_for_worker("unknown-worker", 101)
+            .is_none());
+        registry.revoke("session-live").unwrap();
+        assert!(registry
+            .active_binding_for_worker("bacnet-a", 101)
+            .is_none(), "revoking bindings must not be returned");
+    }
+
+    #[test]
+    fn active_worker_lookup_fails_closed_on_ambiguous_worker_identity() {
+        let mut registry = ControlBindingRegistry::new();
+        let mut first = descriptor("session-one", 1, 1);
+        first.driver_instance_id = "driver-one".into();
+        registry.prepare(first.clone()).unwrap();
+        registry
+            .authenticate_session("session-one", verified_session(&first))
+            .unwrap();
+        let first_identity = process();
+        registry.process_started("session-one", first_identity.clone()).unwrap();
+        registry.worker_ready("session-one", &first_identity).unwrap();
+        registry.activate("session-one", 100).unwrap();
+
+        let mut second = descriptor("session-two", 2, 1);
+        second.driver_instance_id = "driver-two".into();
+        registry.prepare(second.clone()).unwrap();
+        registry
+            .authenticate_session("session-two", verified_session(&second))
+            .unwrap();
+        let second_identity = ProcessIdentity { pid: 4321, ..process() };
+        registry.process_started("session-two", second_identity.clone()).unwrap();
+        registry.worker_ready("session-two", &second_identity).unwrap();
+        registry.activate("session-two", 100).unwrap();
+
+        assert!(registry
+            .active_binding_for_worker("bacnet-a", 101)
+            .is_none(), "ambiguous Worker IDs must not select an arbitrary session");
     }
 
     #[test]
