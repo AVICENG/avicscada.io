@@ -153,17 +153,21 @@ impl StationControlNamedPipeClient {
         request_timeout: Duration,
         client: SupervisorStationControlClient,
     ) -> io::Result<Self> {
-        if pipe_name.trim().is_empty()
-            || pipe_name.len() > 240
+        const PREFIX: &str = r"\\.\pipe\avic-station-control-";
+        let suffix = pipe_name.strip_prefix(PREFIX);
+        if suffix.is_none()
+            || suffix.is_some_and(|value| {
+                value.is_empty()
+                    || value.len() > 96
+                    || !value.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                    })
+            })
             || allowed_server_sids.is_empty()
             || allowed_server_sids.len() > 32
-            || allowed_server_sids.iter().any(|sid| {
-                sid.trim().is_empty()
-                    || sid.len() > 184
-                    || !sid.starts_with("S-")
-            })
+            || allowed_server_sids.iter().any(|sid| !valid_sid(sid))
             || request_timeout.is_zero()
-            || request_timeout > Duration::from_secs(300)
+            || request_timeout > Duration::from_secs(30)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
