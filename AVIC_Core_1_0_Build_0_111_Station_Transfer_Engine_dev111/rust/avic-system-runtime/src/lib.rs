@@ -3212,7 +3212,7 @@ sys.stdout.buffer.flush()
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn supervisor_reaps_worker_descendants_before_releasing_containment() {
+    fn supervisor_quiesces_worker_descendants_before_releasing_containment() {
         let pid_file = std::env::temp_dir().join(format!(
             "avic-supervisor-descendant-{}-{}.pid",
             std::process::id(),
