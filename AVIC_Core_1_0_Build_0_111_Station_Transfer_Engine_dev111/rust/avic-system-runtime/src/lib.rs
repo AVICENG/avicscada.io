@@ -3166,6 +3166,62 @@ if {wrong_attempt}:
         assert!(worker.containment.is_none());
     }
 
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn containment_reap_timeout_quarantines_worker_and_allows_confirmed_recovery() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(stop_ack_fixture_spec("stop-reap-timeout-injected", false))
+            .unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-reap-timeout-injected");
+        {
+            let worker = supervisor.workers.get("stop-reap-timeout-injected").unwrap();
+            worker
+                .containment
+                .as_ref()
+                .unwrap()
+                .set_active_process_count_for_test(true);
+        }
+
+        assert!(
+            matches!(
+                supervisor.stop_with_outcome("stop-reap-timeout-injected"),
+                Err(SupervisorError::DeadlineExceeded)
+            ),
+            "non-zero containment membership at the deadline must fail STOP"
+        );
+        let worker = supervisor
+            .workers
+            .get_mut("stop-reap-timeout-injected")
+            .unwrap();
+        assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Quarantined);
+        assert_eq!(
+            worker.last_stop_outcome,
+            Some(WorkerStopOutcome::ReapTimeout)
+        );
+        assert!(!worker.stopped, "ownership must remain retained after reap timeout");
+        assert!(worker.containment.is_some(), "containment handle must remain retained");
+        let exit = worker
+            .last_exit
+            .expect("leader exit must be retained across reap timeout");
+
+        worker
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_active_process_count_for_test(false);
+        worker
+            .complete_stop(
+                exit,
+                WorkerStopOutcome::StopAcknowledged,
+                Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+            )
+            .expect("confirmed quiescence must permit retry cleanup");
+        assert!(worker.stopped);
+        assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Stopped);
+        assert!(worker.containment.is_none());
+    }
+
     #[test]
     fn watchdog_sends_heartbeat_to_ready_idle_worker_and_tracks_lease() {
         let mut supervisor = WorkerSupervisor::new();
