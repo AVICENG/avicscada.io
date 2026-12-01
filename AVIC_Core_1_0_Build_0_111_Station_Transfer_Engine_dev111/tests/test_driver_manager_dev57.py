@@ -18,9 +18,26 @@ def test_driver_catalog_is_read_only_and_explicit_about_capabilities(tmp_path):
     catalog=DriverManagerService(core).catalog()
     assert {x['driver_id'] for x in catalog} >= {'bacnet-ip','modbus-tcp'}
     knx = next(x for x in catalog if x['driver_id'] == 'knxnet-ip')
-    assert knx['read_supported'] is True and knx['runtime_start_supported'] is True
+    assert knx['read_supported'] is False and knx['runtime_start_supported'] is False
     assert knx['write_supported'] is False
+    snmp = next(x for x in catalog if x['driver_id'] == 'snmp')
+    assert snmp['supported_engines'] == ['c']
+    assert snmp['runtime_start_supported'] is False and snmp['read_supported'] is False
+    assert snmp['c_engine_available'] is False
     assert all(x['write_supported'] is False for x in catalog)
+
+
+def test_knx_python_runtime_is_fail_closed_until_c_worker_supervisor_acceptance(tmp_path):
+    core, station = make_station(tmp_path)
+    svc = DriverManagerService(core)
+    with pytest.raises(ValueError, match='Драйвер пока не реализован'):
+        svc.create_instance(station['id'], 'knxnet-ip', 'Legacy KNX')
+
+
+def test_snmp_c_worker_target_is_not_operational_until_udp_and_runtime_integration(tmp_path):
+    core, station = make_station(tmp_path)
+    with pytest.raises(ValueError, match='Драйвер пока не реализован'):
+        DriverManagerService(core).create_instance(station['id'], 'snmp', 'SNMP Site')
 
 
 def test_create_driver_instance_persists_stopped_inventory(tmp_path):

@@ -77,6 +77,15 @@ fn standalone_supervisor_starts_real_child_through_initialize_configure_start() 
         supervisor.status("test-driver-instance").unwrap().state,
         WorkerState::Running
     );
+    let process_identity = supervisor
+        .runtime_process_identity("test-driver-instance")
+        .expect("Supervisor must capture identity from the live OS process");
+    assert!(process_identity.pid > 0);
+    assert!(process_identity.start_token > 0);
+    assert_eq!(
+        process_identity.executable_sha256,
+        executable_sha256.to_ascii_lowercase()
+    );
     let stopped = supervisor.stop("test-driver-instance").unwrap();
     assert_eq!(stopped.state, WorkerState::Stopped);
 }

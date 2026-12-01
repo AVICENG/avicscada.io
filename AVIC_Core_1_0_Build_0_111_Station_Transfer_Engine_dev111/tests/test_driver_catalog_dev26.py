@@ -28,7 +28,7 @@ def test_excluded_proprietary_families_are_not_in_catalog():
 
 
 def test_only_existing_read_only_transports_advertise_read_capability():
-    expected = {"bacnet-ip", "modbus-tcp", "modbus-rtu", "knxnet-ip", "mqtt"}
+    expected = {"bacnet-ip", "modbus-tcp", "modbus-rtu"}
     actual = {entry.driver_id for entry in BUILTIN_DRIVERS if entry.read_supported}
     assert actual == expected
     assert all(not entry.write_supported for entry in BUILTIN_DRIVERS)
@@ -52,13 +52,33 @@ def test_existing_bacnet_modbus_foundations_remain_honest():
         assert not item.write_supported
 
 
-def test_knxnet_ip_is_read_only_runtime_not_write_capable():
+def test_knxnet_ip_is_c_only_and_disabled_until_supervisor_acceptance():
     item = get_driver("knxnet-ip")
     assert item is not None
-    assert item.lifecycle == DriverLifecycle.READ_ONLY_TRANSPORT
-    assert item.read_supported
-    assert not item.discovery_supported
-    assert not item.write_supported
+    assert item.lifecycle == DriverLifecycle.PLANNED
+    assert not item.read_supported and not item.discovery_supported and not item.write_supported
+    assert "C-only" in item.notes
+    assert "Python/xknx" in item.notes
+
+
+def test_mqtt_c_worker_prototype_is_disabled_until_supervisor_tls_and_wal_acceptance():
+    item = get_driver("mqtt")
+    assert item is not None
+    assert item.lifecycle == DriverLifecycle.PLANNED
+    assert not item.read_supported and not item.discovery_supported and not item.write_supported
+    assert "Eclipse Paho MQTTAsync C Worker DEV267" in item.notes
+    assert "TLS 1.2+" in item.notes
+    assert "Rust Supervisor" in item.notes
+    assert "Sparkplug B" in item.notes
+
+
+def test_snmp_is_c_worker_foundation_but_not_runtime_capability():
+    item = get_driver("snmp")
+    assert item is not None
+    assert item.lifecycle == DriverLifecycle.PLANNED
+    assert not item.read_supported and not item.discovery_supported and not item.write_supported
+    assert "C Worker" in item.notes
+    assert "SNMPv3" in item.notes
 
 
 def test_mbus_is_catalogued_as_planned_wired_only_read_only_driver():

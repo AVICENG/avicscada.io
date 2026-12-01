@@ -6,6 +6,7 @@
 //! This is an in-process scheduling foundation, not an authenticated IPC
 //! transport or a claim that OS-level channels already exist.
 
+use crate::control_sync::{BindingSnapshot, BindingState, ProcessIdentity};
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::station_runtime::{PointPublishError, PointValue, StationRuntime};
 use std::collections::{BTreeMap, VecDeque};
@@ -59,6 +60,49 @@ pub struct WorkerPoint {
     pub point: PointValue,
 }
 
+/// Opaque, Station-issued identity for one authenticated ACTIVE Worker binding.
+/// Fields are private so protocol frames and external callers cannot manufacture
+/// Session/Epoch authority. It is a snapshot, not a lease: Runtime must revalidate
+/// it before enqueue and again before Point publication.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustedWorkerIngressBinding {
+    worker_id: String,
+    session_id: String,
+    generation: u64,
+    epoch: u64,
+    process_identity: ProcessIdentity,
+}
+
+impl TrustedWorkerIngressBinding {
+    pub(crate) fn from_active_snapshot(
+        snapshot: &BindingSnapshot,
+        now_monotonic_ms: u64,
+    ) -> Option<Self> {
+        if snapshot.state != BindingState::Active
+            || snapshot.authenticated_key_id.is_none()
+            || !snapshot
+                .lease_deadline_ms
+                .is_some_and(|deadline| now_monotonic_ms < deadline)
+        {
+            return None;
+        }
+        let process_identity = snapshot.process_identity.clone()?;
+        Some(Self {
+            worker_id: snapshot.descriptor.worker_id.clone(),
+            session_id: snapshot.descriptor.session_id.clone(),
+            generation: snapshot.descriptor.generation,
+            epoch: snapshot.descriptor.epoch,
+            process_identity,
+        })
+    }
+
+    pub fn worker_id(&self) -> &str { &self.worker_id }
+    pub fn session_id(&self) -> &str { &self.session_id }
+    pub fn generation(&self) -> u64 { self.generation }
+    pub fn epoch(&self) -> u64 { self.epoch }
+    pub fn process_identity(&self) -> &ProcessIdentity { &self.process_identity }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WorkerLaneStats {
     pub accepted: u64,
@@ -103,6 +147,7 @@ pub enum WorkerIngressError {
     },
     LaneFull,
     GlobalBudgetFull,
+    InvalidSessionBinding,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,10 +180,17 @@ pub struct QuarantinedWorkerPoint {
     bytes: usize,
 }
 
+#[derive(Clone, Debug)]
+struct WorkerBindingContext {
+    session_id: String,
+    epoch: u64,
+}
+
 #[derive(Debug)]
 struct Queued {
     item: WorkerPoint,
     bytes: usize,
+    binding: Option<WorkerBindingContext>,
 }
 
 #[derive(Debug)]
@@ -222,12 +274,67 @@ impl WorkerIngressHub {
         )
     }
 
-    /// Atomically enqueue a complete decoded batch. No sample is accepted if
-    /// any identity, per-Worker quota or Station-wide budget check fails.
+    /// Enqueue telemetry with the exact control-plane session and Supervisor
+    /// epoch that authenticated the source. These values are revalidated by
+    /// StationRuntime at publication time; queue admission alone is not authority.
+    pub fn enqueue_bound_batch(
+        &mut self,
+        worker_id: &str,
+        session_id: impl Into<String>,
+        epoch: u64,
+        items: Vec<WorkerPoint>,
+    ) -> Result<(), WorkerIngressError> {
+        let session_id = session_id.into();
+        if !valid_id(&session_id) || epoch == 0 {
+            return Err(WorkerIngressError::InvalidSessionBinding);
+        }
+        self.enqueue_batch_with_binding(
+            worker_id,
+            items,
+            Some(WorkerBindingContext { session_id, epoch }),
+        )
+    }
+
+    /// Enqueue using an opaque binding minted by the Station Runtime. The
+    /// token's Worker/Generation are checked before bounded admission; the
+    /// session/epoch are retained and revalidated again at publication.
+    pub fn enqueue_trusted_batch(
+        &mut self,
+        binding: &TrustedWorkerIngressBinding,
+        items: Vec<WorkerPoint>,
+    ) -> Result<(), WorkerIngressError> {
+        if items.is_empty()
+            || items
+                .iter()
+                .any(|item| item.point.generation != binding.generation)
+        {
+            return Err(WorkerIngressError::InvalidSessionBinding);
+        }
+        self.enqueue_batch_with_binding(
+            binding.worker_id(),
+            items,
+            Some(WorkerBindingContext {
+                session_id: binding.session_id().to_owned(),
+                epoch: binding.epoch(),
+            }),
+        )
+    }
+
+    /// Legacy/local enqueue is deliberately unbound. It can be buffered for
+    /// diagnostics but cannot be published into StationRuntime.
     pub fn enqueue_batch(
         &mut self,
         worker_id: &str,
         items: Vec<WorkerPoint>,
+    ) -> Result<(), WorkerIngressError> {
+        self.enqueue_batch_with_binding(worker_id, items, None)
+    }
+
+    fn enqueue_batch_with_binding(
+        &mut self,
+        worker_id: &str,
+        items: Vec<WorkerPoint>,
+        binding: Option<WorkerBindingContext>,
     ) -> Result<(), WorkerIngressError> {
         if items.is_empty() {
             return Err(WorkerIngressError::EmptyBatch);
@@ -280,7 +387,11 @@ impl WorkerIngressHub {
                 });
             }
             batch_bytes = batch_bytes.saturating_add(bytes);
-            prepared.push(Queued { item, bytes });
+            prepared.push(Queued {
+                item,
+                bytes,
+                binding: binding.clone(),
+            });
         }
         let lane = self.lanes.get(worker_id).expect("registered lane");
         if lane.stats.queued_bytes.saturating_add(batch_bytes) > self.limits.per_worker.max_bytes {
@@ -308,10 +419,15 @@ impl WorkerIngressHub {
         Ok(())
     }
 
-    /// Services at most one sample from one Worker lane. Transient runtime-state
-    /// failures remain queued; permanent point-contract failures move to a bounded
-    /// in-memory quarantine so one poison sample cannot block its own Worker lane.
-    pub fn publish_next(&mut self, runtime: &mut StationRuntime) -> WorkerPublishOutcome {
+    /// Services at most one sample from one Worker lane. Only samples accepted
+    /// with enqueue_bound_batch carry a Session/Epoch binding and may reach Runtime.
+    /// Legacy unbound samples are permanently rejected and quarantined. Transient
+    /// runtime-state failures remain queued; permanent failures use bounded quarantine.
+    pub fn publish_next(
+        &mut self,
+        runtime: &mut StationRuntime,
+        now_monotonic_ms: u64,
+    ) -> WorkerPublishOutcome {
         let Some(worker_id) = self.round_robin.pop_front() else {
             return WorkerPublishOutcome::Idle;
         };
@@ -323,7 +439,18 @@ impl WorkerIngressHub {
             return WorkerPublishOutcome::Idle;
         };
         let item = head.item.clone();
-        match runtime.publish_point(item.point_id, item.point) {
+        let publish_result = match head.binding.as_ref() {
+            Some(binding) => runtime.publish_point_from_binding(
+                &binding.session_id,
+                &worker_id,
+                binding.epoch,
+                now_monotonic_ms,
+                item.point_id,
+                item.point,
+            ),
+            None => Err(PointPublishError::SessionNotAdmitted),
+        };
+        match publish_result {
             Ok(()) => {
                 let lane = self.lanes.get_mut(&worker_id).expect("scheduled lane");
                 let removed = lane.queue.pop_front().expect("scheduled head");
@@ -346,7 +473,9 @@ impl WorkerIngressHub {
                     | PointPublishError::InvalidSourceId
                     | PointPublishError::UnsupportedSchemaVersion
                     | PointPublishError::StaleGeneration { .. }
-                    | PointPublishError::StaleSequence { .. } => true,
+                    | PointPublishError::StaleSequence { .. }
+                    | PointPublishError::StartupReadinessRejected
+                    | PointPublishError::SessionNotAdmitted => true,
                 };
                 if permanent {
                     let bytes = self.lanes[&worker_id]
@@ -467,6 +596,73 @@ mod tests {
             status_flags: 0,
             schema_version: POINT_VALUE_SCHEMA_VERSION,
         }
+    }
+
+    fn activate_test_binding(runtime: &mut StationRuntime) {
+        use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+        use crate::session_auth::{
+            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+        };
+
+        let descriptor = BindingDescriptor {
+            station_id: "site-a".into(),
+            worker_id: "bacnet".into(),
+            driver_instance_id: "bacnet-segment-a".into(),
+            artifact_id: "artifact-42".into(),
+            capability_digest: [0x33; 32],
+            generation: 42,
+            epoch: 7,
+            session_id: "session-7".into(),
+            control_revision: 1,
+            protocol_version: 1,
+            lease_duration_ms: 1_000,
+        };
+        let identity = ProcessIdentity {
+            pid: 1234,
+            start_token: 88,
+            executable_sha256: "b".repeat(64),
+        };
+        let context = SessionContext {
+            station_id: descriptor.station_id.clone(),
+            worker_id: descriptor.worker_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(),
+            artifact_id: descriptor.artifact_id.clone(),
+            generation: descriptor.generation,
+            epoch: descriptor.epoch,
+            session_id: descriptor.session_id.clone(),
+            control_revision: descriptor.control_revision,
+            protocol_version: descriptor.protocol_version,
+        };
+        let secret = [0x5a; 32];
+        let supervisor_nonce = [0x11; 32];
+        let runtime_nonce = [0x22; 32];
+        let proof = create_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+        )
+        .unwrap();
+        let verified = verify_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+            &proof,
+        )
+        .unwrap();
+        let bindings = runtime.control_bindings_mut();
+        bindings.prepare(descriptor).unwrap();
+        bindings
+            .authenticate_session("session-7", verified)
+            .unwrap();
+        bindings
+            .process_started("session-7", identity.clone())
+            .unwrap();
+        bindings.worker_ready("session-7", &identity).unwrap();
+        bindings.activate("session-7", 100).unwrap();
     }
 
     #[test]
@@ -609,6 +805,148 @@ mod tests {
     }
 
     #[test]
+    fn station_issued_opaque_binding_controls_trusted_batch_admission() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+
+        let binding = runtime
+            .active_worker_ingress_binding("bacnet", 101)
+            .expect("Station Runtime must issue a token only for an ACTIVE live binding");
+        assert_eq!(binding.worker_id(), "bacnet");
+        assert_eq!(binding.session_id(), "session-7");
+        assert_eq!(binding.generation(), 42);
+        assert_eq!(binding.epoch(), 7);
+        assert_eq!(binding.process_identity().pid, 1234);
+
+        hub.enqueue_trusted_batch(
+            &binding,
+            vec![WorkerPoint {
+                point_id: "ahu.supply_temp".into(),
+                point: point("bacnet", 42, 1),
+            }],
+        )
+        .unwrap();
+        assert_eq!(hub.stats().queued_items, 1);
+        assert_eq!(
+            hub.publish_next(&mut runtime, 101),
+            WorkerPublishOutcome::Published {
+                worker_id: "bacnet".into()
+            }
+        );
+
+        let wrong_generation = vec![WorkerPoint {
+            point_id: "ahu.return_temp".into(),
+            point: point("bacnet", 43, 2),
+        }];
+        assert_eq!(
+            hub.enqueue_trusted_batch(&binding, wrong_generation),
+            Err(WorkerIngressError::InvalidSessionBinding)
+        );
+        assert_eq!(hub.stats().queued_items, 0);
+    }
+
+    #[test]
+    fn issued_ingress_binding_is_rechecked_for_lease_expiry_and_revoke() {
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+        let binding = runtime
+            .active_worker_ingress_binding("bacnet", 101)
+            .expect("active binding required");
+
+        assert!(runtime.validate_worker_ingress_binding(&binding, 101));
+        assert!(!runtime.validate_worker_ingress_binding(&binding, 1_100));
+
+        runtime.control_bindings_mut().revoke("session-7").unwrap();
+        assert!(
+            !runtime.validate_worker_ingress_binding(&binding, 1_101),
+            "a token issued before revoke must not authorize later frames"
+        );
+    }
+
+    #[test]
+    fn bound_telemetry_is_published_only_for_active_matching_session() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+
+        hub.enqueue_bound_batch(
+            "bacnet",
+            "session-7",
+            7,
+            vec![WorkerPoint {
+                point_id: "ahu.supply_temp".into(),
+                point: point("bacnet", 42, 1),
+            }],
+        )
+        .unwrap();
+
+        assert_eq!(
+            hub.publish_next(&mut runtime, 101),
+            WorkerPublishOutcome::Published {
+                worker_id: "bacnet".into()
+            }
+        );
+        assert_eq!(
+            runtime.point_snapshot("ahu.supply_temp").unwrap().sequence,
+            1
+        );
+    }
+
+    #[test]
+    fn bound_telemetry_is_rejected_after_lease_expiry() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+
+        hub.enqueue_bound_batch(
+            "bacnet",
+            "session-7",
+            7,
+            vec![WorkerPoint {
+                point_id: "ahu.supply_temp".into(),
+                point: point("bacnet", 42, 1),
+            }],
+        )
+        .unwrap();
+
+        assert!(matches!(
+            hub.publish_next(&mut runtime, 1_100),
+            WorkerPublishOutcome::Quarantined {
+                worker_id,
+                error: PointPublishError::SessionNotAdmitted,
+            } if worker_id == "bacnet"
+        ));
+        assert!(runtime.point_snapshot("ahu.supply_temp").is_none());
+    }
+
+    #[test]
+    fn bound_enqueue_rejects_empty_session_or_zero_epoch() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let batch = vec![WorkerPoint {
+            point_id: "p1".into(),
+            point: point("bacnet", 42, 1),
+        }];
+        assert_eq!(
+            hub.enqueue_bound_batch("bacnet", "", 7, batch.clone()),
+            Err(WorkerIngressError::InvalidSessionBinding)
+        );
+        assert_eq!(
+            hub.enqueue_bound_batch("bacnet", "session-7", 0, batch),
+            Err(WorkerIngressError::InvalidSessionBinding)
+        );
+        assert_eq!(hub.stats().queued_items, 0);
+    }
+
+    #[test]
     fn round_robin_prevents_busy_worker_from_monopolizing_runtime() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         hub.register_worker(approval("bacnet"), "bacnet").unwrap();
@@ -619,21 +957,24 @@ mod tests {
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
         runtime.start().unwrap();
         assert_eq!(
-            hub.publish_next(&mut runtime),
-            WorkerPublishOutcome::Published {
-                worker_id: "bacnet".into()
+            hub.publish_next(&mut runtime, 100),
+            WorkerPublishOutcome::Quarantined {
+                worker_id: "bacnet".into(),
+                error: PointPublishError::SessionNotAdmitted,
             }
         );
         assert_eq!(
-            hub.publish_next(&mut runtime),
-            WorkerPublishOutcome::Published {
-                worker_id: "modbus".into()
+            hub.publish_next(&mut runtime, 100),
+            WorkerPublishOutcome::Quarantined {
+                worker_id: "modbus".into(),
+                error: PointPublishError::SessionNotAdmitted,
             }
         );
         assert_eq!(
-            hub.publish_next(&mut runtime),
-            WorkerPublishOutcome::Published {
-                worker_id: "bacnet".into()
+            hub.publish_next(&mut runtime, 100),
+            WorkerPublishOutcome::Quarantined {
+                worker_id: "bacnet".into(),
+                error: PointPublishError::SessionNotAdmitted,
             }
         );
     }
@@ -647,15 +988,20 @@ mod tests {
         hub.enqueue("modbus", "m1", point("modbus", 1, 1)).unwrap();
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
         runtime.start().unwrap();
-        assert!(
-            matches!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Quarantined { worker_id, error: PointPublishError::StaleGeneration { .. } } if worker_id == "bacnet")
-        );
+        assert!(matches!(
+            hub.publish_next(&mut runtime, 100),
+            WorkerPublishOutcome::Quarantined {
+                worker_id,
+                error: PointPublishError::SessionNotAdmitted,
+            } if worker_id == "bacnet"
+        ));
         assert_eq!(hub.stats().queued_items, 1);
         assert_eq!(hub.stats().quarantined_items, 1);
         assert_eq!(
-            hub.publish_next(&mut runtime),
-            WorkerPublishOutcome::Published {
-                worker_id: "modbus".into()
+            hub.publish_next(&mut runtime, 100),
+            WorkerPublishOutcome::Quarantined {
+                worker_id: "modbus".into(),
+                error: PointPublishError::SessionNotAdmitted,
             }
         );
         assert_eq!(hub.lane_stats("bacnet").unwrap().queued_items, 0);
@@ -664,26 +1010,26 @@ mod tests {
         assert_eq!(quarantined.item.point_id, "b1");
         assert!(matches!(
             quarantined.reason,
-            PointPublishError::StaleGeneration { .. }
+            PointPublishError::SessionNotAdmitted
         ));
         assert_eq!(hub.stats().quarantined_items, 0);
     }
 
     #[test]
-    fn runtime_not_running_is_transient_and_keeps_the_lane_head() {
+    fn unbound_telemetry_is_rejected_before_runtime_publication() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         hub.register_worker(approval("bacnet"), "bacnet").unwrap();
         hub.enqueue("bacnet", "p1", point("bacnet", 1, 1)).unwrap();
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
         assert_eq!(
-            hub.publish_next(&mut runtime),
+            hub.publish_next(&mut runtime, 100),
             WorkerPublishOutcome::Rejected {
                 worker_id: "bacnet".into(),
-                error: PointPublishError::RuntimeNotRunning,
+                error: PointPublishError::SessionNotAdmitted,
             }
         );
-        assert_eq!(hub.lane_stats("bacnet").unwrap().queued_items, 1);
-        assert_eq!(hub.stats().quarantined_items, 0);
+        assert_eq!(hub.lane_stats("bacnet").unwrap().queued_items, 0);
+        assert_eq!(hub.stats().quarantined_items, 1);
     }
 
     #[test]
@@ -700,14 +1046,14 @@ mod tests {
             )
             .unwrap();
             assert!(matches!(
-                hub.publish_next(&mut runtime),
+                hub.publish_next(&mut runtime, 100),
                 WorkerPublishOutcome::Quarantined { .. }
             ));
         }
         hub.enqueue("bacnet", "still-bad", point("bacnet", 9, 2000))
             .unwrap();
         assert!(matches!(
-            hub.publish_next(&mut runtime),
+            hub.publish_next(&mut runtime, 100),
             WorkerPublishOutcome::QuarantineFull { .. }
         ));
         assert_eq!(hub.lane_stats("bacnet").unwrap().queued_items, 1);

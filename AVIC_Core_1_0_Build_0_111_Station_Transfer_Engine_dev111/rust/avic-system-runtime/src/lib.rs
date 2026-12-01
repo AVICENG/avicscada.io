@@ -4,6 +4,8 @@
 //! Modbus, MQTT, OPC UA, S7, KNX, point semantics, or field control.
 //! Protocol IPC remains an explicit, separately versioned contract.
 
+pub mod control_protocol;
+pub mod control_sync;
 pub mod driver_admission;
 mod epoch;
 pub mod host_control;
@@ -21,8 +23,18 @@ pub mod point_quality_policy;
 pub mod point_sequence_tracker;
 pub mod point_value_v2;
 mod process_host;
+pub mod session_auth;
+pub mod session_handshake;
+pub mod startup_grace;
 pub mod station_ingress;
 pub mod station_runtime;
+pub mod station_runtime_node;
+pub mod station_control_service;
+pub mod station_control_handshake;
+#[cfg(target_os = "linux")]
+pub mod station_control_uds;
+#[cfg(windows)]
+pub mod station_control_named_pipe;
 pub mod worker_contract;
 pub mod worker_ingress;
 #[cfg(windows)]
@@ -38,6 +50,7 @@ use lifecycle::{
     transition_allowed, WorkerGeneration, WorkerIdentity, WorkerLifecycleState, WorkerReady,
 };
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
+use crate::control_sync::ProcessIdentity;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
@@ -1886,6 +1899,37 @@ impl WorkerSupervisor {
             generation: worker.generation().value(),
             lifecycle_state: worker.lifecycle_state(),
         })
+    }
+
+    /// Return the process identity measured from the retained OS process
+    /// handle/kernel record. This value is the only permitted source for the
+    /// authenticated Station Runtime WorkerReady control frame.
+    pub fn runtime_process_identity(
+        &self,
+        id: &str,
+    ) -> Result<ProcessIdentity, SupervisorError> {
+        let worker = self
+            .workers
+            .get(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        if worker.lifecycle_state() != WorkerLifecycleState::Ready || !worker.started {
+            return Err(SupervisorError::HandshakeRejected(
+                "process identity is available only after Worker READY".to_owned(),
+            ));
+        }
+        let identity = worker.child.process_identity().map_err(SupervisorError::Wait)?;
+        if identity.pid != worker.child.id()
+            || !identity
+                .executable_sha256
+                .eq_ignore_ascii_case(&worker.spec.expected_executable_sha256)
+            || !process_host::verify_process_identity(&identity).unwrap_or(false)
+        {
+            return Err(SupervisorError::HandshakeRejected(
+                "live Worker process identity does not match the pinned launch descriptor"
+                    .to_owned(),
+            ));
+        }
+        Ok(identity)
     }
 
     /// Run one non-blocking watchdog cycle. The Supervisor daemon must call this

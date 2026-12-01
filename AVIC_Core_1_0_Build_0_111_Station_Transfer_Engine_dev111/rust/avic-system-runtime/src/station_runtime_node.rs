@@ -1,0 +1,185 @@
+//! Platform lifecycle wrapper for a Station Runtime Control endpoint.
+//!
+//! The Node starts the dedicated Runtime owner and exactly one platform control
+//! transport. It does not launch protocol Workers (Supervisor-only), read
+//! SecretStore, or claim that the Runtime Artifact/keys are production trusted.
+
+use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
+use crate::station_runtime::StationRuntime;
+use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+
+pub struct StationRuntimeNode {
+    shutdown: Arc<AtomicBool>,
+    endpoint_join: Option<JoinHandle<io::Result<()>>>,
+    service: Option<StationRuntimeControlService>,
+}
+
+impl StationRuntimeNode {
+    #[cfg(target_os = "linux")]
+    pub fn start_uds(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: crate::station_control_uds::StationControlUdsConfig,
+    ) -> io::Result<Self> {
+        let server = crate::station_control_uds::StationControlUdsServer::bind(config)?;
+        Self::start_endpoint(runtime, clock, move |client, shutdown| {
+            server.run(client, shutdown)
+        })
+    }
+
+    #[cfg(windows)]
+    pub fn start_named_pipe(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: crate::station_control_named_pipe::StationControlNamedPipeConfig,
+    ) -> io::Result<Self> {
+        let server = crate::station_control_named_pipe::StationControlNamedPipeServer::bind(config)?;
+        Self::start_endpoint(runtime, clock, move |client, shutdown| {
+            server.run(client, shutdown)
+        })
+    }
+
+    fn start_endpoint<F>(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        serve: F,
+    ) -> io::Result<Self>
+    where
+        F: FnOnce(
+                crate::station_control_service::StationRuntimeControlClient,
+                Arc<AtomicBool>,
+            ) -> io::Result<()>
+            + Send
+            + 'static,
+    {
+        let service = StationRuntimeControlService::start(runtime, clock)?;
+        let client = service.client();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let thread_shutdown = Arc::clone(&shutdown);
+        let endpoint_join = match thread::Builder::new()
+            .name("avic-station-runtime-endpoint".to_owned())
+            .spawn(move || serve(client, thread_shutdown))
+        {
+            Ok(join) => join,
+            Err(error) => {
+                let _ = service.shutdown();
+                return Err(error);
+            }
+        };
+        Ok(Self {
+            shutdown,
+            endpoint_join: Some(endpoint_join),
+            service: Some(service),
+        })
+    }
+
+    pub fn shutdown(mut self) -> io::Result<()> {
+        self.stop_inner()
+    }
+
+    fn stop_inner(&mut self) -> io::Result<()> {
+        self.shutdown.store(true, Ordering::Release);
+        let mut first_error = None;
+        if let Some(endpoint) = self.endpoint_join.take() {
+            match endpoint.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => first_error = Some(error),
+                Err(_) => {
+                    first_error = Some(io::Error::other("Station Runtime endpoint thread panicked"));
+                }
+            }
+        }
+        if let Some(service) = self.service.take() {
+            if service.shutdown().is_err() && first_error.is_none() {
+                first_error = Some(io::Error::other("Station Runtime owner thread panicked"));
+            }
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for StationRuntimeNode {
+    fn drop(&mut self) {
+        let _ = self.stop_inner();
+    }
+}
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use super::*;
+    use crate::station_control_uds::{
+        StationControlUdsConfig, StationUdsPeerCredentials,
+    };
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn node_starts_and_stops_separate_uds_endpoint_and_runtime_owner() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "avic-station-node-test-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let gid = unsafe { libc::getegid() };
+        let config = StationControlUdsConfig {
+            socket_path: directory.join("station-control.sock"),
+            host_uid: uid,
+            allowed_peers: vec![StationUdsPeerCredentials { uid, gid }],
+            connection_workers: 1,
+            request_timeout: std::time::Duration::from_secs(2),
+        };
+        let mut runtime = StationRuntime::new("station-node-test", 1).unwrap();
+        runtime.start().unwrap();
+        let node = StationRuntimeNode::start_uds(
+            runtime,
+            StationMonotonicClock::new(),
+            config,
+        )
+        .unwrap();
+        node.shutdown().unwrap();
+        assert!(!directory.join("station-control.sock").exists());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use crate::station_control_named_pipe::StationControlNamedPipeConfig;
+
+    #[test]
+    fn node_starts_and_stops_separate_named_pipe_endpoint_and_runtime_owner() {
+        let sid = crate::station_control_named_pipe::current_process_sid().unwrap();
+        let config = StationControlNamedPipeConfig {
+            pipe_name: format!(
+                r"\\.\pipe\avic-station-control-node-test-{}",
+                std::process::id()
+            ),
+            host_sid: sid.clone(),
+            allowed_client_sids: vec![sid],
+            connection_workers: 1,
+            request_timeout: std::time::Duration::from_secs(2),
+        };
+        let mut runtime = StationRuntime::new("station-node-test", 1).unwrap();
+        runtime.start().unwrap();
+        let node = StationRuntimeNode::start_named_pipe(
+            runtime,
+            StationMonotonicClock::new(),
+            config,
+        )
+        .unwrap();
+        node.shutdown().unwrap();
+    }
+}
+

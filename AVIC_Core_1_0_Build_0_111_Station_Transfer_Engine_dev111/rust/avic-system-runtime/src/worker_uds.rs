@@ -10,12 +10,16 @@ use crate::worker_contract::{
     validate_worker_frame, WorkerFrameError, WorkerFrameHeader, WorkerFrameKind,
     WORKER_HEADER_SIZE, WORKER_MAX_PAYLOAD_BYTES,
 };
-use crate::worker_ingress::{WorkerIngressError, WorkerIngressHub, WorkerPoint};
+use crate::worker_ingress::{
+    TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerPoint,
+};
+use crate::station_runtime::StationRuntime;
 use crate::worker_payload::{decode_telemetry_batch, WorkerPayloadError};
 use crate::worker_session::{
     SequenceAcceptance, WorkerSequenceDiagnostics, WorkerSessionError, WorkerSessionGuard,
 };
-use crate::{WorkerLifecycleState, WorkerRuntimeBinding, WorkerSupervisor};
+#[cfg(test)]
+use crate::{WorkerLifecycleState, WorkerRuntimeBinding};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
@@ -41,9 +45,9 @@ pub enum WorkerUdsError {
     UnsupportedFrameKind,
     NotTelemetryBatch,
     WorkerNotReady,
+    BindingNotAdmitted,
     UnknownWorker(String),
     DuplicateWorker(String),
-    Supervisor(String),
     AcceptTimeout,
     Io(String),
     PeerCredentialsUnavailable,
@@ -237,9 +241,73 @@ impl WorkerUdsEndpoint {
         Ok((stream, actual, parsed, acceptance, frame))
     }
 
-    /// Atomically enqueue a complete telemetry batch and only then commit
-    /// its frame sequence. If any quota/identity check fails, the sequence is
-    /// not advanced, allowing the Worker to retry the same frame.
+    /// Production admission path: an opaque binding issued by Station
+    /// Runtime is revalidated before duplicate ACK or new-batch admission.
+    /// Runtime publication performs a second independent binding/lease check.
+    pub fn receive_and_enqueue_trusted(
+        &self,
+        hub: &mut WorkerIngressHub,
+        runtime: &mut StationRuntime,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+        receive_timestamp_ns: u64,
+        server_timestamp_ns: u64,
+    ) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, usize), WorkerUdsError> {
+        let _serial = self
+            .receive_lock
+            .lock()
+            .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
+        let (mut stream, peer, header, sequence, frame) = self.receive_one_unlocked()?;
+        if binding.worker_id() != self.worker_id
+            || binding.generation() != header.station_generation
+            || binding.process_identity().pid != peer.pid
+            || !crate::process_host::verify_process_start_token(binding.process_identity())
+                .unwrap_or(false)
+            || !runtime.validate_worker_ingress_binding(binding, now_monotonic_ms)
+        {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        if sequence.duplicate {
+            // Duplicate ACK is safe only after current lease/revoke validation.
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Ack, 0)?;
+            return Ok((peer, header, sequence, 0));
+        }
+        let decoded = match decode_telemetry_batch(
+            &frame[WORKER_HEADER_SIZE..],
+            &self.source_id,
+            header.station_generation,
+            receive_timestamp_ns,
+            server_timestamp_ns,
+        ) {
+            Ok(value) => value,
+            Err(error) => {
+                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                return Err(WorkerUdsError::Payload(error));
+            }
+        };
+        let count = decoded.len();
+        let items = decoded
+            .into_iter()
+            .map(|(point_id, point)| WorkerPoint { point_id, point })
+            .collect();
+        if let Err(error) = hub.enqueue_trusted_batch(binding, items) {
+            self.write_delivery_reply(
+                &mut stream,
+                &header,
+                WorkerFrameKind::Nack,
+                ingress_nack_code(&error),
+            )?;
+            return Err(WorkerUdsError::Ingress(error));
+        }
+        self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
+        self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Ack, 0)?;
+        Ok((peer, header, sequence, count))
+    }
+
+    /// Legacy unbound ingress. Do not use for production Worker admission;
+    /// production endpoints must call receive_and_enqueue_trusted.
+    #[cfg(test)]
     pub fn receive_and_enqueue(
         &self,
         hub: &mut WorkerIngressHub,
@@ -388,9 +456,9 @@ struct ActiveWorkerUdsEndpoint {
     generation: u64,
 }
 
-/// Single-owner registry that binds each telemetry UDS endpoint to the exact
-/// PID and generation currently owned by WorkerSupervisor. It never starts or
-/// stops processes; lifecycle remains exclusively owned by WorkerSupervisor.
+/// Single-owner registry that binds telemetry endpoints only to the exact
+/// process identity and Generation admitted by Station Runtime. It never
+/// starts or stops processes and does not access Supervisor process state.
 pub struct WorkerUdsEndpointManager {
     registrations: std::collections::BTreeMap<String, WorkerUdsRegistration>,
     endpoints: std::collections::BTreeMap<String, ActiveWorkerUdsEndpoint>,
@@ -447,9 +515,9 @@ impl WorkerUdsEndpointManager {
         Ok(())
     }
 
-    /// Reconcile one endpoint. An endpoint exists only while the Supervisor
-    /// reports READY and a live PID; PID or generation change forces close+rebind.
-    pub fn reconcile(
+    /// Test-only reconciliation helper for synthetic Supervisor lifecycle fixtures.
+    #[cfg(test)]
+    fn reconcile(
         &mut self,
         binding: &WorkerRuntimeBinding,
     ) -> Result<WorkerUdsReconcileOutcome, WorkerUdsError> {
@@ -500,23 +568,36 @@ impl WorkerUdsEndpointManager {
         })
     }
 
-    /// Reconcile every registered endpoint from the Supervisor's current
-    /// process handles. Each Worker is handled independently.
-    pub fn reconcile_from_supervisor(
+    /// Reconcile endpoints solely from Station Runtime's authenticated
+    /// ACTIVE binding snapshot. Supervisor remains outside the telemetry path;
+    /// the process identity arrives through the control-plane lifecycle frame.
+    pub fn reconcile_from_runtime(
         &mut self,
-        supervisor: &mut WorkerSupervisor,
+        runtime: &StationRuntime,
+        now_monotonic_ms: u64,
     ) -> Vec<(String, Result<WorkerUdsReconcileOutcome, WorkerUdsError>)> {
         let worker_ids: Vec<String> = self.registrations.keys().cloned().collect();
         worker_ids
             .into_iter()
             .map(|worker_id| {
-                let result = match supervisor.runtime_binding(&worker_id) {
-                    Ok(binding) => self.reconcile(&binding),
-                    Err(error) => {
-                        // A failed status/identity query must never leave a stale
-                        // endpoint accepting telemetry from a possibly reused PID.
+                let result = match runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms) {
+                    Some(binding) => {
+                        if !crate::process_host::verify_process_identity(binding.process_identity())
+                            .unwrap_or(false)
+                        {
+                            self.deactivate(&worker_id);
+                            Err(WorkerUdsError::BindingNotAdmitted)
+                        } else {
+                            self.reconcile_active(
+                                &worker_id,
+                                binding.process_identity().pid,
+                                binding.generation(),
+                            )
+                        }
+                    }
+                    None => {
                         self.deactivate(&worker_id);
-                        Err(WorkerUdsError::Supervisor(error.to_string()))
+                        Ok(WorkerUdsReconcileOutcome::Inactive)
                     }
                 };
                 (worker_id, result)
@@ -524,10 +605,56 @@ impl WorkerUdsEndpointManager {
             .collect()
     }
 
+    fn reconcile_active(
+        &mut self,
+        worker_id: &str,
+        pid: u32,
+        generation: u64,
+    ) -> Result<WorkerUdsReconcileOutcome, WorkerUdsError> {
+        let registration = self
+            .registrations
+            .get(worker_id)
+            .ok_or_else(|| WorkerUdsError::UnknownWorker(worker_id.to_owned()))?;
+        if pid == 0 || generation == 0 {
+            self.deactivate(worker_id);
+            return Ok(WorkerUdsReconcileOutcome::Inactive);
+        }
+        if let Some(current) = self.endpoints.get(worker_id) {
+            if current.pid == pid && current.generation == generation {
+                return Ok(WorkerUdsReconcileOutcome::Unchanged);
+            }
+        }
+        let was_active = self.endpoints.remove(worker_id).is_some();
+        let expected_peer = PeerIdentity {
+            pid,
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let endpoint = WorkerUdsEndpoint::bind(
+            &registration.path,
+            worker_id.to_owned(),
+            registration.source_id.clone(),
+            expected_peer,
+            generation,
+            registration.io_timeout,
+        )?;
+        self.endpoints.insert(
+            worker_id.to_owned(),
+            ActiveWorkerUdsEndpoint { endpoint, pid, generation },
+        );
+        Ok(if was_active {
+            WorkerUdsReconcileOutcome::Rebound
+        } else {
+            WorkerUdsReconcileOutcome::Bound
+        })
+    }
+
     pub fn receive_and_enqueue(
         &self,
         worker_id: &str,
         hub: &mut WorkerIngressHub,
+        runtime: &mut StationRuntime,
+        now_monotonic_ms: u64,
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
     ) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, usize), WorkerUdsError> {
@@ -535,9 +662,22 @@ impl WorkerUdsEndpointManager {
             .endpoints
             .get(worker_id)
             .ok_or(WorkerUdsError::WorkerNotReady)?;
-        active
-            .endpoint
-            .receive_and_enqueue(hub, receive_timestamp_ns, server_timestamp_ns)
+        let binding = runtime
+            .active_worker_ingress_binding(worker_id, now_monotonic_ms)
+            .ok_or(WorkerUdsError::BindingNotAdmitted)?;
+        if binding.process_identity().pid != active.pid
+            || binding.generation() != active.generation
+        {
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        active.endpoint.receive_and_enqueue_trusted(
+            hub,
+            runtime,
+            &binding,
+            now_monotonic_ms,
+            receive_timestamp_ns,
+            server_timestamp_ns,
+        )
     }
 
     /// Synchronously remove one endpoint before a Worker stop/restart operation.
@@ -756,18 +896,15 @@ mod tests {
         assert_eq!(count, 1);
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
         runtime.start().unwrap();
-        assert_eq!(
-            hub.publish_next(&mut runtime),
-            WorkerPublishOutcome::Published {
-                worker_id: "bacnet-a".into()
-            }
-        );
-        let point = runtime.point_snapshot("ahu.supply_temp").unwrap();
-        assert_eq!(point.source_id, "trusted:bacnet-site-a");
-        assert_eq!(point.generation, 1);
-        assert_eq!(point.receive_timestamp_ns, 100);
-        assert_eq!(point.server_timestamp_ns, 101);
-        assert_eq!(point.quality, PointQuality::Good);
+        assert!(matches!(
+            hub.publish_next(&mut runtime, 100),
+            crate::worker_ingress::WorkerPublishOutcome::Quarantined {
+                worker_id,
+                error: crate::station_runtime::PointPublishError::SessionNotAdmitted,
+            } if worker_id == "bacnet-a"
+        ));
+        assert!(runtime.point_snapshot("ahu.supply_temp").is_none());
+        assert_eq!(hub.stats().quarantined_items, 1);
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -924,11 +1061,12 @@ mod tests {
         );
         assert!(path.exists());
 
-        let mut supervisor = WorkerSupervisor::new();
-        let results = manager.reconcile_from_supervisor(&mut supervisor);
+        let mut runtime = StationRuntime::new("test-station", 1).unwrap();
+        runtime.start().unwrap();
+        let results = manager.reconcile_from_runtime(&runtime, 0);
         assert!(matches!(
             results.as_slice(),
-            [(_, Err(WorkerUdsError::Supervisor(_)))]
+            [(_, Ok(WorkerUdsReconcileOutcome::Inactive))]
         ));
         assert_eq!(manager.active_binding("bacnet-fail-closed"), None);
         assert!(!path.exists());
@@ -1317,18 +1455,15 @@ mod tests {
 
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
         runtime.start().unwrap();
-        assert_eq!(
-            hub.publish_next(&mut runtime),
-            WorkerPublishOutcome::Published {
-                worker_id: "bacnet-a".into()
-            }
-        );
-        let point = runtime.point_snapshot("ahu.supply_temp").unwrap();
-        assert_eq!(point.source_id, "trusted:bacnet-site-a");
-        assert_eq!(point.generation, 1);
-        assert_eq!(point.receive_timestamp_ns, 100);
-        assert_eq!(point.server_timestamp_ns, 101);
-        assert_eq!(point.quality, PointQuality::Good);
+        assert!(matches!(
+            hub.publish_next(&mut runtime, 100),
+            crate::worker_ingress::WorkerPublishOutcome::Quarantined {
+                worker_id,
+                error: crate::station_runtime::PointPublishError::SessionNotAdmitted,
+            } if worker_id == "bacnet-a"
+        ));
+        assert!(runtime.point_snapshot("ahu.supply_temp").is_none());
+        assert_eq!(hub.stats().quarantined_items, 1);
 
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();

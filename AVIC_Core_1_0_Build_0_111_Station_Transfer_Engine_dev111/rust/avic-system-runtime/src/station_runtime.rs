@@ -14,7 +14,22 @@ pub mod ingress_journal;
 #[path = "ingress_journal_store.rs"]
 pub mod ingress_journal_store;
 
+use crate::control_protocol::{
+    ControlEnvelope, ControlMessageType, ControlProtocolError, CONTROL_PROTOCOL_VERSION,
+};
+use crate::control_sync::{
+    BindingDescriptor, ControlBindingRegistry, ControlMessageAcceptance,
+    ControlMessageReplayGuard, ControlSyncError, ProcessIdentity,
+};
+use crate::worker_ingress::TrustedWorkerIngressBinding;
+use crate::point_value_v2::EffectiveQuality;
+use crate::session_auth::{SessionContext, SessionKeyMaterial};
+use crate::startup_grace::{
+    CommandAdmission, DependencyReadiness, StartupDependencyPolicy, StartupGraceCoordinator,
+    StartupGraceError,
+};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 /// Version of the canonical Point/Signal value envelope.
@@ -63,6 +78,92 @@ pub enum PointPublishError {
     UnsupportedSchemaVersion,
     StaleGeneration { expected: u64, received: u64 },
     StaleSequence { current: u64, received: u64 },
+    SessionNotAdmitted,
+    StartupReadinessRejected,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartupReadinessError {
+    NotConfigured,
+    InvalidRuntimeState(StationRuntimeState),
+    Policy(StartupGraceError),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RuntimeControlError {
+    InvalidRuntimeState(StationRuntimeState),
+    InvalidSessionContext,
+    UnknownSession(String),
+    CapabilityDigestMismatch,
+    WrongStation,
+    WrongGeneration,
+    InvalidPayload,
+    UnexpectedMessageDirection(ControlMessageType),
+    Frame(ControlProtocolError),
+    Binding(ControlSyncError),
+    MonotonicOverflow,
+}
+
+impl From<ControlProtocolError> for RuntimeControlError {
+    fn from(value: ControlProtocolError) -> Self {
+        Self::Frame(value)
+    }
+}
+
+impl From<ControlSyncError> for RuntimeControlError {
+    fn from(value: ControlSyncError) -> Self {
+        Self::Binding(value)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeControlOutcome {
+    BindingPrepared,
+    WorkerReady,
+    BindingActive,
+    LeaseRenewed,
+    BindingRevoking,
+    BindingRevoked,
+    Duplicate,
+}
+
+const REVOKED_CONTROL_TOMBSTONE_CAPACITY: usize = 256;
+
+#[derive(Debug)]
+struct RevokedControlTombstone {
+    key: SessionKeyMaterial,
+    sequence: u64,
+    message_id: [u8; 16],
+    canonical_digest: [u8; 32],
+    capability_digest: [u8; 32],
+    outbound_sequence: u64,
+}
+
+fn decode_process_identity(payload: &[u8]) -> Result<ProcessIdentity, RuntimeControlError> {
+    if payload.len() != 44 {
+        return Err(RuntimeControlError::InvalidPayload);
+    }
+    let pid = u32::from_be_bytes(
+        payload[0..4]
+            .try_into()
+            .map_err(|_| RuntimeControlError::InvalidPayload)?,
+    );
+    let start_token = u64::from_be_bytes(
+        payload[4..12]
+            .try_into()
+            .map_err(|_| RuntimeControlError::InvalidPayload)?,
+    );
+    let mut executable_sha256 = String::with_capacity(64);
+    for byte in &payload[12..44] {
+        use std::fmt::Write as _;
+        write!(&mut executable_sha256, "{byte:02x}")
+            .map_err(|_| RuntimeControlError::InvalidPayload)?;
+    }
+    Ok(ProcessIdentity {
+        pid,
+        start_token,
+        executable_sha256,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,6 +178,7 @@ pub enum RuntimeTransitionError {
         current: u64,
         requested: u64,
     },
+    BindingsStillOwned,
 }
 
 /// Single-writer Point/Signal state owned by one Station Runtime instance.
@@ -87,6 +189,22 @@ pub struct StationRuntime {
     generation: u64,
     state: StationRuntimeState,
     points: BTreeMap<String, PointValue>,
+    /// Runtime-owned binding admission state; Supervisor owns process lifecycle.
+    control_bindings: ControlBindingRegistry,
+    /// Per-dependency warm-up policy compiled from the active Artifact manifest.
+    startup_readiness: Option<StartupGraceCoordinator>,
+    /// Session keys exist only after a completed mutual handshake.
+    control_session_keys: BTreeMap<String, SessionKeyMaterial>,
+    /// Trusted Artifact capability digest for each pending/active control session.
+    control_capability_digests: BTreeMap<String, [u8; 32]>,
+    /// Per-session idempotency and strict in-order control message admission.
+    control_replay_guards: BTreeMap<String, ControlMessageReplayGuard>,
+    /// Independent Runtime → Supervisor response sequence per control session.
+    control_outbound_sequences: BTreeMap<String, u64>,
+    /// Terminal revocation receipts allow exact retry after a lost final ACK,
+    /// without permitting any further lifecycle mutation under the old session.
+    revoked_control_tombstones: BTreeMap<String, RevokedControlTombstone>,
+    revoked_control_order: std::collections::VecDeque<String>,
 }
 
 impl StationRuntime {
@@ -106,6 +224,14 @@ impl StationRuntime {
             generation,
             state: StationRuntimeState::Prepared,
             points: BTreeMap::new(),
+            control_bindings: ControlBindingRegistry::new(),
+            startup_readiness: None,
+            control_session_keys: BTreeMap::new(),
+            control_capability_digests: BTreeMap::new(),
+            control_replay_guards: BTreeMap::new(),
+            control_outbound_sequences: BTreeMap::new(),
+            revoked_control_tombstones: BTreeMap::new(),
+            revoked_control_order: std::collections::VecDeque::new(),
         })
     }
 
@@ -174,23 +300,506 @@ impl StationRuntime {
                 requested: generation,
             });
         }
+        if self.control_bindings.has_unreleased_bindings()
+            || !self.control_session_keys.is_empty()
+            || !self.control_replay_guards.is_empty()
+        {
+            return Err(RuntimeTransitionError::BindingsStillOwned);
+        }
         self.generation = generation;
         self.points.clear();
+        // A new Artifact Generation must load its own signed dependency policy.
+        self.startup_readiness = None;
         self.state = StationRuntimeState::Prepared;
+        Ok(())
+    }
+
+    /// Resolve the unique live control binding for a Worker in this Station
+    /// Generation. Transport adapters may use this to bind an endpoint, but
+    /// MUST revalidate the lease before every enqueue and before publication.
+    pub fn active_worker_ingress_binding(
+        &self,
+        worker_id: &str,
+        now_monotonic_ms: u64,
+    ) -> Option<TrustedWorkerIngressBinding> {
+        if self.state != StationRuntimeState::Running {
+            return None;
+        }
+        let binding = self
+            .control_bindings
+            .active_binding_for_worker(worker_id, now_monotonic_ms)?;
+        if binding.descriptor.station_id != self.station_id
+            || binding.descriptor.generation != self.generation
+        {
+            return None;
+        }
+        TrustedWorkerIngressBinding::from_active_snapshot(&binding, now_monotonic_ms)
+    }
+
+    /// Revalidate an opaque ingress binding at the transport admission point.
+    /// This checks the current Runtime registry, exact process identity, Station
+    /// Generation and live lease; a previously issued token is never sufficient
+    /// authority on its own.
+    pub fn validate_worker_ingress_binding(
+        &mut self,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+    ) -> bool {
+        if self.state != StationRuntimeState::Running
+            || binding.generation() != self.generation
+        {
+            return false;
+        }
+        let Some(snapshot) = self.control_bindings.snapshot(binding.session_id()) else {
+            return false;
+        };
+        if snapshot.state != crate::control_sync::BindingState::Active
+            || snapshot.descriptor.station_id != self.station_id
+            || snapshot.descriptor.worker_id != binding.worker_id()
+            || snapshot.descriptor.generation != binding.generation()
+            || snapshot.descriptor.epoch != binding.epoch()
+            || snapshot.process_identity.as_ref() != Some(binding.process_identity())
+            || snapshot.authenticated_key_id.is_none()
+        {
+            return false;
+        }
+        self.control_bindings.admits(
+            binding.session_id(),
+            binding.worker_id(),
+            binding.generation(),
+            binding.epoch(),
+            now_monotonic_ms,
+        )
+    }
+
+    /// Mutable access is intended only for the single Station Runtime control
+    /// owner. It is not exposed through telemetry IPC or Python Core.
+    pub fn control_bindings_mut(&mut self) -> &mut ControlBindingRegistry {
+        &mut self.control_bindings
+    }
+
+    /// Register a session key only after the pre-session mutual handshake has
+    /// completed and the caller has supplied the capability digest from the
+    /// trusted Artifact/Binding manifest.
+    pub fn register_control_session_key(
+        &mut self,
+        key: SessionKeyMaterial,
+        expected_context: &SessionContext,
+        expected_capability_digest: [u8; 32],
+    ) -> Result<(), RuntimeControlError> {
+        if !matches!(
+            self.state,
+            StationRuntimeState::Prepared | StationRuntimeState::Running
+        ) {
+            return Err(RuntimeControlError::InvalidRuntimeState(self.state));
+        }
+        expected_context
+            .validate()
+            .map_err(|_| RuntimeControlError::InvalidSessionContext)?;
+        if key.context() != expected_context
+            || expected_context.station_id != self.station_id
+            || expected_context.generation != self.generation
+        {
+            return Err(RuntimeControlError::InvalidSessionContext);
+        }
+        if expected_capability_digest.iter().all(|byte| *byte == 0) {
+            return Err(RuntimeControlError::CapabilityDigestMismatch);
+        }
+        let session_id = expected_context.session_id.clone();
+        if self.control_session_keys.contains_key(&session_id) {
+            return Err(RuntimeControlError::InvalidSessionContext);
+        }
+        let guard = ControlMessageReplayGuard::new(4096)?;
+        self.control_session_keys.insert(session_id.clone(), key);
+        self.control_capability_digests
+            .insert(session_id.clone(), expected_capability_digest);
+        self.control_replay_guards.insert(session_id.clone(), guard);
+        self.control_outbound_sequences.insert(session_id, 0);
+        Ok(())
+    }
+
+    /// Apply one Supervisor → Station Runtime lifecycle frame. The channel is
+    /// control-plane only: telemetry and physical commands never pass through it.
+    pub fn apply_supervisor_control_frame(
+        &mut self,
+        session_id: &str,
+        frame: &[u8],
+        now_monotonic_ms: u64,
+    ) -> Result<RuntimeControlOutcome, RuntimeControlError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(RuntimeControlError::InvalidRuntimeState(self.state));
+        }
+        let now_monotonic_ns = now_monotonic_ms
+            .checked_mul(1_000_000)
+            .ok_or(RuntimeControlError::MonotonicOverflow)?;
+        if let Some(tombstone) = self.revoked_control_tombstones.get(session_id) {
+            let envelope =
+                ControlEnvelope::decode_authenticated(frame, &tombstone.key, now_monotonic_ns)?;
+            let canonical_digest: [u8; 32] = Sha256::digest(frame).into();
+            if envelope.message_type == ControlMessageType::BindingRevoked
+                && envelope.sequence == tombstone.sequence
+                && envelope.message_id == tombstone.message_id
+                && canonical_digest == tombstone.canonical_digest
+            {
+                return Ok(RuntimeControlOutcome::Duplicate);
+            }
+            return Err(RuntimeControlError::UnknownSession(session_id.to_owned()));
+        }
+        let envelope = {
+            let key = self
+                .control_session_keys
+                .get(session_id)
+                .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+            ControlEnvelope::decode_authenticated(frame, key, now_monotonic_ns)?
+        };
+        if envelope.session_id != session_id {
+            return Err(RuntimeControlError::InvalidSessionContext);
+        }
+        if envelope.station_id != self.station_id {
+            return Err(RuntimeControlError::WrongStation);
+        }
+        if envelope.generation != self.generation {
+            return Err(RuntimeControlError::WrongGeneration);
+        }
+        let expected_capability_digest = self
+            .control_capability_digests
+            .get(session_id)
+            .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+        if &envelope.capability_digest != expected_capability_digest {
+            return Err(RuntimeControlError::CapabilityDigestMismatch);
+        }
+
+        let canonical_digest: [u8; 32] = Sha256::digest(frame).into();
+        let classification = self
+            .control_replay_guards
+            .get(session_id)
+            .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?
+            .classify(envelope.sequence, envelope.message_id, canonical_digest)?;
+        if classification == ControlMessageAcceptance::Duplicate {
+            return Ok(RuntimeControlOutcome::Duplicate);
+        }
+
+        let mut remove_session = false;
+        let outcome = match envelope.message_type {
+            ControlMessageType::PrepareBinding => {
+                if envelope.payload.len() != 8 {
+                    return Err(RuntimeControlError::InvalidPayload);
+                }
+                let lease_duration_ms = u64::from_be_bytes(
+                    envelope.payload[..8]
+                        .try_into()
+                        .map_err(|_| RuntimeControlError::InvalidPayload)?,
+                );
+                let descriptor = BindingDescriptor {
+                    station_id: envelope.station_id.clone(),
+                    worker_id: envelope.worker_id.clone(),
+                    driver_instance_id: envelope.driver_instance_id.clone(),
+                    artifact_id: envelope.artifact_id.clone(),
+                    capability_digest: envelope.capability_digest,
+                    generation: envelope.generation,
+                    epoch: envelope.epoch,
+                    session_id: envelope.session_id.clone(),
+                    control_revision: envelope.control_revision,
+                    protocol_version: CONTROL_PROTOCOL_VERSION,
+                    lease_duration_ms,
+                };
+                self.control_bindings.prepare(descriptor)?;
+                let key = self
+                    .control_session_keys
+                    .get(session_id)
+                    .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+                self.control_bindings
+                    .authenticate_session_key(session_id, key)?;
+                RuntimeControlOutcome::BindingPrepared
+            }
+            ControlMessageType::WorkerReady => {
+                let identity = decode_process_identity(&envelope.payload)?;
+                self.control_bindings
+                    .process_started(session_id, identity.clone())?;
+                self.control_bindings.worker_ready(session_id, &identity)?;
+                RuntimeControlOutcome::WorkerReady
+            }
+            ControlMessageType::ActivateBinding => {
+                if !envelope.payload.is_empty() {
+                    return Err(RuntimeControlError::InvalidPayload);
+                }
+                self.control_bindings
+                    .activate(session_id, now_monotonic_ms)?;
+                RuntimeControlOutcome::BindingActive
+            }
+            ControlMessageType::RenewBinding => {
+                if !envelope.payload.is_empty() {
+                    return Err(RuntimeControlError::InvalidPayload);
+                }
+                self.control_bindings.renew_lease(
+                    session_id,
+                    envelope.sequence,
+                    now_monotonic_ms,
+                )?;
+                RuntimeControlOutcome::LeaseRenewed
+            }
+            ControlMessageType::RevokeBinding => {
+                if !envelope.payload.is_empty() {
+                    return Err(RuntimeControlError::InvalidPayload);
+                }
+                self.control_bindings.revoke(session_id)?;
+                RuntimeControlOutcome::BindingRevoking
+            }
+            ControlMessageType::BindingRevoked => {
+                let identity = decode_process_identity(&envelope.payload)?;
+                self.control_bindings
+                    .confirm_process_reaped(session_id, &identity)?;
+                remove_session = true;
+                RuntimeControlOutcome::BindingRevoked
+            }
+            message_type => {
+                return Err(RuntimeControlError::UnexpectedMessageDirection(
+                    message_type,
+                ));
+            }
+        };
+
+        self.control_replay_guards
+            .get_mut(session_id)
+            .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?
+            .record(envelope.sequence, envelope.message_id, canonical_digest)?;
+        if remove_session {
+            let key = self
+                .control_session_keys
+                .remove(session_id)
+                .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+            let capability_digest = self
+                .control_capability_digests
+                .remove(session_id)
+                .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+            self.control_replay_guards.remove(session_id);
+            let outbound_sequence = self.control_outbound_sequences.remove(session_id).unwrap_or(0);
+            if self.revoked_control_order.len() == REVOKED_CONTROL_TOMBSTONE_CAPACITY {
+                if let Some(expired_session) = self.revoked_control_order.pop_front() {
+                    self.revoked_control_tombstones.remove(&expired_session);
+                }
+            }
+            self.revoked_control_order.push_back(session_id.to_owned());
+            self.revoked_control_tombstones.insert(
+                session_id.to_owned(),
+                RevokedControlTombstone {
+                    key,
+                    sequence: envelope.sequence,
+                    message_id: envelope.message_id,
+                    canonical_digest,
+                    capability_digest,
+                    outbound_sequence,
+                },
+            );
+        }
+        Ok(outcome)
+    }
+
+    /// Produce a signed Runtime → Supervisor acknowledgement correlated to
+    /// the exact inbound control message. The Runtime response sequence is
+    /// independent from the Supervisor request sequence.
+    fn encode_supervisor_control_reply(
+        &mut self,
+        session_id: &str,
+        request_frame: &[u8],
+        now_monotonic_ns: u64,
+        response_ttl_ns: u64,
+    ) -> Result<Vec<u8>, RuntimeControlError> {
+        if response_ttl_ns == 0 {
+            return Err(RuntimeControlError::InvalidPayload);
+        }
+        let (request, capability_digest) = if let Some(key) =
+            self.control_session_keys.get(session_id)
+        {
+            let request =
+                ControlEnvelope::decode_authenticated(request_frame, key, now_monotonic_ns)?;
+            let digest = *self
+                .control_capability_digests
+                .get(session_id)
+                .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+            (request, digest)
+        } else if let Some(tombstone) = self.revoked_control_tombstones.get(session_id) {
+            let request = ControlEnvelope::decode_authenticated(
+                request_frame,
+                &tombstone.key,
+                now_monotonic_ns,
+            )?;
+            (request, tombstone.capability_digest)
+        } else {
+            return Err(RuntimeControlError::UnknownSession(session_id.to_owned()));
+        };
+        if request.session_id != session_id
+            || request.station_id != self.station_id
+            || request.generation == 0
+            || request.capability_digest != capability_digest
+        {
+            return Err(RuntimeControlError::InvalidSessionContext);
+        }
+        let response_type = match request.message_type {
+            ControlMessageType::PrepareBinding => ControlMessageType::BindingPrepared,
+            ControlMessageType::WorkerReady => ControlMessageType::WorkerReadyAccepted,
+            ControlMessageType::ActivateBinding => ControlMessageType::BindingActive,
+            ControlMessageType::RenewBinding => ControlMessageType::LeaseRenewed,
+            ControlMessageType::RevokeBinding => ControlMessageType::BindingRevoking,
+            ControlMessageType::BindingRevoked => ControlMessageType::BindingRevoked,
+            message_type => {
+                return Err(RuntimeControlError::UnexpectedMessageDirection(message_type));
+            }
+        };
+        let sequence = if self.control_session_keys.contains_key(session_id) {
+            let next = self
+                .control_outbound_sequences
+                .get_mut(session_id)
+                .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+            *next = next
+                .checked_add(1)
+                .ok_or(RuntimeControlError::MonotonicOverflow)?;
+            *next
+        } else {
+            let tombstone = self
+                .revoked_control_tombstones
+                .get_mut(session_id)
+                .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+            tombstone.outbound_sequence = tombstone
+                .outbound_sequence
+                .checked_add(1)
+                .ok_or(RuntimeControlError::MonotonicOverflow)?;
+            tombstone.outbound_sequence
+        };
+        let now_deadline = now_monotonic_ns
+            .checked_add(response_ttl_ns)
+            .ok_or(RuntimeControlError::MonotonicOverflow)?;
+        let mut message_id = [0u8; 16];
+        let nonce = crate::session_auth::generate_nonce()
+            .map_err(|_| RuntimeControlError::InvalidSessionContext)?;
+        message_id.copy_from_slice(&nonce[..16]);
+        let response = ControlEnvelope {
+            message_type: response_type,
+            message_id,
+            correlation_id: request.message_id,
+            control_revision: request.control_revision,
+            sequence,
+            deadline_monotonic_ns: now_deadline,
+            station_id: request.station_id,
+            worker_id: request.worker_id,
+            driver_instance_id: request.driver_instance_id,
+            artifact_id: request.artifact_id,
+            generation: request.generation,
+            epoch: request.epoch,
+            session_id: request.session_id,
+            key_id: if let Some(key) = self.control_session_keys.get(session_id) {
+                key.key_id().to_owned()
+            } else {
+                self.revoked_control_tombstones
+                    .get(session_id)
+                    .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?
+                    .key
+                    .key_id()
+                    .to_owned()
+            },
+            capability_digest,
+            payload: Vec::new(),
+        };
+        if let Some(key) = self.control_session_keys.get(session_id) {
+            Ok(response.encode_authenticated(key)?)
+        } else {
+            let tombstone = self
+                .revoked_control_tombstones
+                .get(session_id)
+                .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+            Ok(response.encode_authenticated(&tombstone.key)?)
+        }
+    }
+
+    /// Apply a Supervisor lifecycle frame and return its authenticated response
+    /// in one call. The caller writes the response only after this method succeeds.
+    pub fn apply_supervisor_control_frame_with_reply(
+        &mut self,
+        session_id: &str,
+        frame: &[u8],
+        now_monotonic_ms: u64,
+        response_ttl_ns: u64,
+    ) -> Result<(RuntimeControlOutcome, Vec<u8>), RuntimeControlError> {
+        let outcome = self.apply_supervisor_control_frame(session_id, frame, now_monotonic_ms)?;
+        let now_monotonic_ns = now_monotonic_ms
+            .checked_mul(1_000_000)
+            .ok_or(RuntimeControlError::MonotonicOverflow)?;
+        let response = self.encode_supervisor_control_reply(
+            session_id,
+            frame,
+            now_monotonic_ns,
+            response_ttl_ns,
+        )?;
+        Ok((outcome, response))
+    }
+
+    /// Publish only when the control-plane binding admits this exact Worker,
+    /// Generation, Epoch and live lease. Frame sequence validation remains the
+    /// responsibility of WorkerSessionGuard at the transport boundary.
+    pub fn publish_point_from_binding(
+        &mut self,
+        session_id: &str,
+        worker_id: &str,
+        epoch: u64,
+        now_monotonic_ms: u64,
+        point_id: impl Into<String>,
+        point: PointValue,
+    ) -> Result<(), PointPublishError> {
+        if !self.control_bindings.admits(
+            session_id,
+            worker_id,
+            point.generation,
+            epoch,
+            now_monotonic_ms,
+        ) {
+            return Err(PointPublishError::SessionNotAdmitted);
+        }
+        let point_id = point_id.into();
+        self.validate_point(&point_id, &point)?;
+        let now_monotonic_ns = now_monotonic_ms
+            .checked_mul(1_000_000)
+            .ok_or(PointPublishError::StartupReadinessRejected)?;
+        if let Some(readiness) = self.startup_readiness.as_mut() {
+            // Only dependencies explicitly declared by this Artifact participate.
+            if readiness.dependency_readiness(&point_id).is_ok() {
+                let quality = match point.quality {
+                    PointQuality::Good => EffectiveQuality::Good,
+                    PointQuality::Uncertain => EffectiveQuality::Uncertain,
+                    PointQuality::Bad => EffectiveQuality::Bad,
+                    PointQuality::CommLost => EffectiveQuality::CommLost,
+                };
+                readiness
+                    .observe_sample(
+                        &point_id,
+                        point.generation,
+                        quality,
+                        now_monotonic_ns,
+                        now_monotonic_ns,
+                    )
+                    .map_err(|_| PointPublishError::StartupReadinessRejected)?;
+            }
+        }
+        self.points.insert(point_id, point);
         Ok(())
     }
 
     /// Accept a value only from the active generation and only if its sequence
     /// advances the current value for that point. No timestamp is synthesized.
-    pub fn publish_point(
+    fn publish_point(
         &mut self,
         point_id: impl Into<String>,
         point: PointValue,
     ) -> Result<(), PointPublishError> {
+        let point_id = point_id.into();
+        self.validate_point(&point_id, &point)?;
+        self.points.insert(point_id, point);
+        Ok(())
+    }
+
+    fn validate_point(&self, point_id: &str, point: &PointValue) -> Result<(), PointPublishError> {
         if self.state != StationRuntimeState::Running {
             return Err(PointPublishError::RuntimeNotRunning);
         }
-        let point_id = point_id.into();
         if point_id.trim().is_empty() {
             return Err(PointPublishError::InvalidPointId);
         }
@@ -206,7 +815,7 @@ impl StationRuntime {
                 received: point.generation,
             });
         }
-        if let Some(current) = self.points.get(&point_id) {
+        if let Some(current) = self.points.get(point_id) {
             if point.sequence <= current.sequence {
                 return Err(PointPublishError::StaleSequence {
                     current: current.sequence,
@@ -214,8 +823,65 @@ impl StationRuntime {
                 });
             }
         }
-        self.points.insert(point_id, point);
         Ok(())
+    }
+
+    /// Load the signed Artifact's dependency policies before Runtime start.
+    /// Policy is Generation-scoped and is discarded on every Generation change.
+    pub fn configure_startup_readiness(
+        &mut self,
+        policies: impl IntoIterator<Item = StartupDependencyPolicy>,
+        now_monotonic_ns: u64,
+    ) -> Result<(), StartupReadinessError> {
+        if self.state != StationRuntimeState::Prepared {
+            return Err(StartupReadinessError::InvalidRuntimeState(self.state));
+        }
+        let coordinator = StartupGraceCoordinator::new(self.generation, now_monotonic_ns, policies)
+            .map_err(StartupReadinessError::Policy)?;
+        self.startup_readiness = Some(coordinator);
+        Ok(())
+    }
+
+    /// Advance per-dependency startup/freshness deadlines using monotonic time.
+    pub fn tick_startup_readiness(
+        &mut self,
+        now_monotonic_ns: u64,
+    ) -> Result<(), StartupReadinessError> {
+        self.startup_readiness
+            .as_mut()
+            .ok_or(StartupReadinessError::NotConfigured)?
+            .tick(now_monotonic_ns)
+            .map_err(StartupReadinessError::Policy)
+    }
+
+    pub fn dependency_readiness(
+        &self,
+        dependency_id: &str,
+    ) -> Result<DependencyReadiness, StartupReadinessError> {
+        self.startup_readiness
+            .as_ref()
+            .ok_or(StartupReadinessError::NotConfigured)?
+            .dependency_readiness(dependency_id)
+            .map_err(StartupReadinessError::Policy)
+    }
+
+    /// Command Engine integration point: every command must supply its exact
+    /// dependency set; no deferred command queue is created by Startup Grace.
+    pub fn command_dependency_admission(
+        &mut self,
+        dependency_ids: &[String],
+        now_monotonic_ns: u64,
+    ) -> Result<CommandAdmission, StartupReadinessError> {
+        let readiness = self
+            .startup_readiness
+            .as_mut()
+            .ok_or(StartupReadinessError::NotConfigured)?;
+        readiness
+            .tick(now_monotonic_ns)
+            .map_err(StartupReadinessError::Policy)?;
+        readiness
+            .command_admission(dependency_ids)
+            .map_err(StartupReadinessError::Policy)
     }
 
     pub fn point_snapshot(&self, point_id: &str) -> Option<PointValue> {
@@ -321,6 +987,89 @@ mod tests {
     }
 
     #[test]
+    fn generation_switch_waits_for_worker_binding_revoke_and_process_reap() {
+        use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+        use crate::session_auth::{
+            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+        };
+
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime.start().unwrap();
+        let descriptor = BindingDescriptor {
+            station_id: "station-a".into(),
+            worker_id: "worker-a".into(),
+            driver_instance_id: "bacnet-segment-a".into(),
+            artifact_id: "artifact-42".into(),
+            capability_digest: [0x33; 32],
+            generation: 42,
+            epoch: 7,
+            session_id: "session-7".into(),
+            control_revision: 1,
+            protocol_version: 1,
+            lease_duration_ms: 1_000,
+        };
+        let identity = ProcessIdentity {
+            pid: 1234,
+            start_token: 88,
+            executable_sha256: "b".repeat(64),
+        };
+        let context = SessionContext {
+            station_id: descriptor.station_id.clone(),
+            worker_id: descriptor.worker_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(),
+            artifact_id: descriptor.artifact_id.clone(),
+            generation: descriptor.generation,
+            epoch: descriptor.epoch,
+            session_id: descriptor.session_id.clone(),
+            control_revision: descriptor.control_revision,
+            protocol_version: descriptor.protocol_version,
+        };
+        let secret = [0x5a; 32];
+        let supervisor_nonce = [0x11; 32];
+        let runtime_nonce = [0x22; 32];
+        let proof = create_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+        )
+        .unwrap();
+        let verified = verify_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+            &proof,
+        )
+        .unwrap();
+        let bindings = runtime.control_bindings_mut();
+        bindings.prepare(descriptor).unwrap();
+        bindings
+            .authenticate_session("session-7", verified)
+            .unwrap();
+        bindings
+            .process_started("session-7", identity.clone())
+            .unwrap();
+        bindings.worker_ready("session-7", &identity).unwrap();
+        bindings.activate("session-7", 100).unwrap();
+
+        runtime.stop().unwrap();
+        assert_eq!(
+            runtime.prepare_generation(43),
+            Err(RuntimeTransitionError::BindingsStillOwned)
+        );
+        let bindings = runtime.control_bindings_mut();
+        bindings.revoke("session-7").unwrap();
+        bindings
+            .confirm_process_reaped("session-7", &identity)
+            .unwrap();
+        runtime.prepare_generation(43).unwrap();
+        assert_eq!(runtime.generation(), 43);
+    }
+
+    #[test]
     fn fault_transition_is_rejected_outside_running_state() {
         let mut runtime = StationRuntime::new("station-a", 1).unwrap();
         assert!(matches!(
@@ -330,6 +1079,794 @@ mod tests {
                 operation: "fault"
             })
         ));
+    }
+
+    #[test]
+    fn point_publication_requires_active_control_binding() {
+        use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+        use crate::session_auth::{
+            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+        };
+
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime.start().unwrap();
+        let descriptor = BindingDescriptor {
+            station_id: "station-a".into(),
+            worker_id: "worker-a".into(),
+            driver_instance_id: "bacnet-segment-a".into(),
+            artifact_id: "artifact-42".into(),
+            capability_digest: [0x33; 32],
+            generation: 42,
+            epoch: 7,
+            session_id: "session-7".into(),
+            control_revision: 1,
+            protocol_version: 1,
+            lease_duration_ms: 1_000,
+        };
+        let identity = ProcessIdentity {
+            pid: 1234,
+            start_token: 88,
+            executable_sha256: "b".repeat(64),
+        };
+        let context = SessionContext {
+            station_id: descriptor.station_id.clone(),
+            worker_id: descriptor.worker_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(),
+            artifact_id: descriptor.artifact_id.clone(),
+            generation: descriptor.generation,
+            epoch: descriptor.epoch,
+            session_id: descriptor.session_id.clone(),
+            control_revision: descriptor.control_revision,
+            protocol_version: descriptor.protocol_version,
+        };
+        let secret = [0x5a; 32];
+        let supervisor_nonce = [0x11; 32];
+        let runtime_nonce = [0x22; 32];
+        let proof = create_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+        )
+        .unwrap();
+        let verified = verify_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+            &proof,
+        )
+        .unwrap();
+        let bindings = runtime.control_bindings_mut();
+        bindings.prepare(descriptor).unwrap();
+        bindings
+            .authenticate_session("session-7", verified)
+            .unwrap();
+        bindings
+            .process_started("session-7", identity.clone())
+            .unwrap();
+        bindings.worker_ready("session-7", &identity).unwrap();
+        bindings.activate("session-7", 100).unwrap();
+
+        assert_eq!(
+            runtime.publish_point_from_binding(
+                "old-session",
+                "worker-a",
+                7,
+                101,
+                "space.temp",
+                point(42, 1)
+            ),
+            Err(PointPublishError::SessionNotAdmitted)
+        );
+        assert_eq!(
+            runtime.publish_point_from_binding(
+                "session-7",
+                "worker-a",
+                6,
+                101,
+                "space.temp",
+                point(42, 1)
+            ),
+            Err(PointPublishError::SessionNotAdmitted)
+        );
+        runtime
+            .publish_point_from_binding("session-7", "worker-a", 7, 101, "space.temp", point(42, 1))
+            .unwrap();
+        assert_eq!(runtime.point_snapshot("space.temp").unwrap().generation, 42);
+    }
+
+    #[test]
+    fn startup_readiness_is_driven_only_by_active_binding_samples() {
+        use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+        use crate::session_auth::{
+            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+        };
+        use std::collections::BTreeSet;
+
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime
+            .configure_startup_readiness(
+                [StartupDependencyPolicy {
+                    dependency_id: "space.temp".into(),
+                    required: true,
+                    freshness_limit_ns: 100_000_000,
+                    grace_period_ns: 10_000_000_000,
+                    suppressible_transient_codes: BTreeSet::new(),
+                }],
+                0,
+            )
+            .unwrap();
+        runtime.start().unwrap();
+
+        let descriptor = BindingDescriptor {
+            station_id: "station-a".into(),
+            worker_id: "worker-a".into(),
+            driver_instance_id: "bacnet-segment-a".into(),
+            artifact_id: "artifact-42".into(),
+            capability_digest: [0x33; 32],
+            generation: 42,
+            epoch: 7,
+            session_id: "session-readiness".into(),
+            control_revision: 1,
+            protocol_version: 1,
+            lease_duration_ms: 1_000,
+        };
+        let identity = ProcessIdentity {
+            pid: 1234,
+            start_token: 88,
+            executable_sha256: "b".repeat(64),
+        };
+        let context = SessionContext {
+            station_id: descriptor.station_id.clone(),
+            worker_id: descriptor.worker_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(),
+            artifact_id: descriptor.artifact_id.clone(),
+            generation: descriptor.generation,
+            epoch: descriptor.epoch,
+            session_id: descriptor.session_id.clone(),
+            control_revision: descriptor.control_revision,
+            protocol_version: descriptor.protocol_version,
+        };
+        let secret = [0x5a; 32];
+        let supervisor_nonce = [0x11; 32];
+        let runtime_nonce = [0x22; 32];
+        let proof = create_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+        )
+        .unwrap();
+        let verified = verify_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+            &proof,
+        )
+        .unwrap();
+        let bindings = runtime.control_bindings_mut();
+        bindings.prepare(descriptor).unwrap();
+        bindings
+            .authenticate_session("session-readiness", verified)
+            .unwrap();
+        bindings
+            .process_started("session-readiness", identity.clone())
+            .unwrap();
+        bindings
+            .worker_ready("session-readiness", &identity)
+            .unwrap();
+        bindings.activate("session-readiness", 100).unwrap();
+
+        let mut uncertain = point(42, 1);
+        uncertain.quality = PointQuality::Uncertain;
+        runtime
+            .publish_point_from_binding(
+                "session-readiness",
+                "worker-a",
+                7,
+                101,
+                "space.temp",
+                uncertain,
+            )
+            .unwrap();
+        assert_eq!(
+            runtime.dependency_readiness("space.temp").unwrap(),
+            DependencyReadiness::Uncertain
+        );
+        assert!(
+            !runtime
+                .command_dependency_admission(&["space.temp".into()], 101_000_000)
+                .unwrap()
+                .allowed
+        );
+
+        runtime
+            .publish_point_from_binding(
+                "session-readiness",
+                "worker-a",
+                7,
+                102,
+                "space.temp",
+                point(42, 2),
+            )
+            .unwrap();
+        assert_eq!(
+            runtime.dependency_readiness("space.temp").unwrap(),
+            DependencyReadiness::Ready
+        );
+        assert!(
+            runtime
+                .command_dependency_admission(&["space.temp".into()], 102_000_000)
+                .unwrap()
+                .allowed
+        );
+        assert!(
+            !runtime
+                .command_dependency_admission(&["space.temp".into()], 203_000_000)
+                .unwrap()
+                .allowed
+        );
+        assert_eq!(
+            runtime.dependency_readiness("space.temp").unwrap(),
+            DependencyReadiness::Stale
+        );
+    }
+
+    #[test]
+    fn startup_readiness_policy_is_not_carried_into_a_new_generation() {
+        use std::collections::BTreeSet;
+
+        let mut runtime = StationRuntime::new("station-a", 1).unwrap();
+        runtime
+            .configure_startup_readiness(
+                [StartupDependencyPolicy {
+                    dependency_id: "space.temp".into(),
+                    required: true,
+                    freshness_limit_ns: 1_000_000_000,
+                    grace_period_ns: 1_000_000_000,
+                    suppressible_transient_codes: BTreeSet::new(),
+                }],
+                0,
+            )
+            .unwrap();
+        runtime.start().unwrap();
+        runtime.stop().unwrap();
+        runtime.prepare_generation(2).unwrap();
+
+        assert_eq!(
+            runtime.command_dependency_admission(&["space.temp".into()], 1_000_000_000),
+            Err(StartupReadinessError::NotConfigured)
+        );
+    }
+
+    fn control_session_context(session_id: &str) -> SessionContext {
+        SessionContext {
+            station_id: "station-a".into(),
+            worker_id: "worker-a".into(),
+            driver_instance_id: "bacnet-segment-a".into(),
+            artifact_id: "artifact-42".into(),
+            generation: 42,
+            epoch: 7,
+            session_id: session_id.into(),
+            control_revision: 1,
+            protocol_version: CONTROL_PROTOCOL_VERSION,
+        }
+    }
+
+    fn control_session_key(context: &SessionContext) -> SessionKeyMaterial {
+        crate::session_auth::derive_session_key(
+            "runtime-control-key-v1",
+            &[0x5a; 32],
+            context,
+            &[0x11; 32],
+            &[0x22; 32],
+        )
+        .unwrap()
+    }
+
+    fn control_frame(
+        context: &SessionContext,
+        message_type: ControlMessageType,
+        sequence: u64,
+        payload: Vec<u8>,
+        capability_digest: [u8; 32],
+        key: &SessionKeyMaterial,
+    ) -> Vec<u8> {
+        ControlEnvelope {
+            message_type,
+            message_id: [sequence as u8; 16],
+            correlation_id: [0xa5; 16],
+            control_revision: context.control_revision,
+            sequence,
+            deadline_monotonic_ns: 1_000_000_000_000,
+            station_id: context.station_id.clone(),
+            worker_id: context.worker_id.clone(),
+            driver_instance_id: context.driver_instance_id.clone(),
+            artifact_id: context.artifact_id.clone(),
+            generation: context.generation,
+            epoch: context.epoch,
+            session_id: context.session_id.clone(),
+            key_id: key.key_id().to_owned(),
+            capability_digest,
+            payload,
+        }
+        .encode_authenticated(key)
+        .unwrap()
+    }
+
+    fn process_identity_payload(
+        pid: u32,
+        start_token: u64,
+        executable_digest: [u8; 32],
+    ) -> Vec<u8> {
+        let mut payload = Vec::with_capacity(44);
+        payload.extend_from_slice(&pid.to_be_bytes());
+        payload.extend_from_slice(&start_token.to_be_bytes());
+        payload.extend_from_slice(&executable_digest);
+        payload
+    }
+
+    fn assert_runtime_reply(
+        runtime: &StationRuntime,
+        session_id: &str,
+        frame: &[u8],
+        now_monotonic_ns: u64,
+        expected_type: ControlMessageType,
+        expected_correlation_id: [u8; 16],
+        expected_sequence: u64,
+    ) {
+        let key = runtime
+            .control_session_keys
+            .get(session_id)
+            .or_else(|| {
+                runtime
+                    .revoked_control_tombstones
+                    .get(session_id)
+                    .map(|tombstone| &tombstone.key)
+            })
+            .unwrap();
+        let reply =
+            ControlEnvelope::decode_authenticated(frame, key, now_monotonic_ns).unwrap();
+        assert_eq!(reply.message_type, expected_type);
+        assert_eq!(reply.correlation_id, expected_correlation_id);
+        assert_eq!(reply.sequence, expected_sequence);
+    }
+
+    #[test]
+    fn authenticated_supervisor_control_dispatch_runs_fenced_binding_lifecycle() {
+        use crate::control_sync::BindingState;
+
+        let session_id = "control-session-42-7";
+        let context = control_session_context(session_id);
+        let key = control_session_key(&context);
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime
+            .register_control_session_key(key, &context, [0x33; 32])
+            .unwrap();
+        runtime.start().unwrap();
+
+        let prepare = control_frame(
+            &context,
+            ControlMessageType::PrepareBinding,
+            1,
+            1_000u64.to_be_bytes().to_vec(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        let (prepare_outcome, prepare_reply) = runtime
+            .apply_supervisor_control_frame_with_reply(
+                session_id,
+                &prepare,
+                100,
+                1_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(prepare_outcome, RuntimeControlOutcome::BindingPrepared);
+        assert_runtime_reply(
+            &runtime,
+            session_id,
+            &prepare_reply,
+            100_000_000,
+            ControlMessageType::BindingPrepared,
+            [1u8; 16],
+            1,
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &prepare, 100)
+                .unwrap(),
+            RuntimeControlOutcome::Duplicate
+        );
+        assert_eq!(
+            runtime
+                .control_bindings
+                .snapshot(session_id)
+                .unwrap()
+                .state,
+            BindingState::Prepared
+        );
+
+        let worker_ready = control_frame(
+            &context,
+            ControlMessageType::WorkerReady,
+            2,
+            process_identity_payload(1234, 88, [0xbb; 32]),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        let (ready_outcome, ready_reply) = runtime
+            .apply_supervisor_control_frame_with_reply(
+                session_id,
+                &worker_ready,
+                101,
+                1_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(ready_outcome, RuntimeControlOutcome::WorkerReady);
+        assert_runtime_reply(
+            &runtime,
+            session_id,
+            &ready_reply,
+            101_000_000,
+            ControlMessageType::WorkerReadyAccepted,
+            [2u8; 16],
+            2,
+        );
+        assert_eq!(
+            runtime
+                .control_bindings
+                .snapshot(session_id)
+                .unwrap()
+                .state,
+            BindingState::Ready
+        );
+
+        let activate = control_frame(
+            &context,
+            ControlMessageType::ActivateBinding,
+            3,
+            Vec::new(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        let (active_outcome, active_reply) = runtime
+            .apply_supervisor_control_frame_with_reply(
+                session_id,
+                &activate,
+                102,
+                1_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(active_outcome, RuntimeControlOutcome::BindingActive);
+        assert_runtime_reply(
+            &runtime,
+            session_id,
+            &active_reply,
+            102_000_000,
+            ControlMessageType::BindingActive,
+            [3u8; 16],
+            3,
+        );
+        assert_eq!(
+            runtime
+                .control_bindings
+                .snapshot(session_id)
+                .unwrap()
+                .state,
+            BindingState::Active
+        );
+
+        let renew = control_frame(
+            &context,
+            ControlMessageType::RenewBinding,
+            4,
+            Vec::new(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        let (renew_outcome, renew_reply) = runtime
+            .apply_supervisor_control_frame_with_reply(
+                session_id,
+                &renew,
+                200,
+                1_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(renew_outcome, RuntimeControlOutcome::LeaseRenewed);
+        assert_runtime_reply(
+            &runtime,
+            session_id,
+            &renew_reply,
+            200_000_000,
+            ControlMessageType::LeaseRenewed,
+            [4u8; 16],
+            4,
+        );
+
+        let revoke = control_frame(
+            &context,
+            ControlMessageType::RevokeBinding,
+            5,
+            Vec::new(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        let (revoke_outcome, revoke_reply) = runtime
+            .apply_supervisor_control_frame_with_reply(
+                session_id,
+                &revoke,
+                201,
+                1_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(revoke_outcome, RuntimeControlOutcome::BindingRevoking);
+        assert_runtime_reply(
+            &runtime,
+            session_id,
+            &revoke_reply,
+            201_000_000,
+            ControlMessageType::BindingRevoking,
+            [5u8; 16],
+            5,
+        );
+        assert_eq!(
+            runtime
+                .control_bindings
+                .snapshot(session_id)
+                .unwrap()
+                .state,
+            BindingState::Revoking
+        );
+
+        let reaped = control_frame(
+            &context,
+            ControlMessageType::BindingRevoked,
+            6,
+            process_identity_payload(1234, 88, [0xbb; 32]),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        let (revoke_outcome, runtime_reply) = runtime
+            .apply_supervisor_control_frame_with_reply(
+                session_id,
+                &reaped,
+                202,
+                1_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(revoke_outcome, RuntimeControlOutcome::BindingRevoked);
+        let tombstone = runtime.revoked_control_tombstones.get(session_id).unwrap();
+        let decoded_reply =
+            ControlEnvelope::decode_authenticated(&runtime_reply, &tombstone.key, 202_000_000)
+                .unwrap();
+        assert_eq!(decoded_reply.message_type, ControlMessageType::BindingRevoked);
+        assert_eq!(decoded_reply.correlation_id, [6u8; 16]);
+        assert_eq!(decoded_reply.sequence, 6);
+        assert_eq!(
+            runtime
+                .control_bindings
+                .snapshot(session_id)
+                .unwrap()
+                .state,
+            BindingState::Revoked
+        );
+        assert!(!runtime.control_session_keys.contains_key(session_id));
+        assert!(!runtime.control_capability_digests.contains_key(session_id));
+        assert!(!runtime.control_replay_guards.contains_key(session_id));
+    }
+
+    #[test]
+    fn control_frame_capability_mismatch_fails_before_binding_mutation() {
+        let session_id = "control-capability-mismatch";
+        let context = control_session_context(session_id);
+        let key = control_session_key(&context);
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime
+            .register_control_session_key(key, &context, [0x33; 32])
+            .unwrap();
+        runtime.start().unwrap();
+
+        let bad = control_frame(
+            &context,
+            ControlMessageType::PrepareBinding,
+            1,
+            1_000u64.to_be_bytes().to_vec(),
+            [0x44; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime.apply_supervisor_control_frame(session_id, &bad, 100),
+            Err(RuntimeControlError::CapabilityDigestMismatch)
+        );
+        assert!(runtime.control_bindings.snapshot(session_id).is_none());
+
+        let corrected = control_frame(
+            &context,
+            ControlMessageType::PrepareBinding,
+            1,
+            1_000u64.to_be_bytes().to_vec(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &corrected, 100)
+                .unwrap(),
+            RuntimeControlOutcome::BindingPrepared
+        );
+    }
+
+    #[test]
+    fn control_session_key_must_match_trusted_artifact_context() {
+        let expected = control_session_context("control-trusted-context");
+        let mut foreign = expected.clone();
+        foreign.worker_id = "other-worker".into();
+        let key = control_session_key(&foreign);
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        assert_eq!(
+            runtime.register_control_session_key(key, &expected, [0x33; 32]),
+            Err(RuntimeControlError::InvalidSessionContext)
+        );
+    }
+
+    #[test]
+    fn control_sequence_gap_does_not_consume_message_or_mutate_binding() {
+        let session_id = "control-sequence-gap";
+        let context = control_session_context(session_id);
+        let key = control_session_key(&context);
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime
+            .register_control_session_key(key, &context, [0x33; 32])
+            .unwrap();
+        runtime.start().unwrap();
+
+        let skipped = control_frame(
+            &context,
+            ControlMessageType::PrepareBinding,
+            2,
+            1_000u64.to_be_bytes().to_vec(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime.apply_supervisor_control_frame(session_id, &skipped, 100),
+            Err(RuntimeControlError::Binding(
+                ControlSyncError::ControlSequenceGap {
+                    expected: 1,
+                    received: 2
+                }
+            ))
+        );
+        assert!(runtime.control_bindings.snapshot(session_id).is_none());
+
+        let first = control_frame(
+            &context,
+            ControlMessageType::PrepareBinding,
+            1,
+            1_000u64.to_be_bytes().to_vec(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &first, 100)
+                .unwrap(),
+            RuntimeControlOutcome::BindingPrepared
+        );
+    }
+
+    #[test]
+    fn revoked_control_frame_can_be_retried_but_old_session_cannot_mutate() {
+        let session_id = "control-revoked-tombstone";
+        let context = control_session_context(session_id);
+        let key = control_session_key(&context);
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime
+            .register_control_session_key(key, &context, [0x33; 32])
+            .unwrap();
+        runtime.start().unwrap();
+
+        let prepare = control_frame(
+            &context,
+            ControlMessageType::PrepareBinding,
+            1,
+            1_000u64.to_be_bytes().to_vec(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        runtime
+            .apply_supervisor_control_frame(session_id, &prepare, 100)
+            .unwrap();
+        let ready = control_frame(
+            &context,
+            ControlMessageType::WorkerReady,
+            2,
+            process_identity_payload(1234, 88, [0xbb; 32]),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        runtime
+            .apply_supervisor_control_frame(session_id, &ready, 101)
+            .unwrap();
+        let activate = control_frame(
+            &context,
+            ControlMessageType::ActivateBinding,
+            3,
+            Vec::new(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        runtime
+            .apply_supervisor_control_frame(session_id, &activate, 102)
+            .unwrap();
+        let revoke = control_frame(
+            &context,
+            ControlMessageType::RevokeBinding,
+            4,
+            Vec::new(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        runtime
+            .apply_supervisor_control_frame(session_id, &revoke, 103)
+            .unwrap();
+        let final_receipt = control_frame(
+            &context,
+            ControlMessageType::BindingRevoked,
+            5,
+            process_identity_payload(1234, 88, [0xbb; 32]),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &final_receipt, 104)
+                .unwrap(),
+            RuntimeControlOutcome::BindingRevoked
+        );
+        let (duplicate_outcome, duplicate_reply) = runtime
+            .apply_supervisor_control_frame_with_reply(
+                session_id,
+                &final_receipt,
+                104,
+                1_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(duplicate_outcome, RuntimeControlOutcome::Duplicate);
+        let duplicate_response = {
+            let tombstone = runtime.revoked_control_tombstones.get(session_id).unwrap();
+            ControlEnvelope::decode_authenticated(
+                &duplicate_reply,
+                &tombstone.key,
+                104_000_000,
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            duplicate_response.message_type,
+            ControlMessageType::BindingRevoked
+        );
+        assert_eq!(duplicate_response.correlation_id, [6u8; 16]);
+        assert_eq!(duplicate_response.sequence, 2);
+
+        let stale_revoke = control_frame(
+            &context,
+            ControlMessageType::RevokeBinding,
+            4,
+            Vec::new(),
+            [0x33; 32],
+            &runtime.revoked_control_tombstones.get(session_id).unwrap().key,
+        );
+        assert_eq!(
+            runtime.apply_supervisor_control_frame(session_id, &stale_revoke, 104),
+            Err(RuntimeControlError::UnknownSession(session_id.to_owned()))
+        );
     }
 
     #[test]

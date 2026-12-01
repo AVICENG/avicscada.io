@@ -7,15 +7,20 @@
 #![cfg(windows)]
 
 use crate::driver_admission::DriverAdmissionApproval;
+#[cfg(test)]
 use crate::lifecycle::WorkerLifecycleState;
 use crate::worker_contract::{
     validate_worker_frame, WorkerFrameHeader, WorkerFrameKind, WORKER_HEADER_SIZE,
     WORKER_MAX_PAYLOAD_BYTES,
 };
-use crate::worker_ingress::{WorkerIngressError, WorkerIngressHub, WorkerPoint};
+use crate::worker_ingress::{
+    TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerPoint,
+};
+use crate::station_runtime::StationRuntime;
 use crate::worker_payload::decode_telemetry_batch;
 use crate::worker_session::{SequenceAcceptance, WorkerSequenceDiagnostics, WorkerSessionGuard};
-use crate::{WorkerRuntimeBinding, WorkerSupervisor};
+#[cfg(test)]
+use crate::WorkerRuntimeBinding;
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
@@ -58,7 +63,7 @@ pub struct WorkerNamedPipeConfig {
     pub host_sid: String,
     /// SID of the dedicated Worker service account.
     pub worker_sid: String,
-    /// Exact process ID reported by WorkerSupervisor.
+    /// Exact process ID carried by the authenticated Station Runtime binding.
     pub worker_pid: u32,
     pub worker_id: String,
     /// Host-bound source identity; never accepted from the frame payload.
@@ -97,8 +102,33 @@ impl WorkerNamedPipeEndpoint {
         })
     }
 
-    /// Accept exactly one authenticated telemetry frame and return its
-    /// admission result. ACK means lane admission, never device readback.
+    /// Production receive path. A Station-issued binding is checked against
+    /// the current Runtime registry before duplicate ACK or bounded enqueue.
+    pub fn receive_and_enqueue_trusted(
+        &self,
+        hub: &mut WorkerIngressHub,
+        runtime: &mut StationRuntime,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+        receive_timestamp_ns: u64,
+        server_timestamp_ns: u64,
+    ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
+        let _serial = self
+            .receive_lock
+            .lock()
+            .map_err(|_| io::Error::other("Worker Named Pipe receive lock poisoned"))?;
+        let result = self.receive_inner(
+            hub,
+            receive_timestamp_ns,
+            server_timestamp_ns,
+            Some((runtime, binding, now_monotonic_ms)),
+        );
+        unsafe { DisconnectNamedPipe(self.pipe.as_raw_handle() as HANDLE) };
+        result
+    }
+
+    /// Legacy unbound receive is retained for isolated transport tests only.
+    #[cfg(test)]
     pub fn receive_and_enqueue(
         &self,
         hub: &mut WorkerIngressHub,
@@ -109,7 +139,7 @@ impl WorkerNamedPipeEndpoint {
             .receive_lock
             .lock()
             .map_err(|_| io::Error::other("Worker Named Pipe receive lock poisoned"))?;
-        let result = self.receive_inner(hub, receive_timestamp_ns, server_timestamp_ns);
+        let result = self.receive_inner(hub, receive_timestamp_ns, server_timestamp_ns, None);
         unsafe { DisconnectNamedPipe(self.pipe.as_raw_handle() as HANDLE) };
         result
     }
@@ -119,6 +149,7 @@ impl WorkerNamedPipeEndpoint {
         hub: &mut WorkerIngressHub,
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
+        mut admission: Option<(&mut StationRuntime, &TrustedWorkerIngressBinding, u64)>,
     ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
         let pipe = self.pipe.as_raw_handle() as HANDLE;
         let deadline = Instant::now() + self.config.io_timeout;
@@ -182,7 +213,33 @@ impl WorkerNamedPipeEndpoint {
             .preview_with_payload(&parsed, payload)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
 
+        if let Some((runtime, binding, now_monotonic_ms)) = admission.as_mut() {
+            if binding.worker_id() != self.config.worker_id
+                || binding.generation() != parsed.station_generation
+                || binding.process_identity().pid != actual_pid
+                || !crate::process_host::verify_process_start_token(binding.process_identity())
+                    .unwrap_or(false)
+                || !runtime.validate_worker_ingress_binding(binding, *now_monotonic_ms)
+            {
+                write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station Runtime rejected Worker binding, Generation, process identity or lease",
+                ));
+            }
+        } else {
+            #[cfg(not(test))]
+            {
+                write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "unbound Worker telemetry is disabled",
+                ));
+            }
+        }
+
         if acceptance.duplicate {
+            // Revalidate ACTIVE binding/lease above before acknowledging a retry.
             write_delivery_reply(pipe, &parsed, WorkerFrameKind::Ack, 0, deadline)?;
             return Ok((actual_pid, parsed, acceptance, 0));
         }
@@ -208,7 +265,15 @@ impl WorkerNamedPipeEndpoint {
             .into_iter()
             .map(|(point_id, point)| WorkerPoint { point_id, point })
             .collect();
-        if let Err(error) = hub.enqueue_batch(&self.config.worker_id, items) {
+        let enqueue_result = if let Some((_, binding, _)) = admission.as_ref() {
+            hub.enqueue_trusted_batch(binding, items)
+        } else {
+            #[cfg(test)]
+            { hub.enqueue_batch(&self.config.worker_id, items) }
+            #[cfg(not(test))]
+            { Err(WorkerIngressError::InvalidSessionBinding) }
+        };
+        if let Err(error) = enqueue_result {
             write_delivery_reply(
                 pipe,
                 &parsed,
@@ -275,8 +340,8 @@ struct ActiveWorkerNamedPipeEndpoint {
     generation: u64,
 }
 
-/// Single-owner endpoint registry. The Supervisor remains the only process
-/// lifecycle owner; this manager only mirrors its READY PID/generation binding.
+/// Single-owner endpoint registry. It mirrors only Station Runtime's ACTIVE
+/// binding; it never starts/stops Workers or reads Supervisor process state.
 pub struct WorkerNamedPipeEndpointManager {
     registrations: BTreeMap<String, WorkerNamedPipeRegistration>,
     endpoints: BTreeMap<String, ActiveWorkerNamedPipeEndpoint>,
@@ -339,7 +404,8 @@ impl WorkerNamedPipeEndpointManager {
         Ok(())
     }
 
-    pub fn reconcile(
+    #[cfg(test)]
+    fn reconcile(
         &mut self,
         binding: &WorkerRuntimeBinding,
     ) -> io::Result<WorkerNamedPipeReconcileOutcome> {
@@ -391,21 +457,39 @@ impl WorkerNamedPipeEndpointManager {
         })
     }
 
-    pub fn reconcile_from_supervisor(
+    /// Reconcile endpoints solely from Station Runtime's authenticated
+    /// ACTIVE binding snapshot. No direct Supervisor reference enters the
+    /// telemetry endpoint manager.
+    pub fn reconcile_from_runtime(
         &mut self,
-        supervisor: &mut WorkerSupervisor,
+        runtime: &StationRuntime,
+        now_monotonic_ms: u64,
     ) -> Vec<(String, io::Result<WorkerNamedPipeReconcileOutcome>)> {
         let worker_ids: Vec<String> = self.registrations.keys().cloned().collect();
         worker_ids
             .into_iter()
             .map(|worker_id| {
-                let result = match supervisor.runtime_binding(&worker_id) {
-                    Ok(binding) => self.reconcile(&binding),
-                    Err(error) => {
+                let result = match runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms) {
+                    Some(binding) => {
+                        if !crate::process_host::verify_process_identity(binding.process_identity())
+                            .unwrap_or(false)
+                        {
+                            self.deactivate(&worker_id);
+                            Err(io::Error::new(
+                                io::ErrorKind::PermissionDenied,
+                                "Station Runtime process identity no longer matches the OS process",
+                            ))
+                        } else {
+                            self.reconcile_active(
+                                &worker_id,
+                                binding.process_identity().pid,
+                                binding.generation(),
+                            )
+                        }
+                    }
+                    None => {
                         self.deactivate(&worker_id);
-                        Err(io::Error::other(format!(
-                            "Supervisor binding unavailable: {error:?}"
-                        )))
+                        Ok(WorkerNamedPipeReconcileOutcome::Inactive)
                     }
                 };
                 (worker_id, result)
@@ -413,10 +497,52 @@ impl WorkerNamedPipeEndpointManager {
             .collect()
     }
 
+    fn reconcile_active(
+        &mut self,
+        worker_id: &str,
+        pid: u32,
+        generation: u64,
+    ) -> io::Result<WorkerNamedPipeReconcileOutcome> {
+        let registration = self.registrations.get(worker_id).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "Worker Named Pipe registration not found")
+        })?;
+        if pid == 0 || generation == 0 {
+            self.deactivate(worker_id);
+            return Ok(WorkerNamedPipeReconcileOutcome::Inactive);
+        }
+        if let Some(current) = self.endpoints.get(worker_id) {
+            if current.pid == pid && current.generation == generation {
+                return Ok(WorkerNamedPipeReconcileOutcome::Unchanged);
+            }
+        }
+        let was_active = self.endpoints.remove(worker_id).is_some();
+        let endpoint = WorkerNamedPipeEndpoint::bind(WorkerNamedPipeConfig {
+            pipe_name: registration.pipe_name.clone(),
+            host_sid: registration.host_sid.clone(),
+            worker_sid: registration.worker_sid.clone(),
+            worker_pid: pid,
+            worker_id: worker_id.to_owned(),
+            source_id: registration.source_id.clone(),
+            station_generation: generation,
+            io_timeout: registration.io_timeout,
+        })?;
+        self.endpoints.insert(
+            worker_id.to_owned(),
+            ActiveWorkerNamedPipeEndpoint { endpoint, pid, generation },
+        );
+        Ok(if was_active {
+            WorkerNamedPipeReconcileOutcome::Rebound
+        } else {
+            WorkerNamedPipeReconcileOutcome::Bound
+        })
+    }
+
     pub fn receive_and_enqueue(
         &self,
         worker_id: &str,
         hub: &mut WorkerIngressHub,
+        runtime: &mut StationRuntime,
+        now_monotonic_ms: u64,
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
     ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
@@ -424,9 +550,25 @@ impl WorkerNamedPipeEndpointManager {
             .endpoints
             .get(worker_id)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Worker is not READY"))?;
-        active
-            .endpoint
-            .receive_and_enqueue(hub, receive_timestamp_ns, server_timestamp_ns)
+        let binding = runtime
+            .active_worker_ingress_binding(worker_id, now_monotonic_ms)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime binding is not ACTIVE"))?;
+        if binding.process_identity().pid != active.pid
+            || binding.generation() != active.generation
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Runtime binding does not match the endpoint process",
+            ));
+        }
+        active.endpoint.receive_and_enqueue_trusted(
+            hub,
+            runtime,
+            &binding,
+            now_monotonic_ms,
+            receive_timestamp_ns,
+            server_timestamp_ns,
+        )
     }
 
     pub fn deactivate(&mut self, worker_id: &str) -> bool {
@@ -1015,18 +1157,15 @@ mod tests {
 
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
         runtime.start().unwrap();
-        assert_eq!(
-            hub.publish_next(&mut runtime),
-            WorkerPublishOutcome::Published {
-                worker_id: "bacnet-a".into()
-            }
-        );
-        let point = runtime.point_snapshot("ahu.supply_temp").unwrap();
-        assert_eq!(point.source_id, "trusted:bacnet-site-a");
-        assert_eq!(point.generation, 1);
-        assert_eq!(point.receive_timestamp_ns, 100);
-        assert_eq!(point.server_timestamp_ns, 101);
-        assert_eq!(point.quality, PointQuality::Good);
+        assert!(matches!(
+            hub.publish_next(&mut runtime, 100),
+            crate::worker_ingress::WorkerPublishOutcome::Quarantined {
+                worker_id,
+                error: crate::station_runtime::PointPublishError::SessionNotAdmitted,
+            } if worker_id == "bacnet-a"
+        ));
+        assert!(runtime.point_snapshot("ahu.supply_temp").is_none());
+        assert_eq!(hub.stats().quarantined_items, 1);
         manager.deactivate("bacnet-a");
     }
 }

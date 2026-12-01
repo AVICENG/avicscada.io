@@ -17,9 +17,7 @@ from avic_core.drivers.binding_contracts import (
     MqttPointBinding,
 )
 from avic_core.drivers.bacnet_c_worker_adapter import BacnetCWorkerPointAdapter
-from avic_core.drivers.knx_adapter import KnxPointAdapter, KnxPointBinding
 from avic_core.drivers.mqtt_c_worker_adapter import MqttCWorkerPointAdapter
-from avic_core.network.knx_tunneling import KnxTunnelingSession
 from avic_core.drivers.native_worker_point_adapter import NativeWorkerPointAdapter
 from avic_core.drivers.serial_port_lease import SerialPortLease
 
@@ -86,8 +84,6 @@ class DriverManagerService:
             "modbus-tcp": self._build_modbus_adapter,
             "modbus-rtu": self._build_modbus_rtu_adapter,
             "bacnet-ip": self._build_bacnet_adapter,
-            "knxnet-ip": self._build_knx_adapter,
-            "mqtt": self._build_mqtt_adapter,
         }
         self._sessions: dict[str, PollingSession] = {}
         self._adapters: dict[str, Any] = {}
@@ -350,75 +346,28 @@ class DriverManagerService:
         return self._build_bacnet_c_adapter(core, instance, cfg, bindings)
 
     def _build_knx_adapter(self, core, instance: DriverInstance):
-        cfg = dict(instance.config)
-        allowed = {
-            "gateway_host", "gateway_port", "local_host", "local_port", "timeout",
-            "retries", "heartbeat_interval_seconds", "poll_interval_seconds", "bindings", "engine", "read_mode",
-        }
-        unknown = set(cfg) - allowed
-        if unknown:
-            raise ValueError(f"Неизвестные параметры KNXnet/IP: {sorted(unknown)}")
-        engine = cfg.get("engine", "python")
-        if engine != "python":
-            raise ValueError("KNX — единственное исключение: разрешён только Python/xknx Worker")
-        required = ("gateway_host", "local_host")
-        if any(not cfg.get(key) for key in required) or not isinstance(cfg.get("bindings"), list) or not cfg["bindings"]:
-            raise ValueError("Для KNXnet/IP требуются gateway_host, local_host и непустой bindings")
-        bindings = [KnxPointBinding(**item) for item in cfg["bindings"]]
-        session = KnxTunnelingSession(
-            cfg["gateway_host"], gateway_port=int(cfg.get("gateway_port", 3671)),
-            local_host=cfg["local_host"], local_port=int(cfg.get("local_port", 0)),
-            timeout_seconds=float(cfg.get("timeout", 1.0)), retries=int(cfg.get("retries", 2)),
-            heartbeat_interval_seconds=float(cfg.get("heartbeat_interval_seconds", 60.0)),
+        """Fail closed: Python KNX runtime is legacy; C KNXnet/IP Worker is not integrated yet."""
+        raise RuntimeError(
+            "KNX C Worker (KNXnet/IP only) is not yet implemented/registered; "
+            "the legacy Python/xknx adapter is NON-EXECUTING and no fallback is permitted"
         )
-        return KnxPointAdapter(session, core.point_runtime, instance.id, bindings, read_mode=str(cfg.get("read_mode", "passive")))
 
     def _build_mqtt_adapter(self, core, instance: DriverInstance):
-        """Create a subscribe-only MQTT adapter; credentials never live in driver config."""
-        from pathlib import Path
-        cfg = dict(instance.config)
-        allowed = {"host", "port", "keepalive", "bindings", "protocol", "client_id",
-                   "tls_ca_certs", "engine"}
-        unknown = set(cfg) - allowed
-        if unknown:
-            raise ValueError(f"Неизвестные параметры MQTT: {sorted(unknown)}")
-        engine = cfg.get("engine", "c")
-        if engine != "c":
-            raise ValueError("MQTT допускает только Paho C Worker; Python protocol engine запрещён")
-        host = str(cfg.get("host", "")).strip()
-        if not host:
-            raise ValueError("Для MQTT требуется host")
-        if not isinstance(cfg.get("bindings"), list) or not cfg["bindings"]:
-            raise ValueError("Для MQTT требуется непустой bindings")
-        bindings = [MqttPointBinding(**dict(item)) for item in cfg["bindings"]]
-        protocol_name = str(cfg.get("protocol", "3.1.1"))
-        if protocol_name not in {"3.1.1", "5.0"}:
-            raise ValueError("MQTT protocol must be 3.1.1 or 5.0")
-        ca_file = cfg.get("tls_ca_certs")
-        if ca_file:
-            ca_path = Path(str(ca_file)).expanduser()
-            if not ca_path.is_file():
-                raise ValueError("MQTT TLS CA certificate file does not exist")
-        port = cfg.get("port", 8883 if ca_file else 1883)
-        keepalive = cfg.get("keepalive", 60)
-        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
-            raise ValueError("MQTT port must be an integer from 1 to 65535")
-        if isinstance(keepalive, bool) or not isinstance(keepalive, int) or not 10 <= keepalive <= 3600:
-            raise ValueError("MQTT keepalive must be an integer from 10 to 3600 seconds")
-        if protocol_name != "3.1.1":
-            raise ValueError("MQTT C Worker currently supports MQTT 3.1.1 only")
-        if ca_file:
-            raise ValueError("MQTT C Worker TLS is not enabled until the AVIC credential handoff is implemented")
-        return self._build_mqtt_c_worker_adapter(core, instance, cfg, bindings)
+        """Fail closed: DEV267 is a migration prototype, not a production Supervisor-managed Worker."""
+        raise RuntimeError(
+            "MQTT C Worker DEV267 is PROTOTYPE / LEGACY INTEGRATION PATH; runtime activation is disabled "
+            "until Rust Supervisor lifecycle, authenticated IPC, TLS/SecretStore and durable Station Runtime "
+            "Data Plane acceptance"
+        )
 
     def catalog(self):
         return [{"driver_id": x.driver_id, "name": x.display_name, "protocol": x.protocol,
                  "lifecycle": x.lifecycle.value, "read_supported": x.read_supported,
                  "write_supported": False, "discovery_supported": x.discovery_supported,
                  "runtime_start_supported": x.driver_id in self._factories,
-                 "supported_engines": (["c"] if x.driver_id in {"modbus-tcp", "modbus-rtu", "bacnet-ip", "mqtt"} else ["python"] if x.driver_id == "knxnet-ip" else []),
+                 "supported_engines": (["c"] if x.driver_id in {"modbus-tcp", "modbus-rtu", "bacnet-ip", "mqtt", "knxnet-ip", "snmp"} else []),
                  "rust_engine_available": False,
-                 "c_engine_available": ((self._c_worker_command is not None and x.driver_id in {"modbus-tcp", "modbus-rtu"}) or (self._mqtt_c_worker_command is not None and x.driver_id == "mqtt") or (self._bacnet_c_worker_command is not None and x.driver_id == "bacnet-ip")),
+                 "c_engine_available": ((self._c_worker_command is not None and x.driver_id in {"modbus-tcp", "modbus-rtu"}) or (self._bacnet_c_worker_command is not None and x.driver_id == "bacnet-ip")),
                  "license_feature": x.license_feature, "notes": x.notes} for x in list_builtin_drivers()]
 
     def list_instances(self, station_id: str):
@@ -434,7 +383,7 @@ class DriverManagerService:
                 "state": runtime["state"], "persisted_state": p["state"],
                 "enabled": runtime["enabled"], "field_read_enabled": runtime["field_read_enabled"],
                 "field_write_enabled": False, "package_trust": p["package_trust"],
-                "engine": ("python" if p["driver_id"] == "knxnet-ip" else "c"), "config": p.get("config", {})})
+                "engine": "c", "config": p.get("config", {})})
         return result
 
     def assert_driver_entitlement(self, driver_id: str) -> None:
