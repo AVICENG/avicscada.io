@@ -349,7 +349,19 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read(w,p,&out_kind);
-    } else if(!strcmp(kind,"stop")){if(w->started)stop_stack(w);w->started=0;out_kind="status";out=json_pack("{s:s,s:b}","state","STOPPED","write_supported",0);}
+    } else if(!strcmp(kind,"stop")){
+        const char *attempt = strval(p, "lifecycle_attempt_id");
+        json_int_t stop_version = 0;
+        if (!intval(p, "stop_version", &stop_version) || stop_version != 1 || !uuid_ok(attempt)) {
+            out = error_payload("INVALID_STOP", "STOP v1 lifecycle attempt is invalid");
+        } else {
+            if (w->started) stop_stack(w);
+            w->started = 0;
+            out_kind = "stop_ack";
+            out = json_pack("{s:i,s:s}", "stop_version", 1, "lifecycle_attempt_id", attempt);
+            *exit_after = 1;
+        }
+    }
     else if(!strcmp(kind,"get_status")){out_kind="status";out=json_pack("{s:s,s:b,s:b}","state",w->started?"RUNNING":"STOPPED","configured",w->configured,"write_supported",0);}
     else if(!strcmp(kind,"shutdown")){if(w->started)stop_stack(w);w->started=0;*exit_after=1;out_kind="status";out=json_pack("{s:s,s:b}","state","STOPPED","shutdown",1);}
     else if(!strcmp(kind,"write")||!strcmp(kind,"write_point"))out=error_payload("WRITE_DISABLED","BACnet C Worker v1 is read-only");
