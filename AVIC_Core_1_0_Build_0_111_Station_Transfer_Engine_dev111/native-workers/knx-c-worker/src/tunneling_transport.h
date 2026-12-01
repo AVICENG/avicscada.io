@@ -20,6 +20,7 @@ typedef struct {
     uint16_t local_port;
     uint8_t channel_id;
     uint8_t next_rx_sequence;
+    int have_rx_sequence;
     int connected;
 } avic_knx_tunnel_transport;
 
