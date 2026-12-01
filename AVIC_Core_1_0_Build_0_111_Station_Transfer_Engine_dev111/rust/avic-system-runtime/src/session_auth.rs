@@ -43,6 +43,7 @@ pub enum SessionAuthError {
     InvalidProof,
     EntropyUnavailable,
     Replay,
+    ReplayGuardFull,
     FrameTooLarge,
 }
 
@@ -388,18 +389,24 @@ impl SessionReplayGuard {
         if context.epoch < self.highest_epoch {
             return Err(SessionAuthError::Replay);
         }
+        if context.epoch > self.highest_epoch {
+            // A strictly newer Supervisor epoch fences every prior epoch, so
+            // its replay fingerprints can be retired without reopening them.
+            self.order.clear();
+            self.seen.clear();
+            self.highest_epoch = context.epoch;
+        }
         let fingerprint: [u8; 32] = Sha256::digest(&transcript).into();
         if self.seen.contains(&fingerprint) {
             return Err(SessionAuthError::Replay);
         }
+        // Never evict a live-epoch fingerprint: eviction would make an old
+        // handshake replayable. Fail closed until a newer Supervisor epoch.
         if self.order.len() == self.capacity {
-            if let Some(expired) = self.order.pop_front() {
-                self.seen.remove(&expired);
-            }
+            return Err(SessionAuthError::ReplayGuardFull);
         }
         self.order.push_back(fingerprint);
         self.seen.insert(fingerprint);
-        self.highest_epoch = self.highest_epoch.max(context.epoch);
         Ok(())
     }
 }
@@ -623,6 +630,14 @@ mod tests {
             guard.record(&context(), &supervisor_nonce, &runtime_nonce),
             Err(SessionAuthError::Replay),
             "a validly authenticated session from an older Supervisor epoch must be fenced"
+        );
+        let (next_supervisor_nonce, next_runtime_nonce) = nonces();
+        let mut same_epoch = next.clone();
+        same_epoch.session_id.push_str("-next");
+        assert_eq!(
+            guard.record(&same_epoch, &next_supervisor_nonce, &next_runtime_nonce),
+            Err(SessionAuthError::ReplayGuardFull),
+            "capacity exhaustion must fail closed instead of evicting replay history"
         );
     }
 }
