@@ -47,7 +47,7 @@ uint16_t avic_snmp_udp_local_port(const avic_snmp_udp *t) {
 #else
     socklen_t length = (socklen_t)sizeof(addr);
 #endif
-    if (!t || !t->open) return 0u;
+    if (!t || t->lifecycle_cookie != AVIC_SNMP_UDP_LIFECYCLE_COOKIE || !t->open) return 0u;
     memset(&addr, 0, sizeof(addr));
     if (getsockname(unpack_socket(t), (struct sockaddr *)&addr, &length) != 0)
         return 0u;
@@ -161,7 +161,8 @@ avic_snmp_udp_status avic_snmp_udp_exchange(avic_snmp_udp *t,
 #else
     ssize_t sent, received;
 #endif
-    if (!t || !t->open || !request || !request_length || !response ||
+    if (!t || t->lifecycle_cookie != AVIC_SNMP_UDP_LIFECYCLE_COOKIE ||
+        !t->open || !request || !request_length || !response ||
         !response_capacity || !response_length)
         return AVIC_SNMP_UDP_INVALID_ARGUMENT;
     *response_length = 0;
