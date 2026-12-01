@@ -17,6 +17,7 @@ static void close_socket(avic_socket s) { closesocket(s); }
 #include <fcntl.h>
 #include <netdb.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <sys/time.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -155,15 +156,28 @@ avic_snmp_udp_status avic_snmp_udp_exchange(avic_snmp_udp *t,
     received = recv(s, (char *)response, (int)response_capacity, 0);
     if (received == SOCKET_ERROR) {
         int e = socket_error();
+        if (e == WSAEMSGSIZE) return AVIC_SNMP_UDP_LIMIT_EXCEEDED;
         return (e == WSAETIMEDOUT || e == WSAEWOULDBLOCK)
                    ? AVIC_SNMP_UDP_TIMEOUT : AVIC_SNMP_UDP_IO_ERROR;
     }
 #else
-    received = recv(s, response, response_capacity, 0);
-    if (received < 0) {
-        int e = socket_error();
-        return (e == EAGAIN || e == EWOULDBLOCK || e == EINTR)
-                   ? AVIC_SNMP_UDP_TIMEOUT : AVIC_SNMP_UDP_IO_ERROR;
+    {
+        struct iovec iov;
+        struct msghdr msg;
+        memset(&msg, 0, sizeof(msg));
+        iov.iov_base = response;
+        iov.iov_len = response_capacity;
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1u;
+        received = recvmsg(s, &msg, MSG_TRUNC);
+        if (received < 0) {
+            int e = socket_error();
+            return (e == EAGAIN || e == EWOULDBLOCK || e == EINTR)
+                       ? AVIC_SNMP_UDP_TIMEOUT : AVIC_SNMP_UDP_IO_ERROR;
+        }
+        if ((msg.msg_flags & MSG_TRUNC) != 0 ||
+            (size_t)received > response_capacity)
+            return AVIC_SNMP_UDP_LIMIT_EXCEEDED;
     }
 #endif
     if (received == 0) return AVIC_SNMP_UDP_IO_ERROR;
