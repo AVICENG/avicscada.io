@@ -1832,11 +1832,11 @@ impl WorkerSupervisor {
                         break;
                     }
                     Ok(None) | Err(SupervisorError::DeadlineExceeded) => break,
-                    Err(error) => {
-                        if let Some(worker) = self.workers.get_mut(id) {
-                            worker.last_stop_outcome = Some(WorkerStopOutcome::InvalidAckForced);
-                        }
-                        return Err(error);
+                    Err(_error) => {
+                        // A broken response channel is a failed STOP exchange, not
+                        // permission to bypass the configured grace deadline.
+                        forced_outcome = Some(WorkerStopOutcome::InvalidAckForced);
+                        break;
                     }
                 }
                 if acknowledged || forced_outcome.is_some() {
@@ -1850,24 +1850,27 @@ impl WorkerSupervisor {
             .workers
             .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
-        let outcome = if acknowledged {
-            if let Some(exit) = worker.wait_for_exit_until(grace_deadline)? {
+        // Even malformed/rejected ACKs and send/receive failures must not
+        // shorten the grace period. The process may still complete shutdown
+        // independently; observe/reap it before considering forced containment.
+        let process_exit = worker.wait_for_exit_until(grace_deadline)?;
+        let outcome = match (acknowledged, process_exit) {
+            (true, Some(exit)) => {
                 worker.complete_stop(exit, WorkerStopOutcome::StopAcknowledged)?;
                 WorkerStopOutcome::StopAcknowledged
-            } else {
-                worker.force_terminate_and_reap(
-                    reap_deadline,
-                    WorkerStopOutcome::AckedProcessExitTimeoutForced,
-                )?
             }
-        } else if let Some(exit) = worker.child.try_wait().map_err(SupervisorError::Wait)? {
-            worker.complete_stop(exit, WorkerStopOutcome::ProcessExitedBeforeAck)?;
-            WorkerStopOutcome::ProcessExitedBeforeAck
-        } else {
-            worker.force_terminate_and_reap(
+            (true, None) => worker.force_terminate_and_reap(
+                reap_deadline,
+                WorkerStopOutcome::AckedProcessExitTimeoutForced,
+            )?,
+            (false, Some(exit)) => {
+                worker.complete_stop(exit, WorkerStopOutcome::ProcessExitedBeforeAck)?;
+                WorkerStopOutcome::ProcessExitedBeforeAck
+            }
+            (false, None) => worker.force_terminate_and_reap(
                 reap_deadline,
                 forced_outcome.unwrap_or(WorkerStopOutcome::GracefulTimeoutForced),
-            )?
+            )?,
         };
         let final_outcome = worker.last_stop_outcome.unwrap_or(outcome);
         let status = self.status(id)?;
