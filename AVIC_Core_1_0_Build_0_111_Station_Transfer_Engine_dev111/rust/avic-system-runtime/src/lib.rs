@@ -2452,8 +2452,8 @@ impl WorkerSupervisor {
                 Ok(false) => Err(SupervisorError::DeadlineExceeded),
                 Err(error) => Err(error),
             };
-            if let Some((_, existing)) = results.iter_mut().find(|(worker_id, _)| worker_id == &id)
-            {
+            if let Some(index) = results.iter().position(|(worker_id, _)| worker_id == &id) {
+                let existing = &mut results[index].1;
                 if let Err(cleanup_error) = cleanup {
                     let detail = match existing {
                         Ok(()) => cleanup_error.to_string(),
