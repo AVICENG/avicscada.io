@@ -362,6 +362,7 @@ mod tests {
     #[test]
     fn generation_switch_waits_for_worker_binding_revoke_and_process_reap() {
         use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+        use crate::session_auth::{create_supervisor_proof, verify_supervisor_proof, SessionContext};
 
         let mut runtime = StationRuntime::new("station-a", 42).unwrap();
         runtime.start().unwrap();
@@ -374,6 +375,7 @@ mod tests {
             epoch: 7,
             session_id: "session-7".into(),
             control_revision: 1,
+            protocol_version: 1,
             lease_duration_ms: 1_000,
         };
         let identity = ProcessIdentity {
@@ -381,8 +383,40 @@ mod tests {
             start_token: 88,
             executable_sha256: "b".repeat(64),
         };
+        let context = SessionContext {
+            station_id: descriptor.station_id.clone(),
+            worker_id: descriptor.worker_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(),
+            artifact_id: descriptor.artifact_id.clone(),
+            generation: descriptor.generation,
+            epoch: descriptor.epoch,
+            session_id: descriptor.session_id.clone(),
+            control_revision: descriptor.control_revision,
+            protocol_version: descriptor.protocol_version,
+        };
+        let secret = [0x5a; 32];
+        let supervisor_nonce = [0x11; 32];
+        let runtime_nonce = [0x22; 32];
+        let proof = create_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+        )
+        .unwrap();
+        let verified = verify_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+            &proof,
+        )
+        .unwrap();
         let bindings = runtime.control_bindings_mut();
         bindings.prepare(descriptor).unwrap();
+        bindings.authenticate_session("session-7", verified).unwrap();
         bindings
             .process_started("session-7", identity.clone())
             .unwrap();
