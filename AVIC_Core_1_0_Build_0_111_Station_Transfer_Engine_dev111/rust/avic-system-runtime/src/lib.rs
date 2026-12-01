@@ -903,7 +903,10 @@ impl ManagedWorker {
     }
 
     fn process_identity_matches(&self) -> Result<bool, SupervisorError> {
-        let current = self.child.process_identity().map_err(SupervisorError::Wait)?;
+        let current = self
+            .child
+            .process_identity()
+            .map_err(SupervisorError::Wait)?;
         if current != self.process_identity {
             return Ok(false);
         }
@@ -911,12 +914,20 @@ impl ManagedWorker {
             .map_err(SupervisorError::Wait)
     }
 
-    fn build_stop_request(&self) -> Result<(Vec<u8>, StopAckExpectation), SupervisorError> {
+    fn build_stop_request(
+        &self,
+    ) -> Result<(Vec<u8>, StopAckExpectation), SupervisorError> {
         if self.stopped {
-            return Err(SupervisorError::Ipc("cannot STOP an already stopped Worker".to_owned()));
+            return Err(SupervisorError::Ipc(
+                "cannot STOP an already stopped Worker".to_owned(),
+            ));
         }
-        let sequence = self.outbound_sequence.checked_add(1)
-            .ok_or_else(|| SupervisorError::Ipc("Worker outbound sequence exhausted".to_owned()))?;
+        let sequence = self
+            .outbound_sequence
+            .checked_add(1)
+            .ok_or_else(|| {
+                SupervisorError::Ipc("Worker outbound sequence exhausted".to_owned())
+            })?;
         let message_id = random_uuid()?;
         let lifecycle_attempt_id = random_uuid()?;
         build_stop_request(
@@ -926,10 +937,14 @@ impl ManagedWorker {
             &message_id,
             &lifecycle_attempt_id,
             &utc_rfc3339_now(),
-        ).map_err(SupervisorError::Ipc)
+        )
+        .map_err(SupervisorError::Ipc)
     }
 
-    fn wait_for_exit_until(&mut self, deadline: Instant) -> Result<Option<ProcessExit>, SupervisorError> {
+    fn wait_for_exit_until(
+        &mut self,
+        deadline: Instant,
+    ) -> Result<Option<ProcessExit>, SupervisorError> {
         loop {
             if let Some(exit) = self.child.try_wait().map_err(SupervisorError::Wait)? {
                 return Ok(Some(exit));
@@ -1809,7 +1824,9 @@ impl WorkerSupervisor {
                 .get_mut(id)
                 .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
             if worker.stopped {
-                let outcome = worker.last_stop_outcome.unwrap_or(WorkerStopOutcome::AlreadyStopped);
+                let outcome = worker
+                    .last_stop_outcome
+                    .unwrap_or(WorkerStopOutcome::AlreadyStopped);
                 let status = status_from(
                     id, WorkerState::Stopped, None, worker.restart_count, worker.last_exit,
                 );
@@ -2831,9 +2848,8 @@ mod tests {
             .output()
             .expect("Python must be available for Rust Supervisor IPC fixture tests");
         assert!(output.status.success());
-        let executable = PathBuf::from(
-            String::from_utf8(output.stdout).unwrap().trim().to_owned()
-        );
+        let executable =
+            PathBuf::from(String::from_utf8(output.stdout).unwrap().trim().to_owned());
         let executable_hash = {
             use sha2::{Digest, Sha256};
             format!("{:x}", Sha256::digest(std::fs::read(&executable).unwrap()))
@@ -2884,7 +2900,9 @@ if {wrong_attempt}:
     #[test]
     fn supervisor_stop_waits_for_exact_correlated_ack_and_process_reap() {
         let mut supervisor = WorkerSupervisor::new();
-        supervisor.start(stop_ack_fixture_spec("stop-ack-valid", false)).unwrap();
+        supervisor
+            .start(stop_ack_fixture_spec("stop-ack-valid", false))
+            .unwrap();
         prepare_worker_for_stop_test(&mut supervisor, "stop-ack-valid");
         let (status, outcome) = supervisor.stop_with_outcome("stop-ack-valid").unwrap();
         assert_eq!(status.state, WorkerState::Stopped);
@@ -2898,11 +2916,16 @@ if {wrong_attempt}:
     #[test]
     fn supervisor_stop_rejects_mismatched_lifecycle_attempt_and_records_forced_outcome() {
         let mut supervisor = WorkerSupervisor::new();
-        supervisor.start(stop_ack_fixture_spec("stop-ack-invalid", true)).unwrap();
+        supervisor
+            .start(stop_ack_fixture_spec("stop-ack-invalid", true))
+            .unwrap();
         prepare_worker_for_stop_test(&mut supervisor, "stop-ack-invalid");
         let started = Instant::now();
         let (status, outcome) = supervisor.stop_with_outcome("stop-ack-invalid").unwrap();
-        assert!(started.elapsed() >= DEFAULT_STOP_GRACE, "invalid ACK must not shorten STOP grace period");
+        assert!(
+            started.elapsed() >= DEFAULT_STOP_GRACE,
+            "invalid ACK must not shorten STOP grace period"
+        );
         assert_eq!(status.state, WorkerState::Stopped);
         assert_eq!(outcome, WorkerStopOutcome::InvalidAckForced);
     }
