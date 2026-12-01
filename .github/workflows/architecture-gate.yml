@@ -746,11 +746,11 @@ jobs:
           stop_contract_text = (runtime_src / "worker_stop.rs").read_text(encoding="utf-8", errors="replace")
           for token in ["pub mod worker_stop;", "StopAckExpectation", "build_stop_request(", "stop_version", "lifecycle_attempt_id", "pub fn validate("]:
               if token not in supervisor_text + stop_contract_text: missing_runtime_source.append(f"Shared STOP v1 contract missing: {token}")
-          for token in ["pub fn stop_with_outcome(", "pub fn last_stop_outcome(", "DEFAULT_STOP_GRACE", "DEFAULT_STOP_REAP_TIMEOUT", "fn build_stop_request(&self)", "send_frame_with_timeout(", "receive_frame(", "StopAckExpectation", "force_terminate_and_reap(", "wait_for_exit_until(", "complete_stop(", "last_stop_outcome", "fn random_uuid()", "if is_correlated_response"]:
+          for token in ["pub fn stop_with_outcome(", "pub fn last_stop_outcome(", "DEFAULT_STOP_GRACE", "DEFAULT_STOP_REAP_TIMEOUT", "fn build_stop_request(&self)", "send_frame_with_timeout(", "receive_frame(", "StopAckExpectation", "process_identity_matches(", "force_terminate_and_reap(", "wait_for_exit_until(", "complete_stop(", "last_stop_outcome", "fn random_uuid()", "if is_correlated_response"]:
               if token not in supervisor_text + stop_contract_text: missing_runtime_source.append(f"Supervisor STOP/ACK lifecycle missing: {token}")
           for outcome in ["StopAcknowledged", "GracefulTimeoutForced", "ProcessExitedBeforeAck", "StopSendFailedForced", "StopRejectedForced", "InvalidAckForced", "AckedProcessExitTimeoutForced", "AlreadyStopped", "ForceTerminationFailed", "ReapTimeout"]:
               if outcome not in stop_contract_text: missing_runtime_source.append(f"WorkerStopOutcome missing distinct result: {outcome}")
-          for test_name in ["stop_request_builder_binds_request_correlation_and_lifecycle_attempt_separately", "stop_request_builder_rejects_invalid_ids_generation_sequence_and_timestamp", "stop_ack_accepts_only_exact_worker_generation_correlation_and_attempt", "stop_ack_rejects_wrong_correlation_and_generation", "stop_ack_rejects_cross_station_or_driver_scope", "stop_ack_rejects_wrong_worker_kind_version_and_attempt_replay", "supervisor_stop_waits_for_exact_correlated_ack_and_process_reap", "supervisor_stop_rejects_mismatched_lifecycle_attempt_and_records_forced_outcome", "stop_ack_rejects_wrong_process_identity"]:
+          for test_name in ["stop_request_builder_binds_request_correlation_and_lifecycle_attempt_separately", "stop_request_builder_rejects_invalid_ids_generation_sequence_and_timestamp", "stop_ack_accepts_only_exact_worker_generation_correlation_and_attempt", "stop_ack_rejects_wrong_correlation_and_generation", "stop_ack_rejects_cross_station_or_driver_scope", "stop_ack_rejects_wrong_worker_kind_version_and_attempt_replay", "supervisor_stop_waits_for_exact_correlated_ack_and_process_reap", "supervisor_stop_rejects_mismatched_lifecycle_attempt_and_records_forced_outcome", "supervisor_stop_lost_ack_waits_for_grace_then_forces_and_reaps", "stop_ack_rejects_wrong_process_identity"]:
               if test_name not in supervisor_text + stop_contract_text: missing_runtime_source.append(f"STOP v1 negative/fault-injection test missing: {test_name}")
           stop_start = supervisor_text.find("pub fn stop_with_outcome(")
           if stop_start < 0:
@@ -767,16 +767,22 @@ jobs:
               send_pos = stop_body.find("send_frame_with_timeout(")
               receive_pos = stop_body.find("receive_frame(")
               validate_pos = stop_body.find("expectation.validate(")
-              identity_before = stop_body.find("process_identity()")
-              identity_verify_before = stop_body.find("verify_process_identity(")
+              identity_before = stop_body.find("worker.process_identity_matches()")
+              identity_after = stop_body.find("worker.process_identity_matches()", identity_before + 1) if identity_before >= 0 else -1
               exit_pos = stop_body.find("wait_for_exit_until(")
               force_pos = stop_body.find("force_terminate_and_reap(")
-              if min(request_pos, send_pos, receive_pos, validate_pos, identity_before, identity_verify_before, exit_pos, force_pos) < 0:
-                  missing_runtime_source.append("lib.rs: STOP must build request, send, receive/validate ACK, verify process identity, wait exit and force/reap")
-              elif not (identity_before < identity_verify_before < request_pos < send_pos < receive_pos < validate_pos < exit_pos < force_pos):
+              if min(request_pos, send_pos, receive_pos, validate_pos, identity_before, identity_after, exit_pos, force_pos) < 0:
+                  missing_runtime_source.append("lib.rs: STOP must build request, verify process identity, send/receive/validate ACK, reverify identity, wait exit and force/reap")
+              elif not (identity_before < request_pos < send_pos < receive_pos < validate_pos < identity_after < exit_pos < force_pos):
                   missing_runtime_source.append("lib.rs: STOP request/ACK/process-identity/deadline/force-reap ordering is invalid")
-              if stop_body.count("process_identity()") < 2 or stop_body.count("verify_process_identity(") < 2:
-                  missing_runtime_source.append("lib.rs: STOP_ACK must be bound to the same re-verified OS process identity")
+              identity_start = supervisor_text.find("fn process_identity_matches(")
+              if identity_start < 0:
+                  missing_runtime_source.append("lib.rs: retained process identity verification helper missing")
+              else:
+                  identity_body = rust_fn_body(supervisor_text, "fn process_identity_matches(")
+                  for identity_token in ["self.child.process_identity()", "current != self.process_identity", "verify_process_identity(&self.process_identity)"]:
+                      if identity_token not in identity_body:
+                          missing_runtime_source.append(f"lib.rs: process identity helper missing {identity_token}")
               if "grace_deadline" not in stop_body or "DEFAULT_STOP_GRACE" not in supervisor_text or "DEFAULT_STOP_REAP_TIMEOUT" not in supervisor_text:
                   missing_runtime_source.append("lib.rs: STOP must use monotonic grace and bounded reap deadlines")
           force_start = supervisor_text.find("fn force_terminate_and_reap(")
