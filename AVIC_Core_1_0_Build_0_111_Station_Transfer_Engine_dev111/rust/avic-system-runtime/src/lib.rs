@@ -54,6 +54,8 @@ use crate::control_sync::ProcessIdentity;
 use crate::worker_stop::{build_stop_request, StopAckExpectation, WorkerStopOutcome};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
+#[cfg(test)]
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -78,6 +80,50 @@ const DEFAULT_STOP_REAP_TIMEOUT: Duration = Duration::from_secs(2);
 const INBOUND_MAILBOX_CAPACITY: usize = 128;
 const INBOUND_MAILBOX_MAX_BYTES: usize = 4 * 1024 * 1024;
 const INBOUND_DISPATCH_BATCH: usize = 64;
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpawnStage {
+    StdinPipe,
+    StdoutPipe,
+    StderrPipe,
+    StdinWriter,
+    StdoutReader,
+    StderrDrainer,
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_SPAWN_STAGE_FOR_TEST: Cell<Option<SpawnStage>> = const { Cell::new(None) };
+}
+
+#[cfg(test)]
+fn fail_next_spawn_stage_for_test(stage: SpawnStage) {
+    FAIL_NEXT_SPAWN_STAGE_FOR_TEST.with(|slot| slot.set(Some(stage)));
+}
+
+#[cfg(test)]
+fn should_fail_spawn_stage(stage: SpawnStage) -> bool {
+    FAIL_NEXT_SPAWN_STAGE_FOR_TEST.with(|slot| {
+        if slot.get() == Some(stage) {
+            slot.set(None);
+            true
+        } else {
+            false
+        }
+    })
+}
+
+fn spawn_named_thread(
+    name: String,
+    inject_failure: bool,
+    task: impl FnOnce() + Send + 'static,
+) -> io::Result<thread::JoinHandle<()>> {
+    if inject_failure {
+        return Err(io::Error::other("injected I/O thread startup failure"));
+    }
+    thread::Builder::new().name(name).spawn(task)
+}
 
 /// Maximum UTF-8 JSON body size for the stable avic.driver.ipc v1 wire format.
 pub const MAX_IPC_FRAME_BYTES: usize = 1024 * 1024;
@@ -326,6 +372,106 @@ struct SpawnedWorkerIo {
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
 }
 
+/// Partially bootstrapped process ownership. This object remains registered
+/// until leader exit, containment quiescence and all started I/O threads are
+/// confirmed under a bounded monotonic deadline.
+struct QuarantinedSpawn {
+    worker_id: String,
+    child: WorkerProcess,
+    containment: Option<Arc<ProcessContainment>>,
+    writer: Option<thread::JoinHandle<()>>,
+    stdout_reader: Option<thread::JoinHandle<()>>,
+    stderr_drainer: Option<thread::JoinHandle<()>>,
+    observed_exit: Option<ProcessExit>,
+}
+
+struct SpawnFailure {
+    error: SupervisorError,
+    quarantine: Option<QuarantinedSpawn>,
+}
+
+impl SpawnFailure {
+    fn plain(error: SupervisorError) -> Self {
+        Self { error, quarantine: None }
+    }
+
+    fn owned(error: SupervisorError, quarantine: QuarantinedSpawn) -> Self {
+        Self { error, quarantine: Some(quarantine) }
+    }
+}
+
+impl SpawnedWorkerIo {
+    fn into_quarantine(self, worker_id: String) -> QuarantinedSpawn {
+        QuarantinedSpawn {
+            worker_id,
+            child: self.child,
+            containment: Some(self.containment),
+            writer: Some(self.writer),
+            stdout_reader: Some(self.stdout_reader),
+            stderr_drainer: Some(self.stderr_drainer),
+            observed_exit: None,
+        }
+    }
+}
+
+impl QuarantinedSpawn {
+    fn try_cleanup(&mut self, timeout: Duration) -> Result<bool, SupervisorError> {
+        let deadline = Instant::now() + timeout;
+        let containment = Arc::clone(self.containment.as_ref().ok_or_else(|| {
+            SupervisorError::Stop(io::Error::other(
+                "startup quarantine lost containment ownership",
+            ))
+        })?);
+
+        if self.observed_exit.is_none() {
+            containment
+                .terminate(&mut self.child)
+                .map_err(SupervisorError::Stop)?;
+            self.observed_exit = match self
+                .child
+                .wait_until(deadline)
+                .map_err(SupervisorError::Wait)?
+            {
+                Some(exit) => Some(exit),
+                None => return Ok(false),
+            };
+            self.child.release_process_handle_after_exit();
+        }
+
+        if !containment
+            .wait_for_tree_exit_until(deadline)
+            .map_err(SupervisorError::Stop)?
+        {
+            return Ok(false);
+        }
+        for handle in [&self.writer, &self.stdout_reader, &self.stderr_drainer]
+            .into_iter()
+            .flatten()
+        {
+            if !handle.is_finished() {
+                return Ok(false);
+            }
+        }
+        if let Some(handle) = self.writer.take() {
+            handle.join().map_err(|_| {
+                SupervisorError::Ipc("startup writer thread panicked".to_owned())
+            })?;
+        }
+        if let Some(handle) = self.stdout_reader.take() {
+            handle.join().map_err(|_| {
+                SupervisorError::Ipc("startup stdout thread panicked".to_owned())
+            })?;
+        }
+        if let Some(handle) = self.stderr_drainer.take() {
+            handle.join().map_err(|_| {
+                SupervisorError::Ipc("startup stderr thread panicked".to_owned())
+            })?;
+        }
+        self.containment.take();
+        Ok(true)
+    }
+}
+
 struct QueuedFrameReceipt {
     result: Receiver<Result<(), String>>,
     state: Arc<AtomicU8>,
@@ -378,22 +524,36 @@ struct ManagedWorker {
     next_heartbeat_at: Option<Instant>,
     last_heartbeat_ack_at: Option<Instant>,
     last_stop_outcome: Option<WorkerStopOutcome>,
+    pending_spawn_quarantine: Option<QuarantinedSpawn>,
 }
 
 impl ManagedWorker {
+    fn into_quarantined_spawn(self) -> QuarantinedSpawn {
+        QuarantinedSpawn {
+            worker_id: self.spec.id,
+            child: self.child,
+            containment: self.containment,
+            writer: self.writer,
+            stdout_reader: self.stdout_reader,
+            stderr_drainer: self.stderr_drainer,
+            observed_exit: self.last_exit,
+        }
+    }
+
     fn spawn(
         spec: WorkerSpec,
         initial_generation: WorkerGeneration,
-    ) -> Result<Self, SupervisorError> {
-        validate_spec(&spec)?;
+    ) -> Result<Self, SpawnFailure> {
+        validate_spec(&spec).map_err(SpawnFailure::plain)?;
         let startup_enabled = spec.initial_config.is_some();
-        let mut io = spawn_child_io(&spec)?;
+        let io = spawn_child_io(&spec)?;
         let process_identity = match io.child.process_identity() {
             Ok(identity) => identity,
             Err(error) => {
-                let _ = io.containment.terminate(&mut io.child);
-                let _ = io.child.wait();
-                return Err(SupervisorError::Spawn(error));
+                return Err(SpawnFailure::owned(
+                    SupervisorError::Spawn(error),
+                    io.into_quarantine(spec.id.clone()),
+                ));
             }
         };
         let mut worker = Self {
@@ -434,8 +594,14 @@ impl ManagedWorker {
             next_heartbeat_at: None,
             last_heartbeat_ack_at: None,
             last_stop_outcome: None,
+            pending_spawn_quarantine: None,
         };
-        worker.transition_to(WorkerLifecycleState::Starting)?;
+        if let Err(error) = worker.transition_to(WorkerLifecycleState::Starting) {
+            return Err(SpawnFailure::owned(
+                error,
+                worker.into_quarantined_spawn(),
+            ));
+        }
         Ok(worker)
     }
 
@@ -1176,9 +1342,11 @@ impl ManagedWorker {
                 let process_identity = match io.child.process_identity() {
                     Ok(identity) => identity,
                     Err(error) => {
-                        let _ = io.containment.terminate(&mut io.child);
-                        let _ = io.child.wait();
-                        self.transition_to(WorkerLifecycleState::FailedLockout)?;
+                        self.pending_spawn_quarantine =
+                            Some(io.into_quarantine(self.spec.id.clone()));
+                        if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                            self.transition_to(WorkerLifecycleState::Quarantined)?;
+                        }
                         self.next_restart_at = None;
                         return Err(SupervisorError::Spawn(error));
                     }
@@ -1217,11 +1385,19 @@ impl ManagedWorker {
                 self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
                 Ok(Some(WatchdogAction::ProcessSpawned))
             }
-            Err(error) => {
-                self.transition_to(WorkerLifecycleState::Exited)?;
-                self.next_restart_at = None;
-                let _ = self.schedule_watchdog_restart(Instant::now())?;
-                Err(error)
+            Err(mut failure) => {
+                if let Some(quarantine) = failure.quarantine.take() {
+                    self.pending_spawn_quarantine = Some(quarantine);
+                    if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                        self.transition_to(WorkerLifecycleState::Quarantined)?;
+                    }
+                    self.next_restart_at = None;
+                } else {
+                    self.transition_to(WorkerLifecycleState::Exited)?;
+                    self.next_restart_at = None;
+                    let _ = self.schedule_watchdog_restart(Instant::now())?;
+                }
+                Err(failure.error)
             }
         }
     }
@@ -1344,39 +1520,102 @@ fn utc_rfc3339_now() -> String {
 /// Spawn a worker and immediately service both output pipes. stdout is parsed
 /// as framed IPC and delivered through a bounded queue; stderr is drained so
 /// diagnostics can never deadlock the protocol stream.
-fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError> {
+fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
     let verified = VerifiedExecutable::verify(&spec.executable, &spec.expected_executable_sha256)
-        .map_err(|_| SupervisorError::InvalidExecutable)?;
-    let (mut child, containment) =
-        WorkerProcess::spawn(verified.path(), &spec.args).map_err(SupervisorError::Spawn)?;
+        .map_err(|_| SpawnFailure::plain(SupervisorError::InvalidExecutable))?;
+    let (mut child, containment) = WorkerProcess::spawn(verified.path(), &spec.args)
+        .map_err(|error| SpawnFailure::plain(SupervisorError::Spawn(error)))?;
     let containment = Arc::new(containment);
-    let mut stdin = match child.take_stdin() {
+    let stdin_pipe = {
+        #[cfg(test)]
+        {
+            if should_fail_spawn_stage(SpawnStage::StdinPipe) {
+                None
+            } else {
+                child.take_stdin()
+            }
+        }
+        #[cfg(not(test))]
+        {
+            child.take_stdin()
+        }
+    };
+    let mut stdin = match stdin_pipe {
         Some(pipe) => pipe,
         None => {
-            return Err(abort_spawned_child(
-                child,
-                containment,
-                "worker stdin pipe was not created",
+            return Err(SpawnFailure::owned(
+                SupervisorError::Ipc("worker stdin pipe was not created".to_owned()),
+                QuarantinedSpawn {
+                    worker_id: spec.id.clone(),
+                    child,
+                    containment: Some(containment),
+                    writer: None,
+                    stdout_reader: None,
+                    stderr_drainer: None,
+                    observed_exit: None,
+                },
             ))
         }
     };
-    let mut stdout = match child.take_stdout() {
+    let stdout_pipe = {
+        #[cfg(test)]
+        {
+            if should_fail_spawn_stage(SpawnStage::StdoutPipe) {
+                None
+            } else {
+                child.take_stdout()
+            }
+        }
+        #[cfg(not(test))]
+        {
+            child.take_stdout()
+        }
+    };
+    let mut stdout = match stdout_pipe {
         Some(pipe) => pipe,
         None => {
-            return Err(abort_spawned_child(
-                child,
-                containment,
-                "worker stdout pipe was not created",
+            return Err(SpawnFailure::owned(
+                SupervisorError::Ipc("worker stdout pipe was not created".to_owned()),
+                QuarantinedSpawn {
+                    worker_id: spec.id.clone(),
+                    child,
+                    containment: Some(containment),
+                    writer: None,
+                    stdout_reader: None,
+                    stderr_drainer: None,
+                    observed_exit: None,
+                },
             ))
         }
     };
-    let mut stderr = match child.take_stderr() {
+    let stderr_pipe = {
+        #[cfg(test)]
+        {
+            if should_fail_spawn_stage(SpawnStage::StderrPipe) {
+                None
+            } else {
+                child.take_stderr()
+            }
+        }
+        #[cfg(not(test))]
+        {
+            child.take_stderr()
+        }
+    };
+    let mut stderr = match stderr_pipe {
         Some(pipe) => pipe,
         None => {
-            return Err(abort_spawned_child(
-                child,
-                containment,
-                "worker stderr pipe was not created",
+            return Err(SpawnFailure::owned(
+                SupervisorError::Ipc("worker stderr pipe was not created".to_owned()),
+                QuarantinedSpawn {
+                    worker_id: spec.id.clone(),
+                    child,
+                    containment: Some(containment),
+                    writer: None,
+                    stdout_reader: None,
+                    stderr_drainer: None,
+                    observed_exit: None,
+                },
             ))
         }
     };
@@ -1386,9 +1625,14 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         mpsc::sync_channel::<OutboundFrame>(IPC_QUEUE_CAPACITY);
     let outbound_bytes = Arc::new(AtomicUsize::new(0));
     let writer_bytes = Arc::clone(&outbound_bytes);
-    let writer = match thread::Builder::new()
-        .name(format!("avic-worker-{}-stdin", spec.id))
-        .spawn(move || {
+    #[cfg(test)]
+    let fail_writer = should_fail_spawn_stage(SpawnStage::StdinWriter);
+    #[cfg(not(test))]
+    let fail_writer = false;
+    let writer = match spawn_named_thread(
+        format!("avic-worker-{}-stdin", spec.id),
+        fail_writer,
+        move || {
             while let Ok(item) = outbound_receiver.recv() {
                 let result =
                     match item
@@ -1407,13 +1651,21 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
                 writer_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
                 let _ = item.completion.send(result);
             }
-        }) {
+        },
+    ) {
         Ok(handle) => handle,
         Err(error) => {
-            return Err(abort_spawned_child(
-                child,
-                containment,
-                &format!("stdin writer spawn failed: {error}"),
+            return Err(SpawnFailure::owned(
+                SupervisorError::Ipc(format!("stdin writer spawn failed: {error}")),
+                QuarantinedSpawn {
+                    worker_id: spec.id.clone(),
+                    child,
+                    containment: Some(containment),
+                    writer: None,
+                    stdout_reader: None,
+                    stderr_drainer: None,
+                    observed_exit: None,
+                },
             ))
         }
     };
@@ -1422,9 +1674,14 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
     let inbound_overflow = Arc::new(AtomicU8::new(0));
     let reader_overflow = Arc::clone(&inbound_overflow);
     let reader_containment = Arc::clone(&containment);
-    let stdout_reader = match thread::Builder::new()
-        .name(format!("avic-worker-{}-stdout", spec.id))
-        .spawn(move || loop {
+    #[cfg(test)]
+    let fail_stdout_reader = should_fail_spawn_stage(SpawnStage::StdoutReader);
+    #[cfg(not(test))]
+    let fail_stdout_reader = false;
+    let stdout_reader = match spawn_named_thread(
+        format!("avic-worker-{}-stdout", spec.id),
+        fail_stdout_reader,
+        move || loop {
             match read_ipc_frame(&mut stdout) {
                 Ok(Some(frame)) => {
                     if !deliver_inbound_frame(
@@ -1447,26 +1704,36 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
                     break;
                 }
             }
-        }) {
+        },
+    ) {
         Ok(handle) => handle,
         Err(error) => {
             drop(outbound_sender);
-            let mut child = child;
-            let _ = containment.terminate(&mut child);
-            drop(containment);
-            let _ = child.wait();
-            let _ = writer.join();
-            return Err(SupervisorError::Ipc(format!(
-                "stdout reader spawn failed: {error}"
-            )));
+            return Err(SpawnFailure::owned(
+                SupervisorError::Ipc(format!("stdout reader spawn failed: {error}")),
+                QuarantinedSpawn {
+                    worker_id: spec.id.clone(),
+                    child,
+                    containment: Some(containment),
+                    writer: Some(writer),
+                    stdout_reader: None,
+                    stderr_drainer: None,
+                    observed_exit: None,
+                },
+            ));
         }
     };
 
     let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_CAPACITY)));
     let tail_writer = Arc::clone(&stderr_tail);
-    let stderr_drainer = match thread::Builder::new()
-        .name(format!("avic-worker-{}-stderr", spec.id))
-        .spawn(move || {
+    #[cfg(test)]
+    let fail_stderr_drainer = should_fail_spawn_stage(SpawnStage::StderrDrainer);
+    #[cfg(not(test))]
+    let fail_stderr_drainer = false;
+    let stderr_drainer = match spawn_named_thread(
+        format!("avic-worker-{}-stderr", spec.id),
+        fail_stderr_drainer,
+        move || {
             let mut chunk = [0u8; 1024];
             loop {
                 match stderr.read(&mut chunk) {
@@ -1485,20 +1752,24 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
                     }
                 }
             }
-        }) {
+        },
+    ) {
         Ok(handle) => handle,
         Err(error) => {
             drop(outbound_sender);
             drop(receiver);
-            let mut child = child;
-            let _ = containment.terminate(&mut child);
-            drop(containment);
-            let _ = child.wait();
-            let _ = writer.join();
-            let _ = stdout_reader.join();
-            return Err(SupervisorError::Ipc(format!(
-                "stderr drainer spawn failed: {error}"
-            )));
+            return Err(SpawnFailure::owned(
+                SupervisorError::Ipc(format!("stderr drainer spawn failed: {error}")),
+                QuarantinedSpawn {
+                    worker_id: spec.id.clone(),
+                    child,
+                    containment: Some(containment),
+                    writer: Some(writer),
+                    stdout_reader: Some(stdout_reader),
+                    stderr_drainer: None,
+                    observed_exit: None,
+                },
+            ));
         }
     };
     Ok(SpawnedWorkerIo {
@@ -1565,20 +1836,6 @@ fn try_deliver_inbound_frame(
         }
         Err(mpsc::TrySendError::Disconnected(_)) => false,
     }
-}
-
-/// A child must never be orphaned when its pipe setup is only partially
-/// successful. Killing it closes the pipes and lets any already-started
-/// reader thread observe EOF; wait reaps the process before returning.
-fn abort_spawned_child(
-    mut child: WorkerProcess,
-    containment: Arc<ProcessContainment>,
-    detail: &str,
-) -> SupervisorError {
-    let _ = containment.terminate(&mut child);
-    drop(containment);
-    let _ = child.wait();
-    SupervisorError::Ipc(detail.to_owned())
 }
 
 fn validate_spec(spec: &WorkerSpec) -> Result<(), SupervisorError> {
@@ -1699,6 +1956,7 @@ pub struct WatchdogEvent {
 /// Owns isolated child processes. It never interprets protocol payloads.
 pub struct WorkerSupervisor {
     workers: BTreeMap<String, ManagedWorker>,
+    quarantined_spawns: BTreeMap<String, QuarantinedSpawn>,
     supervisor_epoch: u32,
     _epoch_lock: Option<SupervisorEpochLock>,
 }
@@ -1710,6 +1968,7 @@ impl WorkerSupervisor {
     pub fn new() -> Self {
         Self {
             workers: BTreeMap::new(),
+            quarantined_spawns: BTreeMap::new(),
             supervisor_epoch: 0,
             _epoch_lock: None,
         }
@@ -1724,6 +1983,7 @@ impl WorkerSupervisor {
         let supervisor_epoch = lock.epoch();
         Ok(Self {
             workers: BTreeMap::new(),
+            quarantined_spawns: BTreeMap::new(),
             supervisor_epoch,
             _epoch_lock: Some(lock),
         })
@@ -1731,6 +1991,68 @@ impl WorkerSupervisor {
 
     pub fn supervisor_epoch(&self) -> u32 {
         self.supervisor_epoch
+    }
+
+    /// Retry cleanup of a partially spawned Worker. The Worker ID remains
+    /// fenced until leader exit, containment quiescence and I/O thread exit
+    /// have all been confirmed.
+    pub fn retry_quarantined_spawn(
+        &mut self,
+        id: &str,
+    ) -> Result<bool, SupervisorError> {
+        let initial_cleanup_complete = match self.quarantined_spawns.get_mut(id) {
+            Some(quarantine) => {
+                if quarantine.worker_id != id {
+                    return Err(SupervisorError::Ipc(
+                        "startup quarantine Worker ID mismatch".to_owned(),
+                    ));
+                }
+                quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT)?
+            }
+            None => true,
+        };
+        if !initial_cleanup_complete {
+            return Ok(false);
+        }
+        self.quarantined_spawns.remove(id);
+
+        if let Some(worker) = self.workers.get_mut(id) {
+            let restart_cleanup_complete = match worker.pending_spawn_quarantine.as_mut() {
+                Some(quarantine) => {
+                    if quarantine.worker_id != id {
+                        return Err(SupervisorError::Ipc(
+                            "restart quarantine Worker ID mismatch".to_owned(),
+                        ));
+                    }
+                    quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT)?
+                }
+                None => true,
+            };
+            if !restart_cleanup_complete {
+                return Ok(false);
+            }
+            worker.pending_spawn_quarantine.take();
+        }
+        Ok(true)
+    }
+
+    /// Retry every retained partial-spawn cleanup. Entries are removed only
+    /// after leader reap, containment quiescence and I/O thread completion.
+    pub fn retry_quarantined_spawns(&mut self) -> Result<Vec<String>, SupervisorError> {
+        let mut ids: Vec<String> = self.quarantined_spawns.keys().cloned().collect();
+        ids.extend(self.workers.iter().filter_map(|(id, worker)| {
+            worker.pending_spawn_quarantine.as_ref().map(|_| id.clone())
+        }));
+        ids.sort();
+        ids.dedup();
+
+        let mut cleaned = Vec::new();
+        for id in ids {
+            if self.retry_quarantined_spawn(&id)? {
+                cleaned.push(id);
+            }
+        }
+        Ok(cleaned)
     }
 
     pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
@@ -1757,7 +2079,18 @@ impl WorkerSupervisor {
                 .ok_or_else(|| {
                     SupervisorError::Ipc("invalid initial worker generation".to_owned())
                 })?;
-        let worker = ManagedWorker::spawn(spec, initial_generation)?;
+        if self.quarantined_spawns.contains_key(&id) {
+            return Err(SupervisorError::DuplicateWorker(id));
+        }
+        let worker = match ManagedWorker::spawn(spec, initial_generation) {
+            Ok(worker) => worker,
+            Err(mut failure) => {
+                if let Some(quarantine) = failure.quarantine.take() {
+                    self.quarantined_spawns.insert(id.clone(), quarantine);
+                }
+                return Err(failure.error);
+            }
+        };
         if previous_generation > 0 {
             // Replace the prior record only after the new process has spawned
             // successfully; a failed spawn leaves the final STOPPED status queryable.
@@ -1767,8 +2100,14 @@ impl WorkerSupervisor {
         self.workers.insert(id.clone(), worker);
         if startup_enabled {
             if let Err(error) = self.advance_worker_startup(&id) {
-                if let Some(mut worker) = self.workers.remove(&id) {
-                    let _ = worker.stop();
+                // Keep the record under Supervisor ownership while bounded
+                // STOP/reap runs. Never remove-and-drop a possibly live Worker.
+                if let Some(worker) = self.workers.get_mut(&id) {
+                    if let Err(cleanup_error) = worker.stop() {
+                        return Err(SupervisorError::Ipc(format!(
+                            "startup failed ({error}); bounded cleanup also failed ({cleanup_error})"
+                        )));
+                    }
                 }
                 return Err(error);
             }
@@ -1844,6 +2183,20 @@ impl WorkerSupervisor {
     }
 
     pub fn status(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        if let Some(quarantine) = self.quarantined_spawns.get(id) {
+            if quarantine.worker_id != id {
+                return Err(SupervisorError::Ipc(
+                    "startup quarantine Worker ID mismatch".to_owned(),
+                ));
+            }
+            return Ok(status_from(
+                id,
+                WorkerState::Quarantined,
+                None,
+                0,
+                quarantine.observed_exit,
+            ));
+        }
         let worker = self
             .workers
             .get_mut(id)
@@ -2085,12 +2438,45 @@ impl WorkerSupervisor {
 
     pub fn stop_all(&mut self) -> Vec<(String, Result<(), SupervisorError>)> {
         let ids: Vec<String> = self.workers.keys().cloned().collect();
-        ids.into_iter()
+        let mut results: Vec<(String, Result<(), SupervisorError>)> = ids
+            .into_iter()
             .map(|id| {
                 let result = self.stop(&id).map(|_| ());
                 (id, result)
             })
-            .collect()
+            .collect();
+
+        let mut quarantined_ids: Vec<String> = self.quarantined_spawns.keys().cloned().collect();
+        quarantined_ids.extend(self.workers.iter().filter_map(|(id, worker)| {
+            worker.pending_spawn_quarantine.as_ref().map(|_| id.clone())
+        }));
+        quarantined_ids.sort();
+        quarantined_ids.dedup();
+
+        for id in quarantined_ids {
+            let cleanup = match self.retry_quarantined_spawn(&id) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(SupervisorError::DeadlineExceeded),
+                Err(error) => Err(error),
+            };
+            if let Some(index) = results.iter().position(|(worker_id, _)| worker_id == &id) {
+                let existing = &mut results[index].1;
+                if let Err(cleanup_error) = cleanup {
+                    match existing {
+                        Ok(()) => *existing = Err(cleanup_error),
+                        Err(previous_error) => {
+                            let detail = format!(
+                                "{previous_error}; quarantine cleanup failed: {cleanup_error}"
+                            );
+                            *existing = Err(SupervisorError::Ipc(detail));
+                        }
+                    }
+                }
+            } else {
+                results.push((id, cleanup));
+            }
+        }
+        results
     }
 
     /// Enqueue one IPC frame and return immediately after bounded admission.
@@ -2643,6 +3029,20 @@ impl Drop for WorkerSupervisor {
     fn drop(&mut self) {
         for worker in self.workers.values_mut() {
             let _ = worker.stop();
+            if let Some(mut quarantine) = worker.pending_spawn_quarantine.take() {
+                if !matches!(quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT), Ok(true)) {
+                    // Do not close process/Job handles while cleanup is unconfirmed.
+                    // This intentionally leaks only on Supervisor destruction after
+                    // bounded cleanup failure; normal operation retains retry ownership.
+                    std::mem::forget(quarantine);
+                }
+            }
+        }
+        for (_, mut quarantine) in std::mem::take(&mut self.quarantined_spawns) {
+            if !matches!(quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT), Ok(true)) {
+                // Preserve OS handles rather than implicitly releasing containment.
+                std::mem::forget(quarantine);
+            }
         }
     }
 }
@@ -3118,6 +3518,318 @@ sys.stdout.buffer.flush()
         worker.startup_phase = StartupPhase::Complete;
         worker.started = true;
         worker.startup_deadline = None;
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn partial_spawn_stage_failures_preserve_all_started_ownership() {
+        let stages = [
+            SpawnStage::StdinPipe,
+            SpawnStage::StdoutPipe,
+            SpawnStage::StderrPipe,
+            SpawnStage::StdinWriter,
+            SpawnStage::StdoutReader,
+            SpawnStage::StderrDrainer,
+        ];
+
+        for stage in stages {
+            let id = format!("partial-stage-{stage:?}");
+            let spec = fixture_spec(&id, true);
+            fail_next_spawn_stage_for_test(stage);
+            let mut quarantine = match spawn_child_io(&spec) {
+                Ok(_) => panic!("injected {stage:?} failure unexpectedly succeeded"),
+                Err(mut failure) => {
+                    assert!(failure.quarantine.is_some(), "missing quarantine for {stage:?}");
+                    failure.quarantine.take().unwrap()
+                }
+            };
+
+            let (writer_started, stdout_started, stderr_started) = match stage {
+                SpawnStage::StdoutReader => (true, false, false),
+                SpawnStage::StderrDrainer => (true, true, false),
+                _ => (false, false, false),
+            };
+            assert_eq!(quarantine.writer.is_some(), writer_started, "{stage:?}");
+            assert_eq!(quarantine.stdout_reader.is_some(), stdout_started, "{stage:?}");
+            assert_eq!(quarantine.stderr_drainer.is_some(), stderr_started, "{stage:?}");
+            assert!(quarantine.containment.is_some(), "{stage:?}");
+            assert!(quarantine.child.try_wait().unwrap().is_none(), "{stage:?}");
+
+            quarantine
+                .containment
+                .as_ref()
+                .unwrap()
+                .set_termination_failure_for_test(true);
+            assert!(
+                quarantine.try_cleanup(Duration::from_millis(100)).is_err(),
+                "{stage:?}: termination failure must retain ownership"
+            );
+            assert!(quarantine.containment.is_some(), "{stage:?}");
+            quarantine
+                .containment
+                .as_ref()
+                .unwrap()
+                .set_termination_failure_for_test(false);
+            assert!(
+                quarantine.try_cleanup(Duration::from_secs(2)).unwrap(),
+                "{stage:?}: confirmed cleanup must release retained ownership"
+            );
+        }
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn initial_identity_failure_retains_quarantined_spawn_and_blocks_reuse() {
+        let id = "initial-identity-quarantine";
+        let mut supervisor = WorkerSupervisor::new();
+        crate::process_host::fail_next_process_identity_for_test();
+
+        assert!(
+            supervisor.start(fixture_spec(id, true)).is_err(),
+            "injected identity capture failure must fail initial start"
+        );
+        assert!(supervisor.quarantined_spawns.contains_key(id));
+        assert_eq!(supervisor.status(id).unwrap().state, WorkerState::Quarantined);
+        assert!(
+            matches!(
+                supervisor.start(fixture_spec(id, false)),
+                Err(SupervisorError::DuplicateWorker(_))
+            ),
+            "Worker ID must remain fenced while failed-start ownership is retained"
+        );
+        let cleaned = supervisor.retry_quarantined_spawns().unwrap();
+        assert_eq!(cleaned, vec![id.to_owned()]);
+        assert!(!supervisor.quarantined_spawns.contains_key(id));
+
+        supervisor.start(fixture_spec(id, false)).unwrap();
+        supervisor
+            .workers
+            .get_mut(id)
+            .unwrap()
+            .force_terminate_and_reap(
+                Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                WorkerStopOutcome::GracefulTimeoutForced,
+            )
+            .unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn restart_identity_failure_retains_quarantined_spawn() {
+        let id = "restart-identity-quarantine";
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec(id, true)).unwrap();
+        {
+            let worker = supervisor.workers.get_mut(id).unwrap();
+            worker
+                .force_terminate_and_reap(
+                    Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                    WorkerStopOutcome::GracefulTimeoutForced,
+                )
+                .unwrap();
+            worker.stopped = false;
+            worker.lifecycle_state = WorkerLifecycleState::Backoff;
+            worker.next_restart_at = Some(Instant::now());
+        }
+
+        crate::process_host::fail_next_process_identity_for_test();
+        {
+            let worker = supervisor.workers.get_mut(id).unwrap();
+            assert!(worker.watchdog_start_if_due(Instant::now()).is_err());
+            assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Quarantined);
+            let quarantine = worker.pending_spawn_quarantine.as_ref().unwrap();
+            assert!(quarantine.containment.is_some());
+            assert!(quarantine.writer.is_some());
+            assert!(quarantine.stdout_reader.is_some());
+            assert!(quarantine.stderr_drainer.is_some());
+            assert_eq!(worker.restart().unwrap().state, WorkerState::Quarantined);
+        }
+
+        assert_eq!(supervisor.retry_quarantined_spawns().unwrap(), vec![id.to_owned()]);
+        let worker = supervisor.workers.get(id).unwrap();
+        assert!(worker.pending_spawn_quarantine.is_none());
+        assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Quarantined);
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn startup_cleanup_failure_retains_process_and_containment() {
+        let spec = fixture_spec("startup-cleanup-retained-ownership", true);
+        let io = match spawn_child_io(&spec) {
+            Ok(io) => io,
+            Err(failure) => panic!("fixture spawn failed: {}", failure.error),
+        };
+        let mut quarantine = io.into_quarantine(spec.id);
+        quarantine
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_termination_failure_for_test(true);
+
+        assert!(
+            quarantine.try_cleanup(Duration::from_millis(100)).is_err(),
+            "injected termination failure must be returned"
+        );
+        assert!(quarantine.containment.is_some(), "containment handle was dropped");
+        assert!(quarantine.child.try_wait().unwrap().is_none(), "leader was not retained");
+        assert!(
+            quarantine.writer.is_some()
+                && quarantine.stdout_reader.is_some()
+                && quarantine.stderr_drainer.is_some(),
+            "started I/O thread ownership was not retained"
+        );
+
+        quarantine
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_termination_failure_for_test(false);
+        assert!(quarantine.try_cleanup(Duration::from_secs(2)).unwrap());
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn startup_quarantine_blocks_worker_id_reuse() {
+        let id = "partial-spawn-quarantine";
+        let spec = fixture_spec(id, true);
+        let mut supervisor = WorkerSupervisor::new();
+        fail_next_spawn_stage_for_test(SpawnStage::StderrDrainer);
+
+        assert!(
+            supervisor.start(spec.clone()).is_err(),
+            "injected stderr drainer startup failure must fail Worker start"
+        );
+        assert!(supervisor.quarantined_spawns.contains_key(id));
+        assert_eq!(supervisor.status(id).unwrap().state, WorkerState::Quarantined);
+        supervisor
+            .quarantined_spawns
+            .get(id)
+            .unwrap()
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_termination_failure_for_test(true);
+
+        assert!(
+            supervisor.retry_quarantined_spawn(id).is_err(),
+            "containment failure must not be treated as successful bootstrap cleanup"
+        );
+        let retained = supervisor.quarantined_spawns.get(id).unwrap();
+        assert!(retained.containment.is_some());
+        assert!(retained.child.try_wait().unwrap().is_none());
+        assert!(
+            retained.writer.is_some() && retained.stdout_reader.is_some(),
+            "started I/O thread handles must remain owned"
+        );
+        assert!(retained.stderr_drainer.is_none());
+
+        assert!(
+            matches!(
+                supervisor.start(fixture_spec(id, false)),
+                Err(SupervisorError::DuplicateWorker(_))
+            ),
+            "Worker ID reuse must remain fenced while partial process ownership is retained"
+        );
+
+        supervisor
+            .quarantined_spawns
+            .get(id)
+            .unwrap()
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_termination_failure_for_test(false);
+        assert!(supervisor.retry_quarantined_spawn(id).unwrap());
+        assert!(!supervisor.quarantined_spawns.contains_key(id));
+
+        supervisor.start(fixture_spec(id, true)).unwrap();
+        supervisor
+            .workers
+            .get_mut(id)
+            .unwrap()
+            .force_terminate_and_reap(
+                Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                WorkerStopOutcome::GracefulTimeoutForced,
+            )
+            .unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn stop_all_retries_quarantined_partial_spawns() {
+        let id = "stop-all-partial-spawn";
+        let mut supervisor = WorkerSupervisor::new();
+        fail_next_spawn_stage_for_test(SpawnStage::StdoutReader);
+        assert!(supervisor.start(fixture_spec(id, true)).is_err());
+
+        supervisor
+            .quarantined_spawns
+            .get(id)
+            .unwrap()
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_termination_failure_for_test(true);
+        let first = supervisor.stop_all();
+        assert_eq!(first.len(), 1);
+        assert!(first[0].1.is_err());
+        assert!(supervisor.quarantined_spawns.contains_key(id));
+
+        supervisor
+            .quarantined_spawns
+            .get(id)
+            .unwrap()
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_termination_failure_for_test(false);
+        let second = supervisor.stop_all();
+        assert_eq!(second.len(), 1);
+        assert!(second[0].1.is_ok());
+        assert!(!supervisor.quarantined_spawns.contains_key(id));
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn partial_spawn_tree_quiescence_timeout_retains_ownership_until_retry() {
+        let spec = fixture_spec("partial-spawn-tree-timeout", true);
+        let io = match spawn_child_io(&spec) {
+            Ok(io) => io,
+            Err(failure) => panic!("fixture spawn failed: {}", failure.error),
+        };
+        let mut quarantine = io.into_quarantine(spec.id.clone());
+        quarantine
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_tree_active_for_test(true);
+
+        assert!(
+            !quarantine.try_cleanup(Duration::from_millis(80)).unwrap(),
+            "injected non-empty containment must hit the bounded cleanup deadline"
+        );
+        assert!(quarantine.observed_exit.is_some(), "leader exit must be retained");
+        assert!(quarantine.containment.is_some(), "containment handle must remain owned");
+        assert!(
+            quarantine.writer.is_some()
+                && quarantine.stdout_reader.is_some()
+                && quarantine.stderr_drainer.is_some(),
+            "started I/O thread handles must remain owned after timeout"
+        );
+
+        quarantine
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_tree_active_for_test(false);
+        assert!(
+            quarantine.try_cleanup(Duration::from_secs(2)).unwrap(),
+            "cleanup must complete after containment quiescence is confirmed"
+        );
+        assert!(quarantine.containment.is_none());
+        assert!(quarantine.writer.is_none());
+        assert!(quarantine.stdout_reader.is_none());
+        assert!(quarantine.stderr_drainer.is_none());
     }
 
     #[test]

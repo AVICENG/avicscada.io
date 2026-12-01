@@ -8,6 +8,18 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(test)]
+use std::cell::Cell;
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_PROCESS_IDENTITY_FOR_TEST: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn fail_next_process_identity_for_test() {
+    FAIL_NEXT_PROCESS_IDENTITY_FOR_TEST.with(|flag| flag.set(true));
+}
 use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::process::Child;
@@ -200,6 +212,13 @@ impl WorkerProcess {
     /// handle (Windows) or live kernel process record (Linux). PID alone is
     /// never treated as a process identity.
     pub(crate) fn process_identity(&self) -> io::Result<ProcessIdentity> {
+        #[cfg(test)]
+        if FAIL_NEXT_PROCESS_IDENTITY_FOR_TEST.with(|flag| flag.replace(false)) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "injected process identity capture failure",
+            ));
+        }
         #[cfg(target_os = "linux")]
         {
             let start_token = linux_process_start_token(self.pid)?;
