@@ -227,7 +227,7 @@ def _start_local_mosquitto(tmp_path, port, ca_file, cert_file, key_file):
     log = tmp_path / f"mosquitto-{port}.log"
     config_text = (
         f"listener {port} 127.0.0.1\nallow_anonymous true\npersistence false\n"
-        f"cafile {broker_ca}\ncertfile {broker_cert}\nkeyfile {broker_key}\n"
+        f"cafile {broker_ca.as_posix()}\ncertfile {broker_cert.as_posix()}\nkeyfile {broker_key.as_posix()}\n"
         "tls_version tlsv1.2\n"
     )
     if os.name != "nt" and config_dir:
