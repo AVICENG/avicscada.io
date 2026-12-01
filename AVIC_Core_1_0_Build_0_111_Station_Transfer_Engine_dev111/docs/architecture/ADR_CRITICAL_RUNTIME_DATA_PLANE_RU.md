@@ -577,6 +577,18 @@ SNMP также реализуется как отдельный C Worker.
 Python остаётся Engineering Plane и не запускает протокольные драйверы.
 SNMPv1/v2c read-only polling — первый функциональный этап; SNMPv3 USM authPriv обязателен как целевой security этап. SET запрещён до Command Engine integration. Trap/Inform требуют отдельной durable event receipt policy.
 
+### 24.1 Implementation truth — Supervisor / Runtime seam
+
+Нормативная архитектура выше является целевым контрактом. Фактическое состояние текущего Rust crate `rust/avic-system-runtime` на момент проверки следует трактовать отдельно:
+
+- **Частично реализовано:** `ControlBindingRegistry` обеспечивает monotonic control revision, per-driver Epoch increase, exclusive Driver Instance reservation, PREPARED/READY/ACTIVE lifecycle, lease expiry/renewal, revoke и release только после подтверждённого process reap.
+- **Частично реализовано:** Linux UDS проверяет kernel `SO_PEERCRED`; Windows Named Pipe проверяет client PID и impersonated SID/ACL. Worker Data endpoints проверяют OS peer identity, Worker ID, Generation и telemetry sequence/replay. Это OS-level local peer authentication, а не криптографическая session-key protocol.
+- **Не реализовано/не подтверждено:** отдельный cryptographic session handshake с nonce/challenge и transcript binding; scoped per-session key establishment; key ID, rotation, make-before-break и cryptographic revoke; binding Epoch/Session ID в каждом Data Plane frame; end-to-end command frame/dispatch/ACK contract.
+- **Не реализовано/не подтверждено:** Startup Grace / Dependency Readiness Graph в исполняемом Station Runtime, per-dependency monotonic timers, alarm suppression policy и command inhibit semantics.
+- **Не считать доказательством:** unit tests state machine или проверки OS peer credentials не доказывают secure key lifecycle, межпроцессный authenticated session protocol, Generation warm-up или production command path.
+
+До закрытия этих пунктов статус остаётся `PARTIAL / NOT PRODUCTION READY`. Нельзя выдавать Worker `ACTIVE` для production control/command use только на основании PID/SID/UID проверки и Generation match. Telemetry-only локальный endpoint остаётся ограниченным текущим контрактом и его явно заявленными гарантиями.
+
 ## 25. MQTT C Worker — Edge-to-Cloud, security and Store-and-Forward
 
 MQTT — отдельный C Worker под единственным lifecycle owner Rust Supervisor. Он инициирует исходящее соединение к брокеру, поэтому удалённый объект за NAT/firewall/mobile uplink не требует входящего port-forward. MQTT broker — транспортный посредник, не замена Station Runtime/WAL.
