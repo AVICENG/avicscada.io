@@ -133,6 +133,7 @@ Worker Data Plane v1.0:
 - Runtime выдаёт MQTT C Worker ограниченные batches; целевой начальный размер — 50–100 записей, конфигурируемый в пределах жёстких item/byte limits. Большие payload делятся или отклоняются по явной политике, без неограниченного RAM buffering.
 - Worker хранит только небольшой bounded in-memory queue для сглаживания сетевых задержек. Долговременное накопление и replay принадлежат WAL/Outbox Station Runtime. Paho offline/in-flight buffering ограничивается и не считается durable spool.
 - `Uplink Cursor` может продвигаться при успешной выдаче/постановке в ограниченную транспортную обработку по определённому протоколу, но это не разрешает удалять WAL сегменты. После рестарта незавершённые диапазоны восстанавливаются из WAL/Outbox и могут быть отправлены повторно.
+- `Uplink Cursor` — cursor выдачи, а не checkpoint доставки: после crash/reconnect Runtime обязан восстановить replay с первого sequence после `Durable Ack Cursor` (либо с первого неподтверждённого sequence из восстановленного durable in-flight ledger). Нельзя возобновлять отправку только с последнего `Uplink Cursor`, иначе batch, переданный Worker до подтверждения, может быть потерян.
 
 **Разделение подтверждений**
 - `WAL_COMMITTED`: запись локально durable committed; только после этого она может быть доступна как гарантированная Outbox запись.
