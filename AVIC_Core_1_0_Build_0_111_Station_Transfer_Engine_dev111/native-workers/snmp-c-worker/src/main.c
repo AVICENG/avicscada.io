@@ -279,7 +279,7 @@ int main(void) {
                     json_t *ack = json_pack("{s:i,s:s}",
                         "stop_version", 1, "lifecycle_attempt_id", attempt);
                     ok = ack && send_response(&w, request, "stop_ack", ack);
-                    if (ack) json_decref(ack);
+                    /* send_response consumes the payload reference on success. */
                     json_decref(request);
                     return ok ? 0 : 4;
                 }
