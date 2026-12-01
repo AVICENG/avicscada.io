@@ -63,7 +63,7 @@ static int make_server(server_state *state) {
 static THREAD_RETURN server_main(void *arg) {
     server_state *state = (server_state *)arg;
     test_socket s = state->socket;
-    for (int stage = 0; stage < 3; ++stage) {
+    for (int stage = 0; stage < 4; ++stage) {
         uint8_t buf[128];
         struct sockaddr_in peer;
 #ifdef _WIN32
@@ -76,7 +76,7 @@ static THREAD_RETURN server_main(void *arg) {
                              (struct sockaddr *)&peer, &peer_len);
 #endif
         if (n <= 0) break;
-        if (stage == 0) {
+        if (stage == 0 || stage == 1) {
             const uint8_t reply[] = {0x30,0x2d,0x02,0x01,0x01,0x04,0x06,'p','u','b','l','i','c',0xa2,0x20,0x02,0x01,0x2a,0x02,0x01,0x00,0x02,0x01,0x00,0x30,0x15,0x30,0x13,0x06,0x08,0x2b,0x06,0x01,0x02,0x01,0x01,0x03,0x00,0x43,0x07,1,2,3,4,5,6,7};
             if (n < 2 || buf[0] != 0x30u) break;
 #ifdef _WIN32
@@ -86,7 +86,7 @@ static THREAD_RETURN server_main(void *arg) {
             (void)sendto(s, reply, sizeof(reply), 0,
                          (struct sockaddr *)&peer, peer_len);
 #endif
-        } else if (stage == 2) {
+        } else if (stage == 3) {
             uint8_t oversized[64];
             memset(oversized, 0x5a, sizeof(oversized));
 #ifdef _WIN32
