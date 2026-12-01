@@ -120,6 +120,7 @@ pub enum ControlSyncError {
     LeaseExpired,
     SessionNotAuthenticated,
     SessionContextMismatch,
+    SessionAlreadyAuthenticated,
     LeaseRevisionMustIncrease {
         current: u64,
         received: u64,
@@ -231,6 +232,9 @@ impl ControlBindingRegistry {
         };
         if verified.context() != &expected {
             return Err(ControlSyncError::SessionContextMismatch);
+        }
+        if binding.authenticated_key_id.is_some() {
+            return Err(ControlSyncError::SessionAlreadyAuthenticated);
         }
         binding.authenticated_key_id = Some(verified.key_id().to_owned());
         Ok(())
@@ -528,6 +532,37 @@ mod tests {
         assert!(!registry.admits("s1", "bacnet-a", 42, 1, 101));
         registry.activate("s1", 100).unwrap();
         assert!(registry.admits("s1", "bacnet-a", 42, 1, 101));
+    }
+
+    #[test]
+    fn rejects_verified_session_bound_to_another_generation_or_session() {
+        let mut registry = ControlBindingRegistry::new();
+        let expected = descriptor("s1", 1, 1);
+        registry.prepare(expected.clone()).unwrap();
+        let mut wrong = descriptor("s1", 1, 1);
+        wrong.epoch = 2;
+        assert_eq!(
+            registry.authenticate_session("s1", verified_session(&wrong)),
+            Err(ControlSyncError::SessionContextMismatch)
+        );
+        assert_eq!(
+            registry.process_started("s1", process()),
+            Err(ControlSyncError::SessionNotAuthenticated)
+        );
+    }
+
+    #[test]
+    fn duplicate_session_authentication_is_rejected() {
+        let mut registry = ControlBindingRegistry::new();
+        let descriptor = descriptor("s1", 1, 1);
+        registry.prepare(descriptor.clone()).unwrap();
+        registry
+            .authenticate_session("s1", verified_session(&descriptor))
+            .unwrap();
+        assert_eq!(
+            registry.authenticate_session("s1", verified_session(&descriptor)),
+            Err(ControlSyncError::SessionAlreadyAuthenticated)
+        );
     }
 
     #[test]
