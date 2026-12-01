@@ -157,13 +157,13 @@ Freshness deadline нельзя назначать универсально вс
 | Reconnect without valid sample | Не восстанавливать Good |
 | First valid sample after reconnect | Восстановление Quality по фактическому quality источника |
 | Host/Runtime restart | Никаких claims durable sequence receipt до DEV349 |
-| Heartbeat | Поведение определено отдельно и одинаково для Linux/Windows |
+| Reserved kind 4 (former HEARTBEAT) | Reject до sequence preview/commit; одинаково Linux UDS / Windows Named Pipe / C SDK |
 
 ## 10. Изменяемые / неизменяемые компоненты
 
 Потенциально затрагиваются:
 - `worker_session.rs` — gap state/diagnostics;
-- Linux UDS и Windows Named Pipe endpoints — единый frame/heartbeat contract;
+- Linux UDS и Windows Named Pipe endpoints — единый TELEMETRY_BATCH-only Data Plane v1 contract;
 - telemetry decode adapters — quality mapping;
 - Point/Signal Runtime — freshness policy only after Point Class contract exists;
 - per-driver tests and acceptance vectors.
@@ -187,13 +187,21 @@ Freshness deadline нельзя назначать универсально вс
 - Site HA, Witness, fencing физического выхода.
 - Production freshness defaults без утверждённых Point Classes и sampling policy.
 
-## 12. Условие реализации
+## 12. Реализованный объём DEV348 и оставшиеся условия
 
-До изменения кода:
-1. Утвердить семантику frame sequence vs point sequence.
-2. Утвердить Heartbeat ownership and wire behavior.
-3. Утвердить quality mapping table и неизвестные protocol status handling для каждого драйвера.
-4. Добавить Point Class / sampling policy contract, прежде чем трактовать point sequence gap как потерю.
-5. Сверить изменения с ADR и Architecture Change Gate.
+Реализовано в отдельном implementation increment:
+- Worker Data Plane v1 не принимает HEARTBEAT; wire kind 4 зарезервирован и отклоняется Rust decoder и C SDK.
+- Worker frame sequence v1 относится только к TELEMETRY_BATCH.
+- Linux UDS не включает kind 4 в допустимые session frames; Windows Named Pipe использует тот же строгий Rust decoder и принимает только TELEMETRY_BATCH.
+- Process heartbeat остаётся исключительно в Supervisor / Host Control. Отсутствие Data Plane telemetry не может самостоятельно перезапустить процесс и не заменяет watchdog.
+- C SDK, Rust contract и общая документация синхронизированы; добавлены проверки reserved kind 4.
 
-**Статус:** контрактный проект для review; не является реализацией Quality/Loss Engine и не подтверждает production readiness.
+Остаётся вне этого implementation increment:
+1. Полная реализация Quality/Loss Engine и per-point freshness — после утверждения Point Class / sampling policy.
+2. Protocol-specific quality mapping и неизвестные status handling — отдельные vectors для каждого драйвера.
+3. Durable sequence/ACK receipt, WAL, replay after process restart — DEV349.
+4. Production Driver Admission и hardware acceptance — отдельный этап.
+
+Изменения сверены с ADR и не меняют Host Control, Supervisor ownership, Point owner, Command Engine / OWN, Deployment, FBD или Site HA.
+
+**Статус:** DEV348 wire-level Heartbeat inconsistency resolved in code; sequence/quality/loss contract documented. Полная реализация Quality/Loss Engine и production readiness не заявляются.
