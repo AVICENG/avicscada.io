@@ -17,10 +17,11 @@ int main(void) {
            AVIC_SNMP_UDP_INVALID_ARGUMENT);
     assert(avic_snmp_udp_open(&transport, "127.0.0.1", 161u, 100u) ==
            AVIC_SNMP_UDP_OK);
+    assert(!transport.open);
     assert(avic_snmp_udp_exchange(&transport, request, sizeof(request),
                                   response, sizeof(response),
-                                  &response_length) == AVIC_SNMP_UDP_TIMEOUT ||
-           response_length > 0u);
+                                  &response_length) ==
+           AVIC_SNMP_UDP_INVALID_ARGUMENT);
     avic_snmp_udp_close(&transport);
     assert(!transport.open);
     assert(avic_snmp_udp_exchange(&transport, request, sizeof(request),
