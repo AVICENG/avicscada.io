@@ -168,7 +168,7 @@ def test_mqtt_paho_c_worker_rejects_unsupported_or_invalid_configuration(field, 
 def _make_tls_material(tmp_path, server_ip="127.0.0.1"):
     ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     server_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "AVIC MQTT CI Test CA")])
     server_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
     ca_cert = (
@@ -443,6 +443,49 @@ def test_mqtt_paho_c_worker_rejects_tls_hostname_mismatch(tmp_path):
         status = worker._request("get_status", {})
         assert status.kind == "status"
         assert status.payload["connected"] is False, "TLS hostname mismatch must fail closed"
+    finally:
+        worker.close()
+        if broker.poll() is None:
+            broker.terminate()
+            broker.wait(timeout=5)
+
+
+
+@pytest.mark.skipif(
+    os.environ.get("AVIC_MQTT_C_BROKER_TEST") != "1",
+    reason="MQTT TLS CA validation is enabled only in native integration jobs",
+)
+def test_mqtt_paho_c_worker_rejects_untrusted_tls_ca(tmp_path):
+    broker_dir = tmp_path / "broker-ca"
+    wrong_ca_dir = tmp_path / "untrusted-ca"
+    broker_dir.mkdir()
+    wrong_ca_dir.mkdir()
+    ca_file, cert_file, key_file = _make_tls_material(broker_dir)
+    wrong_ca_file, _, _ = _make_tls_material(wrong_ca_dir)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    broker = _start_local_mosquitto(tmp_path, port, ca_file, cert_file, key_file)
+    worker = NativeDriverWorker(
+        [str(_worker())], installation_id="install-mqtt-untrusted-ca",
+        project_id="project-mqtt-untrusted-ca", station_id="station-mqtt-untrusted-ca",
+        driver_instance_id="driver-mqtt-untrusted-ca", generation=1, timeout_seconds=5,
+    )
+    try:
+        worker.start({
+            "protocol": "mqtt", "host": "127.0.0.1", "port": port,
+            "keepalive": 30, "client_id": f"avic-ci-{uuid4().hex[:12]}",
+            "mqtt_version": "3.1.1", "tls_ca_file": str(wrong_ca_file),
+            "bindings": [{
+                "point_id": "point-untrusted-ca", "topic": "avic/ci/untrusted-ca",
+                "qos": 1, "payload_format": "json", "value_path": "value",
+                "scale": 1.0, "offset": 0.0,
+            }],
+        })
+        time.sleep(2)
+        status = worker._request("get_status", {})
+        assert status.kind == "status"
+        assert status.payload["connected"] is False, "untrusted TLS CA must fail closed"
     finally:
         worker.close()
         if broker.poll() is None:
