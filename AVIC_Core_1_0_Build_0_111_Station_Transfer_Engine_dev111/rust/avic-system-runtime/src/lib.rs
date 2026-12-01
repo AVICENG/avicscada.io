@@ -1687,7 +1687,8 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
                     break;
                 }
             }
-        }) {
+        },
+    ) {
         Ok(handle) => handle,
         Err(error) => {
             drop(outbound_sender);
@@ -1734,7 +1735,8 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
                     }
                 }
             }
-        }) {
+        },
+    ) {
         Ok(handle) => handle,
         Err(error) => {
             drop(outbound_sender);
