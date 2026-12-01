@@ -236,6 +236,164 @@ impl Drop for StationControlCredential {
     }
 }
 
+/// Authoritative, live view of the durable Supervisor epoch. Implementations
+/// must query the Supervisor owner or a protected OS handoff on every resolve;
+/// caching the value across Supervisor restarts is not permitted.
+pub trait SupervisorEpochSource: Send + Sync {
+    fn current_epoch(&self) -> io::Result<u64>;
+}
+
+impl<F> SupervisorEpochSource for F
+where
+    F: Fn() -> io::Result<u64> + Send + Sync,
+{
+    fn current_epoch(&self) -> io::Result<u64> {
+        self()
+    }
+}
+
+/// One credential provisioned by a trusted OS bootstrap channel. The context
+/// template uses epoch=0 to mean "bind to the current Supervisor epoch".
+/// Secret bytes are held only in memory and zeroized when the provider drops.
+pub struct ProvisionedStationControlCredential {
+    pub key_id: String,
+    pub context_template: SessionContext,
+    pub capability_digest: [u8; 32],
+    secret: Vec<u8>,
+}
+
+impl ProvisionedStationControlCredential {
+    pub fn new(
+        key_id: String,
+        mut context_template: SessionContext,
+        capability_digest: [u8; 32],
+        secret: Vec<u8>,
+    ) -> io::Result<Self> {
+        let mut secret = secret;
+        context_template.epoch = 1;
+        if key_id.trim().is_empty()
+            || key_id.len() > 128
+            || key_id.bytes().any(|byte| byte.is_ascii_control())
+            || !(32..=4096).contains(&secret.len())
+            || context_template.validate().is_err()
+            || capability_digest.iter().all(|byte| *byte == 0)
+        {
+            secret.zeroize();
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid provisioned Station Control credential",
+            ));
+        }
+        context_template.epoch = 0;
+        Ok(Self {
+            key_id,
+            context_template,
+            capability_digest,
+            secret,
+        })
+    }
+}
+
+impl Drop for ProvisionedStationControlCredential {
+    fn drop(&mut self) {
+        self.secret.zeroize();
+        self.capability_digest.zeroize();
+    }
+}
+
+struct ProvisionedCredentialEntry {
+    context_template: SessionContext,
+    capability_digest: [u8; 32],
+    secret: Vec<u8>,
+}
+
+impl Drop for ProvisionedCredentialEntry {
+    fn drop(&mut self) {
+        self.secret.zeroize();
+        self.capability_digest.zeroize();
+    }
+}
+
+/// Concrete fail-closed credential provider for a Station Runtime. Secrets
+/// arrive through trusted OS provisioning and are never loaded from an
+/// application-controlled path or derived from the untrusted Hello frame.
+/// The epoch source is consulted for every connection.
+pub struct ProvisionedStationControlCredentialProvider {
+    entries: Mutex<std::collections::BTreeMap<String, ProvisionedCredentialEntry>>,
+    epoch_source: Arc<dyn SupervisorEpochSource>,
+}
+
+impl ProvisionedStationControlCredentialProvider {
+    pub fn new(
+        provisions: Vec<ProvisionedStationControlCredential>,
+        epoch_source: Arc<dyn SupervisorEpochSource>,
+    ) -> io::Result<Self> {
+        if provisions.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "at least one provisioned Station Control credential is required",
+            ));
+        }
+        let mut entries = std::collections::BTreeMap::new();
+        for mut provision in provisions {
+            let entry = ProvisionedCredentialEntry {
+                context_template: provision.context_template.clone(),
+                capability_digest: provision.capability_digest,
+                secret: std::mem::take(&mut provision.secret),
+            };
+            if entries.insert(provision.key_id.clone(), entry).is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "duplicate provisioned Station Control key ID",
+                ));
+            }
+        }
+        Ok(Self {
+            entries: Mutex::new(entries),
+            epoch_source,
+        })
+    }
+}
+
+impl StationControlCredentialProvider for ProvisionedStationControlCredentialProvider {
+    fn resolve(
+        &self,
+        key_id: &str,
+        requested: &SessionContext,
+    ) -> io::Result<StationControlCredential> {
+        let epoch = self.epoch_source.current_epoch()?;
+        if epoch == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Supervisor has no valid durable epoch",
+            ));
+        }
+        let entries = self.entries.lock().map_err(|_| {
+            io::Error::other("provisioned Station Control credential store is poisoned")
+        })?;
+        let entry = entries.get(key_id).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Control key ID is not provisioned",
+            )
+        })?;
+        let mut expected_context = entry.context_template.clone();
+        expected_context.epoch = epoch;
+        if requested.epoch != epoch || requested != &expected_context {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "requested Station Control scope does not match provisioned scope and live Supervisor epoch",
+            ));
+        }
+        Ok(StationControlCredential::new(
+            expected_context,
+            epoch,
+            entry.capability_digest,
+            entry.secret.clone(),
+        ))
+    }
+}
+
 /// Implementations must resolve only provisioned key IDs and authorize the
 /// complete Station/Worker/Driver/Artifact/Generation/Epoch/Session/revision
 /// tuple. The epoch must come from the live Supervisor owner, whose value is
