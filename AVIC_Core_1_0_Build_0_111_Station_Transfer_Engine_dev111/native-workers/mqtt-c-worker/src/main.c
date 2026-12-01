@@ -559,7 +559,7 @@ static int process(worker_t *w,json_t *r,int *quit) {
     } else if(!strcmp(kind,"get_status")) {
         reply="status";out=json_pack("{s:s,s:b,s:b,s:b}","state",w->started?"RUNNING":"STOPPED","configured",w->configured,"connected",get_connected(w),"write_supported",0);
     } else if(!strcmp(kind,"shutdown")) {
-        w->started=0;close_client(w);reply="status";*quit=1;out=json_pack("{s:s,s:b}","state","STOPPED","shutdown",1);
+        out=err_payload("STOP_ACK_REQUIRED","Use correlated STOP v1; shutdown is not a supported lifecycle command");
     } else if(!strcmp(kind,"write")||!strcmp(kind,"publish"))out=err_payload("WRITE_DISABLED","MQTT publish is disabled in AVIC read-only Worker v1");
     else out=err_payload("UNKNOWN_COMMAND","Unsupported MQTT C Worker command");
     if (!out) { return 0; }
