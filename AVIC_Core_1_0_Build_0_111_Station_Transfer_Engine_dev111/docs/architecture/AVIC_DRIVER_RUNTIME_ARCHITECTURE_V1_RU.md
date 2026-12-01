@@ -1,6 +1,6 @@
 # AVIC Core — архитектура драйверов и коммуникационного Runtime v1
 
-Статус: зафиксированное архитектурное решение  
+Статус: историческое решение от 28.11.2026; языковая политика C-only с единственным KNX/Python exception остаётся действующей, runtime ownership частично superseded  
 Дата: 28.11.2026  
 Область: AVIC Core 1.0, Drivers, Communication Engine, Point Runtime
 
