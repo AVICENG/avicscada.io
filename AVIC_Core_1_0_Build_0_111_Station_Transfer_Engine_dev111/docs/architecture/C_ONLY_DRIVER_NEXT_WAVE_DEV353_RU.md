@@ -68,7 +68,7 @@ DEV353 не меняет catalog lifecycle и не объявляет ни од�
 | modbus-tcp | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Закрыть Windows/Linux serial/TCP parity, IPC lifecycle, fault/soak и hardware matrix | До acceptance не включать READY |
 | modbus-rtu | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Проверить COM/tty ownership, serial timing, reconnect и bus contention | Отдельная RTU acceptance, не наследовать TCP результат |
 | bacnet-ip | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Довести typed polling/COV, RPM/segmentation и Rust lifecycle/Data Plane | Не считать probe эквивалентом Worker |
-| bacnet-mstp | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Создан отдельный C Worker target и проверка конфигурации RS-485/MAC/baud; протокольный datalink и Supervisor IPC ещё не реализованы | Нужны собственный serial lifecycle + MS/TP FSM integration, Rust serial lease, Data Plane admission и hardware |
+| bacnet-mstp | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Создан отдельный C Worker target и проверка конфигурации RS-485/MAC/baud; протокольный datalink и Supervisor IPC ещё не реализованы | Нужны license approval для pinned FSM, собственный serial lifecycle + MS/TP FSM integration, Rust serial lease, Data Plane admission и hardware |
 | knxnet-ip | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Продолжить IPC/Data Plane + Supervisor process identity/STOP-ACK + lease recovery | Не создавать второй KNX runtime; только существующий C Worker |
 | mqtt | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Довести MQTT 5, TLS/mTLS через SecretStore reference, session/ACL/QoS и delivery ACK | Python adapter остаётся NON-EXECUTING |
 | snmp | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Расширить GET foundation до GETNEXT/GETBULK, SNMPv3 authPriv, traps/informs | BER bounds/fuzz и Data Plane обязательны |
@@ -140,6 +140,21 @@ Pinned upstream commit остаётся `45f9831996f1a17504a790da91a4113f2974595
 5. AVIC должен использовать Steve Karg protocol state machine/core с собственным контролируемым RS-485 adaptation layer, без upstream port thread/process exit paths. Нужны отдельные Windows COM и Linux tty implementations, monotonic timers, bounded RX/TX queues и контролируемое close/reopen при USB disconnect.
 
 **Текущий DEV355 не содержит протокольного MS/TP FSM, не открывает COM/tty и не заявляет BACnet discovery/read.** Это первый компилируемый конфигурационный foundation, а не operational driver. Следующая вертикаль: собственный RS-485 HAL и доказанный 1 ms service-loop scheduler; затем интеграция Steve Karg FSM и APDU path. Только после этого — Supervisor lifecycle/Data Plane admission.
+
+### 8.2. Дополнительный license gate — Steve Karg MS/TP FSM
+
+Проверка SPDX непосредственно в pinned upstream `src/bacnet/datalink/mstp.c` выявила file-level license:
+
+`GPL-2.0-or-later WITH GCC-exception-2.0`
+
+Это отличается от MIT SPDX в просмотренном `src/bacnet/datalink/dlmstp.c`. Нельзя переносить лицензионный статус одного файла на весь stack или считать, что pin проекта автоматически означает MIT для каждого source file.
+
+До включения `mstp.c` в распространяемый AVIC binary обязательны:
+- отдельная проверка лицензии именно этого файла и его зависимостей;
+- письменное заключение о применимости GPL/GCC exception к коммерческому закрытому продукту и способу поставки;
+- либо подтверждённое альтернативное разрешение правообладателя / совместимый источник реализации.
+
+До закрытия license gate запрещено линковать или копировать `mstp.c` в AVIC Worker. Текущий DEV355 configuration foundation не включает upstream BACnet Stack и не содержит этот код. Это не юридическое заключение; вопрос должен быть подтверждён специалистом по лицензированию.
 
 ### 8.2. Архитектурные запреты
 
