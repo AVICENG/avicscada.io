@@ -172,3 +172,6 @@ Code review DEV369B выявил опасную возможность: публ
 Добавлен loopback/numeric-address adapter test без внешнего DNS. CMake/CTest, warnings-as-errors, sanitizer target и install обновлены.
 
 Ограничения: adapter пока не подключён к snmp_udp_open() или SNMP polling worker; текущий getaddrinfo() не заменён. Отдельно требуются проверка cancellation callback ordering на реальных DNS timeout/late response, multi-socket stress, Windows/Linux CI и process shutdown/reap fault injection. API вызывается только на одном owner thread; select() ограничен 16 сокетами и 1-секундным шагом. Один процесс — один владелец c-ares library init/cleanup.
+
+
+DEV369E расширяет adapter fencing: смена Generation/Epoch вызывает guard fence и c-ares cancellation на том же owner thread; новый запрос не допускается до callback drain и retire. Добавлены тесты немедленной отмены и fencing старого поколения. Эти проверки моделируют API callback lifecycle; сетевые задержки и фактический Windows/Linux runtime остаются задачей CI и последующих fault-injection испытаний.

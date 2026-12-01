@@ -319,7 +319,7 @@ jobs:
                   print(f"KNX tunneling reconnect acceptance is missing: {marker}")
                   sys.exit(1)
           snmp_worker_root = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker")
-          snmp_required_files = [snmp_worker_root / "CMakeLists.txt", snmp_worker_root / "src/snmp_resolver_guard.c", snmp_worker_root / "src/snmp_resolver_guard.h", snmp_worker_root / "tests/test_snmp_resolver_guard.c", snmp_worker_root / "src/snmp_poll_queue.c", snmp_worker_root / "src/snmp_poll_queue.h", snmp_worker_root / "tests/test_snmp_poll_queue.c", snmp_worker_root / "tests/test_snmp_error_policy.c", snmp_worker_root / "src/snmp_request_ids.c", snmp_worker_root / "src/snmp_request_ids.h", snmp_worker_root / "tests/test_snmp_request_ids.c", snmp_worker_root / "src/snmp_retry_policy.c", snmp_worker_root / "src/snmp_retry_policy.h", snmp_worker_root / "tests/test_snmp_retry_policy.c", snmp_worker_root / "src/snmp_retry_gate.c", snmp_worker_root / "src/snmp_retry_gate.h", snmp_worker_root / "tests/test_snmp_retry_gate.c", snmp_worker_root / "src/snmp_ber.c", snmp_worker_root / "src/snmp_ber.h", snmp_worker_root / "src/snmp_udp.c", snmp_worker_root / "src/snmp_udp.h", snmp_worker_root / "src/main.c", snmp_worker_root / "tests/test_snmp_ber.c", snmp_worker_root / "tests/test_snmp_udp.c", Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/drivers/SNMP_C_WORKER_DEV352_RU.md"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py"), Path(".github/workflows/snmp-c-worker-ci.yml"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/DRIVER_LANGUAGE_AND_SNMP_POLICY_RU.md")]
+          snmp_required_files = [snmp_worker_root / "CMakeLists.txt", snmp_worker_root / "src/snmp_resolver_guard.c", snmp_worker_root / "src/snmp_resolver_guard.h", snmp_worker_root / "tests/test_snmp_resolver_guard.c", snmp_worker_root / "src/snmp_cares_resolver.c", snmp_worker_root / "src/snmp_cares_resolver.h", snmp_worker_root / "tests/test_snmp_cares_resolver.c", snmp_worker_root / "src/snmp_poll_queue.c", snmp_worker_root / "src/snmp_poll_queue.h", snmp_worker_root / "tests/test_snmp_poll_queue.c", snmp_worker_root / "tests/test_snmp_error_policy.c", snmp_worker_root / "src/snmp_request_ids.c", snmp_worker_root / "src/snmp_request_ids.h", snmp_worker_root / "tests/test_snmp_request_ids.c", snmp_worker_root / "src/snmp_retry_policy.c", snmp_worker_root / "src/snmp_retry_policy.h", snmp_worker_root / "tests/test_snmp_retry_policy.c", snmp_worker_root / "src/snmp_retry_gate.c", snmp_worker_root / "src/snmp_retry_gate.h", snmp_worker_root / "tests/test_snmp_retry_gate.c", snmp_worker_root / "src/snmp_ber.c", snmp_worker_root / "src/snmp_ber.h", snmp_worker_root / "src/snmp_udp.c", snmp_worker_root / "src/snmp_udp.h", snmp_worker_root / "src/main.c", snmp_worker_root / "tests/test_snmp_ber.c", snmp_worker_root / "tests/test_snmp_udp.c", Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/drivers/SNMP_C_WORKER_DEV352_RU.md"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py"), Path(".github/workflows/snmp-c-worker-ci.yml"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/DRIVER_LANGUAGE_AND_SNMP_POLICY_RU.md")]
           missing_snmp_files = [str(path) for path in snmp_required_files if not path.is_file()]
           if missing_snmp_files:
               print("SNMP C Worker foundation/gate files are missing:")
@@ -401,7 +401,7 @@ jobs:
               if marker not in snmp_resolver_guard + snmp_resolver_guard_header:
                   print(f"SNMP resolver lifecycle guard missing safety marker: {marker}")
                   sys.exit(1)
-          for marker in ["test_cancel_waits_for_callback", "test_fence_rejects_late_old_epoch", "test_deadline_and_duplicate_callback", "test_hung_query_requires_quiesced_shutdown", "test_mismatched_callback_drains_but_is_rejected", "CALLBACK_TOKEN_MISMATCH"]:
+          for marker in ["test_cancel_waits_for_callback", "test_fence_rejects_late_old_epoch", "test_deadline_and_duplicate_callback", "test_hung_query_remains_pinned_until_process_teardown", "test_mismatched_callback_drains_but_is_rejected", "CALLBACK_TOKEN_MISMATCH"]:
               if marker not in snmp_resolver_guard_test:
                   print(f"SNMP resolver lifecycle fault-injection coverage missing: {marker}")
                   sys.exit(1)
@@ -411,6 +411,25 @@ jobs:
           if "does not" not in snmp_resolver_guard_header and "No internal locks" not in snmp_resolver_guard_header:
               print("SNMP resolver guard must document its single-owner threading contract")
               sys.exit(1)
+          snmp_cares_resolver = (snmp_worker_root / "src/snmp_cares_resolver.c").read_text(encoding="utf-8")
+          snmp_cares_header = (snmp_worker_root / "src/snmp_cares_resolver.h").read_text(encoding="utf-8")
+          snmp_cares_test = (snmp_worker_root / "tests/test_snmp_cares_resolver.c").read_text(encoding="utf-8")
+          for marker in ["ares_getaddrinfo", "ares_cancel", "ares_process_fds", "ares_timeout", "socket_state", "socket_overflow", "ares_freeaddrinfo", "callback_pending", "monotonic_ms", "select("]:
+              if marker not in snmp_cares_resolver:
+                  print(f"SNMP c-ares adapter missing owner-thread lifecycle marker: {marker}")
+                  sys.exit(1)
+          for marker in ["avic_snmp_cares_resolver_fence", "avic_snmp_resolver_fence", "ares_cancel"]:
+              if marker not in snmp_cares_resolver + snmp_cares_header:
+                  print(f"SNMP c-ares adapter missing generation/epoch fencing: {marker}")
+                  sys.exit(1)
+          for marker in ["test_cancel_drains_callback", "test_generation_fence_cancels_old_callback", "ARES_ECANCELLED", "127.0.0.1"]:
+              if marker not in snmp_cares_test:
+                  print(f"SNMP c-ares adapter fault-injection/loopback coverage missing: {marker}")
+                  sys.exit(1)
+          for marker in ["snmp-c-ares-resolver-adapter", "avic-snmp-cares-resolver", "c-ares::cares"]:
+              if marker not in snmp_udp_cmake:
+                  print(f"SNMP c-ares adapter is not compiled/tested/linked: {marker}")
+                  sys.exit(1)
           snmp_cares_lock_path = snmp_worker_root / "deps/c-ares.lock.cmake"
           if not snmp_cares_lock_path.is_file():
               print("SNMP resolver dependency lock is missing")

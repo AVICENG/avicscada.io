@@ -43,7 +43,7 @@ static void test_deadline_and_duplicate_callback(void) {
     assert(avic_snmp_resolver_retire(&g)==AVIC_SNMP_RESOLVER_OK);
 }
 
-static void test_hung_query_requires_quiesced_shutdown(void) {
+static void test_hung_query_remains_pinned_until_process_teardown(void) {
     avic_snmp_resolver_guard g;
     avic_snmp_resolver_token t=token(5u,2u,3u,1000u);
     avic_snmp_resolver_guard_init(&g,2u,3u);
