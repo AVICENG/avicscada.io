@@ -190,3 +190,6 @@ DEV369J absolute-deadline enforcement: resolver owner-thread step now checks the
 
 
 DEV369J refinement: a resolver callback that arrives after its absolute deadline is now reported as ARES_ETIMEOUT even if c-ares completed it synchronously before the event pump had an opportunity to run its deadline cancellation path. Added a numeric-address regression case to cover immediate/early callback timing.
+
+
+DEV370A resolved-address UDP socket path: added avic_snmp_udp_open_resolved(), which accepts only AF_INET/AF_INET6 sockaddr values, validates address length, applies port and bounded timeouts, marks POSIX descriptors close-on-exec, and connects without getaddrinfo(). Added loopback SNMP GET regression using the resolved-address API. Existing hostname open() still uses synchronous getaddrinfo(); c-ares is not yet wired into polling. Architecture Gate checks the DNS-free API and test.

@@ -2,6 +2,7 @@
 #define AVIC_SNMP_UDP_H
 #include <stddef.h>
 #include <stdint.h>
+struct sockaddr;
 #define AVIC_SNMP_UDP_MAX_DATAGRAM 65507u
 typedef enum {
     AVIC_SNMP_UDP_OK = 0,
@@ -16,6 +17,12 @@ typedef enum { AVIC_SNMP_ERROR_NONE=0, AVIC_SNMP_ERROR_RETRYABLE, AVIC_SNMP_ERRO
 typedef struct { intptr_t native_socket; uint32_t lifecycle_cookie; int32_t last_native_error; int open; } avic_snmp_udp;
 /* Call once before first open; open rejects uninitialized/already-open handles. */
 void avic_snmp_udp_init(avic_snmp_udp *transport);
+/* DNS-free socket setup from a numeric resolver result. */
+avic_snmp_udp_status avic_snmp_udp_open_resolved(avic_snmp_udp *transport,
+                                                 const struct sockaddr *address,
+                                                 size_t address_length,
+                                                 uint16_t port,
+                                                 uint32_t timeout_ms);
 avic_snmp_udp_status avic_snmp_udp_open(avic_snmp_udp *transport,
                                         const char *host, uint16_t port,
                                         uint32_t timeout_ms);

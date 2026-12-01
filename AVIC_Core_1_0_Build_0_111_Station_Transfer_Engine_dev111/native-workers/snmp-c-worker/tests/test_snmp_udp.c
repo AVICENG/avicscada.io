@@ -142,6 +142,13 @@ int main(void) {
 #else
     assert(pthread_create(&thread, NULL, server_main, &server) == 0);
 #endif
+    { struct sockaddr_in resolved; avic_snmp_udp resolved_transport;
+      memset(&resolved,0,sizeof(resolved)); resolved.sin_family=AF_INET; resolved.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+      avic_snmp_udp_init(&resolved_transport);
+      assert(avic_snmp_udp_open_resolved(&resolved_transport,(const struct sockaddr *)&resolved,sizeof(resolved),server.port,100u)==AVIC_SNMP_UDP_OK);
+      assert(avic_snmp_udp_exchange(&resolved_transport,request,request_length,response,sizeof(response),&response_length)==AVIC_SNMP_UDP_OK);
+      memset(&decoded,0,sizeof(decoded)); assert(avic_snmp_decode_response_v2c(response,response_length,"public",42,&oid,&decoded)==AVIC_SNMP_OK);
+      avic_snmp_udp_close(&resolved_transport); assert(!resolved_transport.open); }
     assert(avic_snmp_udp_open(&transport, "127.0.0.1", server.port, 100u) ==
            AVIC_SNMP_UDP_OK);
     assert(avic_snmp_udp_open(&transport, "127.0.0.1", server.port, 100u) ==

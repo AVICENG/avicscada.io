@@ -351,6 +351,13 @@ jobs:
               print("SNMP loopback transport/BER integration coverage is incomplete:")
               print("\\n".join(f"- {item}" for item in missing_snmp_udp_integration))
               sys.exit(1)
+          for marker in ["avic_snmp_udp_open_resolved", "AF_INET6", "connect(selected"]:
+              if marker not in snmp_udp:
+                  print(f"SNMP DNS-free resolved-address transport missing: {marker}")
+                  sys.exit(1)
+          if "avic_snmp_udp_open_resolved" not in snmp_udp_test:
+              print("SNMP resolved-address loopback regression test missing")
+              sys.exit(1)
           if "snmp-udp-transport" not in snmp_udp_cmake or "ws2_32" not in snmp_udp_cmake or "Threads::Threads" not in snmp_udp_cmake or "avic-snmp-codec Threads::Threads" not in snmp_udp_cmake:
               print("SNMP UDP integration test must link BER codec, portable threads and Windows Winsock")
               sys.exit(1)

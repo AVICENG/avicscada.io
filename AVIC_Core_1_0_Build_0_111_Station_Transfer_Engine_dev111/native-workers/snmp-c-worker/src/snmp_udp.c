@@ -93,6 +93,54 @@ void avic_snmp_udp_close(avic_snmp_udp *t) {
     t->native_socket = (intptr_t)-1;
     t->open = 0;
 }
+avic_snmp_udp_status avic_snmp_udp_open_resolved(avic_snmp_udp *t, const struct sockaddr *address, size_t address_length, uint16_t port, uint32_t timeout_ms) {
+    struct sockaddr_storage target; avic_socket selected = AVIC_INVALID_SOCKET;
+#ifdef _WIN32
+    WSADATA data; int target_length;
+#else
+    socklen_t target_length;
+#endif
+    if (!t || t->lifecycle_cookie != AVIC_SNMP_UDP_LIFECYCLE_COOKIE || t->open || !address || !port || timeout_ms < 10u || timeout_ms > 60000u || address_length > sizeof(target)) return AVIC_SNMP_UDP_INVALID_ARGUMENT;
+    memset(&target, 0, sizeof(target));
+    if (address->sa_family == AF_INET && address_length >= sizeof(struct sockaddr_in)) { memcpy(&target,address,sizeof(struct sockaddr_in)); ((struct sockaddr_in *)&target)->sin_port=htons(port);
+#ifdef _WIN32
+        target_length=(int)sizeof(struct sockaddr_in);
+#else
+        target_length=(socklen_t)sizeof(struct sockaddr_in);
+#endif
+    } else if (address->sa_family == AF_INET6 && address_length >= sizeof(struct sockaddr_in6)) { memcpy(&target,address,sizeof(struct sockaddr_in6)); ((struct sockaddr_in6 *)&target)->sin6_port=htons(port);
+#ifdef _WIN32
+        target_length=(int)sizeof(struct sockaddr_in6);
+#else
+        target_length=(socklen_t)sizeof(struct sockaddr_in6);
+#endif
+    } else return AVIC_SNMP_UDP_INVALID_ARGUMENT;
+#ifdef _WIN32
+    if (WSAStartup(MAKEWORD(2,2),&data)!=0) return AVIC_SNMP_UDP_SOCKET_FAILED;
+#endif
+    selected=socket(target.ss_family,SOCK_DGRAM,IPPROTO_UDP);
+    if (selected==AVIC_INVALID_SOCKET) {
+#ifdef _WIN32
+        WSACleanup();
+#endif
+        return AVIC_SNMP_UDP_SOCKET_FAILED; }
+#ifdef _WIN32
+    { DWORD ms=(DWORD)timeout_ms; if (setsockopt(selected,SOL_SOCKET,SO_RCVTIMEO,(const char *)&ms,(int)sizeof(ms))!=0 || setsockopt(selected,SOL_SOCKET,SO_SNDTIMEO,(const char *)&ms,(int)sizeof(ms))!=0) { close_socket(selected); WSACleanup(); return AVIC_SNMP_UDP_SOCKET_FAILED; } }
+#else
+    { struct timeval tv; int flags=fcntl(selected,F_GETFD); tv.tv_sec=(time_t)(timeout_ms/1000u); tv.tv_usec=(suseconds_t)((timeout_ms%1000u)*1000u); if(flags<0 || fcntl(selected,F_SETFD,flags|FD_CLOEXEC)<0 || setsockopt(selected,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof(tv))<0 || setsockopt(selected,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof(tv))<0) { close_socket(selected); return AVIC_SNMP_UDP_SOCKET_FAILED; } }
+#endif
+    if(connect(selected,(const struct sockaddr *)&target,target_length)!=0) { close_socket(selected);
+#ifdef _WIN32
+        WSACleanup();
+#endif
+        return AVIC_SNMP_UDP_SOCKET_FAILED; }
+#ifdef _WIN32
+    t->native_socket=(intptr_t)(uintptr_t)selected;
+#else
+    t->native_socket=(intptr_t)selected;
+#endif
+    t->open=1; return AVIC_SNMP_UDP_OK;
+}
 avic_snmp_udp_status avic_snmp_udp_open(avic_snmp_udp *t, const char *host,
                                         uint16_t port, uint32_t timeout_ms) {
     struct addrinfo hints, *list = NULL, *it;
