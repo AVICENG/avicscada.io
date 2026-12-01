@@ -1271,9 +1271,11 @@ impl ManagedWorker {
                 let process_identity = match io.child.process_identity() {
                     Ok(identity) => identity,
                     Err(error) => {
-                        let _ = io.containment.terminate(&mut io.child);
-                        let _ = io.child.wait();
-                        self.transition_to(WorkerLifecycleState::FailedLockout)?;
+                        self.pending_spawn_quarantine =
+                            Some(io.into_quarantine(self.spec.id.clone()));
+                        if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                            self.transition_to(WorkerLifecycleState::Quarantined)?;
+                        }
                         self.next_restart_at = None;
                         return Err(SupervisorError::Spawn(error));
                     }
@@ -1897,8 +1899,15 @@ impl WorkerSupervisor {
         self.workers.insert(id.clone(), worker);
         if startup_enabled {
             if let Err(error) = self.advance_worker_startup(&id) {
-                if let Some(mut worker) = self.workers.remove(&id) {
-                    let _ = worker.stop();
+                // Keep the Worker record under Supervisor ownership while
+                // STOP/reap runs. A failed cleanup must remain queryable and
+                // fenced; never remove-and-drop a live process here.
+                if let Some(worker) = self.workers.get_mut(&id) {
+                    if let Err(cleanup_error) = worker.stop() {
+                        return Err(SupervisorError::Ipc(format!(
+                            "startup failed ({error}); bounded cleanup also failed ({cleanup_error})"
+                        )));
+                    }
                 }
                 return Err(error);
             }
