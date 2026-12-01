@@ -27,20 +27,6 @@ pub enum SessionTransport {
     WindowsNamedPipe = 2,
 }
 
-impl SessionTransport {
-    fn validate_platform(self) -> Result<(), SessionAuthError> {
-        #[cfg(target_os = "linux")]
-        if self != Self::LinuxUds {
-            return Err(SessionAuthError::TransportMismatch);
-        }
-        #[cfg(windows)]
-        if self != Self::WindowsNamedPipe {
-            return Err(SessionAuthError::TransportMismatch);
-        }
-        Ok(())
-    }
-}
-
 const DIRECTION_SUPERVISOR_TO_RUNTIME: u8 = 1;
 const DIRECTION_RUNTIME_TO_SUPERVISOR: u8 = 2;
 
@@ -112,7 +98,6 @@ impl SessionContext {
         {
             return Err(SessionAuthError::InvalidNonce);
         }
-        transport.validate_platform()?;
         let mut out = Vec::with_capacity(520);
         out.extend_from_slice(DOMAIN_TRANSCRIPT);
         out.push(transport as u8);
