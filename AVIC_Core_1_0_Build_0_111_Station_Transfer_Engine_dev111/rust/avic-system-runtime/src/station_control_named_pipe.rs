@@ -1,4 +1,4 @@
-//! Windows named-pipe transport for the local Runtime Station Runtime Control plane.
+//! Windows named-pipe transport for the Station Runtime Control plane.
 //!
 //! The server uses an explicit protected DACL, first-instance protection,
 //! remote-client rejection, client-token SID verification and overlapped I/O.
@@ -7,8 +7,6 @@
 
 #![cfg(windows)]
 
-use crate::host_control::StationControlRequest;
-use crate::host_control_runtime::{StationRuntimeControlClient, StationControlSubmitError};
 use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope, ControlMessageType,
 };
