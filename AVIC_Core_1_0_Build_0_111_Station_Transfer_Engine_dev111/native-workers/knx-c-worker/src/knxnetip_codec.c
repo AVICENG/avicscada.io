@@ -238,7 +238,7 @@ avic_knx_status avic_knx_cemi_decode(const uint8_t *cemi, size_t length,
     if (length < 10u) return AVIC_KNX_TRUNCATED;
     if (cemi[0] != KNX_CEMI_L_DATA_REQ && cemi[0] != KNX_CEMI_L_DATA_IND &&
         cemi[0] != KNX_CEMI_L_DATA_CON) return AVIC_KNX_BAD_CEMI_MESSAGE;
-    offset = 1u + cemi[1];
+    offset = 2u + cemi[1];
     if (offset > length || length - offset < 7u) return AVIC_KNX_BAD_CEMI_LENGTH;
     tpdu_length = (size_t)cemi[offset + 6u] + 1u;
     if (tpdu_length == 0u || tpdu_length > AVIC_KNX_CEMI_MAX_TPDU ||
