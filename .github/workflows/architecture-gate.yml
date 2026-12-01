@@ -82,6 +82,8 @@ jobs:
               "avic_knx_tunnel_open",
               "avic_knx_tunnel_poll",
               "avic_knx_tunnel_keepalive",
+              "avic_knx_tunnel_send_cemi",
+              "AVIC_KNX_SEND_TIMEOUT_UNCERTAIN",
               "enqueue_pending",
               "MAX_KNX_POINT_BINDINGS",
               "avic_knx_tunneling_ack_encode",
