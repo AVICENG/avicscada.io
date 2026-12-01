@@ -23,7 +23,7 @@ use crate::control_sync::{
 };
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 use crate::point_value_v2::EffectiveQuality;
-use crate::session_auth::{SessionContext, SessionKeyMaterial};
+use crate::session_auth::{SessionContext, SessionDirection, SessionKeyMaterial};
 use crate::startup_grace::{
     CommandAdmission, DependencyReadiness, StartupDependencyPolicy, StartupGraceCoordinator,
     StartupGraceError,
@@ -434,7 +434,12 @@ impl StationRuntime {
             .ok_or(RuntimeControlError::MonotonicOverflow)?;
         if let Some(tombstone) = self.revoked_control_tombstones.get(session_id) {
             let envelope =
-                ControlEnvelope::decode_authenticated(frame, &tombstone.key, now_monotonic_ns)?;
+                ControlEnvelope::decode_authenticated(
+                    frame,
+                    &tombstone.key,
+                    now_monotonic_ns,
+                    SessionDirection::SupervisorToRuntime,
+                )?;
             let canonical_digest: [u8; 32] = Sha256::digest(frame).into();
             if envelope.message_type == ControlMessageType::BindingRevoked
                 && envelope.sequence == tombstone.sequence
@@ -450,7 +455,12 @@ impl StationRuntime {
                 .control_session_keys
                 .get(session_id)
                 .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
-            ControlEnvelope::decode_authenticated(frame, key, now_monotonic_ns)?
+            ControlEnvelope::decode_authenticated(
+                frame,
+                key,
+                now_monotonic_ns,
+                SessionDirection::SupervisorToRuntime,
+            )?
         };
         if envelope.session_id != session_id {
             return Err(RuntimeControlError::InvalidSessionContext);
@@ -623,6 +633,7 @@ impl StationRuntime {
                 request_frame,
                 &tombstone.key,
                 now_monotonic_ns,
+                SessionDirection::SupervisorToRuntime,
             )?;
             (request, tombstone.capability_digest)
         } else {
@@ -701,13 +712,13 @@ impl StationRuntime {
             payload: Vec::new(),
         };
         if let Some(key) = self.control_session_keys.get(session_id) {
-            Ok(response.encode_authenticated(key)?)
+            Ok(response.encode_authenticated(key, SessionDirection::RuntimeToSupervisor)?)
         } else {
             let tombstone = self
                 .revoked_control_tombstones
                 .get(session_id)
                 .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
-            Ok(response.encode_authenticated(&tombstone.key)?)
+            Ok(response.encode_authenticated(&tombstone.key, SessionDirection::RuntimeToSupervisor)?)
         }
     }
 
@@ -1399,7 +1410,7 @@ mod tests {
             capability_digest,
             payload,
         }
-        .encode_authenticated(key)
+        .encode_authenticated(key, SessionDirection::SupervisorToRuntime)
         .unwrap()
     }
 
@@ -1435,7 +1446,13 @@ mod tests {
             })
             .unwrap();
         let reply =
-            ControlEnvelope::decode_authenticated(frame, key, now_monotonic_ns).unwrap();
+            ControlEnvelope::decode_authenticated(
+                frame,
+                key,
+                now_monotonic_ns,
+                SessionDirection::RuntimeToSupervisor,
+            )
+            .unwrap();
         assert_eq!(reply.message_type, expected_type);
         assert_eq!(reply.correlation_id, expected_correlation_id);
         assert_eq!(reply.sequence, expected_sequence);
@@ -1646,7 +1663,12 @@ mod tests {
         assert_eq!(revoke_outcome, RuntimeControlOutcome::BindingRevoked);
         let tombstone = runtime.revoked_control_tombstones.get(session_id).unwrap();
         let decoded_reply =
-            ControlEnvelope::decode_authenticated(&runtime_reply, &tombstone.key, 202_000_000)
+            ControlEnvelope::decode_authenticated(
+                &runtime_reply,
+                &tombstone.key,
+                202_000_000,
+                SessionDirection::RuntimeToSupervisor,
+            )
                 .unwrap();
         assert_eq!(decoded_reply.message_type, ControlMessageType::BindingRevoked);
         assert_eq!(decoded_reply.correlation_id, [6u8; 16]);
@@ -1848,6 +1870,7 @@ mod tests {
                 &duplicate_reply,
                 &tombstone.key,
                 104_000_000,
+                SessionDirection::RuntimeToSupervisor,
             )
             .unwrap()
         };
