@@ -7,9 +7,9 @@
 use getrandom::getrandom;
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
-use zeroize::Zeroize;
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
+use zeroize::Zeroize;
 
 const DOMAIN_TRANSCRIPT: &[u8] = b"AVIC/CONTROL-SESSION/V1/TRANSCRIPT";
 const DOMAIN_KEY: &[u8] = b"AVIC/CONTROL-SESSION/V1/KEY";
