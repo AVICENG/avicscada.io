@@ -728,3 +728,17 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Добавлены unit tests по таблице решений, приоритетам, timestamp quality, state/basis consistency, registry resolution и Generation fencing.
 - Модуль не мутирует CanonicalPointValueV2 и не реализует stateful transitions, source timestamp age, protocol status maps, loss engine, diagnostics persistence/WAL, timers, alarms, OWN interlock или driver hardware acceptance.
 - Exact-head Rust Linux/Windows, C SDK Linux/Windows + ASan/UBSan and full AVIC Core CI pending after PR creation.
+
+
+## DEV348H — bounded Point Sequence tracker (01.12.2026)
+
+- Добавлен additive Rust module point_sequence_tracker.rs, экспортирован через lib.rs.
+- Реализован Generation-scoped bounded cursor map point_id → last accepted point_sequence; capacity ограничена числом Manifest point bindings.
+- SequenceSemantics разрешается только из Point Class Registry.
+- MonotonicOnly: strict increase; numeric gaps diagnostic-only, loss is not inferred.
+- ContiguousExpected: after first accepted sample, positive gap is confirmed point-sample loss; current valid sample is accepted and cursor advances.
+- Duplicate/out-of-order samples rejected without cursor mutation.
+- Worker frame sequence, Point sequence and native source sequence remain independent.
+- Added tests for arbitrary initial sequence, monotonic-only gaps, contiguous gaps, cursor advancement, duplicates, out-of-order, registry Generation fencing and tracker/registry Generation mismatch.
+- No persistence/WAL/replay, QualityReason mapping, EffectiveQuality mutation, CommLost synthesis, native sequence interpretation, failover cursor transfer or production ingress integration.
+- Exact-head Rust Linux/Windows, C SDK Linux/Windows + ASan/UBSan and full AVIC Core CI pending after PR creation.

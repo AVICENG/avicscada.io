@@ -18,6 +18,7 @@ pub mod lifecycle;
 pub mod point_class_registry;
 pub mod point_freshness;
 pub mod point_quality_policy;
+pub mod point_sequence_tracker;
 pub mod point_value_v2;
 mod process_host;
 pub mod station_ingress;
