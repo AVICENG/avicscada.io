@@ -328,6 +328,21 @@ impl WorkerProcess {
         self.reap_unconfirmed_for_test = enabled;
     }
 
+    /// Observe leader exit without an unbounded wait. A missing result means
+    /// the monotonic deadline elapsed; the caller must retain process ownership.
+    pub(crate) fn wait_until(&mut self, deadline: Instant) -> io::Result<Option<ProcessExit>> {
+        loop {
+            if let Some(exit) = self.try_wait()? {
+                return Ok(Some(exit));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(10)));
+        }
+    }
+
     pub(crate) fn wait(&mut self) -> io::Result<ProcessExit> {
         #[cfg(unix)]
         {
@@ -1208,6 +1223,39 @@ mod tests {
         let mut wrong_start = identity;
         wrong_start.start_token = wrong_start.start_token.saturating_add(1);
         assert!(!verify_process_identity(&wrong_start).expect("wrong start token check"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wait_until_returns_at_deadline_and_can_later_confirm_reap() {
+        use std::ffi::OsString;
+        use std::time::{Duration, Instant};
+
+        let (mut child, containment) = WorkerProcess::spawn(
+            Path::new("/bin/sh"),
+            &[OsString::from("-c"), OsString::from("sleep 60")],
+        )
+        .expect("spawn bounded-wait fixture");
+
+        let first_deadline = Instant::now() + Duration::from_millis(30);
+        assert!(
+            child.wait_until(first_deadline).expect("bounded wait").is_none(),
+            "live process must not be reported reaped"
+        );
+
+        containment.terminate_tree().expect("terminate fixture");
+        let reap_deadline = Instant::now() + Duration::from_secs(2);
+        assert!(
+            child.wait_until(reap_deadline).expect("reap after termination").is_some(),
+            "terminated leader must be observed before the reap deadline"
+        );
+        child.release_process_handle_after_exit();
+        assert!(
+            containment
+                .wait_for_tree_exit_until(Instant::now() + Duration::from_secs(2))
+                .expect("containment quiescence"),
+            "containment must be quiescent before release"
+        );
     }
 
     #[cfg(target_os = "linux")]
