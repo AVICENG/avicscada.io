@@ -165,8 +165,8 @@ impl ControlMessageReplayGuard {
         })
     }
 
-    pub fn accept(
-        &mut self,
+    pub fn classify(
+        &self,
         sequence: u64,
         message_id: [u8; 16],
         canonical_digest: [u8; 32],
@@ -200,6 +200,22 @@ impl ControlMessageReplayGuard {
                 received: sequence,
             });
         }
+        Ok(ControlMessageAcceptance::New)
+    }
+
+    /// Commit the replay record only after the caller has applied the message
+    /// successfully. This lets a failed validation be retried without consuming
+    /// the sequence number.
+    pub fn record(
+        &mut self,
+        sequence: u64,
+        message_id: [u8; 16],
+        canonical_digest: [u8; 32],
+    ) -> Result<ControlMessageAcceptance, ControlSyncError> {
+        let classification = self.classify(sequence, message_id, canonical_digest)?;
+        if classification == ControlMessageAcceptance::Duplicate {
+            return Ok(classification);
+        }
         if self.order.len() == self.capacity {
             if let Some(expired_id) = self.order.pop_front() {
                 self.seen.remove(&expired_id);
@@ -209,6 +225,15 @@ impl ControlMessageReplayGuard {
         self.seen.insert(message_id, (sequence, canonical_digest));
         self.last_sequence = sequence;
         Ok(ControlMessageAcceptance::New)
+    }
+
+    pub fn accept(
+        &mut self,
+        sequence: u64,
+        message_id: [u8; 16],
+        canonical_digest: [u8; 32],
+    ) -> Result<ControlMessageAcceptance, ControlSyncError> {
+        self.record(sequence, message_id, canonical_digest)
     }
 
     pub fn last_sequence(&self) -> u64 {
