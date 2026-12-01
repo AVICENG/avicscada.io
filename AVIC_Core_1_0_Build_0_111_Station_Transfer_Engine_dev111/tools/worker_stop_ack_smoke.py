@@ -89,6 +89,8 @@ def exchange(process: subprocess.Popen, scope: dict, sequence: int,
         raise RuntimeError("response message_id/sent_at is invalid") from exc
     if sent_at.utcoffset() != timezone.utc.utcoffset(sent_at):
         raise RuntimeError("response timestamp is not UTC")
+    if response["sent_at"] == request["sent_at"]:
+        raise RuntimeError("response reused request sent_at instead of stamping its own response")
     if response["sequence"] != sequence:
         raise RuntimeError(f"response sequence mismatch: expected {sequence}, got {response['sequence']}")
     return response
