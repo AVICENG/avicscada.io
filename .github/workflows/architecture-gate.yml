@@ -356,7 +356,7 @@ jobs:
                   return ""
               # Rust methods in these modules use four-space indentation;
               # nested blocks close at deeper indentation.
-              end = re.search(r"\\n    \\}", source_text[start:])
+              end = re.search(r"\n    \}", source_text[start:])
               if end is None:
                   return ""
               return source_text[start:start + end.end()]
@@ -379,9 +379,6 @@ jobs:
               ]
               missing_calls = [call for call in required_calls if call not in receive_body]
               if missing_calls:
-                  # Named Pipe delegates its trusted public entry point to
-                  # receive_inner; inspect that implementation as the actual
-                  # admission boundary.
                   print(f"{contract['name']} trusted receive path lacks required admission/ACK operations: {missing_calls}")
                   sys.exit(1)
 
@@ -389,14 +386,14 @@ jobs:
                   print(f"{contract['name']} does not verify the complete OS process identity (PID + start token + executable hash)")
                   sys.exit(1)
 
-              duplicate_branch_match = re.search(r"if (?:sequence|acceptance)\\.duplicate", receive_body)
+              duplicate_branch_match = re.search(r"if (?:sequence|acceptance)\.duplicate", receive_body)
               if duplicate_branch_match is None:
                   print(f"{contract['name']} has no explicit duplicate-retry branch")
                   sys.exit(1)
               ack_call_positions = [
                   match.start()
                   for match in re.finditer(
-                      r"(?:self\\.)?write_delivery_reply\\s*\\([^;]*?WorkerFrameKind::Ack",
+                      r"(?:self\.)?write_delivery_reply\s*\([^;]*?WorkerFrameKind::Ack",
                       receive_body,
                       re.DOTALL,
                   )
@@ -410,7 +407,7 @@ jobs:
               duplicate_ack = ack_call_positions[0]
               bound_admission = receive_body.index("enqueue_trusted_batch(")
               sequence_commit_match = re.search(
-                  r"(?:self\\.)?commit_sequence\\s*\\(|\\.commit_with_payload\\s*\\(",
+                  r"(?:self\.)?commit_sequence\s*\(|\.commit_with_payload\s*\(",
                   receive_body,
               )
               if sequence_commit_match is None:
@@ -431,7 +428,7 @@ jobs:
 
               # The only unbound enqueue retained in these modules must be
               # explicitly test-only; production builds must fail closed.
-              for match in re.finditer(r"\\.enqueue_batch\\s*\\(", receive_body):
+              for match in re.finditer(r"\.enqueue_batch\s*\(", receive_body):
                   prefix = receive_body[max(0, match.start() - 240):match.start()]
                   if "#[cfg(test)]" not in prefix:
                       print(f"{contract['name']} contains an unbound enqueue outside a test-only block")
