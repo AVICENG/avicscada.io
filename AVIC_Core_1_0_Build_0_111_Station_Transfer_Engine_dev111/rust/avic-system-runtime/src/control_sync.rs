@@ -131,12 +131,17 @@ pub enum ControlSyncError {
     ArithmeticOverflow,
     InvalidControlMessage,
     ControlMessageIdConflict,
-    StaleControlSequence { last: u64, received: u64 },
-    ControlSequenceGap { expected: u64, received: u64 },
+    StaleControlSequence {
+        last: u64,
+        received: u64,
+    },
+    ControlSequenceGap {
+        expected: u64,
+        received: u64,
+    },
 }
 
-#[derive(Debug, Default)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum ControlMessageAcceptance {
     New,
     Duplicate,
@@ -381,7 +386,11 @@ impl ControlBindingRegistry {
         };
         if key.context() != &expected
             || key.key_id().trim().is_empty()
-            || binding.descriptor.capability_digest.iter().all(|byte| *byte == 0)
+            || binding
+                .descriptor
+                .capability_digest
+                .iter()
+                .all(|byte| *byte == 0)
         {
             return Err(ControlSyncError::SessionContextMismatch);
         }
