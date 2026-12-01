@@ -1813,6 +1813,9 @@ impl WorkerSupervisor {
             .restart()
     }
 
+    /// Stop through the correlated STOP/ACK control contract.
+    /// A `Stopped` state alone does not mean graceful ACK; inspect
+    /// `WorkerStatus.stop_outcome` to distinguish acknowledged and forced outcomes.
     pub fn stop(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
         self.stop_with_outcome(id).map(|(status, _)| status)
     }
