@@ -169,6 +169,69 @@ static int valid_uuid(const char *s) {
     return 1;
 }
 
+static int valid_utc_timestamp(const char *value) {
+    size_t length;
+    if (!value) return 0;
+    length = strlen(value);
+    if (length < 20 || value[length - 1] != 'Z') return 0;
+    size_t body = length - 1;
+    if (body < 19 || value[4] != '-' || value[7] != '-' ||
+        value[10] != 'T' || value[13] != ':' || value[16] != ':') return 0;
+    for (size_t i = 0; i < body; ++i) {
+        if (i == 4 || i == 7 || i == 10 || i == 13 || i == 16) continue;
+        if (i == 19 && body > 19 && value[i] == '.') continue;
+        if (value[i] < '0' || value[i] > '9') return 0;
+    }
+    return body == 19 || (body >= 21 && value[19] == '.');
+}
+
+static int validate_v1_request(json_t *request, json_int_t *sequence) {
+    static const char *fields[14] = {
+        "contract", "version", "message_id", "kind", "installation_id",
+        "project_id", "station_id", "driver_instance_id", "worker_id",
+        "generation", "sequence", "sent_at", "correlation_id", "payload"
+    };
+    if (!json_is_object(request) || json_object_size(request) != 14u) return 0;
+    for (size_t i = 0; i < 14u; ++i)
+        if (!json_object_get(request, fields[i])) return 0;
+    json_t *v = json_object_get(request, "contract");
+    if (!json_is_string(v) || strcmp(json_string_value(v), "avic.driver.ipc") != 0) return 0;
+    v = json_object_get(request, "version");
+    if (!json_is_integer(v) || json_integer_value(v) != 1) return 0;
+    v = json_object_get(request, "message_id");
+    if (!json_is_string(v) || !valid_uuid(json_string_value(v))) return 0;
+    v = json_object_get(request, "worker_id");
+    if (!json_is_string(v) || !valid_uuid(json_string_value(v))) return 0;
+    v = json_object_get(request, "kind");
+    if (!json_is_string(v) || strlen(json_string_value(v)) == 0 ||
+        strlen(json_string_value(v)) > 64) return 0;
+    const char *scope_fields[] = {"installation_id", "project_id", "station_id", "driver_instance_id"};
+    for (size_t i = 0; i < 4u; ++i) {
+        v = json_object_get(request, scope_fields[i]);
+        if (!json_is_string(v) || strlen(json_string_value(v)) == 0 ||
+            strlen(json_string_value(v)) > 128) return 0;
+    }
+    v = json_object_get(request, "generation");
+    if (!json_is_integer(v) || json_integer_value(v) <= 0) return 0;
+    v = json_object_get(request, "sequence");
+    if (!json_is_integer(v) || json_integer_value(v) <= 0) return 0;
+    *sequence = json_integer_value(v);
+    v = json_object_get(request, "sent_at");
+    if (!json_is_string(v) || !valid_utc_timestamp(json_string_value(v))) return 0;
+    if (!json_is_null(json_object_get(request, "correlation_id"))) return 0;
+    return json_is_object(json_object_get(request, "payload"));
+}
+
+static int valid_stop_payload(json_t *payload, const char **attempt) {
+    json_t *version = json_object_get(payload, "stop_version");
+    json_t *id = json_object_get(payload, "lifecycle_attempt_id");
+    if (!json_is_object(payload) || json_object_size(payload) != 2 ||
+        !json_is_integer(version) || json_integer_value(version) != 1 ||
+        !json_is_string(id) || !valid_uuid(json_string_value(id))) return 0;
+    *attempt = json_string_value(id);
+    return 1;
+}
+
 static int contains_secret_key(json_t *value) {
     if (json_is_object(value)) {
         const char *key;
@@ -453,10 +516,8 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
     const char *contract = get_string(request, "contract");
     json_int_t version, sequence;
     json_t *payload = json_object_get(request, "payload");
-    if (!kind || !contract || strcmp(contract, "avic.driver.ipc") != 0
-        || !get_int(request, "version", &version) || version != 1
-        || !get_int(request, "sequence", &sequence) || sequence <= 0
-        || !json_is_object(payload) || !valid_uuid(get_string(request, "message_id"))) return 0;
+    if (!kind || !contract || strcmp(contract, "avic.driver.ipc") != 0 ||
+        !validate_v1_request(request, &sequence) || !json_is_object(payload)) return 0;
     if (!w->initialized) {
         if (strcmp(kind, "initialize") != 0 || !same_scope(w, request)) return 0;
         w->initialized = 1;
@@ -571,26 +632,21 @@ configure_done:
         else if (contains_secret_key(payload)) response_payload = error_payload("SECRET_IN_REQUEST", "Secret field rejected");
         else response_payload = handle_read(w, payload, &response_kind);
     } else if (strcmp(kind, "stop") == 0) {
-        const char *attempt = get_string(payload, "lifecycle_attempt_id");
-        json_int_t stop_version = 0;
-        if (!json_is_object(payload) || json_object_size(payload) != 2 || !get_int(payload, "stop_version", &stop_version) || stop_version != 1
-            || !valid_uuid(attempt)) {
-            response_payload = error_payload("INVALID_STOP", "STOP v1 lifecycle attempt is invalid");
-        } else {
-            w->started = 0;
-            close_modbus(w);
-            response_kind = "stop_ack";
-            response_payload = json_pack("{s:i,s:s}", "stop_version", 1,
-                                         "lifecycle_attempt_id", attempt);
-            *exit_after = 1;
-        }
+        const char *attempt = NULL;
+        if (!valid_stop_payload(payload, &attempt)) return 0;
+        w->started = 0;
+        close_modbus(w);
+        response_kind = "stop_ack";
+        response_payload = json_pack("{s:i,s:s}", "stop_version", 1,
+                                      "lifecycle_attempt_id", attempt);
+        *exit_after = 1;
     } else if (strcmp(kind, "get_status") == 0) {
         response_kind = "status";
         response_payload = json_pack("{s:s,s:b,s:b}", "state", w->started ? "RUNNING" : "STOPPED",
                                      "configured", w->configured, "write_supported", 0);
     } else if (strcmp(kind, "shutdown") == 0) {
-        w->started = 0; close_modbus(w); response_kind = "status"; *exit_after = 1;
-        response_payload = json_pack("{s:s,s:b}", "state", "STOPPED", "shutdown", 1);
+        response_payload = error_payload("STOP_ACK_REQUIRED",
+            "Use correlated STOP v1; shutdown is not a supported lifecycle command");
     } else if (strcmp(kind, "write") == 0 || strcmp(kind, "write_point") == 0) {
         response_payload = error_payload("WRITE_DISABLED", "Field writes are disabled in Worker v1");
     } else {
