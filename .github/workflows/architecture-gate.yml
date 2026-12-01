@@ -265,8 +265,12 @@ jobs:
                   if (position := source_text.find(token)) >= 0
               ]
               ack_call_positions = [
-                  position for position, line in enumerate(source_text.splitlines())
-                  if "WorkerFrameKind::Ack" in line and "write_delivery_reply" in line
+                  match.start()
+                  for match in re.finditer(
+                      r"write_delivery_reply\\s*\\([^;]*?WorkerFrameKind::Ack",
+                      source_text,
+                      re.DOTALL,
+                  )
               ]
               if not ack_call_positions:
                   print(f"{transport_name} has no explicit delivery ACK call site")
