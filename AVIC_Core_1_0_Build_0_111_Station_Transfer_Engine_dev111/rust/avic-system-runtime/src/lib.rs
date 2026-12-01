@@ -4,6 +4,7 @@
 //! Modbus, MQTT, OPC UA, S7, KNX, point semantics, or field control.
 //! Protocol IPC remains an explicit, separately versioned contract.
 
+pub mod control_protocol;
 pub mod control_sync;
 pub mod driver_admission;
 mod epoch;
