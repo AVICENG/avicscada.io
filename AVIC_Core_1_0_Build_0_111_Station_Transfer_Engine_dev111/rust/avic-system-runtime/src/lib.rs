@@ -3322,6 +3322,7 @@ sys.stdout.buffer.flush()
             "injected identity capture failure must fail initial start"
         );
         assert!(supervisor.quarantined_spawns.contains_key(id));
+        assert_eq!(supervisor.status(id).unwrap().state, WorkerState::Quarantined);
         assert!(
             matches!(
                 supervisor.start(fixture_spec(id, false)),
