@@ -43,25 +43,30 @@ impl SupervisorStationControlClient {
         transport: SessionTransport,
         replay_capacity: usize,
     ) -> io::Result<Self> {
+        let mut secret = secret;
         if key_id.trim().is_empty()
             || key_id.len() > 128
             || key_id.bytes().any(|byte| byte.is_ascii_control())
             || secret.len() < 32
             || secret.len() > 4096
         {
-            let mut secret = secret;
             secret.zeroize();
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid Supervisor Station Control credential",
             ));
         }
-        context.validate().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidInput, "invalid Supervisor session context")
-        })?;
-        let replay_guard = SessionReplayGuard::new(replay_capacity).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidInput, "invalid Supervisor replay guard capacity")
-        })?;
+        if context.validate().is_err() {
+            secret.zeroize();
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Supervisor session context"));
+        }
+        let replay_guard = match SessionReplayGuard::new(replay_capacity) {
+            Ok(guard) => guard,
+            Err(_) => {
+                secret.zeroize();
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Supervisor replay guard capacity"));
+            }
+        };
         Ok(Self {
             key_id,
             secret,
