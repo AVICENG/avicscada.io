@@ -47,6 +47,12 @@ typedef struct {
 typedef struct {
     uint8_t channel_id;
     uint8_t sequence;
+    uint8_t status;
+} avic_knx_tunneling_ack;
+
+typedef struct {
+    uint8_t channel_id;
+    uint8_t sequence;
     const uint8_t *cemi;
     size_t cemi_length;
 } avic_knx_tunneling_view;
@@ -89,6 +95,8 @@ avic_knx_status avic_knx_cemi_group_read_encode(uint16_t source_address, uint16_
 avic_knx_status avic_knx_cemi_group_write_encode(uint16_t source_address, uint16_t group_address,
                                                   const uint8_t *tpdu, size_t tpdu_length,
                                                   uint8_t *output, size_t capacity, size_t *written);
+avic_knx_status avic_knx_tunneling_ack_decode(const uint8_t *datagram, size_t length,
+                                                avic_knx_tunneling_ack *ack);
 avic_knx_status avic_knx_tunneling_ack_encode(uint8_t channel_id, uint8_t sequence,
                                                uint8_t status, uint8_t *output,
                                                size_t capacity, size_t *written);
