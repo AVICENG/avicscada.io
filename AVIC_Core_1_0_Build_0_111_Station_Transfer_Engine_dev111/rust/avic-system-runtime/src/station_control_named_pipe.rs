@@ -8,7 +8,7 @@
 #![cfg(windows)]
 
 use crate::control_protocol::write_control_stream_frame;
-use crate::session_auth::SessionTransport;
+use crate::session_auth::{SessionDirection, SessionTransport};
 use crate::station_control_handshake::StationControlAdmission;
 #[cfg(test)]
 use crate::control_protocol::read_control_stream_frame;
@@ -1064,7 +1064,7 @@ mod tests {
             capability_digest: [0x55; 32],
             payload: 1_000u64.to_be_bytes().to_vec(),
         }
-        .encode_authenticated(&verification_key)
+        .encode_authenticated(&verification_key, SessionDirection::SupervisorToRuntime)
         .unwrap();
         write_control_stream_frame(&mut pipe, &frame).unwrap();
         let reply = read_control_stream_frame(&mut pipe).unwrap().unwrap();
@@ -1072,6 +1072,7 @@ mod tests {
             &reply,
             &verification_key,
             0,
+            SessionDirection::RuntimeToSupervisor,
         )
         .unwrap();
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
