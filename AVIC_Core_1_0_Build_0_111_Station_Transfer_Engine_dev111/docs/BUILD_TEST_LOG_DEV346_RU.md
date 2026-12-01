@@ -766,3 +766,14 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Defined torn-tail handling, fail-closed full-record corruption, single-writer lock, disk-full backpressure and no silent volatile fallback.
 - Defined monotonic-clock rebase requirements after restart and separation from command journal/physical command replay.
 - No WAL codec/filesystem writer, durable ACK, checkpoint, replay or production persistence is implemented in DEV349A.
+
+
+## DEV349B — WAL record codec and bounded scanner (01.12.2026)
+
+- Added additive Rust module ingress_journal.rs and exported it through lib.rs.
+- Implemented fixed 100-byte big-endian WAL header, TelemetryBatchCommit kind, bounded identity/payload/record fields, payload SHA-256 and full-record SHA-256 trailer.
+- Implemented strict encode/decode with fail-closed version/kind/flags/length/identity/index/generation/sequence/digest validation.
+- Added bounded concatenated-record scanner with contiguous commit-index enforcement, record-count ceiling, complete-record corruption failure and explicit incomplete-tail reporting.
+- Added fixed byte-for-byte golden vector and tests for roundtrip, payload/header tamper, truncation, length mismatch, unknown version/kind/flags, identity validation, payload ceiling, multiple records, commit-index gap, partial tail and full-record corruption.
+- Module is filesystem-free: no append, flush, lock, truncate, checkpoint, replay, durable receipt or ACK semantics.
+- Exact-head Rust Linux/Windows, C SDK Linux/Windows + ASan/UBSan and full AVIC Core CI pending after PR creation.
