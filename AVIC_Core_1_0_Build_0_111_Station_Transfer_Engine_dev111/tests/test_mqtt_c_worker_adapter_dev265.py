@@ -75,6 +75,31 @@ def build_adapter(monkeypatch):
     return adapter, worker, runtime
 
 
+def test_mqtt_c_worker_adapter_sets_transport_security_explicitly(monkeypatch):
+    adapter, worker, _runtime = build_adapter(monkeypatch)
+    assert worker.config is None
+    adapter.start()
+    assert worker.config["transport_security"] == "plaintext-test"
+    assert worker.config["tls_ca_file"] is None
+    adapter.stop()
+
+    from avic_core.drivers import mqtt_c_worker_adapter as module
+    tls_worker = FakeWorker()
+    monkeypatch.setattr(module, "NativeDriverWorker", lambda *a, **k: tls_worker)
+    tls_adapter = MqttCWorkerPointAdapter(
+        worker_command=["/absolute/avic-mqtt-c-worker"],
+        core=SimpleNamespace(point_runtime=FakeRuntime()),
+        driver_instance_id="driver-tls",
+        config={"host": "broker.example", "tls_ca_certs": "/etc/avic/ca.pem"},
+        bindings=[MqttPointBinding("point-tls", "plant/ahu/temp", qos=1)],
+        installation_id="install-1", project_id="project-1", station_id="station-1",
+    )
+    tls_adapter.start()
+    assert tls_worker.config["transport_security"] == "tls"
+    assert tls_worker.config["tls_ca_file"] == "/etc/avic/ca.pem"
+    tls_adapter.stop()
+
+
 def test_mqtt_c_worker_receives_config_and_routes_sample_to_bound_points(monkeypatch):
     adapter, worker, runtime = build_adapter(monkeypatch)
     adapter.start()
