@@ -50,8 +50,11 @@ jobs:
               knx_worker_root / "src/main.c",
               knx_worker_root / "src/knxnetip_codec.c",
               knx_worker_root / "src/knxnetip_codec.h",
+              knx_worker_root / "src/tunneling_transport.c",
+              knx_worker_root / "src/tunneling_transport.h",
               knx_worker_root / "tests/test_knxnetip_codec.c",
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/knx_c_worker_smoke.py"),
+              Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/knx_c_worker_tunnel_smoke.py"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/drivers/KNX_C_WORKER_DEV351_RU.md"),
           ]
           missing_knx_files = [str(path) for path in knx_required_files if not path.is_file()]
@@ -69,7 +72,11 @@ jobs:
               'strcmp(driver_id, "knxnet-ip")',
               "IP_ADD_MEMBERSHIP",
               "poll_routing",
+              "poll_tunneling",
               "0x0530u",
+              "0x0420u",
+              "avic_knx_tunnel_open",
+              "avic_knx_tunnel_poll",
               "AVIC_KNXNETIP_HEADER_SIZE",
               "avic_knx_cemi_decode",
               "avic_knx_dpt9_decode",
