@@ -469,6 +469,42 @@ mod tests {
         assert!(matches!(IngressJournalFileStore::open(&p,"station-b",limits()),Err(IngressJournalStoreError::StationMismatch{..})));
         std::fs::remove_dir_all(d).unwrap();
     }
+
+    #[test]
+    fn incomplete_initial_header_is_reinitialized_but_complete_invalid_header_is_not() {
+        let d=dir(); let p=d.join("partial.wal");
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut o=OpenOptions::new(); o.write(true).create_new(true).mode(0o600);
+            let mut f=o.open(&p).unwrap(); f.write_all(b"AVICJNL1-partial").unwrap(); f.sync_all().unwrap();
+        }
+        let (_s,r)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap();
+        assert!(r.truncated_incomplete_tail);
+        assert_eq!(r.valid_bytes,INGRESS_JOURNAL_FILE_HEADER_SIZE as u64);
+        drop(_s);
+        let bad=d.join("bad.wal");
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut o=OpenOptions::new(); o.write(true).create_new(true).mode(0o600);
+            let mut f=o.open(&bad).unwrap(); f.write_all(&[0u8;INGRESS_JOURNAL_FILE_HEADER_SIZE]).unwrap(); f.sync_all().unwrap();
+        }
+        let before=std::fs::read(&bad).unwrap();
+        assert!(matches!(IngressJournalFileStore::open(&bad,"station-a",limits()),Err(IngressJournalStoreError::InvalidHeader(_))));
+        assert_eq!(std::fs::read(&bad).unwrap(),before);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn record_count_limit_stops_append_without_poisoning_store() {
+        let d=dir(); let p=d.join("station.wal");
+        let tight=IngressJournalStoreLimits { max_file_bytes:1024*1024, max_records:1 };
+        let (mut s,_)=IngressJournalFileStore::open(&p,"station-a",tight).unwrap();
+        s.append(&record(1)).unwrap();
+        assert!(matches!(s.append(&record(2)),Err(IngressJournalStoreError::RecordLimitExceeded{limit:1})));
+        assert!(!s.is_poisoned());
+        drop(s);
+        std::fs::remove_dir_all(d).unwrap();
+    }
     #[cfg(unix)]
     #[test]
     fn rejects_symlink_and_permissive_existing_file() {
