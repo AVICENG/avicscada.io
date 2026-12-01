@@ -991,6 +991,12 @@ impl ManagedWorker {
                 self.restore_deferred_inbound(deferred);
                 return Err(error);
             }
+            // A closed Worker pipe with no ACK is an exited-without-ACK outcome,
+            // not a reason to spin until the grace deadline.
+            if self.child.try_wait().map_err(SupervisorError::Wait)?.is_some() {
+                self.restore_deferred_inbound(deferred);
+                return Ok(None);
+            }
         }
     }
 
