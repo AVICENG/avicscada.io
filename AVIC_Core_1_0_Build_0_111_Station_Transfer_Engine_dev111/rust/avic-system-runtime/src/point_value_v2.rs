@@ -198,7 +198,7 @@ fn timestamp_metadata_matches(
             SourceTimestampBasis::Unknown | SourceTimestampBasis::UtcUnixEpochNanoseconds,
             precision,
             SourceTimestampQuality::Invalid | SourceTimestampQuality::Untrusted,
-        ) => precision.map_or(true, |value| value > 0),
+        ) => precision.is_none_or(|value| value > 0),
         (None, SourceTimestampBasis::NotProvided, None, SourceTimestampQuality::Missing) => true,
         _ => false,
     }
