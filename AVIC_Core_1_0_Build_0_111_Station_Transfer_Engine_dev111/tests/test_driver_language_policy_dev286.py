@@ -53,6 +53,13 @@ def test_runtime_catalog_exposes_only_c_except_knx_python():
         row["supported_engines"] in ([], ["c"], ["python"])
         for row in rows
     )
+    assert all(
+        row["supported_engines"] != ["python"] or row["driver_id"] == "knxnet-ip"
+        for row in rows
+    )
+    assert {
+        row["driver_id"] for row in rows if row["supported_engines"] == ["python"]
+    } == {"knxnet-ip"}
 
 
 def test_legacy_python_protocol_adapters_and_paho_dependency_are_absent():
