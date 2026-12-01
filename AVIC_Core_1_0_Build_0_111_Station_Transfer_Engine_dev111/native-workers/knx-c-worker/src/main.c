@@ -40,7 +40,17 @@ typedef struct {
     int initialized, ready, configured, started;
     socket_t socket_fd;
     unsigned local_port;
+    unsigned remote_port;
+    unsigned connect_timeout_ms;
+    char mode[16];
+    char remote_host[64];
     char multicast[16];
+    uint8_t local_ip[4];
+    uint8_t channel_id;
+    uint8_t tunnel_rx_sequence;
+    struct sockaddr_in remote_endpoint;
+    struct sockaddr_in data_endpoint;
+    int tunnel_connected;
 } worker_t;
 
 static int read_exact(FILE *stream, uint8_t *buffer, size_t length)
