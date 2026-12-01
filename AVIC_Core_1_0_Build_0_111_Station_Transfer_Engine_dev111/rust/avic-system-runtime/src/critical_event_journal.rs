@@ -606,6 +606,168 @@ pub fn decode_record(
     Ok(record)
 }
 
+
+/// Hard upper bound for a single journal file in the first implementation.
+/// Rotation/segmentation is deliberately not part of DEV358 scanner v1.
+pub const CRITICAL_EVENT_MAX_JOURNAL_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CriticalEventScanError {
+    Codec(CriticalEventCodecError),
+    FileTooLarge { actual: usize, maximum: usize },
+    StationIdentityMismatch { expected: String, actual: String },
+    CommitIndexGap { expected: u64, actual: u64 },
+    CorruptRecordAt { offset: usize, reason: CriticalEventCodecError },
+    InvalidPartialMagicAtEof,
+}
+
+impl From<CriticalEventCodecError> for CriticalEventScanError {
+    fn from(value: CriticalEventCodecError) -> Self {
+        Self::Codec(value)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CriticalEventScanResult {
+    pub header: CriticalEventFileHeader,
+    pub records: Vec<CriticalEventBatchRecord>,
+    /// Absolute file offset immediately after the last fully validated record.
+    pub valid_bytes: usize,
+    /// Bytes after valid_bytes which form a provably incomplete final append.
+    /// The file store may truncate exactly this tail and must then durably
+    /// persist the truncation before enabling event admission.
+    pub discarded_tail_bytes: usize,
+    pub last_commit_index: u64,
+}
+
+/// Scan a complete in-memory image of a Critical Event Journal.
+///
+/// Policy: only a provably incomplete final record/header is recoverable.
+/// A complete record with a bad digest, invalid fields, unknown kind, or
+/// commit-index discontinuity is corruption and fails closed. This avoids
+/// silently deleting a previously committed record after media corruption.
+pub fn scan_journal_bytes(
+    bytes: &[u8],
+    expected_station_id: &str,
+) -> Result<CriticalEventScanResult, CriticalEventScanError> {
+    if bytes.len() > CRITICAL_EVENT_MAX_JOURNAL_BYTES {
+        return Err(CriticalEventScanError::FileTooLarge {
+            actual: bytes.len(),
+            maximum: CRITICAL_EVENT_MAX_JOURNAL_BYTES,
+        });
+    }
+    if bytes.len() < CRITICAL_EVENT_FILE_HEADER_SIZE {
+        return Err(CriticalEventScanError::Codec(CriticalEventCodecError::Truncated));
+    }
+
+    let header = decode_file_header(&bytes[..CRITICAL_EVENT_FILE_HEADER_SIZE])?;
+    if header.station_id != expected_station_id {
+        return Err(CriticalEventScanError::StationIdentityMismatch {
+            expected: expected_station_id.to_owned(),
+            actual: header.station_id,
+        });
+    }
+
+    let mut records = Vec::new();
+    let mut offset = CRITICAL_EVENT_FILE_HEADER_SIZE;
+    let mut last_commit_index = 0u64;
+
+    while offset < bytes.len() {
+        let remaining = bytes.len() - offset;
+
+        // A short final header is accepted only if every available byte is
+        // a prefix of the expected record magic. Random garbage is corruption.
+        if remaining < CRITICAL_EVENT_RECORD_HEADER_SIZE {
+            let prefix_len = remaining.min(CRITICAL_EVENT_RECORD_MAGIC.len());
+            if bytes[offset..offset + prefix_len]
+                != CRITICAL_EVENT_RECORD_MAGIC[..prefix_len]
+            {
+                return Err(CriticalEventScanError::InvalidPartialMagicAtEof);
+            }
+            return Ok(CriticalEventScanResult {
+                header,
+                records,
+                valid_bytes: offset,
+                discarded_tail_bytes: remaining,
+                last_commit_index,
+            });
+        }
+
+        if bytes[offset..offset + CRITICAL_EVENT_RECORD_MAGIC.len()]
+            != CRITICAL_EVENT_RECORD_MAGIC
+        {
+            return Err(CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::BadMagic,
+            });
+        }
+
+        let declared_len = read_u32(bytes, offset + 16);
+        let declared_len_usize = declared_len as usize;
+        let minimum_len = CRITICAL_EVENT_RECORD_HEADER_SIZE + CRITICAL_EVENT_DIGEST_SIZE;
+        if declared_len_usize < minimum_len {
+            return Err(CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::InvalidTotalLength(declared_len),
+            });
+        }
+        if declared_len_usize > CRITICAL_EVENT_MAX_RECORD_BYTES {
+            return Err(CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::RecordTooLarge(declared_len),
+            });
+        }
+        if declared_len_usize > remaining {
+            return Ok(CriticalEventScanResult {
+                header,
+                records,
+                valid_bytes: offset,
+                discarded_tail_bytes: remaining,
+                last_commit_index,
+            });
+        }
+
+        let end = offset
+            .checked_add(declared_len_usize)
+            .ok_or(CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::LengthOverflow,
+            })?;
+        let record = decode_record(&bytes[offset..end]).map_err(|reason| {
+            CriticalEventScanError::CorruptRecordAt { offset, reason }
+        })?;
+        if record.station_id != expected_station_id {
+            return Err(CriticalEventScanError::StationIdentityMismatch {
+                expected: expected_station_id.to_owned(),
+                actual: record.station_id,
+            });
+        }
+        let expected_index = last_commit_index.checked_add(1).ok_or(
+            CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::InvalidCommitIndex,
+            },
+        )?;
+        if record.commit_index != expected_index {
+            return Err(CriticalEventScanError::CommitIndexGap {
+                expected: expected_index,
+                actual: record.commit_index,
+            });
+        }
+        last_commit_index = record.commit_index;
+        records.push(record);
+        offset = end;
+    }
+
+    Ok(CriticalEventScanResult {
+        header,
+        records,
+        valid_bytes: offset,
+        discarded_tail_bytes: 0,
+        last_commit_index,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -633,6 +795,96 @@ mod tests {
                 payload: br#"{"alarm":"high-temp"}"#.to_vec(),
             }],
         }
+    }
+
+
+    #[test]
+    fn scanner_accepts_empty_journal_and_sequential_commits() {
+        let header = encode_file_header("station-a").unwrap();
+        let empty = scan_journal_bytes(&header, "station-a").unwrap();
+        assert_eq!(empty.records.len(), 0);
+        assert_eq!(empty.valid_bytes, CRITICAL_EVENT_FILE_HEADER_SIZE);
+        assert_eq!(empty.discarded_tail_bytes, 0);
+        assert_eq!(empty.last_commit_index, 0);
+
+        let mut record_one = sample_record();
+        record_one.commit_index = 1;
+        let mut record_two = sample_record();
+        record_two.commit_index = 2;
+        let mut bytes = header.to_vec();
+        bytes.extend_from_slice(&encode_record(&record_one).unwrap());
+        bytes.extend_from_slice(&encode_record(&record_two).unwrap());
+        let scan = scan_journal_bytes(&bytes, "station-a").unwrap();
+        assert_eq!(scan.records.len(), 2);
+        assert_eq!(scan.last_commit_index, 2);
+        assert_eq!(scan.valid_bytes, bytes.len());
+        assert_eq!(scan.discarded_tail_bytes, 0);
+    }
+
+    #[test]
+    fn scanner_trims_only_a_provably_incomplete_final_header() {
+        let mut bytes = encode_file_header("station-a").unwrap().to_vec();
+        bytes.extend_from_slice(&CRITICAL_EVENT_RECORD_MAGIC[..5]);
+        let scan = scan_journal_bytes(&bytes, "station-a").unwrap();
+        assert_eq!(scan.records.len(), 0);
+        assert_eq!(scan.valid_bytes, CRITICAL_EVENT_FILE_HEADER_SIZE);
+        assert_eq!(scan.discarded_tail_bytes, 5);
+    }
+
+    #[test]
+    fn scanner_trims_only_a_provably_incomplete_final_record_body() {
+        let mut bytes = encode_file_header("station-a").unwrap().to_vec();
+        let record = encode_record(&sample_record()).unwrap();
+        bytes.extend_from_slice(&record[..record.len() - 7]);
+        let scan = scan_journal_bytes(&bytes, "station-a").unwrap();
+        assert_eq!(scan.records.len(), 0);
+        assert_eq!(scan.valid_bytes, CRITICAL_EVENT_FILE_HEADER_SIZE);
+        assert_eq!(scan.discarded_tail_bytes, record.len() - 7);
+    }
+
+    #[test]
+    fn scanner_fails_closed_on_complete_record_digest_corruption() {
+        let mut bytes = encode_file_header("station-a").unwrap().to_vec();
+        let mut record = encode_record(&sample_record()).unwrap();
+        let last = record.len() - 1;
+        record[last] ^= 0x80;
+        bytes.extend_from_slice(&record);
+        assert!(matches!(
+            scan_journal_bytes(&bytes, "station-a"),
+            Err(CriticalEventScanError::CorruptRecordAt {
+                reason: CriticalEventCodecError::RecordDigestMismatch,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn scanner_fails_closed_on_commit_index_gap_and_station_mismatch() {
+        let mut bytes = encode_file_header("station-a").unwrap().to_vec();
+        let mut record = sample_record();
+        record.commit_index = 2;
+        bytes.extend_from_slice(&encode_record(&record).unwrap());
+        assert_eq!(
+            scan_journal_bytes(&bytes, "station-a"),
+            Err(CriticalEventScanError::CommitIndexGap {
+                expected: 1,
+                actual: 2
+            })
+        );
+        assert!(matches!(
+            scan_journal_bytes(&encode_file_header("station-a").unwrap(), "station-b"),
+            Err(CriticalEventScanError::StationIdentityMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn scanner_rejects_non_magic_garbage_at_eof() {
+        let mut bytes = encode_file_header("station-a").unwrap().to_vec();
+        bytes.extend_from_slice(b"garbage");
+        assert_eq!(
+            scan_journal_bytes(&bytes, "station-a"),
+            Err(CriticalEventScanError::InvalidPartialMagicAtEof)
+        );
     }
 
     #[test]
