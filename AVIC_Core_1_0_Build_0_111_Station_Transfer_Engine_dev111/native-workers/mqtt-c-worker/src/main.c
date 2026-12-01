@@ -509,7 +509,17 @@ static int process(worker_t *w,json_t *r,int *quit) {
             }
         }
     } else if(!strcmp(kind,"stop")) {
-        w->started=0;close_client(w);reply="status";out=json_pack("{s:s,s:b}","state","STOPPED","write_supported",0);
+        const char *attempt = js(p, "lifecycle_attempt_id");
+        json_int_t stop_version = 0;
+        if (!ji(p, "stop_version", &stop_version) || stop_version != 1 || !valid_uuid(attempt)) {
+            out = err_payload("INVALID_STOP", "STOP v1 lifecycle attempt is invalid");
+        } else {
+            w->started = 0;
+            close_client(w);
+            reply = "stop_ack";
+            out = json_pack("{s:i,s:s}", "stop_version", 1, "lifecycle_attempt_id", attempt);
+            *quit = 1;
+        }
     } else if(!strcmp(kind,"get_status")) {
         reply="status";out=json_pack("{s:s,s:b,s:b,s:b}","state",w->started?"RUNNING":"STOPPED","configured",w->configured,"connected",get_connected(w),"write_supported",0);
     } else if(!strcmp(kind,"shutdown")) {
