@@ -34,7 +34,7 @@ Explicitly excluded: USB, UART, TPUART, serial KNX TP, knxd, KNX IP Secure and K
 ## 3. Current code slice
 
 Created `native-workers/knx-c-worker`:
-- `src/knxnetip_codec.h/.c`: KNXnet/IP header validation/encoding, cEMI L_Data frame parsing, group-address parsing/packing, DPT 1.001, 5.001 (0–100% engineering scaling), 9.001 and 14.000 codecs; GroupValueRead/Write cEMI and Tunneling Request frame builders.
+- `src/knxnetip_codec.h/.c`: KNXnet/IP header validation/encoding, cEMI L_Data frame parsing, group-address parsing/packing, DPT 1.001, 5.001 (0–100% engineering scaling), 9.001 and 14.000 codecs; GroupValueRead/Write cEMI and Tunneling Request frame builders; ACK-aware tunnel send primitive that fences the session on ambiguous timeout and never retries a physical write automatically.
 - `src/main.c`: standalone C process with framed AVIC driver IPC v1 envelope, strict Worker/Station/Driver Instance/Generation scope, Supervisor READY v1 handshake, heartbeat response, routing multicast UDP socket join, bounded poll, KNXnet/IP Routing Indication and cEMI decoding.
 - `tests/test_knxnetip_codec.c`: header/cEMI malformed-frame cases, group-address, DPT codec tests.
 - `CMakeLists.txt`: C11 executable/library, strict compiler warnings and sanitizer option.
@@ -44,7 +44,7 @@ Created `native-workers/knx-c-worker`:
 
 The first executable slice is routing receive/parse only. It is not the complete KNX driver:
 - KNXnet/IP Tunneling CONNECT_REQUEST/RESPONSE, data endpoint negotiation, Tunneling Request/ACK, sequence handling and DISCONNECT are implemented in the initial transport slice; automatic reconnect, channel re-establishment and server lease recovery are not yet implemented.
-- cEMI GroupValueRead/GroupValueWrite and Tunneling Request encoding primitives exist, but outbound request dispatch and physical GroupValueWrite execution are not connected to Station Runtime Command Engine; all field writes remain disabled.
+- cEMI GroupValueRead/GroupValueWrite and Tunneling Request encoding primitives exist, but outbound request dispatch and physical GroupValueWrite execution are not connected to Station Runtime Command Engine; all field writes remain disabled in the Worker process until Station Runtime Command Engine integration. The low-level send primitive returns ACKED/NACK/IO_ERROR/TIMEOUT_UNCERTAIN; transport ACK is not a physical readback and TIMEOUT_UNCERTAIN is never retried automatically.
 - Station Runtime authenticated UDS/Windows Named Pipe Data Plane client is not wired into this executable; the current framed stdin/stdout path is a development control harness, not production telemetry transport.
 - No Supervisor launch manifest/READY process identity verification is wired to this executable yet.
 - No DriverManager C Worker registration or command ownership integration is enabled.
