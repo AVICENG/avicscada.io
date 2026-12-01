@@ -345,8 +345,14 @@ jobs:
               print("SNMP UDP transport is missing bounded/cross-platform safety markers:")
               print("\\n".join(f"- {item}" for item in missing_snmp_udp_markers))
               sys.exit(1)
-          if "snmp-udp-transport" not in snmp_udp_cmake or "ws2_32" not in snmp_udp_cmake or "avic_snmp_udp_open" not in snmp_udp_test:
-              print("SNMP UDP transport must be built/tested with Windows Winsock linkage")
+          snmp_udp_integration_markers = ["pthread_create", "CreateThread", "avic_snmp_build_get_v2c", "avic_snmp_decode_response_v2c", "AVIC_SNMP_UDP_TIMEOUT", "AVIC_SNMP_UDP_LIMIT_EXCEEDED"]
+          missing_snmp_udp_integration = [marker for marker in snmp_udp_integration_markers if marker not in snmp_udp_test]
+          if missing_snmp_udp_integration:
+              print("SNMP loopback transport/BER integration coverage is incomplete:")
+              print("\\n".join(f"- {item}" for item in missing_snmp_udp_integration))
+              sys.exit(1)
+          if "snmp-udp-transport" not in snmp_udp_cmake or "ws2_32" not in snmp_udp_cmake or "Threads::Threads" not in snmp_udp_cmake or "avic-snmp-codec Threads::Threads" not in snmp_udp_cmake:
+              print("SNMP UDP integration test must link BER codec, portable threads and Windows Winsock")
               sys.exit(1)
           if "SNMP C Worker READY v1" not in snmp_main or "control_revision" not in snmp_main:
               print("SNMP C Worker is missing READY v1 or fenced IPC identity")
