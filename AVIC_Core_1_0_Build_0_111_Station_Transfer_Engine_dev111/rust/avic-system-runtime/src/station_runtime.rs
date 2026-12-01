@@ -383,7 +383,9 @@ mod tests {
         };
         let bindings = runtime.control_bindings_mut();
         bindings.prepare(descriptor).unwrap();
-        bindings.process_started("session-7", identity.clone()).unwrap();
+        bindings
+            .process_started("session-7", identity.clone())
+            .unwrap();
         bindings.worker_ready("session-7", &identity).unwrap();
         bindings.activate("session-7", 100).unwrap();
 
@@ -394,7 +396,9 @@ mod tests {
         );
         let bindings = runtime.control_bindings_mut();
         bindings.revoke("session-7").unwrap();
-        bindings.confirm_process_reaped("session-7", &identity).unwrap();
+        bindings
+            .confirm_process_reaped("session-7", &identity)
+            .unwrap();
         runtime.prepare_generation(43).unwrap();
         assert_eq!(runtime.generation(), 43);
     }
