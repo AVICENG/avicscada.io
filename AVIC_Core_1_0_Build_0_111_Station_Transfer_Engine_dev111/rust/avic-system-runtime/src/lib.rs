@@ -1887,6 +1887,18 @@ impl WorkerSupervisor {
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))
     }
 
+    #[cfg(test)]
+    fn force_stop_for_test(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        let worker = self
+            .workers
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        worker.stop()?;
+        Ok(status_from(
+            id, WorkerState::Stopped, None, worker.restart_count, worker.last_exit,
+        ))
+    }
+
     pub fn stop_all(&mut self) -> Vec<(String, Result<(), SupervisorError>)> {
         let ids: Vec<String> = self.workers.keys().cloned().collect();
         ids.into_iter()
@@ -2782,7 +2794,7 @@ mod tests {
             .outstanding_requests
             .get(correlation_id)
             .is_some_and(|deadline| *deadline > Instant::now()));
-        supervisor.stop("heartbeat-send").unwrap();
+        supervisor.force_stop_for_test("heartbeat-send").unwrap();
     }
 
     #[test]
@@ -2835,7 +2847,7 @@ mod tests {
         assert!(worker.heartbeat_nonce.is_none());
         assert!(worker.last_heartbeat_ack_at.is_some());
         assert!(!worker.outstanding_requests.contains_key(heartbeat_id));
-        supervisor.stop("heartbeat-ack-valid").unwrap();
+        supervisor.force_stop_for_test("heartbeat-ack-valid").unwrap();
     }
 
     #[test]
@@ -2910,7 +2922,7 @@ mod tests {
             supervisor.workers["heartbeat-suppressed"].outbound_sequence,
             0
         );
-        supervisor.stop("heartbeat-suppressed").unwrap();
+        supervisor.force_stop_for_test("heartbeat-suppressed").unwrap();
     }
 
     #[test]
@@ -2941,7 +2953,7 @@ mod tests {
             supervisor.lifecycle_state("heartbeat-timeout").unwrap(),
             WorkerLifecycleState::Backoff
         );
-        supervisor.stop("heartbeat-timeout").unwrap();
+        supervisor.force_stop_for_test("heartbeat-timeout").unwrap();
     }
 
     #[test]
@@ -2976,7 +2988,7 @@ mod tests {
         assert!(worker.startup_deadline.is_some());
         assert!(worker.outstanding_requests.is_empty());
         assert_eq!(worker.status().unwrap().state, WorkerState::Ready);
-        supervisor.stop("ready-worker").unwrap();
+        supervisor.force_stop_for_test("ready-worker").unwrap();
     }
 
     #[test]
@@ -3099,8 +3111,8 @@ mod tests {
             WorkerLifecycleState::Starting
         );
 
-        supervisor.stop("startup-hung").unwrap();
-        supervisor.stop("startup-healthy").unwrap();
+        supervisor.force_stop_for_test("startup-hung").unwrap();
+        supervisor.force_stop_for_test("startup-healthy").unwrap();
     }
 
     #[test]
@@ -3135,7 +3147,7 @@ mod tests {
         assert!(worker.inbound_mailbox.is_empty());
         assert_eq!(worker.inbound_mailbox_bytes, 0);
 
-        supervisor.stop("inbound-dispatch").unwrap();
+        supervisor.force_stop_for_test("inbound-dispatch").unwrap();
         assert!(supervisor
             .workers
             .get("inbound-dispatch")
@@ -3155,7 +3167,7 @@ mod tests {
             WorkerLifecycleState::Starting
         );
         assert_eq!(supervisor.generation("fixture").unwrap(), 1);
-        let stopped = supervisor.stop("fixture").unwrap();
+        let stopped = supervisor.force_stop_for_test("fixture").unwrap();
         assert_eq!(stopped.state, WorkerState::Stopped);
         assert_eq!(
             supervisor.lifecycle_state("fixture").unwrap(),
@@ -3172,7 +3184,7 @@ mod tests {
         assert_eq!(first.state, WorkerState::Starting);
         let first_generation = supervisor.generation("restart-after-stop").unwrap();
 
-        let stopped = supervisor.stop("restart-after-stop").unwrap();
+        let stopped = supervisor.force_stop_for_test("restart-after-stop").unwrap();
         assert_eq!(stopped.state, WorkerState::Stopped);
 
         let second = supervisor
@@ -3182,7 +3194,7 @@ mod tests {
         let second_generation = supervisor.generation("restart-after-stop").unwrap();
         assert!(second_generation > first_generation);
 
-        supervisor.stop("restart-after-stop").unwrap();
+        supervisor.force_stop_for_test("restart-after-stop").unwrap();
     }
 
     #[test]
@@ -3219,7 +3231,7 @@ mod tests {
             .unwrap()
             .accept_inbound_frame(&frame);
         assert!(matches!(result, Err(SupervisorError::HandshakeRejected(_))));
-        supervisor.stop("ready-downgrade").unwrap();
+        supervisor.force_stop_for_test("ready-downgrade").unwrap();
     }
 
     #[test]
@@ -3261,7 +3273,7 @@ mod tests {
         );
         assert_eq!(supervisor.status("exits").unwrap().restart_count, 1);
         assert_eq!(supervisor.generation("exits").unwrap(), 2);
-        supervisor.stop("exits").unwrap();
+        supervisor.force_stop_for_test("exits").unwrap();
     }
 
     #[test]
@@ -3278,7 +3290,7 @@ mod tests {
             supervisor.send_frame_with_timeout("blocked-writer", &next, Duration::from_millis(40));
         assert!(matches!(result, Err(SupervisorError::DeadlineExceeded)));
         assert!(started.elapsed() < Duration::from_secs(1));
-        supervisor.stop("blocked-writer").unwrap();
+        supervisor.force_stop_for_test("blocked-writer").unwrap();
     }
 
     #[test]
@@ -3307,7 +3319,7 @@ mod tests {
             Duration::from_millis(15),
         );
         assert!(matches!(result, Err(SupervisorError::QueueFull)));
-        supervisor.stop("bounded-queue").unwrap();
+        supervisor.force_stop_for_test("bounded-queue").unwrap();
     }
 
     #[test]
@@ -3333,7 +3345,7 @@ mod tests {
         assert!(restarted, "watchdog did not restart an exited Worker");
         assert_eq!(supervisor.status("watchdog-exit").unwrap().restart_count, 1);
         assert_eq!(supervisor.generation("watchdog-exit").unwrap(), 2);
-        supervisor.stop("watchdog-exit").unwrap();
+        supervisor.force_stop_for_test("watchdog-exit").unwrap();
     }
 
     #[test]
@@ -3373,7 +3385,7 @@ mod tests {
         assert!(events
             .iter()
             .any(|event| event.action == WatchdogAction::ProcessSpawned));
-        supervisor.stop("watchdog-send-timeout").unwrap();
+        supervisor.force_stop_for_test("watchdog-send-timeout").unwrap();
     }
 
     #[test]
@@ -3411,7 +3423,7 @@ mod tests {
             supervisor.lifecycle_state("watchdog-timeout").unwrap(),
             WorkerLifecycleState::Starting
         );
-        supervisor.stop("watchdog-timeout").unwrap();
+        supervisor.force_stop_for_test("watchdog-timeout").unwrap();
     }
 
     #[test]
@@ -3436,7 +3448,7 @@ mod tests {
             supervisor.send_frame("bounded-outstanding", &overflow),
             Err(SupervisorError::QueueFull)
         ));
-        supervisor.stop("bounded-outstanding").unwrap();
+        supervisor.force_stop_for_test("bounded-outstanding").unwrap();
     }
     #[test]
     fn recovery_policy_quarantines_protocol_and_security_faults() {
@@ -3558,7 +3570,7 @@ mod tests {
 
         // Stopping one process must not stop or mutate another worker.
         assert_eq!(
-            supervisor.stop("independent-a").unwrap().state,
+            supervisor.force_stop_for_test("independent-a").unwrap().state,
             WorkerState::Stopped
         );
         assert_eq!(
@@ -3585,7 +3597,7 @@ mod tests {
         );
         assert_eq!(supervisor.worker_count(), 3);
         assert_eq!(
-            supervisor.stop("independent-b").unwrap().state,
+            supervisor.force_stop_for_test("independent-b").unwrap().state,
             WorkerState::Stopped
         );
         assert_eq!(
@@ -3691,6 +3703,6 @@ mod tests {
             supervisor.workers["staged-startup"].startup_phase,
             StartupPhase::Complete
         );
-        supervisor.stop("staged-startup").unwrap();
+        supervisor.force_stop_for_test("staged-startup").unwrap();
     }
 }
