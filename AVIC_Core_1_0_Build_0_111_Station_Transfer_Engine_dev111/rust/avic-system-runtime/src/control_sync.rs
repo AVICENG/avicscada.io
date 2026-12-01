@@ -782,10 +782,10 @@ mod tests {
     fn rejects_stale_control_revision_and_non_increasing_epoch() {
         let mut registry = ControlBindingRegistry::new();
         let identity = process();
-        let descriptor = descriptor("s1", 5, 7);
-        registry.prepare(descriptor.clone()).unwrap();
+        let first_descriptor = descriptor("s1", 5, 7);
+        registry.prepare(first_descriptor.clone()).unwrap();
         registry
-            .authenticate_session("s1", verified_session(&descriptor))
+            .authenticate_session("s1", verified_session(&first_descriptor))
             .unwrap();
         registry.process_started("s1", identity.clone()).unwrap();
         assert!(matches!(
