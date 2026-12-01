@@ -654,7 +654,7 @@ mod tests {
             Err(IngressJournalCodecError::TruncatedRecord)
         );
         let mut changed = bytes;
-        changed[16..20].copy_from_slice(&100u32.to_be_bytes());
+        changed[16..20].copy_from_slice(&254u32.to_be_bytes());
         assert!(matches!(
             decode_ingress_record(&changed),
             Err(IngressJournalCodecError::RecordLengthMismatch { .. })
