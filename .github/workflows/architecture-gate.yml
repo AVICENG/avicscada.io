@@ -145,6 +145,19 @@ jobs:
           if '"knxnet-ip": self._build_knx_adapter' in driver_manager or "legacy Python/xknx adapter is NON-EXECUTING" not in driver_manager or "no fallback is permitted" not in driver_manager:
               print("Python DriverManager must keep KNX fail-closed and must not register a Python runtime fallback")
               sys.exit(1)
+          required_c_only_manager_markers = [
+              "Modbus TCP допускает только C Worker",
+              "Modbus RTU AVIC runtime requires the libmodbus C Worker",
+              "BACnet/IP допускает только C Worker",
+          ]
+          missing_c_only_manager_markers = [
+              marker for marker in required_c_only_manager_markers
+              if marker not in driver_manager
+          ]
+          if missing_c_only_manager_markers:
+              print("Modbus/BACnet manager paths must reject non-C protocol engines:")
+              print("\\n".join(f"- {item}" for item in missing_c_only_manager_markers))
+              sys.exit(1)
           if '"knxnet-ip", "KNXnet/IP (EIB)", "KNXnet/IP"' not in driver_catalog or "C-only KNXnet/IP Worker target" not in driver_catalog:
               print("Driver catalog still exposes legacy Python KNX or lacks the C-only disabled target")
               sys.exit(1)
@@ -274,6 +287,14 @@ jobs:
               print("Every registered protocol C Worker root is mandatory; missing roots:")
               print("\\n".join(f"- {root}" for root in missing_worker_roots))
               sys.exit(1)
+
+          for worker_root in worker_roots:
+              if not (worker_root / "CMakeLists.txt").is_file():
+                  print(f"Required C Worker build definition is missing: {worker_root / 'CMakeLists.txt'}")
+                  sys.exit(1)
+              if not (worker_root / "tests").is_dir():
+                  print(f"Required C Worker conformance test directory is missing: {worker_root / 'tests'}")
+                  sys.exit(1)
 
           # Actual OS transport call sites are part of the architecture contract.
           # Merely declaring enqueue_bound_batch elsewhere is not sufficient.
