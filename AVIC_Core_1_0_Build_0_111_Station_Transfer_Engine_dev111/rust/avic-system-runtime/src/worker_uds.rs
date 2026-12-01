@@ -12,7 +12,9 @@ use crate::worker_contract::{
 };
 use crate::worker_ingress::{WorkerIngressError, WorkerIngressHub, WorkerPoint};
 use crate::worker_payload::{decode_telemetry_batch, WorkerPayloadError};
-use crate::worker_session::{SequenceAcceptance, WorkerSessionError, WorkerSessionGuard};
+use crate::worker_session::{
+    SequenceAcceptance, WorkerSequenceDiagnostics, WorkerSessionError, WorkerSessionGuard,
+};
 use crate::{WorkerLifecycleState, WorkerRuntimeBinding, WorkerSupervisor};
 use std::fs;
 use std::io::{self, Read, Write};
@@ -342,6 +344,13 @@ impl WorkerUdsEndpoint {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    pub fn sequence_diagnostics(&self) -> Result<WorkerSequenceDiagnostics, WorkerUdsError> {
+        self.session_guard
+            .lock()
+            .map(|guard| guard.diagnostics())
+            .map_err(|_| WorkerUdsError::Io("Worker session guard poisoned".into()))
+    }
 }
 
 impl Drop for WorkerUdsEndpoint {
@@ -548,6 +557,17 @@ impl WorkerUdsEndpointManager {
 
     pub fn registered_worker_ids(&self) -> Vec<String> {
         self.registrations.keys().cloned().collect()
+    }
+
+    pub fn sequence_diagnostics(
+        &self,
+        worker_id: &str,
+    ) -> Result<WorkerSequenceDiagnostics, WorkerUdsError> {
+        self.endpoints
+            .get(worker_id)
+            .ok_or(WorkerUdsError::WorkerNotReady)?
+            .endpoint
+            .sequence_diagnostics()
     }
 }
 
