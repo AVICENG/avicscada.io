@@ -298,6 +298,178 @@ impl StationRuntime {
         &mut self.control_bindings
     }
 
+    /// Register a session key only after the pre-session mutual handshake has
+    /// completed and the caller has supplied the capability digest from the
+    /// trusted Artifact/Binding manifest.
+    pub fn register_control_session_key(
+        &mut self,
+        key: SessionKeyMaterial,
+        expected_capability_digest: [u8; 32],
+    ) -> Result<(), RuntimeControlError> {
+        if !matches!(
+            self.state,
+            StationRuntimeState::Prepared | StationRuntimeState::Running
+        ) {
+            return Err(RuntimeControlError::InvalidRuntimeState(self.state));
+        }
+        let context = key.context();
+        context
+            .validate()
+            .map_err(|_| RuntimeControlError::InvalidSessionContext)?;
+        if context.station_id != self.station_id || context.generation != self.generation {
+            return Err(RuntimeControlError::InvalidSessionContext);
+        }
+        if expected_capability_digest.iter().all(|byte| *byte == 0) {
+            return Err(RuntimeControlError::CapabilityDigestMismatch);
+        }
+        let session_id = context.session_id.clone();
+        if self.control_session_keys.contains_key(&session_id) {
+            return Err(RuntimeControlError::UnknownSession(session_id));
+        }
+        let guard = ControlMessageReplayGuard::new(4096)?;
+        self.control_session_keys.insert(session_id.clone(), key);
+        self.control_capability_digests
+            .insert(session_id.clone(), expected_capability_digest);
+        self.control_replay_guards.insert(session_id, guard);
+        Ok(())
+    }
+
+    /// Apply one Supervisor → Station Runtime lifecycle frame. The channel is
+    /// control-plane only: telemetry and physical commands never pass through it.
+    pub fn apply_supervisor_control_frame(
+        &mut self,
+        session_id: &str,
+        frame: &[u8],
+        now_monotonic_ms: u64,
+    ) -> Result<RuntimeControlOutcome, RuntimeControlError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(RuntimeControlError::InvalidRuntimeState(self.state));
+        }
+        let now_monotonic_ns = now_monotonic_ms
+            .checked_mul(1_000_000)
+            .ok_or(RuntimeControlError::MonotonicOverflow)?;
+        let envelope = {
+            let key = self
+                .control_session_keys
+                .get(session_id)
+                .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+            ControlEnvelope::decode_authenticated(frame, key, now_monotonic_ns)?
+        };
+        if envelope.session_id != session_id {
+            return Err(RuntimeControlError::InvalidSessionContext);
+        }
+        if envelope.station_id != self.station_id {
+            return Err(RuntimeControlError::WrongStation);
+        }
+        if envelope.generation != self.generation {
+            return Err(RuntimeControlError::WrongGeneration);
+        }
+        let expected_capability_digest = self
+            .control_capability_digests
+            .get(session_id)
+            .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+        if &envelope.capability_digest != expected_capability_digest {
+            return Err(RuntimeControlError::CapabilityDigestMismatch);
+        }
+
+        let canonical_digest: [u8; 32] = Sha256::digest(frame).into();
+        let classification = self
+            .control_replay_guards
+            .get(session_id)
+            .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?
+            .classify(envelope.sequence, envelope.message_id, canonical_digest)?;
+        if classification == ControlMessageAcceptance::Duplicate {
+            return Ok(RuntimeControlOutcome::Duplicate);
+        }
+
+        let mut remove_session = false;
+        let outcome = match envelope.message_type {
+            ControlMessageType::PrepareBinding => {
+                if envelope.payload.len() != 8 {
+                    return Err(RuntimeControlError::InvalidPayload);
+                }
+                let lease_duration_ms = u64::from_be_bytes(
+                    envelope.payload[..8]
+                        .try_into()
+                        .map_err(|_| RuntimeControlError::InvalidPayload)?,
+                );
+                let descriptor = BindingDescriptor {
+                    station_id: envelope.station_id.clone(),
+                    worker_id: envelope.worker_id.clone(),
+                    driver_instance_id: envelope.driver_instance_id.clone(),
+                    artifact_id: envelope.artifact_id.clone(),
+                    capability_digest: envelope.capability_digest,
+                    generation: envelope.generation,
+                    epoch: envelope.epoch,
+                    session_id: envelope.session_id.clone(),
+                    control_revision: envelope.control_revision,
+                    protocol_version: CONTROL_PROTOCOL_VERSION,
+                    lease_duration_ms,
+                };
+                self.control_bindings.prepare(descriptor)?;
+                let key = self
+                    .control_session_keys
+                    .get(session_id)
+                    .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+                self.control_bindings
+                    .authenticate_session_key(session_id, key)?;
+                RuntimeControlOutcome::BindingPrepared
+            }
+            ControlMessageType::WorkerReady => {
+                let identity = decode_process_identity(&envelope.payload)?;
+                self.control_bindings
+                    .process_started(session_id, identity.clone())?;
+                self.control_bindings
+                    .worker_ready(session_id, &identity)?;
+                RuntimeControlOutcome::WorkerReady
+            }
+            ControlMessageType::ActivateBinding => {
+                if !envelope.payload.is_empty() {
+                    return Err(RuntimeControlError::InvalidPayload);
+                }
+                self.control_bindings
+                    .activate(session_id, now_monotonic_ms)?;
+                RuntimeControlOutcome::BindingActive
+            }
+            ControlMessageType::RenewBinding => {
+                if !envelope.payload.is_empty() {
+                    return Err(RuntimeControlError::InvalidPayload);
+                }
+                self.control_bindings
+                    .renew_lease(session_id, envelope.sequence, now_monotonic_ms)?;
+                RuntimeControlOutcome::LeaseRenewed
+            }
+            ControlMessageType::RevokeBinding => {
+                if !envelope.payload.is_empty() {
+                    return Err(RuntimeControlError::InvalidPayload);
+                }
+                self.control_bindings.revoke(session_id)?;
+                RuntimeControlOutcome::BindingRevoking
+            }
+            ControlMessageType::BindingRevoked => {
+                let identity = decode_process_identity(&envelope.payload)?;
+                self.control_bindings
+                    .confirm_process_reaped(session_id, &identity)?;
+                remove_session = true;
+                RuntimeControlOutcome::BindingRevoked
+            }
+            message_type => {
+                return Err(RuntimeControlError::UnexpectedMessageDirection(message_type));
+            }
+        };
+
+        self.control_replay_guards
+            .get_mut(session_id)
+            .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?
+            .record(envelope.sequence, envelope.message_id, canonical_digest)?;
+        if remove_session {
+            self.control_session_keys.remove(session_id);
+            self.control_capability_digests.remove(session_id);
+            self.control_replay_guards.remove(session_id);
+        }
+        Ok(outcome)
+    }
+
     /// Publish only when the control-plane binding admits this exact Worker,
     /// Generation, Epoch and live lease. Frame sequence validation remains the
     /// responsibility of WorkerSessionGuard at the transport boundary.
