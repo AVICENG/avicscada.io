@@ -196,6 +196,7 @@ fn validated_record_total_len(
 pub struct IngressJournalFileStore {
     path: PathBuf,
     file: File,
+    created_new: bool,
     station_id: String,
     limits: IngressJournalStoreLimits,
     record_count: usize,
@@ -240,7 +241,7 @@ impl IngressJournalFileStore {
             return Err(IngressJournalStoreError::InvalidConfiguration("WAL limits"));
         }
         verify_parent_directory(&path)?;
-        let file = secure_open(&path)?;
+        let (file, created_new) = secure_open(&path)?;
         verify_open_file(&file)?;
         FileExt::try_lock_exclusive(&file).map_err(|e| {
             if e.kind() == io::ErrorKind::WouldBlock {
@@ -252,6 +253,7 @@ impl IngressJournalFileStore {
         let mut store = Self {
             path,
             file,
+            created_new,
             station_id,
             limits,
             record_count: 0,
@@ -434,7 +436,10 @@ impl IngressJournalFileStore {
         self.file.seek(SeekFrom::Start(0))?;
         self.file.write_all(&header)?;
         self.file.sync_all()?;
-        sync_parent_directory(&self.path)?;
+        if self.created_new {
+            sync_parent_directory(&self.path)?;
+            self.created_new = false;
+        }
         self.valid_bytes = INGRESS_JOURNAL_FILE_HEADER_SIZE as u64;
         self.next_commit_index = 1;
         self.record_count = 0;
@@ -490,29 +495,48 @@ fn verify_parent_directory(_: &Path) -> Result<(), IngressJournalStoreError> {
 }
 
 #[cfg(unix)]
-fn secure_open(path: &Path) -> Result<File, IngressJournalStoreError> {
+fn secure_open(path: &Path) -> Result<(File, bool), IngressJournalStoreError> {
     use std::os::unix::fs::OpenOptionsExt;
-    let mut o = OpenOptions::new();
-    o.read(true)
+    let flags = libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let mut create = OpenOptions::new();
+    create
+        .read(true)
         .write(true)
-        .create(true)
+        .create_new(true)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
-    Ok(o.open(path)?)
+        .custom_flags(flags);
+    match create.open(path) {
+        Ok(file) => Ok((file, true)),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            let mut existing = OpenOptions::new();
+            existing.read(true).write(true).custom_flags(flags);
+            Ok((existing.open(path)?, false))
+        }
+        Err(error) => Err(IngressJournalStoreError::Io(error)),
+    }
 }
 #[cfg(windows)]
-fn secure_open(path: &Path) -> Result<File, IngressJournalStoreError> {
+fn secure_open(path: &Path) -> Result<(File, bool), IngressJournalStoreError> {
     use std::os::windows::fs::OpenOptionsExt;
     const OPEN_REPARSE: u32 = 0x0020_0000;
-    let mut o = OpenOptions::new();
-    o.read(true)
+    let mut create = OpenOptions::new();
+    create
+        .read(true)
         .write(true)
-        .create(true)
+        .create_new(true)
         .custom_flags(OPEN_REPARSE);
-    Ok(o.open(path)?)
+    match create.open(path) {
+        Ok(file) => Ok((file, true)),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            let mut existing = OpenOptions::new();
+            existing.read(true).write(true).custom_flags(OPEN_REPARSE);
+            Ok((existing.open(path)?, false))
+        }
+        Err(error) => Err(IngressJournalStoreError::Io(error)),
+    }
 }
 #[cfg(not(any(unix, windows)))]
-fn secure_open(_: &Path) -> Result<File, IngressJournalStoreError> {
+fn secure_open(_: &Path) -> Result<(File, bool), IngressJournalStoreError> {
     Err(IngressJournalStoreError::Security(
         "unsupported platform".into(),
     ))
@@ -554,15 +578,10 @@ fn sync_parent_directory(path: &Path) -> Result<(), IngressJournalStoreError> {
     Ok(())
 }
 #[cfg(windows)]
-fn sync_parent_directory(path: &Path) -> Result<(), IngressJournalStoreError> {
-    use std::os::windows::fs::OpenOptionsExt;
-    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    let dir = OpenOptions::new()
-        .read(true)
-        .custom_flags(BACKUP_SEMANTICS)
-        .open(path.parent().unwrap_or_else(|| Path::new(".")))?;
-    dir.sync_all()?;
-    Ok(())
+fn sync_parent_directory(_path: &Path) -> Result<(), IngressJournalStoreError> {
+    Err(IngressJournalStoreError::Security(
+        "Windows directory-entry durability is not verified; the Host installer must pre-provision the WAL file".into(),
+    ))
 }
 #[cfg(not(any(unix, windows)))]
 fn sync_parent_directory(_: &Path) -> Result<(), IngressJournalStoreError> {
@@ -596,6 +615,21 @@ mod tests {
             max_records: 16,
         }
     }
+
+    fn open_store(
+        path: &Path,
+        station_id: &str,
+        limits: IngressJournalStoreLimits,
+    ) -> Result<(IngressJournalFileStore, IngressJournalRecovery), IngressJournalStoreError> {
+        #[cfg(windows)]
+        if !path.exists() {
+            // Windows directory-entry durability is an installer/Host prerequisite.
+            // Tests exercise the runtime against an already provisioned file.
+            let file = OpenOptions::new().write(true).create_new(true).open(path)?;
+            file.sync_all()?;
+        }
+        IngressJournalFileStore::open(path, station_id, limits)
+    }
     fn record(n: u64) -> DurableIngressRecord {
         DurableIngressRecord {
             commit_index: n,
@@ -615,12 +649,12 @@ mod tests {
         let d = dir();
         let p = d.join("station.wal");
         {
-            let (mut s, r) = IngressJournalFileStore::open(&p, "station-a", limits()).unwrap();
+            let (mut s, r) = open_store(&p, "station-a", limits()).unwrap();
             assert_eq!(r.next_commit_index, 1);
             s.append(&record(1)).unwrap();
             s.append(&record(2)).unwrap();
         }
-        let (_s, r) = IngressJournalFileStore::open(&p, "station-a", limits()).unwrap();
+        let (_s, r) = open_store(&p, "station-a", limits()).unwrap();
         assert_eq!(r.record_count, 2);
         assert_eq!(r.next_commit_index, 3);
         assert!(!r.truncated_incomplete_tail);
@@ -631,13 +665,13 @@ mod tests {
     fn exclusive_lock_rejects_second_writer() {
         let d = dir();
         let p = d.join("station.wal");
-        let (s, _) = IngressJournalFileStore::open(&p, "station-a", limits()).unwrap();
+        let (s, _) = open_store(&p, "station-a", limits()).unwrap();
         assert!(matches!(
-            IngressJournalFileStore::open(&p, "station-a", limits()),
+            open_store(&p, "station-a", limits()),
             Err(IngressJournalStoreError::Busy)
         ));
         drop(s);
-        let (s2, _) = IngressJournalFileStore::open(&p, "station-a", limits()).unwrap();
+        let (s2, _) = open_store(&p, "station-a", limits()).unwrap();
         drop(s2);
         std::fs::remove_dir_all(d).unwrap();
     }
@@ -647,7 +681,7 @@ mod tests {
         let p = d.join("station.wal");
         let valid;
         {
-            let (mut s, _) = IngressJournalFileStore::open(&p, "station-a", limits()).unwrap();
+            let (mut s, _) = open_store(&p, "station-a", limits()).unwrap();
             s.append(&record(1)).unwrap();
             valid = s.valid_bytes;
         }
@@ -657,7 +691,7 @@ mod tests {
             f.write_all(&b[..INGRESS_JOURNAL_HEADER_SIZE + 5]).unwrap();
             f.sync_all().unwrap();
         }
-        let (_s, r) = IngressJournalFileStore::open(&p, "station-a", limits()).unwrap();
+        let (_s, r) = open_store(&p, "station-a", limits()).unwrap();
         assert!(r.truncated_incomplete_tail);
         assert_eq!(r.valid_bytes, valid);
         assert_eq!(std::fs::metadata(&p).unwrap().len(), valid);
@@ -669,7 +703,7 @@ mod tests {
         let d = dir();
         let p = d.join("station.wal");
         {
-            let (mut s, _) = IngressJournalFileStore::open(&p, "station-a", limits()).unwrap();
+            let (mut s, _) = open_store(&p, "station-a", limits()).unwrap();
             s.append(&record(1)).unwrap();
         }
         let mut b = std::fs::read(&p).unwrap();
@@ -678,7 +712,7 @@ mod tests {
         std::fs::write(&p, &b).unwrap();
         let before = std::fs::read(&p).unwrap();
         assert!(matches!(
-            IngressJournalFileStore::open(&p, "station-a", limits()),
+            open_store(&p, "station-a", limits()),
             Err(IngressJournalStoreError::CorruptRecord { .. })
         ));
         assert_eq!(std::fs::read(&p).unwrap(), before);
@@ -689,7 +723,7 @@ mod tests {
         let d = dir();
         let p = d.join("station.wal");
         {
-            let (mut s, _) = IngressJournalFileStore::open(&p, "station-a", limits()).unwrap();
+            let (mut s, _) = open_store(&p, "station-a", limits()).unwrap();
             s.append(&record(1)).unwrap();
             s.append(&record(2)).unwrap();
             s.append(&record(3)).unwrap();
@@ -713,7 +747,7 @@ mod tests {
         std::fs::write(&p, &bytes).unwrap();
         let before = std::fs::read(&p).unwrap();
         assert!(matches!(
-            IngressJournalFileStore::open(&p, "station-a", limits()),
+            open_store(&p, "station-a", limits()),
             Err(IngressJournalStoreError::CorruptRecord { .. })
         ));
         assert_eq!(std::fs::read(&p).unwrap(), before);
@@ -724,7 +758,7 @@ mod tests {
     fn append_rejects_foreign_station_record_without_advancing_store() {
         let d = dir();
         let p = d.join("station.wal");
-        let (mut s, _) = IngressJournalFileStore::open(&p, "station-a", limits()).unwrap();
+        let (mut s, _) = open_store(&p, "station-a", limits()).unwrap();
         let mut foreign = record(1);
         foreign.station_id = "station-b".into();
         assert!(matches!(
@@ -742,10 +776,10 @@ mod tests {
     fn station_mismatch_and_limits_are_rejected() {
         let d = dir();
         let p = d.join("station.wal");
-        let (s, _) = IngressJournalFileStore::open(&p, "station-a", limits()).unwrap();
+        let (s, _) = open_store(&p, "station-a", limits()).unwrap();
         drop(s);
         assert!(matches!(
-            IngressJournalFileStore::open(&p, "station-b", limits()),
+            open_store(&p, "station-b", limits()),
             Err(IngressJournalStoreError::StationMismatch { .. })
         ));
         std::fs::remove_dir_all(d).unwrap();
@@ -764,7 +798,7 @@ mod tests {
             f.write_all(b"AVICJNL1-partial").unwrap();
             f.sync_all().unwrap();
         }
-        let (_s, r) = IngressJournalFileStore::open(&p, "station-a", limits()).unwrap();
+        let (_s, r) = open_store(&p, "station-a", limits()).unwrap();
         assert!(r.truncated_incomplete_tail);
         assert_eq!(r.valid_bytes, INGRESS_JOURNAL_FILE_HEADER_SIZE as u64);
         drop(_s);
@@ -780,7 +814,7 @@ mod tests {
         }
         let before = std::fs::read(&bad).unwrap();
         assert!(matches!(
-            IngressJournalFileStore::open(&bad, "station-a", limits()),
+            open_store(&bad, "station-a", limits()),
             Err(IngressJournalStoreError::InvalidHeader(_))
         ));
         assert_eq!(std::fs::read(&bad).unwrap(), before);
@@ -795,7 +829,7 @@ mod tests {
             max_file_bytes: 1024 * 1024,
             max_records: 1,
         };
-        let (mut s, _) = IngressJournalFileStore::open(&p, "station-a", tight).unwrap();
+        let (mut s, _) = open_store(&p, "station-a", tight).unwrap();
         s.append(&record(1)).unwrap();
         assert!(matches!(
             s.append(&record(2)),
@@ -814,12 +848,12 @@ mod tests {
         let link = d.join("link");
         std::fs::write(&target, b"").unwrap();
         symlink(&target, &link).unwrap();
-        assert!(IngressJournalFileStore::open(&link, "station-a", limits()).is_err());
+        assert!(open_store(&link, "station-a", limits()).is_err());
         let p = d.join("loose");
         std::fs::write(&p, b"").unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o640)).unwrap();
         assert!(matches!(
-            IngressJournalFileStore::open(&p, "station-a", limits()),
+            open_store(&p, "station-a", limits()),
             Err(IngressJournalStoreError::Security(_))
         ));
         std::fs::remove_dir_all(d).unwrap();
