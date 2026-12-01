@@ -27,6 +27,9 @@ pub enum ControlMessageType {
     BindingRevoked = 8,
     ControlSnapshot = 9,
     ResyncRequired = 10,
+    WorkerReadyAccepted = 11,
+    LeaseRenewed = 12,
+    BindingRevoking = 13,
 }
 
 impl TryFrom<u16> for ControlMessageType {
@@ -44,6 +47,9 @@ impl TryFrom<u16> for ControlMessageType {
             8 => Ok(Self::BindingRevoked),
             9 => Ok(Self::ControlSnapshot),
             10 => Ok(Self::ResyncRequired),
+            11 => Ok(Self::WorkerReadyAccepted),
+            12 => Ok(Self::LeaseRenewed),
+            13 => Ok(Self::BindingRevoking),
             _ => Err(ControlProtocolError::UnknownMessageType),
         }
     }
