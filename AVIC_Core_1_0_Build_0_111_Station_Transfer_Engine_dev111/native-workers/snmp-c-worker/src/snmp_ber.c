@@ -8,10 +8,14 @@
 #define T_RESPONSE 0xa2u
 typedef struct { const uint8_t *p; size_t n,at; } rd;
 static int tlv(uint8_t*out,size_t cap,size_t*at,uint8_t tag,const uint8_t*p,size_t n){
- if(*at>=cap||(!p&&n))return 0;out[(*at)++]=tag;
- if(n<128u){if(*at>=cap)return 0;out[(*at)++]=(uint8_t)n;}
- else{size_t k=0,t=n;while(t){k++;t>>=8;}if(k>4u||cap-*at<k+1u)return 0;out[(*at)++]=(uint8_t)(0x80u|k);for(size_t i=k;i;i--)out[(*at)++]=(uint8_t)(n>>((i-1u)*8u));}
- if(cap-*at<n)return 0;if(n)memcpy(out+*at,p,n);*at+=n;return 1;
+ if(*at>=cap||(!p&&n))return 0;
+ out[(*at)++]=tag;
+ if(n<128u){if(*at>=cap)return 0;
+ out[(*at)++]=(uint8_t)n;}
+ else{size_t k=0,t=n;while(t){k++;t>>=8;}if(k>4u||cap-*at<k+1u)return 0;
+ out[(*at)++]=(uint8_t)(0x80u|k);for(size_t i=k;i;i--)out[(*at)++]=(uint8_t)(n>>((i-1u)*8u));}
+ if(cap-*at<n)return 0;
+ if(n)memcpy(out+*at,p,n);*at+=n;return 1;
 }
 static size_t sint(int32_t v,uint8_t b[4]){uint32_t u=(uint32_t)v;b[0]=(uint8_t)(u>>24);b[1]=(uint8_t)(u>>16);b[2]=(uint8_t)(u>>8);b[3]=(uint8_t)u;size_t s=0;while(s<3u&&((b[s]==0u&&(b[s+1u]&128u)==0u)||(b[s]==255u&&(b[s+1u]&128u)!=0u)))s++;memmove(b,b+s,4u-s);return 4u-s;}
 static int integer(uint8_t*b,size_t cap,size_t*at,int32_t v){uint8_t x[4];size_t n=sint(v,x);return tlv(b,cap,at,T_INT,x,n);}
@@ -30,12 +34,19 @@ avic_snmp_status avic_snmp_build_get_v2c(const char*c,int32_t id,const avic_snmp
  size_t vn=sint(1,ver);if(!tlv(msg,sizeof(msg),&ma,T_INT,ver,vn)||!tlv(msg,sizeof(msg),&ma,T_STR,(const uint8_t*)c,strlen(c))||!tlv(msg,sizeof(msg),&ma,T_SEQ,get,ga)||!tlv(out,cap,written,T_SEQ,msg,ma))return AVIC_SNMP_BUFFER_TOO_SMALL;return AVIC_SNMP_OK;
 }
 avic_snmp_status avic_snmp_decode_response_v2c(const uint8_t*p,size_t n,const char*c,int32_t id,const avic_snmp_oid*expected,avic_snmp_response*out){
- if(!p||!c||!expected||!out)return AVIC_SNMP_INVALID_ARGUMENT;rd root={p,n,0},msg,pdu,x,vb,var,ov,val;uint8_t t;int32_t version;
+ if(!p||!c||!expected||!out)return AVIC_SNMP_INVALID_ARGUMENT;
+ rd root={p,n,0},msg,pdu,x,vb,var,ov,val;uint8_t t;int32_t version;
  if(!readtlv(&root,&t,&msg)||t!=T_SEQ||root.at!=root.n||!readtlv(&msg,&t,&x)||t!=T_INT||!getint(x,&version))return AVIC_SNMP_MALFORMED_BER;
- if(version!=1)return AVIC_SNMP_UNSUPPORTED_VERSION;if(!readtlv(&msg,&t,&x)||t!=T_STR)return AVIC_SNMP_MALFORMED_BER;if(x.n!=strlen(c)||memcmp(x.p,c,x.n))return AVIC_SNMP_COMMUNITY_MISMATCH;
+ if(version!=1)return AVIC_SNMP_UNSUPPORTED_VERSION;
+ if(!readtlv(&msg,&t,&x)||t!=T_STR)return AVIC_SNMP_MALFORMED_BER;
+ if(x.n!=strlen(c)||memcmp(x.p,c,x.n))return AVIC_SNMP_COMMUNITY_MISMATCH;
  if(!readtlv(&msg,&t,&pdu)||t!=T_RESPONSE||msg.at!=msg.n||!readtlv(&pdu,&t,&x)||t!=T_INT||!getint(x,&out->request_id))return AVIC_SNMP_MALFORMED_BER;
- if(out->request_id!=id)return AVIC_SNMP_REQUEST_ID_MISMATCH;if(!readtlv(&pdu,&t,&x)||t!=T_INT||!getint(x,&out->error_status)||!readtlv(&pdu,&t,&x)||t!=T_INT||!getint(x,&out->error_index))return AVIC_SNMP_MALFORMED_BER;
- if(out->error_status)return AVIC_SNMP_PDU_ERROR;if(!readtlv(&pdu,&t,&vb)||t!=T_SEQ||pdu.at!=pdu.n||!readtlv(&vb,&t,&var)||t!=T_SEQ||vb.at!=vb.n||!readtlv(&var,&t,&ov)||t!=T_OID||!oid_decode(ov,&out->oid))return AVIC_SNMP_MALFORMED_BER;
- if(!sameoid(expected,&out->oid))return AVIC_SNMP_OID_MISMATCH;if(!readtlv(&var,&out->value_tag,&val)||var.at!=var.n)return AVIC_SNMP_MALFORMED_BER;if(val.n>AVIC_SNMP_MAX_VALUE)return AVIC_SNMP_LIMIT_EXCEEDED;
+ if(out->request_id!=id)return AVIC_SNMP_REQUEST_ID_MISMATCH;
+ if(!readtlv(&pdu,&t,&x)||t!=T_INT||!getint(x,&out->error_status)||!readtlv(&pdu,&t,&x)||t!=T_INT||!getint(x,&out->error_index))return AVIC_SNMP_MALFORMED_BER;
+ if(out->error_status)return AVIC_SNMP_PDU_ERROR;
+ if(!readtlv(&pdu,&t,&vb)||t!=T_SEQ||pdu.at!=pdu.n||!readtlv(&vb,&t,&var)||t!=T_SEQ||vb.at!=vb.n||!readtlv(&var,&t,&ov)||t!=T_OID||!oid_decode(ov,&out->oid))return AVIC_SNMP_MALFORMED_BER;
+ if(!sameoid(expected,&out->oid))return AVIC_SNMP_OID_MISMATCH;
+ if(!readtlv(&var,&out->value_tag,&val)||var.at!=var.n)return AVIC_SNMP_MALFORMED_BER;
+ if(val.n>AVIC_SNMP_MAX_VALUE)return AVIC_SNMP_LIMIT_EXCEEDED;
  memcpy(out->value,val.p,val.n);out->value_length=val.n;return AVIC_SNMP_OK;
 }
