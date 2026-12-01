@@ -222,3 +222,36 @@ Disk full, quota exceeded, permission loss, partial write, sync failure and lock
 ## 12. Explicit non-goals
 
 This format does not implement the event lane, Worker Data Plane v2, C event SDK, receipt service, Alarm Engine publication, replay orchestration, or field protocol ACK behavior. No durable event delivery claim is permitted until those layers and all DEV357 gates are implemented and tested.
+
+## 13. DEV360 — стабильная Event Identity для всех C Workers
+
+Event Identity отделяется от Transport/Fencing Identity. Это общий контракт для BACnet/IP, BACnet MS/TP, KNXnet/IP, MQTT, SNMP Trap/Inform и последующих event-capable Workers.
+
+Стабильная идентичность:
+- `source_id` — постоянный ID логического источника, назначенный в Station configuration (opaque stable identifier). Он не выводится из PID, адреса сокета, worker_id, session_id или generation. Смена IP/порта/Worker process не должна сама по себе менять source_id.
+- `point_id` — постоянный Station Point ID, назначенный конфигурацией. Он связывает событие с конкретной точкой/объектом; протокольный адрес может храниться как source metadata, но не подменяет Point ID.
+- `event_identity` — протокольный event identifier, если протокол гарантирует его уникальность и повторное предъявление; иначе source_sequence только при документированной стабильности и монотонности в пределах source_id. Область уникальности (boot/session/epoch/source) должна быть частью protocol profile.
+- `idempotency_key = SHA-256(domain_separator || source_id || point_id || identity_kind || stable_event_identity)`. Все поля кодируются однозначно (length-prefixed canonical bytes); payload digest хранится отдельно и не входит в identity key.
+
+Не включать в Event Identity:
+- Worker ID, PID, session ID, generation, epoch, reconnect counter, receive timestamp, local arrival order.
+Эти поля остаются transport provenance и admission fencing.
+
+Правила адаптера:
+1. Rust Station Runtime проверяет актуальные Worker/session/generation/epoch до передачи события в event journal.
+2. C Worker передаёт протокольные поля и provenance, но не назначает произвольный стабильный ключ, которому Runtime доверяет без проверки.
+3. Для каждого протокола фиксируется профиль стабильности event ID / source sequence и правила смены boot-id/sequence wrap.
+4. Если источник не предоставляет устойчивую идентичность, адаптер не должен подменять её временем приёма или хэшем изменяемого payload. Такой профиль явно маркируется как не обеспечивающий replay-safe at-most-once для повторов после потери состояния источника.
+5. Один ключ + тот же payload digest возвращает прежний committed receipt; тот же ключ + другой digest — конфликт целостности и fail closed.
+6. При достижении dedup memory/index budget нельзя вытеснять ключи внутри Replay Horizon. Admission новых событий останавливается с `DedupCapacityExhausted`, пока не будет доказано безопасное продвижение watermark/retention или расширен durable index.
+
+Generation/session/worker_id применяются до дедупликации как fencing/admission, но не участвуют в хэше. Старый fenced Worker не может получить receipt или записать событие, даже если предъявляет известный ключ.
+
+Протокольная матрица стабильности должна быть заполнена до включения durable event profile:
+- BACnet confirmed event/notification: подтвердить стабильные идентификаторы объекта/уведомления и поведение повторной передачи на конкретном стеке; APDU invoke-id сам по себе не считается долговременным event ID.
+- BACnet MS/TP: те же event semantics, плюс подтверждение влияния token/service timing; MAC и invoke-id не являются сами по себе глобально стабильной event identity.
+- KNXnet/IP: routing sequence/tunnel sequence — transport sequence, не durable event ID; event identity строится из Station source + point + прикладной идентичности telegram/состояния по утверждённой DPT/profile policy.
+- MQTT: broker packet identifier и QoS handshake ID — session-scoped; предпочтителен стабильный application event ID в payload/заголовке. Без него профиль ограничен.
+- SNMP Trap/Inform: request-id и transport endpoint не являются долговременным event ID; требуется MIB/profile mapping и source-specific identity, иначе replay-safe guarantee не заявляется.
+
+Ни один C Worker не должен самостоятельно обещать `DURABLE_COMMITTED`. Этот receipt выдаёт только Rust Station Runtime после journal durability barrier и успешного dedup commit.
