@@ -430,7 +430,15 @@ impl SupervisorHandshake {
         context: SessionContext,
         transport: SessionTransport,
     ) -> Result<(Self, HandshakeHello), HandshakeError> {
-        Self::begin_with_nonce(key_id, secret, context, transport, generate_nonce()?)
+        let mut secret = secret;
+        let supervisor_nonce = match generate_nonce() {
+            Ok(nonce) => nonce,
+            Err(error) => {
+                secret.zeroize();
+                return Err(error.into());
+            }
+        };
+        Self::begin_with_nonce(key_id, secret, context, transport, supervisor_nonce)
     }
 
     pub fn begin_with_nonce(
@@ -440,6 +448,7 @@ impl SupervisorHandshake {
         transport: SessionTransport,
         supervisor_nonce: [u8; NONCE_BYTES],
     ) -> Result<(Self, HandshakeHello), HandshakeError> {
+        let secret = SecretBytes::new(secret)?;
         let hello = HandshakeHello {
             key_id: key_id.into(),
             context,
@@ -448,7 +457,7 @@ impl SupervisorHandshake {
         hello.encode()?;
         let state = Self {
             hello: hello.clone(),
-            secret: SecretBytes::new(secret)?,
+            secret,
             transport,
         };
         Ok((state, hello))
