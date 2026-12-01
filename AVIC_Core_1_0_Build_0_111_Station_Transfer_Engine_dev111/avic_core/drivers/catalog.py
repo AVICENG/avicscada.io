@@ -100,11 +100,10 @@ BUILTIN_DRIVERS: tuple[DriverCatalogEntry, ...] = (
         DriverCategory.BUILDING_AUTOMATION,
         "C-only KNXnet/IP Worker target. Legacy Python/xknx path is non-executing and never a fallback. The C codec/transport development slices exist, but authenticated Supervisor lifecycle, production Data Plane IPC and hardware acceptance are not complete; therefore runtime read/write/discovery capabilities remain disabled.",
     ),
-    DriverCatalogEntry(
-        "mqtt", "MQTT", "MQTT 3.1.1",
-        DriverLifecycle.READ_ONLY_TRANSPORT, True,
-        notes="Subscribe-only Eclipse Paho C Worker; currently MQTT 3.1.1 over TCP without TLS. MQTT 5.0, TLS/SecretStore credential handoff, QoS/ACL policy and live broker acceptance are not yet implemented.",
-        category=DriverCategory.INTEGRATION, license_feature="driver.mqtt",
+    _planned(
+        "mqtt", "MQTT", "MQTT 3.1.1 / 5.0",
+        DriverCategory.INTEGRATION,
+        "Eclipse Paho MQTTAsync C Worker DEV267 exists as read-only MQTT 3.1.1 anonymous TCP prototype only. Production runtime is intentionally disabled until TLS 1.2+/hostname validation, SecretStore handoff, MQTT 5.0, persistent sessions, bounded offline queue, durable WAL receipt, Rust Supervisor lifecycle and direct Station Runtime Data Plane acceptance. Sparkplug B is a separate future gate; no Python fallback.",
     ),
     _planned(
         "s7comm", "Siemens S7", "S7comm / S7CommPlus over ISO-on-TCP",
