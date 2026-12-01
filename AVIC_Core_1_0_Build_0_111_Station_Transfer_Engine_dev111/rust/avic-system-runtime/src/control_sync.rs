@@ -389,6 +389,7 @@ impl ControlBindingRegistry {
                 });
             }
         }
+        binding.authenticated_key_id = None;
         Ok(())
     }
 
