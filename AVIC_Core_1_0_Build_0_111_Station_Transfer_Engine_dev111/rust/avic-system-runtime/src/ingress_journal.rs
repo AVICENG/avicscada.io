@@ -233,9 +233,7 @@ pub fn decode_ingress_record(
         return Err(IngressJournalCodecError::UnknownRecordKind(kind));
     }
     let total_len = read_u32(bytes, 16);
-    if (total_len as usize)
-        < INGRESS_JOURNAL_HEADER_SIZE + INGRESS_JOURNAL_DIGEST_SIZE
-    {
+    if (total_len as usize) < INGRESS_JOURNAL_HEADER_SIZE + INGRESS_JOURNAL_DIGEST_SIZE {
         return Err(IngressJournalCodecError::InvalidTotalLength(total_len));
     }
     if total_len as usize > INGRESS_JOURNAL_MAX_RECORD_BYTES {
@@ -349,7 +347,6 @@ pub fn decode_ingress_record(
     Ok(record)
 }
 
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JournalRecordIndex {
     pub offset: usize,
@@ -416,9 +413,7 @@ pub fn scan_ingress_journal(
 
     while offset < bytes.len() {
         if records.len() >= max_records {
-            return Err(IngressJournalScanError::RecordCountExceeded {
-                limit: max_records,
-            });
+            return Err(IngressJournalScanError::RecordCountExceeded { limit: max_records });
         }
         let remaining = bytes.len() - offset;
         if remaining < INGRESS_JOURNAL_HEADER_SIZE {
@@ -430,15 +425,25 @@ pub fn scan_ingress_journal(
         let header_error = if header[0..8] != INGRESS_JOURNAL_MAGIC {
             Some(IngressJournalCodecError::BadMagic)
         } else if read_u16(header, 8) != INGRESS_JOURNAL_FORMAT_MAJOR {
-            Some(IngressJournalCodecError::UnsupportedMajor(read_u16(header, 8)))
+            Some(IngressJournalCodecError::UnsupportedMajor(read_u16(
+                header, 8,
+            )))
         } else if read_u16(header, 10) > INGRESS_JOURNAL_FORMAT_MINOR {
-            Some(IngressJournalCodecError::UnsupportedMinor(read_u16(header, 10)))
+            Some(IngressJournalCodecError::UnsupportedMinor(read_u16(
+                header, 10,
+            )))
         } else if usize::from(read_u16(header, 12)) != INGRESS_JOURNAL_HEADER_SIZE {
-            Some(IngressJournalCodecError::InvalidHeaderSize(read_u16(header, 12)))
+            Some(IngressJournalCodecError::InvalidHeaderSize(read_u16(
+                header, 12,
+            )))
         } else if read_u16(header, 14) != RECORD_KIND_TELEMETRY_BATCH_COMMIT {
-            Some(IngressJournalCodecError::UnknownRecordKind(read_u16(header, 14)))
+            Some(IngressJournalCodecError::UnknownRecordKind(read_u16(
+                header, 14,
+            )))
         } else if read_u32(header, 64) != 0 {
-            Some(IngressJournalCodecError::UnsupportedFlags(read_u32(header, 64)))
+            Some(IngressJournalCodecError::UnsupportedFlags(read_u32(
+                header, 64,
+            )))
         } else {
             None
         };
