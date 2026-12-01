@@ -79,19 +79,30 @@ def exchange(process: subprocess.Popen, scope: dict, sequence: int,
         raise RuntimeError("response contract/version mismatch")
     if response["correlation_id"] != request["message_id"]:
         raise RuntimeError("response correlation_id does not match request message_id")
-    if response["worker_id"] != scope["worker_id"] or response["generation"] != scope["generation"]:
-        raise RuntimeError("response Worker scope/Generation mismatch")
-    if not isinstance(response["sequence"], int) or response["sequence"] <= 0:
-        raise RuntimeError("response sequence is invalid")
-    if not isinstance(response["sent_at"], str) or not response["sent_at"].endswith("Z"):
+    for field, expected in scope.items():
+        if response.get(field) != expected:
+            raise RuntimeError(f"response Worker scope mismatch: {field}")
+    try:
+        uuid.UUID(response["message_id"])
+        sent_at = datetime.fromisoformat(response["sent_at"].replace("Z", "+00:00"))
+    except (ValueError, TypeError, KeyError) as exc:
+        raise RuntimeError("response message_id/sent_at is invalid") from exc
+    if sent_at.utcoffset() != timezone.utc.utcoffset(sent_at):
         raise RuntimeError("response timestamp is not UTC")
+    if response["sequence"] != sequence:
+        raise RuntimeError(f"response sequence mismatch: expected {sequence}, got {response['sequence']}")
     return response
 
 
 def initialize(process: subprocess.Popen, scope: dict, driver: str) -> None:
-    # Session/Epoch/Lease are installed only by authenticated Supervisor ↔
-    # Station Runtime control sync. They are deliberately absent from Worker payload.
     payload = {"handshake_version": 1, "driver_id": DRIVER_IDS[driver]}
+    if driver == "knx":
+        payload["trusted_binding"] = {
+            "artifact_id": "ci-stop-artifact",
+            "session_id": str(uuid.uuid4()),
+            "epoch": 1,
+            "control_revision": 1,
+        }
     ready = exchange(process, scope, 1, "initialize", payload)
     if ready["kind"] != "ready":
         raise RuntimeError(f"{driver} Worker did not complete Supervisor READY v1: {ready!r}")
@@ -156,6 +167,38 @@ def invalid_stop(executable: str, driver: str, payload: dict) -> None:
                 stream.close()
 
 
+def invalid_envelope(executable: str, driver: str, mutation: str) -> None:
+    scope = new_scope()
+    process = subprocess.Popen(
+        [executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, bufsize=0,
+    )
+    try:
+        initialize(process, scope, driver)
+        request = make_request(scope, 2, "heartbeat", {"nonce": "bad-envelope"})
+        if mutation == "extra_field":
+            request["epoch"] = 1
+        elif mutation == "missing_sent_at":
+            request.pop("sent_at")
+        elif mutation == "request_correlation":
+            request["correlation_id"] = str(uuid.uuid4())
+        else:
+            raise AssertionError(f"unknown envelope mutation: {mutation}")
+        body = json.dumps(request, separators=(",", ":")).encode()
+        process.stdin.write(struct.pack(">I", len(body)) + body)
+        process.stdin.close()
+        code = process.wait(timeout=5)
+        if code != 3:
+            raise RuntimeError(f"{driver} Worker accepted malformed IPC v1 envelope ({mutation}); exit={code}")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is not None and not stream.closed:
+                stream.close()
+
+
 def main() -> int:
     if len(sys.argv) != 3 or sys.argv[2] not in DRIVER_IDS:
         raise SystemExit("usage: worker_stop_ack_smoke.py PATH_TO_WORKER modbus|bacnet|knx|mqtt|snmp")
@@ -168,7 +211,9 @@ def main() -> int:
         "stop_version": 1, "lifecycle_attempt_id": "not-a-uuid",
     })
     invalid_stop(executable, driver, {"stop_version": 1})
-    print(f"{driver} C Worker shared IPC v1 / exact correlated STOP_ACK / legacy shutdown rejection / malformed STOP negatives passed")
+    for mutation in ("extra_field", "missing_sent_at", "request_correlation"):
+        invalid_envelope(executable, driver, mutation)
+    print(f"{driver} C Worker exact IPC v1 / correlated STOP_ACK / shutdown rejection / malformed envelope and STOP negatives passed")
     return 0
 
 
