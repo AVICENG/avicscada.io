@@ -675,6 +675,8 @@ jobs:
                   "ReapTimeout",
                   "pub fn validate(",
                   "pub fn build_stop_request(",
+                  "RFC 4122 UUIDs",
+                  "STOP message and lifecycle attempt IDs must be independent",
                   "stop_request_builder_binds_request_correlation_and_lifecycle_attempt_separately",
                   "stop_request_builder_rejects_invalid_ids_generation_sequence_and_timestamp",
                   "stop_ack_rejects_wrong_correlation_and_generation",
