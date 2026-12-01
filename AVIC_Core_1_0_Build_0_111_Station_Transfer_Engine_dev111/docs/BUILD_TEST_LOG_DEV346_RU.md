@@ -602,6 +602,7 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 
 ### Реализовано
 - `WorkerSequenceDiagnostics` exposes accepted frames, gap events, missing frame count, last accepted sequence and last gap.
+- Read-only snapshots are surfaced by both `WorkerUdsEndpointManager::sequence_diagnostics(worker_id)` and `WorkerNamedPipeEndpointManager::sequence_diagnostics(worker_id)`; a not-READY Worker returns an explicit error.
 - Counters update only on successful `commit_with_hash`; preview/backpressure does not mutate them.
 - Exact duplicate retries do not increment counters.
 - Generation advance resets the snapshot for the new generation.
@@ -622,3 +623,10 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Initial exact-head AVIC Core CI detected only `cargo fmt --check` formatting differences in `worker_session.rs`; unit tests and Clippy were skipped by that job.
 - Applied the exact rustfmt layout requested by CI in commit `16601b96ddc457819ed4da115828388e0009fc89`.
 - New branch HEAD is expected to trigger a fresh complete CI matrix. Results for the earlier HEAD are not used as acceptance evidence for the corrected HEAD.
+
+
+### DEV348A endpoint exposure follow-up
+- Added read-only per-Worker sequence-diagnostics accessors to Linux UDS and Windows Named Pipe endpoints and their managers.
+- Operator UI, exported metrics/alerts and durable storage are still not implemented.
+- New branch commits after the initial diagnostics code: `b030ab50c86162dd781f594cbbffb779867427fd` (Linux UDS) and `dce3926d6830abab64d1c7511d06963aa4e078af` (Windows Named Pipe).
+- CI must be rerun on the latest branch HEAD; earlier results do not cover these endpoint API changes.
