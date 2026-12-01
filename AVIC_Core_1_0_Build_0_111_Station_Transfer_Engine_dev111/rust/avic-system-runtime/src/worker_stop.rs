@@ -122,13 +122,14 @@ impl StopAckExpectation {
 }
  
 fn is_uuid(value: &str) -> bool {
-    value.len() == 36 && value.bytes().enumerate().all(|(index, byte)| {
-        if matches!(index, 8 | 13 | 18 | 23) {
-            byte == b'-'
-        } else {
-            byte.is_ascii_hexdigit()
-        }
-    })
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
 }
 
 #[cfg(test)]
@@ -170,8 +171,14 @@ mod tests {
         let request_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6";
         let attempt_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7";
         let (body, expectation) = build_stop_request(
-            &scope, 9, 13, request_id, attempt_id, "2026-12-01T12:00:00.000Z",
-        ).unwrap();
+            &scope,
+            9,
+            13,
+            request_id,
+            attempt_id,
+            "2026-12-01T12:00:00.000Z",
+        )
+        .unwrap();
         let request = IpcEnvelope::parse(&body).unwrap();
         assert_eq!(request.kind, "stop");
         assert_eq!(request.message_id, request_id);
@@ -186,12 +193,22 @@ mod tests {
     fn stop_request_builder_rejects_invalid_ids_generation_sequence_and_timestamp() {
         let (mut scope, _, _) = fixture();
         let valid = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6";
-        assert!(build_stop_request(&scope, 0, 1, valid, valid, "2026-12-01T12:00:00Z").is_err());
-        assert!(build_stop_request(&scope, 1, 0, valid, valid, "2026-12-01T12:00:00Z").is_err());
-        assert!(build_stop_request(&scope, 1, 1, "bad-id", valid, "2026-12-01T12:00:00Z").is_err());
-        assert!(build_stop_request(&scope, 1, 1, valid, valid, "2026-12-01T12:00:00+03:00").is_err());
+        assert!(
+            build_stop_request(&scope, 0, 1, valid, valid, "2026-12-01T12:00:00Z").is_err()
+        );
+        assert!(
+            build_stop_request(&scope, 1, 0, valid, valid, "2026-12-01T12:00:00Z").is_err()
+        );
+        assert!(
+            build_stop_request(&scope, 1, 1, "bad-id", valid, "2026-12-01T12:00:00Z").is_err()
+        );
+        assert!(
+            build_stop_request(&scope, 1, 1, valid, valid, "2026-12-01T12:00:00+03:00").is_err()
+        );
         scope.worker_id = "not-a-uuid".into();
-        assert!(build_stop_request(&scope, 1, 1, valid, valid, "2026-12-01T12:00:00Z").is_err());
+        assert!(
+            build_stop_request(&scope, 1, 1, valid, valid, "2026-12-01T12:00:00Z").is_err()
+        );
     }
 
     #[test]
