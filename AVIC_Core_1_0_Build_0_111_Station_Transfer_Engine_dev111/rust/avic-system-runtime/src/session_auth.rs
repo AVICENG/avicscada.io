@@ -27,8 +27,14 @@ pub enum SessionTransport {
     WindowsNamedPipe = 2,
 }
 
-const DIRECTION_SUPERVISOR_TO_RUNTIME: u8 = 1;
-const DIRECTION_RUNTIME_TO_SUPERVISOR: u8 = 2;
+/// Direction of an authenticated control message. Direction is included in
+/// the frame MAC, not inferred from the socket or message type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SessionDirection {
+    SupervisorToRuntime = 1,
+    RuntimeToSupervisor = 2,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionContext {
@@ -100,8 +106,8 @@ impl SessionContext {
         let mut out = Vec::with_capacity(520);
         out.extend_from_slice(DOMAIN_TRANSCRIPT);
         out.push(transport as u8);
-        out.push(DIRECTION_SUPERVISOR_TO_RUNTIME);
-        out.push(DIRECTION_RUNTIME_TO_SUPERVISOR);
+        out.push(SessionDirection::SupervisorToRuntime as u8);
+        out.push(SessionDirection::RuntimeToSupervisor as u8);
         out.extend_from_slice(&self.protocol_version.to_be_bytes());
         for value in [
             self.station_id.as_str(),
@@ -194,15 +200,17 @@ impl SessionKeyMaterial {
     /// The derived key and transcript are already scoped to one session identity.
     pub fn authenticate_frame(
         &self,
+        direction: SessionDirection,
         frame_without_mac: &[u8],
     ) -> Result<[u8; 32], SessionAuthError> {
         if frame_without_mac.len() > MAX_AUTHENTICATED_FRAME_BYTES {
             return Err(SessionAuthError::FrameTooLarge);
         }
         let mut message = Vec::with_capacity(
-            DOMAIN_FRAME_MAC.len() + self.transcript_sha256.len() + frame_without_mac.len(),
+            DOMAIN_FRAME_MAC.len() + 1 + self.transcript_sha256.len() + frame_without_mac.len(),
         );
         message.extend_from_slice(DOMAIN_FRAME_MAC);
+        message.push(direction as u8);
         message.extend_from_slice(&self.transcript_sha256);
         message.extend_from_slice(frame_without_mac);
         Ok(hmac_sha256(&self.bytes, &message))
@@ -210,10 +218,11 @@ impl SessionKeyMaterial {
 
     pub fn verify_frame_mac(
         &self,
+        direction: SessionDirection,
         frame_without_mac: &[u8],
         received_mac: &[u8; 32],
     ) -> Result<bool, SessionAuthError> {
-        let expected = self.authenticate_frame(frame_without_mac)?;
+        let expected = self.authenticate_frame(direction, frame_without_mac)?;
         Ok(constant_time_eq(&expected, received_mac))
     }
 }
