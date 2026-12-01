@@ -785,6 +785,33 @@ jobs:
                       missing_runtime_source.append(f"{relative}: strict correlated STOP v1 contract missing {token}")
               if 'strcmp(kind, "shutdown")' in main_text and "STOP_ACK_REQUIRED" not in main_text:
                   missing_runtime_source.append(f"{relative}: legacy shutdown path must fail closed and require STOP_ACK")
+          mqtt_main = (Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111") / "native-workers/mqtt-c-worker/src/main.c")
+          mqtt_text = mqtt_main.read_text(encoding="utf-8", errors="replace") if mqtt_main.is_file() else ""
+          for token in ["stop_event_writer(", "w->stopping = 1", "pthread_join(", "WaitForSingleObject("]:
+              if token not in mqtt_text:
+                  missing_runtime_source.append(f"mqtt-c-worker: STOP must quiesce callbacks and drain/join event writer before ACK ({token})")
+          knx_main = (Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111") / "native-workers/knx-c-worker/src/main.c")
+          knx_text = knx_main.read_text(encoding="utf-8", errors="replace") if knx_main.is_file() else ""
+          for token in ["trusted_binding", "artifact_id", "session_id", "control_revision"]:
+              if token not in knx_text:
+                  missing_runtime_source.append(f"knx-c-worker: trusted Artifact/Session/Epoch/ControlRevision binding missing {token}")
+          stop_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/worker_stop_ack_smoke.py")
+          if not stop_smoke.is_file():
+              missing_runtime_source.append("tools/worker_stop_ack_smoke.py: shared cross-protocol STOP v1 acceptance harness missing")
+          else:
+              stop_smoke_text = stop_smoke.read_text(encoding="utf-8", errors="replace")
+              for token in ['"stop_ack"', '"lifecycle_attempt_id"', '"STOP_ACK_REQUIRED"', "sent_at", "correlation_id"]:
+                  if token not in stop_smoke_text:
+                      missing_runtime_source.append(f"worker_stop_ack_smoke.py: missing shared STOP v1 assertion {token}")
+          for workflow, worker_label in [
+              (".github/workflows/avic-core-ci.yml", "Modbus/BACnet/MQTT"),
+              (".github/workflows/knx-c-worker-ci.yml", "KNX"),
+              (".github/workflows/snmp-c-worker-ci.yml", "SNMP"),
+          ]:
+              workflow_path = Path(workflow)
+              workflow_text = workflow_path.read_text(encoding="utf-8", errors="replace") if workflow_path.is_file() else ""
+              if "worker_stop_ack_smoke.py" not in workflow_text:
+                  missing_runtime_source.append(f"{workflow}: shared STOP v1 smoke is not wired into {worker_label} CI")
 
           for phrase in ["Windows process identity: verified handle, creation time and executable digest", "Windows registry ACL: owner SID, protected DACL, inherited ACE and effective access", "Windows reparse/TOCTOU: inspect and hash the same verified object used for launch", "Worker STOP/ACK: correlation, same process identity and bounded grace deadline", "Forced termination: only after deadline, followed by confirmed process reap", "Windows identity/ACL and STOP/ACK negative/fault-injection tests"]:
               lines = [line.strip() for line in body.splitlines() if phrase in line]
