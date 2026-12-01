@@ -32,4 +32,4 @@ SNMP реализуется отдельным C Worker под Rust Supervisor. 
 5. Добавить traps/informs с bounded queues и durable event semantics.
 6. SET только после Command Engine integration, RBAC/lease/interlock и readback semantics.
 
-**Готовность:** C BER/v2c codec and development control-harness IMPLEMENTED; exact-HEAD Linux/Windows/ASan CI pending; UDP polling, Supervisor/Station Runtime integration and production acceptance NOT IMPLEMENTED.
+**Готовность:** C BER/v2c codec and development control-harness IMPLEMENTED. GitHub Actions code HEAD `64723b8444be39729bf500a0bc6776aa0b5a8a21`: Linux CMake build + CTest + fenced IPC smoke PASSED; Linux ASan/UBSan build + CTest PASSED; Windows CMake/build/smoke was still running at last check. Later changes only adjust architecture docs/CI workflow and must be revalidated on final HEAD. UDP polling, Supervisor/Station Runtime integration and production acceptance NOT IMPLEMENTED.
