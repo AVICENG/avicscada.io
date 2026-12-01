@@ -90,8 +90,13 @@ def ready_handshake(executable: Path, scope: dict, env: dict) -> None:
         )
         assert invalid_heartbeat["kind"] == "error"
         assert invalid_heartbeat["payload"]["code"] == "INVALID_HEARTBEAT"
+        invalid_stop = exchange(process, scope, 4, "stop", {
+            "stop_version": 1, "lifecycle_attempt_id": str(uuid4()), "unexpected": True,
+        })
+        assert invalid_stop["kind"] == "error"
+        assert invalid_stop["payload"]["code"] == "INVALID_STOP"
         attempt = str(uuid4())
-        stopped = exchange(process, scope, 4, "stop", {
+        stopped = exchange(process, scope, 5, "stop", {
             "stop_version": 1, "lifecycle_attempt_id": attempt,
         })
         assert stopped["kind"] == "stop_ack"
@@ -159,8 +164,13 @@ def main() -> int:
         assert r["kind"] == "status" and r["payload"]["write_supported"] is False
         r = exchange(process, scope, 7, "write", {})
         assert r["kind"] == "error" and r["payload"]["code"] == "WRITE_DISABLED"
+        invalid_stop = exchange(process, scope, 8, "stop", {
+            "stop_version": 1, "lifecycle_attempt_id": str(uuid4()), "unexpected": True,
+        })
+        assert invalid_stop["kind"] == "error"
+        assert invalid_stop["payload"]["code"] == "INVALID_STOP"
         attempt = str(uuid4())
-        r = exchange(process, scope, 8, "stop", {
+        r = exchange(process, scope, 9, "stop", {
             "stop_version": 1, "lifecycle_attempt_id": attempt,
         })
         assert r["kind"] == "stop_ack"
