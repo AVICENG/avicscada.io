@@ -994,6 +994,37 @@ mod tests {
         ));
     }
 
+
+    #[test]
+    fn scanner_rejects_malformed_header_even_when_body_is_truncated() {
+        let mut bytes = encode_file_header("station-a").unwrap().to_vec();
+        let mut record = encode_record(&sample_record()).unwrap();
+        record[8..10].copy_from_slice(&2u16.to_be_bytes());
+        bytes.extend_from_slice(&record[..CRITICAL_EVENT_RECORD_HEADER_SIZE]);
+        assert!(matches!(
+            scan_journal_bytes(&bytes, "station-a"),
+            Err(CriticalEventScanError::CorruptRecordAt {
+                reason: CriticalEventCodecError::UnsupportedMajor(2),
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn scanner_rejects_incorrect_declared_length_before_truncation() {
+        let mut bytes = encode_file_header("station-a").unwrap().to_vec();
+        let mut record = encode_record(&sample_record()).unwrap();
+        record[16..20].copy_from_slice(&u32::MAX.to_be_bytes());
+        bytes.extend_from_slice(&record[..CRITICAL_EVENT_RECORD_HEADER_SIZE]);
+        assert!(matches!(
+            scan_journal_bytes(&bytes, "station-a"),
+            Err(CriticalEventScanError::CorruptRecordAt {
+                reason: CriticalEventCodecError::RecordTooLarge(_),
+                ..
+            })
+        ));
+    }
+
     #[test]
     fn scanner_rejects_non_magic_garbage_at_eof() {
         let mut bytes = encode_file_header("station-a").unwrap().to_vec();
