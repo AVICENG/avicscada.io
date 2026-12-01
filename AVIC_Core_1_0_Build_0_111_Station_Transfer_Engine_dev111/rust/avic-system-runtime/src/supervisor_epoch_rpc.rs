@@ -311,6 +311,39 @@ mod tests {
         assert_eq!(source.current_epoch().unwrap_err().kind(), io::ErrorKind::PermissionDenied);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_uds_epoch_connector_rejects_unallowlisted_peer_before_request_bytes() {
+        use super::linux_uds::{LinuxUdsEpochConnector, PeerIdentity};
+        use std::os::unix::net::UnixListener;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("avic-epoch-uds-{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("supervisor.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let accepted = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut byte = [0u8; 1];
+            stream.read(&mut byte).unwrap()
+        });
+        let connector = LinuxUdsEpochConnector::new(
+            path.clone(),
+            vec![PeerIdentity {
+                uid: unsafe { libc::geteuid() } ^ 0x4000_0000,
+                gid: unsafe { libc::getegid() } ^ 0x4000_0000,
+            }],
+        ).unwrap();
+        let error = connector.connect_authenticated(
+            Instant::now() + Duration::from_secs(2),
+            "epoch-rpc-negative",
+        ).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(accepted.join().unwrap(), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn rejects_invalid_timeout() {
         assert!(SupervisorEpochRpcSource::new(
