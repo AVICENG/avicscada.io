@@ -3747,6 +3747,41 @@ sys.stdout.buffer.flush()
 
     #[cfg(any(target_os = "linux", windows))]
     #[test]
+    fn stop_all_retries_quarantined_partial_spawns() {
+        let id = "stop-all-partial-spawn";
+        let mut supervisor = WorkerSupervisor::new();
+        fail_next_spawn_stage_for_test(SpawnStage::StdoutReader);
+        assert!(supervisor.start(fixture_spec(id, true)).is_err());
+
+        supervisor
+            .quarantined_spawns
+            .get(id)
+            .unwrap()
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_termination_failure_for_test(true);
+        let first = supervisor.stop_all();
+        assert_eq!(first.len(), 1);
+        assert!(first[0].1.is_err());
+        assert!(supervisor.quarantined_spawns.contains_key(id));
+
+        supervisor
+            .quarantined_spawns
+            .get(id)
+            .unwrap()
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_termination_failure_for_test(false);
+        let second = supervisor.stop_all();
+        assert_eq!(second.len(), 1);
+        assert!(second[0].1.is_ok());
+        assert!(!supervisor.quarantined_spawns.contains_key(id));
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
     fn partial_spawn_tree_quiescence_timeout_retains_ownership_until_retry() {
         let spec = fixture_spec("partial-spawn-tree-timeout", true);
         let io = match spawn_child_io(&spec) {
