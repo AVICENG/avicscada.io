@@ -136,7 +136,7 @@ impl ControlEnvelope {
             || self.generation != context.generation
             || self.epoch != context.epoch
             || self.session_id != context.session_id
-            || self.control_revision < context.control_revision
+            || self.control_revision != context.control_revision
             || context.protocol_version != CONTROL_PROTOCOL_VERSION
         {
             return Err(ControlProtocolError::SessionContextMismatch);
