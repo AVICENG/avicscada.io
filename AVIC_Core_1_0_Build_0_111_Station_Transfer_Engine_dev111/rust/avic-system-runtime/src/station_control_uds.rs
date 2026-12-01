@@ -631,7 +631,13 @@ mod tests {
         .unwrap();
         write_control_stream_frame(&mut stream, &frame).unwrap();
         let reply = read_control_stream_frame(&mut stream).unwrap().unwrap();
-        let decoded = ControlEnvelope::decode_authenticated(&reply, &verification_key, 0, SessionDirection::RuntimeToSupervisor).unwrap();
+        let decoded = ControlEnvelope::decode_authenticated(
+            &reply,
+            &verification_key,
+            0,
+            SessionDirection::RuntimeToSupervisor,
+        )
+        .unwrap();
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
         assert_eq!(decoded.correlation_id, [0x11; 16]);
         assert_eq!(decoded.sequence, 1);
