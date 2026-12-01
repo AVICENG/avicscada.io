@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import socket
@@ -29,7 +30,9 @@ def exchange(process: subprocess.Popen[bytes], scope: dict, sequence: int,
     frame = {
         "contract": "avic.driver.ipc", "version": 1,
         "message_id": message_id, "kind": kind, "sequence": sequence,
-        "correlation_id": None, **scope, "payload": payload,
+        "correlation_id": None, **scope,
+        "sent_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "payload": payload,
     }
     body = json.dumps(frame, separators=(",", ":")).encode("utf-8")
     process.stdin.write(struct.pack(">I", len(body)) + body)
@@ -78,8 +81,14 @@ def ready_handshake(executable: Path, scope: dict, env: dict) -> None:
         )
         assert invalid_heartbeat["kind"] == "error"
         assert invalid_heartbeat["payload"]["code"] == "INVALID_HEARTBEAT"
-        stopped = exchange(process, scope, 4, "shutdown", {})
-        assert stopped["kind"] == "status" and stopped["payload"]["shutdown"] is True
+        attempt = str(uuid4())
+        stopped = exchange(process, scope, 4, "stop", {
+            "stop_version": 1, "lifecycle_attempt_id": attempt,
+        })
+        assert stopped["kind"] == "stop_ack"
+        assert stopped["payload"] == {
+            "stop_version": 1, "lifecycle_attempt_id": attempt,
+        }
         process.stdin.close()
         if process.wait(timeout=5) != 0:
             stderr = process.stderr.read().decode("utf-8", errors="replace") if process.stderr else ""
@@ -143,10 +152,14 @@ def main() -> int:
         assert r["kind"] == "status" and r["payload"]["write_supported"] is False
         r = exchange(process, scope, 7, "write", {})
         assert r["kind"] == "error" and r["payload"]["code"] == "WRITE_DISABLED"
-        r = exchange(process, scope, 8, "stop", {})
-        assert r["kind"] == "status" and r["payload"]["state"] == "STOPPED"
-        r = exchange(process, scope, 9, "shutdown", {})
-        assert r["payload"]["shutdown"] is True
+        attempt = str(uuid4())
+        r = exchange(process, scope, 8, "stop", {
+            "stop_version": 1, "lifecycle_attempt_id": attempt,
+        })
+        assert r["kind"] == "stop_ack"
+        assert r["payload"] == {
+            "stop_version": 1, "lifecycle_attempt_id": attempt,
+        }
         process.stdin.close()
         code = process.wait(timeout=5)
         if code != 0:
