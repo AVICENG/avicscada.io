@@ -702,6 +702,37 @@ pub fn scan_journal_bytes(
             });
         }
 
+        // Validate every fixed-header field before classifying a short body
+        // as a torn append. A malformed header must never be "recovered" by
+        // truncation merely because its declared body extends beyond EOF.
+        let major = read_u16(bytes, offset + 8);
+        let minor = read_u16(bytes, offset + 10);
+        let header_size = read_u16(bytes, offset + 12);
+        let kind = read_u16(bytes, offset + 14);
+        if major != CRITICAL_EVENT_FORMAT_MAJOR {
+            return Err(CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::UnsupportedMajor(major),
+            });
+        }
+        if minor > CRITICAL_EVENT_FORMAT_MINOR {
+            return Err(CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::UnsupportedMinor(minor),
+            });
+        }
+        if usize::from(header_size) != CRITICAL_EVENT_RECORD_HEADER_SIZE {
+            return Err(CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::InvalidHeaderSize(header_size),
+            });
+        }
+        if kind != CRITICAL_EVENT_RECORD_KIND_BATCH_COMMIT {
+            return Err(CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::UnknownRecordKind(kind),
+            });
+        }
         let declared_len = read_u32(bytes, offset + 16);
         let declared_len_usize = declared_len as usize;
         let minimum_len = CRITICAL_EVENT_RECORD_HEADER_SIZE + CRITICAL_EVENT_DIGEST_SIZE;
@@ -715,6 +746,92 @@ pub fn scan_journal_bytes(
             return Err(CriticalEventScanError::CorruptRecordAt {
                 offset,
                 reason: CriticalEventCodecError::RecordTooLarge(declared_len),
+            });
+        }
+        if read_u32(bytes, offset + 72) != 0
+            || bytes[offset + 124..offset + CRITICAL_EVENT_RECORD_HEADER_SIZE]
+                .iter()
+                .any(|byte| *byte != 0)
+        {
+            return Err(CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::NonZeroReserved,
+            });
+        }
+        let header_commit_index = read_u64(bytes, offset + 20);
+        let expected_header_index = last_commit_index.checked_add(1).ok_or(
+            CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::InvalidCommitIndex,
+            },
+        )?;
+        if header_commit_index != expected_header_index {
+            return Err(CriticalEventScanError::CommitIndexGap {
+                expected: expected_header_index,
+                actual: header_commit_index,
+            });
+        }
+        let identity_lengths = [
+            usize::from(read_u16(bytes, offset + 52)),
+            usize::from(read_u16(bytes, offset + 54)),
+            usize::from(read_u16(bytes, offset + 56)),
+            usize::from(read_u16(bytes, offset + 58)),
+            usize::from(read_u16(bytes, offset + 60)),
+            usize::from(read_u16(bytes, offset + 62)),
+        ];
+        for (index, length) in identity_lengths.iter().enumerate() {
+            let maximum = if index == 2 {
+                CRITICAL_EVENT_MAX_WORKER_ID_BYTES
+            } else if index == 3 {
+                CRITICAL_EVENT_MAX_SESSION_ID_BYTES
+            } else {
+                CRITICAL_EVENT_MAX_ID_BYTES
+            };
+            if *length == 0 || *length > maximum {
+                return Err(CriticalEventScanError::CorruptRecordAt {
+                    offset,
+                    reason: CriticalEventCodecError::InvalidIdentity("record identity length"),
+                });
+            }
+        }
+        let payload_len = read_u32(bytes, offset + 64) as usize;
+        let event_count = read_u32(bytes, offset + 68) as usize;
+        if payload_len == 0 || payload_len > CRITICAL_EVENT_MAX_PAYLOAD_BYTES {
+            return Err(CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::PayloadTooLarge(payload_len as u32),
+            });
+        }
+        if event_count == 0 || event_count > CRITICAL_EVENT_MAX_BATCH_ITEMS {
+            return Err(CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::InvalidEventCount(event_count as u32),
+            });
+        }
+        if bytes[offset + 76..offset + 92].iter().all(|byte| *byte == 0) {
+            return Err(CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::InvalidBatchId,
+            });
+        }
+        let identity_bytes = identity_lengths.iter().try_fold(0usize, |total, length| {
+            total.checked_add(*length)
+        }).ok_or(CriticalEventScanError::CorruptRecordAt {
+            offset,
+            reason: CriticalEventCodecError::LengthOverflow,
+        })?;
+        let expected_declared_len = CRITICAL_EVENT_RECORD_HEADER_SIZE
+            .checked_add(identity_bytes)
+            .and_then(|value| value.checked_add(payload_len))
+            .and_then(|value| value.checked_add(CRITICAL_EVENT_DIGEST_SIZE))
+            .ok_or(CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::LengthOverflow,
+            })?;
+        if declared_len_usize != expected_declared_len {
+            return Err(CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::InvalidTotalLength(declared_len),
             });
         }
         if declared_len_usize > remaining {
