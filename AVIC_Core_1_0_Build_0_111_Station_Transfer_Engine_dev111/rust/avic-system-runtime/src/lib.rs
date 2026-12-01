@@ -2940,6 +2940,7 @@ if {wrong_attempt}:
             "invalid ACK must not shorten STOP grace period"
         );
         assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(status.stop_outcome, Some(WorkerStopOutcome::InvalidAckForced));
         assert_eq!(outcome, WorkerStopOutcome::InvalidAckForced);
     }
 
