@@ -25,6 +25,7 @@ pub enum WorkerSessionError {
     StaleGeneration { expected: u64, actual: u64 },
     GenerationMustIncrease { current: u64, requested: u64 },
     InvalidSequence,
+    UnsupportedFrameKind,
     ReplayOrOutOfOrder { last_accepted: u64, received: u64 },
     CorrelationIdPayloadMismatch,
 }
@@ -84,6 +85,9 @@ impl WorkerSessionGuard {
         frame: &WorkerFrameHeader,
         payload_hash: Option<[u8; 32]>,
     ) -> Result<SequenceAcceptance, WorkerSessionError> {
+        if frame.kind != crate::worker_contract::WorkerFrameKind::TelemetryBatch {
+            return Err(WorkerSessionError::UnsupportedFrameKind);
+        }
         if frame.worker_id != self.worker_id {
             return Err(WorkerSessionError::WorkerIdentityMismatch {
                 expected: self.worker_id.clone(),
@@ -288,6 +292,18 @@ mod tests {
             Err(WorkerSessionError::ReplayOrOutOfOrder { .. })
         ));
         assert_eq!(guard.last_sequence(), 1);
+    }
+
+    #[test]
+    fn rejects_non_telemetry_frames_before_sequence_mutation() {
+        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
+        let mut ready = frame("bacnet-a", 7, 1);
+        ready.kind = WorkerFrameKind::Ready;
+        assert_eq!(
+            guard.accept(&ready),
+            Err(WorkerSessionError::UnsupportedFrameKind)
+        );
+        assert_eq!(guard.last_sequence(), 0);
     }
 
     #[test]
