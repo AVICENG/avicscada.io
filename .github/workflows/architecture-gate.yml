@@ -64,7 +64,7 @@ jobs:
               sys.exit(1)
           inactive_workstreams = [
               driver_id for driver_id in required_next_wave_ids
-              if not re.search(r"\\|\\s*" + re.escape(driver_id) + r"\\s*\\|\\s*ACTIVE_WORKSTREAM\\s*\\|", next_wave)
+              if not re.search(r"\|\s*" + re.escape(driver_id) + r"\s*\|\s*ACTIVE_WORKSTREAM\s*\|", next_wave)
           ]
           if inactive_workstreams:
               print("Every catalog C driver must retain an ACTIVE_WORKSTREAM row:")
