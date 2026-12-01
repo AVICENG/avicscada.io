@@ -369,6 +369,28 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+
+    #[test]
+    fn repairs_only_exact_prefix_of_partial_file_header() {
+        let path = test_path();
+        let header = encode_file_header("station-a").unwrap();
+        {
+            let mut file = OpenOptions::new().create_new(true).write(true).open(&path).unwrap();
+            file.write_all(&header[..31]).unwrap();
+            file.sync_all().unwrap();
+        }
+        {
+            let store = CriticalEventJournalStore::open(&path, "station-a").unwrap();
+            assert_eq!(store.last_commit_index(), 0);
+            assert_eq!(store.diagnostics().recovery_header_rewrite_count, 1);
+        }
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len(),
+            header.len() as u64
+        );
+        cleanup(&path);
+    }
+
     #[test]
     fn creates_appends_and_recovers_durable_records() {
         let path = test_path();
