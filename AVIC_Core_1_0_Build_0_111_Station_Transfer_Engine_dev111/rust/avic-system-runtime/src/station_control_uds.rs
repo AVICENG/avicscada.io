@@ -160,7 +160,10 @@ fn connect_unix_stream_until(path: &std::path::Path, deadline: Instant) -> io::R
     };
     if result != 0 {
         let error = io::Error::last_os_error();
-        if error.raw_os_error() != Some(libc::EINPROGRESS) {
+        if !matches!(
+            error.raw_os_error(),
+            Some(libc::EINPROGRESS) | Some(libc::EAGAIN)
+        ) {
             return Err(error);
         }
         loop {
