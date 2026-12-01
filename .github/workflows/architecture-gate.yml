@@ -765,6 +765,29 @@ jobs:
               lines = [line.strip() for line in body.splitlines() if phrase in line]
               if not lines or not any(line.startswith("- [x]") or line.startswith("- [X]") for line in lines): unchecked.append(phrase)
 
+          # Endpoint fencing must happen before OS process shutdown on both platforms.
+          def rust_fn_body(source_text, signature):
+              start = source_text.find(signature)
+              if start < 0: return ""
+              opening = source_text.find("{", start)
+              if opening < 0: return ""
+              depth = 0
+              for offset in range(opening, len(source_text)):
+                  if source_text[offset] == "{": depth += 1
+                  elif source_text[offset] == "}":
+                      depth -= 1
+                      if depth == 0: return source_text[opening:offset + 1]
+              return ""
+          linux_stop_body = rust_fn_body(supervisor_text, "pub fn stop_with_worker_data_plane(")
+          if not linux_stop_body or linux_stop_body.find("manager.deactivate(id)") < 0 or linux_stop_body.find("self.stop(id)") < 0 or linux_stop_body.find("manager.deactivate(id)") > linux_stop_body.find("self.stop(id)"):
+              missing_runtime_source.append("Linux stop_with_worker_data_plane must deactivate UDS ingress before stopping Worker")
+          linux_stop_all_body = rust_fn_body(supervisor_text, "pub fn stop_all_with_worker_data_plane(")
+          if not linux_stop_all_body or linux_stop_all_body.find("manager.deactivate_all()") < 0 or linux_stop_all_body.find("self.stop_all()") < 0 or linux_stop_all_body.find("manager.deactivate_all()") > linux_stop_all_body.find("self.stop_all()"):
+              missing_runtime_source.append("Linux stop_all_with_worker_data_plane must deactivate all UDS ingress before stopping Workers")
+          windows_stop_body = rust_fn_body(supervisor_text, "pub fn stop_with_worker_named_pipe_data_plane(")
+          if not windows_stop_body or windows_stop_body.find("manager.deactivate(id)") < 0 or windows_stop_body.find("self.stop(id)") < 0 or windows_stop_body.find("manager.deactivate(id)") > windows_stop_body.find("self.stop(id)"):
+              missing_runtime_source.append("Windows stop_with_worker_named_pipe_data_plane must deactivate Named Pipe ingress before stopping Worker")
+
           if missing_adr or missing_runtime or missing_runtime_source or missing_policy or missing or unchecked:
               if missing_adr:
                   print("Normative ADR is missing required architecture markers:")
