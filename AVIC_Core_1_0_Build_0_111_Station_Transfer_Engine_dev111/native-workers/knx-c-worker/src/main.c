@@ -300,6 +300,14 @@ static int start_routing(worker_t *worker)
     worker->started = 1;
     return 1;
 }
+static json_int_t unix_timestamp_ms(void)
+{
+    struct timespec now;
+    if (timespec_get(&now, TIME_UTC) == TIME_UTC)
+        return (json_int_t)now.tv_sec * 1000 + (json_int_t)(now.tv_nsec / 1000000L);
+    return (json_int_t)time(NULL) * 1000;
+}
+
 static json_t *make_telegram_payload(const worker_t *worker, const avic_knx_cemi_view *cemi, const char *source_ip)
 {
     char tpdu_hex[AVIC_KNX_CEMI_MAX_TPDU * 2u + 1u];
@@ -353,7 +361,7 @@ static json_t *make_telegram_payload(const worker_t *worker, const avic_knx_cemi
     json_object_set_new(payload, "tpdu_hex", json_string(tpdu_hex));
     json_object_set_new(payload, "tpdu_length", json_integer((json_int_t)cemi->tpdu_length));
     json_object_set_new(payload, "quality", json_string(quality));
-    json_object_set_new(payload, "server_timestamp_unix_ms", json_integer((json_int_t)time(NULL) * 1000));
+    json_object_set_new(payload, "server_timestamp_unix_ms", json_integer(unix_timestamp_ms()));
     if (binding != NULL) {
         json_object_set_new(payload, "point_id", json_string(binding->point_id));
         json_object_set_new(payload, "dpt", json_string(binding->dpt));
