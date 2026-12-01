@@ -746,7 +746,7 @@ jobs:
           stop_contract_text = (runtime_src / "worker_stop.rs").read_text(encoding="utf-8", errors="replace")
           for token in ["pub mod worker_stop;", "StopAckExpectation", "build_stop_request(", "stop_version", "lifecycle_attempt_id", "pub fn validate("]:
               if token not in supervisor_text + stop_contract_text: missing_runtime_source.append(f"Shared STOP v1 contract missing: {token}")
-          for token in ["DEFAULT_STOP_GRACE", "DEFAULT_STOP_REAP_TIMEOUT", "send_frame_with_timeout(", "receive_frame(", "StopAckExpectation", "force_terminate_and_reap(", "wait_for_exit_until(", "complete_stop(", "last_stop_outcome"]:
+          for token in ["pub fn stop_with_outcome(", "pub fn last_stop_outcome(", "DEFAULT_STOP_GRACE", "DEFAULT_STOP_REAP_TIMEOUT", "fn build_stop_request(&self)", "send_frame_with_timeout(", "receive_frame(", "StopAckExpectation", "force_terminate_and_reap(", "wait_for_exit_until(", "complete_stop(", "last_stop_outcome", "fn random_uuid()", "if is_correlated_response"]:
               if token not in supervisor_text + stop_contract_text: missing_runtime_source.append(f"Supervisor STOP/ACK lifecycle missing: {token}")
           for outcome in ["StopAcknowledged", "GracefulTimeoutForced", "ProcessExitedBeforeAck", "StopSendFailedForced", "StopRejectedForced", "InvalidAckForced", "AckedProcessExitTimeoutForced", "AlreadyStopped", "ForceTerminationFailed", "ReapTimeout"]:
               if outcome not in stop_contract_text: missing_runtime_source.append(f"WorkerStopOutcome missing distinct result: {outcome}")
@@ -886,6 +886,14 @@ jobs:
               for driver_arg in required_args:
                   if driver_arg not in workflow_text:
                       missing_runtime_source.append(f"STOP v1 CI workflow {workflow_name} missing driver target {driver_arg.strip()}")
+          rust_ci_path = Path(".github/workflows/rust-supervisor-ci.yml")
+          if not rust_ci_path.is_file():
+              missing_runtime_source.append("Rust Supervisor CI workflow missing")
+          else:
+              rust_ci_text = rust_ci_path.read_text(encoding="utf-8", errors="replace")
+              for marker in ["actions/setup-python@v5", "python-version: '3.12'", "cargo test --all-targets", "windows-2025", "avic_worker_named_pipe_e2e_client"]:
+                  if marker not in rust_ci_text:
+                      missing_runtime_source.append(f"Rust Supervisor CI missing STOP/E2E validation marker: {marker}")
           for token in ["libc::SYS_pidfd_open", "OwnedFd::from_raw_fd(pidfd_raw)", "fn pidfd_is_live(", "File::open(image_path)?", "pidfd_identity_verification_accepts_current_process_and_rejects_mismatch"]:
               if token not in host_text:
                   missing_runtime_source.append(f"Linux process identity must be pinned by pidfd: {token}")
