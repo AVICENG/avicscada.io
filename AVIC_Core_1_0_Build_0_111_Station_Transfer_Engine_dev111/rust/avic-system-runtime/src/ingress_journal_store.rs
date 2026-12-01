@@ -208,7 +208,7 @@ fn is_lock_contention(error: &io::Error) -> bool {
     }
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(all(test, unix))]
 #[derive(Clone, Copy)]
 enum AppendFailureInjection {
     AfterPartialWrite,
@@ -225,7 +225,7 @@ pub struct IngressJournalFileStore {
     next_commit_index: u64,
     valid_bytes: u64,
     poisoned: bool,
-    #[cfg(all(test, not(windows)))]
+    #[cfg(all(test, unix))]
     fail_next_append: Option<AppendFailureInjection>,
 }
 impl std::fmt::Debug for IngressJournalFileStore {
@@ -284,7 +284,7 @@ impl IngressJournalFileStore {
             next_commit_index: 1,
             valid_bytes: 0,
             poisoned: false,
-            #[cfg(all(test, not(windows)))]
+            #[cfg(all(test, unix))]
             fail_next_append: None,
         };
         let recovery = store.recover()?;
@@ -349,7 +349,7 @@ impl IngressJournalFileStore {
         }
         let result = (|| -> io::Result<()> {
             self.file.seek(SeekFrom::Start(self.valid_bytes))?;
-            #[cfg(all(test, not(windows)))]
+            #[cfg(all(test, unix))]
             if let Some(injection) = self.fail_next_append.take() {
                 match injection {
                     AppendFailureInjection::AfterPartialWrite => {
@@ -1022,7 +1022,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     #[test]
     fn partial_write_failure_poisons_handle_and_recovery_discards_torn_tail() {
         let d = dir();
@@ -1051,7 +1051,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     #[test]
     fn sync_failure_poisons_handle_and_does_not_return_append_success() {
         let d = dir();
