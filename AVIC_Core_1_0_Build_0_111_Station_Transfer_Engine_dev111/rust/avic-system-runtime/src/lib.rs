@@ -292,6 +292,8 @@ pub struct WorkerStatus {
     pub restart_count: u32,
     pub last_exit_code: Option<i32>,
     pub last_signal_termination: bool,
+    /// Explicit graceful/forced STOP result; never infer it from Stopped state.
+    pub stop_outcome: Option<WorkerStopOutcome>,
 }
 
 /// A point-in-time binding between a trusted Worker registration and the
@@ -1580,6 +1582,7 @@ fn status_from(
         restart_count,
         last_exit_code: exit.and_then(|value| value.code()),
         last_signal_termination: exit.map(|value| value.code().is_none()).unwrap_or(false),
+        stop_outcome: None,
     }
 }
 
@@ -1794,10 +1797,13 @@ impl WorkerSupervisor {
     }
 
     pub fn status(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
-        self.workers
+        let worker = self
+            .workers
             .get_mut(id)
-            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?
-            .status()
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        let mut status = worker.status()?;
+        status.stop_outcome = worker.last_stop_outcome;
+        Ok(status)
     }
 
     pub fn restart_if_exited(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
@@ -2911,6 +2917,7 @@ if {wrong_attempt}:
         prepare_worker_for_stop_test(&mut supervisor, "stop-ack-valid");
         let (status, outcome) = supervisor.stop_with_outcome("stop-ack-valid").unwrap();
         assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(status.stop_outcome, Some(WorkerStopOutcome::StopAcknowledged));
         assert_eq!(outcome, WorkerStopOutcome::StopAcknowledged);
         assert_eq!(
             supervisor.last_stop_outcome("stop-ack-valid").unwrap(),
