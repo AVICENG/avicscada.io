@@ -981,6 +981,11 @@ impl ManagedWorker {
             },
         };
 
+        // Preserve the observed leader exit even if the subsequent
+        // containment accounting query fails or times out. Quarantined
+        // cleanup must be retryable without consulting a handle already closed.
+        self.last_exit = Some(exit);
+
         // Windows Job accounting reaches zero only after references to exited
         // process objects are released. The leader's signaled state was
         // observed above, so its retained handle can now be closed.
@@ -3104,6 +3109,61 @@ if {wrong_attempt}:
         assert!(started.elapsed() >= DEFAULT_STOP_GRACE);
         assert!(started.elapsed() < DEFAULT_STOP_GRACE + DEFAULT_STOP_REAP_TIMEOUT + Duration::from_secs(2));
         assert_eq!(outcome, WorkerStopOutcome::GracefulTimeoutForced);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_job_accounting_query_failure_quarantines_and_retains_worker_until_recovery() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(stop_ack_fixture_spec("windows-job-query-failure", false))
+            .unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "windows-job-query-failure");
+        {
+            let worker = supervisor.workers.get("windows-job-query-failure").unwrap();
+            worker
+                .containment
+                .as_ref()
+                .unwrap()
+                .set_accounting_query_failure_for_test(true);
+        }
+
+        assert!(
+            supervisor
+                .stop_with_outcome("windows-job-query-failure")
+                .is_err(),
+            "Job accounting query failure must not be reported as a successful STOP"
+        );
+        let worker = supervisor
+            .workers
+            .get_mut("windows-job-query-failure")
+            .unwrap();
+        assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Quarantined);
+        assert_eq!(
+            worker.last_stop_outcome,
+            Some(WorkerStopOutcome::ForceTerminationFailed)
+        );
+        assert!(!worker.stopped, "ownership must remain retained on query failure");
+        assert!(worker.containment.is_some(), "Job handle must remain retained");
+        let exit = worker
+            .last_exit
+            .expect("observed leader exit must survive accounting-query failure");
+
+        worker
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_accounting_query_failure_for_test(false);
+        worker
+            .complete_stop(
+                exit,
+                WorkerStopOutcome::StopAcknowledged,
+                Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+            )
+            .expect("cleanup must be retryable after accounting query recovers");
+        assert!(worker.stopped);
+        assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Stopped);
+        assert!(worker.containment.is_none());
     }
 
     #[test]
