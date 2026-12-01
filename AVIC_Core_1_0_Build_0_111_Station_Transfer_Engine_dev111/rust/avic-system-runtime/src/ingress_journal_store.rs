@@ -470,6 +470,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn incomplete_initial_header_is_reinitialized_but_complete_invalid_header_is_not() {
         let d=dir(); let p=d.join("partial.wal");
