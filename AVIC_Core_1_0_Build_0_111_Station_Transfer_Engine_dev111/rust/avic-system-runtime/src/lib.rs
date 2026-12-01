@@ -28,6 +28,7 @@ pub mod session_handshake;
 pub mod startup_grace;
 pub mod station_ingress;
 pub mod station_runtime;
+pub mod station_control_service;
 pub mod worker_contract;
 pub mod worker_ingress;
 #[cfg(windows)]
