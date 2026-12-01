@@ -83,6 +83,8 @@ jobs:
         run: |
           $vcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
           if ([string]::IsNullOrWhiteSpace($vcpkgRoot)) { throw "VCPKG_INSTALLATION_ROOT is unavailable" }
+          git -C "$vcpkgRoot" fetch --depth=1 origin ed403b337098c6dab8fbdf4dfdba9ec89612eb27
+          if ($LASTEXITCODE -ne 0) { throw "Unable to fetch pinned vcpkg baseline commit: $LASTEXITCODE" }
           & "$vcpkgRoot\vcpkg.exe" install --x-manifest-root="$PWD\native-workers\mqtt-c-worker" --triplet x64-windows-static-md
           if ($LASTEXITCODE -ne 0) { throw "vcpkg OpenSSL install failed: $LASTEXITCODE" }
           "VCPKG_ROOT=$vcpkgRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
