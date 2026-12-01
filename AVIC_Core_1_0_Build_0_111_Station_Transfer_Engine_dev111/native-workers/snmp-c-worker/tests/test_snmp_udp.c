@@ -1,5 +1,6 @@
 #include "snmp_udp.h"
 #include <assert.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #ifdef _WIN32
@@ -9,42 +10,36 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+typedef SOCKET test_socket;
 typedef HANDLE test_thread;
 #define THREAD_RETURN DWORD WINAPI
+#define TEST_INVALID_SOCKET INVALID_SOCKET
 #else
 #include <arpa/inet.h>
 #include <pthread.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+typedef int test_socket;
 typedef pthread_t test_thread;
 #define THREAD_RETURN void *
+#define TEST_INVALID_SOCKET (-1)
 #endif
-
-typedef struct { uint16_t port; int ready; } server_state;
-
+typedef struct { uint16_t port; test_socket socket; } server_state;
 static int make_server(server_state *state) {
     struct sockaddr_in addr;
 #ifdef _WIN32
-    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     int len = (int)sizeof(addr);
     DWORD timeout = 3000;
 #else
-    int s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     socklen_t len = (socklen_t)sizeof(addr);
     struct timeval timeout = {3, 0};
 #endif
-    if (s ==
-#ifdef _WIN32
-        INVALID_SOCKET
-#else
-        -1
-#endif
-       ) return -1;
+    test_socket s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == TEST_INVALID_SOCKET) return 0;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = 0;
     if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
         getsockname(s, (struct sockaddr *)&addr, &len) != 0) {
 #ifdef _WIN32
@@ -52,7 +47,7 @@ static int make_server(server_state *state) {
 #else
         close(s);
 #endif
-        return -1;
+        return 0;
     }
 #ifdef _WIN32
     (void)setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout,
@@ -61,25 +56,12 @@ static int make_server(server_state *state) {
     (void)setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 #endif
     state->port = ntohs(addr.sin_port);
-    state->ready = 1;
-    return (int)s;
-}
-static void close_server(int s) {
-#ifdef _WIN32
-    closesocket((SOCKET)(uintptr_t)(unsigned int)s);
-#else
-    close(s);
-#endif
+    state->socket = s;
+    return 1;
 }
 static THREAD_RETURN server_main(void *arg) {
     server_state *state = (server_state *)arg;
-    int raw = make_server(state);
-    if (raw < 0) return 1;
-#ifdef _WIN32
-    SOCKET s = (SOCKET)(uintptr_t)(unsigned int)raw;
-#else
-    int s = raw;
-#endif
+    test_socket s = state->socket;
     for (int stage = 0; stage < 3; ++stage) {
         uint8_t buf[128];
         struct sockaddr_in peer;
@@ -114,18 +96,18 @@ static THREAD_RETURN server_main(void *arg) {
 #endif
         }
     }
-    close_server(raw);
 #ifdef _WIN32
+    closesocket(s);
     return 0;
 #else
+    close(s);
     return NULL;
 #endif
 }
 int main(void) {
     avic_snmp_udp transport;
-    server_state server = {0u, 0};
-    uint8_t request[3] = {0x30u, 0x01u, 0x00u};
-    uint8_t response[16];
+    server_state server;
+    uint8_t request[3] = {0x30u, 0x01u, 0x00u}, response[16];
     size_t response_length = 0;
 #ifdef _WIN32
     WSADATA data;
@@ -135,6 +117,7 @@ int main(void) {
     test_thread thread;
 #endif
     memset(&transport, 0, sizeof(transport));
+    memset(&server, 0, sizeof(server));
     assert(avic_snmp_udp_open(NULL, "127.0.0.1", 161u, 100u) ==
            AVIC_SNMP_UDP_INVALID_ARGUMENT);
     assert(avic_snmp_udp_open(&transport, NULL, 161u, 100u) ==
@@ -143,13 +126,13 @@ int main(void) {
            AVIC_SNMP_UDP_INVALID_ARGUMENT);
     assert(avic_snmp_udp_open(&transport, "127.0.0.1", 161u, 1u) ==
            AVIC_SNMP_UDP_INVALID_ARGUMENT);
+    assert(make_server(&server));
 #ifdef _WIN32
     thread = CreateThread(NULL, 0, server_main, &server, 0, NULL);
     assert(thread != NULL);
 #else
     assert(pthread_create(&thread, NULL, server_main, &server) == 0);
 #endif
-    while (!server.ready) Sleep(1);
     assert(avic_snmp_udp_open(&transport, "127.0.0.1", server.port, 100u) ==
            AVIC_SNMP_UDP_OK);
     assert(avic_snmp_udp_exchange(&transport, request, sizeof(request),
