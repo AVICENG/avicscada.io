@@ -4,7 +4,7 @@
 //! obtain a session key through the protected secret handoff, and apply the decoded
 //! message to ControlBindingRegistry. It never starts processes or admits telemetry.
 
-use crate::session_auth::SessionKeyMaterial;
+use crate::session_auth::{SessionDirection, SessionKeyMaterial};
 use std::io::{self, Read, Write};
 
 pub const CONTROL_PROTOCOL_VERSION: u16 = 1;
@@ -296,11 +296,12 @@ impl ControlEnvelope {
     pub fn encode_authenticated(
         &self,
         key: &SessionKeyMaterial,
+        direction: SessionDirection,
     ) -> Result<Vec<u8>, ControlProtocolError> {
         self.validate_session_binding(key)?;
         let mut frame = self.encode_without_mac()?;
         let mac = key
-            .authenticate_frame(&frame)
+            .authenticate_frame(direction, &frame)
             .map_err(|_| ControlProtocolError::InvalidMac)?;
         frame.extend_from_slice(&mac);
         Ok(frame)
@@ -311,6 +312,7 @@ impl ControlEnvelope {
         frame: &[u8],
         key: &SessionKeyMaterial,
         now_monotonic_ns: u64,
+        direction: SessionDirection,
     ) -> Result<Self, ControlProtocolError> {
         if frame.len() > MAX_CONTROL_FRAME_BYTES {
             return Err(ControlProtocolError::FrameTooLarge);
@@ -324,7 +326,7 @@ impl ControlEnvelope {
             .try_into()
             .map_err(|_| ControlProtocolError::Truncated)?;
         if !key
-            .verify_frame_mac(body, received_mac)
+            .verify_frame_mac(direction, body, received_mac)
             .map_err(|_| ControlProtocolError::InvalidMac)?
         {
             return Err(ControlProtocolError::InvalidMac);
