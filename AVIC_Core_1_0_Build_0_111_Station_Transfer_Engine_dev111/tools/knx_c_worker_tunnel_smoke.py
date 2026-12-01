@@ -74,6 +74,10 @@ def main() -> int:
                 elif service == 0x0421:
                     if len(body) == 4 and body[0] == 7 and body[2] == 0 and body[3] == 0:
                         ack_sequences.append(body[1])
+                elif service == 0x0207:
+                    response_body = bytes([7, 0])
+                    response = b"\\x06\\x10\\x02\\x08" + struct.pack(">H", 8) + response_body
+                    server.sendto(response, peer)
                 elif service == 0x0209:
                     response_body = bytes([7, 0])
                     response = b"\x06\x10\x02\x0a" + struct.pack(">H", 8) + response_body
@@ -134,10 +138,23 @@ def main() -> int:
         if ack_sequences.count(0) < 2:
             raise RuntimeError("duplicate KNX tunneling frame was not ACKed")
 
-        stopped = exchange(process, 6, "stop", {}, scope)
+        # Preserve a telegram that arrives while connection-state keepalive is in flight.
+        body_next = bytes([7, 1, 0, 0]) + cemi
+        packet_next = b"\\x06\\x10\\x04\\x20" + struct.pack(">H", 6 + len(body_next)) + body_next
+        server.sendto(packet_next, client_endpoint["value"])
+        keepalive = exchange(process, 6, "keepalive", {"timeout_ms": 1000}, scope)
+        if keepalive.get("kind") != "keepalive_ack":
+            raise RuntimeError(f"KNX connection-state keepalive failed: {keepalive!r}")
+        next_telegram = exchange(process, 7, "poll", {"timeout_ms": 500}, scope)
+        if next_telegram.get("kind") != "telegram" or (next_telegram.get("payload") or {}).get("tpdu_hex") != "0081":
+            raise RuntimeError(f"telegram interleaved with keepalive was lost: {next_telegram!r}")
+        if 1 not in ack_sequences:
+            raise RuntimeError("KNX sequence 1 was not ACKed after keepalive")
+
+        stopped = exchange(process, 8, "stop", {}, scope)
         if stopped.get("kind") != "status" or not disconnected.wait(2):
             raise RuntimeError(f"KNX DISCONNECT_REQUEST/RESPONSE failed: {stopped!r}")
-        exchange(process, 7, "shutdown", {}, scope)
+        exchange(process, 9, "shutdown", {}, scope)
         process.stdin.close()
         code = process.wait(timeout=5)
         if code != 0:
