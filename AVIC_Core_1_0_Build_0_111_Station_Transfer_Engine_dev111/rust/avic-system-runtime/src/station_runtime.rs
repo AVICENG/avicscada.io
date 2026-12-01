@@ -18,9 +18,10 @@ use crate::control_protocol::{
     ControlEnvelope, ControlMessageType, ControlProtocolError, CONTROL_PROTOCOL_VERSION,
 };
 use crate::control_sync::{
-    BindingDescriptor, ControlBindingRegistry, ControlMessageAcceptance,
+    BindingDescriptor, BindingSnapshot, ControlBindingRegistry, ControlMessageAcceptance,
     ControlMessageReplayGuard, ControlSyncError, ProcessIdentity,
 };
+use crate::worker_ingress::TrustedWorkerIngressBinding;
 use crate::point_value_v2::EffectiveQuality;
 use crate::session_auth::{SessionContext, SessionKeyMaterial};
 use crate::startup_grace::{
@@ -320,7 +321,7 @@ impl StationRuntime {
         &self,
         worker_id: &str,
         now_monotonic_ms: u64,
-    ) -> Option<BindingSnapshot> {
+    ) -> Option<TrustedWorkerIngressBinding> {
         if self.state != StationRuntimeState::Running {
             return None;
         }
@@ -332,7 +333,7 @@ impl StationRuntime {
         {
             return None;
         }
-        Some(binding)
+        TrustedWorkerIngressBinding::from_active_snapshot(&binding, now_monotonic_ms)
     }
 
     /// Mutable access is intended only for the single Station Runtime control
