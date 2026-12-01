@@ -123,6 +123,13 @@ static void test_dpt1_and_dpt5(void)
     assert(avic_knx_dpt1_encode(2,tpdu,sizeof(tpdu),&n)==AVIC_KNX_VALUE_OUT_OF_RANGE);
     assert(avic_knx_dpt5_encode(231,tpdu,sizeof(tpdu),&n)==AVIC_KNX_OK && n==3);
     assert(avic_knx_dpt5_decode(tpdu,n,&value)==AVIC_KNX_OK && value==231);
+    {
+        float percentage = 0.0f;
+        assert(avic_knx_dpt5_001_encode(50.0f,tpdu,sizeof(tpdu),&n)==AVIC_KNX_OK);
+        assert(avic_knx_dpt5_001_decode(tpdu,n,&percentage)==AVIC_KNX_OK);
+        assert(fabsf(percentage-50.0f)<0.3f);
+        assert(avic_knx_dpt5_001_encode(101.0f,tpdu,sizeof(tpdu),&n)==AVIC_KNX_VALUE_OUT_OF_RANGE);
+    }
     assert(avic_knx_dpt5_decode(tpdu,2,&value)==AVIC_KNX_BAD_TPDU);
 }
 
