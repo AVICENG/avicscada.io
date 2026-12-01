@@ -176,7 +176,7 @@ jobs:
           if "PAHO_WITH_SSL OFF" not in mqtt_cmake or "Eclipse Paho MQTTAsync" not in mqtt_cmake + mqtt_doc or "PROTOTYPE / LEGACY INTEGRATION PATH" not in mqtt_doc:
               print("MQTT prototype must explicitly remain non-production until TLS and architecture gates are closed")
               sys.exit(1)
-          mqtt_gate_markers = ["TLS 1.2+", "SecretStore", "QoS 0/1/2", "VOLATILE_ACCEPTED", "Station Runtime WAL", "Sparkplug B", "Rust Supervisor", "direct Worker→Station Runtime Data Plane"]
+          mqtt_gate_markers = ["TLS 1.2+", "SecretStore", "QoS 0/1/2", "VOLATILE_ACCEPTED", "Station Runtime WAL", "Sparkplug B", "Rust Supervisor", "direct Worker→Station Runtime Data Plane", "Uplink Cursor", "Durable Ack Cursor", "TRANSPORT_ACCEPTED", "STORAGE_DURABLE_ACK", "REMOTE_DURABLE_ACK", "Transactional Outbox Pattern", "PUBACK", "Source Identity", "WAL compaction"]
           missing_mqtt_gates = [item for item in mqtt_gate_markers if item not in mqtt_doc + mqtt_runtime_adr]
           if missing_mqtt_gates:
               print("MQTT production security/durability/ownership gates are missing:")
@@ -198,6 +198,14 @@ jobs:
               "Python остаётся Engineering Plane и не запускает протокольные драйверы",
               "KNX реализуется как отдельный C Worker",
               "VOLATILE_ACCEPTED",
+              "### 4.4 Uplink durability: WAL Outbox, MQTT transport ACK и remote durable ACK",
+              "Uplink Cursor",
+              "Durable Ack Cursor",
+              "TRANSPORT_ACCEPTED",
+              "STORAGE_DURABLE_ACK",
+              "REMOTE_DURABLE_ACK",
+              "Transactional Outbox Pattern",
+              "(Station ID, Generation, Source Identity, Sequence)",
               "OUTCOME_UNKNOWN",
               "Python protocol adapters, Python Adapter Host и Python subprocess runner в production",
               "Rust Supervisor является единственным владельцем их OS lifecycle",
