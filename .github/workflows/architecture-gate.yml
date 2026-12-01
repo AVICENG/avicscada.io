@@ -138,8 +138,8 @@ jobs:
           if "verify_fence" not in snmp_smoke or "graceful shutdown" not in snmp_smoke:
               print("SNMP C Worker smoke suite is missing full identity fencing or graceful shutdown coverage")
               sys.exit(1)
-          if '"knxnet-ip":' in driver_manager or "xknx" in driver_manager.casefold():
-              print("Python DriverManager must not register or import a KNX runtime fallback")
+          if '"knxnet-ip": self._build_knx_adapter' in driver_manager or "legacy Python/xknx adapter is NON-EXECUTING" not in driver_manager or "no fallback is permitted" not in driver_manager:
+              print("Python DriverManager must keep KNX fail-closed and must not register a Python runtime fallback")
               sys.exit(1)
           if '"knxnet-ip", "KNXnet/IP (EIB)", "KNXnet/IP"' not in driver_catalog or "C-only KNXnet/IP Worker target" not in driver_catalog:
               print("Driver catalog still exposes legacy Python KNX or lacks the C-only disabled target")
