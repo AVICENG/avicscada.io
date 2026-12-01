@@ -7,6 +7,12 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
+use std::time::{Duration, Instant};
+#[cfg(unix)]
+use std::thread;
+#[cfg(test)]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
 use std::process::Child;
 
 const SAFE_ENVIRONMENT_KEYS: [&str; 8] = [
@@ -127,6 +133,8 @@ pub(crate) struct WorkerProcess {
     stdin: Option<Box<dyn Write + Send>>,
     stdout: Option<Box<dyn Read + Send>>,
     stderr: Option<Box<dyn Read + Send>>,
+    #[cfg(test)]
+    reap_unconfirmed_for_test: bool,
 }
 
 impl WorkerProcess {
@@ -152,6 +160,8 @@ impl WorkerProcess {
             let pid = child.id();
             let containment = ProcessContainment {
                 process_group_id: pid as i32,
+                #[cfg(test)]
+                fail_termination_for_test: AtomicBool::new(false),
             };
 
             let stdin = child
@@ -174,6 +184,8 @@ impl WorkerProcess {
                     stdin: Some(Box::new(stdin)),
                     stdout: Some(Box::new(stdout)),
                     stderr: Some(Box::new(stderr)),
+                    #[cfg(test)]
+                    reap_unconfirmed_for_test: false,
                 },
                 containment,
             ))
@@ -280,6 +292,10 @@ impl WorkerProcess {
     }
 
     pub(crate) fn try_wait(&mut self) -> io::Result<Option<ProcessExit>> {
+        #[cfg(test)]
+        if self.reap_unconfirmed_for_test {
+            return Ok(None);
+        }
         #[cfg(unix)]
         {
             self.child
@@ -306,6 +322,11 @@ impl WorkerProcess {
                 _ => Err(io::Error::last_os_error()),
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_reap_unconfirmed_for_test(&mut self, enabled: bool) {
+        self.reap_unconfirmed_for_test = enabled;
     }
 
     pub(crate) fn wait(&mut self) -> io::Result<ProcessExit> {
@@ -374,6 +395,8 @@ pub(crate) struct ProcessContainment {
     process_group_id: i32,
     #[cfg(windows)]
     job: windows_sys::Win32::Foundation::HANDLE,
+    #[cfg(test)]
+    fail_termination_for_test: AtomicBool,
 }
 
 // SAFETY: the process-group identifier is an immutable integer. A Windows Job
@@ -386,6 +409,13 @@ impl ProcessContainment {
     /// Terminate every process in this worker's OS containment boundary.
     /// This is safe to call from the stdout reader when backpressure is fatal.
     pub(crate) fn terminate_tree(&self) -> io::Result<()> {
+        #[cfg(test)]
+        if self.fail_termination_for_test.load(Ordering::SeqCst) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "injected containment termination failure",
+            ));
+        }
         #[cfg(unix)]
         {
             let result = unsafe { libc::kill(-self.process_group_id, libc::SIGKILL) };
@@ -409,6 +439,37 @@ impl ProcessContainment {
             } else {
                 Ok(())
             }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_termination_failure_for_test(&self, enabled: bool) {
+        self.fail_termination_for_test.store(enabled, Ordering::SeqCst);
+    }
+
+    /// Kill and confirm the complete Unix process group is empty before the
+    /// Supervisor releases its containment handle and lifecycle ownership.
+    #[cfg(unix)]
+    pub(crate) fn terminate_tree_and_wait(&self, timeout: Duration) -> io::Result<()> {
+        self.terminate_tree()?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let result = unsafe { libc::kill(-self.process_group_id, 0) };
+            if result != 0 {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() == Some(libc::ESRCH) {
+                    return Ok(());
+                }
+                return Err(error);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Worker process group did not become empty before reap deadline",
+                ));
+            }
+            thread::sleep(remaining.min(Duration::from_millis(10)));
         }
     }
 
@@ -709,6 +770,8 @@ fn windows_spawn(
     let process_handle = process.into_raw();
     let containment = ProcessContainment {
         job: job.into_raw(),
+        #[cfg(test)]
+        fail_termination_for_test: AtomicBool::new(false),
     };
     let stdin = unsafe { File::from_raw_handle(parent_stdin.into_raw() as RawHandle) };
     let stdout = unsafe { File::from_raw_handle(parent_stdout.into_raw() as RawHandle) };
@@ -721,6 +784,8 @@ fn windows_spawn(
             stdin: Some(Box::new(stdin)),
             stdout: Some(Box::new(stdout)),
             stderr: Some(Box::new(stderr)),
+            #[cfg(test)]
+            reap_unconfirmed_for_test: false,
         },
         containment,
     ))
