@@ -110,6 +110,152 @@ impl<C: SupervisorEpochRpcConnector> SupervisorEpochSource for SupervisorEpochRp
     }
 }
 
+
+#[cfg(target_os = "linux")]
+pub mod linux_uds {
+    use super::*;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::net::UnixStream;
+    use std::path::PathBuf;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct PeerIdentity { pub uid: u32, pub gid: u32 }
+
+    /// Linux connector for Runtime -> Supervisor epoch queries. SO_PEERCRED
+    /// is checked before the stream is returned and before any request bytes.
+    pub struct LinuxUdsEpochConnector {
+        socket_path: PathBuf,
+        allowed_peers: Vec<PeerIdentity>,
+    }
+
+    impl LinuxUdsEpochConnector {
+        pub fn new(socket_path: PathBuf, allowed_peers: Vec<PeerIdentity>) -> io::Result<Self> {
+            if !socket_path.is_absolute()
+                || allowed_peers.is_empty()
+                || allowed_peers.len() > 32
+            {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Supervisor epoch UDS peer policy"));
+            }
+            Ok(Self { socket_path, allowed_peers })
+        }
+    }
+
+    struct DeadlineStream { stream: UnixStream, deadline: Instant }
+
+    impl DeadlineStream {
+        fn wait(&self, events: i16) -> io::Result<()> {
+            loop {
+                let remaining = self.deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch UDS deadline exceeded"));
+                }
+                let millis = remaining.as_millis().saturating_add(1).min(i32::MAX as u128) as i32;
+                let mut pfd = libc::pollfd { fd: self.stream.as_raw_fd(), events, revents: 0 };
+                let result = unsafe { libc::poll(&mut pfd, 1, millis) };
+                if result > 0 {
+                    if pfd.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+                        return Err(io::Error::new(io::ErrorKind::BrokenPipe, "Supervisor epoch UDS peer failed"));
+                    }
+                    if pfd.revents & (events | libc::POLLHUP) != 0 { return Ok(()); }
+                } else if result == 0 {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch UDS deadline exceeded"));
+                } else {
+                    let error = io::Error::last_os_error();
+                    if error.kind() != io::ErrorKind::Interrupted { return Err(error); }
+                }
+            }
+        }
+    }
+
+    impl Read for DeadlineStream {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            loop {
+                self.wait(libc::POLLIN)?;
+                match self.stream.read(buffer) {
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+                    result => return result,
+                }
+            }
+        }
+    }
+
+    impl Write for DeadlineStream {
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            loop {
+                self.wait(libc::POLLOUT)?;
+                match self.stream.write(buffer) {
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+                    result => return result,
+                }
+            }
+        }
+        fn flush(&mut self) -> io::Result<()> { self.stream.flush() }
+    }
+
+    impl SupervisorEpochRpcConnector for LinuxUdsEpochConnector {
+        fn connect_authenticated(&self, deadline: Instant, _request_id: &str) -> io::Result<Box<dyn EpochRpcStream>> {
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch UDS connect deadline expired"));
+            }
+            let path = self.socket_path.as_os_str().as_bytes();
+            let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+            if path.is_empty() || path.len() >= address.sun_path.len() {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "Supervisor epoch UDS path length invalid"));
+            }
+            address.sun_family = libc::AF_UNIX as libc::sa_family_t;
+            for (slot, byte) in address.sun_path.iter_mut().zip(path.iter().copied()) {
+                if byte == 0 { return Err(io::Error::new(io::ErrorKind::InvalidInput, "Supervisor epoch UDS path contains NUL")); }
+                *slot = byte as libc::c_char;
+            }
+            let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC, 0) };
+            if raw < 0 { return Err(io::Error::last_os_error()); }
+            let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) };
+            let length = (std::mem::size_of::<libc::sa_family_t>() + path.len() + 1) as libc::socklen_t;
+            let result = unsafe { libc::connect(fd.as_raw_fd(), &address as *const _ as *const libc::sockaddr, length) };
+            if result != 0 {
+                let error = io::Error::last_os_error();
+                if !matches!(error.raw_os_error(), Some(libc::EINPROGRESS) | Some(libc::EAGAIN)) { return Err(error); }
+                loop {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() { return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch UDS connect timed out")); }
+                    let millis = remaining.as_millis().saturating_add(1).min(i32::MAX as u128) as i32;
+                    let mut pfd = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+                    let polled = unsafe { libc::poll(&mut pfd, 1, millis) };
+                    if polled == 0 { return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch UDS connect timed out")); }
+                    if polled < 0 {
+                        let error = io::Error::last_os_error();
+                        if error.kind() == io::ErrorKind::Interrupted { continue; }
+                        return Err(error);
+                    }
+                    let mut socket_error: libc::c_int = 0;
+                    let mut size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+                    if unsafe { libc::getsockopt(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_ERROR, &mut socket_error as *mut _ as *mut libc::c_void, &mut size) } != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    if socket_error != 0 { return Err(io::Error::from_raw_os_error(socket_error)); }
+                    break;
+                }
+            }
+            let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
+            let mut size = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+            if unsafe { libc::getsockopt(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, &mut credentials as *mut _ as *mut libc::c_void, &mut size) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if size as usize != std::mem::size_of::<libc::ucred>()
+                || !self.allowed_peers.contains(&PeerIdentity { uid: credentials.uid, gid: credentials.gid })
+            {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Supervisor epoch UDS peer identity rejected"));
+            }
+            if Instant::now() >= deadline { return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch UDS peer admission timed out")); }
+            let raw = std::os::fd::IntoRawFd::into_raw_fd(fd);
+            let stream = unsafe { UnixStream::from_raw_fd(raw) };
+            stream.set_nonblocking(true)?;
+            Ok(Box::new(DeadlineStream { stream, deadline }))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
