@@ -118,6 +118,21 @@ def verify_invalid_stop(executable, payload, expected_exit=3):
     if code != expected_exit:
         raise RuntimeError(f"invalid STOP payload was not rejected: {payload!r}; exit={code}")
 
+def verify_replay(executable):
+    scope = new_scope()
+    process = start(executable, scope)
+    message = request(scope, 2, "heartbeat", {"nonce": "replayed-sequence"})
+    body = json.dumps(message, separators=(",", ":")).encode()
+    process.stdin.write(struct.pack(">I", len(body)) + body)
+    process.stdin.close()
+    code = process.wait(timeout=5)
+    if process.stdout:
+        process.stdout.close()
+    if process.stderr:
+        process.stderr.close()
+    if code != 3:
+        raise RuntimeError(f"replayed/out-of-order sequence was not rejected; exit={code}")
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("usage: snmp_c_worker_smoke.py PATH_TO_WORKER")
@@ -143,6 +158,7 @@ def main():
     verify_invalid_stop(executable, {"stop_version": 2, "lifecycle_attempt_id": str(uuid.uuid4())})
     verify_invalid_stop(executable, {"stop_version": 1, "lifecycle_attempt_id": "not-a-uuid"})
     verify_invalid_stop(executable, {"stop_version": 1})
+    verify_replay(executable)
     for field, stale in [
         ("generation", 2),
         ("worker_id", str(uuid.uuid4())),
