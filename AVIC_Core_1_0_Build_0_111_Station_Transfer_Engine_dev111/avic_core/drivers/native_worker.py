@@ -494,10 +494,16 @@ class NativeDriverWorker:
                 self._closing = True
             if process.poll() is None:
                 try:
-                    self._request("stop", {
+                    attempt_id = str(uuid4())
+                    acknowledgement = self._request("stop", {
                         "stop_version": 1,
-                        "lifecycle_attempt_id": str(uuid4()),
+                        "lifecycle_attempt_id": attempt_id,
                     })
+                    if acknowledgement.kind != "stop_ack" or acknowledgement.payload != {
+                        "stop_version": 1,
+                        "lifecycle_attempt_id": attempt_id,
+                    }:
+                        raise NativeWorkerError("Worker did not return the exact correlated STOP_ACK")
                     process.wait(timeout=2)
                 except Exception:
                     self._terminate()
