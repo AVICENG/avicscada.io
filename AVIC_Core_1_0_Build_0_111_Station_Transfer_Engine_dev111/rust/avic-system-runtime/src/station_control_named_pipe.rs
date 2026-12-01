@@ -32,15 +32,18 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
-    PeekNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    GetNamedPipeClientProcessId, PeekNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+    PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken, SetEvent,
+    CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcess, OpenProcessToken,
+    OpenThreadToken, SetEvent,
     WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
+const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const SDDL_REVISION_1: u32 = 1;
 const MAX_CONNECTION_WORKERS: usize = 16;
 const PIPE_BUFFER_BYTES: u32 = (64 * 1024) + 4;
@@ -371,20 +374,15 @@ fn serve_one_request(
     timeout: Duration,
 ) -> io::Result<()> {
     let deadline = Instant::now() + timeout;
-    let mut io = PipeDeadlineIo {
-        pipe,
-        shutdown_event,
-        deadline,
-    };
-    // Windows named pipes require the client to write before impersonation.
-    // Read only the bounded AVCS frame, then authenticate the client SID
-    // before routing the untrusted session hint or invoking the Runtime owner.
-    let frame = match read_control_stream_frame(&mut io)? {
-        Some(frame) => frame,
-        None => return Ok(()),
-    };
-    let client_sid = impersonated_client_sid(pipe).map_err(|_| {
-        io::Error::new(io::ErrorKind::PermissionDenied, "Station Control client token unavailable")
+    // Authenticate the connected OS peer before reading even the handshake
+    // length prefix. The process-token SID is cross-checked against the token
+    // obtained by impersonating this exact pipe connection, closing the PID
+    // lookup/reuse gap before any untrusted bytes are consumed.
+    let client_sid = authenticated_client_sid(pipe).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station Control client process identity or token unavailable",
+        )
     })?;
     if !allowed_client_sids
         .iter()
@@ -395,6 +393,16 @@ fn serve_one_request(
             "Station Control client SID is not allowlisted",
         ));
     }
+
+    let mut io = PipeDeadlineIo {
+        pipe,
+        shutdown_event,
+        deadline,
+    };
+    let frame = match read_control_stream_frame(&mut io)? {
+        Some(frame) => frame,
+        None => return Ok(()),
+    };
 
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
@@ -465,23 +473,55 @@ fn wait_until_client_consumes_response(pipe: HANDLE, deadline: Instant) -> io::R
     }
 }
 
-fn impersonated_client_sid(pipe: HANDLE) -> io::Result<String> {
+fn authenticated_client_sid(pipe: HANDLE) -> io::Result<String> {
+    let mut client_pid = 0u32;
+    if unsafe { GetNamedPipeClientProcessId(pipe, &mut client_pid) } == 0 || client_pid == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    // Keep the process handle open while reading its token. Do not trust a
+    // PID-only match: the token must also match the identity attached by the
+    // kernel to this connected named-pipe client.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, client_pid) };
+    if process.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let process_sid = (|| {
+        let mut token: HANDLE = ptr::null_mut();
+        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let sid = token_user_sid_string(token);
+        unsafe { CloseHandle(token) };
+        sid
+    })();
+    unsafe { CloseHandle(process) };
+    let process_sid = process_sid?;
+
     if unsafe { ImpersonateNamedPipeClient(pipe) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    let result = (|| {
+    let pipe_sid = (|| {
         let mut token: HANDLE = ptr::null_mut();
         if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token) } == 0 {
             return Err(io::Error::last_os_error());
         }
-        let sid_result = token_user_sid_string(token);
+        let sid = token_user_sid_string(token);
         unsafe { CloseHandle(token) };
-        sid_result
+        sid
     })();
-    if unsafe { RevertToSelf() } == 0 {
+    let reverted = unsafe { RevertToSelf() };
+    if reverted == 0 {
         return Err(io::Error::last_os_error());
     }
-    result
+    let pipe_sid = pipe_sid?;
+    if !process_sid.eq_ignore_ascii_case(&pipe_sid) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "named-pipe client process token does not match the connected pipe token",
+        ));
+    }
+    Ok(pipe_sid)
 }
 
 fn token_user_sid_string(token: HANDLE) -> io::Result<String> {
