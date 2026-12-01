@@ -17,9 +17,7 @@ from avic_core.drivers.binding_contracts import (
     MqttPointBinding,
 )
 from avic_core.drivers.bacnet_c_worker_adapter import BacnetCWorkerPointAdapter
-from avic_core.drivers.knx_adapter import KnxPointAdapter, KnxPointBinding
 from avic_core.drivers.mqtt_c_worker_adapter import MqttCWorkerPointAdapter
-from avic_core.network.knx_tunneling import KnxTunnelingSession
 from avic_core.drivers.native_worker_point_adapter import NativeWorkerPointAdapter
 from avic_core.drivers.serial_port_lease import SerialPortLease
 
@@ -86,7 +84,6 @@ class DriverManagerService:
             "modbus-tcp": self._build_modbus_adapter,
             "modbus-rtu": self._build_modbus_rtu_adapter,
             "bacnet-ip": self._build_bacnet_adapter,
-            "knxnet-ip": self._build_knx_adapter,
             "mqtt": self._build_mqtt_adapter,
         }
         self._sessions: dict[str, PollingSession] = {}
@@ -350,28 +347,11 @@ class DriverManagerService:
         return self._build_bacnet_c_adapter(core, instance, cfg, bindings)
 
     def _build_knx_adapter(self, core, instance: DriverInstance):
-        cfg = dict(instance.config)
-        allowed = {
-            "gateway_host", "gateway_port", "local_host", "local_port", "timeout",
-            "retries", "heartbeat_interval_seconds", "poll_interval_seconds", "bindings", "engine", "read_mode",
-        }
-        unknown = set(cfg) - allowed
-        if unknown:
-            raise ValueError(f"Неизвестные параметры KNXnet/IP: {sorted(unknown)}")
-        engine = cfg.get("engine", "python")
-        if engine != "python":
-            raise ValueError("KNX — единственное исключение: разрешён только Python/xknx Worker")
-        required = ("gateway_host", "local_host")
-        if any(not cfg.get(key) for key in required) or not isinstance(cfg.get("bindings"), list) or not cfg["bindings"]:
-            raise ValueError("Для KNXnet/IP требуются gateway_host, local_host и непустой bindings")
-        bindings = [KnxPointBinding(**item) for item in cfg["bindings"]]
-        session = KnxTunnelingSession(
-            cfg["gateway_host"], gateway_port=int(cfg.get("gateway_port", 3671)),
-            local_host=cfg["local_host"], local_port=int(cfg.get("local_port", 0)),
-            timeout_seconds=float(cfg.get("timeout", 1.0)), retries=int(cfg.get("retries", 2)),
-            heartbeat_interval_seconds=float(cfg.get("heartbeat_interval_seconds", 60.0)),
+        """Fail closed: Python KNX runtime is legacy; C KNXnet/IP Worker is not integrated yet."""
+        raise RuntimeError(
+            "KNX C Worker (KNXnet/IP only) is not yet implemented/registered; "
+            "the legacy Python/xknx adapter is NON-EXECUTING and no fallback is permitted"
         )
-        return KnxPointAdapter(session, core.point_runtime, instance.id, bindings, read_mode=str(cfg.get("read_mode", "passive")))
 
     def _build_mqtt_adapter(self, core, instance: DriverInstance):
         """Create a subscribe-only MQTT adapter; credentials never live in driver config."""
@@ -416,7 +396,7 @@ class DriverManagerService:
                  "lifecycle": x.lifecycle.value, "read_supported": x.read_supported,
                  "write_supported": False, "discovery_supported": x.discovery_supported,
                  "runtime_start_supported": x.driver_id in self._factories,
-                 "supported_engines": (["c"] if x.driver_id in {"modbus-tcp", "modbus-rtu", "bacnet-ip", "mqtt"} else ["python"] if x.driver_id == "knxnet-ip" else []),
+                 "supported_engines": (["c"] if x.driver_id in {"modbus-tcp", "modbus-rtu", "bacnet-ip", "mqtt", "knxnet-ip"} else []),
                  "rust_engine_available": False,
                  "c_engine_available": ((self._c_worker_command is not None and x.driver_id in {"modbus-tcp", "modbus-rtu"}) or (self._mqtt_c_worker_command is not None and x.driver_id == "mqtt") or (self._bacnet_c_worker_command is not None and x.driver_id == "bacnet-ip")),
                  "license_feature": x.license_feature, "notes": x.notes} for x in list_builtin_drivers()]
@@ -434,7 +414,7 @@ class DriverManagerService:
                 "state": runtime["state"], "persisted_state": p["state"],
                 "enabled": runtime["enabled"], "field_read_enabled": runtime["field_read_enabled"],
                 "field_write_enabled": False, "package_trust": p["package_trust"],
-                "engine": ("python" if p["driver_id"] == "knxnet-ip" else "c"), "config": p.get("config", {})})
+                "engine": "c", "config": p.get("config", {})})
         return result
 
     def assert_driver_entitlement(self, driver_id: str) -> None:
