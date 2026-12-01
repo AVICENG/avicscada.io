@@ -551,6 +551,18 @@ KNX — обычный изолированный C Worker под теми же 
 
 Acceptance: один обязательный Worker недоступен, optional Worker недоступен, stale/uncertain/bad input, sensor short/open circuit, startup transient, active safety alarm during boot, FBD dependency graph cycles, delayed first poll, warm-up timeout, command during warming, partial generation activation and rollback. Проверять отсутствие ложного GOOD и отсутствие опасного command dispatch.
 
+### 22.2 Binding ↔ Readiness integration contract
+
+Startup Grace не является таймером Supervisor и не управляет запуском/остановкой OS processes. Supervisor сообщает Runtime только проверенные lifecycle facts: process identity, Worker READY/exit, binding revision, Artifact ID, Generation, Epoch и session lifecycle. Решение о readiness, качестве Point/Signal, запуске FBD task, alarm evaluation и допуске команд принимает исключительно Station Runtime.
+
+При `BINDING_ACTIVE` Runtime связывает binding с dependency nodes из подписанного Artifact manifest. Worker READY без свежих валидных samples оставляет соответствующие dependencies в `WAITING_FOR_FIRST_VALID_SAMPLE`; один только heartbeat не делает Point GOOD. Каждый принятый sample должен совпадать по Station/Worker/Driver/Artifact/Generation/Epoch/Session и проходить sequence/freshness/quality validation до обновления Point Runtime.
+
+При `BINDING_REVOKED`, lease expiry, Worker exit или смене Generation Runtime атомарно инвалидирует относящиеся к binding samples и command capabilities, пересчитывает dependency graph и применяет per-dependency fail action. Запоздавшие frames старой Session не могут восстановить GOOD или READY. Повторное включение зависимости требует новой активной binding и нового валидного sample.
+
+FBD Scheduler, Alarm Engine и Command Engine используют один и тот же versioned readiness snapshot от Runtime, а не три независимые трактовки состояния. Snapshot включает Artifact ID, Generation, readiness revision, dependency states, quality/freshness, suppression state/deadline и причины DEGRADED. Любой потребитель обнаруживает несовпадение revision/Generation и fail-closed для затронутого действия.
+
+Startup Grace Gate считается закрытым только после integration tests с реальным Supervisor ↔ Runtime IPC и подключёнными scheduler/alarm/command paths. Unit tests изолированного `startup_grace.rs`, mock binding или тестовый таймер не засчитываются как integration acceptance. Обязательные сценарии: first sample before/after grace expiry; Worker READY without sample; stale/old-generation sample; revoke while task runs; mandatory vs optional dependency; safety alarm during warm-up; command during WARMING; Generation rollback/restart; dependency graph revision mismatch; отсутствие deferred command execution.
+
 ### 22.1 Per-dependency startup policy и конечный автомат
 
 Startup Grace задаётся в подписанном Artifact manifest отдельно для каждой точки/сигнала, alarm rule и command/FBD dependency set. У каждой политики явно указаны: `required|optional`, допустимые initial qualities, freshness limit, timeout budget, список подавляемых transient startup diagnostics, разрешённые функции до готовности и fail action по timeout. Неопределённые/отсутствующие поля не получают permissive defaults.
