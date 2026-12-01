@@ -79,6 +79,7 @@ pub enum RuntimeTransitionError {
         current: u64,
         requested: u64,
     },
+    BindingsStillOwned,
 }
 
 /// Single-writer Point/Signal state owned by one Station Runtime instance.
@@ -178,6 +179,9 @@ impl StationRuntime {
                 current: self.generation,
                 requested: generation,
             });
+        }
+        if self.control_bindings.has_unreleased_bindings() {
+            return Err(RuntimeTransitionError::BindingsStillOwned);
         }
         self.generation = generation;
         self.points.clear();
@@ -353,6 +357,46 @@ mod tests {
         assert_eq!(runtime.state(), StationRuntimeState::Prepared);
         assert_eq!(runtime.generation(), 6);
         assert!(runtime.snapshot().is_empty());
+    }
+
+    #[test]
+    fn generation_switch_waits_for_worker_binding_revoke_and_process_reap() {
+        use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime.start().unwrap();
+        let descriptor = BindingDescriptor {
+            station_id: "station-a".into(),
+            worker_id: "worker-a".into(),
+            driver_instance_id: "bacnet-segment-a".into(),
+            artifact_id: "artifact-42".into(),
+            generation: 42,
+            epoch: 7,
+            session_id: "session-7".into(),
+            control_revision: 1,
+            lease_duration_ms: 1_000,
+        };
+        let identity = ProcessIdentity {
+            pid: 1234,
+            start_token: 88,
+            executable_sha256: "b".repeat(64),
+        };
+        let bindings = runtime.control_bindings_mut();
+        bindings.prepare(descriptor).unwrap();
+        bindings.process_started("session-7", identity.clone()).unwrap();
+        bindings.worker_ready("session-7", &identity).unwrap();
+        bindings.activate("session-7", 100).unwrap();
+
+        runtime.stop().unwrap();
+        assert_eq!(
+            runtime.prepare_generation(43),
+            Err(RuntimeTransitionError::BindingsStillOwned)
+        );
+        let bindings = runtime.control_bindings_mut();
+        bindings.revoke("session-7").unwrap();
+        bindings.confirm_process_reaped("session-7", &identity).unwrap();
+        runtime.prepare_generation(43).unwrap();
+        assert_eq!(runtime.generation(), 43);
     }
 
     #[test]
