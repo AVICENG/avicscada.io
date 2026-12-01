@@ -64,6 +64,38 @@ static void test_tunneling_control_codec(void)
     assert(written==16 && packet[2]==0x02 && packet[3]==0x09 && packet[14]==7);
 }
 
+static void test_group_read_write_cemi_builders(void)
+{
+    uint8_t cemi_bytes[64], tpdu[8], tunnel_packet[96];
+    size_t cemi_length = 0, tpdu_length = 0, tunnel_length = 0;
+    avic_knx_cemi_view cemi;
+    avic_knx_tunneling_view tunnel;
+    avic_knxnetip_view packet;
+    assert(avic_knx_cemi_group_read_encode(0x1101,0x0002,cemi_bytes,sizeof(cemi_bytes),&cemi_length)==AVIC_KNX_OK);
+    assert(avic_knx_cemi_decode(cemi_bytes,cemi_length,&cemi)==AVIC_KNX_OK);
+    assert(cemi.message_code==0x11 && cemi.destination_is_group==1);
+    assert(cemi.source_address==0x1101 && cemi.destination_address==0x0002);
+    assert(cemi.tpdu_length==2 && cemi.tpdu[0]==0 && cemi.tpdu[1]==0);
+
+    assert(avic_knx_dpt1_encode(1,tpdu,sizeof(tpdu),&tpdu_length)==AVIC_KNX_OK);
+    assert(avic_knx_cemi_group_write_encode(0x1101,0x0002,tpdu,tpdu_length,
+        cemi_bytes,sizeof(cemi_bytes),&cemi_length)==AVIC_KNX_OK);
+    assert(avic_knx_cemi_decode(cemi_bytes,cemi_length,&cemi)==AVIC_KNX_OK);
+    assert(cemi.tpdu_length==2 && cemi.tpdu[1]==0x81);
+
+    assert(avic_knx_tunnel_request_encode(7,1,cemi_bytes,cemi_length,
+        tunnel_packet,sizeof(tunnel_packet),&tunnel_length)==AVIC_KNX_OK);
+    assert(avic_knxnetip_decode(tunnel_packet,tunnel_length,&packet)==AVIC_KNX_OK);
+    assert(packet.service_type==0x0420);
+    assert(avic_knx_tunneling_decode(tunnel_packet,tunnel_length,&tunnel)==AVIC_KNX_OK);
+    assert(tunnel.channel_id==7 && tunnel.sequence==1 && tunnel.cemi_length==cemi_length);
+    assert(memcmp(tunnel.cemi,cemi_bytes,cemi_length)==0);
+
+    tpdu[1]=0x40;
+    assert(avic_knx_cemi_group_write_encode(0x1101,0x0002,tpdu,tpdu_length,
+        cemi_bytes,sizeof(cemi_bytes),&cemi_length)==AVIC_KNX_BAD_TPDU);
+}
+
 static void test_cemi_group_address(void)
 {
     const uint8_t cemi[] = {
@@ -110,6 +142,7 @@ int main(void)
 {
     test_knxnetip_header();
     test_tunneling_control_codec();
+    test_group_read_write_cemi_builders();
     test_cemi_group_address();
     test_dpt1_and_dpt5();
     test_dpt9_and_dpt14();
