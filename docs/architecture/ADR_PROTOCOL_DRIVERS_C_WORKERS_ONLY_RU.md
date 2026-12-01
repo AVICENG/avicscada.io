@@ -76,7 +76,7 @@ MQTT является обязательным C Worker, а не Python-клие
 
 MQTT uplink обязан реализовывать правила Transactional Outbox из нормативного Runtime ADR:
 - локальный Station Runtime WAL — единственный источник истины и долговременное хранилище неподтверждённого uplink;
-- раздельные `Uplink Cursor` и `Durable Ack Cursor`;
+- раздельные `Uplink Cursor` и `Durable Ack Cursor`; после crash/reconnect replay начинается с первого sequence после `Durable Ack Cursor` (или первого неподтверждённого из восстановленного durable in-flight ledger), а не с последнего cursor выдачи;
 - bounded batches (начальный ориентир 50–100 записей с item/byte limits) и минимальный ограниченный RAM buffer в C Worker;
 - MQTT `PUBACK` = только `TRANSPORT_ACCEPTED`, освобождает transport buffer, но не разрешает WAL deletion/compaction;
 - только аутентифицированный прикладной `STORAGE_DURABLE_ACK` / `REMOTE_DURABLE_ACK` после durable commit на центральном Station Runtime может продвинуть непрерывный `Durable Ack Cursor`;
