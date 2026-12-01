@@ -397,7 +397,11 @@ mod tests {
     }
 
     impl SupervisorEpochRpcConnector for TestConnector {
-        fn connect_authenticated(\n            &self,\n            _deadline: Instant,\n            request_id: &str,\n        ) -> io::Result<Box<dyn EpochRpcStream>> {
+        fn connect_authenticated(
+            &self,
+            _deadline: Instant,
+            request_id: &str,
+        ) -> io::Result<Box<dyn EpochRpcStream>> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             let response = serde_json::to_vec(&json!({
                 "contract": HOST_CONTROL_CONTRACT,
