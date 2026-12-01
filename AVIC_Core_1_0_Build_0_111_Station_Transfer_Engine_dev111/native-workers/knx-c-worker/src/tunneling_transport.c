@@ -13,9 +13,10 @@
 #include <arpa/inet.h>
 #endif
 
-#define KNXNETIP_CONNECT_REQUEST 0x0205u
-#define KNXNETIP_CONNECT_RESPONSE 0x0206u
 #define KNXNETIP_TUNNELING_REQUEST 0x0420u
+#ifndef _WIN32
+#define SOCKET_ERROR (-1)
+#endif
 
 #ifdef _WIN32
 #define KNX_INVALID_SOCKET INVALID_SOCKET
@@ -193,7 +194,7 @@ int avic_knx_tunnel_poll(avic_knx_tunnel_transport *transport,
     }
     if (tunnel.sequence != transport->next_rx_sequence) return -1;
     if (avic_knx_cemi_decode(tunnel.cemi, tunnel.cemi_length, cemi) != AVIC_KNX_OK) {
-        if (avic_knx_tunneling_ack_encode(transport->channel_id, tunnel.sequence, 0x29u,
+        if (avic_knx_tunneling_ack_encode(transport->channel_id, tunnel.sequence, 0x21u,
                 ack, sizeof(ack), &ack_length) == AVIC_KNX_OK)
             (void)send_datagram(transport, &transport->data_endpoint, ack, ack_length);
         return -1;
