@@ -372,19 +372,30 @@ impl QuarantinedSpawn {
     fn try_cleanup(&mut self, timeout: Duration) -> Result<bool, SupervisorError> {
         let deadline = Instant::now() + timeout;
         let containment = Arc::clone(self.containment.as_ref().ok_or_else(|| {
-            SupervisorError::Stop(io::Error::other("startup quarantine lost containment ownership"))
+            SupervisorError::Stop(io::Error::other(
+                "startup quarantine lost containment ownership",
+            ))
         })?);
 
         if self.observed_exit.is_none() {
-            containment.terminate(&mut self.child).map_err(SupervisorError::Stop)?;
-            self.observed_exit = match self.child.wait_until(deadline).map_err(SupervisorError::Wait)? {
+            containment
+                .terminate(&mut self.child)
+                .map_err(SupervisorError::Stop)?;
+            self.observed_exit = match self
+                .child
+                .wait_until(deadline)
+                .map_err(SupervisorError::Wait)?
+            {
                 Some(exit) => Some(exit),
                 None => return Ok(false),
             };
             self.child.release_process_handle_after_exit();
         }
 
-        if !containment.wait_for_tree_exit_until(deadline).map_err(SupervisorError::Stop)? {
+        if !containment
+            .wait_for_tree_exit_until(deadline)
+            .map_err(SupervisorError::Stop)?
+        {
             return Ok(false);
         }
         for handle in [&self.writer, &self.stdout_reader, &self.stderr_drainer]
@@ -396,13 +407,19 @@ impl QuarantinedSpawn {
             }
         }
         if let Some(handle) = self.writer.take() {
-            handle.join().map_err(|_| SupervisorError::Ipc("startup writer thread panicked".to_owned()))?;
+            handle.join().map_err(|_| {
+                SupervisorError::Ipc("startup writer thread panicked".to_owned())
+            })?;
         }
         if let Some(handle) = self.stdout_reader.take() {
-            handle.join().map_err(|_| SupervisorError::Ipc("startup stdout thread panicked".to_owned()))?;
+            handle.join().map_err(|_| {
+                SupervisorError::Ipc("startup stdout thread panicked".to_owned())
+            })?;
         }
         if let Some(handle) = self.stderr_drainer.take() {
-            handle.join().map_err(|_| SupervisorError::Ipc("startup stderr thread panicked".to_owned()))?;
+            handle.join().map_err(|_| {
+                SupervisorError::Ipc("startup stderr thread panicked".to_owned())
+            })?;
         }
         self.containment.take();
         Ok(true)
