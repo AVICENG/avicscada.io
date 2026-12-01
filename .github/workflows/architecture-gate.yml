@@ -559,9 +559,25 @@ jobs:
               ],
               "worker_ingress.rs": [
                   "pub fn enqueue_bound_batch(",
+                  "pub struct TrustedWorkerIngressBinding",
+                  "pub fn enqueue_trusted_batch(",
                   "runtime.publish_point_from_binding(",
                   "now_monotonic_ms: u64",
                   "InvalidSessionBinding",
+              ],
+              "worker_uds.rs": [
+                  "pub fn receive_and_enqueue_trusted(",
+                  "runtime.validate_worker_ingress_binding(binding, now_monotonic_ms)",
+                  "hub.enqueue_trusted_batch(binding, items)",
+                  "runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms)",
+                  "active.endpoint.receive_and_enqueue_trusted(",
+              ],
+              "worker_named_pipe.rs": [
+                  "pub fn receive_and_enqueue_trusted(",
+                  "runtime.validate_worker_ingress_binding(binding, *now_monotonic_ms)",
+                  "hub.enqueue_trusted_batch(binding, items)",
+                  "runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms)",
+                  "active.endpoint.receive_and_enqueue_trusted(",
               ],
               "station_ingress.rs": [
                   "Legacy unbound queue",
@@ -578,6 +594,16 @@ jobs:
               for token in required_tokens:
                   if token not in source_text:
                       missing_runtime_source.append(f"{source_path}: missing {token}")
+
+          # Production UDS/Named Pipe paths must be bound to a current Station
+          # Runtime lease before enqueue and before duplicate ACK. Legacy unbound
+          # endpoint receive methods are test-only and cannot ship in production.
+          for transport_name in ("worker_uds.rs", "worker_named_pipe.rs"):
+              transport_text = (runtime_src / transport_name).read_text(encoding="utf-8", errors="replace")
+              if not re.search(r"#\[cfg\(test\)\]\s+pub fn receive_and_enqueue\(", transport_text):
+                  missing_runtime_source.append(f"{transport_name}: legacy unbound receive API must be test-only")
+              if "hub.enqueue_batch(" in transport_text and "pub fn receive_and_enqueue_trusted(" not in transport_text:
+                  missing_runtime_source.append(f"{transport_name}: unbound enqueue is present without trusted admission path")
 
           # Worker and legacy station ingress must never call the unchecked
           # Point Runtime publication API. Only ACTIVE binding publication is allowed.
