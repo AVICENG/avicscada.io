@@ -706,8 +706,8 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
                                   "lifecycle_attempt_id", attempt);
         *exit_after = 1;
     } else if (strcmp(kind, "shutdown") == 0) {
-        stop_socket(worker); *exit_after = 1; reply_kind = "status";
-        reply_payload = json_pack("{s:s,s:b}", "state", "STOPPED", "shutdown", 1);    } else if (strcmp(kind, "write") == 0 || strcmp(kind, "write_group") == 0) {
+        reply_payload = error_payload("STOP_ACK_REQUIRED",
+            "Use correlated STOP v1; shutdown is not a supported lifecycle command");    } else if (strcmp(kind, "write") == 0 || strcmp(kind, "write_group") == 0) {
         reply_payload = error_payload("COMMAND_PATH_NOT_CONNECTED",
             "KNX writes remain disabled until Station Runtime Command Engine IPC is integrated");
     } else {
