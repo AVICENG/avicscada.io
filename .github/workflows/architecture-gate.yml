@@ -493,6 +493,7 @@ jobs:
                   "PIPE_REJECT_REMOTE_CLIENTS",
                   "FILE_FLAG_FIRST_PIPE_INSTANCE",
                   "fn impersonated_client_sid(",
+                  "pub(crate) fn current_process_sid()",
                   "fn serve_one_request(",
                   "D:P(A;;GA;;;",
                   "StationRuntimeControlClient",
