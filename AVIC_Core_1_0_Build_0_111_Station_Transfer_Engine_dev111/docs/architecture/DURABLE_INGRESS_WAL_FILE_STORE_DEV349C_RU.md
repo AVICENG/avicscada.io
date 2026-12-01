@@ -142,13 +142,15 @@ The WAL codec is nested under `station_runtime::ingress_journal`; this is logica
 - проверка Station ID и непрерывного commit index;
 - truncate + sync только incomplete final tail; полная corruption оставляет файл неизменным и возвращает ошибку;
 - append с лимитами, write + sync_data и poison после write/flush error;
-- tests на create/append/reopen, cross-process exclusive lock, torn tail, complete corruption at final and middle record, incomplete initial header vs complete invalid header, Station mismatch, foreign-Station append rejection, record-count ceiling, Unix symlink/permissive mode и Windows refusal to runtime-create WAL.
+- deterministic test-only fault injection: partial write and sync failure; обе ошибки poison handle, append не возвращает успех, torn tail восстанавливается только до последней проверенной границы;
+- tests на create/append/reopen, cross-process exclusive lock, torn tail, complete corruption at final and middle record, incomplete initial header vs complete invalid header, Station mismatch, foreign-Station append rejection, record-count ceiling, Unix symlink/permissive mode и Windows refusal to runtime-create WAL;
+- test-only Windows named-pipe ping fixture isolated to one worker and 10-second timeout; production timeout defaults не менялись.
 
 ### Оставшиеся обязательные блокеры
 
-- На commit b6f12aaf3e763b9f3873d1f5ade9f19a7690674a Rust Supervisor CI прошёл на Linux и Windows: formatting, tests и Clippy PASS; Worker Data Plane SDK CI PASS. AVIC Core CI оставался pending. Эти результаты относятся к указанному commit, а не к последующим изменениям.
+- На commit 850d5ae40c71dd6ff96b8dbf5a30fa3770450ca6 Rust Supervisor CI прошёл на Linux и Windows: formatting, tests и Clippy PASS; Worker Data Plane SDK CI прошёл на Linux/Windows и ASan/UBSan; Architecture Gate PASS. AVIC Core CI оставался pending. Эти результаты относятся к указанному commit, а не к последующим изменениям.
 - Windows restrictive service-account ACL verification пока не реализована в runtime. Проверка reparse points не эквивалентна проверке DACL; Host/installer должен обеспечить durable directory-entry publication и restrictive service ACL. Production open на Windows нельзя считать принятым до отдельной ACL реализации и service-identity acceptance.
-- Нет fault-injection для short write / flush failure и подтверждения poison semantics под реальными ошибками ОС.
+- Deterministic fault-injection tests для partial write и sync failure реализованы; реальный OS/disk failure injection, disk-full и подтверждение поведения на физическом носителе остаются pending.
 - Не проверены power-loss, файловая система/диск cache guarantees и field acceptance.
 - DEV349C не публикует Point/Sequence state и не выдаёт Worker durable receipt/ACK. `VOLATILE_ACCEPTED` остаётся единственной действующей семантикой Worker Data Plane v1.0.
 
