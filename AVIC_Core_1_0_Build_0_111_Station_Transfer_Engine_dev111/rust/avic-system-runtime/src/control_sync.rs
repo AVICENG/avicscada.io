@@ -533,6 +533,20 @@ mod tests {
     }
 
     #[test]
+    fn lease_cannot_be_renewed_after_deadline_even_without_admission_probe() {
+        let mut registry = ControlBindingRegistry::new();
+        activate(&mut registry, "s1");
+        assert!(matches!(
+            registry.renew_lease("s1", 2, 1_100),
+            Err(ControlSyncError::InvalidTransition {
+                state: BindingState::Expired,
+                operation: "renew_lease"
+            })
+        ));
+        assert_eq!(registry.snapshot("s1").unwrap().state, BindingState::Expired);
+    }
+
+    #[test]
     fn process_reap_must_match_original_verified_identity() {
         let mut registry = ControlBindingRegistry::new();
         let identity = activate(&mut registry, "s1");
