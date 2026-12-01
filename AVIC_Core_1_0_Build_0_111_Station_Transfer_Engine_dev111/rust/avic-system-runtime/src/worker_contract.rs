@@ -20,7 +20,6 @@ pub enum WorkerFrameKind {
     Hello = 1,
     Ready = 2,
     TelemetryBatch = 3,
-    Heartbeat = 4,
     Ack = 5,
     Nack = 6,
 }
@@ -33,7 +32,6 @@ impl TryFrom<u16> for WorkerFrameKind {
             1 => Ok(Self::Hello),
             2 => Ok(Self::Ready),
             3 => Ok(Self::TelemetryBatch),
-            4 => Ok(Self::Heartbeat),
             5 => Ok(Self::Ack),
             6 => Ok(Self::Nack),
             _ => Err(WorkerFrameError::UnknownKind(value)),
@@ -154,14 +152,14 @@ pub fn validate_worker_frame(frame: &[u8]) -> Result<WorkerFrameHeader, WorkerFr
     }
     if matches!(
         kind,
-        WorkerFrameKind::TelemetryBatch | WorkerFrameKind::Heartbeat
+        WorkerFrameKind::TelemetryBatch
     ) && sequence == 0
     {
         return Err(WorkerFrameError::InvalidSequence);
     }
     if matches!(
         kind,
-        WorkerFrameKind::Hello | WorkerFrameKind::Ready | WorkerFrameKind::Heartbeat
+        WorkerFrameKind::Hello | WorkerFrameKind::Ready
     ) && payload_len != 0
     {
         return Err(WorkerFrameError::InvalidMessageShape);
@@ -227,7 +225,7 @@ mod tests {
             validate_worker_frame(&[0; 20]),
             Err(WorkerFrameError::TruncatedHeader)
         );
-        let mut bytes = frame(WorkerFrameKind::Heartbeat, b"", 1, 1, 0);
+        let mut bytes = frame(WorkerFrameKind::TelemetryBatch, b"", 1, 1, 0);
         bytes[0] = 0;
         assert_eq!(
             validate_worker_frame(&bytes),
@@ -237,21 +235,21 @@ mod tests {
 
     #[test]
     fn rejects_unknown_version_kind_and_flags() {
-        let mut bytes = frame(WorkerFrameKind::Heartbeat, b"", 1, 1, 0);
+        let mut bytes = frame(WorkerFrameKind::TelemetryBatch, b"", 1, 1, 0);
         bytes[4..6].copy_from_slice(&2u16.to_be_bytes());
         assert_eq!(
             validate_worker_frame(&bytes),
             Err(WorkerFrameError::UnsupportedMajor(2))
         );
 
-        let mut bytes = frame(WorkerFrameKind::Heartbeat, b"", 1, 1, 0);
+        let mut bytes = frame(WorkerFrameKind::TelemetryBatch, b"", 1, 1, 0);
         bytes[10..12].copy_from_slice(&99u16.to_be_bytes());
         assert_eq!(
             validate_worker_frame(&bytes),
             Err(WorkerFrameError::UnknownKind(99))
         );
 
-        let mut bytes = frame(WorkerFrameKind::Heartbeat, b"", 1, 1, 0);
+        let mut bytes = frame(WorkerFrameKind::TelemetryBatch, b"", 1, 1, 0);
         bytes[12..16].copy_from_slice(&1u32.to_be_bytes());
         assert_eq!(
             validate_worker_frame(&bytes),
@@ -280,7 +278,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_identity_generation_and_sequence() {
-        let mut bytes = frame(WorkerFrameKind::Heartbeat, b"", 1, 1, 0);
+        let mut bytes = frame(WorkerFrameKind::TelemetryBatch, b"", 1, 1, 0);
         bytes[20..84].fill(b'A');
         assert_eq!(
             validate_worker_frame(&bytes),
@@ -293,7 +291,7 @@ mod tests {
             Err(WorkerFrameError::InvalidGeneration)
         );
 
-        let bytes = frame(WorkerFrameKind::Heartbeat, b"", 1, 0, 0);
+        let bytes = frame(WorkerFrameKind::TelemetryBatch, b"", 1, 0, 0);
         assert_eq!(
             validate_worker_frame(&bytes),
             Err(WorkerFrameError::InvalidSequence)
@@ -320,8 +318,18 @@ mod tests {
     }
 
     #[test]
+    fn rejects_reserved_heartbeat_kind_in_v1() {
+        let mut bytes = frame(WorkerFrameKind::TelemetryBatch, b"{}", 1, 1, 101);
+        bytes[10..12].copy_from_slice(&4u16.to_be_bytes());
+        assert_eq!(
+            validate_worker_frame(&bytes),
+            Err(WorkerFrameError::UnknownKind(4))
+        );
+    }
+
+    #[test]
     fn rejects_payload_on_empty_control_frames_and_missing_correlation() {
-        let bytes = frame(WorkerFrameKind::Heartbeat, b"x", 1, 1, 0);
+        let bytes = frame(WorkerFrameKind::Ready, b"x", 1, 1, 0);
         assert_eq!(
             validate_worker_frame(&bytes),
             Err(WorkerFrameError::InvalidMessageShape)
