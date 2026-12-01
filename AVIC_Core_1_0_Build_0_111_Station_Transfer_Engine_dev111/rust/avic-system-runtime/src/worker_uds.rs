@@ -756,18 +756,15 @@ mod tests {
         assert_eq!(count, 1);
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
         runtime.start().unwrap();
-        assert_eq!(
-            hub.publish_next(&mut runtime),
-            WorkerPublishOutcome::Published {
-                worker_id: "bacnet-a".into()
-            }
-        );
-        let point = runtime.point_snapshot("ahu.supply_temp").unwrap();
-        assert_eq!(point.source_id, "trusted:bacnet-site-a");
-        assert_eq!(point.generation, 1);
-        assert_eq!(point.receive_timestamp_ns, 100);
-        assert_eq!(point.server_timestamp_ns, 101);
-        assert_eq!(point.quality, PointQuality::Good);
+        assert!(matches!(
+            hub.publish_next(&mut runtime, 100),
+            crate::worker_ingress::WorkerPublishOutcome::Quarantined {
+                worker_id,
+                error: crate::station_runtime::PointPublishError::SessionNotAdmitted,
+            } if worker_id == "bacnet-a"
+        ));
+        assert!(runtime.point_snapshot("ahu.supply_temp").is_none());
+        assert_eq!(hub.stats().quarantined_items, 1);
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1317,18 +1314,15 @@ mod tests {
 
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
         runtime.start().unwrap();
-        assert_eq!(
-            hub.publish_next(&mut runtime),
-            WorkerPublishOutcome::Published {
-                worker_id: "bacnet-a".into()
-            }
-        );
-        let point = runtime.point_snapshot("ahu.supply_temp").unwrap();
-        assert_eq!(point.source_id, "trusted:bacnet-site-a");
-        assert_eq!(point.generation, 1);
-        assert_eq!(point.receive_timestamp_ns, 100);
-        assert_eq!(point.server_timestamp_ns, 101);
-        assert_eq!(point.quality, PointQuality::Good);
+        assert!(matches!(
+            hub.publish_next(&mut runtime, 100),
+            crate::worker_ingress::WorkerPublishOutcome::Quarantined {
+                worker_id,
+                error: crate::station_runtime::PointPublishError::SessionNotAdmitted,
+            } if worker_id == "bacnet-a"
+        ));
+        assert!(runtime.point_snapshot("ahu.supply_temp").is_none());
+        assert_eq!(hub.stats().quarantined_items, 1);
 
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();
