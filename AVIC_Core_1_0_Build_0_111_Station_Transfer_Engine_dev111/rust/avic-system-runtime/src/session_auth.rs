@@ -4,6 +4,8 @@
 //! or activate bindings. Callers must supply CSPRNG nonces and a scoped secret obtained
 //! through the platform secret provider. Transport integration is a separate gate.
 
+use getrandom::getrandom;
+use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 use std::collections::{BTreeSet, VecDeque};
@@ -36,6 +38,7 @@ pub enum SessionAuthError {
     KeyIdMismatch,
     TranscriptMismatch,
     InvalidProof,
+    EntropyUnavailable,
     Replay,
 }
 
@@ -154,27 +157,19 @@ fn validate_key(key_id: &str, secret: &[u8]) -> Result<(), SessionAuthError> {
 }
 
 fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
-    let mut normalized = [0u8; 64];
-    if key.len() > 64 {
-        let digest = Sha256::digest(key);
-        normalized[..32].copy_from_slice(&digest);
-    } else {
-        normalized[..key.len()].copy_from_slice(key);
+    let mut mac = Hmac::<Sha256>::new_from_slice(key)
+        .expect("HMAC accepts keys of any length");
+    mac.update(message);
+    mac.finalize().into_bytes().into()
+}
+
+pub fn generate_nonce() -> Result<[u8; 32], SessionAuthError> {
+    let mut nonce = [0u8; 32];
+    getrandom(&mut nonce).map_err(|_| SessionAuthError::EntropyUnavailable)?;
+    if nonce.iter().all(|byte| *byte == 0) {
+        return Err(SessionAuthError::EntropyUnavailable);
     }
-    let mut inner_pad = [0x36u8; 64];
-    let mut outer_pad = [0x5cu8; 64];
-    for index in 0..64 {
-        inner_pad[index] ^= normalized[index];
-        outer_pad[index] ^= normalized[index];
-    }
-    let mut inner = Sha256::new();
-    inner.update(inner_pad);
-    inner.update(message);
-    let inner_digest = inner.finalize();
-    let mut outer = Sha256::new();
-    outer.update(outer_pad);
-    outer.update(inner_digest);
-    outer.finalize().into()
+    Ok(nonce)
 }
 
 fn constant_time_eq(left: &[u8; 32], right: &[u8; 32]) -> bool {
@@ -358,6 +353,12 @@ mod tests {
 
     fn nonces() -> ([u8; 32], [u8; 32]) {
         ([0x11; 32], [0x22; 32])
+    }
+
+    #[test]
+    fn os_nonce_generator_returns_nonzero_nonce_material() {
+        let nonce = generate_nonce().unwrap();
+        assert!(nonce.iter().any(|byte| *byte != 0));
     }
 
     #[test]
