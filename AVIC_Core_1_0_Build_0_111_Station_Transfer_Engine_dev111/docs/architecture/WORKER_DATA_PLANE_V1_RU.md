@@ -86,7 +86,7 @@ ACK подтверждает только атомарное помещение 
 
 ## 8. Обязательная изоляция каналов и проверка каждого драйвера
 
-Общее PointValue schema и общий IPC/Data Plane envelope — это общий контракт, а не одна общая очередь или один общий исполнительный канал для всех драйверов. C Workers используют C SDK; KNX Python DriverManager использует утверждённый bidirectional IPC ingress в Station Runtime и не использует C SDK или C Worker endpoint.
+Общее PointValue schema и общий IPC/Data Plane envelope — это общий контракт, а не одна общая очередь или один общий исполнительный канал для всех драйверов. C Workers используют C SDK; KNX Python Adapter Host использует прямой binary bounded authenticated ingress в Station Runtime, отдельно от C SDK; Python DriverManager не владеет его процессом.
 
 Обязательные правила для каждого Driver Instance / Worker:
 - отдельная аутентифицированная IPC session/channel, привязанная к trusted Worker Registry и OS process identity;
@@ -100,7 +100,7 @@ ACK подтверждает только атомарное помещение 
 
 ### Обязательный Driver Admission Gate — без исключений
 
-Ни один протокольный драйвер (BACnet/IP, Modbus TCP/RTU, MQTT, SNMP, OPC UA, Siemens S7 и любой будущий C-протокол) не допускается к production enablement, пока для его конкретного C Worker не пройдены все проверки. KNX/xknx — единственное исключение по языку: Python driver под управлением Python AVIC Core DriverManager, не часть C SDK и не Rust Supervisor C Worker lifecycle; для него действует отдельная Python acceptance matrix с эквивалентными quality/fault-isolation требованиями:
+Ни один протокольный драйвер (BACnet/IP, Modbus TCP/RTU, MQTT, SNMP, OPC UA, Siemens S7 и любой будущий C-протокол) не допускается к production enablement, пока для его конкретного C Worker не пройдены все проверки. KNX/xknx — единственное исключение по языку: отдельный Python Adapter Host profile под lifecycle Rust Supervisor; не часть C SDK и не Native C Worker Host. Для него действует отдельная Python runner acceptance matrix с эквивалентными quality/fault-isolation требованиями:
 
 1. Registry binding: уникальные Worker ID, Station/Driver Instance binding и source_id; frame identity не считается аутентификацией.
 2. OS isolation: отдельная transport session и проверка OS peer identity / Named Pipe token+ACL.
