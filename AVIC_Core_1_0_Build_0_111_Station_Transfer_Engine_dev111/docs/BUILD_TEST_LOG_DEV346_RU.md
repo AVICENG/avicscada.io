@@ -630,3 +630,16 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Operator UI, exported metrics/alerts and durable storage are still not implemented.
 - New branch commits after the initial diagnostics code: `b030ab50c86162dd781f594cbbffb779867427fd` (Linux UDS) and `dce3926d6830abab64d1c7511d06963aa4e078af` (Windows Named Pipe).
 - CI must be rerun on the latest branch HEAD; earlier results do not cover these endpoint API changes.
+
+
+## DEV348B — Point Class / Sampling / Freshness architecture contract (01.12.2026)
+
+- Добавлен draft contract `docs/architecture/POINT_CLASS_SAMPLING_FRESHNESS_CONTRACT_DEV348B_RU.md`.
+- Разделены delivery modes: PERIODIC, ON_CHANGE, EVENT_DRIVEN, ON_DEMAND, AGGREGATED.
+- Разделены Worker frame sequence, Point publication sequence и native source sequence.
+- Установлено, что ON_CHANGE/EVENT_DRIVEN/ON_DEMAND без reaffirmation или subscription lease не становятся stale только из-за отсутствия samples.
+- Freshness deadlines должны использовать monotonic clock; source timestamp не подменяется receive timestamp.
+- Текущий PointValue v1 quality трактуется как source-reported quality; effective Quality требует versioned schema v2 и отдельной Runtime policy engine.
+- Определены compile/load-time fail-closed validation и acceptance vectors.
+- Это только design draft; production Point Class registry, PointValue v2, freshness scheduler, protocol mapping и tests не реализованы.
+- Кодовые CI результаты PR #87 не являются acceptance этого design-only PR; #87 остаётся отдельной implementation dependency.
