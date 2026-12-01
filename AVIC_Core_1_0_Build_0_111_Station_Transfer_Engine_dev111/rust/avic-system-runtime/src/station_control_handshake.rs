@@ -10,7 +10,7 @@
 //! Only then is one authenticated AVCS control request accepted.
 
 use crate::control_protocol::{
-    read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
+    write_control_stream_frame, ControlEnvelope, CONTROL_STREAM_LENGTH_PREFIX_BYTES,
 };
 use crate::session_auth::{SessionContext, SessionReplayGuard};
 use crate::session_handshake::{
@@ -153,11 +153,39 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
 }
 
 fn read_handshake_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
-    let frame = read_control_stream_frame(reader)?;
-    if frame.as_ref().is_some_and(|bytes| bytes.len() > MAX_HANDSHAKE_FRAME_BYTES) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "handshake frame exceeds 4096-byte limit"));
+    let mut prefix = [0u8; CONTROL_STREAM_LENGTH_PREFIX_BYTES];
+    let mut received = 0usize;
+    while received < prefix.len() {
+        match reader.read(&mut prefix[received..])? {
+            0 if received == 0 => return Ok(None),
+            0 => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "truncated Station Control handshake length prefix",
+                ));
+            }
+            count => received += count,
+        }
     }
-    Ok(frame)
+    let length = u32::from_be_bytes(prefix) as usize;
+    if length == 0 || length > MAX_HANDSHAKE_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "handshake frame exceeds 4096-byte limit",
+        ));
+    }
+    let mut frame = vec![0u8; length];
+    reader.read_exact(&mut frame).map_err(|error| {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "truncated Station Control handshake body",
+            )
+        } else {
+            error
+        }
+    })?;
+    Ok(Some(frame))
 }
 
 fn write_handshake_frame<W: Write>(writer: &mut W, frame: &[u8]) -> io::Result<()> {
