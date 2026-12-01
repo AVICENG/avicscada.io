@@ -1387,6 +1387,12 @@ mod tests {
             "grandchild exited before Job Object close"
         );
         assert!(worker.try_wait().unwrap().is_none());
+        assert!(
+            !containment
+                .wait_for_tree_exit_until(Instant::now() + Duration::from_millis(40))
+                .unwrap(),
+            "live Windows Job must not be reported quiescent"
+        );
 
         containment.terminate_tree().unwrap();
 
