@@ -2,16 +2,14 @@
 //!
 //! WAL codec/storage modules are nested here to make Station Runtime ownership explicit;
 //! Rust Supervisor must not call them or own telemetry persistence.
-
-#[path = "ingress_journal.rs"]
-pub mod ingress_journal;
-#[path = "ingress_journal_store.rs"]
-pub mod ingress_journal_store;
 //!
 //! This module is deliberately independent from Host Control and Worker process
 //! supervision. It does not execute FBD, arbitrate physical commands, or provide
 //! a Worker IPC transport. Those responsibilities are introduced by later,
 //! separately versioned Station Runtime stages.
+
+#[path = "ingress_journal.rs"]
+pub mod ingress_journal;
 
 use serde_json::Value;
 use std::collections::BTreeMap;
