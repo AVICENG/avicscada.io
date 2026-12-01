@@ -25,6 +25,7 @@ def test_existing_protocol_builders_reject_python_and_rust_engines(builder, conf
 
 def test_mqtt_dev267_prototype_is_not_activated_by_python_driver_manager():
     service = DriverManagerService.__new__(DriverManagerService)
+    service._factories = {}
     instance = SimpleNamespace(config={"engine": "c"})
     with pytest.raises(RuntimeError, match="PROTOTYPE / LEGACY INTEGRATION PATH"):
         service._build_mqtt_adapter(None, instance)
@@ -33,6 +34,7 @@ def test_mqtt_dev267_prototype_is_not_activated_by_python_driver_manager():
 
 def test_knx_python_path_is_disabled_until_knxnet_ip_c_worker_exists():
     service = DriverManagerService.__new__(DriverManagerService)
+    service._factories = {}
     instance = SimpleNamespace(config={"engine": "python"})
     with pytest.raises(RuntimeError, match="KNX C Worker"):
         service._build_knx_adapter(None, instance)
