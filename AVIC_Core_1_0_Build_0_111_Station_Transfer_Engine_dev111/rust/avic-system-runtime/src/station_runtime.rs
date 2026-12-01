@@ -14,6 +14,7 @@ pub mod ingress_journal;
 #[path = "ingress_journal_store.rs"]
 pub mod ingress_journal_store;
 
+use crate::control_sync::ControlBindingRegistry;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -63,6 +64,7 @@ pub enum PointPublishError {
     UnsupportedSchemaVersion,
     StaleGeneration { expected: u64, received: u64 },
     StaleSequence { current: u64, received: u64 },
+    SessionNotAdmitted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,6 +89,8 @@ pub struct StationRuntime {
     generation: u64,
     state: StationRuntimeState,
     points: BTreeMap<String, PointValue>,
+    /// Runtime-owned binding admission state; Supervisor owns process lifecycle.
+    control_bindings: ControlBindingRegistry,
 }
 
 impl StationRuntime {
@@ -106,6 +110,7 @@ impl StationRuntime {
             generation,
             state: StationRuntimeState::Prepared,
             points: BTreeMap::new(),
+            control_bindings: ControlBindingRegistry::new(),
         })
     }
 
@@ -178,6 +183,36 @@ impl StationRuntime {
         self.points.clear();
         self.state = StationRuntimeState::Prepared;
         Ok(())
+    }
+
+    /// Mutable access is intended only for the single Station Runtime control
+    /// owner. It is not exposed through telemetry IPC or Python Core.
+    pub fn control_bindings_mut(&mut self) -> &mut ControlBindingRegistry {
+        &mut self.control_bindings
+    }
+
+    /// Publish only when the control-plane binding admits this exact Worker,
+    /// Generation, Epoch and live lease. Frame sequence validation remains the
+    /// responsibility of WorkerSessionGuard at the transport boundary.
+    pub fn publish_point_from_binding(
+        &mut self,
+        session_id: &str,
+        worker_id: &str,
+        epoch: u64,
+        now_monotonic_ms: u64,
+        point_id: impl Into<String>,
+        point: PointValue,
+    ) -> Result<(), PointPublishError> {
+        if !self.control_bindings.admits(
+            session_id,
+            worker_id,
+            point.generation,
+            epoch,
+            now_monotonic_ms,
+        ) {
+            return Err(PointPublishError::SessionNotAdmitted);
+        }
+        self.publish_point(point_id, point)
     }
 
     /// Accept a value only from the active generation and only if its sequence
@@ -330,6 +365,69 @@ mod tests {
                 operation: "fault"
             })
         ));
+    }
+
+    #[test]
+    fn point_publication_requires_active_control_binding() {
+        use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime.start().unwrap();
+        let descriptor = BindingDescriptor {
+            station_id: "station-a".into(),
+            worker_id: "worker-a".into(),
+            driver_instance_id: "bacnet-segment-a".into(),
+            artifact_id: "artifact-42".into(),
+            generation: 42,
+            epoch: 7,
+            session_id: "session-7".into(),
+            control_revision: 1,
+            lease_duration_ms: 1_000,
+        };
+        let identity = ProcessIdentity {
+            pid: 1234,
+            start_token: 88,
+            executable_sha256: "b".repeat(64),
+        };
+        let bindings = runtime.control_bindings_mut();
+        bindings.prepare(descriptor).unwrap();
+        bindings.process_started("session-7", identity.clone()).unwrap();
+        bindings.worker_ready("session-7", &identity).unwrap();
+        bindings.activate("session-7", 100).unwrap();
+
+        assert_eq!(
+            runtime.publish_point_from_binding(
+                "old-session",
+                "worker-a",
+                7,
+                101,
+                "space.temp",
+                point(42, 1)
+            ),
+            Err(PointPublishError::SessionNotAdmitted)
+        );
+        assert_eq!(
+            runtime.publish_point_from_binding(
+                "session-7",
+                "worker-a",
+                6,
+                101,
+                "space.temp",
+                point(42, 1)
+            ),
+            Err(PointPublishError::SessionNotAdmitted)
+        );
+        runtime
+            .publish_point_from_binding(
+                "session-7",
+                "worker-a",
+                7,
+                101,
+                "space.temp",
+                point(42, 1),
+            )
+            .unwrap();
+        assert_eq!(runtime.point_snapshot("space.temp").unwrap().generation, 42);
     }
 
     #[test]
