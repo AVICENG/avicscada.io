@@ -578,7 +578,9 @@ mod tests {
         let frame = b"canonical-control-frame-v1";
         let mac = key.authenticate_frame(frame).unwrap();
         assert!(key.verify_frame_mac(frame, &mac).unwrap());
-        assert!(!key.verify_frame_mac(b"tampered-control-frame", &mac).unwrap());
+        assert!(!key
+            .verify_frame_mac(b"tampered-control-frame", &mac)
+            .unwrap());
         let mut other_context = context();
         other_context.epoch += 1;
         let other_key = derive_session_key(
