@@ -249,6 +249,11 @@ jobs:
                       print(f"C Worker must not implement disk WAL/spool ({source_path}): {found}")
                       sys.exit(1)
           required_runtime_markers = [
+              "`startup_grace.rs` предоставляет per-dependency readiness",
+              "GOOD-only readiness",
+              "dependency-scoped command admission без deferred queue",
+              "suppression только явно разрешённых transient startup diagnostics",
+              "интеграция Startup Grace с production Station Runtime scheduler, Alarm Engine и Command Engine",
               "`session_auth.rs` использует audited `hmac` crate для HMAC-SHA256 mutual proof",
               "transcript binding к Station/Worker/Driver/Artifact/Generation/Epoch/Session/Control Revision",
               "bounded in-memory replay guard",
