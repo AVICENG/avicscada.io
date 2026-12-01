@@ -528,6 +528,18 @@ struct ManagedWorker {
 }
 
 impl ManagedWorker {
+    fn into_quarantined_spawn(self) -> QuarantinedSpawn {
+        QuarantinedSpawn {
+            worker_id: self.spec.id,
+            child: self.child,
+            containment: self.containment,
+            writer: self.writer,
+            stdout_reader: self.stdout_reader,
+            stderr_drainer: self.stderr_drainer,
+            observed_exit: self.last_exit,
+        }
+    }
+
     fn spawn(
         spec: WorkerSpec,
         initial_generation: WorkerGeneration,
@@ -584,7 +596,12 @@ impl ManagedWorker {
             last_stop_outcome: None,
             pending_spawn_quarantine: None,
         };
-        worker.transition_to(WorkerLifecycleState::Starting).map_err(SpawnFailure::plain)?;
+        if let Err(error) = worker.transition_to(WorkerLifecycleState::Starting) {
+            return Err(SpawnFailure::owned(
+                error,
+                worker.into_quarantined_spawn(),
+            ));
+        }
         Ok(worker)
     }
 
