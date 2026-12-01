@@ -1503,7 +1503,9 @@ mod tests {
         );
         assert_eq!(
             runtime.apply_supervisor_control_frame(session_id, &stale_frame, 101),
-            Err(RuntimeControlError::InvalidControlFrame)
+            Err(RuntimeControlError::Frame(
+                crate::control_protocol::ControlProtocolError::InvalidMac
+            ))
         );
         let fresh_frame = control_frame(
             &context,
