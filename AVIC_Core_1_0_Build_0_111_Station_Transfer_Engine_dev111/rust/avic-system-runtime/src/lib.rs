@@ -343,6 +343,8 @@ enum StartupPhase {
 struct ManagedWorker {
     spec: WorkerSpec,
     child: WorkerProcess,
+    /// Immutable OS identity captured from the exact launched process handle.
+    process_identity: ProcessIdentity,
     containment: Option<Arc<ProcessContainment>>,
     restart_count: u32,
     last_exit: Option<ProcessExit>,
@@ -383,10 +385,19 @@ impl ManagedWorker {
     ) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
         let startup_enabled = spec.initial_config.is_some();
-        let io = spawn_child_io(&spec)?;
+        let mut io = spawn_child_io(&spec)?;
+        let process_identity = match io.child.process_identity() {
+            Ok(identity) => identity,
+            Err(error) => {
+                let _ = io.containment.terminate(&mut io.child);
+                let _ = io.child.wait();
+                return Err(SupervisorError::Spawn(error));
+            }
+        };
         let mut worker = Self {
             spec,
             child: io.child,
+            process_identity,
             containment: Some(io.containment),
             restart_count: 0,
             last_exit: None,
@@ -891,6 +902,15 @@ impl ManagedWorker {
         Ok(())
     }
 
+    fn process_identity_matches(&self) -> Result<bool, SupervisorError> {
+        let current = self.child.process_identity().map_err(SupervisorError::Wait)?;
+        if current != self.process_identity {
+            return Ok(false);
+        }
+        process_host::verify_process_identity(&self.process_identity)
+            .map_err(SupervisorError::Wait)
+    }
+
     fn build_stop_request(&self) -> Result<(Vec<u8>, StopAckExpectation), SupervisorError> {
         if self.stopped {
             return Err(SupervisorError::Ipc("cannot STOP an already stopped Worker".to_owned()));
@@ -1097,8 +1117,19 @@ impl ManagedWorker {
         self.restart_count += 1;
 
         match spawn_child_io(&self.spec) {
-            Ok(io) => {
+            Ok(mut io) => {
+                let process_identity = match io.child.process_identity() {
+                    Ok(identity) => identity,
+                    Err(error) => {
+                        let _ = io.containment.terminate(&mut io.child);
+                        let _ = io.child.wait();
+                        self.transition_to(WorkerLifecycleState::FailedLockout)?;
+                        self.next_restart_at = None;
+                        return Err(SupervisorError::Spawn(error));
+                    }
+                };
                 self.child = io.child;
+                self.process_identity = process_identity;
                 self.containment = Some(io.containment);
                 self.outbound = Some(io.outbound);
                 self.outbound_bytes = io.outbound_bytes;
