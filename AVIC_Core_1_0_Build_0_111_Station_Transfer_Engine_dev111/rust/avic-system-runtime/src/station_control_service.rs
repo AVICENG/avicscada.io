@@ -8,6 +8,7 @@ use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     MAX_CONTROL_FRAME_BYTES,
 };
+use crate::session_auth::{SessionContext, SessionKeyMaterial};
 use crate::station_runtime::{
     RuntimeControlError, RuntimeControlOutcome, StationRuntime, StationRuntimeState,
 };
@@ -50,6 +51,12 @@ impl Default for StationMonotonicClock {
 }
 
 enum Command {
+    RegisterSession {
+        key: SessionKeyMaterial,
+        expected_context: SessionContext,
+        capability_digest: [u8; 32],
+        response: SyncSender<Result<(), RuntimeControlError>>,
+    },
     Apply {
         session_id: String,
         frame: Vec<u8>,
@@ -98,6 +105,48 @@ impl StationRuntimeControlClient {
         let session_id = ControlEnvelope::peek_session_id(&frame)
             .map_err(|_| StationControlServiceError::InvalidFrame)?;
         self.submit(session_id, frame, timeout)
+    }
+
+    /// Install a session key into the single Station Runtime owner after
+    /// the platform control transport has completed the mutual handshake.
+    /// Key material never leaves this owner thread after registration.
+    pub fn register_session_key(
+        &self,
+        key: SessionKeyMaterial,
+        expected_context: SessionContext,
+        capability_digest: [u8; 32],
+        timeout: Duration,
+    ) -> Result<(), StationControlServiceError> {
+        if timeout.is_zero() || capability_digest.iter().all(|byte| *byte == 0) {
+            return Err(StationControlServiceError::InvalidFrame);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        let command = Command::RegisterSession {
+            key,
+            expected_context,
+            capability_digest,
+            response: response_tx,
+        };
+        {
+            let accepting = self
+                .accepting
+                .lock()
+                .map_err(|_| StationControlServiceError::Stopped)?;
+            if !*accepting {
+                return Err(StationControlServiceError::Stopped);
+            }
+            match self.sender.try_send(command) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => return Err(StationControlServiceError::QueueFull),
+                Err(TrySendError::Disconnected(_)) => return Err(StationControlServiceError::Stopped),
+            }
+        }
+        match response_rx.recv_timeout(timeout) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(StationControlServiceError::Runtime(error)),
+            Err(RecvTimeoutError::Timeout) => Err(StationControlServiceError::Timeout),
+            Err(RecvTimeoutError::Disconnected) => Err(StationControlServiceError::Stopped),
+        }
     }
 
     /// Submit one candidate frame to the single Runtime owner. A timed-out
@@ -261,6 +310,19 @@ fn run_owner(
 ) {
     while let Ok(command) = receiver.recv() {
         match command {
+            Command::RegisterSession {
+                key,
+                expected_context,
+                capability_digest,
+                response,
+            } => {
+                let result = runtime.register_control_session_key(
+                    key,
+                    &expected_context,
+                    capability_digest,
+                );
+                let _ = response.send(result);
+            }
             Command::Apply {
                 session_id,
                 frame,
