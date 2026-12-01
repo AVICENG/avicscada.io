@@ -9,10 +9,10 @@
 use crate::station_control_service::{
     serve_one_control_stream, StationRuntimeControlClient,
 };
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Component, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -124,30 +124,49 @@ impl StationControlUdsServer {
                 "Station UDS parent must be canonical and must not traverse symlinks",
             ));
         }
-        let parent_metadata = fs::symlink_metadata(parent)?;
+        let directory = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(parent)?;
+        let parent_metadata = directory.metadata()?;
+        let path_metadata = fs::symlink_metadata(parent)?;
         let allowed_gid = config.allowed_peers[0].gid;
-        if !parent_metadata.file_type().is_dir()
-            || parent_metadata.file_type().is_symlink()
+        if !parent_metadata.is_dir()
             || parent_metadata.uid() != config.host_uid
+            || parent_metadata.dev() != path_metadata.dev()
+            || parent_metadata.ino() != path_metadata.ino()
         {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "Station UDS parent must be a real directory owned by Host UID",
+                "Station UDS parent must be the verified real directory owned by Host UID",
             ));
         }
         if parent_metadata.mode() & 0o777 == 0o700 {
-            let bytes = std::os::unix::ffi::OsStrExt::as_bytes(parent.as_os_str());
-            let path_c = std::ffi::CString::new(bytes).map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidInput, "Station UDS parent contains NUL")
-            })?;
-            if unsafe { libc::chown(path_c.as_ptr(), config.host_uid, allowed_gid) } != 0 {
+            if unsafe {
+                libc::fchown(directory.as_raw_fd(), config.host_uid, allowed_gid)
+            } != 0
+            {
                 return Err(io::Error::last_os_error());
             }
-            fs::set_permissions(parent, fs::Permissions::from_mode(0o710))?;
-        } else if parent_metadata.mode() & 0o777 != 0o710 || parent_metadata.gid() != allowed_gid {
+            if unsafe { libc::fchmod(directory.as_raw_fd(), 0o710) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        } else if parent_metadata.mode() & 0o777 != 0o710
+            || parent_metadata.gid() != allowed_gid
+        {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "Station UDS parent must be mode 0710 and grouped to the authorized Runtime GID",
+            ));
+        }
+        let secured_parent = directory.metadata()?;
+        if secured_parent.uid() != config.host_uid
+            || secured_parent.gid() != allowed_gid
+            || secured_parent.mode() & 0o777 != 0o710
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station UDS parent did not retain the required owner/group/mode",
             ));
         }
         match fs::symlink_metadata(&config.socket_path) {
@@ -449,6 +468,7 @@ mod tests {
             std::process::id()
         ));
         fs::create_dir_all(&base).unwrap();
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
         let uid = unsafe { libc::geteuid() };
         let gid = unsafe { libc::getegid() };
         let socket_path = base.join("station-control.sock");
