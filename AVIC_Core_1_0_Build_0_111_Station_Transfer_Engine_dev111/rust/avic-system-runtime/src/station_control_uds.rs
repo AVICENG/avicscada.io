@@ -256,7 +256,7 @@ impl StationControlUdsServer {
             match thread::Builder::new()
                 .name(format!("avic-station-control-uds-{index}"))
                 .spawn(move || {
-                    connection_worker(
+                    connection_worker_authenticated(
                         worker_receiver,
                         worker_client,
                         worker_credentials,
@@ -367,7 +367,7 @@ impl StationControlUdsServer {
     }
 }
 
-fn connection_worker(
+fn connection_worker_authenticated(
     receiver: Arc<Mutex<Receiver<ConnectionWork>>>,
     client: StationRuntimeControlClient,
     credentials: Arc<dyn StationControlCredentialProvider>,
@@ -396,6 +396,31 @@ fn connection_worker(
                     &replay_guard,
                     timeout,
                 );
+            }
+            Ok(ConnectionWork::Shutdown) | Err(_) => return,
+        }
+    }
+}
+
+#[cfg(test)]
+fn connection_worker(
+    receiver: Arc<Mutex<Receiver<ConnectionWork>>>,
+    client: StationRuntimeControlClient,
+    timeout: Duration,
+) {
+    loop {
+        let work = {
+            let guard = match receiver.lock() {
+                Ok(guard) => guard,
+                Err(_) => return,
+            };
+            guard.recv()
+        };
+        match work {
+            Ok(ConnectionWork::Stream(mut stream)) => {
+                let deadline = Instant::now() + timeout;
+                let mut io = DeadlineUnixStream { stream: &mut stream, deadline };
+                let _ = serve_one_control_stream(&mut io, &client, timeout);
             }
             Ok(ConnectionWork::Shutdown) | Err(_) => return,
         }
