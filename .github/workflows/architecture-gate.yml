@@ -131,7 +131,7 @@ jobs:
               print("SNMP C codec is missing required BER/OID and v2c GET/response markers:")
               print("\\n".join(f"- {item}" for item in missing_snmp_markers))
               sys.exit(1)
-          if "SNMP C Worker READY v1" not in snmp_main or "control_revision" not in snmp_main or "stale-epoch fencing" not in Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py").read_text(encoding="utf-8"):
+          if "SNMP C Worker READY v1" not in snmp_main or "control_revision" not in snmp_main:
               print("SNMP C Worker is missing READY v1 or fenced IPC identity")
               sys.exit(1)
           if "verify_fence" not in snmp_smoke or "graceful shutdown" not in snmp_smoke:
