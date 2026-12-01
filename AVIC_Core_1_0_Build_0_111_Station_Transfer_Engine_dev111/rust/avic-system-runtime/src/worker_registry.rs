@@ -16,7 +16,6 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkerRuntimeProfile {
     NativeC,
-    PythonXknx,
 }
 
 #[derive(Clone, Debug)]
@@ -167,11 +166,7 @@ impl WorkerRegistry {
             if id.trim().is_empty() || workers.contains_key(&id) {
                 return Err(invalid("worker IDs must be non-empty and unique"));
             }
-            let runtime_profile = match string(item, "runtime_profile", 32)?.as_str() {
-                "native_c" => WorkerRuntimeProfile::NativeC,
-                "python_xknx" => WorkerRuntimeProfile::PythonXknx,
-                _ => return Err(invalid("runtime_profile must be native_c or python_xknx")),
-            };
+            let runtime_profile = parse_runtime_profile(&string(item, "runtime_profile", 32)?)?;
             let relative_executable = Path::new(
                 item.get("executable")
                     .and_then(|v| v.as_str())
@@ -443,27 +438,24 @@ fn contains_secret_key(value: &serde_json::Value) -> bool {
     }
 }
 
+fn parse_runtime_profile(value: &str) -> io::Result<WorkerRuntimeProfile> {
+    match value {
+        "native_c" => Ok(WorkerRuntimeProfile::NativeC),
+        "python_xknx" => Err(permission(
+            "KNX and every other protocol must execute as an isolated native C Worker; Python protocol profiles are forbidden",
+        )),
+        _ => Err(invalid("runtime_profile must be native_c")),
+    }
+}
+
 fn validate_profile(
-    profile: WorkerRuntimeProfile,
+    _profile: WorkerRuntimeProfile,
     executable: &Path,
-    args: &[std::ffi::OsString],
+    _args: &[std::ffi::OsString],
 ) -> io::Result<()> {
-    if profile == WorkerRuntimeProfile::PythonXknx {
-        let name = executable
-            .file_name()
-            .and_then(|v| v.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if !(name == "python" || name == "python3" || name == "python.exe") {
-            return Err(invalid(
-                "python_xknx executable must be the pinned Python environment interpreter",
-            ));
-        }
-        if args.len() < 3 || args[0] != "-I" || args[1] != "-m" {
-            return Err(invalid(
-                "python_xknx must launch an explicit module with isolated Python (-I -m module)",
-            ));
-        }
+    let name = executable.file_name().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
+    if matches!(name.as_str(), "python" | "python3" | "python.exe" | "python3.exe") {
+        return Err(permission("protocol Worker registry cannot launch a Python interpreter; use a native C Worker executable"));
     }
     Ok(())
 }
@@ -543,12 +535,14 @@ mod tests {
     }
 
     #[test]
-    fn python_profile_requires_pinned_isolated_interpreter_module_launch() {
-        let executable = Path::new("/opt/avic/venv/bin/python");
-        let valid = vec!["-I".into(), "-m".into(), "avic_knx_worker".into()];
-        assert!(validate_profile(WorkerRuntimeProfile::PythonXknx, executable, &valid).is_ok());
-        let invalid = vec!["-m".into(), "avic_knx_worker".into()];
-        assert!(validate_profile(WorkerRuntimeProfile::PythonXknx, executable, &invalid).is_err());
+    fn rejects_python_protocol_profiles_and_interpreters() {
+        assert!(parse_runtime_profile("native_c").is_ok());
+        assert_eq!(parse_runtime_profile("python_xknx").unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(parse_runtime_profile("python").unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        for interpreter in ["python", "python3", "python.exe", "python3.exe"] {
+            assert_eq!(validate_profile(WorkerRuntimeProfile::NativeC, Path::new(interpreter), &[]).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        }
+        assert!(validate_profile(WorkerRuntimeProfile::NativeC, Path::new("avic-knx-c-worker"), &[]).is_ok());
     }
 }
 
