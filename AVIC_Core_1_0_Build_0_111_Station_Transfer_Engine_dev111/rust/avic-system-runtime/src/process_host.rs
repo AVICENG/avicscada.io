@@ -1175,26 +1175,20 @@ mod tests {
         let leader_exit = child.wait().unwrap();
         assert_eq!(leader_exit.code, Some(0), "fixture leader must exit before containment cleanup");
         containment.terminate_tree().unwrap();
-        drop(containment);
-
         let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            let proc_stat = std::fs::read_to_string(format!("/proc/{grandchild_pid}/stat"));
-            let terminated = match proc_stat {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => true,
-                Ok(stat) => stat.split_whitespace().nth(2) == Some("Z"),
-                Err(_) => false,
-            };
-            if terminated {
-                break;
-            }
+        assert!(
+            containment.wait_for_tree_exit_until(deadline).unwrap(),
+            "process group still had an executing member after SIGKILL"
+        );
 
-            assert!(
-                Instant::now() < deadline,
-                "grandchild process {grandchild_pid} survived process-group termination"
-            );
-            thread::sleep(Duration::from_millis(20));
-        }
+        let proc_stat = std::fs::read_to_string(format!("/proc/{grandchild_pid}/stat"));
+        let terminated = match proc_stat {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            Ok(stat) => stat.rfind(')').and_then(|close| stat[close + 1..].split_whitespace().next()) == Some("Z"),
+            Err(_) => false,
+        };
+        assert!(terminated, "grandchild process {grandchild_pid} is still executing");
+        drop(containment);
 
         let _ = std::fs::remove_file(pid_file);
     }
@@ -1344,6 +1338,10 @@ mod tests {
         assert!(worker.try_wait().unwrap().is_none());
 
         containment.terminate_tree().unwrap();
+        assert!(
+            containment.wait_for_tree_exit_until(Instant::now() + Duration::from_secs(5)).unwrap(),
+            "Windows Job Object still has active processes after TerminateJobObject"
+        );
         drop(containment);
 
         let worker_deadline = Instant::now() + Duration::from_secs(5);
