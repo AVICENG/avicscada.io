@@ -608,6 +608,51 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn windows_named_pipe_epoch_rpc_reads_live_durable_epoch_from_supervisor_owner() {
+        use super::windows_named_pipe::WindowsNamedPipeEpochConnector;
+        use crate::host_control_named_pipe::{NamedPipeHostControlConfig, NamedPipeHostControlServer};
+        use crate::host_control_runtime::HostControlRuntime;
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Arc;
+        use std::thread;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let state_dir = std::env::temp_dir().join(format!("avic-live-epoch-pipe-{nonce}"));
+        std::fs::create_dir_all(&state_dir).unwrap();
+        let sid = crate::station_control_named_pipe::current_process_sid().unwrap();
+        let pipe_name = format!(r"\\.\pipe\avic-runtime-host-epoch-live-{nonce}");
+        let host = HostControlRuntime::start({
+            let state_dir = state_dir.clone();
+            move || crate::WorkerSupervisor::new_with_state_dir(state_dir)
+                .map_err(|error| io::Error::other(error.to_string()))
+        }).unwrap();
+        let server = NamedPipeHostControlServer::bind(NamedPipeHostControlConfig {
+            pipe_name: pipe_name.clone(),
+            host_sid: sid.clone(),
+            allowed_client_sids: vec![sid.clone()],
+            connection_workers: 1,
+            request_timeout: Duration::from_secs(2),
+        }).unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let server_shutdown = Arc::clone(&shutdown);
+        let client = host.client();
+        let server_thread = thread::spawn(move || server.run(client, server_shutdown).unwrap());
+
+        let source = SupervisorEpochRpcSource::new(
+            WindowsNamedPipeEpochConnector::new(&pipe_name, vec![sid]).unwrap(),
+            Duration::from_secs(2),
+        ).unwrap();
+        assert_eq!(source.current_epoch().unwrap(), 1);
+
+        shutdown.store(true, Ordering::Release);
+        server_thread.join().unwrap();
+        host.shutdown().unwrap();
+        std::fs::remove_dir_all(state_dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn windows_named_pipe_epoch_connector_rejects_unallowlisted_server_before_request() {
         use super::windows_named_pipe::WindowsNamedPipeEpochConnector;
         use crate::host_control_named_pipe::{NamedPipeHostControlConfig, NamedPipeHostControlServer};
