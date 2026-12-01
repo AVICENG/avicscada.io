@@ -461,22 +461,24 @@ struct ManagedWorker {
     next_heartbeat_at: Option<Instant>,
     last_heartbeat_ack_at: Option<Instant>,
     last_stop_outcome: Option<WorkerStopOutcome>,
+    pending_spawn_quarantine: Option<StartupQuarantine>,
 }
 
 impl ManagedWorker {
     fn spawn(
         spec: WorkerSpec,
         initial_generation: WorkerGeneration,
-    ) -> Result<Self, SupervisorError> {
-        validate_spec(&spec)?;
+    ) -> Result<Self, SpawnFailure> {
+        validate_spec(&spec).map_err(SpawnFailure::plain)?;
         let startup_enabled = spec.initial_config.is_some();
         let mut io = spawn_child_io(&spec)?;
         let process_identity = match io.child.process_identity() {
             Ok(identity) => identity,
             Err(error) => {
-                let _ = io.containment.terminate(&mut io.child);
-                let _ = io.child.wait();
-                return Err(SupervisorError::Spawn(error));
+                return Err(SpawnFailure::owned(
+                    SupervisorError::Spawn(error),
+                    io.into_quarantine(spec.id.clone()),
+                ));
             }
         };
         let mut worker = Self {
@@ -517,8 +519,9 @@ impl ManagedWorker {
             next_heartbeat_at: None,
             last_heartbeat_ack_at: None,
             last_stop_outcome: None,
+            pending_spawn_quarantine: None,
         };
-        worker.transition_to(WorkerLifecycleState::Starting)?;
+        worker.transition_to(WorkerLifecycleState::Starting).map_err(SpawnFailure::plain)?;
         Ok(worker)
     }
 
@@ -1259,9 +1262,11 @@ impl ManagedWorker {
                 let process_identity = match io.child.process_identity() {
                     Ok(identity) => identity,
                     Err(error) => {
-                        let _ = io.containment.terminate(&mut io.child);
-                        let _ = io.child.wait();
-                        self.transition_to(WorkerLifecycleState::FailedLockout)?;
+                        self.pending_spawn_quarantine =
+                            Some(io.into_quarantine(self.spec.id.clone()));
+                        if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                            self.transition_to(WorkerLifecycleState::Quarantined)?;
+                        }
                         self.next_restart_at = None;
                         return Err(SupervisorError::Spawn(error));
                     }
@@ -1300,11 +1305,19 @@ impl ManagedWorker {
                 self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
                 Ok(Some(WatchdogAction::ProcessSpawned))
             }
-            Err(error) => {
-                self.transition_to(WorkerLifecycleState::Exited)?;
-                self.next_restart_at = None;
-                let _ = self.schedule_watchdog_restart(Instant::now())?;
-                Err(error)
+            Err(mut failure) => {
+                if let Some(quarantine) = failure.quarantine.take() {
+                    self.pending_spawn_quarantine = Some(quarantine);
+                    if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                        self.transition_to(WorkerLifecycleState::Quarantined)?;
+                    }
+                    self.next_restart_at = None;
+                } else {
+                    self.transition_to(WorkerLifecycleState::Exited)?;
+                    self.next_restart_at = None;
+                    let _ = self.schedule_watchdog_restart(Instant::now())?;
+                }
+                Err(failure.error)
             }
         }
     }
