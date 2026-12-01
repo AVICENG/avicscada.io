@@ -1,9 +1,9 @@
-"""Protocol-agnostic subprocess supervisor for native AVIC driver workers.
+"""LEGACY / TEST-HARNESS ONLY: pre-Rust native Worker process wrapper.
 
-The NativeDriverWorker is a protocol-agnostic subprocess supervisor. This
-module supervises process lifecycle and IPC identity only; it does not implement
-BACnet, Modbus, MQTT, OPC UA, S7, or any other wire protocol. Callers validate
-protocol results against DriverInstance/bindings and publish through Point Runtime.
+Production process lifecycle belongs exclusively to the Rust Supervisor.
+This compatibility harness remains only for migration tests and must not be
+registered as a production driver launcher or used as a Python fallback.
+It does not implement BACnet, Modbus, MQTT, OPC UA, S7, or any wire protocol.
 """
 from __future__ import annotations
 
@@ -494,8 +494,16 @@ class NativeDriverWorker:
                 self._closing = True
             if process.poll() is None:
                 try:
-                    self._request("stop", {})
-                    self._request("shutdown", {})
+                    attempt_id = str(uuid4())
+                    acknowledgement = self._request("stop", {
+                        "stop_version": 1,
+                        "lifecycle_attempt_id": attempt_id,
+                    })
+                    if acknowledgement.kind != "stop_ack" or acknowledgement.payload != {
+                        "stop_version": 1,
+                        "lifecycle_attempt_id": attempt_id,
+                    }:
+                        raise NativeWorkerError("Worker did not return the exact correlated STOP_ACK")
                     process.wait(timeout=2)
                 except Exception:
                     self._terminate()
