@@ -188,6 +188,7 @@ impl StationControlNamedPipeClient {
         let wait_ms = self
             .request_timeout
             .as_millis()
+            .max(1)
             .min(u32::MAX as u128) as u32;
         if unsafe { WaitNamedPipeW(self.pipe_name.as_ptr(), wait_ms) } == 0 {
             return Err(io::Error::last_os_error());
