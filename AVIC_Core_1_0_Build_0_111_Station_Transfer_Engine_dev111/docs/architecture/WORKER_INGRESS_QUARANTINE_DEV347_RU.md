@@ -29,7 +29,7 @@ Round-robin уже защищал остальные Worker lanes, но не в�
 | `StaleGeneration` | Постоянная: quarantine |
 | `StaleSequence` | Постоянная: quarantine |
 
-Классификация намеренно fail-closed. Новые варианты PointPublishError нельзя автоматически считать transient: при расширении enum требуется отдельное решение и тест.
+Классификация реализована exhaustive `match`: `RuntimeNotRunning` — transient; все пять известных contract rejection — permanent quarantine candidates. Добавление нового варианта `PointPublishError` теперь вызывает compile error до явного выбора retry/quarantine policy.
 
 ## 4. Bounded quarantine
 
