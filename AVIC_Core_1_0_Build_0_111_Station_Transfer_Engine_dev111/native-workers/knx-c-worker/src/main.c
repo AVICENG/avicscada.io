@@ -226,12 +226,21 @@ static int start_routing(worker_t *worker)
 static json_t *poll_routing(worker_t *worker, unsigned timeout_ms, const char **kind)
 {
     fd_set read_set; struct timeval timeout; uint8_t datagram[AVIC_KNXNETIP_MAX_DATAGRAM];
-    struct sockaddr_in peer; socklen_t peer_length = (socklen_t)sizeof(peer);
+    struct sockaddr_in peer;
+#ifdef _WIN32
+    int peer_length = (int)sizeof(peer);
+#else
+    socklen_t peer_length = (socklen_t)sizeof(peer);
+#endif
     int ready; avic_knxnetip_view packet; avic_knx_cemi_view cemi;
     FD_ZERO(&read_set); FD_SET(worker->socket_fd, &read_set);
     timeout.tv_sec = (long)(timeout_ms / 1000u);
     timeout.tv_usec = (long)((timeout_ms % 1000u) * 1000u);
-    ready = select((int)(worker->socket_fd + 1), &read_set, NULL, NULL, &timeout);
+    #ifdef _WIN32
+    ready = select(0, &read_set, NULL, NULL, &timeout);
+#else
+    ready = select(worker->socket_fd + 1, &read_set, NULL, NULL, &timeout);
+#endif
     if (ready == 0) { *kind = "poll_timeout"; return json_pack("{s:i}", "timeout_ms", (int)timeout_ms); }
     if (ready < 0) { *kind = "poll_error"; return error_payload("SOCKET_SELECT_FAILED", "KNX routing socket select failed"); }
     int received = (int)recvfrom(worker->socket_fd, (char *)datagram, (int)sizeof(datagram), 0,
