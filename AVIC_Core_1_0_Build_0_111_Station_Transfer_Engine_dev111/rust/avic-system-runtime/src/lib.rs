@@ -1004,6 +1004,12 @@ impl ManagedWorker {
         }
     }
 
+    fn confirm_process_reaped(&mut self) -> Result<ProcessExit, SupervisorError> {
+        let exit = self.child.wait().map_err(SupervisorError::Wait)?;
+        self.last_exit = Some(exit);
+        Ok(exit)
+    }
+
     fn force_stop(&mut self, outcome: WorkerStopOutcome) -> Result<(), SupervisorError> {
         if self.stopped {
             self.last_stop_outcome = Some(outcome);
@@ -1022,7 +1028,7 @@ impl ManagedWorker {
             }
         }
         self.containment.take();
-        self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
+        self.confirm_process_reaped()?;
         self.outstanding_requests.clear();
         self.initialize_correlation_id = None;
         self.startup_correlation_id = None;
@@ -1838,7 +1844,9 @@ impl WorkerSupervisor {
         let mut protocol_violation = false;
 
         if ready {
-            let identity = process_identity.expect("ready Worker identity captured");
+            let identity = process_identity.ok_or_else(|| {
+                SupervisorError::HandshakeRejected("READY Worker process identity is unavailable".to_owned())
+            })?;
             let stop_correlation_id = deterministic_uuid(&format!(
                 "worker-stop:{}:{}:{}:{}:{}:{}",
                 id, generation, sequence, identity.pid, identity.start_token, identity.executable_sha256
