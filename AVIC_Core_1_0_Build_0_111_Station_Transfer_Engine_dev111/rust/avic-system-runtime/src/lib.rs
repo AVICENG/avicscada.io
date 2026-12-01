@@ -1802,7 +1802,7 @@ impl WorkerSupervisor {
         &mut self,
         id: &str,
     ) -> Result<(WorkerStatus, WorkerStopOutcome), SupervisorError> {
-        let (body, expectation, scope) = {
+        let (body, expectation, scope, identity_check) = {
             let worker = self
                 .workers
                 .get_mut(id)
@@ -1814,15 +1814,23 @@ impl WorkerSupervisor {
                 );
                 return Ok((status, outcome));
             }
+            let (body, expectation) = worker.build_stop_request()?;
             if worker.lifecycle_state != WorkerLifecycleState::Stopping {
                 worker.transition_to(WorkerLifecycleState::Stopping)?;
             }
-            let (body, expectation) = worker.build_stop_request()?;
-            (body, expectation, worker.spec.expected_scope.clone())
+            (
+                body,
+                expectation,
+                worker.spec.expected_scope.clone(),
+                worker.process_identity_matches(),
+            )
         };
 
         let grace_deadline = Instant::now() + DEFAULT_STOP_GRACE;
-        let mut forced_outcome = None;
+        let mut forced_outcome = match identity_check {
+            Ok(true) => None,
+            Ok(false) | Err(_) => Some(WorkerStopOutcome::InvalidAckForced),
+        };
         let write_timeout = grace_deadline.saturating_duration_since(Instant::now());
         if write_timeout.is_zero()
             || self.send_frame_with_timeout(id, &body, write_timeout).is_err()
@@ -1881,6 +1889,17 @@ impl WorkerSupervisor {
             .workers
             .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        if acknowledged {
+            let identity_still_bound = match worker.child.try_wait() {
+                Ok(Some(_)) => true,
+                Ok(None) => worker.process_identity_matches().unwrap_or(false),
+                Err(_) => false,
+            };
+            if !identity_still_bound {
+                acknowledged = false;
+                forced_outcome = Some(WorkerStopOutcome::InvalidAckForced);
+            }
+        }
         // Even malformed/rejected ACKs and send/receive failures must not
         // shorten the grace period. The process may still complete shutdown
         // independently; observe/reap it before considering forced containment.
