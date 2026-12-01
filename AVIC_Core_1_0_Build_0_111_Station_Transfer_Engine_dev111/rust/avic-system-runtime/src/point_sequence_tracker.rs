@@ -126,36 +126,33 @@ mod tests {
     };
     use crate::point_freshness::{PointClassDescriptor, PointSamplingPolicy};
     use crate::point_value_v2::{
-        SourceQuality, SourceTimestampBasis, SourceTimestampQuality,
-        POINT_VALUE_V2_SCHEMA_VERSION,
+        SourceQuality, SourceTimestampBasis, SourceTimestampQuality, POINT_VALUE_V2_SCHEMA_VERSION,
     };
     use serde_json::Value;
 
     fn registry(semantics: SequenceSemantics) -> PointClassRegistry {
-        PointClassRegistry::load_after_manifest_verification(
-            StationManifestPointClassCatalog {
-                generation: 7,
-                classes: vec![PointClassDescriptor {
-                    class_id: "avic:periodic-analog".to_owned(),
-                    class_version: "1.0.0".to_owned(),
-                    sequence_semantics: semantics,
-                    sampling: PointSamplingPolicy::Periodic {
-                        expected_interval_ns: 1_000,
-                        allowed_jitter_ns: 100,
-                        missed_intervals: 2,
-                        max_retry_budget_ns: 100,
-                        at_risk_window_ns: 300,
-                        emits_every_interval: semantics == SequenceSemantics::ContiguousExpected,
-                    },
-                }],
-                bindings: vec![ManifestPointClassBinding {
-                    point_id: "ahu.supply.temp".to_owned(),
-                    source_id: "worker:bacnet-01".to_owned(),
-                    class_id: "avic:periodic-analog".to_owned(),
-                    class_version: "1.0.0".to_owned(),
-                }],
-            },
-        )
+        PointClassRegistry::load_after_manifest_verification(StationManifestPointClassCatalog {
+            generation: 7,
+            classes: vec![PointClassDescriptor {
+                class_id: "avic:periodic-analog".to_owned(),
+                class_version: "1.0.0".to_owned(),
+                sequence_semantics: semantics,
+                sampling: PointSamplingPolicy::Periodic {
+                    expected_interval_ns: 1_000,
+                    allowed_jitter_ns: 100,
+                    missed_intervals: 2,
+                    max_retry_budget_ns: 100,
+                    at_risk_window_ns: 300,
+                    emits_every_interval: semantics == SequenceSemantics::ContiguousExpected,
+                },
+            }],
+            bindings: vec![ManifestPointClassBinding {
+                point_id: "ahu.supply.temp".to_owned(),
+                source_id: "worker:bacnet-01".to_owned(),
+                class_id: "avic:periodic-analog".to_owned(),
+                class_version: "1.0.0".to_owned(),
+            }],
+        })
         .unwrap()
     }
 
