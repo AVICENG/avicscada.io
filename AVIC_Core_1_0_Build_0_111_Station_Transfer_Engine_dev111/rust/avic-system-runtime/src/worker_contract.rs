@@ -151,18 +151,10 @@ pub fn validate_worker_frame(frame: &[u8]) -> Result<WorkerFrameHeader, WorkerFr
     if kind != WorkerFrameKind::Hello && station_generation == 0 {
         return Err(WorkerFrameError::InvalidGeneration);
     }
-    if matches!(
-        kind,
-        WorkerFrameKind::TelemetryBatch
-    ) && sequence == 0
-    {
+    if kind == WorkerFrameKind::TelemetryBatch && sequence == 0 {
         return Err(WorkerFrameError::InvalidSequence);
     }
-    if matches!(
-        kind,
-        WorkerFrameKind::Hello | WorkerFrameKind::Ready
-    ) && payload_len != 0
-    {
+    if matches!(kind, WorkerFrameKind::Hello | WorkerFrameKind::Ready) && payload_len != 0 {
         return Err(WorkerFrameError::InvalidMessageShape);
     }
     if matches!(
