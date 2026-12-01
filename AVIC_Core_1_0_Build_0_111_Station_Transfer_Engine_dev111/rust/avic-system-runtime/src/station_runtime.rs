@@ -1685,12 +1685,30 @@ mod tests {
                 .unwrap(),
             RuntimeControlOutcome::BindingRevoked
         );
+        let (duplicate_outcome, duplicate_reply) = runtime
+            .apply_supervisor_control_frame_with_reply(
+                session_id,
+                &final_receipt,
+                104,
+                1_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(duplicate_outcome, RuntimeControlOutcome::Duplicate);
+        let duplicate_response = {
+            let tombstone = runtime.revoked_control_tombstones.get(session_id).unwrap();
+            ControlEnvelope::decode_authenticated(
+                &duplicate_reply,
+                &tombstone.key,
+                104_000_000,
+            )
+            .unwrap()
+        };
         assert_eq!(
-            runtime
-                .apply_supervisor_control_frame(session_id, &final_receipt, 104)
-                .unwrap(),
-            RuntimeControlOutcome::Duplicate
+            duplicate_response.message_type,
+            ControlMessageType::BindingRevoked
         );
+        assert_eq!(duplicate_response.correlation_id, [6u8; 16]);
+        assert_eq!(duplicate_response.sequence, 2);
 
         let stale_revoke = control_frame(
             &context,
