@@ -3378,10 +3378,10 @@ sys.stdout.buffer.flush()
     fn stop_all_continues_after_one_worker_containment_failure() {
         let mut supervisor = WorkerSupervisor::new();
         supervisor
-            .start(stop_ack_fixture_spec("a-stop-all-containment-failure", false))
+            .start(fixture_spec("a-stop-all-containment-failure", true))
             .unwrap();
         supervisor
-            .start(stop_ack_fixture_spec("b-stop-all-normal", false))
+            .start(fixture_spec("b-stop-all-normal", true))
             .unwrap();
         prepare_worker_for_stop_test(&mut supervisor, "a-stop-all-containment-failure");
         prepare_worker_for_stop_test(&mut supervisor, "b-stop-all-normal");
@@ -3416,6 +3416,49 @@ sys.stdout.buffer.flush()
         let stopped = supervisor.workers.get("b-stop-all-normal").unwrap();
         assert_eq!(stopped.lifecycle_state, WorkerLifecycleState::Stopped);
         assert!(stopped.stopped);
+    }
+
+    #[test]
+    fn quarantined_worker_cannot_be_restarted_or_advance_generation() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(fixture_spec("quarantined-no-restart", true))
+            .unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "quarantined-no-restart");
+        let generation = supervisor.generation("quarantined-no-restart").unwrap();
+        {
+            let worker = supervisor.workers.get("quarantined-no-restart").unwrap();
+            worker
+                .containment
+                .as_ref()
+                .unwrap()
+                .set_termination_failure_for_test(true);
+        }
+
+        assert!(
+            supervisor.stop_with_outcome("quarantined-no-restart").is_err(),
+            "containment failure must leave the Worker quarantined"
+        );
+        let status = supervisor.restart_if_exited("quarantined-no-restart").unwrap();
+        assert_eq!(status.state, WorkerState::Quarantined);
+        assert_eq!(
+            supervisor.generation("quarantined-no-restart").unwrap(),
+            generation,
+            "a quarantined process must not receive a new generation"
+        );
+
+        let worker = supervisor.workers.get_mut("quarantined-no-restart").unwrap();
+        worker
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_termination_failure_for_test(false);
+        worker
+            .force_terminate_and_reap(
+                Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                WorkerStopOutcome::GracefulTimeoutForced,
+            )
+            .unwrap();
     }
 
     #[test]
