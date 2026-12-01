@@ -683,15 +683,16 @@ impl ManagedWorker {
                 }
             };
 
-            let is_internal_heartbeat_ack = serde_json::from_slice::<serde_json::Value>(&frame)
-                .ok()
-                .and_then(|value| {
-                    value
-                        .get("kind")
-                        .and_then(serde_json::Value::as_str)
-                        .map(|kind| kind == "heartbeat_ack")
-                })
-                .unwrap_or(false);
+            let parsed_header = serde_json::from_slice::<serde_json::Value>(&frame).ok();
+            let is_internal_heartbeat_ack = parsed_header
+                .as_ref()
+                .and_then(|value| value.get("kind"))
+                .and_then(serde_json::Value::as_str)
+                == Some("heartbeat_ack");
+            let is_correlated_response = parsed_header
+                .as_ref()
+                .and_then(|value| value.get("correlation_id"))
+                .is_some_and(|value| !value.is_null());
             match self.accept_inbound_frame(&frame) {
                 Ok(()) => {}
                 Err(SupervisorError::DeadlineExceeded) => {
@@ -724,6 +725,13 @@ impl ManagedWorker {
             }
             self.inbound_mailbox_bytes += frame.len();
             self.inbound_mailbox.push_back(frame);
+            // Return one correlated response to its caller before consuming a
+            // following EOF/error item. A Worker is permitted to exit immediately
+            // after STOP_ACK; batching EOF behind that ACK would incorrectly
+            // quarantine a valid graceful stop before the caller can verify it.
+            if is_correlated_response {
+                break;
+            }
         }
         Ok(())
     }
