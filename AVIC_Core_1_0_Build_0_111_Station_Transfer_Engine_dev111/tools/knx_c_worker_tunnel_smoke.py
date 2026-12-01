@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 import uuid
 
 
@@ -45,6 +46,9 @@ def main() -> int:
     server_port = server.getsockname()[1]
     client_endpoint = {}
     connected = threading.Event()
+    reconnected = threading.Event()
+    drop_next_keepalive = threading.Event()
+    connect_count = 0
     ack_sequences: list[int] = []
     disconnected = threading.Event()
     server_errors: list[str] = []
@@ -58,6 +62,7 @@ def main() -> int:
                 service = struct.unpack(">H", packet[2:4])[0]
                 body = packet[6:]
                 if service == 0x0205:
+                    connect_count += 1
                     if len(body) != 12 or body[0:2] != b"\x08\x01":
                         raise RuntimeError("invalid KNX CONNECT_REQUEST HPAI/CRI")
                     address = socket.inet_ntoa(body[2:6])
@@ -71,10 +76,15 @@ def main() -> int:
                     response = b"\x06\x10\x02\x06" + struct.pack(">H", 6 + len(response_body)) + response_body
                     server.sendto(response, peer)
                     connected.set()
+                    if connect_count > 1:
+                        reconnected.set()
                 elif service == 0x0421:
                     if len(body) == 4 and body[0] == 4 and body[1] == 7 and body[3] == 0:
                         ack_sequences.append(body[2])
                 elif service == 0x0207:
+                    if drop_next_keepalive.is_set():
+                        drop_next_keepalive.clear()
+                        continue
                     response_body = bytes([7, 0])
                     response = b"\x06\x10\x02\x08" + struct.pack(">H", 8) + response_body
                     server.sendto(response, peer)
@@ -153,17 +163,42 @@ def main() -> int:
         if 1 not in ack_sequences:
             raise RuntimeError("KNX sequence 1 was not ACKed after keepalive")
 
-        stopped = exchange(process, 8, "stop", {}, scope)
+        # A failed connection-state check must fence the old channel and enter
+        # bounded exponential reconnect; no stale tunnel is allowed to publish.
+        drop_next_keepalive.set()
+        failed_keepalive = exchange(process, 8, "keepalive", {"timeout_ms": 100}, scope)
+        if failed_keepalive.get("kind") != "error" or (failed_keepalive.get("payload") or {}).get("code") != "TUNNEL_KEEPALIVE_FAILED":
+            raise RuntimeError(f"KNX failed keepalive was not surfaced: {failed_keepalive!r}")
+        waiting = exchange(process, 9, "poll", {"timeout_ms": 100}, scope)
+        if waiting.get("kind") != "reconnect_wait" or not 1 <= (waiting.get("payload") or {}).get("retry_after_ms", 0) <= 1000:
+            raise RuntimeError(f"KNX reconnect backoff was not bounded: {waiting!r}")
+        time.sleep(0.55)
+        recovered = exchange(process, 10, "poll", {"timeout_ms": 100}, scope)
+        if recovered.get("kind") != "reconnected" or not reconnected.wait(2) or connect_count != 2:
+            raise RuntimeError(f"KNX tunnel did not reconnect with a new channel: {recovered!r}")
+
+        # Reconnected channel starts its own sequence window; old sequence state
+        # cannot leak across the channel generation.
+        server.sendto(packet, client_endpoint["value"])
+        after_reconnect = exchange(process, 11, "poll", {"timeout_ms": 1500}, scope)
+        payload_after_reconnect = after_reconnect.get("payload") or {}
+        if (after_reconnect.get("kind") != "telegram"
+                or payload_after_reconnect.get("point_id") != "knx-p1"
+                or payload_after_reconnect.get("quality") != "GOOD"
+                or payload_after_reconnect.get("value") is not True):
+            raise RuntimeError(f"KNX telemetry did not resume after reconnect: {after_reconnect!r}")
+
+        stopped = exchange(process, 12, "stop", {}, scope)
         if stopped.get("kind") != "status" or not disconnected.wait(2):
             raise RuntimeError(f"KNX DISCONNECT_REQUEST/RESPONSE failed: {stopped!r}")
-        exchange(process, 9, "shutdown", {}, scope)
+        exchange(process, 13, "shutdown", {}, scope)
         process.stdin.close()
         code = process.wait(timeout=5)
         if code != 0:
             raise RuntimeError(f"KNX Worker exited with {code}: {process.stderr.read().decode(errors='replace')}")
         if server_errors:
             raise RuntimeError("; ".join(server_errors))
-        print("KNX C Worker tunneling CONNECT/READY/telegram/ACK/duplicate-fence/DISCONNECT passed")
+        print("KNX C Worker tunneling CONNECT/READY/telegram/ACK/duplicate-fence/keepalive/reconnect/DISCONNECT passed")
         return 0
     finally:
         if process.poll() is None:
