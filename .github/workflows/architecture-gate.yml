@@ -55,6 +55,29 @@ jobs:
           adr = adr_path.read_text(encoding="utf-8")
           runtime_adr = runtime_adr_path.read_text(encoding="utf-8")
           data_plane_adr = data_plane_adr_path.read_text(encoding="utf-8")
+          event_ingress_adr_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/DURABLE_EVENT_INGRESS_DESIGN_DEV357_RU.md")
+          if not event_ingress_adr_path.is_file():
+              print(f"DEV357 durable event ingress decision is missing: {event_ingress_adr_path}")
+              sys.exit(1)
+          event_ingress_adr = event_ingress_adr_path.read_text(encoding="utf-8")
+          for marker in [
+              "RECORD_KIND_TELEMETRY_BATCH_COMMIT = 1",
+              "Worker Data Plane v1",
+              "Worker Data Plane v2",
+              "VOLATILE_ACCEPTED",
+              "DURABLE_COMMITTED",
+              "idempotency key",
+              "sync_data()",
+              "WAL format evolution",
+              "durable critical-event ingress is NOT IMPLEMENTED",
+              "no end-to-end durable event delivery or zero-loss claim is permitted",
+          ]:
+              if marker not in event_ingress_adr:
+                  print(f"DEV357 durable event ingress decision is missing required marker: {marker}")
+                  sys.exit(1)
+          if "RECORD_KIND_TELEMETRY_BATCH_COMMIT = 1" not in Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/ingress_journal.rs").read_text(encoding="utf-8"):
+              print("WAL codec no longer explicitly identifies the current telemetry record kind; review format evolution")
+              sys.exit(1)
           if "включая KNXnet/IP" not in data_plane_adr or "не может быть fallback" not in data_plane_adr:
               print("Worker Data Plane must enforce KNX as a C Worker with no Python/xknx fallback")
               sys.exit(1)
