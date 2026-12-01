@@ -44,9 +44,8 @@ typedef struct {
 
 typedef struct {
     char installation_id[129], project_id[129], station_id[129];
-    char artifact_id[129], session_id[129];
     char driver_instance_id[129], worker_id[37];
-    uint64_t generation, epoch, control_revision, incoming_sequence, outgoing_sequence;
+    uint64_t generation, incoming_sequence, outgoing_sequence;
     int initialized, ready, configured, started;
     socket_t socket_fd;
     unsigned local_port;
@@ -219,26 +218,15 @@ static int validate_v1_request(json_t *request, json_int_t *sequence)
 
 static int copy_scope(worker_t *worker, json_t *request)
 {
-    json_int_t generation, epoch, control_revision;
-    json_t *payload = json_object_get(request, "payload");
-    json_t *binding = json_is_object(payload) ?
-        json_object_get(payload, "trusted_binding") : NULL;
+    json_int_t generation;
     if (!copystr(worker->installation_id, sizeof(worker->installation_id), request, "installation_id") ||
         !copystr(worker->project_id, sizeof(worker->project_id), request, "project_id") ||
         !copystr(worker->station_id, sizeof(worker->station_id), request, "station_id") ||
         !copystr(worker->driver_instance_id, sizeof(worker->driver_instance_id), request, "driver_instance_id") ||
         !copystr(worker->worker_id, sizeof(worker->worker_id), request, "worker_id") ||
-        !valid_uuid(worker->worker_id) || !intval(request, "generation", &generation) || generation <= 0 ||
-        !json_is_object(binding) ||
-        !copystr(worker->artifact_id, sizeof(worker->artifact_id), binding, "artifact_id") ||
-        !copystr(worker->session_id, sizeof(worker->session_id), binding, "session_id") ||
-        !valid_uuid(worker->session_id) ||
-        !intval(binding, "epoch", &epoch) || epoch <= 0 ||
-        !intval(binding, "control_revision", &control_revision) || control_revision <= 0)
+        !valid_uuid(worker->worker_id) || !intval(request, "generation", &generation) || generation <= 0)
         return 0;
     worker->generation = (uint64_t)generation;
-    worker->epoch = (uint64_t)epoch;
-    worker->control_revision = (uint64_t)control_revision;
     return 1;
 }
 static int parse_point_bindings(worker_t *worker, json_t *configuration)
@@ -455,13 +443,6 @@ static json_t *make_telegram_payload(const worker_t *worker, const avic_knx_cemi
         } else quality = "BAD_VALUE";
     } else quality = "UNSUPPORTED_DPT";
     json_object_set_new(payload, "source_ip", json_string(source_ip));
-    json_object_set_new(payload, "worker_id", json_string(worker->worker_id));
-    json_object_set_new(payload, "driver_instance_id", json_string(worker->driver_instance_id));
-    json_object_set_new(payload, "generation", json_integer((json_int_t)worker->generation));
-    json_object_set_new(payload, "epoch", json_integer((json_int_t)worker->epoch));
-    json_object_set_new(payload, "artifact_id", json_string(worker->artifact_id));
-    json_object_set_new(payload, "session_id", json_string(worker->session_id));
-    json_object_set_new(payload, "control_revision", json_integer((json_int_t)worker->control_revision));
     json_object_set_new(payload, "source_address", json_integer((json_int_t)cemi->source_address));
     json_object_set_new(payload, "destination_address", json_integer((json_int_t)cemi->destination_address));
     json_object_set_new(payload, "destination_is_group", json_boolean(cemi->destination_is_group != 0u));
