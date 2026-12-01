@@ -18,7 +18,8 @@ use crate::station_control_service::serve_one_control_stream;
 use crate::station_control_service::StationRuntimeControlClient;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Component, PathBuf};
@@ -72,13 +73,19 @@ impl StationControlUdsClient {
         })
     }
 
-    fn connect_checked(&self) -> io::Result<UnixStream> {
-        let stream = UnixStream::connect(&self.socket_path)?;
+    fn connect_checked(&self, deadline: Instant) -> io::Result<UnixStream> {
+        let stream = connect_unix_stream_until(&self.socket_path, deadline)?;
         let peer = peer_credentials(&stream)?;
         if !self.allowed_server_peers.contains(&peer) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "Station UDS server SO_PEERCRED identity is not allowlisted",
+            ));
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Station UDS control deadline exceeded during peer admission",
             ));
         }
         stream.set_nonblocking(true)?;
@@ -90,8 +97,10 @@ impl StationControlUdsClient {
         request: &ControlEnvelope,
         now_monotonic_ns: u64,
     ) -> io::Result<ControlEnvelope> {
-        let mut stream = self.connect_checked()?;
+        // One absolute deadline covers connect, OS peer verification, handshake,
+        // authenticated request and reply. Connect must never block outside it.
         let deadline = Instant::now() + self.request_timeout;
+        let mut stream = self.connect_checked(deadline)?;
         let mut io = DeadlineUnixStream {
             stream: &mut stream,
             deadline,
@@ -99,6 +108,118 @@ impl StationControlUdsClient {
         self.client
             .execute(&mut io, request, now_monotonic_ns, self.request_timeout)
     }
+}
+
+/// Establish a nonblocking AF_UNIX connection under the caller's absolute
+/// deadline. UnixStream::connect is intentionally avoided because it can block
+/// before the authenticated exchange's I/O deadline is installed.
+fn connect_unix_stream_until(path: &std::path::Path, deadline: Instant) -> io::Result<UnixStream> {
+    let path_bytes = path.as_os_str().as_bytes();
+    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    if path_bytes.is_empty() || path_bytes.len() >= address.sun_path.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Station UDS socket path is empty or exceeds sockaddr_un capacity",
+        ));
+    }
+    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    for (target, source) in address.sun_path.iter_mut().zip(path_bytes.iter().copied()) {
+        if source == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station UDS socket path contains an interior NUL",
+            ));
+        }
+        *target = source as libc::c_char;
+    }
+    let address_len = (std::mem::size_of::<libc::sa_family_t>() + path_bytes.len() + 1)
+        as libc::socklen_t;
+    let raw_fd = unsafe {
+        libc::socket(
+            libc::AF_UNIX,
+            libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+            0,
+        )
+    };
+    if raw_fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let owned = unsafe { std::os::fd::OwnedFd::from_raw_fd(raw_fd) };
+    let result = unsafe {
+        libc::connect(
+            owned.as_raw_fd(),
+            &address as *const libc::sockaddr_un as *const libc::sockaddr,
+            address_len,
+        )
+    };
+    if result != 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::EINPROGRESS) {
+            return Err(error);
+        }
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Station UDS connect deadline exceeded",
+                ));
+            }
+            let millis = remaining
+                .as_millis()
+                .saturating_add(1)
+                .min(i32::MAX as u128) as i32;
+            let mut descriptor = libc::pollfd {
+                fd: owned.as_raw_fd(),
+                events: libc::POLLOUT,
+                revents: 0,
+            };
+            let polled = unsafe { libc::poll(&mut descriptor, 1, millis) };
+            if polled == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Station UDS connect deadline exceeded",
+                ));
+            }
+            if polled < 0 {
+                let poll_error = io::Error::last_os_error();
+                if poll_error.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(poll_error);
+            }
+            if descriptor.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0
+                || descriptor.revents & libc::POLLOUT != 0
+            {
+                let mut socket_error: libc::c_int = 0;
+                let mut length = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+                if unsafe {
+                    libc::getsockopt(
+                        owned.as_raw_fd(),
+                        libc::SOL_SOCKET,
+                        libc::SO_ERROR,
+                        &mut socket_error as *mut _ as *mut libc::c_void,
+                        &mut length,
+                    )
+                } != 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                if socket_error != 0 {
+                    return Err(io::Error::from_raw_os_error(socket_error));
+                }
+                break;
+            }
+        }
+    }
+    if Instant::now() >= deadline {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Station UDS connect deadline exceeded",
+        ));
+    }
+    let fd = owned.into_raw_fd();
+    Ok(unsafe { UnixStream::from_raw_fd(fd) })
 }
 
 #[derive(Clone, Debug)]
@@ -647,7 +768,7 @@ mod tests {
         )
         .unwrap();
 
-        let error = uds_client.connect_checked().unwrap_err();
+        let error = uds_client.connect_checked(Instant::now() + Duration::from_secs(2)).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(accepted.join().unwrap(), 0);
         fs::remove_dir_all(base).unwrap();
