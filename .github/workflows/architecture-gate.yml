@@ -199,6 +199,47 @@ jobs:
           if "mqtt-paho-c-worker-linux:" not in mqtt_ci or "mqtt-paho-c-worker-windows:" not in mqtt_ci or "test_mqtt_c_worker_dev267.py" not in mqtt_ci:
               print("MQTT C Worker Linux/Windows broker acceptance jobs are missing")
               sys.exit(1)
+          required_core_worker_ci_markers = [
+              "c-libmodbus-worker-linux:",
+              "c-libmodbus-worker-windows:",
+              "c-libmodbus-worker-sanitizers:",
+              "bacnet-c-worker-build:",
+              "bacnet-c-worker-sanitizers:",
+              "bacnet_c_worker_ipc_negative_acceptance.py",
+              "test_c_modbus_worker_dev223.py",
+          ]
+          missing_core_worker_ci = [
+              marker for marker in required_core_worker_ci_markers
+              if marker not in mqtt_ci
+          ]
+          if missing_core_worker_ci:
+              print("Modbus/BACnet C Worker cross-platform and negative CI coverage is missing:")
+              print("\\n".join(f"- {item}" for item in missing_core_worker_ci))
+              sys.exit(1)
+
+          knx_ci_text = knx_ci_path.read_text(encoding="utf-8")
+          required_knx_ci_markers = [
+              "matrix.os: [ubuntu-latest, windows-2025]",
+              "KNX codec / ASan + UBSan",
+              "ctest --test-dir build/knx-c-worker",
+          ]
+          missing_knx_ci = [item for item in required_knx_ci_markers if item not in knx_ci_text]
+          if missing_knx_ci:
+              print("KNX C Worker must have Linux/Windows and sanitizer acceptance jobs:")
+              print("\\n".join(f"- {item}" for item in missing_knx_ci))
+              sys.exit(1)
+
+          snmp_ci_text = Path(".github/workflows/snmp-c-worker-ci.yml").read_text(encoding="utf-8")
+          required_snmp_ci_markers = [
+              "matrix.os: [ubuntu-latest, windows-2025]",
+              "sanitizers:",
+              "ctest --test-dir build/snmp-c-worker",
+          ]
+          missing_snmp_ci = [item for item in required_snmp_ci_markers if item not in snmp_ci_text]
+          if missing_snmp_ci:
+              print("SNMP C Worker must have Linux/Windows and sanitizer acceptance jobs:")
+              print("\\n".join(f"- {item}" for item in missing_snmp_ci))
+              sys.exit(1)
           if '"mqtt", "MQTT", "MQTT 3.1.1 / 5.0"' not in driver_catalog or "anonymous TCP" not in driver_catalog or "without TLS" not in driver_catalog:
               print("MQTT catalog must accurately disclose the current anonymous/no-TLS prototype")
               sys.exit(1)
