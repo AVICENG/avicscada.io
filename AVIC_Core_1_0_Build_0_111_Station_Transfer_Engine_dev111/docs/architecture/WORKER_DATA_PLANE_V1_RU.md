@@ -37,18 +37,18 @@
 | 1 HELLO | Worker → Runtime | Идентификация Worker при установлении канала; generation может быть 0 |
 | 2 READY | Worker → Runtime | Worker готов к передаче; generation обязателен |
 | 3 TELEMETRY_BATCH | Worker → Runtime | Пакет телеметрических samples; generation и sequence обязательны |
-| 4 HEARTBEAT | Worker → Runtime | Живость канала; generation и sequence обязательны |
+| 4 RESERVED | — | Зарезервировано; Worker Data Plane v1 обязан отклонять kind 4 |
 | 5 ACK | Runtime → Worker | Подтверждение конкретного correlation_id |
 | 6 NACK | Runtime → Worker | Отказ конкретного запроса/кадра с correlation_id |
 
-ACK означает только подтверждение конкретной стадии протокола, которую определит payload/status contract. Он не означает, что физическое устройство выполнило команду, что точка прочитана обратно или что процессное состояние достигнуто. Команды и ACK/Readback для физического управления будут определены отдельно через Command Engine / OWN.
+Process heartbeat не передаётся по Worker Data Plane: единственный владелец process heartbeat/watchdog — Rust Supervisor через Host Control. Data Plane health наблюдается по аутентифицированным соединениям, telemetry admission и freshness конкретных точек; эти сигналы не заменяют процессный watchdog. Kind 4 зарезервирован и отклоняется одинаково в Rust и C SDK.\n\nACK означает только подтверждение конкретной стадии протокола, которую определит payload/status contract. Он не означает, что физическое устройство выполнило команду, что точка прочитана обратно или что процессное состояние достигнуто. Команды и ACK/Readback для физического управления будут определены отдельно через Command Engine / OWN.
 
 ## 4. Generation, sequence, identity
 
 - Worker ID должен совпасть с доверенной записью Registry и ожидаемым station binding; строка в frame не создаёт доверие.
 - Все сообщения, кроме начального HELLO, должны иметь ненулевой station_generation.
 - Generation должен совпасть с активным разрешённым поколением Worker/Station; старое поколение отвергается.
-- TELEMETRY_BATCH и HEARTBEAT имеют ненулевой sequence. Приёмная сторона должна проверять монотонность sequence в пределах канала/generation и отдельно учитывать gaps/duplicates.
+- Только TELEMETRY_BATCH имеет ненулевой frame sequence в Data Plane v1. Приёмная сторона проверяет монотонность в пределах Worker/generation и отдельно учитывает gaps/duplicates.
 - Перезапуск Worker или смена владельца требует нового generation; старый процесс не должен быть способен публиковать данные с новым generation только изменив поле в пакете. Выдача/привязка generation — ответственность доверенного runtime/session handshake, не самого C Worker.
 - correlation_id связывает ACK/NACK с запросом; он не заменяет sequence и generation.
 
@@ -161,7 +161,7 @@ Windows Named Pipe transport с проверкой TokenUser/ACL остаётс�
 - sequence обязан строго возрастать; duplicate/out-of-order отклоняются;
 - sequence gap не скрывается: кадр принимается с явным `SequenceGap { first_missing, last_missing }` для диагностики потери данных;
 - переход на новое generation разрешён только строго вверх и сбрасывает sequence; кадры предыдущего поколения остаются fenced out;
-- Linux UDS принимает в этом срезе только TELEMETRY_BATCH и HEARTBEAT, не handshake/control kinds.
+- Linux UDS принимает в этом срезе только TELEMETRY_BATCH, не handshake/control kinds и не зарезервированный kind 4.
 
 Тесты worker_session проверяют монотонность, gap, replay, identity, stale generation и reset. UDS integration test проверяет replay rejection между разными соединениями. Это защищает один Worker session; durable session journal, replay persistence после Host restart и sequence reconciliation с Worker registry ещё не реализованы.
 ## 12. Typed telemetry payload codec and canonical quality mapping
