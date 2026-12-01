@@ -680,6 +680,48 @@ mod tests {
     }
 
     #[test]
+    fn scanner_validates_record_header_before_bounded_allocation() {
+        let encoded = encode_ingress_record(&record(1)).unwrap();
+        let mut header = [0u8; INGRESS_JOURNAL_HEADER_SIZE];
+        header.copy_from_slice(&encoded[..INGRESS_JOURNAL_HEADER_SIZE]);
+        assert_eq!(
+            validated_record_total_len(&header).unwrap(),
+            encoded.len()
+        );
+
+        let mut invalid = header;
+        invalid[16..20].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(matches!(
+            validated_record_total_len(&invalid),
+            Err(IngressJournalCodecError::RecordTooLarge(_))
+        ));
+
+        let mut invalid = header;
+        invalid[52..54].copy_from_slice(&0u16.to_be_bytes());
+        assert!(matches!(
+            validated_record_total_len(&invalid),
+            Err(IngressJournalCodecError::InvalidIdentity("station_id"))
+        ));
+
+        let mut invalid = header;
+        invalid[60..64].copy_from_slice(
+            &((super::super::ingress_journal::INGRESS_JOURNAL_MAX_PAYLOAD_BYTES as u32) + 1)
+                .to_be_bytes(),
+        );
+        assert!(matches!(
+            validated_record_total_len(&invalid),
+            Err(IngressJournalCodecError::PayloadTooLarge(_))
+        ));
+
+        let mut invalid = header;
+        invalid[64..68].copy_from_slice(&1u32.to_be_bytes());
+        assert!(matches!(
+            validated_record_total_len(&invalid),
+            Err(IngressJournalCodecError::UnsupportedFlags(1))
+        ));
+    }
+
+    #[test]
     fn creates_appends_and_recovers_after_reopen() {
         let d = dir();
         let p = d.join("station.wal");
