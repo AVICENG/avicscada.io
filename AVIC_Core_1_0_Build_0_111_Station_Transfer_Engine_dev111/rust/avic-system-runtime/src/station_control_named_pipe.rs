@@ -8,10 +8,7 @@
 #![cfg(windows)]
 
 use crate::control_protocol::write_control_stream_frame;
-use crate::session_auth::SessionReplayGuard;
-use crate::station_control_handshake::{
-    serve_authenticated_control_stream, StationControlCredentialProvider,
-};
+use crate::station_control_handshake::StationControlAdmission;
 #[cfg(test)]
 use crate::control_protocol::read_control_stream_frame;
 use crate::station_control_service::StationRuntimeControlClient;
@@ -162,8 +159,7 @@ impl StationControlNamedPipeServer {
     pub fn run(
         mut self,
         client: StationRuntimeControlClient,
-        credentials: Arc<dyn StationControlCredentialProvider>,
-        replay_guard: Arc<Mutex<SessionReplayGuard>>,
+        admission: Arc<StationControlAdmission>,
         shutdown: Arc<AtomicBool>,
     ) -> io::Result<()> {
         let shutdown_event = create_event()?;
@@ -191,8 +187,7 @@ impl StationControlNamedPipeServer {
             };
             let worker_config = self.config.clone();
             let worker_client = client.clone();
-            let worker_credentials = Arc::clone(&credentials);
-            let worker_replay_guard = Arc::clone(&replay_guard);
+            let worker_admission = Arc::clone(&admission);
             let worker_shutdown = Arc::clone(&shutdown);
             let worker_failure = failure_tx.clone();
             let handle = thread::Builder::new()
@@ -202,8 +197,7 @@ impl StationControlNamedPipeServer {
                         pipe,
                         worker_config,
                         worker_client,
-                        worker_credentials,
-                        worker_replay_guard,
+                        worker_admission,
                         shutdown_handle as HANDLE,
                         worker_shutdown.as_ref(),
                     ) {
@@ -401,8 +395,7 @@ fn connection_worker_authenticated(
     pipe: OwnedHandle,
     config: StationControlNamedPipeConfig,
     client: StationRuntimeControlClient,
-    credentials: Arc<dyn StationControlCredentialProvider>,
-    replay_guard: Arc<Mutex<SessionReplayGuard>>,
+    admission: Arc<StationControlAdmission>,
     shutdown_event: HANDLE,
     shutdown: &AtomicBool,
 ) -> io::Result<()> {
@@ -423,8 +416,7 @@ fn connection_worker_authenticated(
             pipe_handle,
             shutdown_event,
             &client,
-            credentials.as_ref(),
-            &replay_guard,
+            &admission,
             &config.allowed_client_sids,
             config.request_timeout,
         ) {
@@ -507,8 +499,7 @@ fn serve_authenticated_one_request(
     pipe: HANDLE,
     shutdown_event: HANDLE,
     client: &StationRuntimeControlClient,
-    credentials: &dyn StationControlCredentialProvider,
-    replay_guard: &Arc<Mutex<SessionReplayGuard>>,
+    admission: &StationControlAdmission,
     allowed_client_sids: &[String],
     timeout: Duration,
 ) -> io::Result<()> {
@@ -530,13 +521,7 @@ fn serve_authenticated_one_request(
     }
 
     let mut io = PipeDeadlineIo { pipe, shutdown_event, deadline };
-    serve_authenticated_control_stream(
-        &mut io,
-        client,
-        credentials,
-        replay_guard,
-        timeout,
-    )
+    admission.serve(&mut io, client, timeout)
 }
 
 #[cfg(test)]
