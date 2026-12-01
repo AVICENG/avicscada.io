@@ -181,30 +181,31 @@ jobs:
           worker_stop_specs = {
               "Modbus": (
                   Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker/src/main.c"),
-                  "valid_stop_payload",
+                  "valid_stop_payload", "validate_v1_request",
               ),
               "BACnet": (
                   Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/src/main.c"),
-                  "valid_stop_payload",
+                  "valid_stop_payload", "validate_v1_request",
               ),
               "KNX": (
                   Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker/src/main.c"),
-                  "valid_stop_payload",
+                  "valid_stop_payload", "validate_v1_request",
               ),
               "MQTT": (
                   Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker/src/main.c"),
-                  "valid_stop_payload",
+                  "valid_stop_payload", "validate_v1_request",
               ),
-              "SNMP": (snmp_worker_root / "src/main.c", "exact_stop_payload"),
+              "SNMP": (snmp_worker_root / "src/main.c", "exact_stop_payload", "validate_envelope"),
           }
-          for worker_name, (worker_path, validator_name) in worker_stop_specs.items():
+          for worker_name, (worker_path, stop_validator, envelope_validator) in worker_stop_specs.items():
               if not worker_path.is_file():
                   print(f"{worker_name} C Worker STOP implementation is missing: {worker_path}")
                   sys.exit(1)
               worker_source = worker_path.read_text(encoding="utf-8")
-              for marker in (validator_name, '"stop_ack"', "STOP_ACK_REQUIRED", "lifecycle_attempt_id"):
+              for marker in (stop_validator, envelope_validator, "valid_utc_timestamp",
+                             '"stop_ack"', "STOP_ACK_REQUIRED", "lifecycle_attempt_id"):
                   if marker not in worker_source:
-                      print(f"{worker_name} C Worker STOP v1 contract is incomplete: missing {marker}")
+                      print(f"{worker_name} C Worker IPC/STOP v1 contract is incomplete: missing {marker}")
                       sys.exit(1)
               if worker_name == "MQTT" and "stop_event_writer" not in worker_source:
                   print("MQTT STOP must quiesce its asynchronous event writer before STOP_ACK")
