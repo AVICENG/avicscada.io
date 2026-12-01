@@ -140,3 +140,17 @@ POSIX EINTR больше не маскируется под timeout: exchange в
 - SNMP UDP transport транзитивно линкуется с `c-ares::cares`, Windows/Linux используют один и тот же pinned source и target contract.
 
 CMake linkage пока является dependency integration, а не заменой синхронного `getaddrinfo()`: production resolver API, event-loop ownership, cancellation lifetime и Generation/Epoch fencing ещё не реализованы. FetchContent требует доступ к GitHub release URL на configure time; CI должен проверить реальное извлечение архива, SHA-256, сборку и link на Ubuntu и Windows. До exact-head CI PASS статус только IMPLEMENTED / CI-PENDING.
+
+
+## DEV369B — resolver lifecycle guard (не DNS transport)
+
+Добавлен отдельный одно-владельческий C-модуль `snmp_resolver_guard.c/.h`:
+- один активный запрос на guard; request ID, Generation, Epoch и абсолютный monotonic deadline фиксируются в token;
+- `cancel()` и смена Generation/Epoch закрывают приём результата, но не освобождают callback context и не разрешают повторное использование слота до callback drain;
+- поздний callback после cancel/fence получает CANCELLED; callback по истёкшему deadline получает LATE; повторный callback отвергается;
+- зависший запрос остаётся BUSY; принудительное очищение допускается только после уничтожения c-ares channel и доказанного quiescence callback-ов через отдельный shutdown API;
+- API single-owner-thread: никаких внутренних mutex, скрытых потоков или DNS вызовов.
+
+CTest `snmp-resolver-lifecycle-guard` моделирует cancel без callback (hang), callback после cancel, поздний callback после Generation/Epoch fence, deadline, duplicate callback и повторный admission. Это fault-injection уровня lifecycle contract, не интеграционный тест c-ares.
+
+**Ограничение:** guard пока не вызывает `ares_getaddrinfo()`, не владеет c-ares channel/event loop и не заменяет синхронный `getaddrinfo()` в `snmp_udp.c`. Реальный DNS resolver, c-ares cancellation callback ordering, socket/event loop и shutdown/reap должны быть следующим отдельным шагом. Не считать DEV369B production resolver.
