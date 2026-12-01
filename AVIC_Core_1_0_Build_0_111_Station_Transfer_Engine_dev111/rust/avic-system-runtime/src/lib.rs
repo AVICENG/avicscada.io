@@ -1856,11 +1856,14 @@ impl WorkerSupervisor {
             let ready = worker.started
                 && worker.lifecycle_state == WorkerLifecycleState::Ready
                 && worker.startup_phase == StartupPhase::Complete;
+            // A failed identity read is carried into the fail-closed path below;
+            // it must not return early and leave a live child in Stopping.
             let identity = if ready {
                 worker.child.process_identity().ok()
             } else {
                 None
             };
+            let sequence = worker.outbound_sequence.checked_add(1);
             if worker.lifecycle_state != WorkerLifecycleState::Stopping
                 && worker.lifecycle_state != WorkerLifecycleState::Stopped
             {
@@ -1870,75 +1873,89 @@ impl WorkerSupervisor {
                 ready,
                 worker.spec.expected_scope.clone(),
                 worker.generation.value(),
-                worker.outbound_sequence.checked_add(1).ok_or_else(|| {
-                    SupervisorError::Ipc("Worker STOP sequence exhausted".to_owned())
-                })?,
+                sequence,
                 identity,
             )
         };
+
         let deadline = Instant::now() + STOP_GRACE_TIMEOUT;
         let mut ack_valid = false;
-        // A READY process whose retained-handle identity cannot be measured is
-        // isolated immediately; never send STOP to an identity we cannot bind.
-        let mut protocol_violation = ready && process_identity.is_none();
+        // Missing process identity or exhausted IPC sequence is a local
+        // integrity failure: isolate immediately rather than send an unbound STOP.
+        let mut protocol_violation = ready && (process_identity.is_none() || sequence.is_none());
 
         if ready {
-            if let Some(identity) = process_identity.clone() {
-            let stop_correlation_id = random_uuid()?;
-            let lifecycle_attempt_id = random_uuid()?;
-            let stop_request = WorkerStopRequest {
-                worker_id: scope.worker_id.clone(),
-                generation,
-                stop_correlation_id: stop_correlation_id.clone(),
-                lifecycle_attempt_id: lifecycle_attempt_id.clone(),
-                process_identity: identity.clone(),
-                stop_grace_deadline: deadline,
-            };
-            let envelope = serde_json::json!({
-                "contract":"avic.driver.ipc", "version":1, "message_id":stop_correlation_id,
-                "kind":"stop", "installation_id":scope.installation_id,
-                "project_id":scope.project_id, "station_id":scope.station_id,
-                "driver_instance_id":scope.driver_instance_id, "worker_id":scope.worker_id,
-                "generation":generation, "sequence":sequence, "sent_at":utc_rfc3339_now(),
-                "correlation_id":null,
-                "payload":{"stop_version":1,"lifecycle_attempt_id":lifecycle_attempt_id}
-            });
-            let body = serde_json::to_vec(&envelope).map_err(|error| {
-                SupervisorError::Ipc(format!("STOP request serialization failed: {error}"))
-            })?;
-            match self.enqueue_frame(id, &body, STOP_GRACE_TIMEOUT) {
-                Ok(receipt) => match receipt.result.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                    Ok(Ok(())) => {
-                        if let Some(worker) = self.workers.get_mut(id) {
-                            match worker.await_stop_ack(&stop_request) {
-                                Ok(Some(ack)) => {
-                                    // If the process is still live, re-measure it from
-                                    // the retained OS handle. If it has exited, the
-                                    // response was read from this launch's private stdout
-                                    // pipe and the retained child handle is still unreaped.
-                                    let observed_identity = match worker.child.try_wait().map_err(SupervisorError::Wait)? {
-                                        Some(_) => Some(identity.clone()),
-                                        None => worker.child.process_identity().ok(),
-                                    };
-                                    ack_valid = observed_identity.as_ref().is_some_and(|observed| {
-                                        ack.validate_stop_ack_identity(&stop_request, observed)
-                                    });
-                                    if !ack_valid {
-                                        // A present but stale, malformed or wrong-process ACK
-                                        // is a protocol/security violation, not an ordinary timeout.
-                                        protocol_violation = true;
-                                    }
-                                }
-                                Ok(None) => {}
-                                Err(SupervisorError::DeadlineExceeded) => {}
-                                Err(_) => protocol_violation = true,
+            if let (Some(identity), Some(sequence)) = (process_identity.clone(), sequence) {
+                match (random_uuid(), random_uuid()) {
+                    (Ok(stop_correlation_id), Ok(lifecycle_attempt_id)) => {
+                        let stop_request = WorkerStopRequest {
+                            worker_id: scope.worker_id.clone(),
+                            generation,
+                            stop_correlation_id: stop_correlation_id.clone(),
+                            lifecycle_attempt_id: lifecycle_attempt_id.clone(),
+                            process_identity: identity.clone(),
+                            stop_grace_deadline: deadline,
+                        };
+                        let envelope = serde_json::json!({
+                            "contract":"avic.driver.ipc", "version":1,
+                            "message_id":stop_correlation_id, "kind":"stop",
+                            "installation_id":scope.installation_id,
+                            "project_id":scope.project_id, "station_id":scope.station_id,
+                            "driver_instance_id":scope.driver_instance_id,
+                            "worker_id":scope.worker_id, "generation":generation,
+                            "sequence":sequence, "sent_at":utc_rfc3339_now(),
+                            "correlation_id":null,
+                            "payload":{
+                                "stop_version":1,
+                                "lifecycle_attempt_id":lifecycle_attempt_id
                             }
+                        });
+                        match serde_json::to_vec(&envelope) {
+                            Ok(body) => match self.enqueue_frame(id, &body, STOP_GRACE_TIMEOUT) {
+                                Ok(receipt) => match receipt.result.recv_timeout(
+                                    deadline.saturating_duration_since(Instant::now())
+                                ) {
+                                    Ok(Ok(())) => {
+                                        if let Some(worker) = self.workers.get_mut(id) {
+                                            match worker.await_stop_ack(&stop_request) {
+                                                Ok(Some(ack)) => {
+                                                    // If the child exited, its private stdout
+                                                    // pipe and retained process handle still bind
+                                                    // this ACK to the original launch.
+                                                    let observed_identity = match worker.child.try_wait() {
+                                                        Ok(Some(_)) => Some(identity.clone()),
+                                                        Ok(None) => worker.child.process_identity().ok(),
+                                                        Err(_) => {
+                                                            protocol_violation = true;
+                                                            None
+                                                        }
+                                                    };
+                                                    ack_valid = observed_identity.as_ref().is_some_and(|observed| {
+                                                        ack.validate_stop_ack_identity(&stop_request, observed)
+                                                    });
+                                                    if !ack_valid {
+                                                        // A present but stale, malformed or
+                                                        // wrong-process ACK is a security fault.
+                                                        protocol_violation = true;
+                                                    }
+                                                }
+                                                Ok(None) => {}
+                                                Err(SupervisorError::DeadlineExceeded) => {}
+                                                Err(_) => protocol_violation = true,
+                                            }
+                                        } else {
+                                            protocol_violation = true;
+                                        }
+                                    }
+                                    Ok(Err(_)) | Err(_) => {}
+                                },
+                                Err(_) => {}
+                            },
+                            Err(_) => protocol_violation = true,
                         }
                     }
-                    Ok(Err(_)) | Err(_) => {}
-                },
-                Err(_) => {}
-            }
+                    _ => protocol_violation = true,
+                }
             } else {
                 protocol_violation = true;
             }
@@ -1949,14 +1966,31 @@ impl WorkerSupervisor {
             .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
         let exited_within_grace = if !protocol_violation {
-            worker.wait_for_process_exit_until(deadline)?
+            match worker.wait_for_process_exit_until(deadline) {
+                Ok(exited) => exited,
+                Err(_) => {
+                    protocol_violation = true;
+                    false
+                }
+            }
         } else {
             false
         };
-        let process_exited = worker.child.try_wait().map_err(SupervisorError::Wait)?.is_some();
-        let deadline_forced = force_terminate_after_deadline(Instant::now(), deadline, process_exited);
-        if ack_valid && exited_within_grace {
-            worker.last_exit = worker.child.try_wait().map_err(SupervisorError::Wait)?;
+        let exit_status = match worker.child.try_wait() {
+            Ok(status) => status,
+            Err(_) => {
+                protocol_violation = true;
+                None
+            }
+        };
+        let process_exited = exit_status.is_some();
+        if let Some(status) = exit_status {
+            worker.last_exit = Some(status);
+        }
+        let deadline_forced = force_terminate_after_deadline(
+            Instant::now(), deadline, process_exited,
+        );
+        if ack_valid && exited_within_grace && !protocol_violation {
             worker.force_stop(WorkerStopOutcome::GracefulAckAndExit)?;
         } else {
             let outcome = if protocol_violation {
