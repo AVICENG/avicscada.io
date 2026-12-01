@@ -18,7 +18,7 @@ const HEADER_BYTES: usize = 12;
 pub const MAX_HANDSHAKE_FRAME_BYTES: usize = 4096;
 const NONCE_BYTES: usize = 32;
 const PROOF_BYTES: usize = 32;
-const CONFIRM_DOMAIN: &[u8] = b"AVIC/CONTROL-SESSION/V1/CONFIRM";
+const CONFIRM_DOMAIN: &[u8] = b"AVIC/CONTROL-SESSION/V2/CONFIRM";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
