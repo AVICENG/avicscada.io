@@ -380,7 +380,6 @@ avic_knx_status avic_knx_dpt9_decode(const uint8_t *tpdu, size_t length, float *
     sign = (raw & 0x8000u) ? -1 : 1;
     exponent = (raw >> 11) & 0x0Fu;
     mantissa = raw & 0x07FFu;
-    if ((mantissa & 0x0400) != 0) mantissa -= 2048;
     result = (float)(sign * (int)(mantissa * (1 << exponent))) / 100.0f;
     if (!isfinite(result)) return AVIC_KNX_VALUE_OUT_OF_RANGE;
     *value = result;
