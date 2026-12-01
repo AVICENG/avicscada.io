@@ -833,6 +833,12 @@ jobs:
                       depth -= 1
                       if depth == 0: return source_text[opening:offset + 1]
               return ""
+          force_stop_body = rust_fn_body(supervisor_text, "fn force_stop(")
+          if "ForcedOnProtocolViolation" not in force_stop_body or "WorkerLifecycleState::Quarantined" not in force_stop_body:
+              missing_runtime_source.append("lib.rs: STOP protocol violations must terminate, reap and transition Worker to Quarantined")
+          lifecycle_text = (runtime_root / "src/lifecycle.rs").read_text(encoding="utf-8", errors="replace")
+          if "(Stopping, Quarantined)" not in lifecycle_text:
+              missing_runtime_source.append("lifecycle.rs: STOPPING -> QUARANTINED transition is required for protocol violations")
           linux_stop_body = rust_fn_body(supervisor_text, "pub fn stop_with_worker_data_plane(")
           if not linux_stop_body or linux_stop_body.find("manager.deactivate(id)") < 0 or linux_stop_body.find("self.stop(id)") < 0 or linux_stop_body.find("manager.deactivate(id)") > linux_stop_body.find("self.stop(id)"):
               missing_runtime_source.append("Linux stop_with_worker_data_plane must deactivate UDS ingress before stopping Worker")
