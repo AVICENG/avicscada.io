@@ -730,8 +730,12 @@ mod tests {
         let supervisor_key = pending.accept_confirm(confirm).unwrap();
 
         let frame = b"same authenticated control message";
-        let mac = supervisor_key.authenticate_frame(SessionDirection::SupervisorToRuntime, frame).unwrap();
-        assert!(runtime_key.verify_frame_mac(SessionDirection::SupervisorToRuntime, frame, &mac).unwrap());
+        let mac = supervisor_key
+            .authenticate_frame(SessionDirection::SupervisorToRuntime, frame)
+            .unwrap();
+        assert!(runtime_key
+            .verify_frame_mac(SessionDirection::SupervisorToRuntime, frame, &mac)
+            .unwrap());
     }
 
     #[test]
