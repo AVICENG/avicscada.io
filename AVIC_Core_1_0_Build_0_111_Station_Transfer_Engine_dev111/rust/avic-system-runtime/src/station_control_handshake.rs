@@ -27,6 +27,9 @@ use zeroize::Zeroize;
 /// platform credential provider. The key is wiped when this value is dropped.
 pub struct StationControlCredential {
     pub expected_context: SessionContext,
+    /// Current durable epoch reported by the trusted Supervisor owner, never
+    /// copied from the untrusted Hello context.
+    pub supervisor_epoch: u64,
     pub capability_digest: [u8; 32],
     secret: Vec<u8>,
 }
@@ -34,10 +37,11 @@ pub struct StationControlCredential {
 impl StationControlCredential {
     pub fn new(
         expected_context: SessionContext,
+        supervisor_epoch: u64,
         capability_digest: [u8; 32],
         secret: Vec<u8>,
     ) -> Self {
-        Self { expected_context, capability_digest, secret }
+        Self { expected_context, supervisor_epoch, capability_digest, secret }
     }
 
     fn take_secret(&mut self) -> Vec<u8> {
@@ -54,7 +58,9 @@ impl Drop for StationControlCredential {
 
 /// Implementations must resolve only provisioned key IDs and authorize the
 /// complete Station/Worker/Driver/Artifact/Generation/Epoch/Session/revision
-/// tuple. Returning a caller-supplied context without policy validation is
+/// tuple. The epoch must come from the live Supervisor owner, whose value is
+/// backed by SupervisorEpochLock's durable journal; never echo the requested
+/// epoch. Returning a caller-supplied context without policy validation is
 /// not a trusted implementation.
 pub trait StationControlCredentialProvider: Send + Sync {
     fn resolve(
@@ -125,12 +131,15 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
     let mut credential = credentials
         .resolve(&hello.key_id, &hello.context)
         .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "control credential unavailable"))?;
-    if credential.expected_context != hello.context
+    if credential.supervisor_epoch == 0
+        || hello.context.epoch != credential.supervisor_epoch
+        || credential.expected_context.epoch != credential.supervisor_epoch
+        || credential.expected_context != hello.context
         || credential.capability_digest.iter().all(|byte| *byte == 0)
     {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "Supervisor session scope or capability digest is not authorized",
+            "Supervisor epoch, session scope or capability digest is not authorized",
         ));
     }
 
