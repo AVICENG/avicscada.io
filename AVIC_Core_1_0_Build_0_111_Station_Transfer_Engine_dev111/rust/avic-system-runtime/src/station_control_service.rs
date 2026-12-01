@@ -10,11 +10,41 @@ use crate::station_runtime::{
 };
 use std::io;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 pub const STATION_CONTROL_QUEUE_CAPACITY: usize = 128;
 pub const DEFAULT_CONTROL_REPLY_TTL_NS: u64 = 2_000_000_000;
+
+/// Shared monotonic time base for leases, point freshness, Startup Grace and
+/// Control IPC. All Runtime subsystems in one Station must receive this handle.
+#[derive(Clone, Debug)]
+pub struct StationMonotonicClock {
+    origin: Arc<Instant>,
+}
+
+impl StationMonotonicClock {
+    pub fn new() -> Self {
+        Self {
+            origin: Arc::new(Instant::now()),
+        }
+    }
+
+    pub fn now_ns(&self) -> u64 {
+        u64::try_from(self.origin.elapsed().as_nanos()).unwrap_or(u64::MAX)
+    }
+
+    pub fn now_ms(&self) -> u64 {
+        self.now_ns() / 1_000_000
+    }
+}
+
+impl Default for StationMonotonicClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 enum Command {
     Apply {
@@ -28,6 +58,7 @@ enum Command {
 #[derive(Clone)]
 pub struct StationRuntimeControlClient {
     sender: SyncSender<Command>,
+    clock: StationMonotonicClock,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -46,6 +77,12 @@ impl From<RuntimeControlError> for StationControlServiceError {
 }
 
 impl StationRuntimeControlClient {
+    /// Obtain the exact monotonic clock shared by control, telemetry and Runtime
+    /// policy consumers. Do not construct independent time origins per subsystem.
+    pub fn monotonic_clock(&self) -> StationMonotonicClock {
+        self.clock.clone()
+    }
+
     /// Submit one candidate frame to the single Runtime owner. A timed-out
     /// request may still finish, so retry the exact same frame/message ID.
     pub fn submit(
@@ -85,7 +122,10 @@ pub struct StationRuntimeControlService {
 impl StationRuntimeControlService {
     /// Transfer exclusive mutable ownership of a started StationRuntime to its
     /// dedicated control thread. The queue is count- and frame-size-bounded.
-    pub fn start(runtime: StationRuntime) -> io::Result<Self> {
+    pub fn start(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+    ) -> io::Result<Self> {
         if runtime.state() != StationRuntimeState::Running {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -95,9 +135,9 @@ impl StationRuntimeControlService {
         let (sender, receiver) = mpsc::sync_channel(STATION_CONTROL_QUEUE_CAPACITY);
         let join = thread::Builder::new()
             .name("avic-station-runtime-control".to_owned())
-            .spawn(move || run_owner(runtime, receiver))?;
+                    .spawn(move || run_owner(runtime, receiver, clock.clone()))?;
         Ok(Self {
-            client: StationRuntimeControlClient { sender },
+            client: StationRuntimeControlClient { sender, clock },
             join: Some(join),
         })
     }
@@ -124,8 +164,11 @@ impl Drop for StationRuntimeControlService {
     }
 }
 
-fn run_owner(mut runtime: StationRuntime, receiver: Receiver<Command>) {
-    let monotonic_origin = Instant::now();
+fn run_owner(
+    mut runtime: StationRuntime,
+    receiver: Receiver<Command>,
+    clock: StationMonotonicClock,
+) {
     while let Ok(command) = receiver.recv() {
         match command {
             Command::Apply {
@@ -133,9 +176,8 @@ fn run_owner(mut runtime: StationRuntime, receiver: Receiver<Command>) {
                 frame,
                 response,
             } => {
-                let now_monotonic_ns =
-                    u64::try_from(monotonic_origin.elapsed().as_nanos()).unwrap_or(u64::MAX);
-                let now_monotonic_ms = now_monotonic_ns / 1_000_000;
+                let now_monotonic_ns = clock.now_ns();
+                let now_monotonic_ms = clock.now_ms();
                 let result = runtime.apply_supervisor_control_frame_with_reply(
                     &session_id,
                     &frame,
@@ -197,7 +239,8 @@ mod tests {
             .unwrap();
         runtime.start().unwrap();
 
-        let service = StationRuntimeControlService::start(runtime).unwrap();
+        let clock = StationMonotonicClock::new();
+        let service = StationRuntimeControlService::start(runtime, clock.clone()).unwrap();
         let client = service.client();
         let request = ControlEnvelope {
             message_type: ControlMessageType::PrepareBinding,
