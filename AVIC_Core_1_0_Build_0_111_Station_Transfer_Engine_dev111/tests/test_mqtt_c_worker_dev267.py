@@ -270,15 +270,17 @@ def test_mqtt_paho_c_worker_reconnects_and_resubscribes(tmp_path):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    broker = _start_local_mosquitto(tmp_path, port)
+    ca_file, cert_file, key_file = _make_tls_material(tmp_path)
+    broker = _start_local_mosquitto(tmp_path, port, ca_file, cert_file, key_file)
     runtime = _PointRuntime()
     adapter = MqttCWorkerPointAdapter(
         worker_command=[str(_worker())],
         core=SimpleNamespace(point_runtime=runtime),
         driver_instance_id="driver-ci-reconnect",
         config={
-            "host": "127.0.0.1", "port": port, "keepalive": 30,
+            "host": "localhost", "port": port, "keepalive": 30,
             "client_id": f"avic-ci-{uuid4().hex[:12]}", "protocol": "3.1.1",
+            "tls_ca_certs": str(ca_file),
         },
         bindings=[
             MqttPointBinding(
@@ -306,7 +308,7 @@ def test_mqtt_paho_c_worker_reconnects_and_resubscribes(tmp_path):
             time.sleep(0.05)
         assert not adapter.diagnostics()["connected"], "connection-loss callback was not observed"
 
-        replacement = _start_local_mosquitto(tmp_path, port)
+        replacement = _start_local_mosquitto(tmp_path, port, ca_file, cert_file, key_file)
         deadline = time.monotonic() + 25
         while time.monotonic() < deadline and not adapter.diagnostics()["connected"]:
             time.sleep(0.1)
@@ -314,7 +316,7 @@ def test_mqtt_paho_c_worker_reconnects_and_resubscribes(tmp_path):
         time.sleep(0.5)  # allow the resubscribe request to be acknowledged
 
         subprocess.run(
-            [publisher, "-h", "127.0.0.1", "-p", str(port),
+            [publisher, "-h", "localhost", "-p", str(port), "--cafile", str(ca_file),
              "-t", "avic/ci/reconnect", "-q", "1", "-m", '{"value":42.5}'],
             check=True, timeout=5, capture_output=True,
         )
