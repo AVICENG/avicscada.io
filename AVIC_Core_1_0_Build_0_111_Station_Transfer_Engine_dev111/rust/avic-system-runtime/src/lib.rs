@@ -296,6 +296,8 @@ pub enum WorkerStopOutcome {
     AlreadyExited,
     /// Process exited without returning the required correlated STOP acknowledgement.
     ExitedWithoutAck,
+    /// Worker acknowledged STOP but exited only after the grace deadline.
+    ExitedAfterDeadline,
 }
 
 #[derive(Debug)]
@@ -367,13 +369,8 @@ impl WorkerStopAck {
     }
 }
 
-fn force_terminate_after_deadline(
-    now: Instant,
-    deadline: Instant,
-    ack_valid: bool,
-    process_exited: bool,
-) -> bool {
-    now >= deadline && !(ack_valid && process_exited)
+fn force_terminate_after_deadline(now: Instant, deadline: Instant, process_exited: bool) -> bool {
+    now >= deadline && !process_exited
 }
 
 struct OutboundFrame {
@@ -966,6 +963,7 @@ impl ManagedWorker {
         request: &WorkerStopRequest,
     ) -> Result<Option<WorkerStopAck>, SupervisorError> {
         let mut deferred = VecDeque::new();
+        let mut deferred_bytes = 0usize;
         loop {
             while let Some(frame) = self.take_dispatched_frame() {
                 let envelope = IpcEnvelope::parse(&frame).map_err(SupervisorError::Ipc)?;
@@ -974,7 +972,12 @@ impl ManagedWorker {
                     self.restore_deferred_inbound(deferred);
                     return Ok(Some(ack));
                 }
+                deferred_bytes = deferred_bytes.saturating_add(frame.len());
                 deferred.push_back(frame);
+                if deferred.len() > INBOUND_MAILBOX_CAPACITY || deferred_bytes > INBOUND_MAILBOX_MAX_BYTES {
+                    self.restore_deferred_inbound(deferred);
+                    return Err(SupervisorError::QueueFull);
+                }
             }
             let now = Instant::now();
             if now >= request.stop_grace_deadline {
@@ -1804,8 +1807,13 @@ impl WorkerSupervisor {
                 .get_mut(id)
                 .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
             if worker.stopped {
+                let state = if worker.lifecycle_state == WorkerLifecycleState::Quarantined {
+                    WorkerState::Quarantined
+                } else {
+                    WorkerState::Stopped
+                };
                 return Ok(status_from(
-                    id, WorkerState::Stopped, None, worker.restart_count, worker.last_exit,
+                    id, state, None, worker.restart_count, worker.last_exit,
                 ));
             }
             let exit = worker.child.try_wait().map_err(SupervisorError::Wait)?;
@@ -1903,33 +1911,44 @@ impl WorkerSupervisor {
             .workers
             .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
-        if !protocol_violation && Instant::now() < deadline {
-            let _ = worker.wait_for_process_exit_until(deadline)?;
-        }
+        let exited_within_grace = if !protocol_violation {
+            worker.wait_for_process_exit_until(deadline)?
+        } else {
+            false
+        };
         let process_exited = worker.child.try_wait().map_err(SupervisorError::Wait)?.is_some();
-        let deadline_forced = force_terminate_after_deadline(Instant::now(), deadline, ack_valid, process_exited);
-        if ack_valid && process_exited && !deadline_forced {
+        let deadline_forced = force_terminate_after_deadline(Instant::now(), deadline, process_exited);
+        if ack_valid && exited_within_grace {
             worker.last_exit = worker.child.try_wait().map_err(SupervisorError::Wait)?;
             worker.force_stop(WorkerStopOutcome::GracefulAckAndExit)?;
         } else {
             let outcome = if protocol_violation {
                 WorkerStopOutcome::ForcedOnProtocolViolation
             } else if process_exited {
-                if ready {
+                if ack_valid {
+                    WorkerStopOutcome::ExitedAfterDeadline
+                } else if ready {
                     WorkerStopOutcome::ExitedWithoutAck
                 } else {
                     WorkerStopOutcome::AlreadyExited
                 }
             } else if !ready {
                 WorkerStopOutcome::ForcedBeforeReady
+            } else if deadline_forced {
+                WorkerStopOutcome::ForcedAfterDeadline
             } else {
                 WorkerStopOutcome::ForcedAfterDeadline
             };
             worker.force_stop(outcome)?;
         }
+        let final_state = if worker.lifecycle_state == WorkerLifecycleState::Quarantined {
+            WorkerState::Quarantined
+        } else {
+            WorkerState::Stopped
+        };
         Ok(status_from(
             id,
-            WorkerState::Stopped,
+            final_state,
             None,
             worker.restart_count,
             worker.last_exit,
@@ -3835,13 +3854,13 @@ mod tests {
     #[test]
     fn forces_termination_after_stop_deadline() {
         let now = Instant::now();
-        assert!(force_terminate_after_deadline(now + Duration::from_millis(1), now, false, false));
+        assert!(force_terminate_after_deadline(now + Duration::from_millis(1), now, false));
     }
 
     #[test]
     fn does_not_force_terminate_before_stop_deadline() {
         let now = Instant::now();
-        assert!(!force_terminate_after_deadline(now, now + Duration::from_secs(1), false, false));
+        assert!(!force_terminate_after_deadline(now, now + Duration::from_secs(1), false));
     }
 
     #[test]
