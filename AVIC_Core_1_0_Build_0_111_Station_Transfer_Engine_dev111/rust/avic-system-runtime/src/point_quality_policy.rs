@@ -8,6 +8,7 @@ use crate::point_class_registry::{PointClassRegistry, PointClassRegistryError};
 use crate::point_freshness::{
     evaluate_point_freshness, FreshnessEvaluation, FreshnessObservation, PointFreshnessError,
 };
+use crate::point_sequence_tracker::{PointSequenceError, PointSequenceTracker};
 use crate::point_value_v2::{
     EffectiveQuality, FreshnessBasis, FreshnessState, QualityReason, SourceQuality,
     SourceTimestampQuality, WorkerSampleV2,
@@ -27,6 +28,7 @@ pub enum PointQualityPolicyError {
     },
     Registry(PointClassRegistryError),
     Freshness(PointFreshnessError),
+    Sequence(PointSequenceError),
 }
 
 /// Map source and freshness evidence using an explicit conservative precedence:
@@ -39,6 +41,17 @@ pub fn decide_effective_quality(
     source_quality: SourceQuality,
     timestamp_quality: SourceTimestampQuality,
     freshness: FreshnessEvaluation,
+) -> Result<QualityDecision, PointQualityPolicyError> {
+    decide_effective_quality_with_sequence(source_quality, timestamp_quality, freshness, false)
+}
+
+/// Apply the same decision table while incorporating only a Point Class
+/// ContiguousExpected gap confirmed by the Generation-scoped Point tracker.
+pub fn decide_effective_quality_with_sequence(
+    source_quality: SourceQuality,
+    timestamp_quality: SourceTimestampQuality,
+    freshness: FreshnessEvaluation,
+    confirmed_sequence_loss: bool,
 ) -> Result<QualityDecision, PointQualityPolicyError> {
     let basis_matches = match freshness.state {
         FreshnessState::NotApplicable => freshness.basis == FreshnessBasis::None,
@@ -92,6 +105,12 @@ pub fn decide_effective_quality(
             reason: QualityReason::SourceTimestampInvalid,
         });
     }
+    if confirmed_sequence_loss {
+        return Ok(QualityDecision {
+            effective_quality: EffectiveQuality::Uncertain,
+            reason: QualityReason::PointSequenceGap,
+        });
+    }
     if freshness.state == FreshnessState::AtRisk {
         return Ok(QualityDecision {
             effective_quality: EffectiveQuality::Uncertain,
@@ -136,6 +155,44 @@ pub fn evaluate_sample_quality(
         sample.source_timestamp_quality,
         freshness,
     )?;
+
+
+/// Evaluate one sample with the Generation-scoped Point Sequence tracker.
+/// Freshness is evaluated before the tracker mutates its cursor. A confirmed
+/// ContiguousExpected gap degrades this decision to UNCERTAIN, never COMM_LOST.
+pub fn evaluate_sample_quality_with_sequence(
+    registry: &PointClassRegistry,
+    sequence_tracker: &mut PointSequenceTracker,
+    sample: &WorkerSampleV2,
+    observation: FreshnessObservation,
+    now_monotonic_ns: u64,
+) -> Result<SampleQualityEvaluation, PointQualityPolicyError> {
+    let class = registry
+        .resolve_sample(sample)
+        .map_err(PointQualityPolicyError::Registry)?;
+    let freshness = evaluate_point_freshness(class, observation, now_monotonic_ns)
+        .map_err(PointQualityPolicyError::Freshness)?;
+    let sequence = sequence_tracker
+        .observe_sample(registry, sample)
+        .map_err(PointQualityPolicyError::Sequence)?;
+    let decision = decide_effective_quality_with_sequence(
+        sample.source_quality,
+        sample.source_timestamp_quality,
+        freshness,
+        sequence.confirmed_loss,
+    )?;
+
+    Ok(SampleQualityEvaluation {
+        point_id: sample.point_id.clone(),
+        source_id: sample.source_id.clone(),
+        generation: sample.generation,
+        point_sequence: sample.point_sequence,
+        point_class_id: class.class_id.clone(),
+        point_class_version: class.class_version.clone(),
+        freshness,
+        decision,
+    })
+}
 
     Ok(SampleQualityEvaluation {
         point_id: sample.point_id.clone(),
