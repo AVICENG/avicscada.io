@@ -127,13 +127,14 @@ Freshness оценивается по контракту агрегата и tim
 
 Текущий PointValue v1 содержит одно поле quality; оно недостаточно для безопасного сочетания source status и Runtime freshness. До версионированного изменения schema v2:
 
-- поле v1 трактуется только как **source-reported canonical quality**, выставленное Worker по явной protocol mapping table;
-- Runtime не должен молча переопределять его freshness timeout-ом;
+- поле v1 трактуется как canonical quality, выставленное Worker по явной protocol mapping table; допустимые значения wire v1 сейчас включают GOOD/UNCERTAIN/BAD/COMM_LOST;
+- COMM_LOST в v1 допускается только при явно подтверждённой adapter/device communication failure, но не как вывод из тишины, frame gap или общего freshness timeout;
+- Runtime не должен молча переопределять это поле freshness timeout-ом;
 - полная автоматическая freshness-to-quality обработка не включается в production.
 
 Для следующей версии PointValue требуется явное разделение:
-- source_quality — canonical quality, полученное из документированного статуса источника;
-- effective_quality — результат применения Runtime freshness / communication policy;
+- source_quality — canonical quality, полученное из документированного статуса измерения (Good/Uncertain/Bad); CommLost не является качеством измерения и не входит в этот домен;
+- effective_quality — результат применения Runtime freshness / communication policy (Good/Uncertain/Bad/CommLost);
 - quality_reason — стабильный diagnostic reason code;
 - quality_since / transition metadata — время изменения состояния;
 - freshness basis / last-valid-sample metadata, если требуется для диагностики и восстановления.
@@ -144,7 +145,7 @@ Freshness оценивается по контракту агрегата и tim
 
 - GOOD допускается только если source quality = Good, точка привязана к действующему источнику, и применимые freshness checks пройдены.
 - UNCERTAIN и BAD из source mapping сохраняются как отдельное source состояние; неизвестный protocol status не преобразуется в GOOD.
-- CommLost появляется только при подтверждённой потере связи или expiry явно настроенного freshness/lease deadline.
+- CommLost появляется только при подтверждённой потере связи или expiry явно настроенного freshness/lease deadline; в PointValue v2 это Runtime-derived effective state, а не source_quality.
 - Если одновременно есть source Bad и CommLost, effective state может отражать CommLost, но исходный source_quality и причина Bad должны сохраняться отдельно.
 - Reconnect или Worker READY не восстанавливает GOOD. Для восстановления нужен новый валидный sample, а для periodic/on-change reaffirmation — только если class contract явно разрешает подтверждение без изменения измерения.
 - Старое значение может оставаться доступным как last-known snapshot, но UI/FBD/Command validation обязаны видеть его effective Quality и age; нельзя показывать его как свежее.
