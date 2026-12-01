@@ -433,6 +433,21 @@ Control message sequence монотонен в пределах session/revision
 
 ### 18.7 Двухсторонняя активация, fencing и failure matrix
 
+### 18.8 Authenticated Binary Control Frame v1
+
+После установления session key весь Supervisor ↔ Station Runtime control traffic использует версионированный бинарный envelope `AVCS` v1. Это control plane; telemetry payload не пересылается через Supervisor. Data Plane frames имеют отдельный контракт и не наследуют этот codec автоматически.
+
+Обязательные поля envelope: message type, уникальные `message_id` и `correlation_id`, `control_revision`, session-local `sequence`, `deadline_monotonic_ns`, Station/Worker/Driver Instance/Artifact IDs, Generation, Epoch, Session ID, key ID, capability digest и ограниченный message-specific payload. Wire format использует network byte order, явные длины строк/полей, зарезервированные flags должны быть нулевыми, trailing bytes запрещены.
+
+Кадр закрывается HMAC-SHA256, вычисленным session key по domain separator, transcript digest и точным байтам canonical envelope без MAC. До разбора и применения полей получатель проверяет MAC; затем проверяет размер, версию, message type, schema, key ID, deadline и полное совпадение identity tuple с `SessionContext`. `control_revision` не может быть меньше negotiated revision; дальнейшая монотонность проверяется registry.
+
+Лимиты v1: полный frame не более 64 KiB, payload не более 48 KiB, каждый identity/key string не более 128 bytes. Превышение лимита, неизвестная версия/type, ненулевые reserved flags, неверная MAC, identity mismatch, истёкший monotonic deadline, malformed UTF-8, truncated frame и trailing bytes приводят к fail-closed без side effect.
+
+Message types v1: `PREPARE_BINDING`, `BINDING_PREPARED`, `WORKER_READY`, `ACTIVATE_BINDING`, `BINDING_ACTIVE`, `RENEW_BINDING`, `REVOKE_BINDING`, `BINDING_REVOKED`, `CONTROL_SNAPSHOT`, `RESYNC_REQUIRED`. Повторный `message_id` должен быть идемпотентен только при полном совпадении canonical digest; reuse с иным содержимым является protocol/security violation.
+
+**Implementation boundary:** `control_protocol.rs` реализует transport-agnostic encode/decode codec, session identity check, deadline/size validation и HMAC verification. Он экспортируется из crate и покрывается unit tests. Это не доказывает, что codec уже подключён к Windows Named Pipes/Linux UDS, HostControlRuntime или C Worker Data Plane. Handshake challenge/proof transport, replay/idempotency store, typed payload decoders, dispatch в `ControlBindingRegistry` и OS-protected SecretStore handoff остаются отдельными integration gates.
+
+
 Единая активация состоит из двух независимых подтверждений: Supervisor подтверждает OS process identity и запуск процесса; Runtime подтверждает binding/session admission и Generation policy. `WORKER_READY` не означает `BINDING_ACTIVE`; только подтверждённый `BINDING_ACTIVE` разрешает Worker Data Plane traffic в рамках выданных capability scopes.
 
 Нормативные состояния binding: `ABSENT → PREPARING → PREPARED → STARTING → AUTHENTICATING → ACTIVE → REVOKING → REVOKED`. Ошибка/timeout в любой фазе переводит binding в `FAILED` или `REVOKED`; переход обратно в ACTIVE возможен только через новый revision и новую Epoch/Session. Запрещены неявные переходы, auto-resume после lease expiry и повторное использование прежней Session ID.
