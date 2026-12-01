@@ -273,7 +273,7 @@ jobs:
               "OS-level local peer authentication, а не криптографическая session-key protocol",
               "cryptographic session handshake",
               "binding Epoch/Session ID в каждом Data Plane frame",
-              "Startup Grace / Dependency Readiness Graph в исполняемом Station Runtime",
+              "Частично интегрировано в Station Runtime foundation",
               "PARTIAL / NOT PRODUCTION READY",
               "### 18.6 Канонический envelope Control-to-Data",
               "### 18.7 Двухсторонняя активация, fencing и failure matrix",
