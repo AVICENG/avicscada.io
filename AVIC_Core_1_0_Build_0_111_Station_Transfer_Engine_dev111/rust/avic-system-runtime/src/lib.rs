@@ -2920,12 +2920,44 @@ if {wrong_attempt}:
         spec
     }
 
+    fn exit_before_ack_fixture_spec(id: &str) -> WorkerSpec {
+        let mut spec = stop_ack_fixture_spec(id, false);
+        spec.args = vec!["-c".into(), "import time; time.sleep(0.1)".into()];
+        spec
+    }
+
     fn prepare_worker_for_stop_test(supervisor: &mut WorkerSupervisor, id: &str) {
         let worker = supervisor.workers.get_mut(id).unwrap();
         worker.transition_to(WorkerLifecycleState::Ready).unwrap();
         worker.startup_phase = StartupPhase::Complete;
         worker.started = true;
         worker.startup_deadline = None;
+    }
+
+    #[test]
+    fn supervisor_stop_records_process_exit_before_ack() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(exit_before_ack_fixture_spec("stop-exit-before-ack"))
+            .unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-exit-before-ack");
+        {
+            let worker = supervisor.workers.get_mut("stop-exit-before-ack").unwrap();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                if worker.child.try_wait().unwrap().is_some() {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "fixture did not exit before STOP");
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let (status, outcome) = supervisor
+            .stop_with_outcome("stop-exit-before-ack")
+            .unwrap();
+        assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(status.stop_outcome, Some(WorkerStopOutcome::ProcessExitedBeforeAck));
+        assert_eq!(outcome, WorkerStopOutcome::ProcessExitedBeforeAck);
     }
 
     #[test]
