@@ -115,18 +115,22 @@ jobs:
               print("KNX C Worker smoke suite is missing stale-scope fencing acceptance coverage")
               sys.exit(1)
           snmp_worker_root = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker")
-          snmp_required_files = [snmp_worker_root / "CMakeLists.txt", snmp_worker_root / "src/snmp_codec.c", snmp_worker_root / "src/snmp_codec.h", snmp_worker_root / "tests/test_snmp_codec.c", Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/drivers/SNMP_C_WORKER_DEV352_RU.md"), Path(".github/workflows/snmp-c-worker-ci.yml"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/DRIVER_LANGUAGE_AND_SNMP_POLICY_RU.md")]
+          snmp_required_files = [snmp_worker_root / "CMakeLists.txt", snmp_worker_root / "src/snmp_ber.c", snmp_worker_root / "src/snmp_ber.h", snmp_worker_root / "src/main.c", snmp_worker_root / "tests/test_snmp_ber.c", Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/drivers/SNMP_C_WORKER_DEV352_RU.md"), Path(".github/workflows/snmp-c-worker-ci.yml"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/DRIVER_LANGUAGE_AND_SNMP_POLICY_RU.md")]
           missing_snmp_files = [str(path) for path in snmp_required_files if not path.is_file()]
           if missing_snmp_files:
               print("SNMP C Worker foundation/gate files are missing:")
               print("\\n".join(f"- {item}" for item in missing_snmp_files))
               sys.exit(1)
-          snmp_source = (snmp_worker_root / "src/snmp_codec.c").read_text(encoding="utf-8")
-          snmp_required_markers = ["read_tlv", "avic_snmp_message_decode", "avic_snmp_oid_decode", "avic_snmp_value_decode", "AVIC_SNMP_MAX_OID_ARCS"]
+          snmp_source = (snmp_worker_root / "src/snmp_ber.c").read_text(encoding="utf-8")
+          snmp_main = (snmp_worker_root / "src/main.c").read_text(encoding="utf-8")
+          snmp_required_markers = ["avic_snmp_build_get_v2c", "avic_snmp_decode_response_v2c", "oid_encode", "oid_decode", "AVIC_SNMP_MAX_VALUE"]
           missing_snmp_markers = [marker for marker in snmp_required_markers if marker not in snmp_source]
           if missing_snmp_markers:
-              print("SNMP C codec is missing required bounded BER/OID parser markers:")
+              print("SNMP C codec is missing required BER/OID and v2c GET/response markers:")
               print("\\n".join(f"- {item}" for item in missing_snmp_markers))
+              sys.exit(1)
+          if "SNMP C Worker READY v1" not in snmp_main or "control_revision" not in snmp_main:
+              print("SNMP C Worker is missing READY v1 or fenced IPC identity")
               sys.exit(1)
           required_runtime_markers = [
               "Дата утверждения: 30.11.2026",
