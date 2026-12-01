@@ -3,6 +3,7 @@
 #include "tunneling_transport.h"
 
 #include <string.h>
+#include <time.h>
 #ifdef _WIN32
 #include <windows.h>
 #include <ws2tcpip.h>
