@@ -577,6 +577,7 @@ mod tests {
             worker_id: "bacnet-a".into(),
             driver_instance_id: "bacnet-site-a".into(),
             artifact_id: "artifact-42".into(),
+            capability_digest: [0x33; 32],
             generation: 42,
             epoch,
             session_id: session.into(),
