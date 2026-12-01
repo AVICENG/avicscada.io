@@ -1462,7 +1462,7 @@ mod tests {
     fn windows_job_accounting_query_failure_is_reported_and_recoverable() {
         use std::ffi::OsString;
 
-        let executable = Path::new(r"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+        let executable = Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
         let (mut worker, containment) = WorkerProcess::spawn(
             executable,
             &[
