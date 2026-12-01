@@ -34,7 +34,7 @@ SNMP реализуется отдельным C Worker под Rust Supervisor. 
 
 **Готовность:** C BER/v2c codec and development control harness IMPLEMENTED.
 
-- Exact HEAD `64723b8444be39729bf500a0bc6776aa0b5a8a21`: Linux CMake build + CTest + fenced IPC smoke PASSED; Linux ASan/UBSan build + CTest PASSED; Windows CMake configure/build + CTest + fenced IPC smoke PASSED.
-- After that validated HEAD, the smoke harness was expanded to test graceful shutdown and stale fencing for Installation/Project/Station/Driver/Worker/Artifact/Generation/Session/Epoch/Control Revision; workflow triggers were updated to include the harness.
-- Current branch HEAD `b162d97a250a21b26e73200501bde7b5b42969ca`: Architecture Gate and SNMP CI rerun are pending. Do not carry forward the earlier PASS as exact-HEAD validation until this run completes.
+- Exact HEAD `437f18a62748fcda9ce9f94ed85e8f2a6929457e`: Linux CMake build + CTest + READY/configure/heartbeat/graceful-shutdown/full stale-scope smoke PASSED; Linux ASan/UBSan build + CTest PASSED; Windows CMake configure/build + CTest + same fenced Worker smoke PASSED.
+- The tested smoke checks stale Installation/Project/Station/Driver/Worker/Artifact/Generation/Session/Epoch/Control Revision and graceful shutdown.
+- Later branch changes are Architecture Gate rule corrections only; exact latest branch HEAD still requires the final gate/CI rerun before merge.
 - UDP polling, SNMPv3, Trap/Inform, production Supervisor/Station Runtime integration and production acceptance remain NOT IMPLEMENTED.
