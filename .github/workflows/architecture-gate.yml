@@ -759,8 +759,33 @@ jobs:
                       if depth == 0: stop_end = index + 1; break
               stop_body = supervisor_text[brace_start:stop_end] if stop_end > brace_start else ""
               ack_pos = stop_body.find("await_stop_ack(")
+              deadline_pos = stop_body.find("force_terminate_after_deadline(")
+              force_pos = stop_body.find("worker.force_stop(")
               kill_positions = [p for p in (stop_body.find(".terminate("), stop_body.find(".kill(")) if p >= 0]
-              if ack_pos < 0 or any(p < ack_pos for p in kill_positions): missing_runtime_source.append("lib.rs: stop() must await correlated STOP_ACK before forced termination")
+              if ack_pos < 0 or deadline_pos < ack_pos or force_pos < deadline_pos or any(p < ack_pos for p in kill_positions):
+                  missing_runtime_source.append("lib.rs: stop() must await correlated STOP_ACK, honor monotonic grace deadline, then force-stop/reap")
+              if "STOP_GRACE_TIMEOUT" not in supervisor_text or "wait_for_process_exit_until(" not in supervisor_text:
+                  missing_runtime_source.append("lib.rs: STOP must use a bounded monotonic grace period and await process exit")
+          # Every protocol C Worker must implement the same correlated shutdown response.
+          worker_main_paths = [
+              "native-workers/c-worker/src/main.c",
+              "native-workers/bacnet-c-worker/src/main.c",
+              "native-workers/knx-c-worker/src/main.c",
+              "native-workers/snmp-c-worker/src/main.c",
+              "native-workers/mqtt-c-worker/src/main.c",
+          ]
+          for relative in worker_main_paths:
+              main_path = repo_root / relative
+              if not main_path.is_file():
+                  missing_runtime_source.append(f"{relative}: required C Worker source is missing")
+                  continue
+              main_text = main_path.read_text(encoding="utf-8", errors="replace")
+              for token in ['"shutdown"', '"STOPPED"', '"shutdown"', '"message_id"', '"sequence"', '"correlation_id"']:
+                  if token not in main_text:
+                      missing_runtime_source.append(f"{relative}: missing correlated shutdown IPC field/handler {token}")
+              if "STOPPED" in main_text and '"shutdown"' in main_text and "correlation_id" not in main_text:
+                  missing_runtime_source.append(f"{relative}: STOPPED response is not correlated to the request")
+
           for phrase in ["Windows process identity: verified handle, creation time and executable digest", "Windows registry ACL: owner SID, protected DACL, inherited ACE and effective access", "Windows reparse/TOCTOU: inspect and hash the same verified object used for launch", "Worker STOP/ACK: correlation, same process identity and bounded grace deadline", "Forced termination: only after deadline, followed by confirmed process reap", "Windows identity/ACL and STOP/ACK negative/fault-injection tests"]:
               lines = [line.strip() for line in body.splitlines() if phrase in line]
               if not lines or not any(line.startswith("- [x]") or line.startswith("- [X]") for line in lines): unchecked.append(phrase)
