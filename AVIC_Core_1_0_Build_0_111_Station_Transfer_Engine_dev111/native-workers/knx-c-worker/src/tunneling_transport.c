@@ -181,6 +181,7 @@ int avic_knx_tunnel_open(avic_knx_tunnel_transport *transport,
         avic_knx_tunnel_close(transport); return 0;
     }
     transport->channel_id = response.channel_id;
+    transport->individual_address = response.individual_address;
     memset(&transport->data_endpoint, 0, sizeof(transport->data_endpoint));
     transport->data_endpoint.sin_family = AF_INET;
     memcpy(&transport->data_endpoint.sin_addr.s_addr, response.data_endpoint.address, 4u);
