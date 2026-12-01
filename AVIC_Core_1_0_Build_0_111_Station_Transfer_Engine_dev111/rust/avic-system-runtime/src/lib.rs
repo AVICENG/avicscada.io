@@ -2979,6 +2979,110 @@ if {wrong_attempt}:
         spec
     }
 
+    fn duplicate_stop_ack_fixture_spec(id: &str) -> WorkerSpec {
+        #[cfg(windows)]
+        let python = "python";
+        #[cfg(not(windows))]
+        let python = "python3";
+        let output = Command::new(python)
+            .args(["-c", "import sys; print(sys.executable)"])
+            .output()
+            .expect("Python must be available for duplicate ACK fixture tests");
+        assert!(output.status.success());
+        let executable =
+            PathBuf::from(String::from_utf8(output.stdout).unwrap().trim().to_owned());
+        let executable_hash = {
+            use sha2::{Digest, Sha256};
+            format!("{:x}", Sha256::digest(std::fs::read(&executable).unwrap()))
+        };
+        let script = r#"
+import datetime, json, struct, sys, uuid, time
+header = sys.stdin.buffer.read(4)
+if len(header) != 4:
+    raise SystemExit(21)
+length = struct.unpack(">I", header)[0]
+request = json.loads(sys.stdin.buffer.read(length))
+if request.get("kind") != "stop" or request.get("payload", {}).get("stop_version") != 1:
+    raise SystemExit(22)
+for _ in range(2):
+    response = dict(request)
+    response.update({
+        "message_id": str(uuid.uuid4()),
+        "kind": "stop_ack",
+        "sent_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "correlation_id": request["message_id"],
+        "payload": dict(request["payload"]),
+    })
+    body = json.dumps(response, separators=(",", ":")).encode()
+    sys.stdout.buffer.write(struct.pack(">I", len(body)) + body)
+    sys.stdout.buffer.flush()
+time.sleep(0.15)
+"#;
+        let mut spec = fixture_spec(id, true);
+        spec.executable = executable;
+        spec.args = vec!["-c".into(), script.into()];
+        spec.expected_executable_sha256 = executable_hash.clone();
+        spec.expected_identity.executable_sha256 = executable_hash;
+        spec
+    }
+
+    #[cfg(target_os = "linux")]
+    fn descendant_stop_ack_fixture_spec(id: &str, pid_file: &Path) -> WorkerSpec {
+        let output = Command::new("python3")
+            .args(["-c", "import sys; print(sys.executable)"])
+            .output()
+            .expect("Python 3 must be available for descendant containment fixture");
+        assert!(output.status.success());
+        let executable =
+            PathBuf::from(String::from_utf8(output.stdout).unwrap().trim().to_owned());
+        let executable_hash = {
+            use sha2::{Digest, Sha256};
+            format!("{:x}", Sha256::digest(std::fs::read(&executable).unwrap()))
+        };
+        let script = r#"
+import datetime, json, os, struct, sys, time, uuid
+pid = os.fork()
+if pid == 0:
+    with open(sys.argv[1], "w", encoding="ascii") as stream:
+        stream.write(str(os.getpid()))
+    while True:
+        time.sleep(1)
+deadline = time.monotonic() + 3
+while not os.path.exists(sys.argv[1]) and time.monotonic() < deadline:
+    time.sleep(0.005)
+if not os.path.exists(sys.argv[1]):
+    raise SystemExit(23)
+header = sys.stdin.buffer.read(4)
+if len(header) != 4:
+    raise SystemExit(21)
+length = struct.unpack(">I", header)[0]
+request = json.loads(sys.stdin.buffer.read(length))
+if request.get("kind") != "stop" or request.get("payload", {}).get("stop_version") != 1:
+    raise SystemExit(22)
+response = dict(request)
+response.update({
+    "message_id": str(uuid.uuid4()),
+    "kind": "stop_ack",
+    "sent_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+    "correlation_id": request["message_id"],
+    "payload": dict(request["payload"]),
+})
+body = json.dumps(response, separators=(",", ":")).encode()
+sys.stdout.buffer.write(struct.pack(">I", len(body)) + body)
+sys.stdout.buffer.flush()
+"#;
+        let mut spec = fixture_spec(id, true);
+        spec.executable = executable;
+        spec.args = vec![
+            "-c".into(),
+            script.into(),
+            pid_file.as_os_str().to_os_string(),
+        ];
+        spec.expected_executable_sha256 = executable_hash.clone();
+        spec.expected_identity.executable_sha256 = executable_hash;
+        spec
+    }
+
     fn exit_before_ack_fixture_spec(id: &str) -> WorkerSpec {
         let mut spec = stop_ack_fixture_spec(id, false);
         spec.args = vec!["-c".into(), "import time; time.sleep(0.1)".into()];
@@ -3097,6 +3201,224 @@ if {wrong_attempt}:
         assert!(started.elapsed() >= DEFAULT_STOP_GRACE);
         assert!(started.elapsed() < DEFAULT_STOP_GRACE + DEFAULT_STOP_REAP_TIMEOUT + Duration::from_secs(2));
         assert_eq!(outcome, WorkerStopOutcome::GracefulTimeoutForced);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn supervisor_reaps_worker_descendants_before_releasing_containment() {
+        let pid_file = std::env::temp_dir().join(format!(
+            "avic-supervisor-descendant-{}-{}.pid",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(descendant_stop_ack_fixture_spec(
+                "stop-descendant-containment",
+                &pid_file,
+            ))
+            .unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-descendant-containment");
+
+        let (status, outcome) = supervisor
+            .stop_with_outcome("stop-descendant-containment")
+            .unwrap();
+        assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(outcome, WorkerStopOutcome::StopAcknowledged);
+
+        let descendant_pid: i32 = std::fs::read_to_string(&pid_file)
+            .expect("descendant PID fixture file")
+            .trim()
+            .parse()
+            .expect("valid descendant PID");
+        let proc_stat = std::fs::read_to_string(format!("/proc/{descendant_pid}/stat"));
+        let terminated = match proc_stat {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            Ok(stat) => {
+                let close = stat.rfind(')').expect("valid Linux process stat");
+                matches!(
+                    stat[close + 1..].split_whitespace().next(),
+                    Some("Z" | "X" | "x")
+                )
+            }
+            Err(error) => panic!("could not inspect descendant state: {error}"),
+        };
+        assert!(
+            terminated,
+            "descendant must no longer be executing before Supervisor reports Stopped"
+        );
+        let _ = std::fs::remove_file(pid_file);
+    }
+
+    #[test]
+    fn supervisor_stop_accepts_one_correlated_ack_and_ignores_duplicate_ack() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(duplicate_stop_ack_fixture_spec("stop-ack-duplicate"))
+            .unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-ack-duplicate");
+
+        let (status, outcome) = supervisor
+            .stop_with_outcome("stop-ack-duplicate")
+            .unwrap();
+        assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(outcome, WorkerStopOutcome::StopAcknowledged);
+        assert_eq!(
+            status.stop_outcome,
+            Some(WorkerStopOutcome::StopAcknowledged)
+        );
+
+        // A second call cannot consume/re-apply a duplicate response or change
+        // the completed lifecycle outcome.
+        let (again, repeated) = supervisor
+            .stop_with_outcome("stop-ack-duplicate")
+            .unwrap();
+        assert_eq!(again.state, WorkerState::Stopped);
+        assert_eq!(repeated, WorkerStopOutcome::StopAcknowledged);
+    }
+
+    #[test]
+    fn supervisor_containment_failure_quarantines_worker_and_retains_ownership() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec("stop-containment-failure", true)).unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-containment-failure");
+        {
+            let worker = supervisor.workers.get("stop-containment-failure").unwrap();
+            worker
+                .containment
+                .as_ref()
+                .unwrap()
+                .set_termination_failure_for_test(true);
+        }
+
+        let result = supervisor.stop_with_outcome("stop-containment-failure");
+        assert!(result.is_err(), "containment failure must not be reported as stopped");
+        {
+            let worker = supervisor.workers.get("stop-containment-failure").unwrap();
+            assert!(!worker.stopped, "failed containment must retain process ownership");
+            assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Quarantined);
+            assert_eq!(
+                worker.last_stop_outcome,
+                Some(WorkerStopOutcome::ForceTerminationFailed)
+            );
+            worker
+                .containment
+                .as_ref()
+                .unwrap()
+                .set_termination_failure_for_test(false);
+        }
+        let worker = supervisor.workers.get_mut("stop-containment-failure").unwrap();
+        let outcome = worker
+            .force_terminate_and_reap(
+                Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                WorkerStopOutcome::GracefulTimeoutForced,
+            )
+            .unwrap();
+        assert_eq!(outcome, WorkerStopOutcome::GracefulTimeoutForced);
+        assert!(worker.stopped, "ownership is released only after confirmed reap");
+    }
+
+    #[test]
+    fn supervisor_reap_timeout_quarantines_worker_until_reap_is_confirmed() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec("stop-reap-timeout", true)).unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-reap-timeout");
+        supervisor
+            .workers
+            .get_mut("stop-reap-timeout")
+            .unwrap()
+            .child
+            .set_reap_unconfirmed_for_test(true);
+
+        let (_, outcome) = supervisor
+            .stop_with_outcome("stop-reap-timeout")
+            .unwrap();
+        assert_eq!(outcome, WorkerStopOutcome::ReapTimeout);
+        let worker = supervisor.workers.get_mut("stop-reap-timeout").unwrap();
+        assert!(!worker.stopped, "reap timeout must not release lifecycle ownership");
+        assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Quarantined);
+        assert_eq!(
+            worker.last_stop_outcome,
+            Some(WorkerStopOutcome::ReapTimeout)
+        );
+
+        // The test seam is removed, then the real OS wait confirms the killed
+        // process has exited before the fixture is allowed to finish cleanup.
+        worker.child.set_reap_unconfirmed_for_test(false);
+        let exit = worker.child.wait().expect("confirm process reap after injection");
+        worker
+            .complete_stop(
+                exit,
+                WorkerStopOutcome::ReapTimeout,
+                Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+            )
+            .expect("complete only after actual reap");
+        assert!(worker.stopped);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn supervisor_tree_reap_timeout_quarantines_until_quiescence_is_confirmed() {
+        let pid_file = std::env::temp_dir().join(format!(
+            "avic-supervisor-tree-timeout-{}-{}.pid",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(descendant_stop_ack_fixture_spec(
+                "stop-tree-reap-timeout",
+                &pid_file,
+            ))
+            .unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-tree-reap-timeout");
+        {
+            let worker = supervisor.workers.get("stop-tree-reap-timeout").unwrap();
+            worker
+                .containment
+                .as_ref()
+                .unwrap()
+                .set_tree_active_for_test(true);
+        }
+
+        let result = supervisor.stop_with_outcome("stop-tree-reap-timeout");
+        assert!(result.is_err(), "tree reap timeout must not report Stopped");
+        {
+            let worker = supervisor.workers.get("stop-tree-reap-timeout").unwrap();
+            assert!(!worker.stopped);
+            assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Quarantined);
+            assert_eq!(
+                worker.last_stop_outcome,
+                Some(WorkerStopOutcome::ReapTimeout)
+            );
+            worker
+                .containment
+                .as_ref()
+                .unwrap()
+                .set_tree_active_for_test(false);
+        }
+
+        let worker = supervisor.workers.get_mut("stop-tree-reap-timeout").unwrap();
+        let exit = worker
+            .child
+            .try_wait()
+            .expect("read exited Worker leader")
+            .expect("Worker leader must have exited");
+        worker
+            .complete_stop(
+                exit,
+                WorkerStopOutcome::ReapTimeout,
+                Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+            )
+            .expect("release only after real containment quiescence");
+        assert!(worker.stopped);
+        let _ = std::fs::remove_file(pid_file);
     }
 
     #[test]
