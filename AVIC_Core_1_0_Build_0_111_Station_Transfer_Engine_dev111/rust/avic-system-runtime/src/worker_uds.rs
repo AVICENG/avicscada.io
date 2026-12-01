@@ -1265,6 +1265,7 @@ mod tests {
             .arg(&executable)
             .arg(sdk.join("tests/rust_uds_e2e_client.c"))
             .arg(sdk.join("src/avic_worker_data_v1.c"))
+            .arg(sdk.join("src/avic_worker_payload_v1.c"))
             .arg(sdk.join("transport/avic_worker_uds_client.c"))
             .arg(sdk.join("transport/avic_worker_retry.c"))
             .output()
