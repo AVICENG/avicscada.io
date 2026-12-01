@@ -154,13 +154,11 @@ mod linux_tests {
 #[cfg(all(test, windows))]
 mod windows_tests {
     use super::*;
-    use crate::station_control_named_pipe::{
-        StationControlNamedPipeConfig, StationControlNamedPipeServer,
-    };
+    use crate::station_control_named_pipe::StationControlNamedPipeConfig;
 
     #[test]
     fn node_starts_and_stops_separate_named_pipe_endpoint_and_runtime_owner() {
-        let sid = StationControlNamedPipeServer::current_process_sid_for_test();
+        let sid = crate::station_control_named_pipe::current_process_sid().unwrap();
         let config = StationControlNamedPipeConfig {
             pipe_name: format!(
                 r"\\.\pipe\avic-station-control-node-test-{}",
