@@ -4,6 +4,12 @@ on:
   pull_request:
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker/src/main.c'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/src/main.c'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker/src/main.c'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker/src/main.c'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker/src/main.c'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/worker_stop_ack_smoke.py'
       - '.github/workflows/rust-supervisor-ci.yml'
 
 permissions:
