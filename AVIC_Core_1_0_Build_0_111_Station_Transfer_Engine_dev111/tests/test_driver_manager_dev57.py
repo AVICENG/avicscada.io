@@ -34,6 +34,12 @@ def test_knx_python_runtime_is_fail_closed_until_c_worker_supervisor_acceptance(
         svc.create_instance(station['id'], 'knxnet-ip', 'Legacy KNX')
 
 
+def test_snmp_c_worker_target_is_not_operational_until_udp_and_runtime_integration(tmp_path):
+    core, station = make_station(tmp_path)
+    with pytest.raises(ValueError, match='Драйвер пока не реализован'):
+        DriverManagerService(core).create_instance(station['id'], 'snmp', 'SNMP Site')
+
+
 def test_create_driver_instance_persists_stopped_inventory(tmp_path):
     core,station=make_station(tmp_path); svc=DriverManagerService(core)
     created=svc.create_instance(station['id'],'bacnet-ip','BACnet LAN',{'interface_id':'eth0'})
