@@ -445,8 +445,11 @@ impl StationControlAdmission {
             provisions,
             epoch_source,
         )?;
-        let replay_guard = SessionReplayGuard::new(replay_capacity).map_err(|error| {
-            io::Error::new(io::ErrorKind::InvalidInput, error.to_string())
+        let replay_guard = SessionReplayGuard::new(replay_capacity).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Station Control replay capacity",
+            )
         })?;
         Ok(Self::new(Arc::new(credentials), replay_guard))
     }
