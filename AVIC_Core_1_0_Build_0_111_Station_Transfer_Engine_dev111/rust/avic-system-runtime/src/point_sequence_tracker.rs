@@ -94,9 +94,7 @@ impl PointSequenceTracker {
             None => 0,
         };
 
-        if previous.is_none()
-            && self.last_sequence_by_point.len() >= self.max_points
-        {
+        if previous.is_none() && self.last_sequence_by_point.len() >= self.max_points {
             return Err(PointSequenceError::CapacityExceeded {
                 capacity: self.max_points,
             });
