@@ -138,4 +138,36 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn supervisor_epoch_increments_across_restarts_and_excludes_second_owner() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let state_dir = std::env::temp_dir().join(format!(
+            "avic-supervisor-epoch-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&state_dir).unwrap();
+
+        let first = SupervisorEpochLock::acquire(&state_dir).unwrap();
+        assert_eq!(first.epoch(), 1);
+        assert_eq!(
+            SupervisorEpochLock::acquire(&state_dir).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        drop(first);
+
+        let second = SupervisorEpochLock::acquire(&state_dir).unwrap();
+        assert_eq!(second.epoch(), 2);
+        drop(second);
+
+        let journal = fs::read_to_string(state_dir.join("supervisor-epoch.log")).unwrap();
+        assert_eq!(parse_epoch_journal(&journal).unwrap(), 2);
+        fs::remove_dir_all(state_dir).unwrap();
+    }
+
 }
