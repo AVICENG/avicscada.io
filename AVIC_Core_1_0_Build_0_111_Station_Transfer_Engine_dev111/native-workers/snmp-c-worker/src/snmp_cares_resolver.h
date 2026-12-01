@@ -41,6 +41,7 @@ typedef struct {
     int callback_dispatching;
     int library_owned;
     int socket_overflow;
+    int callback_override_status;
 } avic_snmp_cares_resolver;
 
 /* One resolver instance per Worker process; all calls/callbacks belong to its dedicated owner thread. */

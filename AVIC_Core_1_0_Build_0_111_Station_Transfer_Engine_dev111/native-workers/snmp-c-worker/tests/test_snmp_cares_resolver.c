@@ -48,6 +48,21 @@ static void test_generation_fence_cancels_old_callback(void) {
     assert(avic_snmp_cares_resolver_destroy(&resolver) == AVIC_SNMP_CARES_OK);
 }
 
+static void test_absolute_deadline_cancels_and_drains(void) {
+    avic_snmp_cares_resolver resolver;
+    avic_snmp_resolver_token token = {4u, 12u, 13u, UINT64_C(1)};
+    test_result result;
+    memset(&result, 0, sizeof(result));
+    result.resolver = &resolver;
+    assert(avic_snmp_cares_resolver_init(&resolver, 12u, 13u) == AVIC_SNMP_CARES_OK);
+    assert(avic_snmp_cares_resolver_submit(&resolver, "deadline.invalid", &token,
+                                           on_result, &result) == AVIC_SNMP_CARES_OK);
+    assert(avic_snmp_cares_resolver_step(&resolver, 0u) == AVIC_SNMP_CARES_CANCELLED);
+    assert(result.called == 1);
+    assert(result.status == ARES_ETIMEOUT);
+    assert(avic_snmp_cares_resolver_retire(&resolver) == AVIC_SNMP_CARES_OK);
+    assert(avic_snmp_cares_resolver_destroy(&resolver) == AVIC_SNMP_CARES_OK);
+}
 int main(void) {
     avic_snmp_cares_resolver resolver;
     avic_snmp_cares_resolver second_resolver;
@@ -71,6 +86,7 @@ int main(void) {
     assert(avic_snmp_cares_resolver_destroy(&resolver) == AVIC_SNMP_CARES_OK);
     assert(avic_snmp_cares_resolver_init(&second_resolver, 2u, 2u) == AVIC_SNMP_CARES_OK);
     assert(avic_snmp_cares_resolver_destroy(&second_resolver) == AVIC_SNMP_CARES_OK);
+    test_absolute_deadline_cancels_and_drains();
     test_cancel_drains_callback();
     test_generation_fence_cancels_old_callback();
     puts("SNMP c-ares resolver adapter tests passed");

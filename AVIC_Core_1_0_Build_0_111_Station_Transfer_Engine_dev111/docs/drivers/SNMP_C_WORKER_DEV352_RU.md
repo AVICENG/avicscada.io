@@ -184,3 +184,6 @@ DEV369H callback reentrancy hardening: resolver API calls made from inside the c
 
 
 DEV369H test/gate completion: c-ares is process-global, therefore the Worker enforces exactly one resolver instance per process. Added regression test that a concurrent second instance is rejected and a new instance can be initialized after the first has been fully destroyed. Architecture Gate now checks callback reentrancy guard, process-global lifecycle guard, and corresponding regression assertions.
+
+
+DEV369J absolute-deadline enforcement: resolver owner-thread step now checks the request's monotonic absolute deadline before waiting for socket readiness. On expiry it transitions the lifecycle guard to cancellation, calls ares_cancel() on the owner thread, drains the callback, and reports ARES_ETIMEOUT (distinct from operator cancellation/fencing, which report ARES_ECANCELLED). Added a deterministic already-expired-deadline test. This deadline is enforced by the resolver event pump; caller must continue pumping it and must not block the owner thread elsewhere.

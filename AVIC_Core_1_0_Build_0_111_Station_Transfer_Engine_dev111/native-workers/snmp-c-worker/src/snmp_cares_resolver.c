@@ -91,7 +91,9 @@ static void resolved(void *arg, int status, int timeouts,
             r->result(r->result_user, status,
                       (const struct sockaddr *)&copy, length);
         } else {
-            r->result(r->result_user, ARES_ECANCELLED, NULL, 0);
+            r->result(r->result_user,
+                      r->callback_override_status ? r->callback_override_status : ARES_ECANCELLED,
+                      NULL, 0);
         }
     }
     r->callback_dispatching = 0;
@@ -166,6 +168,19 @@ avic_snmp_cares_status avic_snmp_cares_resolver_step(
     uint32_t wait_ms = max_wait_ms > 1000u ? 1000u : max_wait_ms;
     if (!r || !r->initialized) return AVIC_SNMP_CARES_INVALID_ARGUMENT;
     if (r->callback_dispatching) return AVIC_SNMP_CARES_BUSY;
+    if (r->guard.state == AVIC_SNMP_RESOLVER_PENDING) {
+        uint64_t now = monotonic_ms();
+        if (now == 0u) return AVIC_SNMP_CARES_IO_FAILED;
+        if (now >= r->active_token.absolute_deadline_ms) {
+            avic_snmp_resolver_status cancel_status =
+                avic_snmp_resolver_cancel(&r->guard, r->active_token.request_id);
+            if (cancel_status != AVIC_SNMP_RESOLVER_CANCEL_PENDING)
+                return AVIC_SNMP_CARES_BUSY;
+            r->callback_override_status = ARES_ETIMEOUT;
+            ares_cancel(r->channel);
+            return r->callback_pending ? AVIC_SNMP_CARES_CANCELLED : AVIC_SNMP_CARES_BUSY;
+        }
+    }
     if (r->socket_overflow) return AVIC_SNMP_CARES_CAPACITY;
     FD_ZERO(&read_set);
     FD_ZERO(&write_set);
@@ -221,6 +236,7 @@ avic_snmp_cares_status avic_snmp_cares_resolver_fence(
     if (status == AVIC_SNMP_RESOLVER_INVALID_ARGUMENT)
         return AVIC_SNMP_CARES_INVALID_ARGUMENT;
     if (status == AVIC_SNMP_RESOLVER_CANCEL_PENDING) {
+        r->callback_override_status = ARES_ECANCELLED;
         ares_cancel(r->channel);
         return r->callback_pending ? AVIC_SNMP_CARES_CANCELLED : AVIC_SNMP_CARES_BUSY;
     }
@@ -235,6 +251,7 @@ avic_snmp_cares_status avic_snmp_cares_resolver_cancel(
     status = avic_snmp_resolver_cancel(&r->guard, request_id);
     if (status != AVIC_SNMP_RESOLVER_CANCEL_PENDING)
         return AVIC_SNMP_CARES_BUSY;
+    r->callback_override_status = ARES_ECANCELLED;
     ares_cancel(r->channel);
     return r->callback_pending ? AVIC_SNMP_CARES_CANCELLED : AVIC_SNMP_CARES_BUSY;
 }
@@ -247,6 +264,7 @@ avic_snmp_cares_status avic_snmp_cares_resolver_retire(
         avic_snmp_resolver_retire(&r->guard) != AVIC_SNMP_RESOLVER_OK)
         return AVIC_SNMP_CARES_BUSY;
     r->callback_pending = 0;
+    r->callback_override_status = 0;
     r->result = NULL;
     r->result_user = NULL;
     memset(&r->active_token, 0, sizeof(r->active_token));
