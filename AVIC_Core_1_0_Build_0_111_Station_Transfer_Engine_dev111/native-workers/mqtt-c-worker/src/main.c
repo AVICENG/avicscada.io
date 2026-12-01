@@ -61,6 +61,7 @@ typedef struct worker {
     binding_t bindings[MAX_BINDINGS];
     size_t binding_count;
     MQTTAsync client;
+    MQTTAsync_SSLOptions ssl_options;
     pthread_mutex_t queue_lock, output_lock, state_lock;
     pthread_cond_t queue_cond;
     event_node_t *queue_head, *queue_tail;
@@ -141,6 +142,16 @@ static int ji(const json_t *o, const char *k, json_int_t *n) {
 static int copy_string(char *dst, size_t cap, const char *src) {
     if (!src || !*src || strlen(src) >= cap) return 0;
     memcpy(dst, src, strlen(src) + 1); return 1;
+}
+static int absolute_ca_path(const char *path) {
+    if (!path || !*path) return 0;
+#ifdef _WIN32
+    return ((path[0] >= 'A' && path[0] <= 'Z') ||
+            (path[0] >= 'a' && path[0] <= 'z')) &&
+           path[1] == ':' && (path[2] == '\\' || path[2] == '/');
+#else
+    return path[0] == '/';
+#endif
 }
 static int valid_uuid(const char *s) {
     if (!s || strlen(s) != 36) return 0;
@@ -355,6 +366,7 @@ static void connect_client(worker_t *w) {
     MQTTAsync_connectOptions opts=MQTTAsync_connectOptions_initializer;
     opts.keepAliveInterval=w->keepalive; opts.cleansession=1;
     opts.MQTTVersion=w->mqtt_version; opts.context=w;
+    opts.ssl=&w->ssl_options;
     opts.automaticReconnect=1; opts.minRetryInterval=1; opts.maxRetryInterval=30;
     opts.onSuccess=on_connect_success; opts.onFailure=on_connect_failure;
     int rc=MQTTAsync_connect(w->client,&opts);
@@ -376,16 +388,22 @@ static void close_client(worker_t *w) {
 }
 static int configure(worker_t *w,json_t *p) {
     const char *host=js(p,"host"),*cid=js(p,"client_id"),*version=js(p,"mqtt_version");
+    const char *ca_file=js(p,"tls_ca_file");
     json_int_t port,keepalive;
-    json_t *tls=json_object_get(p,"tls_ca_file");
     json_t *arr=json_object_get(p,"bindings");
     if(contains_secret_key(p))return 0;
     if(!host||!copy_string(w->host,sizeof(w->host),host)||!cid||!copy_string(w->client_id,sizeof(w->client_id),cid)
        ||!ji(p,"port",&port)||port<1||port>65535||!ji(p,"keepalive",&keepalive)||keepalive<10||keepalive>3600
-       ||!version||(!strcmp(version,"3.1.1")?0:1)||!json_is_array(arr)||json_array_size(arr)==0||json_array_size(arr)>MAX_BINDINGS)
+       ||!version||(!strcmp(version,"3.1.1")?0:1)||!json_is_array(arr)||json_array_size(arr)==0||json_array_size(arr)>MAX_BINDINGS
+       ||!ca_file||!copy_string(w->tls_ca_file,sizeof(w->tls_ca_file),ca_file)||!absolute_ca_path(w->tls_ca_file))
        return 0;
-    if(!json_is_null(tls)&&tls!=NULL) return 0; /* TLS credential broker integration is a separate gate. */
     w->port=(int)port; w->keepalive=(int)keepalive; w->mqtt_version=MQTTVERSION_3_1_1;
+    w->ssl_options=(MQTTAsync_SSLOptions)MQTTAsync_SSLOptions_initializer;
+    w->ssl_options.struct_version=2;
+    w->ssl_options.trustStore=w->tls_ca_file;
+    w->ssl_options.enableServerCertAuth=1;
+    w->ssl_options.sslVersion=MQTT_SSL_VERSION_TLS_1_2;
+    w->ssl_options.verify=1;
     w->binding_count=json_array_size(arr);
     for(size_t i=0;i<w->binding_count;i++) {
         json_t *b=json_array_get(arr,i); json_int_t qos;
@@ -474,12 +492,12 @@ static int process(worker_t *w,json_t *r,int *quit) {
         else{reply="heartbeat_ack";out=json_pack("{s:i,s:s}","heartbeat_version",1,"nonce",nonce_value);}
     }
     else if(!strcmp(kind,"configure")) {
-        if(w->started||!configure(w,p))out=err_payload("INVALID_CONFIGURATION","MQTT C Worker accepts anonymous MQTT 3.1.1 only; TLS and credentials are disabled");
+        if(w->started||!configure(w,p))out=err_payload("INVALID_CONFIGURATION","MQTT C Worker requires MQTT 3.1.1, an absolute trusted CA file, TLS 1.2+ and hostname verification; credentials remain disabled pending SecretStore handoff");
         else {w->configured=1;reply="configured";out=json_pack("{s:b,s:s,s:b}","configured",1,"protocol","mqtt","write_supported",0);}
     } else if(!strcmp(kind,"start")) {
         if(!w->configured)out=err_payload("CONFIGURE_REQUIRED","Configure worker first");
         else {
-            char uri[320]; snprintf(uri,sizeof(uri),"tcp://%s:%d",w->host,w->port);
+            char uri[320]; snprintf(uri,sizeof(uri),"ssl://%s:%d",w->host,w->port);
             int rc=MQTTAsync_create(&w->client,uri,w->client_id,MQTTCLIENT_PERSISTENCE_NONE,NULL);
             if(rc!=MQTTASYNC_SUCCESS||!w->client)out=err_payload("MQTT_CREATE_FAILED","MQTTAsync_create failed");
             else if(MQTTAsync_setCallbacks(w->client,w,on_connection_lost,on_message,NULL)!=MQTTASYNC_SUCCESS
