@@ -125,6 +125,7 @@ jobs:
           snmp_main = (snmp_worker_root / "src/main.c").read_text(encoding="utf-8")
           snmp_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py").read_text(encoding="utf-8")
           driver_catalog = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/drivers/catalog.py").read_text(encoding="utf-8")
+          driver_manager = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/drivers/manager.py").read_text(encoding="utf-8")
           snmp_required_markers = ["avic_snmp_build_get_v2c", "avic_snmp_decode_response_v2c", "oid_encode", "oid_decode", "AVIC_SNMP_MAX_VALUE"]
           missing_snmp_markers = [marker for marker in snmp_required_markers if marker not in snmp_source]
           if missing_snmp_markers:
@@ -136,6 +137,9 @@ jobs:
               sys.exit(1)
           if "verify_fence" not in snmp_smoke or "graceful shutdown" not in snmp_smoke:
               print("SNMP C Worker smoke suite is missing full identity fencing or graceful shutdown coverage")
+              sys.exit(1)
+          if '"knxnet-ip":' in driver_manager or "xknx" in driver_manager.casefold():
+              print("Python DriverManager must not register or import a KNX runtime fallback")
               sys.exit(1)
           if '"knxnet-ip", "KNXnet/IP (EIB)", "KNXnet/IP"' not in driver_catalog or "C-only KNXnet/IP Worker target" not in driver_catalog:
               print("Driver catalog still exposes legacy Python KNX or lacks the C-only disabled target")
