@@ -13,11 +13,11 @@ SNMP реализуется отдельным C Worker под Rust Supervisor. 
 - OID encode/decode with arc-count and integer-overflow bounds.
 - Worker executable `avic-snmp-c-worker` with framed `avic.driver.ipc` READY v1/heartbeat/configure/stop control harness; scope binds Installation/Project/Station/Artifact/Session/Driver/Worker/Generation/Epoch/Control Revision.
 - CMake/CTest codec suite и CI pipeline для Linux, Windows и ASan/UBSan.
-- DEV361: отдельный cross-platform UDP transport module (IPv4/IPv6 resolver, connected UDP peer filtering, bounded send/receive timeout, CLOEXEC/non-inheritable socket, datagram ceiling, explicit oversized/truncated response rejection); transport API unit tests and Windows `ws2_32` linkage.
+- DEV361/362: отдельный cross-platform UDP transport module (IPv4/IPv6 resolver, connected UDP peer filtering, bounded send/receive timeout, CLOEXEC/non-inheritable socket, datagram ceiling, explicit oversized/truncated response rejection); transport API + loopback integration tests (successful BER GET/response, timeout, oversized datagram) and Windows `ws2_32` linkage.
 
 ## Что НЕ реализовано
 
-- DEV361 UDP socket primitive exists, but it is not wired into `poll`, no live agent exchange/timeout/oversized-datagram integration test exists, and there is no Station Runtime Data Plane client. DNS resolution can block and socket exchange is blocking up to configured timeout; both must run only in a dedicated bounded transport task, never the protocol/control loop. Framed stdin/stdout is a development control harness only; it is not authenticated production IPC and is not registered with Rust Supervisor.
+- DEV361 UDP socket primitive exists, but it is not wired into `poll`, a deterministic local loopback UDP integration test now exercises a BER GET request, correlated v2c response decode, timeout, and oversized/truncated datagram rejection; no external hardware/agent acceptance test exists, and there is no Station Runtime Data Plane client. DNS resolution can block and socket exchange is blocking up to configured timeout; both must run only in a dedicated bounded transport task, never the protocol/control loop. Framed stdin/stdout is a development control harness only; it is not authenticated production IPC and is not registered with Rust Supervisor.
 - Нет UDP GET polling, GETNEXT/GETBULK, retry/rate policy, walk engine или point bindings. The codec request-id/response correlation is a unit-tested primitive only.
 - Нет SNMPv3 USM authPriv; community credentials не подключены к SecretStore.
 - Нет Trap/Inform receiver, deduplication или durable event acknowledgement.
@@ -27,7 +27,7 @@ SNMP реализуется отдельным C Worker под Rust Supervisor. 
 ## Следующие обязательные срезы
 
 1. Завершить BER parser negative/fuzz tests и VarBind decoder.
-2. Wire UDP transport into a dedicated bounded SNMP transport task; add loopback-agent tests for timeout, peer filtering, truncation, request-id correlation, retry and rate limits; then implement read-only SNMPv1/v2c GET/GETNEXT/GETBULK.
+2. Wire UDP transport into a dedicated bounded SNMP transport task; add peer-filtering and reconnect tests; implement bounded retry/rate scheduler and read-only SNMPv1/v2c GET/GETNEXT/GETBULK. Current loopback test is a transport/codec fixture, not a full SNMP agent or production task.
 3. Подключить общий IPC identity/fencing, Supervisor READY и direct Station Runtime Data Plane ingress.
 4. Реализовать SNMPv3 USM authPriv с secure secret delivery и replay protection.
 5. Добавить traps/informs с bounded queues и durable event semantics.
@@ -54,3 +54,10 @@ The transport API is deliberately separate from BER codec and Worker control IPC
 - `poll` remains NOT_READY until UDP task lifecycle, SecretStore credential delivery, request-ID allocation/correlation, BER validation, rate limiting, timeout/retry policy and Station Runtime Data Plane integration are implemented and tested.
 
 DEV361 does not add protocol writes, disk persistence, a Python fallback, or any event durability claim.
+
+
+## DEV362 — loopback transport/codec integration
+
+The CTest loopback fixture binds an ephemeral IPv4 loopback UDP port and exercises the actual C client transport with a BER-encoded SNMPv2c GET. It returns a correlated Response-PDU fixture and verifies community, request-id, OID and decoded value through `avic_snmp_decode_response_v2c()`. The same socket then verifies bounded receive timeout and rejection of an oversized datagram. The fixture uses a platform thread and `Threads::Threads` so it runs on Windows and Linux without external network dependencies.
+
+This is not yet an external SNMP agent acceptance test, does not validate network peer spoofing from a second source socket, and does not implement retry/rate policy or a long-lived transport task. `poll` remains NOT_READY.
