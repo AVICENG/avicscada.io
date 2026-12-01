@@ -435,7 +435,7 @@ static int configure(worker_t *w,json_t *p) {
         json_t *tls_value=json_object_get(p,"tls_ca_file");
         if(!is_loopback_host(host) || (tls_value && !json_is_null(tls_value))) return 0;
         w->tls_enabled=0;
-        w->tls_ca_file[0]='\\0';
+        w->tls_ca_file[0]='\0';
     } else {
         return 0;
     }
