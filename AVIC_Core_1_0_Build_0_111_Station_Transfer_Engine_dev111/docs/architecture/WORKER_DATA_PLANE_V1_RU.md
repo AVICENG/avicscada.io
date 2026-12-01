@@ -409,3 +409,79 @@ Added common transport retry API for Linux UDS and Windows Named Pipe:
 The exact-frame retry is safe with the Host session receipt: a repeated accepted frame with identical Worker ID, generation, sequence, correlation ID and SHA-256 payload fingerprint receives a duplicate ACK without a second ingress enqueue. The receipt remains in-memory and covers only the last telemetry receipt; this is not durable exactly-once across Host restart.
 
 **C tests:** Linux and Windows include a dedicated retry-policy test covering transient retry, backpressure NACK retry, non-retryable NACK, peer identity failure, max-attempt limit and byte-for-byte frame preservation.
+
+
+## 17. DEV356 — нормативная политика IPC, backpressure и подтверждения событий
+
+Этот раздел уточняет существующий Worker Data Plane v1. Он не заменяет wire contract и не объявляет production readiness.
+
+### 17.1. Зафиксированный IPC выбор
+
+Высокочастотный C Worker ↔ Rust Station Runtime остаётся локальным бинарным, versioned, authenticated и bounded Data Plane:
+
+- Linux: Unix Domain Socket (UDS) с kernel peer credentials;
+- Windows: local Named Pipe с проверкой PID, TokenUser SID и DACL;
+- отдельный endpoint/session и отдельная bounded ingress lane на каждый Worker;
+- Rust Station Runtime владеет ingress admission, очередями, sequence/generation acceptance, публикацией и durable WAL;
+- Rust Supervisor владеет lifecycle и OS process identity, но не переносит telemetry payload;
+- Host Control IPC и Supervisor Control IPC не используются для telemetry;
+- gRPC/JSON/text serialization запрещены на high-frequency hot path;
+- shared-memory ring buffer не выбирается текущим production transport: он может быть рассмотрен только отдельным ADR после доказательства memory ownership, atomics/memory ordering, ACL, crash recovery, backpressure и parity Windows/Linux. C ABI/packed structs не являются wire schema.
+
+Таким образом, текущая реализация UDS + Named Pipe остаётся выбранным путём. Это не утверждение о завершённой production интеграции: C↔Rust transport slices существуют, но field worker migration, full reconnect/session orchestration и final service identity acceptance остаются отдельными gates.
+
+### 17.2. Разные классы данных — разные гарантии
+
+**A. Периодическая телеметрия / latest-value samples**
+- C protocol loop никогда не ждёт свободного IPC, WAL, fsync или обработки Point Runtime.
+- Передача выполняется через bounded non-blocking attempt с ограниченным временем на transport adapter; повтор/backoff выполняется вне протокольного timing loop.
+- Если Rust ingress lane переполнена, Runtime возвращает явный backpressure NACK; C сохраняет exact immutable frame в bounded RAM retry slot/queue и повторяет в пределах deadline.
+- При исчерпании RAM/deadline допускается потеря промежуточных periodic samples согласно per-point policy (coalesce/latest-value или drop oldest); каждый пропуск отражается sequence gap/drop counter и quality/diagnostic. Тихое удаление с GOOD quality запрещено.
+- ACK текущего TELEMETRY_BATCH означает только атомарный admission в bounded Rust ingress lane. Он не означает WAL commit.
+
+**B. Критичные события / alarm / confirmed event notifications / CoV**
+- События не смешиваются с periodic telemetry lane и не вытесняются обычными samples.
+- Для каждого Worker существует отдельный bounded event quota (items + bytes) и отдельные счётчики overflow/reject; station-wide event budget также обязателен.
+- C Worker может удерживать неподтверждённое событие только в ограниченной volatile RAM очереди. Disk WAL/spool в C запрещён.
+- Для AVIC event delivery вводится отдельная семантика receipt: VOLATILE_ACCEPTED (только RAM ingress) и DURABLE_COMMITTED (Rust Runtime подтвердил commit в WAL). Обычный telemetry ACK нельзя трактовать как DURABLE_COMMITTED.
+- DURABLE_COMMITTED выдаётся только после WAL commit, с идентификатором события/источника и idempotency key; повтор события до durable receipt должен быть идемпотентным и не создавать вторую alarm/event запись.
+- Протокольный ACK источнику (например, подтверждённое BACnet событие) отправляется только согласно protocol-specific timing/receipt profile. Если протокол требует ACK раньше, чем возможен durable WAL commit, этот ACK может означать только VOLATILE_ACCEPTED; такая потеря при аварии до WAL должна быть явно отражена в reliability profile и не может называться гарантированной durable delivery.
+- Если volatile event quota исчерпана, Worker не блокируется и не молча выбрасывает событие: фиксирует overflow/loss diagnostic, применяет только заранее определённую протокольную реакцию (например, не подтверждать/отрицать при поддержке протокола, иначе принять физическое ограничение и сигнализировать loss). Нельзя обещать отсутствие потерь, если источник не поддерживает replay/retention.
+
+### 17.3. ACK/receipt levels — не смешивать
+
+| Receipt | Значение | Что НЕ гарантирует |
+|---|---|---|
+| TRANSPORT_ACK | Кадр аутентифицирован и принят в bounded Rust ingress lane | WAL commit, обработку Point Runtime, alarm persistence |
+| VOLATILE_ACCEPTED | Критичное событие принято в volatile event ingress | Сохранность после падения Host/питания |
+| DURABLE_COMMITTED | Rust Runtime подтвердил WAL commit события | Доставку команды или физический readback |
+| COMMAND_ACK | Command Engine принял/обработал командный запрос согласно OWN contract | Физическое исполнение устройства |
+| PHYSICAL_READBACK | Независимое подтверждение физического состояния | Не выводится из transport/event ACK |
+
+Текущий wire-level ACK/NACK v1 остаётся TRANSPORT_ACK/NACK. Event receipt levels требуют отдельного versioned message kind/schema и не должны имитироваться переиспользованием telemetry ACK.
+
+### 17.4. Timing и backpressure — обязательные условия
+
+- Ни write/fsync, ни ожидание очереди Runtime, ни повторная передача не выполняются в MS/TP token/service loop.
+- Protocol receive loop выполняет bounded enqueue/notify и возвращается к обработке протокольных таймеров; все потенциально блокирующие операции находятся в отдельном transport worker/task с ограниченными очередями.
+- Queue-full является штатным результатом admission, а не причиной блокировки C Worker.
+- Все очереди ограничены одновременно по item count и bytes; обязательны per-Worker и Station-wide budgets, deadlines, high-water marks, overflow counters и наблюдаемость gaps.
+- Fairness не позволяет одному flood Worker вытеснить другие Workers или Station Runtime/FBD.
+- При остановке Runtime/потере канала Worker переходит в bounded disconnected state; после исчерпания буфера применяет class-specific loss policy и сообщает о потерях после восстановления.
+- Ни drop-oldest, ни drop-newest не являются глобальной политикой: periodic telemetry использует per-point coalesce/latest-value или drop policy; critical events имеют отдельную очередь и не вытесняются telemetry.
+
+### 17.5. Admission gates перед production
+
+Обязательные тесты:
+1. saturation per-Worker и Station-wide item/byte budgets;
+2. доказательство, что protocol loop не блокируется при slow reader, queue full, disconnect и retry;
+3. telemetry gap/quality/drop counters и отсутствие silent GOOD loss;
+4. critical event isolation от telemetry flood;
+5. event queue saturation и точная protocol-specific реакция;
+6. потеря ACK до/после enqueue и до/после WAL commit;
+7. crash/restart Runtime и Worker, replay/idempotency и duplicate suppression;
+8. VOLATILE_ACCEPTED не подменяет DURABLE_COMMITTED;
+9. Windows Named Pipe и Linux UDS parity, process identity/ACL и reconnect;
+10. MS/TP timing/jitter под CPU, IPC, WAL и telemetry flood load на реальном RS-485 hardware.
+
+До прохождения этих проверок нельзя заявлять end-to-end durable event delivery или отсутствие потерь. Текущие C↔Rust E2E transport tests доказывают telemetry admission/ACK path, но не durable event path.
