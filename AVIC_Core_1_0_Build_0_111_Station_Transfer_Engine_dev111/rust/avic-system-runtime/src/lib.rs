@@ -978,10 +978,11 @@ impl ManagedWorker {
                 "Worker containment is missing; process-tree termination is unverified",
             )));
         };
-        // On Unix, reaping the Worker leader does not prove that descendants
-        // in its process group are gone. Terminate and confirm the whole
-        // containment group before releasing its handle or lifecycle ownership.
-        #[cfg(unix)]
+        // Reaping the Worker leader does not prove that descendants in its
+        // OS containment boundary are gone. On Unix this checks the process
+        // group; on Windows it checks Job Object ActiveProcesses. Do not
+        // release lifecycle ownership until the complete boundary is empty.
+        #[cfg(any(unix, windows))]
         if let Err(error) = containment.terminate_tree_and_wait(DEFAULT_STOP_REAP_TIMEOUT) {
             self.last_exit = Some(exit);
             self.last_stop_outcome = Some(WorkerStopOutcome::ReapTimeout);
