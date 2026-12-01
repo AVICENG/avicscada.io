@@ -166,7 +166,8 @@ jobs:
           mqtt_doc_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/drivers/MQTT_PAHO_C_WORKER_DEV267_RU.md")
           mqtt_runtime_adr_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md")
           mqtt_ci_path = Path(".github/workflows/avic-core-ci.yml")
-          mqtt_required = [mqtt_main_path, mqtt_cmake_path, mqtt_doc_path, mqtt_runtime_adr_path, mqtt_ci_path]
+          mqtt_tests_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_mqtt_c_worker_dev267.py")
+          mqtt_required = [mqtt_main_path, mqtt_cmake_path, mqtt_doc_path, mqtt_runtime_adr_path, mqtt_ci_path, mqtt_tests_path]
           missing_mqtt = [str(path) for path in mqtt_required if not path.is_file()]
           if missing_mqtt:
               print("MQTT C Worker or its production acceptance policy is missing:")
@@ -177,6 +178,7 @@ jobs:
           mqtt_doc = mqtt_doc_path.read_text(encoding="utf-8")
           mqtt_runtime_adr = mqtt_runtime_adr_path.read_text(encoding="utf-8")
           mqtt_ci = mqtt_ci_path.read_text(encoding="utf-8")
+          mqtt_tests = mqtt_tests_path.read_text(encoding="utf-8")
           mqtt_required_markers = ["MQTTAsync", "EVENT_CAP", "QUEUE_BYTES_CAP", "MAX_PAYLOAD", "enqueue_event", "on_message", "MQTTAsync_setCallbacks", "MQTTCLIENT_PERSISTENCE_NONE", "tls_ca_file", "MQTT_SSL_VERSION_TLS_1_2", "enableServerCertAuth", "verify=1", "ssl://"]
           missing_mqtt_markers = [item for item in mqtt_required_markers if item not in mqtt_main]
           if missing_mqtt_markers:
@@ -186,6 +188,10 @@ jobs:
           if "PAHO_WITH_SSL ON" not in mqtt_cmake or "Eclipse Paho MQTTAsync" not in mqtt_cmake + mqtt_doc or "PROTOTYPE / LEGACY INTEGRATION PATH" not in mqtt_doc:
               print("MQTT prototype must explicitly remain non-production until TLS and architecture gates are closed")
               sys.exit(1)
+          for marker in ["_make_tls_material", "tls_version tlsv1.2", "--cafile", "test_mqtt_paho_c_worker_rejects_tls_hostname_mismatch"]:
+              if marker not in mqtt_tests:
+                  print(f"MQTT TLS 1.2 acceptance coverage is missing: {marker}")
+                  sys.exit(1)
           mqtt_gate_markers = ["TLS 1.2+", "SecretStore", "QoS 0/1/2", "VOLATILE_ACCEPTED", "Station Runtime WAL", "Sparkplug B", "Rust Supervisor", "direct Worker→Station Runtime Data Plane", "Uplink Cursor", "Durable Ack Cursor", "TRANSPORT_ACCEPTED", "STORAGE_DURABLE_ACK", "REMOTE_DURABLE_ACK", "Transactional Outbox Pattern", "PUBACK", "Source Identity", "WAL compaction"]
           missing_mqtt_gates = [item for item in mqtt_gate_markers if item not in mqtt_doc + mqtt_runtime_adr]
           if missing_mqtt_gates:
