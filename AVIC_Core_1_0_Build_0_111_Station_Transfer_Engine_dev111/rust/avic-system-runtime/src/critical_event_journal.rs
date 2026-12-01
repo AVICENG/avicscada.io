@@ -348,7 +348,8 @@ pub fn encode_file_header(
     bytes[16..18].copy_from_slice(&(station_id.len() as u16).to_be_bytes());
     bytes[18..20].copy_from_slice(&0u16.to_be_bytes());
     bytes[20..20 + station_id.len()].copy_from_slice(station_id.as_bytes());
-    bytes[148..180].copy_from_slice(&digest(&bytes[..148]));
+    let header_digest = digest(&bytes[..148]);
+    bytes[148..180].copy_from_slice(&header_digest);
     Ok(bytes)
 }
 
