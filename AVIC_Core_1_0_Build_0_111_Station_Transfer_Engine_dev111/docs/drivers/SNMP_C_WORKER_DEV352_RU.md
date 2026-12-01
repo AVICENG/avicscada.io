@@ -76,3 +76,8 @@ Windows handle inheritance: DEV363 replaces the prior socket creation path with 
 ## DEV364 — bounded SNMP request-id allocator
 
 Added `avic_snmp_request_id_pool`, a fixed-capacity (256 active IDs) allocator owned by the future single SNMP transport task. It allocates positive signed 31-bit request IDs, avoids collisions with all currently active requests, wraps `INT32_MAX` to 1, and releases IDs only after the request lifecycle is terminal. Exhaustion is explicit (`AVIC_SNMP_REQUEST_ID_CAPACITY_EXHAUSTED`); IDs are never silently reused while active. The API is intentionally single-owner/no-lock and must not be called concurrently. It is transport correlation only: SNMP request-id is not a durable event identity and MUST NOT be used as the Critical Event Journal idempotency key. CTest and Architecture Gate now include this module. The allocator is not yet wired into polling because the bounded task and SecretStore credential handoff are not yet approved/implemented.
+
+
+## DEV365 — bounded retry planner
+
+Added a pure retry planner with `max_attempts` (1–10), base delay, capped exponential delay, bounded caller-supplied jitter and an absolute monotonic deadline. It does not sleep, create timers, generate randomness, or retry errors by itself: the future single-owner transport task must classify a failure as retryable, obtain jitter from the approved RNG, schedule the returned delay and enforce the same overall request deadline. If the computed delay would reach or cross the deadline, the planner refuses the retry. The planner is deliberately not connected to the current synchronous UDP primitive or Worker control loop. A generic UDP `IO_ERROR` must not automatically be considered retryable until platform error classification is made explicit.
