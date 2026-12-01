@@ -57,7 +57,7 @@ The workflow now keeps broker startup, readiness checks, native Worker tests, lo
 
 ## Архитектурная фиксация C-only / DEV352+
 
-MQTT остаётся отдельным C Worker на Eclipse Paho MQTTAsync. DEV267 не является завершённым промышленным Edge-to-Cloud Worker: сейчас код использует MQTT 3.1.1 over TLS 1.2+ with CA-chain and hostname verification, `MQTTCLIENT_PERSISTENCE_NONE`, без mTLS/SecretStore, MQTT 5.0, Sparkplug B и durable offline spool. Plain TCP не поддерживается. Python adapter/launcher integration не соответствует целевой границе Rust Supervisor + direct Station Runtime Data Plane и является временным prototype path.
+MQTT остаётся отдельным C Worker на Eclipse Paho MQTTAsync. DEV267 не является завершённым промышленным Edge-to-Cloud Worker: сейчас код использует MQTT 3.1.1 over TLS 1.2 with CA-chain and hostname verification, `MQTTCLIENT_PERSISTENCE_NONE`, без mTLS/SecretStore, MQTT 5.0, Sparkplug B и durable offline spool. Plain TCP не поддерживается. Python adapter/launcher integration не соответствует целевой границе Rust Supervisor + direct Station Runtime Data Plane и является временным prototype path.
 
 ### Обязательные production gates
 
@@ -80,3 +80,6 @@ MQTT остаётся отдельным C Worker на Eclipse Paho MQTTAsync. D
 - C Worker requires an absolute CA PEM path and uses TLS 1.2 minimum, server certificate-chain verification and hostname verification. Plain TCP is rejected.
 - Integration tests generate a short-lived local CA/server certificate, verify broker reconnect/resubscribe over TLS, verify telemetry delivery over TLS and assert hostname mismatch fails closed.
 - mTLS/client certificate and private-key handoff via SecretStore remain blocked; this change does not promote MQTT to production.
+
+
+Current implementation is pinned to Paho's TLS 1.2 profile (`MQTT_SSL_VERSION_TLS_1_2`). TLS 1.3 negotiation has not yet been validated and must not be claimed until a separate compatibility test passes.
