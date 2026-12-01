@@ -153,6 +153,7 @@ int main(void) {
     assert(avic_snmp_decode_response_v2c(response, response_length, "public",
                                          42, &oid, &decoded) == AVIC_SNMP_OK);
     assert(decoded.value_tag == 0x43u && decoded.value_length == 7u);
+    assert(avic_snmp_udp_last_native_error(&transport) == 0);
     {
         struct sockaddr_in target;
         const uint8_t forged[] = {0x30u, 0x00u};
@@ -180,16 +181,13 @@ int main(void) {
                                   response, sizeof(response),
                                   &response_length) == AVIC_SNMP_UDP_TIMEOUT);
     assert(avic_snmp_udp_last_native_error(&transport) != 0);
-#ifdef _WIN32
     assert(avic_snmp_udp_classify_error(avic_snmp_udp_last_native_error(&transport)) ==
            AVIC_SNMP_ERROR_RETRYABLE);
-#else
-    assert(avic_snmp_udp_classify_error(avic_snmp_udp_last_native_error(&transport)) ==
-           AVIC_SNMP_ERROR_RETRYABLE);
-#endif
     assert(avic_snmp_udp_exchange(&transport, request, request_length,
                                   response, 8u,
                                   &response_length) == AVIC_SNMP_UDP_LIMIT_EXCEEDED);
+    assert(avic_snmp_udp_classify_error(avic_snmp_udp_last_native_error(&transport)) ==
+           AVIC_SNMP_ERROR_TERMINAL);
     avic_snmp_udp_close(&transport);
     assert(!transport.open);
     assert(avic_snmp_udp_exchange(&transport, request, request_length,
