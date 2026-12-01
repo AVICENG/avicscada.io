@@ -129,8 +129,16 @@ def test_mqtt_paho_c_worker_negotiates_supervisor_ready_and_keeps_legacy_client(
         assert invalid_heartbeat.kind == "error"
         assert invalid_heartbeat.payload["code"] == "INVALID_HEARTBEAT"
 
-        stopped = exchange("shutdown", 4, {})
-        assert stopped.kind == "status" and stopped.payload["shutdown"] is True
+        lifecycle_attempt_id = str(uuid4())
+        stopped = exchange("stop", 4, {
+            "stop_version": 1,
+            "lifecycle_attempt_id": lifecycle_attempt_id,
+        })
+        assert stopped.kind == "stop_ack"
+        assert stopped.payload == {
+            "stop_version": 1,
+            "lifecycle_attempt_id": lifecycle_attempt_id,
+        }
         process.stdin.close()
         assert process.wait(timeout=5) == 0
     finally:
