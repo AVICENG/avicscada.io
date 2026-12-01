@@ -4537,6 +4537,64 @@ sys.stdout.buffer.flush()
         supervisor.force_stop_for_test("staged-startup").unwrap();
     }
     #[test]
+    fn quarantined_spawn_retains_owner_on_failure_and_blocks_id_until_retry_succeeds() {
+        use std::ffi::OsString;
+        use std::time::Duration;
+
+        #[cfg(unix)]
+        let (executable, args) = (
+            Path::new("/bin/sh").to_path_buf(),
+            vec![OsString::from("-c"), OsString::from("sleep 60")],
+        );
+        #[cfg(windows)]
+        let (executable, args) = (
+            Path::new(r"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe").to_path_buf(),
+            vec![
+                OsString::from("-NoProfile"),
+                OsString::from("-Command"),
+                OsString::from("Start-Sleep -Seconds 60"),
+            ],
+        );
+
+        let (child, containment) = WorkerProcess::spawn(&executable, &args)
+            .expect("spawn quarantine fixture");
+        let containment = Arc::new(containment);
+        containment.set_termination_failure_for_test(true);
+
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.quarantined_spawns.insert(
+            "quarantined-reuse".to_owned(),
+            QuarantinedSpawn {
+                worker_id: "quarantined-reuse".to_owned(),
+                child,
+                containment: Arc::clone(&containment),
+                io_threads: Vec::new(),
+                leader_reaped: false,
+                reason: "injected containment failure".to_owned(),
+            },
+        );
+
+        assert!(matches!(
+            supervisor.start(fixture_spec("quarantined-reuse", true)),
+            Err(SupervisorError::DuplicateWorker(_))
+        ));
+        let failed_retry = supervisor.retry_quarantined_spawns(Duration::from_millis(50));
+        assert_eq!(failed_retry.len(), 1);
+        assert!(failed_retry[0].1.is_err());
+        assert_eq!(supervisor.quarantined_spawn_count(), 1);
+
+        containment.set_termination_failure_for_test(false);
+        let successful_retry = supervisor.retry_quarantined_spawns(Duration::from_secs(3));
+        assert!(matches!(successful_retry.as_slice(), [(id, Ok(true))] if id == "quarantined-reuse"));
+        assert_eq!(supervisor.quarantined_spawn_count(), 0);
+
+        let status = supervisor.start(fixture_spec("quarantined-reuse", true))
+            .expect("Worker ID is reusable only after quarantine cleanup");
+        assert_eq!(status.id, "quarantined-reuse");
+        supervisor.force_stop_for_test("quarantined-reuse").unwrap();
+    }
+
+    #[test]
     fn startup_cleanup_failure_keeps_handles_retryable_until_confirmation() {
         use std::ffi::OsString;
         use std::time::{Duration, Instant};
