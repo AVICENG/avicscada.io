@@ -806,9 +806,13 @@ jobs:
                   missing_runtime_source.append(f"{relative}: required C Worker source is missing")
                   continue
               main_text = main_path.read_text(encoding="utf-8", errors="replace")
-              for token in ['"stop"', '"stop_ack"', '"stop_version"', '"lifecycle_attempt_id"', '"message_id"', '"sequence"', '"correlation_id"', '"sent_at"']:
+              for token in ['"stop"', '"stop_ack"', '"stop_version"', '"lifecycle_attempt_id"', '"message_id"', '"sequence"', '"correlation_id"', '"sent_at"', 'json_pack("{s:i,s:s}"']:
                   if token not in main_text:
                       missing_runtime_source.append(f"{relative}: missing shared STOP v1 IPC field/handler {token}")
+              if not re.search(r"json_object_size\\((?:payload|p)\\)\\s*!=\\s*2", main_text):
+                  missing_runtime_source.append(f"{relative}: STOP v1 payload must reject any fields beyond version + lifecycle attempt")
+              if not any(token in main_text for token in ("*exit_after = 1", "*quit = 1", "return ok ? 0 : 4")):
+                  missing_runtime_source.append(f"{relative}: Worker must exit only after sending the correlated STOP_ACK")
               if relative.endswith("knx-c-worker/src/main.c"):
                   for forbidden in ['"artifact_id"', '"session_id"', '"epoch"', '"control_revision"']:
                       if forbidden in main_text:
