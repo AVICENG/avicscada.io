@@ -1,0 +1,29 @@
+name: AVIC BACnet MS/TP C Worker CI
+
+on:
+  pull_request:
+    paths:
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-mstp-c-worker/**'
+      - '.github/workflows/bacnet-mstp-c-worker-ci.yml'
+  push:
+    branches:
+      - 'feature/c-native-workers-next-wave-dev353b'
+    paths:
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-mstp-c-worker/**'
+      - '.github/workflows/bacnet-mstp-c-worker-ci.yml'
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-mstp-c-worker -B build/bacnet-mstp -DBUILD_TESTING=ON
+      - name: Build
+        run: cmake --build build/bacnet-mstp --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build/bacnet-mstp -C Release --output-on-failure
