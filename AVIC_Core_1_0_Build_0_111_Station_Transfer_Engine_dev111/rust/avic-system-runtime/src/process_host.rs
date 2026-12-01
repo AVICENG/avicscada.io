@@ -1,5 +1,6 @@
 //! OS process containment and executable integrity checks for native workers.
 
+use crate::control_sync::ProcessIdentity;
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::fs::File;
@@ -181,6 +182,84 @@ impl WorkerProcess {
         #[cfg(windows)]
         {
             windows_spawn(path, args)
+        }
+    }
+
+    /// Capture the identity of the process through the retained OS process
+    /// handle (Windows) or live kernel process record (Linux). PID alone is
+    /// never treated as a process identity.
+    pub(crate) fn process_identity(&self) -> io::Result<ProcessIdentity> {
+        #[cfg(target_os = "linux")]
+        {
+            let start_token = linux_process_start_token(self.pid)?;
+            let image_path = PathBuf::from(format!("/proc/{}/exe", self.pid));
+            let executable_sha256 = sha256_file(&image_path)?;
+            Ok(ProcessIdentity {
+                pid: self.pid,
+                start_token,
+                executable_sha256,
+            })
+        }
+
+        #[cfg(windows)]
+        unsafe {
+            use std::mem::zeroed;
+            use std::os::windows::ffi::OsStringExt;
+            use windows_sys::Win32::Foundation::FILETIME;
+            use windows_sys::Win32::System::Threading::{
+                GetProcessTimes, QueryFullProcessImageNameW,
+            };
+
+            let mut creation: FILETIME = zeroed();
+            let mut exit: FILETIME = zeroed();
+            let mut kernel: FILETIME = zeroed();
+            let mut user: FILETIME = zeroed();
+            if GetProcessTimes(
+                self.process_handle,
+                &mut creation,
+                &mut exit,
+                &mut kernel,
+                &mut user,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            let start_token =
+                ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64;
+            if start_token == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Worker process creation timestamp is zero",
+                ));
+            }
+            let mut image = vec![0u16; 32_768];
+            let mut image_len = image.len() as u32;
+            if QueryFullProcessImageNameW(
+                self.process_handle,
+                0,
+                image.as_mut_ptr(),
+                &mut image_len,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            let image_path = PathBuf::from(std::ffi::OsString::from_wide(
+                &image[..image_len as usize],
+            ));
+            let executable_sha256 = sha256_file(&image_path)?;
+            Ok(ProcessIdentity {
+                pid: self.pid,
+                start_token,
+                executable_sha256,
+            })
+        }
+
+        #[cfg(all(unix, not(target_os = "linux")))]
+        {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "verified Worker process identity is implemented for Linux and Windows",
+            ))
         }
     }
 
@@ -645,6 +724,39 @@ fn windows_spawn(
         },
         containment,
     ))
+}
+
+#[cfg(target_os = "linux")]
+fn linux_process_start_token(pid: u32) -> io::Result<u64> {
+    let path = format!("/proc/{pid}/stat");
+    let stat = std::fs::read_to_string(path)?;
+    let close = stat.rfind(')').ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidData, "malformed Linux process stat record")
+    })?;
+    let recorded_pid = stat[..stat.find(' ').unwrap_or(0)]
+        .parse::<u32>()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid PID in process stat"))?;
+    if recorded_pid != pid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Linux process stat PID changed during identity capture",
+        ));
+    }
+    // Fields after comm start at field 3 (state); starttime is field 22,
+    // therefore the zero-based index in this suffix is 19.
+    let fields: Vec<&str> = stat[close + 1..].split_whitespace().collect();
+    let start_token = fields
+        .get(19)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing process start time"))?
+        .parse::<u64>()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid process start time"))?;
+    if start_token == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Linux process start time is zero",
+        ));
+    }
+    Ok(start_token)
 }
 
 #[cfg(windows)]
