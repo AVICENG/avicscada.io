@@ -589,3 +589,30 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Updated `WORKER_DATA_PLANE_V1_RU.md` and `WORKER_SEQUENCE_QUALITY_LOSS_CONTRACT_DEV348_RU.md`.
 - This increment does not implement full Quality/Loss Engine, Point Class sampling policy, durable sequence/ACK receipt, WAL/replay, Command Engine/OWN, FBD Scheduler, or Site HA.
 - Exact-head CI is pending; no PASS is claimed until GitHub Actions completes for this implementation branch.
+
+
+## DEV348A — bounded Worker frame-gap observability (01.12.2026)
+
+### Архитектурная сверка
+- Изменён только `rust/avic-system-runtime/src/worker_session.rs` — per-Worker session sequence diagnostics.
+- Supervisor остаётся владельцем process lifecycle/heartbeat; Host Control IPC и Worker Data Plane не меняются.
+- Point/Signal owner остаётся Rust Station Runtime; frame-gap event не меняет Point Quality и не синтезирует `CommLost`.
+- Нет command ingress, OWN bypass, FBD/deployment changes или telemetry proxy через Supervisor.
+- Counters generation-scoped and bounded: fixed-size scalar counters + one last-gap range; no unbounded event list.
+
+### Реализовано
+- `WorkerSequenceDiagnostics` exposes accepted frames, gap events, missing frame count, last accepted sequence and last gap.
+- Counters update only on successful `commit_with_hash`; preview/backpressure does not mutate them.
+- Exact duplicate retries do not increment counters.
+- Generation advance resets the snapshot for the new generation.
+- Added tests for gap accounting, duplicate idempotency, unsupported frame rejection and generation reset.
+
+### Ограничения
+- Diagnostics are in-memory only and are not durable across process restart.
+- This is Worker/channel-level observability only; it does not infer which points were in missing frames or alter their Quality.
+- Point Class / sampling policy, freshness engine, protocol-specific quality mapping and durable WAL/replay remain unimplemented.
+- No production driver admission or hardware acceptance is claimed.
+
+### CI status
+- New branch HEAD: code commit `e21476e65962a6acf3cbd287b357b39e6c458d37`.
+- Exact-head Rust Linux/Windows, formatting, Clippy and full AVIC Core CI: pending; no PASS claimed until GitHub Actions completes.
