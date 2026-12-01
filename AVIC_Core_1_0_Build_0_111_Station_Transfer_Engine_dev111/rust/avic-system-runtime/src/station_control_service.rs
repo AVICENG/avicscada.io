@@ -349,7 +349,7 @@ mod tests {
         read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
         ControlMessageType,
     };
-    use crate::session_auth::{derive_session_key, SessionContext, SessionTransport};
+    use crate::session_auth::{derive_session_key, SessionContext, SessionDirection, SessionTransport};
     use crate::station_runtime::StationRuntime;
 
     fn context() -> SessionContext {
@@ -417,7 +417,7 @@ mod tests {
             capability_digest,
             payload: 1_500u64.to_be_bytes().to_vec(),
         }
-        .encode_authenticated(&verification_key)
+        .encode_authenticated(&verification_key, SessionDirection::SupervisorToRuntime)
         .unwrap();
 
         let mut stream = Vec::new();
@@ -434,7 +434,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(outcome, RuntimeControlOutcome::BindingPrepared);
-        let decoded = ControlEnvelope::decode_authenticated(&reply, &verification_key, 0).unwrap();
+        let decoded = ControlEnvelope::decode_authenticated(&reply, &verification_key, 0, SessionDirection::RuntimeToSupervisor).unwrap();
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
         assert_eq!(decoded.correlation_id, [1; 16]);
 
@@ -475,7 +475,7 @@ mod tests {
             capability_digest,
             payload: 1_500u64.to_be_bytes().to_vec(),
         }
-        .encode_authenticated(&verification_key)
+        .encode_authenticated(&verification_key, SessionDirection::SupervisorToRuntime)
         .unwrap();
 
         let mut bytes = Vec::new();
@@ -491,6 +491,7 @@ mod tests {
             &reply,
             &verification_key,
             clock.now_ns(),
+            SessionDirection::RuntimeToSupervisor,
         )
         .unwrap();
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
