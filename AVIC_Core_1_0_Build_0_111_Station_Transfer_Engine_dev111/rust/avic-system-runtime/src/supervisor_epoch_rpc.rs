@@ -19,7 +19,11 @@ impl<T: Read + Write + Send> EpochRpcStream for T {}
 /// OS connector contract for a one-shot Supervisor epoch query.
 /// Implementations must authenticate the Supervisor peer before returning.
 pub trait SupervisorEpochRpcConnector: Send + Sync {
-    fn connect_authenticated(\n        &self,\n        deadline: Instant,\n        request_id: &str,\n    ) -> io::Result<Box<dyn EpochRpcStream>>;
+    fn connect_authenticated(
+        &self,
+        deadline: Instant,
+        request_id: &str,
+    ) -> io::Result<Box<dyn EpochRpcStream>>;
 }
 
 /// A live remote epoch source. A fresh authenticated connection and owner
