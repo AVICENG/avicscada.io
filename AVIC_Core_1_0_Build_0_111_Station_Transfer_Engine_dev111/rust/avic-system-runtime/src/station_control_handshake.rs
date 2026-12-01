@@ -270,8 +270,10 @@ impl ProvisionedStationControlCredential {
         secret: Vec<u8>,
     ) -> io::Result<Self> {
         let mut secret = secret;
+        let epoch_was_unbound = context_template.epoch == 0;
         context_template.epoch = 1;
-        if key_id.trim().is_empty()
+        if !epoch_was_unbound
+            || key_id.trim().is_empty()
             || key_id.len() > 128
             || key_id.bytes().any(|byte| byte.is_ascii_control())
             || !(32..=4096).contains(&secret.len())
@@ -606,6 +608,102 @@ mod tests {
             context: context(epoch),
             supervisor_nonce: [0x11; 32],
         }
+    }
+
+    fn provisioned_context() -> SessionContext {
+        let mut value = context(1);
+        value.epoch = 0;
+        value
+    }
+
+    #[test]
+    fn provisioned_provider_binds_scope_to_live_supervisor_epoch_on_every_resolve() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let epoch = Arc::new(AtomicU64::new(9));
+        let epoch_source = {
+            let epoch = Arc::clone(&epoch);
+            Arc::new(move || Ok(epoch.load(Ordering::Acquire))) as Arc<dyn SupervisorEpochSource>
+        };
+        let provision = ProvisionedStationControlCredential::new(
+            "key-auth-test".into(),
+            provisioned_context(),
+            [0x55; 32],
+            vec![0x5a; 32],
+        )
+        .unwrap();
+        let provider =
+            ProvisionedStationControlCredentialProvider::new(vec![provision], epoch_source)
+                .unwrap();
+
+        let valid = provider.resolve("key-auth-test", &context(9)).unwrap();
+        assert_eq!(valid.supervisor_epoch, 9);
+        assert_eq!(valid.expected_context, context(9));
+
+        epoch.store(10, Ordering::Release);
+        assert_eq!(
+            provider.resolve("key-auth-test", &context(9)).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        let renewed = provider.resolve("key-auth-test", &context(10)).unwrap();
+        assert_eq!(renewed.supervisor_epoch, 10);
+        assert_eq!(renewed.expected_context, context(10));
+    }
+
+    #[test]
+    fn provisioned_provider_rejects_unknown_key_and_cross_scope_context() {
+        let epoch_source: Arc<dyn SupervisorEpochSource> = Arc::new(|| Ok(9));
+        let provision = ProvisionedStationControlCredential::new(
+            "key-auth-test".into(),
+            provisioned_context(),
+            [0x55; 32],
+            vec![0x5a; 32],
+        )
+        .unwrap();
+        let provider =
+            ProvisionedStationControlCredentialProvider::new(vec![provision], epoch_source)
+                .unwrap();
+
+        assert_eq!(
+            provider.resolve("unknown-key", &context(9)).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        let mut other_station = context(9);
+        other_station.station_id = "different-station".into();
+        assert_eq!(
+            provider
+                .resolve("key-auth-test", &other_station)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn provisioned_provider_rejects_duplicate_keys_and_unbound_scope_errors() {
+        let make = || {
+            ProvisionedStationControlCredential::new(
+                "duplicate-key".into(),
+                provisioned_context(),
+                [0x55; 32],
+                vec![0x5a; 32],
+            )
+            .unwrap()
+        };
+        let epoch_source: Arc<dyn SupervisorEpochSource> = Arc::new(|| Ok(9));
+        assert!(ProvisionedStationControlCredentialProvider::new(
+            vec![make(), make()],
+            epoch_source,
+        )
+        .is_err());
+
+        assert!(ProvisionedStationControlCredential::new(
+            "bound-epoch-is-not-allowed".into(),
+            context(9),
+            [0x55; 32],
+            vec![0x5a; 32],
+        )
+        .is_err());
     }
 
     #[test]
