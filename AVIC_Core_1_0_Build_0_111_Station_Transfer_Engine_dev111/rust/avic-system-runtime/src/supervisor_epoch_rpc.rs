@@ -116,6 +116,21 @@ mod tests {
     use std::io::Cursor;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    struct ResponseStream(Cursor<Vec<u8>>);
+
+    impl Read for ResponseStream {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buffer)
+        }
+    }
+
+    impl Write for ResponseStream {
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            Ok(buffer.len())
+        }
+        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    }
+
     struct TestConnector {
         epoch: u64,
         calls: AtomicUsize,
@@ -133,7 +148,7 @@ mod tests {
             })).unwrap();
             let mut framed = Vec::new();
             write_host_control_frame(&mut framed, &response).unwrap();
-            Ok(Box::new(Cursor::new(framed)))
+            Ok(Box::new(ResponseStream(Cursor::new(framed))))
         }
     }
 
