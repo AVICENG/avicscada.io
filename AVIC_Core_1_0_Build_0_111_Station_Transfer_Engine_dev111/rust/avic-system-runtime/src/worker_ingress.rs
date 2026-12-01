@@ -854,9 +854,13 @@ mod tests {
         hub.enqueue("modbus", "m1", point("modbus", 1, 1)).unwrap();
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
         runtime.start().unwrap();
-        assert!(
-            matches!(hub.publish_next(&mut runtime, 100), WorkerPublishOutcome::Quarantined { worker_id, error: PointPublishError::SessionNotAdmitted } if worker_id == "bacnet")
-        );
+        assert!(matches!(
+            hub.publish_next(&mut runtime, 100),
+            WorkerPublishOutcome::Quarantined {
+                worker_id,
+                error: PointPublishError::SessionNotAdmitted,
+            } if worker_id == "bacnet"
+        ));
         assert_eq!(hub.stats().queued_items, 1);
         assert_eq!(hub.stats().quarantined_items, 1);
         assert_eq!(
