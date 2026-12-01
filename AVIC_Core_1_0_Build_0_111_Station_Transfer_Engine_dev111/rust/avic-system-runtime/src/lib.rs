@@ -344,6 +344,11 @@ struct WorkerStopAck {
     stop_payload_exact: bool,
 }
 
+fn is_unrelated_stop_ack(envelope: &IpcEnvelope, expected_correlation_id: &str) -> bool {
+    envelope.kind == "stop_ack"
+        && envelope.correlation_id.as_deref() != Some(expected_correlation_id)
+}
+
 impl WorkerStopAck {
     fn from_envelope(envelope: &IpcEnvelope) -> Self {
         Self {
@@ -976,7 +981,7 @@ impl ManagedWorker {
             while let Some(frame) = self.take_dispatched_frame() {
                 let envelope = IpcEnvelope::parse(&frame).map_err(SupervisorError::Ipc)?;
                 if envelope.kind == "stop_ack" {
-                    if envelope.correlation_id.as_deref() != Some(request.stop_correlation_id.as_str()) {
+                    if is_unrelated_stop_ack(&envelope, &request.stop_correlation_id) {
                         self.restore_deferred_inbound(deferred);
                         return Err(SupervisorError::Ipc(
                             "uncorrelated or stale STOP_ACK received during active STOP attempt".to_owned()
@@ -3854,6 +3859,38 @@ mod tests {
         );
         supervisor.stop("staged-startup").unwrap();
     }
+    #[test]
+    fn stale_stop_ack_is_a_protocol_violation_during_active_stop() {
+        let expected = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6";
+        let stale = IpcEnvelope::parse(serde_json::to_vec(&serde_json::json!({
+            "contract": "avic.driver.ipc", "version": 1,
+            "message_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5",
+            "kind": "stop_ack", "installation_id": "installation",
+            "project_id": "project", "station_id": "station",
+            "driver_instance_id": "driver",
+            "worker_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4",
+            "generation": 9, "sequence": 4,
+            "sent_at": "2026-12-01T20:00:00Z",
+            "correlation_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d8",
+            "payload": {"stop_version": 1, "lifecycle_attempt_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7"}
+        })).unwrap().as_slice()).unwrap();
+        assert!(is_unrelated_stop_ack(&stale, expected));
+
+        let matching = IpcEnvelope::parse(serde_json::to_vec(&serde_json::json!({
+            "contract": "avic.driver.ipc", "version": 1,
+            "message_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5",
+            "kind": "stop_ack", "installation_id": "installation",
+            "project_id": "project", "station_id": "station",
+            "driver_instance_id": "driver",
+            "worker_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4",
+            "generation": 9, "sequence": 4,
+            "sent_at": "2026-12-01T20:00:00Z",
+            "correlation_id": expected,
+            "payload": {"stop_version": 1, "lifecycle_attempt_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7"}
+        })).unwrap().as_slice()).unwrap();
+        assert!(!is_unrelated_stop_ack(&matching, expected));
+    }
+
     #[test]
     fn rejects_stop_ack_wrong_correlation() {
         let identity = ProcessIdentity { pid: 42, start_token: 7, executable_sha256: "a".repeat(64) };
