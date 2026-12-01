@@ -4,6 +4,7 @@ on:
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/worker_stop_ack_smoke.py'
       - '.github/workflows/snmp-c-worker-ci.yml'
       - '.github/workflows/architecture-gate.yml'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py'
@@ -44,15 +45,21 @@ jobs:
       - name: SNMP Worker smoke (Linux)
         if: runner.os == 'Linux'
         run: python AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py build/snmp-c-worker/avic-snmp-c-worker
+      - name: Shared STOP v1 acceptance (Linux)
+        if: runner.os == 'Linux'
+        run: python AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/worker_stop_ack_smoke.py build/snmp-c-worker/avic-snmp-c-worker snmp
       - name: SNMP Worker smoke (Windows)
         if: runner.os == 'Windows'
         run: python AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py build/snmp-c-worker/Release/avic-snmp-c-worker.exe
+      - name: Shared STOP v1 acceptance (Windows)
+        if: runner.os == 'Windows'
+        run: python AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/worker_stop_ack_smoke.py build/snmp-c-worker/Release/avic-snmp-c-worker.exe snmp
   sanitizers:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Jansson dependency
-        run: sudo apt-get update && sudo apt-get install -y libjansson-dev
+      - name: Install Jansson and UUID dependencies
+        run: sudo apt-get update && sudo apt-get install -y libjansson-dev uuid-dev
       - name: Configure ASan/UBSan
         run: cmake -S AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker -B build/snmp-sanitized -DBUILD_TESTING=ON -DCMAKE_C_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer'
       - name: Build
