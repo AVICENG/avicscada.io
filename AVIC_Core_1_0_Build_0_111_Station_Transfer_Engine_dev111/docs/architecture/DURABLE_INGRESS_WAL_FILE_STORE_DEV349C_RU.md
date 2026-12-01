@@ -125,3 +125,8 @@ DEV349C does not establish production durability by unit tests alone. It does no
 ## Текущая граница модуля
 
 WAL codec вложен в `station_runtime::ingress_journal`. Это логическое ownership-разделение; оно не означает, что отдельный production Station Runtime process уже запущен или что файловая durability реализована.
+
+
+## Architecture ownership note
+
+The WAL codec is nested under `station_runtime::ingress_journal`; this is logical Station Runtime ownership and does not prove a separate production Station Runtime process boundary. Rust Supervisor must not open, lock, proxy or own telemetry WAL.

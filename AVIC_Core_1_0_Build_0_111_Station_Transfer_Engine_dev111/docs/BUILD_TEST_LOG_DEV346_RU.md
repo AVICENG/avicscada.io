@@ -768,7 +768,7 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 
 ## DEV349B — WAL record codec and bounded scanner (01.12.2026)
 
-- Added additive Rust module ingress_journal.rs and exported it through lib.rs.
+- Added Rust module ingress_journal.rs; it is now nested as station_runtime::ingress_journal to enforce Station Runtime ownership and is not a top-level Supervisor export.
 - Implemented fixed 100-byte big-endian WAL header, TelemetryBatchCommit kind, bounded identity/payload/record fields, payload SHA-256 and full-record SHA-256 trailer.
 - Implemented strict encode/decode with fail-closed version/kind/flags/length/identity/index/generation/sequence/digest validation.
 - Added bounded concatenated-record scanner with contiguous commit-index enforcement, record-count ceiling, complete-record corruption failure and explicit incomplete-tail reporting.
@@ -794,3 +794,31 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - These results are for exact corrected HEAD `8d9a40b99b52437796dae79722bd4bc87d0899a6`.
 - Architecture Gate check is not present in the current PR #97 check-run set. PR body now contains the required architecture review sections/checks, but automated gate execution must be restored/verified for this stacked PR base before merge.
 - No filesystem durability, durable ACK, replay, checkpoint, compaction, production or hardware acceptance is claimed.
+
+
+## 2026-12-01 — Нормативная архитектура 30.11 и DEV349A–C checkpoint
+
+### Архитектура и обязательные проверки
+- Добавлен нормативный `docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md` с утверждённой 30.11.2026 моделью: Python AVIC Core Engineering Plane → Project Store/Compiler → Station Artifacts → Deployment Manager → Rust Supervisor + Rust Station Runtime.
+- Добавлен `ARCHITECTURE_CHANGE_GATE_RU.md`; Architecture Gate проверяет наличие ADR, обязательные архитектурные маркеры, C-only/KNX language policy test и обязательные PR review пункты.
+- Проверка driver language policy усилена: KNX/XKNX — единственный Python protocol exception; BACnet/IP, Modbus TCP/RTU и MQTT — C engines; новые протоколы должны идти в C.
+- KNX target: отдельный Python/xknx Adapter Host/runner profile; Rust Supervisor владеет его process lifecycle отдельно от Native C Worker Host. Python DriverManager — только catalog/configuration/inventory, не process owner. Старый in-process `knx_adapter.py` с прямым доступом к Python Core Point Runtime — transitional LEGACY, не production target.
+- High-frequency Data Plane — binary, bounded и authenticated напрямую C Worker / KNX Adapter Host ↔ Rust Station Runtime. Rust Supervisor не проксирует telemetry. Linux UDS и Windows Named Pipes — platform adapters; Shared Memory/zero-copy требуют отдельной acceptance.
+- Fencing связывает process identity, Station/Worker scope, Artifact ID, Generation и monotonic Epoch/session/sequence. Если устройство не поддерживает remote fencing, уже отправленный пакет нельзя отозвать: неопределённый результат — OUTCOME_UNKNOWN, physical readback и reconciliation, без blind replay.
+- FBD сохраняет stable Block ID/type/state schema, Artifact dependencies и явную migration policy; state snapshot/compatibility/migration проверяются до activate. Имена PRESERVE_COMPATIBLE / MIGRATE / RESET_DECLARED остаются provisional schema vocabulary до acceptance соответствующей Artifact schema.
+
+### CI checkpoint — точные HEAD и ограничения
+- PR #96 HEAD `60b5b43729512db842ec3b086e292688cdff0d6f`: Architecture Gate `46614008650` PASS; Worker Data Plane SDK CI `46614008447` PASS; AVIC Core CI `46614008572` PENDING.
+- PR #97 HEAD `b33674df386bcc304b55b38eac8076a75fd38e47`: Architecture Gate `46614041581` PASS; Worker Data Plane SDK CI `46614041749` PASS; Rust Supervisor CI `46614041653` IN PROGRESS; AVIC Core CI `46614041580` PENDING.
+- PR #98 HEAD `136dc1c31faf30ce5afdf4949c9fc6c397ceecc3`: Rust Linux/Windows, C SDK Linux/Windows + ASan/UBSan and Architecture Gate previously passed on code HEAD `7f675a439c79911b0046154162e2281759d726fc`; exact current HEAD has no completed CI evidence; AVIC Core CI remains pending.
+- DEV349B WAL codec/scanner is filesystem-free and nested under `station_runtime::ingress_journal`; it does not prove a separate production Station Runtime process boundary.
+- DEV349C currently contains the file-store contract and 180-byte `AVICJNL1` header codec only. File writer, exclusive OS lock, streaming file recovery, torn-tail truncation, append/durable flush, ACL/reparse hardening and directory-entry durability are NOT implemented.
+- Worker Data Plane v1.0 ACK remains VOLATILE_ACCEPTED. No durable ACK, Point/Sequence atomic publish, idempotency table, checkpoint/compaction, production durability or hardware acceptance is claimed.
+
+### Следующий технический этап
+1. Complete exact-head Linux/Windows Rust and C SDK CI plus AVIC Core CI for the current stack.
+2. Implement Station Runtime-owned secure file open and exclusive OS lock; verify Unix owner/mode/no-follow and Windows reparse/ACL contract.
+3. Implement bounded one-record-at-a-time recovery; only incomplete final tail may be truncated, complete corruption must fail closed unchanged.
+4. Implement append + platform durable flush, poison-on-write/flush failure and explicit file/directory durability semantics.
+5. Add lock contention, reopen, torn-tail, corruption, Station mismatch, limits, short-write/flush injection and Windows/Linux acceptance.
+6. Keep ACK v1.0 VOLATILE_ACCEPTED; durable receipt remains a later DEV349D/F contract.
