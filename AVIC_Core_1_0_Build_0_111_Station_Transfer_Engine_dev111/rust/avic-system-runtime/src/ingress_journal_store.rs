@@ -710,7 +710,10 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(ready.exists(), "WAL lock child did not acquire lock in time");
+        assert!(
+            ready.exists(),
+            "WAL lock child did not acquire lock in time"
+        );
         assert!(matches!(
             open_store(&p, "station-a", limits()),
             Err(IngressJournalStoreError::Busy)
