@@ -26,6 +26,13 @@ typedef int avic_socket;
 static int socket_error(void) { return errno; }
 static void close_socket(avic_socket s) { (void)close(s); }
 #endif
+#define AVIC_SNMP_UDP_LIFECYCLE_COOKIE UINT32_C(0x41565531)
+void avic_snmp_udp_init(avic_snmp_udp *t) {
+    if (!t) return;
+    t->native_socket = (intptr_t)-1;
+    t->lifecycle_cookie = AVIC_SNMP_UDP_LIFECYCLE_COOKIE;
+    t->open = 0;
+}
 static avic_socket unpack_socket(const avic_snmp_udp *t) {
 #ifdef _WIN32
     return (SOCKET)(uintptr_t)t->native_socket;
@@ -51,7 +58,7 @@ uint16_t avic_snmp_udp_local_port(const avic_snmp_udp *t) {
     return 0u;
 }
 void avic_snmp_udp_close(avic_snmp_udp *t) {
-    if (!t) return;
+    if (!t || t->lifecycle_cookie != AVIC_SNMP_UDP_LIFECYCLE_COOKIE) return;
     if (t->open) {
         close_socket(unpack_socket(t));
 #ifdef _WIN32
@@ -67,11 +74,11 @@ avic_snmp_udp_status avic_snmp_udp_open(avic_snmp_udp *t, const char *host,
     char service[6];
     avic_socket selected = AVIC_INVALID_SOCKET;
     int gai;
-    if (!t || !host || !*host || strlen(host) > 253u || !port ||
+    if (!t || t->lifecycle_cookie != AVIC_SNMP_UDP_LIFECYCLE_COOKIE || t->open ||
+        !host || !*host || strlen(host) > 253u || !port ||
         timeout_ms < 10u || timeout_ms > 60000u)
         return AVIC_SNMP_UDP_INVALID_ARGUMENT;
     t->native_socket = (intptr_t)-1;
-    t->open = 0;
 #ifdef _WIN32
     {
         WSADATA data;
