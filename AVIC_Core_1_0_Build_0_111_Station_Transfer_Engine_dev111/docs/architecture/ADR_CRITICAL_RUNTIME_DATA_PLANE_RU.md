@@ -418,6 +418,21 @@ Acceptance: preserve-compatible and each migration version, declared reset audit
 
 Acceptance: потеря канала до/после PREPARE, потеря каждого ACK, reorder/duplicate/stale revision, Supervisor crash, Runtime crash, process zombie, PID reuse, delayed old frame, expiry, reconnect/resync, Epoch rollback и simultaneous activation race. Проверки обязательны на Windows и Linux.
 
+### 18.5 Session key establishment, rotation and revocation
+
+Сессионная аутентификация является обязательной частью Control-to-Data и Worker Data IPC; PID, локальный адрес сокета или знание Station ID сами по себе не являются доказательством подлинности.
+
+- Supervisor и Station Runtime взаимно аутентифицируются через доверенную локальную идентичность узла и защищённый IPC endpoint. На Windows обязательна проверка OS peer identity/ACL для Named Pipes; на Linux — peer credentials и права UDS. Сетевой/удалённый control channel, если появится, требует отдельного взаимно аутентифицированного TLS профиля.
+- Сессионный ключ создаётся для конкретной пары Station ID + Worker ID + Driver Instance ID + Artifact ID + Generation + Epoch + Session ID. Ключи разных Worker/session не переиспользуются; ключ не выбирается самим Worker.
+- Предпочтительный механизм — OS-protected secret handle или короткоживущий credential, доставленный через защищённый локальный механизм. Запрещены открытые ключи/секреты в argv, environment variables, обычных логах, crash dumps, telemetry и общедоступном control payload.
+- Handshake включает обе стороны, nonce/challenge, подтверждение владения credential, transcript binding ко всем identity/revision/generation/epoch полям, алгоритмическую версию и защиту от replay. Повтор handshake с тем же message ID идемпотентен; повторное использование nonce/session запрещено.
+- После успешного handshake Runtime выдаёт/активирует scoped session capability с минимальными правами: отдельные разрешения на telemetry publish, command receive и health/control response. Worker не получает право менять binding, Generation, Epoch или самостоятельно создавать новые сессии.
+- Ключи имеют key ID, срок действия и revision. Ротация выполняется make-before-break только через подтверждённый новый handshake; после переключения старый ключ/Session ID немедленно отзывается на Runtime стороне. При сомнении, потере control channel или ошибке проверки — fail closed.
+- REVOKE_BINDING отзывает session capability до завершения process teardown. Запоздавшие пакеты со старым key ID, Session ID, Epoch или Generation отвергаются и учитываются в security diagnostics; они не обновляют point quality и не доходят до Command Engine.
+- Секреты и временные credentials очищаются из доступной Worker памяти при revoke/exit настолько, насколько позволяет платформа; секреты никогда не сохраняются в Worker-owned files. Audit фиксирует key ID/revision и причину ротации/отзыва, но не секретное содержимое.
+
+Acceptance: peer identity spoofing, неверный ACL/UDS credential, replay handshake, повтор nonce, cross-worker key reuse, session/key expiry, rotation race, revoke race, delayed packet under old key, generation/epoch mismatch, process crash during rotation и проверка отсутствия секретов в argv/env/logs/dumps. Выполнять на Windows и Linux.
+
 ### 18.6 Канонический envelope Control-to-Data
 
 Каждое сообщение Supervisor ↔ Station Runtime несёт единый versioned envelope. Поля обязательны, если для конкретного message type явно не указано обратное:
@@ -432,6 +447,14 @@ Envelope имеет строгий максимальный размер, schema
 Control message sequence монотонен в пределах session/revision. Дубликат того же `message_id` с тем же digest возвращает сохранённый результат без повторного side effect; тот же ID с иным digest — security/protocol violation. Out-of-order, stale revision, stale Generation/Epoch, unknown key ID и replayed nonce — fail closed с отдельной диагностикой.
 
 ### 18.7 Двухсторонняя активация, fencing и failure matrix
+
+Единая активация состоит из двух независимых подтверждений: Supervisor подтверждает OS process identity и запуск процесса; Runtime подтверждает binding/session admission и Generation policy. `WORKER_READY` не означает `BINDING_ACTIVE`; только подтверждённый `BINDING_ACTIVE` разрешает Worker Data Plane traffic в рамках выданных capability scopes.
+
+Нормативные состояния binding: `ABSENT → PREPARING → PREPARED → STARTING → AUTHENTICATING → ACTIVE → REVOKING → REVOKED`. Ошибка/timeout в любой фазе переводит binding в `FAILED` или `REVOKED`; переход обратно в ACTIVE возможен только через новый revision и новую Epoch/Session. Запрещены неявные переходы, auto-resume после lease expiry и повторное использование прежней Session ID.
+
+При одновременном restart Supervisor/Runtime выполняется resync по полному `CONTROL_SNAPSHOT`; локальные кэши не считаются источником истины для чужого процесса. Если Runtime потерял durable/authoritative binding state, все не доказанные активными сессии закрываются fail-closed и проходят новый handshake. Если Supervisor потерял process handle/identity, PID lookup сам по себе не восстанавливает доверие: процесс изолируется/terminates, binding revokes, затем создаётся новая Epoch.
+
+Обязательная fault matrix для Windows и Linux: потеря каждого control ACK; duplicate с тем же и другим digest; reorder; stale revision/Generation/Epoch; PID reuse; process handle invalidation; forged peer credentials; wrong SID/UID; invalid MAC; replay nonce; unknown key ID; key expiry; rotation collision; revoke while telemetry/command frame in flight; Runtime restart между PREPARE и ACTIVE; Supervisor restart после запуска Worker; lease expiry при разрыве IPC; split-brain попытка второго owner; oversized/malformed envelope. Для каждого случая тест фиксирует ожидаемый fail-closed state, отсутствие telemetry admission/command dispatch и audit diagnostic.
 
 ### 18.8 Authenticated Binary Control Frame v1
 
@@ -448,28 +471,22 @@ Message types v1: `PREPARE_BINDING`, `BINDING_PREPARED`, `WORKER_READY`, `ACTIVA
 **Implementation boundary:** `control_protocol.rs` реализует transport-agnostic encode/decode codec, session identity check, deadline/size validation и HMAC verification. Он экспортируется из crate и покрывается unit tests. Это не доказывает, что codec уже подключён к Windows Named Pipes/Linux UDS, HostControlRuntime или C Worker Data Plane. Handshake challenge/proof transport, replay/idempotency store, typed payload decoders, dispatch в `ControlBindingRegistry` и OS-protected SecretStore handoff остаются отдельными integration gates.
 
 
-Единая активация состоит из двух независимых подтверждений: Supervisor подтверждает OS process identity и запуск процесса; Runtime подтверждает binding/session admission и Generation policy. `WORKER_READY` не означает `BINDING_ACTIVE`; только подтверждённый `BINDING_ACTIVE` разрешает Worker Data Plane traffic в рамках выданных capability scopes.
+### 18.9 Pre-session HELLO / CHALLENGE / FINISH / CONFIRM
 
-Нормативные состояния binding: `ABSENT → PREPARING → PREPARED → STARTING → AUTHENTICATING → ACTIVE → REVOKING → REVOKED`. Ошибка/timeout в любой фазе переводит binding в `FAILED` или `REVOKED`; переход обратно в ACTIVE возможен только через новый revision и новую Epoch/Session. Запрещены неявные переходы, auto-resume после lease expiry и повторное использование прежней Session ID.
+До post-handshake `AVCS` control frames Supervisor и Runtime устанавливают scoped session key отдельным бинарным handshake `AVCH` v1. Он взаимно аутентифицирует владение scoped secret и привязывает transcript к полному `SessionContext`.
 
-При одновременном restart Supervisor/Runtime выполняется resync по полному `CONTROL_SNAPSHOT`; локальные кэши не считаются источником истины для чужого процесса. Если Runtime потерял durable/authoritative binding state, все не доказанные активными сессии закрываются fail-closed и проходят новый handshake. Если Supervisor потерял process handle/identity, PID lookup сам по себе не восстанавливает доверие: процесс изолируется/terminates, binding revokes, затем создаётся новая Epoch.
+1. `HELLO`: Supervisor передаёт `key_id`, Station/Worker/Driver Instance/Artifact/Generation/Epoch/Session/Control Revision/protocol version и свежий `supervisor_nonce`.
+2. `CHALLENGE`: Runtime сверяет разрешённую identity scope, генерирует собственный `runtime_nonce` и возвращает `key_id`, transcript digest и HMAC-SHA256 proof Runtime.
+3. `FINISH`: Supervisor проверяет Runtime proof в constant time, затем возвращает transcript digest и отдельный HMAC-SHA256 proof Supervisor.
+4. `CONFIRM`: Runtime проверяет proof Supervisor, записывает transcript в bounded replay guard, выводит session key и возвращает MAC под этим ключом. Supervisor проверяет MAC и только после этого передаёт session key в следующий binding stage.
 
-Обязательная fault matrix для Windows и Linux: потеря каждого control ACK; duplicate с тем же и другим digest; reorder; stale revision/Generation/Epoch; PID reuse; process handle invalidation; forged peer credentials; wrong SID/UID; invalid MAC; replay nonce; unknown key ID; key expiry; rotation collision; revoke while telemetry/command frame in flight; Runtime restart между PREPARE и ACTIVE; Supervisor restart после запуска Worker; lease expiry при разрыве IPC; split-brain попытка второго owner; oversized/malformed envelope. Для каждого случая тест фиксирует ожидаемый fail-closed state, отсутствие telemetry admission/command dispatch и audit diagnostic.
+Ключ выводится domain-separated HMAC-SHA256 из scoped secret и полного transcript, включающего оба nonce и все identity/revision/generation/epoch поля. `key_id` выбирается доверенным SecretStore/Deployment owner, не Worker. Secret bytes не включаются в handshake frame и очищаются из временной памяти через zeroize.
 
-### 18.5 Session key establishment, rotation and revocation
+Формат `AVCH` v1: magic/version/message type/body length, затем строго типизированные поля сообщения; network byte order, длины строк ограничены 128 bytes, полный frame ≤ 4 KiB, обязательная проверка точной длины и запрет trailing bytes. Неизвестные типы/версии, нулевые nonce, неверный key ID, proof/transcript mismatch и malformed frame приводят к fail closed.
 
-Сессионная аутентификация является обязательной частью Control-to-Data и Worker Data IPC; PID, локальный адрес сокета или знание Station ID сами по себе не являются доказательством подлинности.
+Replay guard bounded и in-memory. Он предотвращает повтор transcript в пределах жизненного окна процесса; durable монотонное выделение Epoch/Session identity остаётся обязанностью Supervisor. После crash/restart нельзя возобновлять прежнюю сессию по одному heartbeat/PID: создаются новая Epoch/Session и новый handshake.
 
-- Supervisor и Station Runtime взаимно аутентифицируются через доверенную локальную идентичность узла и защищённый IPC endpoint. На Windows обязательна проверка OS peer identity/ACL для Named Pipes; на Linux — peer credentials и права UDS. Сетевой/удалённый control channel, если появится, требует отдельного взаимно аутентифицированного TLS профиля.
-- Сессионный ключ создаётся для конкретной пары Station ID + Worker ID + Driver Instance ID + Artifact ID + Generation + Epoch + Session ID. Ключи разных Worker/session не переиспользуются; ключ не выбирается самим Worker.
-- Предпочтительный механизм — OS-protected secret handle или короткоживущий credential, доставленный через защищённый локальный механизм. Запрещены открытые ключи/секреты в argv, environment variables, обычных логах, crash dumps, telemetry и общедоступном control payload.
-- Handshake включает обе стороны, nonce/challenge, подтверждение владения credential, transcript binding ко всем identity/revision/generation/epoch полям, алгоритмическую версию и защиту от replay. Повтор handshake с тем же message ID идемпотентен; повторное использование nonce/session запрещено.
-- После успешного handshake Runtime выдаёт/активирует scoped session capability с минимальными правами: отдельные разрешения на telemetry publish, command receive и health/control response. Worker не получает право менять binding, Generation, Epoch или самостоятельно создавать новые сессии.
-- Ключи имеют key ID, срок действия и revision. Ротация выполняется make-before-break только через подтверждённый новый handshake; после переключения старый ключ/Session ID немедленно отзывается на Runtime стороне. При сомнении, потере control channel или ошибке проверки — fail closed.
-- REVOKE_BINDING отзывает session capability до завершения process teardown. Запоздавшие пакеты со старым key ID, Session ID, Epoch или Generation отвергаются и учитываются в security diagnostics; они не обновляют point quality и не доходят до Command Engine.
-- Секреты и временные credentials очищаются из доступной Worker памяти при revoke/exit настолько, насколько позволяет платформа; секреты никогда не сохраняются в Worker-owned files. Audit фиксирует key ID/revision и причину ротации/отзыва, но не секретное содержимое.
-
-Acceptance: peer identity spoofing, неверный ACL/UDS credential, replay handshake, повтор nonce, cross-worker key reuse, session/key expiry, rotation race, revoke race, delayed packet under old key, generation/epoch mismatch, process crash during rotation и проверка отсутствия секретов в argv/env/logs/dumps. Выполнять на Windows и Linux.
+**Implementation boundary:** `session_handshake.rs` реализует бинарные codecs четырёх сообщений, Supervisor/Runtime handshake state machines, mutual HMAC proof, transcript-bound key derivation, bounded replay guard и подтверждение session key. Модуль не открывает IPC и не читает SecretStore. Подключение к Named Pipes/UDS, защищённая доставка scoped secret, persistent anti-replay/Epoch store, ключевая ротация make-before-break и переход в `BINDING_ACTIVE` остаются отдельными integration gates.
 
 ## 19. Cold Start, автономный запуск и Last-Known-Good Artifact
 
