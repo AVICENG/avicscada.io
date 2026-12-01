@@ -32,4 +32,9 @@ SNMP реализуется отдельным C Worker под Rust Supervisor. 
 5. Добавить traps/informs с bounded queues и durable event semantics.
 6. SET только после Command Engine integration, RBAC/lease/interlock и readback semantics.
 
-**Готовность:** C BER/v2c codec and development control-harness IMPLEMENTED. GitHub Actions code HEAD `64723b8444be39729bf500a0bc6776aa0b5a8a21`: Linux CMake build + CTest + fenced IPC smoke PASSED; Linux ASan/UBSan build + CTest PASSED; Windows CMake configure/build + CTest + fenced IPC smoke PASSED. These results were observed on code HEAD `64723b8444be39729bf500a0bc6776aa0b5a8a21`; subsequent changes were documentation/CI-only. Re-run on the latest branch HEAD remains required before merge. UDP polling, Supervisor/Station Runtime integration and production acceptance NOT IMPLEMENTED.
+**Готовность:** C BER/v2c codec and development control harness IMPLEMENTED.
+
+- Exact HEAD `64723b8444be39729bf500a0bc6776aa0b5a8a21`: Linux CMake build + CTest + fenced IPC smoke PASSED; Linux ASan/UBSan build + CTest PASSED; Windows CMake configure/build + CTest + fenced IPC smoke PASSED.
+- After that validated HEAD, the smoke harness was expanded to test graceful shutdown and stale fencing for Installation/Project/Station/Driver/Worker/Artifact/Generation/Session/Epoch/Control Revision; workflow triggers were updated to include the harness.
+- Current branch HEAD `b162d97a250a21b26e73200501bde7b5b42969ca`: Architecture Gate and SNMP CI rerun are pending. Do not carry forward the earlier PASS as exact-HEAD validation until this run completes.
+- UDP polling, SNMPv3, Trap/Inform, production Supervisor/Station Runtime integration and production acceptance remain NOT IMPLEMENTED.
