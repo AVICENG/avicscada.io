@@ -11,9 +11,9 @@
 #define KNX_CEMI_L_DATA_REQ 0x11u
 #define KNX_CEMI_L_DATA_IND 0x29u
 #define KNX_CEMI_L_DATA_CON 0x2Eu
-#define KNX_APCI_GROUP_VALUE_READ 0x000u
-#define KNX_APCI_GROUP_VALUE_RESPONSE 0x040u
-#define KNX_APCI_GROUP_VALUE_WRITE 0x080u
+#define KNX_APCI_GROUP_VALUE_READ 0x00u
+#define KNX_APCI_GROUP_VALUE_RESPONSE 0x01u
+#define KNX_APCI_GROUP_VALUE_WRITE 0x02u
 
 static int service_supported(uint16_t service)
 {
@@ -98,8 +98,7 @@ avic_knx_status avic_knx_connect_response_decode(const uint8_t *datagram, size_t
     if (packet.service_type != 0x0206u) return AVIC_KNX_UNSUPPORTED_SERVICE;
     if (packet.body_length != 14u) return AVIC_KNX_LENGTH_MISMATCH;
     body = packet.body;
-    if (body[2] != 8u || body[3] != 1u || body[10] != 4u ||
-        body[11] != 4u || body[12] != 2u)
+    if (body[2] != 8u || body[3] != 1u || body[10] != 4u || body[11] != 4u)
         return AVIC_KNX_BAD_HEADER_LENGTH;
     response->channel_id = body[0];
     response->status = body[1];
@@ -107,8 +106,7 @@ avic_knx_status avic_knx_connect_response_decode(const uint8_t *datagram, size_t
     memcpy(response->data_endpoint.address, body + 4u, 4u);
     response->data_endpoint.port = (uint16_t)(((uint16_t)body[8] << 8) | body[9]);
     response->connection_type = body[11];
-    response->knx_layer = body[12];
-    if (body[13] != 0u) return AVIC_KNX_BAD_HEADER_LENGTH;
+    response->individual_address = (uint16_t)(((uint16_t)body[12] << 8) | body[13]);
     return AVIC_KNX_OK;
 }
 
@@ -121,10 +119,10 @@ avic_knx_status avic_knx_tunneling_decode(const uint8_t *datagram, size_t length
     status = avic_knxnetip_decode(datagram, length, &packet);
     if (status != AVIC_KNX_OK) return status;
     if (packet.service_type != 0x0420u) return AVIC_KNX_UNSUPPORTED_SERVICE;
-    if (packet.body_length < 4u || packet.body[2] != 0u || packet.body[3] != 0u)
+    if (packet.body_length < 5u || packet.body[0] != 4u || packet.body[3] != 0u)
         return AVIC_KNX_LENGTH_MISMATCH;
-    view->channel_id = packet.body[0];
-    view->sequence = packet.body[1];
+    view->channel_id = packet.body[1];
+    view->sequence = packet.body[2];
     view->cemi = packet.body + 4u;
     view->cemi_length = packet.body_length - 4u;
     return AVIC_KNX_OK;
@@ -141,7 +139,7 @@ avic_knx_status avic_knx_tunnel_request_encode(uint8_t channel_id, uint8_t seque
         return AVIC_KNX_BAD_CEMI_LENGTH;
     if (cemi_length + 10u > sizeof(body) || capacity < cemi_length + 10u)
         return AVIC_KNX_TRUNCATED;
-    body[0] = channel_id; body[1] = sequence; body[2] = 0u; body[3] = 0u;
+    body[0] = 4u; body[1] = channel_id; body[2] = sequence; body[3] = 0u;
     memcpy(body + 4u, cemi, cemi_length);
     avic_knx_status status = avic_knxnetip_encode(0x0420u, body, cemi_length + 4u,
         output, capacity, &total);
@@ -186,7 +184,7 @@ avic_knx_status avic_knx_cemi_group_write_encode(uint16_t source_address, uint16
                                                   uint8_t *output, size_t capacity, size_t *written)
 {
     if (tpdu == NULL || tpdu_length < 2u ||
-        (((uint16_t)(tpdu[0] & 0x03u) << 8) | (tpdu[1] & 0xC0u)) != KNX_APCI_GROUP_VALUE_WRITE)
+        (((uint16_t)(tpdu[0] & 0x03u) << 2) | (tpdu[1] >> 6)) != KNX_APCI_GROUP_VALUE_WRITE)
         return AVIC_KNX_BAD_TPDU;
     return cemi_group_encode(0x11u, source_address, group_address, tpdu, tpdu_length,
                              output, capacity, written);
@@ -201,9 +199,9 @@ avic_knx_status avic_knx_tunneling_ack_decode(const uint8_t *datagram, size_t le
     status = avic_knxnetip_decode(datagram, length, &packet);
     if (status != AVIC_KNX_OK) return status;
     if (packet.service_type != 0x0421u) return AVIC_KNX_UNSUPPORTED_SERVICE;
-    if (packet.body_length != 4u || packet.body[2] != 0u) return AVIC_KNX_LENGTH_MISMATCH;
-    ack->channel_id = packet.body[0];
-    ack->sequence = packet.body[1];
+    if (packet.body_length != 4u || packet.body[0] != 4u) return AVIC_KNX_LENGTH_MISMATCH;
+    ack->channel_id = packet.body[1];
+    ack->sequence = packet.body[2];
     ack->status = packet.body[3];
     return AVIC_KNX_OK;
 }
@@ -212,7 +210,7 @@ avic_knx_status avic_knx_tunneling_ack_encode(uint8_t channel_id, uint8_t sequen
                                                uint8_t status, uint8_t *output,
                                                size_t capacity, size_t *written)
 {
-    uint8_t body[4] = {channel_id, sequence, 0u, status};
+    uint8_t body[4] = {4u, channel_id, sequence, status};
     return avic_knxnetip_encode(0x0421u, body, sizeof(body), output, capacity, written);
 }
 
@@ -227,7 +225,8 @@ avic_knx_status avic_knx_connection_state_request_encode(const uint8_t local_ip[
     if (capacity < 16u) return AVIC_KNX_TRUNCATED;
     status = encode_hpai(local_ip, local_port, body);
     if (status != AVIC_KNX_OK) return status;
-    body[8] = channel_id; body[9] = 0u;
+    memmove(body + 2u, body, 8u);
+    body[0] = channel_id; body[1] = 0u;
     return avic_knxnetip_encode(0x0207u, body, sizeof(body), output, capacity, written);
 }
 
@@ -242,7 +241,8 @@ avic_knx_status avic_knx_disconnect_request_encode(const uint8_t local_ip[4],
     if (capacity < 16u) return AVIC_KNX_TRUNCATED;
     status = encode_hpai(local_ip, local_port, body);
     if (status != AVIC_KNX_OK) return status;
-    body[8] = channel_id; body[9] = 0u;
+    memmove(body + 2u, body, 8u);
+    body[0] = channel_id; body[1] = 0u;
     return avic_knxnetip_encode(0x0209u, body, sizeof(body), output, capacity, written);
 }
 
@@ -292,7 +292,7 @@ static avic_knx_status apci_check(const uint8_t *tpdu, size_t length, uint16_t e
     uint16_t apci;
     if (tpdu == NULL) return AVIC_KNX_INVALID_ARGUMENT;
     if (length < 2u) return AVIC_KNX_BAD_TPDU;
-    apci = (uint16_t)(((uint16_t)(tpdu[0] & 0x03u) << 8) | (tpdu[1] & 0xC0u));
+    apci = (uint16_t)(((uint16_t)(tpdu[0] & 0x03u) << 2) | (tpdu[1] >> 6));
     if (apci != expected) return AVIC_KNX_BAD_TPDU;
     return AVIC_KNX_OK;
 }
@@ -301,7 +301,7 @@ avic_knx_status avic_knx_apci_decode(const uint8_t *tpdu, size_t length, uint16_
 {
     if (tpdu == NULL || apci == NULL) return AVIC_KNX_INVALID_ARGUMENT;
     if (length < 2u) return AVIC_KNX_BAD_TPDU;
-    *apci = (uint16_t)(((uint16_t)(tpdu[0] & 0x03u) << 8) | (tpdu[1] & 0xC0u));
+    *apci = (uint16_t)(((uint16_t)(tpdu[0] & 0x03u) << 2) | (tpdu[1] >> 6));
     return AVIC_KNX_OK;
 }
 
