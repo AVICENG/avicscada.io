@@ -130,3 +130,26 @@ WAL codec вложен в `station_runtime::ingress_journal`. Это логич�
 ## Architecture ownership note
 
 The WAL codec is nested under `station_runtime::ingress_journal`; this is logical Station Runtime ownership and does not prove a separate production Station Runtime process boundary. Rust Supervisor must not open, lock, proxy or own telemetry WAL.
+
+## 11. Фактически реализованный слой DEV349C (01.12.2026)
+
+В `rust/avic-system-runtime/src/ingress_journal_store.rs`, подключённом только как `station_runtime::ingress_journal_store`, добавлена первая реализация file-store:
+- эксклюзивный неблокирующий lock через OS file handle;
+- Unix no-follow open, проверка owner/mode для WAL и private parent directory;
+- Windows open reparse-point handle и отказ для reparse file/directory;
+- создание Station header и durable flush заголовка с sync родительского каталога;
+- последовательный recovery по одному ограниченному record buffer, проверка total length по полям до выделения record buffer;
+- проверка Station ID и непрерывного commit index;
+- truncate + sync только incomplete final tail; полная corruption оставляет файл неизменным и возвращает ошибку;
+- append с лимитами, write + sync_data и poison после write/flush error;
+- базовые tests на create/append/reopen, lock contention, torn tail, corruption, Station mismatch, Unix symlink и permissive mode.
+
+### Оставшиеся обязательные блокеры
+
+- Точный commit ещё должен пройти Rust CI на Linux и Windows; локальная среда не используется как доказательство сборки.
+- Windows restrictive service-account ACL verification пока не реализована в runtime. Проверка reparse points не эквивалентна проверке DACL; production open на Windows нельзя считать принятым до отдельной ACL реализации и service-identity acceptance.
+- Нет fault-injection для short write / flush failure и подтверждения poison semantics под реальными ошибками ОС.
+- Не проверены power-loss, файловая система/диск cache guarantees и field acceptance.
+- DEV349C не публикует Point/Sequence state и не выдаёт Worker durable receipt/ACK. `VOLATILE_ACCEPTED` остаётся единственной действующей семантикой Worker Data Plane v1.0.
+
+Эта реализация является начальной проверяемой основой, а не production-ready durable telemetry transaction.
