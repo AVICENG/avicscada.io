@@ -320,6 +320,14 @@ mod tests {
             ),
             Err(StationControlServiceError::InvalidFrame)
         );
+        assert_eq!(
+            client.submit(
+                "s".repeat(129),
+                vec![1],
+                Duration::from_secs(1),
+            ),
+            Err(StationControlServiceError::InvalidFrame)
+        );
         service.shutdown().unwrap();
     }
 }
