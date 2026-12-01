@@ -755,3 +755,14 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Added integration-style tests for confirmed contiguous loss and monotonic-only numeric gap.
 - No stateful transition persistence, last-valid value, retransmission/replay, native sequence policy, durable cursor checkpoint, failover transfer, alarm delivery or production ingress integration.
 - Exact-head Rust Linux/Windows, C SDK Linux/Windows + ASan/UBSan and full AVIC Core CI pending after PR creation.
+
+
+## DEV349A — Durable Worker Ingress Journal contract (01.12.2026)
+
+- Added architecture contract for WAL framing, durable receipt, idempotency, atomic batch commit, replay, checkpoint, compaction, retention, corruption and storage failure behavior.
+- Preserved Worker Data Plane v1.0 ACK semantics as volatile in-memory ingress admission; durable ACK requires an explicitly versioned protocol extension and C/Rust golden-vector review.
+- Stable idempotency identity excludes correlation_id and binds Station + Worker + Generation + frame sequence + payload digest.
+- Durable ACK ordering is append → OS durable flush → atomic in-memory publish → ACK; no ACK before successful flush.
+- Defined torn-tail handling, fail-closed full-record corruption, single-writer lock, disk-full backpressure and no silent volatile fallback.
+- Defined monotonic-clock rebase requirements after restart and separation from command journal/physical command replay.
+- No WAL codec/filesystem writer, durable ACK, checkpoint, replay or production persistence is implemented in DEV349A.
