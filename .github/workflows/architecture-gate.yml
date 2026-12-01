@@ -147,12 +147,51 @@ jobs:
           if '"snmp", "SNMP", "SNMP v1/v2c/v3"' not in driver_catalog or "C Worker foundation in progress" not in driver_catalog:
               print("Driver catalog does not truthfully describe the SNMP C Worker foundation")
               sys.exit(1)
+          mqtt_worker_root = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker")
+          mqtt_main_path = mqtt_worker_root / "src/main.c"
+          mqtt_cmake_path = mqtt_worker_root / "CMakeLists.txt"
+          mqtt_doc_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/drivers/MQTT_PAHO_C_WORKER_DEV267_RU.md")
+          mqtt_runtime_adr_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md")
+          mqtt_ci_path = Path(".github/workflows/avic-core-ci.yml")
+          mqtt_required = [mqtt_main_path, mqtt_cmake_path, mqtt_doc_path, mqtt_runtime_adr_path, mqtt_ci_path]
+          missing_mqtt = [str(path) for path in mqtt_required if not path.is_file()]
+          if missing_mqtt:
+              print("MQTT C Worker or its production acceptance policy is missing:")
+              print("\\n".join(f"- {item}" for item in missing_mqtt))
+              sys.exit(1)
+          mqtt_main = mqtt_main_path.read_text(encoding="utf-8")
+          mqtt_cmake = mqtt_cmake_path.read_text(encoding="utf-8")
+          mqtt_doc = mqtt_doc_path.read_text(encoding="utf-8")
+          mqtt_runtime_adr = mqtt_runtime_adr_path.read_text(encoding="utf-8")
+          mqtt_ci = mqtt_ci_path.read_text(encoding="utf-8")
+          mqtt_required_markers = ["MQTTAsync", "EVENT_CAP", "QUEUE_BYTES_CAP", "MAX_PAYLOAD", "enqueue_event", "on_message", "MQTTAsync_setCallbacks", "MQTTCLIENT_PERSISTENCE_NONE", "tls_ca_file"]
+          missing_mqtt_markers = [item for item in mqtt_required_markers if item not in mqtt_main]
+          if missing_mqtt_markers:
+              print("MQTT C Worker is missing async callback isolation/bounded queue or explicit prototype persistence/TLS markers:")
+              print("\\n".join(f"- {item}" for item in missing_mqtt_markers))
+              sys.exit(1)
+          if "PAHO_WITH_SSL OFF" not in mqtt_cmake or "Eclipse Paho MQTTAsync" not in mqtt_cmake + mqtt_doc or "PROTOTYPE / LEGACY INTEGRATION PATH" not in mqtt_doc:
+              print("MQTT prototype must explicitly remain non-production until TLS and architecture gates are closed")
+              sys.exit(1)
+          mqtt_gate_markers = ["TLS 1.2+", "SecretStore", "QoS 0/1/2", "VOLATILE_ACCEPTED", "Station Runtime WAL", "Sparkplug B", "Rust Supervisor", "direct Worker→Station Runtime Data Plane"]
+          missing_mqtt_gates = [item for item in mqtt_gate_markers if item not in mqtt_doc + mqtt_runtime_adr]
+          if missing_mqtt_gates:
+              print("MQTT production security/durability/ownership gates are missing:")
+              print("\\n".join(f"- {item}" for item in missing_mqtt_gates))
+              sys.exit(1)
+          if "mqtt-paho-c-worker-linux:" not in mqtt_ci or "mqtt-paho-c-worker-windows:" not in mqtt_ci or "test_mqtt_c_worker_dev267.py" not in mqtt_ci:
+              print("MQTT C Worker Linux/Windows broker acceptance jobs are missing")
+              sys.exit(1)
+          if '"mqtt", "MQTT", "MQTT 3.1.1"' not in driver_catalog or "without TLS" not in driver_catalog:
+              print("MQTT catalog must accurately disclose the current anonymous/no-TLS prototype")
+              sys.exit(1)
           required_runtime_markers = [
               "Дата утверждения: 30.11.2026",
               "Rust Supervisor — Process Control Plane",
               "Rust Station Runtime — Execution / Data Plane",
               "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
               "SNMP также реализуется как отдельный C Worker",
+              "MQTT также реализуется как отдельный C Worker",
               "Python остаётся Engineering Plane и не запускает протокольные драйверы",
               "KNX реализуется как отдельный C Worker",
               "VOLATILE_ACCEPTED",
