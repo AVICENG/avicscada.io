@@ -354,17 +354,11 @@ impl IngressJournalFileStore {
                 match injection {
                     AppendFailureInjection::AfterPartialWrite => {
                         self.file.write_all(&encoded[..encoded.len().min(8)])?;
-                        return Err(io::Error::new(
-                            io::ErrorKind::Other,
-                            "injected partial WAL write failure",
-                        ));
+                        return Err(io::Error::other("injected partial WAL write failure"));
                     }
                     AppendFailureInjection::BeforeSync => {
                         self.file.write_all(&encoded)?;
-                        return Err(io::Error::new(
-                            io::ErrorKind::Other,
-                            "injected WAL sync failure",
-                        ));
+                        return Err(io::Error::other("injected WAL sync failure"));
                     }
                 }
             }
