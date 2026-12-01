@@ -16,6 +16,9 @@ const MAX_LANE_ITEMS: usize = 65_536;
 const MAX_LANE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_TOTAL_ITEMS: usize = 262_144;
 const MAX_TOTAL_BYTES: usize = 256 * 1024 * 1024;
+// In-memory quarantine is bounded and diagnostic only; durable audit/recovery is a later stage.
+const MAX_QUARANTINE_ITEMS: usize = 1024;
+const MAX_QUARANTINE_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorkerLaneLimits {
@@ -64,6 +67,8 @@ pub struct WorkerLaneStats {
     pub rejected_oversize: u64,
     pub rejected_source_mismatch: u64,
     pub rejected_publish: u64,
+    pub quarantined: u64,
+    pub quarantine_blocked: u64,
     pub queued_items: usize,
     pub queued_bytes: usize,
 }
@@ -74,6 +79,8 @@ pub struct WorkerIngressStats {
     pub queued_bytes: usize,
     pub registered_workers: usize,
     pub active_lanes: usize,
+    pub quarantined_items: usize,
+    pub quarantined_bytes: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,10 +111,28 @@ pub enum WorkerPublishOutcome {
     Published {
         worker_id: String,
     },
+    Quarantined {
+        worker_id: String,
+        error: PointPublishError,
+    },
+    QuarantineFull {
+        worker_id: String,
+        error: PointPublishError,
+    },
     Rejected {
         worker_id: String,
         error: PointPublishError,
     },
+}
+
+/// Original telemetry item removed from a lane after a permanent Point Runtime rejection.
+/// The in-memory quarantine is bounded and is not a durable audit journal.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QuarantinedWorkerPoint {
+    pub worker_id: String,
+    pub item: WorkerPoint,
+    pub reason: PointPublishError,
+    bytes: usize,
 }
 
 #[derive(Debug)]
@@ -133,6 +158,8 @@ pub struct WorkerIngressHub {
     round_robin: VecDeque<String>,
     total_items: usize,
     total_bytes: usize,
+    quarantine: VecDeque<QuarantinedWorkerPoint>,
+    quarantine_bytes: usize,
 }
 
 impl WorkerIngressHub {
@@ -143,6 +170,8 @@ impl WorkerIngressHub {
             round_robin: VecDeque::new(),
             total_items: 0,
             total_bytes: 0,
+            quarantine: VecDeque::new(),
+            quarantine_bytes: 0,
         })
     }
 
@@ -279,8 +308,9 @@ impl WorkerIngressHub {
         Ok(())
     }
 
-    /// Services at most one sample from one Worker lane. Rejected samples stay
-    /// at that lane's head, but the lane rotates so other Workers keep flowing.
+    /// Services at most one sample from one Worker lane. Transient runtime-state
+    /// failures remain queued; permanent point-contract failures move to a bounded
+    /// in-memory quarantine so one poison sample cannot block its own Worker lane.
     pub fn publish_next(&mut self, runtime: &mut StationRuntime) -> WorkerPublishOutcome {
         let Some(worker_id) = self.round_robin.pop_front() else {
             return WorkerPublishOutcome::Idle;
@@ -308,12 +338,68 @@ impl WorkerIngressHub {
                 WorkerPublishOutcome::Published { worker_id }
             }
             Err(error) => {
-                let lane = self.lanes.get_mut(&worker_id).expect("scheduled lane");
-                lane.stats.rejected_publish = lane.stats.rejected_publish.saturating_add(1);
-                self.round_robin.push_back(worker_id.clone());
-                WorkerPublishOutcome::Rejected { worker_id, error }
+                // Exhaustive by design: adding a new PointPublishError must force an
+                // explicit retry/quarantine policy decision at compile time.
+                let permanent = match &error {
+                    PointPublishError::RuntimeNotRunning => false,
+                    PointPublishError::InvalidPointId
+                    | PointPublishError::InvalidSourceId
+                    | PointPublishError::UnsupportedSchemaVersion
+                    | PointPublishError::StaleGeneration { .. }
+                    | PointPublishError::StaleSequence { .. } => true,
+                };
+                if permanent {
+                    let bytes = self.lanes[&worker_id]
+                        .queue
+                        .front()
+                        .expect("scheduled head")
+                        .bytes;
+                    let quarantine_fits = self.quarantine.len() < MAX_QUARANTINE_ITEMS
+                        && self.quarantine_bytes.saturating_add(bytes) <= MAX_QUARANTINE_BYTES;
+                    if quarantine_fits {
+                        let lane = self.lanes.get_mut(&worker_id).expect("scheduled lane");
+                        let removed = lane.queue.pop_front().expect("scheduled head");
+                        lane.stats.queued_items = lane.queue.len();
+                        lane.stats.queued_bytes =
+                            lane.stats.queued_bytes.saturating_sub(removed.bytes);
+                        lane.stats.quarantined = lane.stats.quarantined.saturating_add(1);
+                        self.total_items = self.total_items.saturating_sub(1);
+                        self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
+                        if !lane.queue.is_empty() {
+                            self.round_robin.push_back(worker_id.clone());
+                        }
+                        self.quarantine_bytes = self.quarantine_bytes.saturating_add(removed.bytes);
+                        self.quarantine.push_back(QuarantinedWorkerPoint {
+                            worker_id: worker_id.clone(),
+                            item: removed.item,
+                            reason: error.clone(),
+                            bytes: removed.bytes,
+                        });
+                        WorkerPublishOutcome::Quarantined { worker_id, error }
+                    } else {
+                        let lane = self.lanes.get_mut(&worker_id).expect("scheduled lane");
+                        lane.stats.quarantine_blocked =
+                            lane.stats.quarantine_blocked.saturating_add(1);
+                        lane.stats.rejected_publish = lane.stats.rejected_publish.saturating_add(1);
+                        self.round_robin.push_back(worker_id.clone());
+                        WorkerPublishOutcome::QuarantineFull { worker_id, error }
+                    }
+                } else {
+                    let lane = self.lanes.get_mut(&worker_id).expect("scheduled lane");
+                    lane.stats.rejected_publish = lane.stats.rejected_publish.saturating_add(1);
+                    self.round_robin.push_back(worker_id.clone());
+                    WorkerPublishOutcome::Rejected { worker_id, error }
+                }
             }
         }
+    }
+
+    /// Remove the oldest quarantined item for explicit inspection/handling.
+    /// No item is silently discarded; callers own the returned record.
+    pub fn take_quarantined(&mut self) -> Option<QuarantinedWorkerPoint> {
+        let entry = self.quarantine.pop_front()?;
+        self.quarantine_bytes = self.quarantine_bytes.saturating_sub(entry.bytes);
+        Some(entry)
     }
 
     pub fn worker_protocol(&self, worker_id: &str) -> Option<&DriverProtocol> {
@@ -330,6 +416,8 @@ impl WorkerIngressHub {
             queued_bytes: self.total_bytes,
             registered_workers: self.lanes.len(),
             active_lanes: self.round_robin.len(),
+            quarantined_items: self.quarantine.len(),
+            quarantined_bytes: self.quarantine_bytes,
         }
     }
 }
@@ -560,16 +648,71 @@ mod tests {
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
         runtime.start().unwrap();
         assert!(
-            matches!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Rejected { worker_id, .. } if worker_id == "bacnet")
+            matches!(hub.publish_next(&mut runtime), WorkerPublishOutcome::Quarantined { worker_id, error: PointPublishError::StaleGeneration { .. } } if worker_id == "bacnet")
         );
-        assert_eq!(hub.stats().queued_items, 2);
+        assert_eq!(hub.stats().queued_items, 1);
+        assert_eq!(hub.stats().quarantined_items, 1);
         assert_eq!(
             hub.publish_next(&mut runtime),
             WorkerPublishOutcome::Published {
                 worker_id: "modbus".into()
             }
         );
+        assert_eq!(hub.lane_stats("bacnet").unwrap().queued_items, 0);
+        let quarantined = hub.take_quarantined().unwrap();
+        assert_eq!(quarantined.worker_id, "bacnet");
+        assert_eq!(quarantined.item.point_id, "b1");
+        assert!(matches!(
+            quarantined.reason,
+            PointPublishError::StaleGeneration { .. }
+        ));
+        assert_eq!(hub.stats().quarantined_items, 0);
+    }
+
+    #[test]
+    fn runtime_not_running_is_transient_and_keeps_the_lane_head() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        hub.enqueue("bacnet", "p1", point("bacnet", 1, 1)).unwrap();
+        let mut runtime = StationRuntime::new("site-a", 1).unwrap();
+        assert_eq!(
+            hub.publish_next(&mut runtime),
+            WorkerPublishOutcome::Rejected {
+                worker_id: "bacnet".into(),
+                error: PointPublishError::RuntimeNotRunning,
+            }
+        );
         assert_eq!(hub.lane_stats("bacnet").unwrap().queued_items, 1);
+        assert_eq!(hub.stats().quarantined_items, 0);
+    }
+
+    #[test]
+    fn quarantine_capacity_fails_closed_without_dropping_the_rejected_sample() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let mut runtime = StationRuntime::new("site-a", 1).unwrap();
+        runtime.start().unwrap();
+        for sequence in 1..=MAX_QUARANTINE_ITEMS as u64 {
+            hub.enqueue(
+                "bacnet",
+                format!("bad-{sequence}"),
+                point("bacnet", 9, sequence),
+            )
+            .unwrap();
+            assert!(matches!(
+                hub.publish_next(&mut runtime),
+                WorkerPublishOutcome::Quarantined { .. }
+            ));
+        }
+        hub.enqueue("bacnet", "still-bad", point("bacnet", 9, 2000))
+            .unwrap();
+        assert!(matches!(
+            hub.publish_next(&mut runtime),
+            WorkerPublishOutcome::QuarantineFull { .. }
+        ));
+        assert_eq!(hub.lane_stats("bacnet").unwrap().queued_items, 1);
+        assert_eq!(hub.stats().quarantined_items, MAX_QUARANTINE_ITEMS);
+        assert_eq!(hub.stats().queued_items, 1);
     }
 
     #[test]

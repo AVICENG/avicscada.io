@@ -530,3 +530,61 @@ The E2E test confirms real C SDK ↔ Rust Named Pipe interoperability in a separ
 
 ### Reliability boundary
 The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to make a lost-ACK retry idempotent while the Host process remains alive. Durable receipt/ingress replay across Host restart remains a separate design stage; do not claim durable exactly-once delivery.
+
+
+## DEV347 — bounded Worker ingress quarantine for permanent Point Runtime rejection (01.12.2026)
+
+### Архитектурная сверка до изменения
+- Проверены `ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md` (Station Runtime, Point/Signal semantics, Worker Data Plane, generation/sequence fencing) и `ARCHITECTURE_CHANGE_GATE_RU.md`.
+- Изменяется только Rust Station Runtime Worker telemetry ingress. Host Control, Supervisor process ownership, Worker transport framing, Station Protocol и Command/OWN path не меняются.
+- Телеметрия остаётся единственным типом данных в WorkerIngressHub. Физические команды не добавляются в telemetry queue.
+
+### Реализовано
+- Постоянные ошибки Point Runtime (`InvalidPointId`, `InvalidSourceId`, `UnsupportedSchemaVersion`, `StaleGeneration`, `StaleSequence`) переводят head lane item в отдельную bounded in-memory quarantine.
+- `RuntimeNotRunning` классифицируется как временное состояние: исходное сообщение остаётся в очереди для повторной попытки после запуска Runtime.
+- Quarantine ограничена 1 024 элементами и 64 MiB; исходное сообщение, Worker ID и причина сохраняются.
+- Если quarantine заполнена, запись остаётся в исходной Worker lane; результат явно `QuarantineFull`. Потеря или автоматическое удаление не допускаются.
+- Добавлен API `take_quarantined()` для явного получения старейшей записи и освобождения bounded capacity.
+- Метрики показывают размер quarantine и per-Worker количество quarantined / quarantine-blocked.
+- Fair round-robin между Worker lanes сохраняется; permanent poison item больше не блокирует последующие значения своей lane, пока есть quarantine capacity.
+
+### Семантические ограничения
+- Quarantine пока находится только в памяти и не является durable audit/dead-letter journal; при падении Host записи могут быть потеряны. До durable journal и recovery acceptance этот механизм — bounded runtime isolation, не гарантия сохранности.
+- Никакая автоматическая смена Point Quality не выполняется из-за sequence gap или quarantine. Потеря/разрыв последовательности должна иметь отдельную нормативную политику по классу точки/драйвера; GOOD не синтезируется и quality не угадывается.
+- `RuntimeNotRunning` остаётся retryable; generation/schema/sequence contract violations не повторяются бесконечно в head lane.
+- Это не Command Engine, не OWN и не путь физических команд.
+
+### Добавленные тесты
+- Permanent stale-generation rejection moves the original sample to quarantine and makes it retrievable.
+- Another Worker continues to publish after quarantine of a poison sample.
+- RuntimeNotRunning retains the lane head and does not quarantine it.
+- Full quarantine returns explicit QuarantineFull and preserves the rejected sample in its original lane.
+
+### Статус проверки
+- Source and tests committed to `runtime/worker-ingress-quarantine-dev347`.
+- CI for the new DEV347 head has not yet completed; no test pass is claimed for this increment until Linux + Windows Rust CI and full Core CI complete on the exact head.
+- Real driver acceptance and durable quarantine/recovery remain outside this increment.
+
+### Архитектурная сверка после изменения
+- Confirmed: one Station Runtime Point/Signal owner; Supervisor remains process/endpoint lifecycle owner; C Workers remain data producers; bounded per-Worker lanes and station budgets remain; no telemetry through Supervisor; no command bypass or dual owner introduced.
+- Release/merge remains blocked on exact-head CI, dependency PR #82/DEV345 integration, and final architecture review.
+
+
+## DEV347 — exhaustive rejection classification follow-up (01.12.2026)
+
+- Code review выявил, что первоначальный `!matches!(RuntimeNotRunning)` классифицировал любой будущий вариант `PointPublishError` как permanent автоматически.
+- Заменено на exhaustive `match`: `RuntimeNotRunning` — transient; `InvalidPointId`, `InvalidSourceId`, `UnsupportedSchemaVersion`, `StaleGeneration`, `StaleSequence` — permanent quarantine candidates.
+- Теперь добавление нового варианта enum блокирует сборку до явного выбора retry/quarantine semantics. Это fail-closed policy и обязательная защита от незаметного изменения поведения.
+- Изменение ограничено Worker telemetry ingress; Host Control, Supervisor ownership, Command/OWN и Station Protocol не затронуты.
+- Новый exact-head Rust Linux/Windows, Clippy/rustfmt, C SDK и Core CI должен быть проверен отдельно; до завершения не заявлять PASS для нового HEAD.
+
+
+## DEV347 — exact-head CI result after exhaustive classifier (01.12.2026)
+
+Final branch HEAD: `f9b6bf0082b509e8a891a9a01bda752d4cd614f5`.
+
+- Rust Supervisor CI run `46584117028`: Linux PASS; Windows PASS. Both platform jobs completed successfully, including format/tests/Clippy workflow.
+- Worker Data Plane SDK CI run `46584120051`: Ubuntu PASS; Windows PASS; ASan/UBSan PASS.
+- AVIC Core CI run `46584116986`: pending; GitHub has not published jobs or a conclusion. Full Core CI is not accepted/claimed.
+- The tested code commit is `8867314c6dd69c1ef3c7d01c0c0e1ddea021bfdd`; final branch HEAD additionally contains documentation-only commits `139b4a2` and `f9b6bf0`. No Rust/C source changed after the tested code commit.
+- PR #84 remains Draft and merge-blocked pending Core CI plus ordered integration of PR #82 and #83.
