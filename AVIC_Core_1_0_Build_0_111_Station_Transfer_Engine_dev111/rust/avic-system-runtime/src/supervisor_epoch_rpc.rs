@@ -521,6 +521,59 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn linux_uds_epoch_rpc_reads_live_durable_epoch_from_supervisor_owner() {
+        use super::linux_uds::{LinuxUdsEpochConnector, PeerIdentity};
+        use crate::host_control_runtime::HostControlRuntime;
+        use crate::host_control_uds::{UdsHostControlConfig, UdsHostControlServer, UdsPeerCredentials};
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::AtomicBool;
+        use std::thread;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("avic-live-epoch-e2e-{nonce}"));
+        let socket_dir = root.join("ipc");
+        let state_dir = root.join("supervisor-state");
+        std::fs::create_dir_all(&socket_dir).unwrap();
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::set_permissions(&socket_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let uid = unsafe { libc::geteuid() };
+        let gid = unsafe { libc::getegid() };
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let host = HostControlRuntime::start({
+            let state_dir = state_dir.clone();
+            move || crate::WorkerSupervisor::new_with_state_dir(state_dir)
+                .map_err(|error| io::Error::other(error.to_string()))
+        }).unwrap();
+        let server = UdsHostControlServer::bind(UdsHostControlConfig {
+            socket_path: socket_dir.join("supervisor.sock"),
+            host_uid: uid,
+            allowed_peers: vec![UdsPeerCredentials { uid, gid }],
+            connection_workers: 1,
+            request_timeout: Duration::from_secs(2),
+        }).unwrap();
+        let server_shutdown = Arc::clone(&shutdown);
+        let client = host.client();
+        let server_thread = thread::spawn(move || server.run(client, server_shutdown).unwrap());
+
+        let source = SupervisorEpochRpcSource::new(
+            LinuxUdsEpochConnector::new(
+                socket_dir.join("supervisor.sock"),
+                vec![PeerIdentity { uid, gid }],
+            ).unwrap(),
+            Duration::from_secs(2),
+        ).unwrap();
+        assert_eq!(source.current_epoch().unwrap(), 1);
+
+        shutdown.store(true, Ordering::Release);
+        server_thread.join().unwrap();
+        host.shutdown().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn linux_uds_epoch_connector_rejects_unallowlisted_peer_before_request_bytes() {
         use super::linux_uds::{LinuxUdsEpochConnector, PeerIdentity};
         use std::os::unix::net::UnixListener;
