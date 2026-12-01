@@ -6,10 +6,7 @@
 
 #![cfg(target_os = "linux")]
 
-use crate::session_auth::SessionReplayGuard;
-use crate::station_control_handshake::{
-    serve_authenticated_control_stream, StationControlCredentialProvider,
-};
+use crate::station_control_handshake::StationControlAdmission;
 #[cfg(test)]
 use crate::station_control_service::serve_one_control_stream;
 use crate::station_control_service::StationRuntimeControlClient;
@@ -239,8 +236,7 @@ impl StationControlUdsServer {
     pub fn run(
         self,
         client: StationRuntimeControlClient,
-        credentials: Arc<dyn StationControlCredentialProvider>,
-        replay_guard: Arc<Mutex<SessionReplayGuard>>,
+        admission: Arc<StationControlAdmission>,
         shutdown: Arc<AtomicBool>,
     ) -> io::Result<()> {
         let (sender, receiver) =
@@ -250,8 +246,7 @@ impl StationControlUdsServer {
         for index in 0..self.config.connection_workers {
             let worker_receiver = Arc::clone(&receiver);
             let worker_client = client.clone();
-            let worker_credentials = Arc::clone(&credentials);
-            let worker_replay_guard = Arc::clone(&replay_guard);
+            let worker_admission = Arc::clone(&admission);
             let timeout = self.config.request_timeout;
             match thread::Builder::new()
                 .name(format!("avic-station-control-uds-{index}"))
@@ -259,8 +254,7 @@ impl StationControlUdsServer {
                     connection_worker_authenticated(
                         worker_receiver,
                         worker_client,
-                        worker_credentials,
-                        worker_replay_guard,
+                        worker_admission,
                         timeout,
                     )
                 })
@@ -370,8 +364,7 @@ impl StationControlUdsServer {
 fn connection_worker_authenticated(
     receiver: Arc<Mutex<Receiver<ConnectionWork>>>,
     client: StationRuntimeControlClient,
-    credentials: Arc<dyn StationControlCredentialProvider>,
-    replay_guard: Arc<Mutex<SessionReplayGuard>>,
+    admission: Arc<StationControlAdmission>,
     timeout: Duration,
 ) {
     loop {
@@ -389,13 +382,7 @@ fn connection_worker_authenticated(
                     stream: &mut stream,
                     deadline,
                 };
-                let _ = serve_authenticated_control_stream(
-                    &mut io,
-                    &client,
-                    credentials.as_ref(),
-                    &replay_guard,
-                    timeout,
-                );
+                let _ = admission.serve(&mut io, &client, timeout);
             }
             Ok(ConnectionWork::Shutdown) | Err(_) => return,
         }
