@@ -429,6 +429,7 @@ struct ManagedWorker {
     next_heartbeat_at: Option<Instant>,
     last_heartbeat_ack_at: Option<Instant>,
     last_stop_outcome: Option<WorkerStopOutcome>,
+    quarantined_spawn: Option<QuarantinedSpawn>,
 }
 
 impl ManagedWorker {
@@ -491,6 +492,7 @@ impl ManagedWorker {
             next_heartbeat_at: None,
             last_heartbeat_ack_at: None,
             last_stop_outcome: None,
+            quarantined_spawn: None,
         };
         worker.transition_to(WorkerLifecycleState::Starting)?;
         Ok(worker)
@@ -1233,11 +1235,19 @@ impl ManagedWorker {
                 let process_identity = match io.child.process_identity() {
                     Ok(identity) => identity,
                     Err(error) => {
-                        let _ = io.containment.terminate(&mut io.child);
-                        let _ = io.child.wait();
+                        self.quarantined_spawn = Some(QuarantinedSpawn {
+                            worker_id: self.spec.id.clone(),
+                            child: io.child,
+                            containment: io.containment,
+                            io_threads: vec![Some(io.writer), Some(io.stdout_reader), Some(io.stderr_drainer)],
+                            leader_reaped: false,
+                            reason: format!("restart process identity capture failed: {error}"),
+                        });
                         self.transition_to(WorkerLifecycleState::FailedLockout)?;
                         self.next_restart_at = None;
-                        return Err(SupervisorError::Spawn(error));
+                        return Err(SupervisorError::Ipc(
+                            "restart process identity failed; process ownership retained in quarantine".to_owned(),
+                        ));
                     }
                 };
                 self.child = io.child;
@@ -2729,11 +2739,22 @@ impl WorkerSupervisor {
             }
             results.push((id, result));
         }
+        let worker_ids: Vec<String> = self.workers.keys().cloned().collect();
+        for id in worker_ids {
+            let Some(worker) = self.workers.get_mut(&id) else { continue };
+            let Some(spawn) = worker.quarantined_spawn.as_mut() else { continue };
+            let result = spawn.retry_cleanup_until(Instant::now() + timeout_per_spawn);
+            if matches!(&result, Ok(true)) {
+                worker.quarantined_spawn = None;
+            }
+            results.push((id, result));
+        }
         results
     }
 
     pub fn quarantined_spawn_count(&self) -> usize {
         self.quarantined_spawns.len()
+            + self.workers.values().filter(|worker| worker.quarantined_spawn.is_some()).count()
     }
 
     pub fn worker_count(&self) -> usize {
@@ -2753,6 +2774,20 @@ impl Drop for WorkerSupervisor {
     fn drop(&mut self) {
         for worker in self.workers.values_mut() {
             let _ = worker.stop();
+            if let Some(mut spawn) = worker.quarantined_spawn.take() {
+                if !matches!(spawn.retry_cleanup_until(Instant::now() + DEFAULT_STOP_REAP_TIMEOUT), Ok(true)) {
+                    // Do not close the only retained process/containment handles
+                    // when cleanup cannot be confirmed during Supervisor shutdown.
+                    let _ = Box::leak(Box::new(spawn));
+                }
+            }
+        }
+        for (_, mut spawn) in std::mem::take(&mut self.quarantined_spawns) {
+            if !matches!(spawn.retry_cleanup_until(Instant::now() + DEFAULT_STOP_REAP_TIMEOUT), Ok(true)) {
+                // Deliberate fail-safe retention: a failed reap must not turn
+                // Supervisor destruction into an untracked live child.
+                let _ = Box::leak(Box::new(spawn));
+            }
         }
     }
 }
