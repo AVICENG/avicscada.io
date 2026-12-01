@@ -623,6 +623,23 @@ mod tests {
     }
 
     #[test]
+    fn avcs_frame_mac_is_bound_to_supervisor_to_runtime_direction() {
+        let key = key();
+        let frame = envelope()
+            .encode_authenticated(&key, SessionDirection::SupervisorToRuntime)
+            .unwrap();
+        assert_eq!(
+            ControlEnvelope::decode_authenticated(
+                &frame,
+                &key,
+                1,
+                SessionDirection::RuntimeToSupervisor,
+            ),
+            Err(ControlProtocolError::InvalidMac)
+        );
+    }
+
+    #[test]
     fn wrong_session_key_and_expired_deadline_are_rejected() {
         let key = key();
         let frame = envelope().encode_authenticated(&key, SessionDirection::SupervisorToRuntime).unwrap();
