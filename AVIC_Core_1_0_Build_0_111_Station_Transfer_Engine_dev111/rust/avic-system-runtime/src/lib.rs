@@ -4626,6 +4626,40 @@ sys.stdout.buffer.flush()
     }
 
     #[test]
+    fn restart_quarantine_cleanup_returns_worker_to_bounded_restart_policy() {
+        use std::time::Duration;
+
+        let mut worker = ManagedWorker::spawn(
+            fixture_spec("restart-quarantine", true),
+            WorkerGeneration::new(1).unwrap(),
+        )
+        .expect("spawn managed Worker fixture");
+        worker.lifecycle_state = WorkerLifecycleState::FailedLockout;
+        worker.next_restart_at = None;
+
+        let fixture = fixture_spec("restart-quarantine-child", true);
+        let (child, containment) = WorkerProcess::spawn(&fixture.executable, &fixture.args)
+            .expect("spawn partial restart fixture");
+        worker.quarantined_spawn = Some(QuarantinedSpawn {
+            worker_id: "restart-quarantine".to_owned(),
+            child,
+            containment: Arc::new(containment),
+            io_threads: Vec::new(),
+            leader_reaped: false,
+            reason: "injected restart identity failure".to_owned(),
+        });
+
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.workers.insert("restart-quarantine".to_owned(), worker);
+        let results = supervisor.retry_quarantined_spawns(Duration::from_secs(3));
+        assert!(matches!(results.as_slice(), [(id, Ok(true))] if id == "restart-quarantine"));
+        let worker = supervisor.workers.get("restart-quarantine").unwrap();
+        assert!(worker.quarantined_spawn.is_none());
+        assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Backoff);
+        assert!(worker.next_restart_at.is_some());
+    }
+
+    #[test]
     fn startup_cleanup_failure_keeps_handles_retryable_until_confirmation() {
         use std::ffi::OsString;
         use std::time::{Duration, Instant};
