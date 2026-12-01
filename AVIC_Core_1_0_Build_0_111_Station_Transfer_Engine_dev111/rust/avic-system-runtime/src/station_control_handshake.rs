@@ -433,6 +433,24 @@ impl StationControlAdmission {
         }
     }
 
+    /// Build one shared admission authority directly from trusted startup
+    /// provisions and a live Supervisor epoch source. The caller must supply
+    /// provisions only after its protected OS bootstrap has authenticated.
+    pub fn from_provisioned(
+        provisions: Vec<ProvisionedStationControlCredential>,
+        epoch_source: Arc<dyn SupervisorEpochSource>,
+        replay_capacity: usize,
+    ) -> io::Result<Self> {
+        let credentials = ProvisionedStationControlCredentialProvider::new(
+            provisions,
+            epoch_source,
+        )?;
+        let replay_guard = SessionReplayGuard::new(replay_capacity).map_err(|error| {
+            io::Error::new(io::ErrorKind::InvalidInput, error.to_string())
+        })?;
+        Ok(Self::new(Arc::new(credentials), replay_guard))
+    }
+
     pub fn serve<S: Read + Write>(
         &self,
         stream: &mut S,
