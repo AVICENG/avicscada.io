@@ -152,6 +152,42 @@ pub enum ControlProtocolError {
 }
 
 impl ControlEnvelope {
+    /// Extract the session ID only as an untrusted routing hint before HMAC
+    /// verification. The caller MUST pass the original frame unchanged to
+    /// decode_authenticated; this function grants no authority and performs
+    /// no state transition.
+    pub fn peek_session_id(frame: &[u8]) -> Result<String, ControlProtocolError> {
+        if frame.len() > MAX_CONTROL_FRAME_BYTES {
+            return Err(ControlProtocolError::FrameTooLarge);
+        }
+        if frame.len() < MAC_BYTES + 4 + 2 + 2 + 2 + 4 {
+            return Err(ControlProtocolError::Truncated);
+        }
+        let body = &frame[..frame.len() - MAC_BYTES];
+        let mut cursor = 0usize;
+        if take(body, &mut cursor, 4)? != MAGIC {
+            return Err(ControlProtocolError::InvalidMagic);
+        }
+        if read_u16(body, &mut cursor)? != CONTROL_PROTOCOL_VERSION {
+            return Err(ControlProtocolError::UnsupportedVersion);
+        }
+        let _message_type = ControlMessageType::try_from(read_u16(body, &mut cursor)?)?;
+        if read_u16(body, &mut cursor)? != 0 {
+            return Err(ControlProtocolError::InvalidField);
+        }
+        let payload_len = read_u32(body, &mut cursor)? as usize;
+        if payload_len > MAX_CONTROL_PAYLOAD_BYTES {
+            return Err(ControlProtocolError::PayloadTooLarge);
+        }
+        // Skip message_id, correlation_id, control_revision, sequence,
+        // monotonic deadline, generation, epoch and capability digest.
+        let _ = take(body, &mut cursor, ID_BYTES * 2 + 8 * 5 + DIGEST_BYTES)?;
+        for _ in 0..4 {
+            let _ = read_string(body, &mut cursor)?;
+        }
+        read_string(body, &mut cursor)
+    }
+
     fn validate(&self) -> Result<(), ControlProtocolError> {
         if self.message_id.iter().all(|byte| *byte == 0)
             || self.correlation_id.iter().all(|byte| *byte == 0)
@@ -486,6 +522,33 @@ mod tests {
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn session_routing_hint_is_bounded_and_never_replaces_authentication() {
+        let key = key();
+        let expected = envelope();
+        let frame = expected.encode_authenticated(&key).unwrap();
+        assert_eq!(
+            ControlEnvelope::peek_session_id(&frame).unwrap(),
+            expected.session_id
+        );
+
+        let mut tampered = frame.clone();
+        tampered[70..78].copy_from_slice(&999u64.to_be_bytes());
+        assert_eq!(
+            ControlEnvelope::peek_session_id(&tampered).unwrap(),
+            expected.session_id
+        );
+        assert_eq!(
+            ControlEnvelope::decode_authenticated(&tampered, &key, 1),
+            Err(ControlProtocolError::InvalidMac)
+        );
+
+        assert_eq!(
+            ControlEnvelope::peek_session_id(&vec![0; MAX_CONTROL_FRAME_BYTES + 1]),
+            Err(ControlProtocolError::FrameTooLarge)
         );
     }
 
