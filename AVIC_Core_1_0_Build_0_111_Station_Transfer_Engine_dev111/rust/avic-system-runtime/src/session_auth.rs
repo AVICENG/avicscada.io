@@ -772,9 +772,14 @@ mod tests {
             SessionTransport::LinuxUds,
         )
         .unwrap();
-        assert!(!other_key.verify_frame_mac(SessionDirection::SupervisorToRuntime, frame, &mac).unwrap());
+        assert!(!other_key
+            .verify_frame_mac(SessionDirection::SupervisorToRuntime, frame, &mac)
+            .unwrap());
         assert_eq!(
-            key.authenticate_frame(SessionDirection::SupervisorToRuntime, &vec![0; MAX_AUTHENTICATED_FRAME_BYTES + 1]),
+            key.authenticate_frame(
+                SessionDirection::SupervisorToRuntime,
+                &vec![0; MAX_AUTHENTICATED_FRAME_BYTES + 1],
+            ),
             Err(SessionAuthError::FrameTooLarge)
         );
     }
