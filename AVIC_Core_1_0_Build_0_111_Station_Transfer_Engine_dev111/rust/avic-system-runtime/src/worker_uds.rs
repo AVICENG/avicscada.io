@@ -261,7 +261,7 @@ impl WorkerUdsEndpoint {
         if binding.worker_id() != self.worker_id
             || binding.generation() != header.station_generation
             || binding.process_identity().pid != peer.pid
-            || !crate::process_host::verify_process_start_token(binding.process_identity())
+            || !crate::process_host::verify_process_identity(binding.process_identity())
                 .unwrap_or(false)
             || !runtime.validate_worker_ingress_binding(binding, now_monotonic_ms)
         {
