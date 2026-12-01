@@ -6,6 +6,8 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::process::Child;
@@ -128,6 +130,8 @@ pub(crate) struct WorkerProcess {
     stdin: Option<Box<dyn Write + Send>>,
     stdout: Option<Box<dyn Read + Send>>,
     stderr: Option<Box<dyn Read + Send>>,
+    #[cfg(test)]
+    reap_unconfirmed_for_test: bool,
 }
 
 impl WorkerProcess {
@@ -153,6 +157,10 @@ impl WorkerProcess {
             let pid = child.id();
             let containment = ProcessContainment {
                 process_group_id: pid as i32,
+                #[cfg(test)]
+                fail_termination_for_test: AtomicBool::new(false),
+                #[cfg(test)]
+                tree_active_for_test: AtomicBool::new(false),
             };
 
             let stdin = child
@@ -175,6 +183,8 @@ impl WorkerProcess {
                     stdin: Some(Box::new(stdin)),
                     stdout: Some(Box::new(stdout)),
                     stderr: Some(Box::new(stderr)),
+                    #[cfg(test)]
+                    reap_unconfirmed_for_test: false,
                 },
                 containment,
             ))
@@ -281,6 +291,10 @@ impl WorkerProcess {
     }
 
     pub(crate) fn try_wait(&mut self) -> io::Result<Option<ProcessExit>> {
+        #[cfg(test)]
+        if self.reap_unconfirmed_for_test {
+            return Ok(None);
+        }
         #[cfg(unix)]
         {
             self.child
@@ -307,6 +321,11 @@ impl WorkerProcess {
                 _ => Err(io::Error::last_os_error()),
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_reap_unconfirmed_for_test(&mut self, enabled: bool) {
+        self.reap_unconfirmed_for_test = enabled;
     }
 
     pub(crate) fn wait(&mut self) -> io::Result<ProcessExit> {
@@ -393,6 +412,10 @@ pub(crate) struct ProcessContainment {
     process_group_id: i32,
     #[cfg(windows)]
     job: windows_sys::Win32::Foundation::HANDLE,
+    #[cfg(test)]
+    fail_termination_for_test: AtomicBool,
+    #[cfg(test)]
+    tree_active_for_test: AtomicBool,
 }
 
 // SAFETY: the process-group identifier is an immutable integer. A Windows Job
@@ -405,6 +428,13 @@ impl ProcessContainment {
     /// Terminate every process in this worker's OS containment boundary.
     /// This is safe to call from the stdout reader when backpressure is fatal.
     pub(crate) fn terminate_tree(&self) -> io::Result<()> {
+        #[cfg(test)]
+        if self.fail_termination_for_test.load(Ordering::SeqCst) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "injected containment termination failure",
+            ));
+        }
         #[cfg(unix)]
         {
             let result = unsafe { libc::kill(-self.process_group_id, libc::SIGKILL) };
@@ -454,6 +484,10 @@ impl ProcessContainment {
 
     #[cfg(target_os = "linux")]
     fn active_process_count(&self) -> io::Result<u32> {
+        #[cfg(test)]
+        if self.tree_active_for_test.load(Ordering::SeqCst) {
+            return Ok(1);
+        }
         let mut active = 0u32;
         for entry in std::fs::read_dir("/proc")? {
             let entry = entry?;
@@ -489,6 +523,10 @@ impl ProcessContainment {
 
     #[cfg(windows)]
     fn active_process_count(&self) -> io::Result<u32> {
+        #[cfg(test)]
+        if self.tree_active_for_test.load(Ordering::SeqCst) {
+            return Ok(1);
+        }
         use std::mem::zeroed;
         use windows_sys::Win32::System::JobObjects::{
             QueryInformationJobObject, JobObjectBasicAccountingInformation,
@@ -516,6 +554,16 @@ impl ProcessContainment {
             io::ErrorKind::Unsupported,
             "bounded process-group quiescence is implemented only for Linux and Windows",
         ))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_termination_failure_for_test(&self, enabled: bool) {
+        self.fail_termination_for_test.store(enabled, Ordering::SeqCst);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_tree_active_for_test(&self, enabled: bool) {
+        self.tree_active_for_test.store(enabled, Ordering::SeqCst);
     }
 
     pub(crate) fn terminate(&self, child: &mut WorkerProcess) -> io::Result<()> {
@@ -815,6 +863,10 @@ fn windows_spawn(
     let process_handle = process.into_raw();
     let containment = ProcessContainment {
         job: job.into_raw(),
+        #[cfg(test)]
+        fail_termination_for_test: AtomicBool::new(false),
+        #[cfg(test)]
+        tree_active_for_test: AtomicBool::new(false),
     };
     let stdin = unsafe { File::from_raw_handle(parent_stdin.into_raw() as RawHandle) };
     let stdout = unsafe { File::from_raw_handle(parent_stdout.into_raw() as RawHandle) };
@@ -827,6 +879,8 @@ fn windows_spawn(
             stdin: Some(Box::new(stdin)),
             stdout: Some(Box::new(stdout)),
             stderr: Some(Box::new(stderr)),
+            #[cfg(test)]
+            reap_unconfirmed_for_test: false,
         },
         containment,
     ))
