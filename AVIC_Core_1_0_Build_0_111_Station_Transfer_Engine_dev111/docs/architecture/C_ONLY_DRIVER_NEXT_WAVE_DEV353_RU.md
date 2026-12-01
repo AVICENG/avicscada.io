@@ -58,3 +58,37 @@
 5. После client/M-Bus foundations — OPC UA Server, oBIX, Haystack, REST и OPC DA изолированными C Workers.
 
 DEV353 не меняет catalog lifecycle и не объявляет ни один новый драйвер operational.
+
+## 6. Единый контрольный реестр: все C-драйверы открыты в разработке
+
+**Правило статуса:** `ACTIVE_WORKSTREAM` означает, что по драйверу открыт обязательный инженерный work package и назначен следующий проверяемый шаг. Это НЕ означает `IMPLEMENTED`, `TESTED`, `ACCEPTED` или `OPERATIONAL`. Реализация/приёмка учитываются отдельными полями. Запрещено оставлять драйвер без строки в этом реестре.
+
+| Driver ID | Workstream | Implementation status | Следующий обязательный шаг | Блокировка / условие |
+|---|---|---|---|---|
+| modbus-tcp | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Закрыть Windows/Linux serial/TCP parity, IPC lifecycle, fault/soak и hardware matrix | До acceptance не включать READY |
+| modbus-rtu | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Проверить COM/tty ownership, serial timing, reconnect и bus contention | Отдельная RTU acceptance, не наследовать TCP результат |
+| bacnet-ip | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Довести typed polling/COV, RPM/segmentation и Rust lifecycle/Data Plane | Не считать probe эквивалентом Worker |
+| bacnet-mstp | ACTIVE_WORKSTREAM | NOT_IMPLEMENTED | Выделить отдельный CMake target и MS/TP datalink на pinned Steve Karg stack | Нужны token/timing, serial lease и hardware |
+| knxnet-ip | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Продолжить IPC/Data Plane + Supervisor process identity/STOP-ACK + lease recovery | Не создавать второй KNX runtime; только существующий C Worker |
+| mqtt | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Довести MQTT 5, TLS/mTLS через SecretStore reference, session/ACL/QoS и delivery ACK | Python adapter остаётся NON-EXECUTING |
+| snmp | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Расширить GET foundation до GETNEXT/GETBULK, SNMPv3 authPriv, traps/informs | BER bounds/fuzz и Data Plane обязательны |
+| opc-ua-client | ACTIVE_WORKSTREAM | C_PROBE_EXISTS_WORKER_NOT_IMPLEMENTED | Превратить существующий open62541 probe в отдельный IPC C Worker; secure endpoint + Browse/Read | SecurityPolicy None запрещён; cert lifecycle и namespace remap |
+| mbus | ACTIVE_WORKSTREAM | NOT_IMPLEMENTED | Зафиксировать libmbus commit/API/license и создать golden frame corpus/decoder | Wired EN 13757-2/-3 scope; не заявлять wireless |
+| trend-ip | ACTIVE_WORKSTREAM | BLOCKED_EVIDENCE | Открыть protocol evidence package: подтверждённые captures, controller/firmware matrix, packet annotations | Без реальных кадров/spec нельзя писать догадочный codec |
+| lonworks | ACTIVE_WORKSTREAM | BLOCKED_INTERFACE_AUDIT | Составить поддерживаемую interface matrix и upstream/license/security audit | FTT/IP-852/USB не выбирать без подтверждения аппаратуры |
+| opc-ua-server | ACTIVE_WORKSTREAM | NOT_IMPLEMENTED | Подготовить C server worker skeleton design и ограниченный read-only AVIC namespace contract | Сертификаты, ACL, identity, load/interoperability |
+| s7comm | ACTIVE_WORKSTREAM | BLOCKED_ENGINE_AUDIT | Провести pure-C ABI/source/license/security audit кандидатов | Snap7 C++ не допускается как pure-C; неподтверждённый libnodave не утверждать |
+| opc-da-gateway | ACTIVE_WORKSTREAM | NOT_IMPLEMENTED | Подготовить отдельный Windows C COM/DCOM worker package, service identity matrix | Windows-only; DCOM hardening, x86/x64 interoperability |
+| obix | ACTIVE_WORKSTREAM | NOT_IMPLEMENTED | Закрепить libcurl/libxml2 версии и parser bounds; затем HTTPS read-only slice | XML fuzzing, TLS, profile compatibility |
+| haystack | ACTIVE_WORKSTREAM | NOT_IMPLEMENTED | Закрепить Haystack API versions + bounded C JSON parser + paging contract | Auth, semantic conflicts, version compatibility |
+| rest-api | ACTIVE_WORKSTREAM | NOT_IMPLEMENTED | Создать C integration worker contract: outbound HTTPS, schema, scoped auth refs, rate limits | SSRF, tenant/station scoping, audit, secret broker |
+
+### 6.1. Обязательные правила контроля выполнения
+
+1. В каждый момент все 16 строк должны иметь `ACTIVE_WORKSTREAM`; закрытие workstream возможно только отдельным решением, а не удалением строки.
+2. Для каждого драйвера ведутся независимо: `SPECIFIED`, `IMPLEMENTED`, `TESTED`, `ACCEPTED`, `OPERATIONAL`. Нельзя переносить статус одного протокола на другой, даже при общей библиотеке.
+3. Любой новый протокол получает отдельный C Worker target/process identity и собственные протокольные state machines. Общий SDK допустим только для непредметных IPC/diagnostic primitives.
+4. При отсутствии hardware/spec работа остаётся ACTIVE как evidence/audit work package со статусом BLOCKED; запрещено подменять его фиктивным codec или mock READY.
+5. Любой merge, меняющий driver catalog, worker roots или runtime ownership, обязан обновлять этот реестр и проходить Architecture Gate.
+6. Порядок разработки — параллельные workstreams, а не последовательная постановка всех кроме одного на паузу. Реальные кодовые вертикальные срезы начинаются там, где source/spec/library evidence уже достаточно; заблокированные ветки выполняют свои audit/evidence deliverables.
+
