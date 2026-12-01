@@ -12,9 +12,9 @@
 use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
 };
-use crate::session_auth::{SessionContext, SessionKeyMaterial, SessionReplayGuard};
+use crate::session_auth::{SessionContext, SessionReplayGuard};
 use crate::session_handshake::{
-    HandshakeChallenge, HandshakeConfirm, HandshakeFinish, HandshakeHello, RuntimeHandshake,
+    HandshakeFinish, HandshakeHello, RuntimeHandshake,
     MAX_HANDSHAKE_FRAME_BYTES,
 };
 use crate::station_control_service::StationRuntimeControlClient;
@@ -167,6 +167,3 @@ fn write_handshake_frame<W: Write>(writer: &mut W, frame: &[u8]) -> io::Result<(
     write_control_stream_frame(writer, frame)?;
     writer.flush()
 }
-
-#[allow(dead_code)]
-fn _assert_session_key_is_not_clone(_: &SessionKeyMaterial) {}
