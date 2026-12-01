@@ -219,7 +219,7 @@ jobs:
 
           knx_ci_text = knx_ci_path.read_text(encoding="utf-8")
           required_knx_ci_markers = [
-              "matrix.os: [ubuntu-latest, windows-2025]",
+              "os: [ubuntu-latest, windows-2025]",
               "KNX codec / ASan + UBSan",
               "ctest --test-dir build/knx-c-worker",
           ]
@@ -231,7 +231,7 @@ jobs:
 
           snmp_ci_text = Path(".github/workflows/snmp-c-worker-ci.yml").read_text(encoding="utf-8")
           required_snmp_ci_markers = [
-              "matrix.os: [ubuntu-latest, windows-2025]",
+              "os: [ubuntu-latest, windows-2025]",
               "sanitizers:",
               "ctest --test-dir build/snmp-c-worker",
           ]
