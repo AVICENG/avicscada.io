@@ -9,15 +9,15 @@ SNMP реализуется отдельным C Worker под Rust Supervisor. 
 ## Что реализовано в DEV352
 
 - C11 BER definite-length TLV reader с проверками границ и отказом от indefinite/non-minimal length encodings.
-- Базовый parser SNMP message envelope: version, community slice, PDU type, request-id, error-status, error-index и VarBindList bounds.
-- OID decoder с ограничением количества arcs и проверкой переполнения.
-- Ограниченный decoder поддерживаемых BER value tags.
+- SNMPv2c GET request builder and response decoder: version/community, PDU, request-id correlation, error-status/index, OID equality and bounded VarBind value.
+- OID encode/decode with arc-count and integer-overflow bounds.
+- Worker executable `avic-snmp-c-worker` with framed `avic.driver.ipc` READY v1/heartbeat/configure/stop control harness; scope binds Installation/Project/Station/Artifact/Session/Driver/Worker/Generation/Epoch/Control Revision.
 - CMake/CTest codec suite и CI pipeline для Linux, Windows и ASan/UBSan.
 
 ## Что НЕ реализовано
 
-- Нет SNMP UDP transport, C Worker executable, Supervisor registration/READY handshake или IPC integration.
-- Нет GET/GETNEXT/GETBULK polling, request correlation, retries, walk engine или point bindings.
+- Нет SNMP UDP transport или Station Runtime Data Plane client. Framed stdin/stdout is a development control harness only; it is not authenticated production IPC and is not registered with Rust Supervisor.
+- Нет UDP GET polling, GETNEXT/GETBULK, retry/rate policy, walk engine или point bindings. The codec request-id/response correlation is a unit-tested primitive only.
 - Нет SNMPv3 USM authPriv; community credentials не подключены к SecretStore.
 - Нет Trap/Inform receiver, deduplication или durable event acknowledgement.
 - SET отключён и не реализован.
@@ -32,4 +32,4 @@ SNMP реализуется отдельным C Worker под Rust Supervisor. 
 5. Добавить traps/informs с bounded queues и durable event semantics.
 6. SET только после Command Engine integration, RBAC/lease/interlock и readback semantics.
 
-**Готовность:** codec foundation IMPLEMENTED; codec tests are pending exact-HEAD CI; complete SNMP Worker and runtime integration NOT IMPLEMENTED.
+**Готовность:** C BER/v2c codec and development control-harness IMPLEMENTED; exact-HEAD Linux/Windows/ASan CI pending; UDP polling, Supervisor/Station Runtime integration and production acceptance NOT IMPLEMENTED.
