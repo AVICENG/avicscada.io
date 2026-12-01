@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import shutil
 import socket
 import subprocess
@@ -10,6 +10,11 @@ import threading
 import time
 from types import SimpleNamespace
 from uuid import uuid4
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 import pytest
 
@@ -35,7 +40,7 @@ def _config(port: int):
     return {
         "protocol": "mqtt", "host": "127.0.0.1", "port": port,
         "keepalive": 30, "client_id": f"avic-ci-{suffix}",
-        "mqtt_version": "3.1.1", "tls_ca_file": None,
+        "mqtt_version": "3.1.1", "tls_ca_file": str(Path(os.environ.get("TEMP", "/tmp")) / "avic-mqtt-ci-ca.pem"),
         "bindings": [{
             "point_id": "point-ci", "topic": "avic/ci/telemetry",
             "qos": 1, "payload_format": "json", "value_path": "value",
@@ -137,7 +142,8 @@ def test_mqtt_paho_c_worker_negotiates_supervisor_ready_and_keeps_legacy_client(
     ("field", "value"),
     [
         ("mqtt_version", "5.0"),
-        ("tls_ca_file", "C:/secrets/ca.pem"),
+        ("tls_ca_file", "relative/ca.pem"),
+        ("tls_ca_file", None),
         ("qos", 3),
         ("port", 65536),
     ],
