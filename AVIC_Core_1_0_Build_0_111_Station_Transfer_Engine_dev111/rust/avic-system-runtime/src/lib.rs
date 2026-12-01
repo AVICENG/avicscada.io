@@ -3375,6 +3375,50 @@ sys.stdout.buffer.flush()
     }
 
     #[test]
+    fn stop_all_continues_after_one_worker_containment_failure() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(stop_ack_fixture_spec("a-stop-all-containment-failure", false))
+            .unwrap();
+        supervisor
+            .start(stop_ack_fixture_spec("b-stop-all-normal", false))
+            .unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "a-stop-all-containment-failure");
+        prepare_worker_for_stop_test(&mut supervisor, "b-stop-all-normal");
+        {
+            let worker = supervisor
+                .workers
+                .get("a-stop-all-containment-failure")
+                .unwrap();
+            worker
+                .containment
+                .as_ref()
+                .unwrap()
+                .set_termination_failure_for_test(true);
+        }
+
+        let results = supervisor.stop_all();
+        assert_eq!(results.len(), 2, "stop_all must report every registered Worker");
+        assert!(
+            results.iter().find(|(id, _)| id == "a-stop-all-containment-failure")
+                .unwrap().1.is_err(),
+            "containment failure must be reported for the affected Worker"
+        );
+        assert!(
+            results.iter().find(|(id, _)| id == "b-stop-all-normal")
+                .unwrap().1.is_ok(),
+            "one Worker failure must not prevent later Workers from being stopped"
+        );
+
+        let failed = supervisor.workers.get("a-stop-all-containment-failure").unwrap();
+        assert_eq!(failed.lifecycle_state, WorkerLifecycleState::Quarantined);
+        assert!(!failed.stopped, "failed Worker ownership must remain retained");
+        let stopped = supervisor.workers.get("b-stop-all-normal").unwrap();
+        assert_eq!(stopped.lifecycle_state, WorkerLifecycleState::Stopped);
+        assert!(stopped.stopped);
+    }
+
+    #[test]
     fn supervisor_reap_timeout_quarantines_worker_until_reap_is_confirmed() {
         let mut supervisor = WorkerSupervisor::new();
         supervisor.start(fixture_spec("stop-reap-timeout", true)).unwrap();
