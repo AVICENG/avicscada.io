@@ -171,19 +171,70 @@ static int valid_stop_payload(json_t *payload, const char **attempt)
     return 1;
 }
 
+static int valid_utc_timestamp(const char *value)
+{
+    if (value == NULL || strlen(value) != 20 || value[4] != '-' ||
+        value[7] != '-' || value[10] != 'T' || value[13] != ':' ||
+        value[16] != ':' || value[19] != 'Z') return 0;
+    for (size_t i = 0; i < 19; ++i) {
+        if (i == 4 || i == 7 || i == 10 || i == 13 || i == 16) continue;
+        if (value[i] < '0' || value[i] > '9') return 0;
+    }
+    return 1;
+}
+static int validate_v1_request(json_t *request, json_int_t *sequence)
+{
+    static const char *fields[14] = {
+        "contract", "version", "message_id", "kind", "installation_id",
+        "project_id", "station_id", "driver_instance_id", "worker_id",
+        "generation", "sequence", "sent_at", "correlation_id", "payload"
+    };
+    json_t *v;
+    uint64_t generation;
+    if (!json_is_object(request) || json_object_size(request) != 14u) return 0;
+    for (size_t i = 0; i < 14u; ++i)
+        if (!json_object_get(request, fields[i])) return 0;
+    v = json_object_get(request, "contract");
+    if (!json_is_string(v) || strcmp(json_string_value(v), "avic.driver.ipc") != 0) return 0;
+    v = json_object_get(request, "version");
+    if (!json_is_integer(v) || json_integer_value(v) != 1) return 0;
+    v = json_object_get(request, "message_id");
+    if (!json_is_string(v) || !valid_uuid(json_string_value(v))) return 0;
+    v = json_object_get(request, "kind");
+    if (!json_is_string(v) || strlen(json_string_value(v)) == 0 ||
+        strlen(json_string_value(v)) > 64) return 0;
+    v = json_object_get(request, "sent_at");
+    if (!json_is_string(v) || !valid_utc_timestamp(json_string_value(v))) return 0;
+    if (!json_is_null(json_object_get(request, "correlation_id"))) return 0;
+    if (!json_is_object(json_object_get(request, "payload"))) return 0;
+    v = json_object_get(request, "sequence");
+    if (!json_is_integer(v) || json_integer_value(v) <= 0) return 0;
+    *sequence = json_integer_value(v);
+    v = json_object_get(request, "generation");
+    if (!json_is_integer(v) || json_integer_value(v) <= 0) return 0;
+    generation = (uint64_t)json_integer_value(v);
+    (void)generation;
+    return 1;
+}
+
 static int copy_scope(worker_t *worker, json_t *request)
 {
     json_int_t generation, epoch, control_revision;
+    json_t *payload = json_object_get(request, "payload");
+    json_t *binding = json_is_object(payload) ?
+        json_object_get(payload, "trusted_binding") : NULL;
     if (!copystr(worker->installation_id, sizeof(worker->installation_id), request, "installation_id") ||
         !copystr(worker->project_id, sizeof(worker->project_id), request, "project_id") ||
         !copystr(worker->station_id, sizeof(worker->station_id), request, "station_id") ||
-        !copystr(worker->artifact_id, sizeof(worker->artifact_id), request, "artifact_id") ||
-        !copystr(worker->session_id, sizeof(worker->session_id), request, "session_id") ||
         !copystr(worker->driver_instance_id, sizeof(worker->driver_instance_id), request, "driver_instance_id") ||
         !copystr(worker->worker_id, sizeof(worker->worker_id), request, "worker_id") ||
         !valid_uuid(worker->worker_id) || !intval(request, "generation", &generation) || generation <= 0 ||
-        !intval(request, "epoch", &epoch) || epoch <= 0 ||
-        !intval(request, "control_revision", &control_revision) || control_revision <= 0)
+        !json_is_object(binding) ||
+        !copystr(worker->artifact_id, sizeof(worker->artifact_id), binding, "artifact_id") ||
+        !copystr(worker->session_id, sizeof(worker->session_id), binding, "session_id") ||
+        !valid_uuid(worker->session_id) ||
+        !intval(binding, "epoch", &epoch) || epoch <= 0 ||
+        !intval(binding, "control_revision", &control_revision) || control_revision <= 0)
         return 0;
     worker->generation = (uint64_t)generation;
     worker->epoch = (uint64_t)epoch;
@@ -233,14 +284,9 @@ static const point_binding_t *find_point_binding(const worker_t *worker, uint16_
 
 static int scope_matches(worker_t *worker, json_t *request)
 {
-    json_int_t generation, epoch, control_revision;
+    json_int_t generation;
     return intval(request, "generation", &generation) && generation > 0 &&
         (uint64_t)generation == worker->generation &&
-        intval(request, "epoch", &epoch) && epoch > 0 && (uint64_t)epoch == worker->epoch &&
-        intval(request, "control_revision", &control_revision) && control_revision > 0 &&
-        (uint64_t)control_revision == worker->control_revision &&
-        strval(request, "artifact_id") != NULL && strcmp(strval(request, "artifact_id"), worker->artifact_id) == 0 &&
-        strval(request, "session_id") != NULL && strcmp(strval(request, "session_id"), worker->session_id) == 0 &&
         strval(request, "installation_id") != NULL &&
         strcmp(strval(request, "installation_id"), worker->installation_id) == 0 &&
         strval(request, "project_id") != NULL &&
@@ -535,12 +581,10 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
     const char *kind = strval(request, "kind");
     const char *contract = strval(request, "contract");
     json_t *payload = json_object_get(request, "payload");
-    json_int_t version, sequence;
+    json_int_t sequence;
     const char *reply_kind = "error"; json_t *reply_payload = NULL;
-    if (kind == NULL || contract == NULL || strcmp(contract, "avic.driver.ipc") != 0 ||
-        !intval(request, "version", &version) || version != 1 ||
-        !intval(request, "sequence", &sequence) || sequence <= 0 ||
-        !json_is_object(payload) || !valid_uuid(strval(request, "message_id"))) return 0;
+    if (kind == NULL || contract == NULL || !validate_v1_request(request, &sequence) ||
+        !json_is_object(payload)) return 0;
     if (!worker->initialized) {
         if (strcmp(kind, "initialize") != 0 || !copy_scope(worker, request)) return 0;
         worker->initialized = 1;
