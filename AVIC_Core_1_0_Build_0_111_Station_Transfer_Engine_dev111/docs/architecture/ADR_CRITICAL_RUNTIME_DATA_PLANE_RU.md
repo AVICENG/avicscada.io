@@ -77,7 +77,7 @@ KNX остаётся Python/xknx protocol implementation, но исполняе�
 
 ## 3. Обязательная языковая политика драйверов
 
-**Все протокольные драйверы реализуются на C, единственное исключение — KNX на Python под управлением Python AVIC Core DriverManager.**
+**Все протокольные драйверы реализуются на C, единственное исключение — KNX на Python/xknx в отдельном Adapter Host под lifecycle Rust Supervisor. Python AVIC Core DriverManager отвечает только за catalog/configuration/inventory.**
 
 - BACnet/IP и будущий BACnet MS/TP — C Worker.
 - Modbus TCP и Modbus RTU — C Worker.
