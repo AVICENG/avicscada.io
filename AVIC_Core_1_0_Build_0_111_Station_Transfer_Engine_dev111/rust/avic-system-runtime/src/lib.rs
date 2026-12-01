@@ -1916,8 +1916,9 @@ impl WorkerSupervisor {
                 WorkerStopOutcome::AckedProcessExitTimeoutForced,
             )?,
             (false, Some(exit)) => {
-                worker.complete_stop(exit, WorkerStopOutcome::ProcessExitedBeforeAck)?;
-                WorkerStopOutcome::ProcessExitedBeforeAck
+                let outcome = forced_outcome.unwrap_or(WorkerStopOutcome::ProcessExitedBeforeAck);
+                worker.complete_stop(exit, outcome)?;
+                outcome
             }
             (false, None) => worker.force_terminate_and_reap(
                 reap_deadline,
