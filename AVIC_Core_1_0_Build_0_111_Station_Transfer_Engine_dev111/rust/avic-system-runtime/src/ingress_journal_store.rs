@@ -208,6 +208,13 @@ fn is_lock_contention(error: &io::Error) -> bool {
     }
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy)]
+enum AppendFailureInjection {
+    AfterPartialWrite,
+    BeforeSync,
+}
+
 pub struct IngressJournalFileStore {
     path: PathBuf,
     file: File,
@@ -218,6 +225,8 @@ pub struct IngressJournalFileStore {
     next_commit_index: u64,
     valid_bytes: u64,
     poisoned: bool,
+    #[cfg(test)]
+    fail_next_append: Option<AppendFailureInjection>,
 }
 impl std::fmt::Debug for IngressJournalFileStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -275,6 +284,8 @@ impl IngressJournalFileStore {
             next_commit_index: 1,
             valid_bytes: 0,
             poisoned: false,
+            #[cfg(test)]
+            fail_next_append: None,
         };
         let recovery = store.recover()?;
         Ok((store, recovery))
@@ -338,6 +349,25 @@ impl IngressJournalFileStore {
         }
         let result = (|| -> io::Result<()> {
             self.file.seek(SeekFrom::Start(self.valid_bytes))?;
+            #[cfg(test)]
+            if let Some(injection) = self.fail_next_append.take() {
+                match injection {
+                    AppendFailureInjection::AfterPartialWrite => {
+                        self.file.write_all(&encoded[..encoded.len().min(8)])?;
+                        return Err(io::Error::new(
+                            io::ErrorKind::Other,
+                            "injected partial WAL write failure",
+                        ));
+                    }
+                    AppendFailureInjection::BeforeSync => {
+                        self.file.write_all(&encoded)?;
+                        return Err(io::Error::new(
+                            io::ErrorKind::Other,
+                            "injected WAL sync failure",
+                        ));
+                    }
+                }
+            }
             self.file.write_all(&encoded)?;
             self.file.sync_data()
         })();
@@ -878,6 +908,59 @@ mod tests {
             Err(IngressJournalStoreError::InvalidHeader(_))
         ));
         assert_eq!(std::fs::read(&bad).unwrap(), before);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn partial_write_failure_poisons_handle_and_recovery_discards_torn_tail() {
+        let d = dir();
+        let p = d.join("station.wal");
+        let (mut s, _) = open_store(&p, "station-a", limits()).unwrap();
+        s.fail_next_append = Some(AppendFailureInjection::AfterPartialWrite);
+        assert!(matches!(
+            s.append(&record(1)),
+            Err(IngressJournalStoreError::Io(_))
+        ));
+        assert!(s.is_poisoned());
+        assert!(matches!(
+            s.append(&record(1)),
+            Err(IngressJournalStoreError::Poisoned)
+        ));
+        drop(s);
+
+        let (recovered, recovery) = open_store(&p, "station-a", limits()).unwrap();
+        assert!(recovery.truncated_incomplete_tail);
+        assert_eq!(recovery.record_count, 0);
+        assert_eq!(
+            recovery.valid_bytes,
+            INGRESS_JOURNAL_FILE_HEADER_SIZE as u64
+        );
+        drop(recovered);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn sync_failure_poisons_handle_and_does_not_return_append_success() {
+        let d = dir();
+        let p = d.join("station.wal");
+        let (mut s, _) = open_store(&p, "station-a", limits()).unwrap();
+        s.fail_next_append = Some(AppendFailureInjection::BeforeSync);
+        assert!(matches!(
+            s.append(&record(1)),
+            Err(IngressJournalStoreError::Io(_))
+        ));
+        assert!(s.is_poisoned());
+        assert!(matches!(
+            s.append(&record(1)),
+            Err(IngressJournalStoreError::Poisoned)
+        ));
+        drop(s);
+
+        // The bytes may be visible after a failed sync, but no ACK was returned.
+        let (recovered, recovery) = open_store(&p, "station-a", limits()).unwrap();
+        assert_eq!(recovery.record_count, 1);
+        assert_eq!(recovery.next_commit_index, 2);
+        drop(recovered);
         std::fs::remove_dir_all(d).unwrap();
     }
 
