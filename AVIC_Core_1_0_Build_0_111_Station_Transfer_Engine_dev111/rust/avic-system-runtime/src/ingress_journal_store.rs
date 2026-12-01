@@ -519,18 +519,14 @@ fn secure_open(path: &Path) -> Result<(File, bool), IngressJournalStoreError> {
 fn secure_open(path: &Path) -> Result<(File, bool), IngressJournalStoreError> {
     use std::os::windows::fs::OpenOptionsExt;
     const OPEN_REPARSE: u32 = 0x0020_0000;
-    let mut create = OpenOptions::new();
-    create
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .custom_flags(OPEN_REPARSE);
-    match create.open(path) {
-        Ok(file) => Ok((file, true)),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            let mut existing = OpenOptions::new();
-            existing.read(true).write(true).custom_flags(OPEN_REPARSE);
-            Ok((existing.open(path)?, false))
+    let mut existing = OpenOptions::new();
+    existing.read(true).write(true).custom_flags(OPEN_REPARSE);
+    match existing.open(path) {
+        Ok(file) => Ok((file, false)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Err(IngressJournalStoreError::Security(
+                "Windows WAL file must be pre-provisioned by the Host installer; runtime creation is disabled until directory durability is verified".into(),
+            ))
         }
         Err(error) => Err(IngressJournalStoreError::Io(error)),
     }
@@ -839,6 +835,19 @@ mod tests {
         drop(s);
         std::fs::remove_dir_all(d).unwrap();
     }
+    #[cfg(windows)]
+    #[test]
+    fn refuses_runtime_creation_when_windows_wal_is_not_preprovisioned() {
+        let d = dir();
+        let p = d.join("not-created.wal");
+        assert!(matches!(
+            IngressJournalFileStore::open(&p, "station-a", limits()),
+            Err(IngressJournalStoreError::Security(_))
+        ));
+        assert!(!p.exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn rejects_symlink_and_permissive_existing_file() {
