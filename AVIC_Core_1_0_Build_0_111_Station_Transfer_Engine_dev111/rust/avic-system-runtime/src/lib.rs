@@ -326,6 +326,98 @@ struct SpawnedWorkerIo {
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
 }
 
+/// A partially bootstrapped process remains owned by the Supervisor until
+/// termination, leader reap, containment quiescence and I/O thread exit are
+/// all confirmed under a bounded deadline.
+struct StartupQuarantine {
+    worker_id: String,
+    child: WorkerProcess,
+    containment: Option<Arc<ProcessContainment>>,
+    writer: Option<thread::JoinHandle<()>>,
+    stdout_reader: Option<thread::JoinHandle<()>>,
+    stderr_drainer: Option<thread::JoinHandle<()>>,
+    observed_exit: Option<ProcessExit>,
+}
+
+struct SpawnFailure {
+    error: SupervisorError,
+    quarantine: Option<StartupQuarantine>,
+}
+
+impl SpawnFailure {
+    fn plain(error: SupervisorError) -> Self {
+        Self { error, quarantine: None }
+    }
+
+    fn owned(error: SupervisorError, quarantine: StartupQuarantine) -> Self {
+        Self { error, quarantine: Some(quarantine) }
+    }
+}
+
+impl SpawnedWorkerIo {
+    fn into_quarantine(self, worker_id: String) -> StartupQuarantine {
+        StartupQuarantine {
+            worker_id,
+            child: self.child,
+            containment: Some(self.containment),
+            writer: Some(self.writer),
+            stdout_reader: Some(self.stdout_reader),
+            stderr_drainer: Some(self.stderr_drainer),
+            observed_exit: None,
+        }
+    }
+}
+
+impl StartupQuarantine {
+    fn try_cleanup(&mut self, timeout: Duration) -> Result<bool, SupervisorError> {
+        let deadline = Instant::now() + timeout;
+        let containment = self.containment.as_ref().ok_or_else(|| {
+            SupervisorError::Stop(io::Error::other("startup quarantine lost containment ownership"))
+        })?;
+        containment.terminate_tree().map_err(SupervisorError::Stop)?;
+
+        if self.observed_exit.is_none() {
+            loop {
+                match self.child.try_wait().map_err(SupervisorError::Wait)? {
+                    Some(exit) => {
+                        self.observed_exit = Some(exit);
+                        self.child.release_process_handle_after_exit();
+                        break;
+                    }
+                    None => {
+                        let remaining = deadline.saturating_duration_since(Instant::now());
+                        if remaining.is_zero() {
+                            return Ok(false);
+                        }
+                        thread::sleep(remaining.min(Duration::from_millis(10)));
+                    }
+                }
+            }
+        }
+
+        if !containment
+            .wait_for_tree_exit_until(deadline)
+            .map_err(SupervisorError::Stop)?
+        {
+            return Ok(false);
+        }
+
+        for handle in [&self.writer, &self.stdout_reader, &self.stderr_drainer]
+            .into_iter()
+            .flatten()
+        {
+            if !handle.is_finished() {
+                return Ok(false);
+            }
+        }
+        if let Some(handle) = self.writer.take() { handle.join().map_err(|_| SupervisorError::Ipc("startup writer thread panicked".to_owned()))?; }
+        if let Some(handle) = self.stdout_reader.take() { handle.join().map_err(|_| SupervisorError::Ipc("startup stdout thread panicked".to_owned()))?; }
+        if let Some(handle) = self.stderr_drainer.take() { handle.join().map_err(|_| SupervisorError::Ipc("startup stderr thread panicked".to_owned()))?; }
+        self.containment.take();
+        Ok(true)
+    }
+}
+
 struct QueuedFrameReceipt {
     result: Receiver<Result<(), String>>,
     state: Arc<AtomicU8>,
