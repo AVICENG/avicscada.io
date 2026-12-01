@@ -117,6 +117,16 @@ mod tests {
     }
 
     #[test]
+    fn stop_ack_rejects_cross_station_or_driver_scope() {
+        let (mut scope, expectation, envelope) = fixture();
+        scope.station_id = "other-station".into();
+        assert!(expectation.validate(&scope, &envelope).is_err());
+        let (mut scope, expectation, envelope) = fixture();
+        scope.driver_instance_id = "other-driver".into();
+        assert!(expectation.validate(&scope, &envelope).is_err());
+    }
+
+    #[test]
     fn stop_ack_rejects_wrong_worker_kind_version_and_attempt_replay() {
         let (scope, expectation, mut envelope) = fixture();
         envelope.worker_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d9".into();
