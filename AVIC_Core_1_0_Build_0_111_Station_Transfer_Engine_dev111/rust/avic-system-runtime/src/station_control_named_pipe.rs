@@ -56,9 +56,9 @@ const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(10);
 pub struct StationControlNamedPipeConfig {
     /// Local named-pipe path; remote UNC paths are rejected.
     pub pipe_name: String,
-    /// SID of the Station Runtime service account, granted access to the pipe object.
+    /// SID of the Station Runtime process account, granted access to the pipe object.
     pub host_sid: String,
-    /// Exact user SIDs allowed to connect as the AVIC Core service.
+    /// Exact user SIDs allowed to connect as the Supervisor Control Plane service.
     pub allowed_client_sids: Vec<String>,
     /// Fixed number of pipe instances/connection workers (1..=16).
     pub connection_workers: usize,
@@ -72,7 +72,7 @@ impl StationControlNamedPipeConfig {
         let suffix = self.pipe_name.strip_prefix(PREFIX).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "pipe name must use the local AVIC Runtime Host prefix",
+                "pipe name must use the local AVIC Station Control prefix",
             )
         })?;
         if suffix.is_empty()
@@ -138,14 +138,14 @@ pub struct StationControlNamedPipeServer {
 
 impl StationControlNamedPipeServer {
     /// Reserve the first pipe instance. FILE_FLAG_FIRST_PIPE_INSTANCE prevents
-    /// another process from pre-creating the same pipe name.
+    /// another process from pre-creating the Station Control pipe name.
     pub fn bind(config: StationControlNamedPipeConfig) -> io::Result<Self> {
         config.validate()?;
         let actual_host_sid = current_process_sid()?;
         if !actual_host_sid.eq_ignore_ascii_case(&config.host_sid) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "configured Station Runtime SID does not match the Runtime Host process token",
+                "configured Station Runtime SID does not match the Station Runtime process token",
             ));
         }
         let first_instance = create_pipe_instance(&config, true)?;
@@ -156,7 +156,11 @@ impl StationControlNamedPipeServer {
     }
 
     /// Run a fixed number of overlapped pipe instances until shutdown.
-    pub fn run(mut self, client: StationRuntimeControlClient, shutdown: Arc<AtomicBool>) -> io::Result<()> {
+    pub fn run(
+        mut self,
+        client: StationRuntimeControlClient,
+        shutdown: Arc<AtomicBool>,
+    ) -> io::Result<()> {
         let shutdown_event = create_event()?;
         let shutdown_handle = shutdown_event.as_raw_handle() as usize;
         let (failure_tx, failure_rx) = mpsc::channel::<io::Error>();
@@ -185,7 +189,7 @@ impl StationControlNamedPipeServer {
             let worker_shutdown = Arc::clone(&shutdown);
             let worker_failure = failure_tx.clone();
             let handle = thread::Builder::new()
-                .name(format!("avic-host-pipe-{index}"))
+                .name(format!("avic-station-control-pipe-{index}"))
                 .spawn(move || {
                     if let Err(error) = connection_worker(
                         pipe,
@@ -221,7 +225,7 @@ impl StationControlNamedPipeServer {
                 Err(mpsc::TryRecvError::Disconnected) => {
                     break Err(io::Error::new(
                         io::ErrorKind::BrokenPipe,
-                        "all named-pipe workers stopped",
+                        "all Station Control named-pipe workers stopped",
                     ));
                 }
                 Err(mpsc::TryRecvError::Empty) => thread::sleep(SHUTDOWN_POLL_INTERVAL),
@@ -420,7 +424,10 @@ fn serve_one_request(
                 io::Error::new(io::ErrorKind::TimedOut, "Station Runtime control request timed out")
             }
             crate::station_control_service::StationControlServiceError::Runtime(_) => {
-                io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime rejected AVCS frame")
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station Runtime rejected AVCS frame",
+                )
             }
         }
     })?;
@@ -874,7 +881,8 @@ mod tests {
             &[0x22; 32],
         )
         .unwrap();
-        let mut runtime = StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        let mut runtime =
+            StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
         runtime
             .register_control_session_key(key, &context, [0x55; 32])
             .unwrap();
