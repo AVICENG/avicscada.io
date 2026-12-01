@@ -28,6 +28,7 @@ typedef int socket_t;
 #define CLOSE_SOCKET close
 #endif
 #include "knxnetip_codec.h"
+#include "tunneling_transport.h"
 
 #define MAX_CONTROL_FRAME (1024u * 1024u)
 #define DEFAULT_KNX_PORT 3671u
@@ -51,6 +52,7 @@ typedef struct {
     struct sockaddr_in remote_endpoint;
     struct sockaddr_in data_endpoint;
     int tunnel_connected;
+    avic_knx_tunnel_transport tunnel;
 } worker_t;
 
 static int read_exact(FILE *stream, uint8_t *buffer, size_t length)
