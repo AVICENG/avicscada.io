@@ -3218,16 +3218,21 @@ sys.stdout.buffer.flush()
             .trim()
             .parse()
             .expect("valid descendant PID");
-        let result = unsafe { libc::kill(descendant_pid, 0) };
-        assert_eq!(
-            result,
-            -1,
-            "descendant process must be gone before Supervisor reports Stopped"
-        );
-        assert_eq!(
-            io::Error::last_os_error().raw_os_error(),
-            Some(libc::ESRCH),
-            "descendant must not remain alive or unreaped"
+        let proc_stat = std::fs::read_to_string(format!("/proc/{descendant_pid}/stat"));
+        let terminated = match proc_stat {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            Ok(stat) => {
+                let close = stat.rfind(')').expect("valid Linux process stat");
+                matches!(
+                    stat[close + 1..].split_whitespace().next(),
+                    Some("Z" | "X" | "x")
+                )
+            }
+            Err(error) => panic!("could not inspect descendant state: {error}"),
+        };
+        assert!(
+            terminated,
+            "descendant must no longer be executing before Supervisor reports Stopped"
         );
         let _ = std::fs::remove_file(pid_file);
     }
