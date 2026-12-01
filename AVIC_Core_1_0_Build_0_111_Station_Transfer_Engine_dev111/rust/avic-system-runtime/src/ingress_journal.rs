@@ -588,6 +588,112 @@ pub fn scan_ingress_journal(
     })
 }
 
+pub const INGRESS_JOURNAL_FILE_MAGIC: [u8; 8] = *b"AVICJNL1";
+pub const INGRESS_JOURNAL_FILE_HEADER_SIZE: usize = 180;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IngressJournalFileHeader {
+    pub station_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IngressJournalFileHeaderError {
+    TruncatedHeader,
+    HeaderLengthMismatch { expected: usize, actual: usize },
+    BadMagic,
+    UnsupportedMajor(u16),
+    UnsupportedMinor(u16),
+    InvalidHeaderSize(u16),
+    UnsupportedFlags(u16),
+    InvalidStationIdLength(u16),
+    NonZeroReserved,
+    NonZeroStationIdPadding,
+    InvalidStationId,
+    HeaderDigestMismatch,
+}
+
+/// Encode the Station-scoped file header. Artifact ID and Generation are
+/// intentionally record-scoped because they can change across deployments.
+pub fn encode_ingress_journal_file_header(
+    station_id: &str,
+) -> Result<[u8; INGRESS_JOURNAL_FILE_HEADER_SIZE], IngressJournalFileHeaderError> {
+    if !valid_identifier(station_id, 128) {
+        return Err(IngressJournalFileHeaderError::InvalidStationId);
+    }
+
+    let station = station_id.as_bytes();
+    let station_len = u16::try_from(station.len())
+        .map_err(|_| IngressJournalFileHeaderError::InvalidStationId)?;
+    let mut bytes = [0u8; INGRESS_JOURNAL_FILE_HEADER_SIZE];
+    bytes[0..8].copy_from_slice(&INGRESS_JOURNAL_FILE_MAGIC);
+    bytes[8..10].copy_from_slice(&INGRESS_JOURNAL_FORMAT_MAJOR.to_be_bytes());
+    bytes[10..12].copy_from_slice(&INGRESS_JOURNAL_FORMAT_MINOR.to_be_bytes());
+    bytes[12..14].copy_from_slice(&(INGRESS_JOURNAL_FILE_HEADER_SIZE as u16).to_be_bytes());
+    bytes[14..16].copy_from_slice(&0u16.to_be_bytes());
+    bytes[16..18].copy_from_slice(&station_len.to_be_bytes());
+    bytes[18..20].copy_from_slice(&0u16.to_be_bytes());
+    bytes[20..20 + station.len()].copy_from_slice(station);
+    let header_digest = digest(&bytes[..148]);
+    bytes[148..180].copy_from_slice(&header_digest);
+    Ok(bytes)
+}
+
+/// Decode exactly one fixed-size Station journal file header.
+pub fn decode_ingress_journal_file_header(
+    bytes: &[u8],
+) -> Result<IngressJournalFileHeader, IngressJournalFileHeaderError> {
+    if bytes.len() < INGRESS_JOURNAL_FILE_HEADER_SIZE {
+        return Err(IngressJournalFileHeaderError::TruncatedHeader);
+    }
+    if bytes.len() != INGRESS_JOURNAL_FILE_HEADER_SIZE {
+        return Err(IngressJournalFileHeaderError::HeaderLengthMismatch {
+            expected: INGRESS_JOURNAL_FILE_HEADER_SIZE,
+            actual: bytes.len(),
+        });
+    }
+    if bytes[0..8] != INGRESS_JOURNAL_FILE_MAGIC {
+        return Err(IngressJournalFileHeaderError::BadMagic);
+    }
+    let major = read_u16(bytes, 8);
+    if major != INGRESS_JOURNAL_FORMAT_MAJOR {
+        return Err(IngressJournalFileHeaderError::UnsupportedMajor(major));
+    }
+    let minor = read_u16(bytes, 10);
+    if minor > INGRESS_JOURNAL_FORMAT_MINOR {
+        return Err(IngressJournalFileHeaderError::UnsupportedMinor(minor));
+    }
+    let header_size = read_u16(bytes, 12);
+    if usize::from(header_size) != INGRESS_JOURNAL_FILE_HEADER_SIZE {
+        return Err(IngressJournalFileHeaderError::InvalidHeaderSize(header_size));
+    }
+    let flags = read_u16(bytes, 14);
+    if flags != 0 {
+        return Err(IngressJournalFileHeaderError::UnsupportedFlags(flags));
+    }
+    let station_len = usize::from(read_u16(bytes, 16));
+    if station_len == 0 || station_len > 128 {
+        return Err(IngressJournalFileHeaderError::InvalidStationIdLength(
+            read_u16(bytes, 16),
+        ));
+    }
+    if read_u16(bytes, 18) != 0 {
+        return Err(IngressJournalFileHeaderError::NonZeroReserved);
+    }
+    if bytes[20 + station_len..148].iter().any(|byte| *byte != 0) {
+        return Err(IngressJournalFileHeaderError::NonZeroStationIdPadding);
+    }
+    let station_id = std::str::from_utf8(&bytes[20..20 + station_len])
+        .map_err(|_| IngressJournalFileHeaderError::InvalidStationId)?
+        .to_owned();
+    if !valid_identifier(&station_id, 128) {
+        return Err(IngressJournalFileHeaderError::InvalidStationId);
+    }
+    if digest(&bytes[..148]).as_slice() != &bytes[148..180] {
+        return Err(IngressJournalFileHeaderError::HeaderDigestMismatch);
+    }
+    Ok(IngressJournalFileHeader { station_id })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -613,6 +719,49 @@ mod tests {
             .step_by(2)
             .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn file_header_matches_fixed_golden_vector_and_roundtrips() {
+        const GOLDEN_HEX: &str = "415649434a4e4c310001000000b400000009000073746174696f6e2d6100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003dd08fae1f7b9a78736b897421c679e7545a4f5868224e7445f682c11383a4b4";
+        let encoded = encode_ingress_journal_file_header("station-a").unwrap();
+        assert_eq!(encoded.as_slice(), from_hex(GOLDEN_HEX));
+        assert_eq!(
+            decode_ingress_journal_file_header(&encoded).unwrap(),
+            IngressJournalFileHeader {
+                station_id: "station-a".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn file_header_rejects_truncation_padding_flags_and_digest_tampering() {
+        let encoded = encode_ingress_journal_file_header("station-a").unwrap();
+        assert_eq!(
+            decode_ingress_journal_file_header(&encoded[..100]),
+            Err(IngressJournalFileHeaderError::TruncatedHeader)
+        );
+
+        let mut invalid = encoded;
+        invalid[14..16].copy_from_slice(&1u16.to_be_bytes());
+        assert_eq!(
+            decode_ingress_journal_file_header(&invalid),
+            Err(IngressJournalFileHeaderError::UnsupportedFlags(1))
+        );
+
+        let mut invalid = encode_ingress_journal_file_header("station-a").unwrap();
+        invalid[30] = 1;
+        assert_eq!(
+            decode_ingress_journal_file_header(&invalid),
+            Err(IngressJournalFileHeaderError::NonZeroStationIdPadding)
+        );
+
+        let mut invalid = encode_ingress_journal_file_header("station-a").unwrap();
+        invalid[148] ^= 1;
+        assert_eq!(
+            decode_ingress_journal_file_header(&invalid),
+            Err(IngressJournalFileHeaderError::HeaderDigestMismatch)
+        );
     }
 
     #[test]
