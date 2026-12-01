@@ -23,12 +23,12 @@ use crate::control_sync::{
 };
 use crate::point_value_v2::EffectiveQuality;
 use crate::session_auth::{SessionContext, SessionKeyMaterial};
-use sha2::{Digest, Sha256};
 use crate::startup_grace::{
     CommandAdmission, DependencyReadiness, StartupDependencyPolicy, StartupGraceCoordinator,
     StartupGraceError,
 };
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 /// Version of the canonical Point/Signal value envelope.
@@ -422,8 +422,7 @@ impl StationRuntime {
                 let identity = decode_process_identity(&envelope.payload)?;
                 self.control_bindings
                     .process_started(session_id, identity.clone())?;
-                self.control_bindings
-                    .worker_ready(session_id, &identity)?;
+                self.control_bindings.worker_ready(session_id, &identity)?;
                 RuntimeControlOutcome::WorkerReady
             }
             ControlMessageType::ActivateBinding => {
@@ -438,8 +437,11 @@ impl StationRuntime {
                 if !envelope.payload.is_empty() {
                     return Err(RuntimeControlError::InvalidPayload);
                 }
-                self.control_bindings
-                    .renew_lease(session_id, envelope.sequence, now_monotonic_ms)?;
+                self.control_bindings.renew_lease(
+                    session_id,
+                    envelope.sequence,
+                    now_monotonic_ms,
+                )?;
                 RuntimeControlOutcome::LeaseRenewed
             }
             ControlMessageType::RevokeBinding => {
@@ -457,7 +459,9 @@ impl StationRuntime {
                 RuntimeControlOutcome::BindingRevoked
             }
             message_type => {
-                return Err(RuntimeControlError::UnexpectedMessageDirection(message_type));
+                return Err(RuntimeControlError::UnexpectedMessageDirection(
+                    message_type,
+                ));
             }
         };
 
