@@ -112,3 +112,18 @@ POSIX EINTR больше не маскируется под timeout: exchange в
 
 **Ограничение:** DEV367 пока предоставляет классификатор, но ещё не подключает его к polling task (task не реализован). Retry planner по-прежнему получает retryable boolean от вызывающего слоя. Никаких повторов внутри UDP transport нет.
 **Статус:** IMPLEMENTED / CI-PENDING. До Windows/Linux CI и sanitizer PASS не считать платформенную реализацию подтверждённой.
+
+
+## DEV368 — обязательный шлюз классификации перед retry planner
+
+Добавлен отдельный C-модуль `avic_snmp_retry_gate`. Его API принимает непосредственно `avic_snmp_error_class`, а не произвольный boolean от вызывающего слоя, и только затем вызывает чистый retry planner:
+- `RETRYABLE` — допускает планирование повтора, но только если не исчерпан лимит попыток и delay вместе с jitter строго помещается до абсолютного monotonic deadline;
+- `NONE`, `TERMINAL`, `UNKNOWN` — всегда возвращают `AVIC_SNMP_RETRY_NO` и нулевую задержку;
+- неизвестное значение enum и некорректные аргументы — `AVIC_SNMP_RETRY_INVALID_ARGUMENT`, задержка предварительно обнуляется;
+- шлюз не выполняет sleep, таймеры, RNG, UDP I/O или сам retry. Он не переносит retry в Worker control/protocol loop.
+
+Добавлен отдельный CTest `snmp-error-retry-gate`: проверяются все четыре допустимых класса, запрет повтора для NONE/TERMINAL/UNKNOWN, разрешение только RETRYABLE, invalid enum, NULL policy, exhausted attempts и deadline. Architecture Gate требует исходники, тест и регистрацию отдельной CMake/CTest цели.
+
+**Ограничение:** шлюз ещё не подключён к polling task — production task по-прежнему отсутствует. В будущем transport task обязан использовать этот API, а не вызывать `avic_snmp_retry_plan()` напрямую. Сам planner остаётся низкоуровневой математической функцией; Architecture Gate запрещает считать отдельный planner доказательством корректного error/retry policy.
+
+**Статус:** IMPLEMENTED / CI-PENDING. До прохождения Linux, Windows, sanitizer и Architecture Gate на одном точном HEAD результат не считается проверенным.
