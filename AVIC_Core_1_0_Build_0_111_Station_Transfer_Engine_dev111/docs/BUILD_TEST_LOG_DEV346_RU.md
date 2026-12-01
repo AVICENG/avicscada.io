@@ -568,3 +568,12 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 ### Архитектурная сверка после изменения
 - Confirmed: one Station Runtime Point/Signal owner; Supervisor remains process/endpoint lifecycle owner; C Workers remain data producers; bounded per-Worker lanes and station budgets remain; no telemetry through Supervisor; no command bypass or dual owner introduced.
 - Release/merge remains blocked on exact-head CI, dependency PR #82/DEV345 integration, and final architecture review.
+
+
+## DEV347 — exhaustive rejection classification follow-up (01.12.2026)
+
+- Code review выявил, что первоначальный `!matches!(RuntimeNotRunning)` классифицировал любой будущий вариант `PointPublishError` как permanent автоматически.
+- Заменено на exhaustive `match`: `RuntimeNotRunning` — transient; `InvalidPointId`, `InvalidSourceId`, `UnsupportedSchemaVersion`, `StaleGeneration`, `StaleSequence` — permanent quarantine candidates.
+- Теперь добавление нового варианта enum блокирует сборку до явного выбора retry/quarantine semantics. Это fail-closed policy и обязательная защита от незаметного изменения поведения.
+- Изменение ограничено Worker telemetry ingress; Host Control, Supervisor ownership, Command/OWN и Station Protocol не затронуты.
+- Новый exact-head Rust Linux/Windows, Clippy/rustfmt, C SDK и Core CI должен быть проверен отдельно; до завершения не заявлять PASS для нового HEAD.
