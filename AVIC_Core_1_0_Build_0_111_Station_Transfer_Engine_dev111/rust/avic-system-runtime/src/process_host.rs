@@ -6,9 +6,9 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::time::{Duration, Instant};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::thread;
 #[cfg(test)]
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -467,6 +467,46 @@ impl ProcessContainment {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
                     "Worker process group did not become empty before reap deadline",
+                ));
+            }
+            thread::sleep(remaining.min(Duration::from_millis(10)));
+        }
+    }
+
+    /// Terminate the Windows Job Object and wait until the kernel reports
+    /// that no process remains in the containment boundary. A successful
+    /// TerminateJobObject call alone is not evidence that descendants exited.
+    #[cfg(windows)]
+    pub(crate) fn terminate_tree_and_wait(&self, timeout: Duration) -> io::Result<()> {
+        self.terminate_tree()?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let mut accounting: windows_sys::Win32::System::JobObjects::JOBOBJECT_BASIC_ACCOUNTING_INFORMATION =
+                unsafe { std::mem::zeroed() };
+            let queried = unsafe {
+                windows_sys::Win32::System::JobObjects::QueryInformationJobObject(
+                    self.job,
+                    windows_sys::Win32::System::JobObjects::JobObjectBasicAccountingInformation,
+                    &mut accounting as *mut _ as *mut core::ffi::c_void,
+                    std::mem::size_of_val(&accounting) as u32,
+                    std::ptr::null_mut(),
+                )
+            };
+            if queried == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if accounting.ActiveProcesses == 0 {
+                return Ok(());
+            }
+
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!(
+                        "Windows Worker Job Object still contains {} active process(es) at reap deadline",
+                        accounting.ActiveProcesses
+                    ),
                 ));
             }
             thread::sleep(remaining.min(Duration::from_millis(10)));
