@@ -327,3 +327,163 @@ These labels describe the required policy classes; the exact serialized enum/sch
 At stage, new Artifact is validated without modifying active state. At activate, Station Runtime takes a consistent old-generation FBD state snapshot at the commit barrier and switches Artifact ID + Generation + state atomically. No heuristic transfer by page position, display name or tag. Timer, counter, integrator, PID, latch and edge/trigger state must not silently reset or migrate. Missing/failed mandatory migrator blocks activate and leaves the old Generation active. Rollback restores only a compatible state snapshot; it never replays physical commands or external side effects.
 
 Acceptance: preserve-compatible and each migration version, declared reset audit, missing/failed migrator, Block ID/type/schema mismatch, timer monotonic deadlines, integrator continuity, PID/latch/edge semantics, power loss during stage/activate and Windows/Linux parity.
+
+
+## 18. Supervisor ↔ Station Runtime Control-to-Data Synchronization
+
+Этот раздел нормативно определяет стык Control Plane и Data Plane. Supervisor остаётся владельцем OS process lifecycle и достоверности process identity; Station Runtime остаётся единственным владельцем допуска telemetry session, Point/Signal state и Generation admission. Ни один компонент не может единолично объявить Worker активным для всей системы.
+
+### 18.1 Trusted Binding
+
+Каждый binding является неизменяемой версионированной записью и включает:
+- Station ID, Worker/Adapter ID, Driver Instance ID и protocol/runner profile;
+- Artifact ID, Generation и монотонный Station/Worker Epoch;
+- OS process identity, привязанную к Supervisor-owned process handle/child identity;
+- session ID и credential/key reference с ограниченной областью действия;
+- control revision, sequence baseline, capability digest и binding expiry/lease;
+- lifecycle/readiness state и разрешённые resource/transport scopes.
+
+Секреты сессионных ключей не передаются в открытом виде через общий control channel, не помещаются в telemetry payload и не выдаются Worker как полномочие самостоятельно выбирать identity. Используются OS-protected secret handles либо короткоживущие scoped credentials; ротация и отзыв имеют явные revision/epoch.
+
+### 18.2 Handshake и активация
+
+Нормативная последовательность:
+1. Supervisor проверяет Artifact/launch descriptor, executable digest, process profile и локальные ресурсы.
+2. Supervisor создаёт новую Epoch/session и отправляет Runtime `PREPARE_BINDING(revision, binding_digest, identity, Artifact ID, Generation, Epoch, capabilities)`.
+3. Runtime проверяет Station/Artifact compatibility, monotonic revision, допустимость Generation/Epoch, resource budgets и отсутствие конфликтующего active owner; отвечает `BINDING_PREPARED` либо fail-closed NACK с кодом причины.
+4. Только после PREPARED Supervisor запускает Worker и выполняет OS peer/process identity verification и protocol startup handshake.
+5. Supervisor отправляет `WORKER_READY` с подтверждённой process identity и capability digest. Runtime проверяет binding и возвращает `BINDING_ACTIVE` только после выполнения admission policy.
+6. Worker может публиковать telemetry только после получения собственной authenticated session и только при ACTIVE binding. До этого любые frames отвергаются, не получают GOOD quality и не вызывают FBD/commands.
+7. Supervisor фиксирует результат в lifecycle state и наблюдаемости. Потерянный ACK разрешается только повтором идемпотентного control message с теми же revision/message ID; повтор не создаёт вторую сессию.
+
+Сообщения control protocol минимум: PREPARE_BINDING, BINDING_PREPARED, WORKER_READY, ACTIVATE_BINDING, BINDING_ACTIVE, RENEW_BINDING, REVOKE_BINDING, BINDING_REVOKED, CONTROL_SNAPSHOT и RESYNC_REQUIRED. Все сообщения versioned, authenticated, bounded, deadline-bound, имеют monotonic revision и idempotency/message ID. Неизвестная версия/ревизия или конфликтующие сообщения — fail closed.
+
+### 18.3 Restart, revoke и split-brain внутри узла
+
+- При restart/quarantine Supervisor сначала запрещает новые публикации старой session и отправляет REVOKE_BINDING.
+- Runtime помечает binding REVOKING/REVOKED, прекращает admission старой session и подтверждает BINDING_REVOKED.
+- Supervisor выполняет graceful stop → bounded wait → terminate/kill → reap и подтверждает завершение полного process tree и освобождение эксклюзивных ресурсов.
+- Только после подтверждённого revoke и reap создаётся следующая Epoch/session и начинается PREPARE нового binding.
+- Старый процесс, сокет, отложенный кадр или запоздавший control message не может вернуть старый binding в ACTIVE.
+- Нельзя одновременно активировать две сессии одного эксклюзивного Driver Instance/serial resource. Параллельные сессии допускаются только при явном capability/ownership manifest и доказанной независимости ресурсов.
+
+### 18.4 Потеря и восстановление Control-to-Data канала
+
+- Control-to-Data Sync — отдельный authenticated management IPC; он передаёт только lifecycle/readiness/binding metadata, никогда telemetry payload.
+- Для каждого binding действует ограниченная lease/expiry, обновляемая Supervisor и проверяемая Runtime по monotonic clock. Просроченный binding не продлевается молча.
+- При потере канала Runtime не активирует новые/изменённые bindings и не принимает неизвестные Generation/Epoch. Уже активные bindings могут работать только до истечения последней подтверждённой lease и только в пределах заранее принятой автономной политики.
+- После expiry Runtime переводит затронутые источники в соответствующее состояние качества/freshness, блокирует команды, зависящие от недостоверных источников, и не выдаёт GOOD для новых samples.
+- После восстановления канала выполняется CONTROL_SNAPSHOT/RESYNC с полной сверкой revision, process identity, Epoch, Artifact ID, Generation и session. Продолжение по одному heartbeat или PID запрещено.
+- Supervisor недоступен — Station Runtime не начинает самостоятельно управлять OS process lifecycle; Runtime сохраняет автономное исполнение только для уже валидированных локальных bindings в пределах lease/policy.
+
+Acceptance: потеря канала до/после PREPARE, потеря каждого ACK, reorder/duplicate/stale revision, Supervisor crash, Runtime crash, process zombie, PID reuse, delayed old frame, expiry, reconnect/resync, Epoch rollback и simultaneous activation race. Проверки обязательны на Windows и Linux.
+
+## 19. Cold Start, автономный запуск и Last-Known-Good Artifact
+
+Будущий контроллер обязан запускать локальную Station без доступности Python AVIC Core/центрального Deployment Manager.
+
+- OS service manager запускает Rust Supervisor при загрузке ОС. Supervisor не ждёт Python Core или сеть Engineering Plane для старта локальной станции.
+- Локальный protected deployment store содержит подписанный activation manifest, active Artifact ID/digest/Generation, совместимый Runtime/Worker manifest и отдельный Last-Known-Good (LKG) Artifact reference.
+- Supervisor проверяет manifest signature, digest, Station identity, anti-rollback revision, runtime compatibility и наличие всех обязательных файлов до старта Station Runtime.
+- Station Runtime восстанавливает своё состояние/WAL и подтверждает readiness; Worker launch выполняется только после восстановления Runtime и успешного Control-to-Data binding handshake.
+- Stage нового Artifact не изменяет active/LKG. Activate публикует manifest через атомарную commit protocol; после power loss выбирается только целиком committed manifest, не частичная смесь файлов.
+- Новая Generation проходит ограниченный boot health window: Runtime readiness, обязательные bindings, WAL recovery, scheduler progress, resource ceiling и отсутствие критических crash loop. Пороговые значения — версионированная конфигурация профиля, не неявные константы.
+- Если новая Generation не достигает readiness в установленный бюджет попыток/времени, Supervisor инициирует fenced rollback к последнему совместимому LKG. Rollback не replay-ит команды и не восстанавливает несовместимое FBD state; при невозможности безопасного возврата система остаётся в fail-closed recovery state.
+- LKG обновляется только после успешного acceptance активированной Generation и явного commit, не при простом stage/start.
+- Все переходы boot/stage/activate/rollback журналируются локальным audit/recovery record; отсутствие или повреждение manifest не разрешает запуск неподтверждённого Artifact.
+
+Acceptance: power loss на каждом шаге stage/activate/manifest publish, Core offline, missing/corrupt signature, digest mismatch, incompatible Runtime, WAL recovery failure, crash loop, LKG incompatible, rollback interruption, Windows Service startup и Linux service startup.
+
+## 20. Telemetry Admission, event reliability и overload control
+
+### 20.1 Разные классы данных
+
+Admission policy обязана различать:
+- **state telemetry** — текущее значение, для которого допустимы deadband/coalescing при сохранении последнего состояния и явной freshness;
+- **event/alarm** — дискретное событие, изменение состояния которого нельзя молча объединять или терять;
+- **command feedback/readback** — отдельный поток подтверждения физического результата, не смешиваемый с telemetry ACK;
+- **diagnostic/health** — состояние транспорта/Worker/Runtime, с отдельными лимитами и приоритетом.
+
+### 20.2 VOLATILE_ACCEPTED и гарантии событий
+
+- Worker Data Plane v1.0 `VOLATILE_ACCEPTED` остаётся неизменным: он не подтверждает durable storage и не гарантирует сохранность после аварийного завершения Station Runtime.
+- Для state telemetry допускается повторное получение следующего опроса; потеря sample всё равно отражается sequence gap/freshness/quality.
+- Для критических event/alarm нельзя заявлять гарантированную доставку при одном только VOLATILE_ACCEPTED.
+- Будущий reliable-event contract должен быть отдельной версией: стабильный Event ID/idempotency key, source sequence, retry semantics, durable Runtime receipt только после WAL durable flush и atomic event/sequence publication, дедупликация и bounded replay.
+- До принятия и реализации этого контракта Worker должен сохранять возможность повторной доставки в пределах возможностей источника/протокола. Если источник не поддерживает event retention/replay и отдельный durable receipt, гарантия отсутствия потери явно НЕ ПОДДЕРЖИВАЕТСЯ; система показывает этот limitation, не имитирует надёжность.
+- Нельзя вводить второй независимый telemetry WAL в Worker или Supervisor. Любой source-side durable event retention должен быть частью самого источника/его утверждённого протокольного механизма, а не скрытым вторым PointStore.
+- Alarm Journal, telemetry WAL, audit journal и command lifecycle остаются разными доменами с разными гарантиями.
+
+### 20.3 Admission fairness, rate limits и deadband
+
+Перед WAL и FBD выполняется bounded admission:
+- per-Worker item/byte/rate budget плюс общий Station CPU/memory/WAL/FBD ceiling;
+- per-point deadband, minimum update interval и coalescing только для state telemetry, с сохранением последнего значения и счётчиков подавленных samples;
+- event/alarm frames не coalesce/drop как обычная аналоговая телеметрия; при saturation применяются backpressure/retry/explicit overflow fault и source reliability policy;
+- fair scheduler не позволяет одному noisy Worker/Point monopolize ingress, WAL или FBD;
+- overload приводит к явному quality/freshness degradation, gap counters и диагностике; GOOD при скрытом drop запрещён;
+- FBD scheduler имеет bounded work budget, deadline/overrun monitoring и изоляцию задач; ingress flood не может бесконечно наращивать очередь пересчёта;
+- при исчерпании WAL/storage capacity применяется bounded backpressure и explicit degraded/fail-closed policy, не unbounded RAM queue и не silent data loss.
+
+Rate/deadband настройки типизированы, версионированы, ограничены инженерными диапазонами и входят в Artifact digest. Worker-side protocol filtering разрешается только как оптимизация, не заменяющая авторитетный Runtime admission policy и не скрывающая события.
+
+Acceptance: 1 kHz noisy point, burst/flood, slow WAL, disk full, scheduler overrun, simultaneous multi-worker load, event storm, deadband boundary, coalescing accounting, backpressure, sequence gap and recovery. Измерять throughput, p50/p95/p99 latency, queue depth, CPU/RAM and fairness на Windows/Linux и целевом hardware.
+
+## 21. KNX Python Adapter Host resource containment
+
+KNX остаётся единственным Python protocol exception, но не получает доверия к общей памяти или жизненному циклу станции.
+
+- Supervisor запускает KNX Adapter Host в отдельном OS containment boundary: Windows Job Object с лимитами процессов/памяти/CPU и запретом breakaway, Linux cgroup v2 с memory.max/cpu.max/pids.max и ограниченным file-descriptor budget через runner limits.
+- Лимиты задаются отдельным versioned runner profile, проверяются до запуска и наблюдаются в процессе работы; отсутствующий/неподдерживаемый обязательный containment означает отказ production admission, а не запуск без лимитов.
+- Station Runtime, Native C Workers и KNX Host имеют независимые resource budgets. KNX OOM/GC/asyncio stall не должен убивать или блокировать Station Runtime.
+- Watchdog различает process liveness, control heartbeat, protocol progress и telemetry freshness. Краткая GC pause сама по себе не является основанием для бесконечного restart loop; используются bounded grace/deadline, progress probes и restart backoff/quarantine.
+- При memory/CPU/fd ceiling Supervisor изолирует и завершает только KNX process tree, фиксирует причину и переводит связанные точки в stale/uncertain/bad по правилам freshness.
+- Никакой числовой лимит не считается универсальным без измерений на поддерживаемом target hardware; обязательны профили для Windows workstation и Linux controller.
+- KNX receive loop не блокируется записью в Point Runtime/FBD. Backpressure и overflow отражаются диагностикой; не допускается GOOD quality при скрытой потере телеграмм.
+
+Acceptance: GC pause, asyncio stall, memory leak, fd leak, CPU saturation, queue flood, cgroup/Job Object enforcement, OOM containment, repeated restart/quarantine, independent FBD/C-worker progress и Windows/Linux parity.
+
+## 22. Generation Warm-up, Startup Grace и безопасное восстановление
+
+Глобальный запрет всех аварий/команд до первого опроса всех Worker запрещён: он может скрыть реальную аварию или навсегда задержать станцию из-за необязательного сегмента.
+
+Вместо этого обязательны:
+- Dependency Readiness Graph в Artifact: каждая FBD task, alarm rule и command path объявляет обязательные Point/Worker dependencies и readiness policy.
+- Состояния Generation: STAGED → ACTIVATING → WARMING → READY либо DEGRADED/ROLLBACK; Worker binding имеет независимые PREPARED/STARTING/ACTIVE/STALE/REVOKED состояния.
+- Для каждой точки Runtime различает initial/unknown, GOOD, UNCERTAIN, STALE и BAD; первый валидный sample не превращает всю станцию в READY автоматически.
+- Startup Grace Period ограничен по времени и применяется только к явно перечисленным transient startup diagnostics. Коммуникационные отказы, реальные BAD состояния, hardware interlocks и configured critical alarms не подавляются.
+- FBD tasks запускаются по готовности их собственных зависимостей. Невалидный/устаревший вход блокирует управляющее воздействие согласно типизированной safety policy; он не подменяется нулём, предыдущим значением или GOOD.
+- Command Engine проверяет Generation READY для конкретного command dependency set, quality/freshness, lease, arbitration и interlocks. Команда, требующая неготового источника, отклоняется с причиной; независимые безопасные функции могут продолжать работу.
+- Alarm evaluation использует явные quality/startup semantics: communication-loss и safety alarms доступны сразу; только доказанные переходные startup conditions могут быть suppressed с audit trail и временем окончания suppression.
+- Warm-up completion требует валидных samples/feedback по всем обязательным зависимостям, scheduler progress и успешного binding state; optional dependencies не блокируют READY, но остаются видимыми DEGRADED.
+- Rollback и повторный warm-up не сбрасывают таймеры/PID/integrator/latch state без объявленной migration policy и не replay-ят физические команды.
+
+Acceptance: один обязательный Worker недоступен, optional Worker недоступен, stale/uncertain/bad input, sensor short/open circuit, startup transient, active safety alarm during boot, FBD dependency graph cycles, delayed first poll, warm-up timeout, command during warming, partial generation activation and rollback. Проверять отсутствие ложного GOOD и отсутствие опасного command dispatch.
+
+## 23. Расширение обязательных Architecture Gates
+
+Все изменения в Supervisor, Station Runtime, Worker SDK/driver, ingress/WAL, command path, deployment, FBD scheduler, KNX host, alarms и startup lifecycle обязаны проходить следующие дополнительные ворота. Это дополняет, а не заменяет раздел 11.
+
+1. **Control-to-Data Sync Gate:** binding authority, revision, Epoch, session, lease, process identity, handshake, revoke, resync и loss-of-control behavior определены и протестированы.
+2. **Durability / Event Gate:** отдельно указаны гарантии state telemetry, event/alarm, audit и commands; `VOLATILE_ACCEPTED` не назван durable; event loss/replay/idempotency явно проверены.
+3. **Command Outcome Gate:** QUEUED/SENT/PROTOCOL_ACK/READBACK_CONFIRMED/OUTCOME_UNKNOWN разделены; неизвестный результат не вызывает blind replay.
+4. **Cold Start / Recovery Gate:** локальный signed active manifest, LKG, power-loss atomicity, boot health, rollback и Core-offline operation проверены.
+5. **Overload / Fairness Gate:** per-Worker/per-point budgets, Station ceiling, deadband/coalescing policy, event priority, WAL/FBD backpressure и overload diagnostics проверены.
+6. **KNX Containment Gate:** Windows Job Object/Linux cgroup, memory/CPU/fd limits, GC/asyncio stall, OOM containment и restart-loop policy проверены.
+7. **Generation Warm-up Gate:** dependency readiness, quality/freshness, bounded grace, alarm suppression scope, command inhibition and state migration checked.
+8. **Cross-platform Gate:** Windows и Linux проходят negative, crash, restart, power-loss, race, soak и target-hardware acceptance; результат привязан к exact commit SHA.
+9. **Implementation Truth Gate:** каждый пункт маркируется SPECIFIED / IMPLEMENTED / TESTED / ACCEPTED. ADR text, mock tests или CI compilation сами по себе не доказывают production readiness.
+
+PR не может пройти Architecture Gate, если обязательная проверка не выполнена, не применима с обоснованием или отсутствует тестовое доказательство. Неприменимость должна быть явно объяснена в PR body и подтверждена reviewer; пустой checkbox и формальная отметка не заменяют acceptance. Нельзя включать production path на основании только спецификации.
+
+## 24. Статус новых требований
+
+На момент внесения этого дополнения:
+- Control-to-Data Sync protocol: **SPECIFIED**, implementation/acceptance pending.
+- Cold Start/LKG autonomous recovery: **SPECIFIED**, implementation/acceptance pending.
+- Reliable event receipt/replay beyond Worker Data Plane v1.0: **SPECIFIED as future contract**, implementation pending; v1.0 remains VOLATILE_ACCEPTED.
+- Admission rate/deadband/event overload policy: **SPECIFIED**, implementation/measurement pending.
+- KNX OS resource containment: **SPECIFIED**, implementation/Windows+Linux acceptance pending.
+- Generation Warm-up/Dependency Readiness: **SPECIFIED**, implementation/acceptance pending.
+
+Ни один из этих пунктов не объявляется реализованным данным ADR change. Production enablement остаётся запрещённым до соответствующих implementation and acceptance gates.
