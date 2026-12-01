@@ -338,7 +338,16 @@ impl WorkerIngressHub {
                 WorkerPublishOutcome::Published { worker_id }
             }
             Err(error) => {
-                let permanent = !matches!(&error, PointPublishError::RuntimeNotRunning);
+                // Exhaustive by design: adding a new PointPublishError must force an
+                // explicit retry/quarantine policy decision at compile time.
+                let permanent = match &error {
+                    PointPublishError::RuntimeNotRunning => false,
+                    PointPublishError::InvalidPointId
+                    | PointPublishError::InvalidSourceId
+                    | PointPublishError::UnsupportedSchemaVersion
+                    | PointPublishError::StaleGeneration { .. }
+                    | PointPublishError::StaleSequence { .. } => true,
+                };
                 if permanent {
                     let bytes = self.lanes[&worker_id]
                         .queue
