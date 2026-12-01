@@ -35,7 +35,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
 };
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId, PeekNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
+    PeekNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
     PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
@@ -678,7 +679,10 @@ fn authenticated_client_sid(pipe: HANDLE) -> io::Result<String> {
         }
         let pipe_sid = (|| {
             let mut pipe_token: HANDLE = ptr::null_mut();
-            if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut pipe_token) } == 0 {
+            if unsafe {
+                OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut pipe_token)
+            } == 0
+            {
                 return Err(io::Error::last_os_error());
             }
             let sid = token_user_sid_string(pipe_token);
@@ -1043,7 +1047,9 @@ mod tests {
         let client = service.client();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
-        let join = thread::spawn(move || server.run_legacy_for_tests(client, server_shutdown).unwrap());
+        let join = thread::spawn(move || {
+            server.run_legacy_for_tests(client, server_shutdown).unwrap()
+        });
 
         let mut pipe = open_pipe(&name).unwrap();
         let frame = ControlEnvelope {
