@@ -255,7 +255,7 @@ jobs:
               "Communication Failure, BAD/UNCERTAIN quality, hardware fault, safety interlock",
               "Команды, созданные во время WARMING, не ставятся в скрытую очередь",
               "Optional dependency может оставить Generation в DEGRADED",
-              "старые ключи и session capabilities",
+              "старый ключ/Session ID немедленно отзывается",
               "Дата утверждения: 30.11.2026",
               "Rust Supervisor — Process Control Plane",
               "Rust Station Runtime — Execution / Data Plane",
