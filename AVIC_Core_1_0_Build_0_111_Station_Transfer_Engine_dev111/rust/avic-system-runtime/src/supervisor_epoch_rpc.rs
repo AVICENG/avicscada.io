@@ -527,6 +527,7 @@ mod tests {
         use crate::host_control_uds::{UdsHostControlConfig, UdsHostControlServer, UdsPeerCredentials};
         use std::os::unix::fs::PermissionsExt;
         use std::sync::atomic::AtomicBool;
+        use std::sync::Arc;
         use std::thread;
         use std::time::{SystemTime, UNIX_EPOCH};
 
