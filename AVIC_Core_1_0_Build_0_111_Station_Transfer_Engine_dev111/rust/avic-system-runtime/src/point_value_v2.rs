@@ -197,6 +197,12 @@ fn timestamp_metadata_matches(
             precision,
             SourceTimestampQuality::Invalid | SourceTimestampQuality::Untrusted,
         ) => precision.is_none_or(|value| value > 0),
+        (
+            None,
+            SourceTimestampBasis::Unknown,
+            None,
+            SourceTimestampQuality::Invalid | SourceTimestampQuality::Untrusted,
+        ) => true,
         (None, SourceTimestampBasis::NotProvided, None, SourceTimestampQuality::Missing) => true,
         _ => false,
     }
