@@ -724,6 +724,11 @@ mod tests {
         let scan = scan_ingress_journal(&bytes, 1, 10).unwrap();
         assert_eq!(scan.records.len(), 2);
         assert_eq!(scan.records[0].offset, 0);
+        assert_eq!(scan.records[0].station_id, "station-a");
+        assert_eq!(scan.records[0].artifact_id, "artifact-7");
+        assert_eq!(scan.records[0].worker_id, "bacnet01");
+        assert_eq!(scan.records[0].frame_sequence, 42);
+        assert_eq!(scan.records[0].payload_digest, digest(&record().payload));
         assert_eq!(scan.records[1].offset, first.len());
         assert_eq!(scan.valid_len, bytes.len());
         assert!(!scan.incomplete_tail);
