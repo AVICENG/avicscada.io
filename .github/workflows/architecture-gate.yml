@@ -669,7 +669,7 @@ jobs:
                   "pub stop_outcome: Option<WorkerStopOutcome>",
                   "DEFAULT_STOP_GRACE",
                   "DEFAULT_STOP_REAP_TIMEOUT",
-                  "fn build_stop_request(&self)",
+                  "fn build_stop_request(",
                   "fn force_terminate_and_reap(",
                   "fn wait_for_exit_until(",
                   "fn terminate_and_confirm_tree_until(",
