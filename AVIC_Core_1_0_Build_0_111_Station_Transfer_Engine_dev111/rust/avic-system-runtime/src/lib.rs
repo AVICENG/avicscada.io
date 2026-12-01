@@ -2788,6 +2788,20 @@ impl Drop for WorkerSupervisor {
     fn drop(&mut self) {
         for worker in self.workers.values_mut() {
             let _ = worker.stop();
+            if let Some(mut quarantine) = worker.pending_spawn_quarantine.take() {
+                if !matches!(quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT), Ok(true)) {
+                    // Do not close process/Job handles while cleanup is unconfirmed.
+                    // This intentionally leaks only on Supervisor destruction after
+                    // bounded cleanup failure; normal operation retains retry ownership.
+                    std::mem::forget(quarantine);
+                }
+            }
+        }
+        for (_, mut quarantine) in std::mem::take(&mut self.startup_quarantines) {
+            if !matches!(quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT), Ok(true)) {
+                // Preserve OS handles rather than implicitly releasing containment.
+                std::mem::forget(quarantine);
+            }
         }
     }
 }
