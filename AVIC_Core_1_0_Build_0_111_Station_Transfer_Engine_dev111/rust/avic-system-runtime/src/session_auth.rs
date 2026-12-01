@@ -752,6 +752,9 @@ mod tests {
             .unwrap();
         assert!(key.verify_frame_mac(SessionDirection::SupervisorToRuntime, frame, &mac).unwrap());
         assert!(!key
+            .verify_frame_mac(SessionDirection::RuntimeToSupervisor, frame, &mac)
+            .unwrap());
+        assert!(!key
             .verify_frame_mac(
                 SessionDirection::SupervisorToRuntime,
                 b"tampered-control-frame",
