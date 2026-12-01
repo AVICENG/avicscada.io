@@ -23,6 +23,7 @@ pub mod point_sequence_tracker;
 pub mod point_value_v2;
 mod process_host;
 pub mod session_auth;
+pub mod startup_grace;
 pub mod station_ingress;
 pub mod station_runtime;
 pub mod worker_contract;
