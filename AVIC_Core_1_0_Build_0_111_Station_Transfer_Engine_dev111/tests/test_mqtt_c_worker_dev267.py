@@ -406,3 +406,6 @@ def test_mqtt_paho_c_worker_mosquitto_to_point_runtime(tmp_path):
         assert source == "driver-ci-point-runtime"
     finally:
         adapter.stop()
+        if broker.poll() is None:
+            broker.terminate()
+            broker.wait(timeout=5)
