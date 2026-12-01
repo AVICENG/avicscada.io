@@ -1086,7 +1086,7 @@ mod tests {
     fn point_publication_requires_active_control_binding() {
         use crate::control_sync::{BindingDescriptor, ProcessIdentity};
         use crate::session_auth::{
-            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+            create_supervisor_proof, verify_supervisor_proof, SessionContext, SessionTransport,
         };
 
         let mut runtime = StationRuntime::new("station-a", 42).unwrap();
@@ -1184,7 +1184,7 @@ mod tests {
     fn startup_readiness_is_driven_only_by_active_binding_samples() {
         use crate::control_sync::{BindingDescriptor, ProcessIdentity};
         use crate::session_auth::{
-            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+            create_supervisor_proof, verify_supervisor_proof, SessionContext, SessionTransport,
         };
         use std::collections::BTreeSet;
 
