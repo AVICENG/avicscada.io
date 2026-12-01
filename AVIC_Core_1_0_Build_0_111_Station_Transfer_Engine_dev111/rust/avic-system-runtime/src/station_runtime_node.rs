@@ -6,10 +6,36 @@
 
 use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
 use crate::station_runtime::StationRuntime;
+use crate::station_control_handshake::StationControlAdmission;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+
+#[cfg(test)]
+fn rejecting_test_admission() -> Arc<StationControlAdmission> {
+    struct RejectAllCredentials;
+    impl crate::station_control_handshake::StationControlCredentialProvider
+        for RejectAllCredentials
+    {
+        fn resolve(
+            &self,
+            _key_id: &str,
+            _requested: &crate::session_auth::SessionContext,
+        ) -> io::Result<crate::station_control_handshake::StationControlCredential> {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "test admission intentionally rejects every credential",
+            ))
+        }
+    }
+
+    Arc::new(StationControlAdmission::new(
+        Arc::new(RejectAllCredentials),
+        crate::session_auth::SessionReplayGuard::new(16)
+            .expect("fixed test replay capacity is valid"),
+    ))
+}
 
 pub struct StationRuntimeNode {
     shutdown: Arc<AtomicBool>,
@@ -23,10 +49,11 @@ impl StationRuntimeNode {
         runtime: StationRuntime,
         clock: StationMonotonicClock,
         config: crate::station_control_uds::StationControlUdsConfig,
+        admission: Arc<StationControlAdmission>,
     ) -> io::Result<Self> {
         let server = crate::station_control_uds::StationControlUdsServer::bind(config)?;
         Self::start_endpoint(runtime, clock, move |client, shutdown| {
-            server.run(client, shutdown)
+            server.run(client, admission, shutdown)
         })
     }
 
@@ -35,10 +62,11 @@ impl StationRuntimeNode {
         runtime: StationRuntime,
         clock: StationMonotonicClock,
         config: crate::station_control_named_pipe::StationControlNamedPipeConfig,
+        admission: Arc<StationControlAdmission>,
     ) -> io::Result<Self> {
         let server = crate::station_control_named_pipe::StationControlNamedPipeServer::bind(config)?;
         Self::start_endpoint(runtime, clock, move |client, shutdown| {
-            server.run(client, shutdown)
+            server.run(client, admission, shutdown)
         })
     }
 
@@ -145,6 +173,7 @@ mod linux_tests {
             runtime,
             StationMonotonicClock::new(),
             config,
+            rejecting_test_admission(),
         )
         .unwrap();
         node.shutdown().unwrap();
