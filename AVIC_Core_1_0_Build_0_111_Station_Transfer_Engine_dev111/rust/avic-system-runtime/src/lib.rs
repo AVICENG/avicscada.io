@@ -54,6 +54,8 @@ use crate::control_sync::ProcessIdentity;
 use crate::worker_stop::{build_stop_request, StopAckExpectation, WorkerStopOutcome};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
+#[cfg(test)]
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -78,6 +80,50 @@ const DEFAULT_STOP_REAP_TIMEOUT: Duration = Duration::from_secs(2);
 const INBOUND_MAILBOX_CAPACITY: usize = 128;
 const INBOUND_MAILBOX_MAX_BYTES: usize = 4 * 1024 * 1024;
 const INBOUND_DISPATCH_BATCH: usize = 64;
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpawnStage {
+    StdinPipe,
+    StdoutPipe,
+    StderrPipe,
+    StdinWriter,
+    StdoutReader,
+    StderrDrainer,
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_SPAWN_STAGE_FOR_TEST: Cell<Option<SpawnStage>> = const { Cell::new(None) };
+}
+
+#[cfg(test)]
+fn fail_next_spawn_stage_for_test(stage: SpawnStage) {
+    FAIL_NEXT_SPAWN_STAGE_FOR_TEST.with(|slot| slot.set(Some(stage)));
+}
+
+#[cfg(test)]
+fn should_fail_spawn_stage(stage: SpawnStage) -> bool {
+    FAIL_NEXT_SPAWN_STAGE_FOR_TEST.with(|slot| {
+        if slot.get() == Some(stage) {
+            slot.set(None);
+            true
+        } else {
+            false
+        }
+    })
+}
+
+fn spawn_named_thread(
+    name: String,
+    inject_failure: bool,
+    task: impl FnOnce() + Send + 'static,
+) -> io::Result<thread::JoinHandle<()>> {
+    if inject_failure {
+        return Err(io::Error::other("injected I/O thread startup failure"));
+    }
+    thread::Builder::new().name(name).spawn(task)
+}
 
 /// Maximum UTF-8 JSON body size for the stable avic.driver.ipc v1 wire format.
 pub const MAX_IPC_FRAME_BYTES: usize = 1024 * 1024;
