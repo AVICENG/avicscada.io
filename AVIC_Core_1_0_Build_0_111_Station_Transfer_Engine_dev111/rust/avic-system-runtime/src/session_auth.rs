@@ -176,8 +176,9 @@ impl SessionKeyMaterial {
         if frame_without_mac.len() > MAX_AUTHENTICATED_FRAME_BYTES {
             return Err(SessionAuthError::FrameTooLarge);
         }
-        let mut message =
-            Vec::with_capacity(DOMAIN_FRAME_MAC.len() + self.transcript_sha256.len() + frame_without_mac.len());
+        let mut message = Vec::with_capacity(
+            DOMAIN_FRAME_MAC.len() + self.transcript_sha256.len() + frame_without_mac.len(),
+        );
         message.extend_from_slice(DOMAIN_FRAME_MAC);
         message.extend_from_slice(&self.transcript_sha256);
         message.extend_from_slice(frame_without_mac);
