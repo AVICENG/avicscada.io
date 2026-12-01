@@ -284,7 +284,6 @@ jobs:
               "session_handshake.rs` реализует бинарные `AVCH` v1 frames",
               "Подключение `session_handshake.rs` и `control_protocol.rs` к production Supervisor",
               "64 KiB total / 48 KiB payload bounds",
-              "session_handshake.rs` реализует бинарные `AVCH` v1 frames
               "Codec transport-agnostic",
               "protocol_version",
               "message_id",
