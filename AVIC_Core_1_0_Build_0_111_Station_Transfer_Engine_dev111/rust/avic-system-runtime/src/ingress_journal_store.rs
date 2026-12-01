@@ -684,10 +684,7 @@ mod tests {
         let encoded = encode_ingress_record(&record(1)).unwrap();
         let mut header = [0u8; INGRESS_JOURNAL_HEADER_SIZE];
         header.copy_from_slice(&encoded[..INGRESS_JOURNAL_HEADER_SIZE]);
-        assert_eq!(
-            validated_record_total_len(&header).unwrap(),
-            encoded.len()
-        );
+        assert_eq!(validated_record_total_len(&header).unwrap(), encoded.len());
 
         let mut invalid = header;
         invalid[16..20].copy_from_slice(&u32::MAX.to_be_bytes());
