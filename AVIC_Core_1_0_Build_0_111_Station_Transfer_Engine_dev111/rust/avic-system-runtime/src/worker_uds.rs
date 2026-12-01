@@ -1019,7 +1019,8 @@ mod tests {
         assert!(path.exists());
 
         let mut supervisor = WorkerSupervisor::new();
-        let results = manager.reconcile_from_supervisor(&mut supervisor);
+        let runtime = StationRuntime::new("test-station", 1).unwrap();
+        let results = manager.reconcile_from_supervisor(&mut supervisor, &runtime, 0);
         assert!(matches!(
             results.as_slice(),
             [(_, Err(WorkerUdsError::Supervisor(_)))]
