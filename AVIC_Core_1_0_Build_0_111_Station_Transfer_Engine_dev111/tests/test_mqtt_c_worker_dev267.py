@@ -347,7 +347,7 @@ def _create_mqtt_tls_material(tmp_path):
         serialization.NoEncryption(),
     ))
     if os.name != "nt":
-        key_path.chmod(0o600)
+        key_path.chmod(0o644)  # Ephemeral CI certificate only; readable by the broker service account.
     return ca_path, cert_path, key_path
 
 
@@ -371,6 +371,15 @@ def _start_local_mosquitto_tls(tmp_path, port):
         ]),
         encoding="utf-8",
     )
+    if os.name != "nt":
+        # Mosquitto may run under its dedicated service identity. Pytest's
+        # private 0700 temp parents would otherwise hide this test-only config.
+        for directory in (tmp_path, *tmp_path.parents):
+            if directory == Path("/"):
+                break
+            if directory == Path("/tmp") or Path("/tmp") in directory.parents:
+                directory.chmod(directory.stat().st_mode | 0o755)
+        config.chmod(0o644)
     stream = log.open("wb")
     process = subprocess.Popen(
         [executable, "-c", str(config), "-v"],
