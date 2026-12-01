@@ -102,7 +102,7 @@ Added a pure retry planner with `max_attempts` (1–10), base delay, capped expo
 
 UDP transport теперь сохраняет исходный native error последнего exchange и предоставляет явный классификатор:
 - `RETRYABLE`: только ограниченный перечень временных ошибок платформы (EINTR, EAGAIN/EWOULDBLOCK, ETIMEDOUT, ENOBUFS; Windows WSAEINTR, WSAEWOULDBLOCK, WSAETIMEDOUT, WSAENOBUFS);
-- `TERMINAL`: известные постоянные ошибки аргументов/доступа/адреса/endpoint/размера;
+- `TERMINAL`: только известные локальные постоянные ошибки аргументов/доступа/семейства или локального адреса/размера; ошибки ECONNREFUSED/WSAECONNRESET и маршрутизации (EHOSTUNREACH/ENETUNREACH) остаются UNKNOWN — их временность зависит от сети/endpoint;
 - `UNKNOWN`: неизвестный ненулевой код; по умолчанию повтор запрещён;
 - `NONE`: native error отсутствует; повтор также не разрешается только на основании этого результата.
 
