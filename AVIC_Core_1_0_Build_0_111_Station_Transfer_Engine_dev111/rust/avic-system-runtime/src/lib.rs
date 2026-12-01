@@ -964,6 +964,18 @@ impl ManagedWorker {
         exit: ProcessExit,
         outcome: WorkerStopOutcome,
     ) -> Result<(), SupervisorError> {
+        // The leader may have exited while descendants remain in its
+        // containment boundary. Do not release the Job Object/process-group
+        // handle until the entire Worker tree has received termination.
+        if let Some(containment) = self.containment.as_ref() {
+            if let Err(error) = containment.terminate_tree() {
+                self.last_stop_outcome = Some(WorkerStopOutcome::ForceTerminationFailed);
+                if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                    self.transition_to(WorkerLifecycleState::Quarantined)?;
+                }
+                return Err(SupervisorError::Stop(error));
+            }
+        }
         self.containment.take();
         self.last_exit = Some(exit);
         self.stopped = true;
