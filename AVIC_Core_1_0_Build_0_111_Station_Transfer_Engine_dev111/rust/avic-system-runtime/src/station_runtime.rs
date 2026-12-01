@@ -134,6 +134,8 @@ struct RevokedControlTombstone {
     sequence: u64,
     message_id: [u8; 16],
     canonical_digest: [u8; 32],
+    capability_digest: [u8; 32],
+    outbound_sequence: u64,
 }
 
 fn decode_process_identity(payload: &[u8]) -> Result<ProcessIdentity, RuntimeControlError> {
@@ -196,6 +198,8 @@ pub struct StationRuntime {
     control_capability_digests: BTreeMap<String, [u8; 32]>,
     /// Per-session idempotency and strict in-order control message admission.
     control_replay_guards: BTreeMap<String, ControlMessageReplayGuard>,
+    /// Independent Runtime → Supervisor response sequence per control session.
+    control_outbound_sequences: BTreeMap<String, u64>,
     /// Terminal revocation receipts allow exact retry after a lost final ACK,
     /// without permitting any further lifecycle mutation under the old session.
     revoked_control_tombstones: BTreeMap<String, RevokedControlTombstone>,
@@ -224,6 +228,7 @@ impl StationRuntime {
             control_session_keys: BTreeMap::new(),
             control_capability_digests: BTreeMap::new(),
             control_replay_guards: BTreeMap::new(),
+            control_outbound_sequences: BTreeMap::new(),
             revoked_control_tombstones: BTreeMap::new(),
             revoked_control_order: std::collections::VecDeque::new(),
         })
@@ -349,7 +354,8 @@ impl StationRuntime {
         self.control_session_keys.insert(session_id.clone(), key);
         self.control_capability_digests
             .insert(session_id.clone(), expected_capability_digest);
-        self.control_replay_guards.insert(session_id, guard);
+        self.control_replay_guards.insert(session_id.clone(), guard);
+        self.control_outbound_sequences.insert(session_id, 0);
         Ok(())
     }
 
@@ -503,8 +509,12 @@ impl StationRuntime {
                 .control_session_keys
                 .remove(session_id)
                 .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
-            self.control_capability_digests.remove(session_id);
+            let capability_digest = self
+                .control_capability_digests
+                .remove(session_id)
+                .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
             self.control_replay_guards.remove(session_id);
+            let outbound_sequence = self.control_outbound_sequences.remove(session_id).unwrap_or(0);
             if self.revoked_control_order.len() == REVOKED_CONTROL_TOMBSTONE_CAPACITY {
                 if let Some(expired_session) = self.revoked_control_order.pop_front() {
                     self.revoked_control_tombstones.remove(&expired_session);
@@ -518,10 +528,150 @@ impl StationRuntime {
                     sequence: envelope.sequence,
                     message_id: envelope.message_id,
                     canonical_digest,
+                    capability_digest,
+                    outbound_sequence,
                 },
             );
         }
         Ok(outcome)
+    }
+
+    /// Produce a signed Runtime → Supervisor acknowledgement correlated to
+    /// the exact inbound control message. The Runtime response sequence is
+    /// independent from the Supervisor request sequence.
+    pub fn encode_supervisor_control_reply(
+        &mut self,
+        session_id: &str,
+        request_frame: &[u8],
+        now_monotonic_ns: u64,
+        response_ttl_ns: u64,
+    ) -> Result<Vec<u8>, RuntimeControlError> {
+        if response_ttl_ns == 0 {
+            return Err(RuntimeControlError::InvalidPayload);
+        }
+        let (request, capability_digest) = if let Some(key) =
+            self.control_session_keys.get(session_id)
+        {
+            let request =
+                ControlEnvelope::decode_authenticated(request_frame, key, now_monotonic_ns)?;
+            let digest = *self
+                .control_capability_digests
+                .get(session_id)
+                .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+            (request, digest)
+        } else if let Some(tombstone) = self.revoked_control_tombstones.get(session_id) {
+            let request = ControlEnvelope::decode_authenticated(
+                request_frame,
+                &tombstone.key,
+                now_monotonic_ns,
+            )?;
+            (request, tombstone.capability_digest)
+        } else {
+            return Err(RuntimeControlError::UnknownSession(session_id.to_owned()));
+        };
+        if request.session_id != session_id
+            || request.station_id != self.station_id
+            || request.generation == 0
+            || request.capability_digest != capability_digest
+        {
+            return Err(RuntimeControlError::InvalidSessionContext);
+        }
+        let response_type = match request.message_type {
+            ControlMessageType::PrepareBinding => ControlMessageType::BindingPrepared,
+            ControlMessageType::WorkerReady => ControlMessageType::WorkerReadyAccepted,
+            ControlMessageType::ActivateBinding => ControlMessageType::BindingActive,
+            ControlMessageType::RenewBinding => ControlMessageType::LeaseRenewed,
+            ControlMessageType::RevokeBinding => ControlMessageType::BindingRevoking,
+            ControlMessageType::BindingRevoked => ControlMessageType::BindingRevoked,
+            message_type => {
+                return Err(RuntimeControlError::UnexpectedMessageDirection(message_type));
+            }
+        };
+        let sequence = if self.control_session_keys.contains_key(session_id) {
+            let next = self
+                .control_outbound_sequences
+                .get_mut(session_id)
+                .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+            *next = next
+                .checked_add(1)
+                .ok_or(RuntimeControlError::MonotonicOverflow)?;
+            *next
+        } else {
+            let tombstone = self
+                .revoked_control_tombstones
+                .get_mut(session_id)
+                .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+            tombstone.outbound_sequence = tombstone
+                .outbound_sequence
+                .checked_add(1)
+                .ok_or(RuntimeControlError::MonotonicOverflow)?;
+            tombstone.outbound_sequence
+        };
+        let now_deadline = now_monotonic_ns
+            .checked_add(response_ttl_ns)
+            .ok_or(RuntimeControlError::MonotonicOverflow)?;
+        let mut message_id = [0u8; 16];
+        let nonce = crate::session_auth::generate_nonce()
+            .map_err(|_| RuntimeControlError::InvalidSessionContext)?;
+        message_id.copy_from_slice(&nonce[..16]);
+        let response = ControlEnvelope {
+            message_type: response_type,
+            message_id,
+            correlation_id: request.message_id,
+            control_revision: request.control_revision,
+            sequence,
+            deadline_monotonic_ns: now_deadline,
+            station_id: request.station_id,
+            worker_id: request.worker_id,
+            driver_instance_id: request.driver_instance_id,
+            artifact_id: request.artifact_id,
+            generation: request.generation,
+            epoch: request.epoch,
+            session_id: request.session_id,
+            key_id: if let Some(key) = self.control_session_keys.get(session_id) {
+                key.key_id().to_owned()
+            } else {
+                self.revoked_control_tombstones
+                    .get(session_id)
+                    .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?
+                    .key
+                    .key_id()
+                    .to_owned()
+            },
+            capability_digest,
+            payload: Vec::new(),
+        };
+        if let Some(key) = self.control_session_keys.get(session_id) {
+            Ok(response.encode_authenticated(key)?)
+        } else {
+            let tombstone = self
+                .revoked_control_tombstones
+                .get(session_id)
+                .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+            Ok(response.encode_authenticated(&tombstone.key)?)
+        }
+    }
+
+    /// Apply a Supervisor lifecycle frame and return its authenticated response
+    /// in one call. The caller writes the response only after this method succeeds.
+    pub fn apply_supervisor_control_frame_with_reply(
+        &mut self,
+        session_id: &str,
+        frame: &[u8],
+        now_monotonic_ms: u64,
+        response_ttl_ns: u64,
+    ) -> Result<(RuntimeControlOutcome, Vec<u8>), RuntimeControlError> {
+        let outcome = self.apply_supervisor_control_frame(session_id, frame, now_monotonic_ms)?;
+        let now_monotonic_ns = now_monotonic_ms
+            .checked_mul(1_000_000)
+            .ok_or(RuntimeControlError::MonotonicOverflow)?;
+        let response = self.encode_supervisor_control_reply(
+            session_id,
+            frame,
+            now_monotonic_ns,
+            response_ttl_ns,
+        )?;
+        Ok((outcome, response))
     }
 
     /// Publish only when the control-plane binding admits this exact Worker,
