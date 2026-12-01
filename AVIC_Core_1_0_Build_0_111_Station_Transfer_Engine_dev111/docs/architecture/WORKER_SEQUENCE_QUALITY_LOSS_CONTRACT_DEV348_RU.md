@@ -214,12 +214,12 @@ Freshness deadline нельзя назначать универсально вс
 - Exact duplicate retry не увеличивает счётчики и не создаёт повторный gap event.
 - Preview без успешного downstream admission не меняет diagnostics; счётчики меняются только в commit после успешного admission.
 - При advance_generation diagnostics сбрасываются и привязываются к новой Generation.
-- Диагностика доступна через snapshot API и хранится только в памяти текущей Worker session.
+- Диагностика доступна через `WorkerSessionGuard::diagnostics()` и read-only `sequence_diagnostics(worker_id)` на Linux UDS / Windows Named Pipe endpoint manager; хранится только в памяти текущей Worker session.
 
 Ограничения:
 - Это не durable journal, WAL, replay или crash recovery.
 - Frame gap остаётся Worker/channel-level событием; Point Quality не меняется и состав пропущенных точек не угадывается.
-- Нет per-point freshness engine, Point Class policy, source-quality/effective-quality split, event persistence или операторского UI.
+- Нет per-point freshness engine, Point Class policy, source-quality/effective-quality split, event persistence или операторского UI. Snapshot пока является программным диагностическим API; операторская экспозиция/метрики/alerts не реализованы.
 - Нет автоматического retry пропущенных frame sequence.
 
 **Статус:** код добавлен; exact-head Linux/Windows Rust, Clippy/rustfmt и AVIC Core CI ожидаются. Production readiness не заявляется.
