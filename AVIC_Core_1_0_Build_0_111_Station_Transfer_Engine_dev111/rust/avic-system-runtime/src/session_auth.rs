@@ -276,7 +276,7 @@ pub fn verify_runtime_proof(
     supervisor_nonce: &[u8; 32],
     runtime_nonce: &[u8; 32],
     received: &SessionProof,
-) -> Result<(), SessionAuthError> {
+) -> Result<VerifiedSession, SessionAuthError> {
     if received.key_id != expected_key_id {
         return Err(SessionAuthError::KeyIdMismatch);
     }
