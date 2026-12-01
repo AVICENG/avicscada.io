@@ -1,0 +1,223 @@
+#define _DEFAULT_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#include "tunneling_transport.h"
+
+#include <string.h>
+#ifdef _WIN32
+#include <ws2tcpip.h>
+#else
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/select.h>
+#include <unistd.h>
+#include <arpa/inet.h>
+#endif
+
+#define KNXNETIP_CONNECT_REQUEST 0x0205u
+#define KNXNETIP_CONNECT_RESPONSE 0x0206u
+#define KNXNETIP_TUNNELING_REQUEST 0x0420u
+
+#ifdef _WIN32
+#define KNX_INVALID_SOCKET INVALID_SOCKET
+#define KNX_CLOSE_SOCKET closesocket
+#else
+#define KNX_INVALID_SOCKET (-1)
+#define KNX_CLOSE_SOCKET close
+#endif
+
+static int wait_readable(avic_knx_socket_t fd, unsigned timeout_ms)
+{
+    fd_set read_set;
+    struct timeval timeout;
+    FD_ZERO(&read_set);
+    FD_SET(fd, &read_set);
+    timeout.tv_sec = (long)(timeout_ms / 1000u);
+    timeout.tv_usec = (long)((timeout_ms % 1000u) * 1000u);
+#ifdef _WIN32
+    return select(0, &read_set, NULL, NULL, &timeout);
+#else
+    return select(fd + 1, &read_set, NULL, NULL, &timeout);
+#endif
+}
+
+static int receive_datagram(avic_knx_tunnel_transport *transport,
+                            uint8_t *buffer, size_t capacity,
+                            unsigned timeout_ms, struct sockaddr_in *peer)
+{
+#ifdef _WIN32
+    int peer_length = (int)sizeof(*peer);
+#else
+    socklen_t peer_length = (socklen_t)sizeof(*peer);
+#endif
+    int ready = wait_readable(transport->socket_fd, timeout_ms);
+    if (ready <= 0) return ready;
+    return (int)recvfrom(transport->socket_fd, (char *)buffer, (int)capacity, 0,
+                         (struct sockaddr *)peer, &peer_length);
+}
+
+static int send_datagram(avic_knx_tunnel_transport *transport,
+                         const struct sockaddr_in *endpoint,
+                         const uint8_t *buffer, size_t length)
+{
+    int sent = (int)sendto(transport->socket_fd, (const char *)buffer, (int)length, 0,
+                           (const struct sockaddr *)endpoint, (int)sizeof(*endpoint));
+    return sent == (int)length;
+}
+
+static int endpoint_equal(const struct sockaddr_in *left, const struct sockaddr_in *right)
+{
+    return left->sin_family == right->sin_family &&
+           left->sin_addr.s_addr == right->sin_addr.s_addr &&
+           left->sin_port == right->sin_port;
+}
+
+void avic_knx_tunnel_init(avic_knx_tunnel_transport *transport)
+{
+    if (transport == NULL) return;
+    memset(transport, 0, sizeof(*transport));
+    transport->socket_fd = KNX_INVALID_SOCKET;
+}
+
+int avic_knx_tunnel_open(avic_knx_tunnel_transport *transport,
+                         const char *remote_ipv4, uint16_t remote_port,
+                         unsigned timeout_ms)
+{
+    avic_knx_socket_t probe;
+    struct sockaddr_in local, peer;
+    uint8_t request[32], response_bytes[AVIC_KNXNETIP_MAX_DATAGRAM];
+    size_t request_length = 0;
+    avic_knx_connect_response response;
+    int received;
+    struct in_addr remote_address;
+    if (transport == NULL || remote_ipv4 == NULL || remote_port == 0u ||
+        timeout_ms < 100u || timeout_ms > 10000u) return 0;
+    avic_knx_tunnel_init(transport);
+    if (inet_pton(AF_INET, remote_ipv4, &remote_address) != 1) return 0;
+    memset(&transport->remote_endpoint, 0, sizeof(transport->remote_endpoint));
+    transport->remote_endpoint.sin_family = AF_INET;
+    transport->remote_endpoint.sin_addr = remote_address;
+    transport->remote_endpoint.sin_port = htons(remote_port);
+
+    /* A temporary connected UDP socket discovers the selected local interface.
+       The actual session socket remains unconnected so it can receive the server's
+       separately advertised data endpoint port. */
+    probe = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (probe == KNX_INVALID_SOCKET) return 0;
+    if (connect(probe, (struct sockaddr *)&transport->remote_endpoint,
+                (int)sizeof(transport->remote_endpoint)) == SOCKET_ERROR) {
+        KNX_CLOSE_SOCKET(probe); return 0;
+    }
+#ifdef _WIN32
+    int local_length = (int)sizeof(local);
+#else
+    socklen_t local_length = (socklen_t)sizeof(local);
+#endif
+    memset(&local, 0, sizeof(local));
+    if (getsockname(probe, (struct sockaddr *)&local, &local_length) == SOCKET_ERROR) {
+        KNX_CLOSE_SOCKET(probe); return 0;
+    }
+    memcpy(transport->local_ip, &local.sin_addr.s_addr, 4u);
+    KNX_CLOSE_SOCKET(probe);
+
+    transport->socket_fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (transport->socket_fd == KNX_INVALID_SOCKET) return 0;
+    memset(&local, 0, sizeof(local));
+    local.sin_family = AF_INET;
+    local.sin_addr.s_addr = htonl(INADDR_ANY);
+    local.sin_port = 0;
+    if (bind(transport->socket_fd, (struct sockaddr *)&local, (int)sizeof(local)) == SOCKET_ERROR) {
+        avic_knx_tunnel_close(transport); return 0;
+    }
+#ifdef _WIN32
+    local_length = (int)sizeof(local);
+#else
+    local_length = (socklen_t)sizeof(local);
+#endif
+    if (getsockname(transport->socket_fd, (struct sockaddr *)&local, &local_length) == SOCKET_ERROR) {
+        avic_knx_tunnel_close(transport); return 0;
+    }
+    transport->local_port = ntohs(local.sin_port);
+    if (avic_knx_connect_request_encode(transport->local_ip, transport->local_port,
+            request, sizeof(request), &request_length) != AVIC_KNX_OK ||
+        !send_datagram(transport, &transport->remote_endpoint, request, request_length)) {
+        avic_knx_tunnel_close(transport); return 0;
+    }
+    received = receive_datagram(transport, response_bytes, sizeof(response_bytes), timeout_ms, &peer);
+    if (received <= 0 || !endpoint_equal(&peer, &transport->remote_endpoint) ||
+        avic_knx_connect_response_decode(response_bytes, (size_t)received, &response) != AVIC_KNX_OK ||
+        response.status != 0u || response.channel_id == 0u) {
+        avic_knx_tunnel_close(transport); return 0;
+    }
+    transport->channel_id = response.channel_id;
+    memset(&transport->data_endpoint, 0, sizeof(transport->data_endpoint));
+    transport->data_endpoint.sin_family = AF_INET;
+    memcpy(&transport->data_endpoint.sin_addr.s_addr, response.data_endpoint.address, 4u);
+    transport->data_endpoint.sin_port = htons(response.data_endpoint.port);
+    if (transport->data_endpoint.sin_addr.s_addr == htonl(INADDR_ANY))
+        transport->data_endpoint.sin_addr = transport->remote_endpoint.sin_addr;
+    if (transport->data_endpoint.sin_port == 0)
+        transport->data_endpoint.sin_port = transport->remote_endpoint.sin_port;
+    transport->next_rx_sequence = 0u;
+    transport->connected = 1;
+    return 1;
+}
+
+int avic_knx_tunnel_poll(avic_knx_tunnel_transport *transport,
+                         unsigned timeout_ms, avic_knx_cemi_view *cemi,
+                         char source_ip[16], int *duplicate)
+{
+    uint8_t datagram[AVIC_KNXNETIP_MAX_DATAGRAM], ack[16];
+    size_t ack_length = 0;
+    struct sockaddr_in peer;
+    avic_knx_tunneling_view tunnel;
+    avic_knxnetip_view packet;
+    int received;
+    avic_knx_status status;
+    if (transport == NULL || cemi == NULL || source_ip == NULL || duplicate == NULL ||
+        !transport->connected || timeout_ms == 0u || timeout_ms > 5000u) return -1;
+    *duplicate = 0;
+    received = receive_datagram(transport, datagram, sizeof(datagram), timeout_ms, &peer);
+    if (received == 0) return 0;
+    if (received < 0 || !endpoint_equal(&peer, &transport->data_endpoint)) return -1;
+    status = avic_knxnetip_decode(datagram, (size_t)received, &packet);
+    if (status != AVIC_KNX_OK || packet.service_type != KNXNETIP_TUNNELING_REQUEST) return -1;
+    status = avic_knx_tunneling_decode(datagram, (size_t)received, &tunnel);
+    if (status != AVIC_KNX_OK || tunnel.channel_id != transport->channel_id) return -1;
+
+    if (tunnel.sequence == (uint8_t)(transport->next_rx_sequence - 1u)) {
+        *duplicate = 1;
+        if (avic_knx_tunneling_ack_encode(transport->channel_id, tunnel.sequence, 0u,
+                ack, sizeof(ack), &ack_length) != AVIC_KNX_OK ||
+            !send_datagram(transport, &transport->data_endpoint, ack, ack_length)) return -1;
+        return 0;
+    }
+    if (tunnel.sequence != transport->next_rx_sequence) return -1;
+    if (avic_knx_cemi_decode(tunnel.cemi, tunnel.cemi_length, cemi) != AVIC_KNX_OK) {
+        if (avic_knx_tunneling_ack_encode(transport->channel_id, tunnel.sequence, 0x29u,
+                ack, sizeof(ack), &ack_length) == AVIC_KNX_OK)
+            (void)send_datagram(transport, &transport->data_endpoint, ack, ack_length);
+        return -1;
+    }
+    if (avic_knx_tunneling_ack_encode(transport->channel_id, tunnel.sequence, 0u,
+            ack, sizeof(ack), &ack_length) != AVIC_KNX_OK ||
+        !send_datagram(transport, &transport->data_endpoint, ack, ack_length)) return -1;
+    transport->next_rx_sequence++;
+    if (inet_ntop(AF_INET, &peer.sin_addr, source_ip, 16) == NULL) return -1;
+    return 1;
+}
+
+void avic_knx_tunnel_close(avic_knx_tunnel_transport *transport)
+{
+    if (transport == NULL) return;
+    if (transport->socket_fd != KNX_INVALID_SOCKET && transport->connected) {
+        uint8_t request[24], response[64]; size_t request_length = 0;
+        struct sockaddr_in peer;
+        if (avic_knx_disconnect_request_encode(transport->local_ip, transport->local_port,
+                transport->channel_id, request, sizeof(request), &request_length) == AVIC_KNX_OK &&
+            send_datagram(transport, &transport->remote_endpoint, request, request_length)) {
+            (void)receive_datagram(transport, response, sizeof(response), 300u, &peer);
+        }
+    }
+    if (transport->socket_fd != KNX_INVALID_SOCKET) KNX_CLOSE_SOCKET(transport->socket_fd);
+    avic_knx_tunnel_init(transport);
+}
