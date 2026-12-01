@@ -505,6 +505,30 @@ mod tests {
             &runtime,
         )
         .unwrap();
+        assert_eq!(
+            verify_runtime_proof(
+                "key-1",
+                &secret,
+                &context(),
+                &supervisor_nonce,
+                &runtime_nonce,
+                transport,
+                &supervisor,
+            ),
+            Err(SessionAuthError::InvalidProof)
+        );
+        assert_eq!(
+            verify_supervisor_proof(
+                "key-1",
+                &secret,
+                &context(),
+                &supervisor_nonce,
+                &runtime_nonce,
+                transport,
+                &runtime,
+            ),
+            Err(SessionAuthError::InvalidProof)
+        );
         assert_ne!(supervisor.proof, runtime.proof);
     }
 
