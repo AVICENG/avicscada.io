@@ -346,7 +346,8 @@ impl WorkerIngressHub {
                     | PointPublishError::InvalidSourceId
                     | PointPublishError::UnsupportedSchemaVersion
                     | PointPublishError::StaleGeneration { .. }
-                    | PointPublishError::StaleSequence { .. } => true,
+                    | PointPublishError::StaleSequence { .. }
+                    | PointPublishError::SessionNotAdmitted => true,
                 };
                 if permanent {
                     let bytes = self.lanes[&worker_id]
