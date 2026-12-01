@@ -307,7 +307,8 @@ mod tests {
         assert_eq!(parsed.station_generation, 7);
         assert_eq!(parsed.sequence, 42);
         assert_eq!(parsed.correlation_id, 99);
-        assert_eq!(&bytes[WORKER_HEADER_SIZE..], b"{}");
+        assert!(bytes[WORKER_HEADER_SIZE..].starts_with(b"AVTP"));
+        assert_eq!(&bytes[WORKER_HEADER_SIZE + 4..WORKER_HEADER_SIZE + 8], &[0, 1, 0, 1]);
     }
 
     #[test]
