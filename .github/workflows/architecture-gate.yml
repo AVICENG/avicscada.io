@@ -77,6 +77,14 @@ jobs:
               "DURABLE_COMMITTED",
               "existing telemetry IngressJournal golden vector unchanged",
               "Do not add rotation/compaction",
+              "DEV359 — scanner, torn-tail recovery и diagnostics",
+              "A complete record with bad digest",
+              "Garbage after the last complete record",
+              "recovery_tail_truncation_count",
+              "recovery_corruption_count",
+              "Single writer per journal",
+              "File::sync_all()",
+              "Store POISONED",
           ]:
               if marker not in event_journal_format:
                   print(f"DEV358 event journal format is missing required marker: {marker}")
