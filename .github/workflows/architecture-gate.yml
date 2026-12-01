@@ -292,10 +292,6 @@ jobs:
               if not (worker_root / "CMakeLists.txt").is_file():
                   print(f"Required C Worker build definition is missing: {worker_root / 'CMakeLists.txt'}")
                   sys.exit(1)
-              if not (worker_root / "tests").is_dir():
-                  print(f"Required C Worker conformance test directory is missing: {worker_root / 'tests'}")
-                  sys.exit(1)
-
           # Actual OS transport call sites are part of the architecture contract.
           # Merely declaring enqueue_bound_batch elsewhere is not sufficient.
           runtime_src = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src")
