@@ -105,6 +105,7 @@ def main() -> int:
         configured = exchange(process, 2, "configure", {
             "mode": "tunneling", "remote_host": "127.0.0.1",
             "remote_port": server_port, "connect_timeout_ms": 2000,
+            "bindings": [{"point_id": "knx-p1", "group_address": 2, "dpt": "1.001"}],
         }, scope)
         if configured.get("kind") != "configured":
             raise RuntimeError(f"KNX tunneling configuration failed: {configured!r}")
@@ -118,8 +119,10 @@ def main() -> int:
         server.sendto(packet, client_endpoint["value"])
         telegram = exchange(process, 4, "poll", {"timeout_ms": 1500}, scope)
         payload = telegram.get("payload") or {}
-        if telegram.get("kind") != "telegram" or payload.get("tpdu_hex") != "0081":
-            raise RuntimeError(f"KNX tunneling telegram decode failed: {telegram!r}")
+        if (telegram.get("kind") != "telegram" or payload.get("tpdu_hex") != "0081"
+                or payload.get("point_id") != "knx-p1" or payload.get("quality") != "GOOD"
+                or payload.get("value") is not True):
+            raise RuntimeError(f"KNX tunneling typed point decode failed: {telegram!r}")
         if not any(seq == 0 for seq in ack_sequences):
             raise RuntimeError("KNX tunneling ACK for sequence 0 was not received")
 
