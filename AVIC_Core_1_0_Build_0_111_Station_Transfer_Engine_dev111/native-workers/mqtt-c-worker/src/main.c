@@ -160,6 +160,66 @@ static int valid_uuid(const char *s) {
         else if(!((s[i]>='0'&&s[i]<='9')||(s[i]>='a'&&s[i]<='f')||(s[i]>='A'&&s[i]<='F'))) return 0;
     } return 1;
 }
+static int valid_utc_timestamp(const char *value) {
+    size_t length;
+    if (!value) return 0;
+    length = strlen(value);
+    if ((length != 20 && length != 24) || value[length - 1] != 'Z' ||
+        value[4] != '-' || value[7] != '-' || value[10] != 'T' ||
+        value[13] != ':' || value[16] != ':' ||
+        (length == 24 && value[19] != '.')) return 0;
+    for (size_t i = 0; i < length - 1; ++i) {
+        if (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 ||
+            (i == 19 && length == 24)) continue;
+        if (value[i] < '0' || value[i] > '9') return 0;
+    }
+    return 1;
+}
+static int validate_v1_request(json_t *request,json_int_t *sequence) {
+    static const char *fields[14] = {
+        "contract", "version", "message_id", "kind", "installation_id",
+        "project_id", "station_id", "driver_instance_id", "worker_id",
+        "generation", "sequence", "sent_at", "correlation_id", "payload"
+    };
+    if (!json_is_object(request) || json_object_size(request) != 14u) return 0;
+    for (size_t i = 0; i < 14u; ++i)
+        if (!json_object_get(request, fields[i])) return 0;
+    json_t *v = json_object_get(request, "contract");
+    if (!json_is_string(v) || strcmp(json_string_value(v), "avic.driver.ipc") != 0) return 0;
+    v = json_object_get(request, "version");
+    if (!json_is_integer(v) || json_integer_value(v) != 1) return 0;
+    v = json_object_get(request, "message_id");
+    if (!json_is_string(v) || !valid_uuid(json_string_value(v))) return 0;
+    v = json_object_get(request, "worker_id");
+    if (!json_is_string(v) || !valid_uuid(json_string_value(v))) return 0;
+    v = json_object_get(request, "kind");
+    if (!json_is_string(v) || strlen(json_string_value(v)) == 0 ||
+        strlen(json_string_value(v)) > 64) return 0;
+    const char *scope_fields[] = {"installation_id", "project_id", "station_id", "driver_instance_id"};
+    for (size_t i = 0; i < 4u; ++i) {
+        v = json_object_get(request, scope_fields[i]);
+        if (!json_is_string(v) || strlen(json_string_value(v)) == 0 ||
+            strlen(json_string_value(v)) > 128) return 0;
+    }
+    v = json_object_get(request, "generation");
+    if (!json_is_integer(v) || json_integer_value(v) <= 0) return 0;
+    v = json_object_get(request, "sequence");
+    if (!json_is_integer(v) || json_integer_value(v) <= 0) return 0;
+    *sequence = json_integer_value(v);
+    v = json_object_get(request, "sent_at");
+    if (!json_is_string(v) || !valid_utc_timestamp(json_string_value(v))) return 0;
+    if (!json_is_null(json_object_get(request, "correlation_id"))) return 0;
+    return json_is_object(json_object_get(request, "payload"));
+}
+static int valid_stop_payload(json_t *payload,const char **attempt) {
+    if (!json_is_object(payload) || json_object_size(payload) != 2) return 0;
+    json_t *version = json_object_get(payload, "stop_version");
+    json_t *id = json_object_get(payload, "lifecycle_attempt_id");
+    if (!json_is_integer(version) || json_integer_value(version) != 1 ||
+        !json_is_string(id) || !valid_uuid(json_string_value(id))) return 0;
+    *attempt = json_string_value(id);
+    return 1;
+}
 static int contains_secret_key(json_t *v) {
     if (json_is_object(v)) {
         const char *k; json_t *child;
@@ -209,6 +269,12 @@ static int enqueue_event(worker_t *w,const char *kind,json_t *payload) {
     snprintf(node->kind, sizeof(node->kind), "%s", kind);
     node->payload=payload; node->bytes=bytes;
     pthread_mutex_lock(&w->queue_lock);
+    if (w->stopping) {
+        pthread_mutex_unlock(&w->queue_lock);
+        json_decref(payload);
+        free(node);
+        return 0;
+    }
     if(w->queue_count>=EVENT_CAP||bytes>MAX_FRAME||w->queue_bytes+bytes>QUEUE_BYTES_CAP) {
         w->fatal=1; pthread_cond_signal(&w->queue_cond); pthread_mutex_unlock(&w->queue_lock);
         json_decref(payload); free(node); return 0;
@@ -386,6 +452,26 @@ static void close_client(worker_t *w) {
     }
     set_connected(w,0);
 }
+static int stop_event_writer(worker_t *w) {
+    pthread_mutex_lock(&w->queue_lock);
+    w->stopping = 1;
+    pthread_cond_broadcast(&w->queue_cond);
+    pthread_mutex_unlock(&w->queue_lock);
+
+    /* Stop callbacks first; the writer then drains already-admitted volatile events. */
+    close_client(w);
+#ifdef _WIN32
+    if (w->writer_started) {
+        if (WaitForSingleObject(w->writer_thread, INFINITE) != WAIT_OBJECT_0) return 0;
+        CloseHandle(w->writer_thread);
+        w->writer_thread = NULL;
+    }
+#else
+    if (w->writer_started && pthread_join(w->writer_thread, NULL) != 0) return 0;
+#endif
+    w->writer_started = 0;
+    return 1;
+}
 static int configure(worker_t *w,json_t *p) {
     const char *host=js(p,"host"),*cid=js(p,"client_id"),*version=js(p,"mqtt_version");
     const char *ca_file=js(p,"tls_ca_file");
@@ -462,9 +548,9 @@ static int valid_heartbeat_nonce(json_t *nonce) {
 }
 static int process(worker_t *w,json_t *r,int *quit) {
     const char *kind=js(r,"kind"),*contract=js(r,"contract");
-    json_int_t version,seq; json_t *p=json_object_get(r,"payload");
-    if(!kind||!contract||strcmp(contract,"avic.driver.ipc")||!ji(r,"version",&version)||version!=1
-       ||!ji(r,"sequence",&seq)||seq<=0||!json_is_object(p)||!valid_uuid(js(r,"message_id")))return 0;
+    json_int_t seq; json_t *p=json_object_get(r,"payload");
+    if(!kind||!contract||strcmp(contract,"avic.driver.ipc")||
+       !validate_v1_request(r,&seq)||!json_is_object(p))return 0;
     if(!w->initialized){if(strcmp(kind,"initialize")||!scope_init(w,r))return 0;w->initialized=1;}
     else if(!scope_check(w,r))return 0;
     if ((uint64_t)seq <= w->incoming_sequence) { return 0; }
@@ -509,11 +595,17 @@ static int process(worker_t *w,json_t *r,int *quit) {
             }
         }
     } else if(!strcmp(kind,"stop")) {
-        w->started=0;close_client(w);reply="status";out=json_pack("{s:s,s:b}","state","STOPPED","write_supported",0);
+        const char *attempt = NULL;
+        if (!valid_stop_payload(p, &attempt)) return 0;
+        w->started = 0;
+        if (!stop_event_writer(w)) return 0;
+        reply = "stop_ack";
+        out = json_pack("{s:i,s:s}", "stop_version", 1, "lifecycle_attempt_id", attempt);
+        *quit = 1;
     } else if(!strcmp(kind,"get_status")) {
         reply="status";out=json_pack("{s:s,s:b,s:b,s:b}","state",w->started?"RUNNING":"STOPPED","configured",w->configured,"connected",get_connected(w),"write_supported",0);
     } else if(!strcmp(kind,"shutdown")) {
-        w->started=0;close_client(w);reply="status";*quit=1;out=json_pack("{s:s,s:b}","state","STOPPED","shutdown",1);
+        out = err_payload("STOP_ACK_REQUIRED", "Use correlated STOP v1; shutdown is not a supported lifecycle command");
     } else if(!strcmp(kind,"write")||!strcmp(kind,"publish"))out=err_payload("WRITE_DISABLED","MQTT publish is disabled in AVIC read-only Worker v1");
     else out=err_payload("UNKNOWN_COMMAND","Unsupported MQTT C Worker command");
     if (!out) { return 0; }
