@@ -11,6 +11,9 @@
 #[path = "ingress_journal.rs"]
 pub mod ingress_journal;
 
+#[path = "ingress_journal_store.rs"]
+pub mod ingress_journal_store;
+
 use serde_json::Value;
 use std::collections::BTreeMap;
 
