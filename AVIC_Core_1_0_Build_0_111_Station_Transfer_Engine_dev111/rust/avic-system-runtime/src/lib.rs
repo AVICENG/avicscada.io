@@ -2821,7 +2821,7 @@ mod tests {
         }
     }
 
-    fn stop_ack_fixture_spec(id: &str, wrong_attempt: bool) -> WorkerSpec {
+    fn stop_ack_fixture_spec(id: &str, wrong_attempt: bool, send_ack: bool) -> WorkerSpec {
         #[cfg(windows)]
         let python = "python";
         #[cfg(not(windows))]
@@ -2848,6 +2848,9 @@ request = json.loads(sys.stdin.buffer.read(length))
 if request.get("kind") != "stop" or request.get("payload", {{}}).get("stop_version") != 1:
     raise SystemExit(22)
 attempt = request["payload"]["lifecycle_attempt_id"]
+if not {send_ack}:
+    time.sleep(10)
+    raise SystemExit(0)
 if {wrong_attempt}:
     attempt = str(uuid.uuid4())
 response = dict(request)
@@ -2864,7 +2867,7 @@ sys.stdout.buffer.write(struct.pack(">I", len(body)) + body)
 sys.stdout.buffer.flush()
 if {wrong_attempt}:
     time.sleep(10)
-"#, wrong_attempt=if wrong_attempt { "True" } else { "False" });
+"#, wrong_attempt=if wrong_attempt { "True" } else { "False" }, send_ack=if send_ack { "True" } else { "False" });
         let mut spec = fixture_spec(id, true);
         spec.executable = executable;
         spec.args = vec!["-c".into(), script.into()];
@@ -2884,7 +2887,7 @@ if {wrong_attempt}:
     #[test]
     fn supervisor_stop_waits_for_exact_correlated_ack_and_process_reap() {
         let mut supervisor = WorkerSupervisor::new();
-        supervisor.start(stop_ack_fixture_spec("stop-ack-valid", false)).unwrap();
+        supervisor.start(stop_ack_fixture_spec("stop-ack-valid", false, true)).unwrap();
         prepare_worker_for_stop_test(&mut supervisor, "stop-ack-valid");
         let (status, outcome) = supervisor.stop_with_outcome("stop-ack-valid").unwrap();
         assert_eq!(status.state, WorkerState::Stopped);
@@ -2898,7 +2901,7 @@ if {wrong_attempt}:
     #[test]
     fn supervisor_stop_rejects_mismatched_lifecycle_attempt_and_records_forced_outcome() {
         let mut supervisor = WorkerSupervisor::new();
-        supervisor.start(stop_ack_fixture_spec("stop-ack-invalid", true)).unwrap();
+        supervisor.start(stop_ack_fixture_spec("stop-ack-invalid", true, true)).unwrap();
         prepare_worker_for_stop_test(&mut supervisor, "stop-ack-invalid");
         let started = Instant::now();
         let (status, outcome) = supervisor.stop_with_outcome("stop-ack-invalid").unwrap();
@@ -2928,6 +2931,21 @@ if {wrong_attempt}:
         assert!(started.elapsed() >= DEFAULT_STOP_GRACE);
         assert!(started.elapsed() < DEFAULT_STOP_GRACE + DEFAULT_STOP_REAP_TIMEOUT + Duration::from_secs(2));
         assert_eq!(outcome, WorkerStopOutcome::GracefulTimeoutForced);
+    }
+
+    #[test]
+    fn supervisor_stop_lost_ack_waits_for_grace_then_forces_and_reaps() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(stop_ack_fixture_spec("stop-ack-lost", false, false)).unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-ack-lost");
+        let started = Instant::now();
+        let (status, outcome) = supervisor.stop_with_outcome("stop-ack-lost").unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(outcome, WorkerStopOutcome::GracefulTimeoutForced);
+        assert!(elapsed >= DEFAULT_STOP_GRACE.saturating_sub(Duration::from_millis(100)));
+        assert!(elapsed < DEFAULT_STOP_GRACE + DEFAULT_STOP_REAP_TIMEOUT + Duration::from_secs(2));
+        assert!(supervisor.workers["stop-ack-lost"].last_exit.is_some());
     }
 
     #[test]
