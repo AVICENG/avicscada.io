@@ -36,11 +36,15 @@ jobs:
 
           adr_path = Path("docs/architecture/ADR_PROTOCOL_DRIVERS_C_WORKERS_ONLY_RU.md")
           runtime_adr_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md")
+          data_plane_adr_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/WORKER_DATA_PLANE_V1_RU.md")
           if not adr_path.is_file():
               print(f"Normative C-only driver ADR is missing: {adr_path}")
               sys.exit(1)
           if not runtime_adr_path.is_file():
               print(f"Runtime architecture ADR is missing: {runtime_adr_path}")
+              sys.exit(1)
+          if not data_plane_adr_path.is_file():
+              print(f"Worker Data Plane contract is missing: {data_plane_adr_path}")
               sys.exit(1)
 
           next_wave_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/C_ONLY_DRIVER_NEXT_WAVE_DEV353_RU.md")
@@ -50,6 +54,13 @@ jobs:
 
           adr = adr_path.read_text(encoding="utf-8")
           runtime_adr = runtime_adr_path.read_text(encoding="utf-8")
+          data_plane_adr = data_plane_adr_path.read_text(encoding="utf-8")
+          if "KNXnet/IP — C Worker" not in data_plane_adr or "не может быть fallback" not in data_plane_adr:
+              print("Worker Data Plane must enforce KNX as a C Worker with no Python/xknx fallback")
+              sys.exit(1)
+          if "KNX Python Adapter Host" in data_plane_adr or "KNX/xknx — единственное исключение по языку" in data_plane_adr:
+              print("Obsolete KNX Python exception remains in Worker Data Plane policy")
+              sys.exit(1)
           next_wave = next_wave_path.read_text(encoding="utf-8")
           required_next_wave_ids = [
               "modbus-tcp", "modbus-rtu", "bacnet-ip", "bacnet-mstp",
