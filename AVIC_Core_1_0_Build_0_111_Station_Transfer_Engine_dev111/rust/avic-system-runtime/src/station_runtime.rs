@@ -1353,6 +1353,32 @@ mod tests {
         payload
     }
 
+    fn assert_runtime_reply(
+        runtime: &StationRuntime,
+        session_id: &str,
+        frame: &[u8],
+        now_monotonic_ns: u64,
+        expected_type: ControlMessageType,
+        expected_correlation_id: [u8; 16],
+        expected_sequence: u64,
+    ) {
+        let key = runtime
+            .control_session_keys
+            .get(session_id)
+            .or_else(|| {
+                runtime
+                    .revoked_control_tombstones
+                    .get(session_id)
+                    .map(|tombstone| &tombstone.key)
+            })
+            .unwrap();
+        let reply =
+            ControlEnvelope::decode_authenticated(frame, key, now_monotonic_ns).unwrap();
+        assert_eq!(reply.message_type, expected_type);
+        assert_eq!(reply.correlation_id, expected_correlation_id);
+        assert_eq!(reply.sequence, expected_sequence);
+    }
+
     #[test]
     fn authenticated_supervisor_control_dispatch_runs_fenced_binding_lifecycle() {
         use crate::control_sync::BindingState;
@@ -1374,11 +1400,23 @@ mod tests {
             [0x33; 32],
             runtime.control_session_keys.get(session_id).unwrap(),
         );
-        assert_eq!(
-            runtime
-                .apply_supervisor_control_frame(session_id, &prepare, 100)
-                .unwrap(),
-            RuntimeControlOutcome::BindingPrepared
+        let (prepare_outcome, prepare_reply) = runtime
+            .apply_supervisor_control_frame_with_reply(
+                session_id,
+                &prepare,
+                100,
+                1_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(prepare_outcome, RuntimeControlOutcome::BindingPrepared);
+        assert_runtime_reply(
+            &runtime,
+            session_id,
+            &prepare_reply,
+            100_000_000,
+            ControlMessageType::BindingPrepared,
+            [1u8; 16],
+            1,
         );
         assert_eq!(
             runtime
@@ -1403,11 +1441,23 @@ mod tests {
             [0x33; 32],
             runtime.control_session_keys.get(session_id).unwrap(),
         );
-        assert_eq!(
-            runtime
-                .apply_supervisor_control_frame(session_id, &worker_ready, 101)
-                .unwrap(),
-            RuntimeControlOutcome::WorkerReady
+        let (ready_outcome, ready_reply) = runtime
+            .apply_supervisor_control_frame_with_reply(
+                session_id,
+                &worker_ready,
+                101,
+                1_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(ready_outcome, RuntimeControlOutcome::WorkerReady);
+        assert_runtime_reply(
+            &runtime,
+            session_id,
+            &ready_reply,
+            101_000_000,
+            ControlMessageType::WorkerReadyAccepted,
+            [2u8; 16],
+            2,
         );
         assert_eq!(
             runtime
@@ -1426,11 +1476,23 @@ mod tests {
             [0x33; 32],
             runtime.control_session_keys.get(session_id).unwrap(),
         );
-        assert_eq!(
-            runtime
-                .apply_supervisor_control_frame(session_id, &activate, 102)
-                .unwrap(),
-            RuntimeControlOutcome::BindingActive
+        let (active_outcome, active_reply) = runtime
+            .apply_supervisor_control_frame_with_reply(
+                session_id,
+                &activate,
+                102,
+                1_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(active_outcome, RuntimeControlOutcome::BindingActive);
+        assert_runtime_reply(
+            &runtime,
+            session_id,
+            &active_reply,
+            102_000_000,
+            ControlMessageType::BindingActive,
+            [3u8; 16],
+            3,
         );
         assert_eq!(
             runtime
@@ -1449,11 +1511,23 @@ mod tests {
             [0x33; 32],
             runtime.control_session_keys.get(session_id).unwrap(),
         );
-        assert_eq!(
-            runtime
-                .apply_supervisor_control_frame(session_id, &renew, 200)
-                .unwrap(),
-            RuntimeControlOutcome::LeaseRenewed
+        let (renew_outcome, renew_reply) = runtime
+            .apply_supervisor_control_frame_with_reply(
+                session_id,
+                &renew,
+                200,
+                1_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(renew_outcome, RuntimeControlOutcome::LeaseRenewed);
+        assert_runtime_reply(
+            &runtime,
+            session_id,
+            &renew_reply,
+            200_000_000,
+            ControlMessageType::LeaseRenewed,
+            [4u8; 16],
+            4,
         );
 
         let revoke = control_frame(
@@ -1464,11 +1538,23 @@ mod tests {
             [0x33; 32],
             runtime.control_session_keys.get(session_id).unwrap(),
         );
-        assert_eq!(
-            runtime
-                .apply_supervisor_control_frame(session_id, &revoke, 201)
-                .unwrap(),
-            RuntimeControlOutcome::BindingRevoking
+        let (revoke_outcome, revoke_reply) = runtime
+            .apply_supervisor_control_frame_with_reply(
+                session_id,
+                &revoke,
+                201,
+                1_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(revoke_outcome, RuntimeControlOutcome::BindingRevoking);
+        assert_runtime_reply(
+            &runtime,
+            session_id,
+            &revoke_reply,
+            201_000_000,
+            ControlMessageType::BindingRevoking,
+            [5u8; 16],
+            5,
         );
         assert_eq!(
             runtime
@@ -1502,7 +1588,7 @@ mod tests {
                 .unwrap();
         assert_eq!(decoded_reply.message_type, ControlMessageType::BindingRevoked);
         assert_eq!(decoded_reply.correlation_id, [6u8; 16]);
-        assert_eq!(decoded_reply.sequence, 1);
+        assert_eq!(decoded_reply.sequence, 6);
         assert_eq!(
             runtime
                 .control_bindings
