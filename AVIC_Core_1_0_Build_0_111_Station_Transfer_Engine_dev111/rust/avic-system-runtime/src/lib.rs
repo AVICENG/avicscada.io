@@ -51,6 +51,7 @@ use lifecycle::{
 };
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
 use crate::control_sync::ProcessIdentity;
+use crate::worker_stop::{build_stop_request, StopAckExpectation};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
@@ -284,7 +285,7 @@ pub enum WorkerState {
 
 /// Observable outcome of the most recent operator-requested Worker stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WorkerStopOutcome {
+pub enum SupervisorStopOutcome {
     /// Correlated STOPPED/shutdown ACK received and the original process exited.
     GracefulAckAndExit,
     /// No valid ACK or no exit before the monotonic grace deadline; containment was terminated.
@@ -321,52 +322,23 @@ pub struct WorkerRuntimeBinding {
     pub lifecycle_state: WorkerLifecycleState,
 }
 
-/// Immutable stop authority captured by the Supervisor before sending STOP.
+/// Supervisor-owned lifecycle attempt bound to the process handle and STOP_ACK contract.
 #[derive(Clone, Debug)]
-struct WorkerStopRequest {
-    worker_id: String,
-    generation: u64,
-    stop_correlation_id: String,
+struct SupervisorStopRequest {
+    expectation: StopAckExpectation,
     process_identity: ProcessIdentity,
     stop_grace_deadline: Instant,
 }
 
-/// Parsed acknowledgement data. Process identity is never accepted from Worker
-/// payload; validation receives the identity measured by the Supervisor.
-#[derive(Clone, Debug)]
-struct WorkerStopAck {
-    kind: String,
-    worker_id: String,
-    generation: u64,
-    stop_correlation_id: Option<String>,
-    state: Option<String>,
-    shutdown: Option<bool>,
-}
-
-impl WorkerStopAck {
-    fn from_envelope(envelope: &IpcEnvelope) -> Self {
-        Self {
-            kind: envelope.kind.clone(),
-            worker_id: envelope.worker_id.clone(),
-            generation: envelope.generation,
-            stop_correlation_id: envelope.correlation_id.clone(),
-            state: envelope.payload.get("state").and_then(serde_json::Value::as_str).map(str::to_owned),
-            shutdown: envelope.payload.get("shutdown").and_then(serde_json::Value::as_bool),
-        }
-    }
-
+impl SupervisorStopRequest {
     fn validate_stop_ack_identity(
         &self,
-        request: &WorkerStopRequest,
+        scope: &WorkerScope,
+        envelope: &IpcEnvelope,
         observed_process_identity: &ProcessIdentity,
     ) -> bool {
-        self.kind == "status"
-            && self.worker_id == request.worker_id
-            && self.generation == request.generation
-            && self.stop_correlation_id.as_deref() == Some(request.stop_correlation_id.as_str())
-            && self.state.as_deref() == Some("STOPPED")
-            && self.shutdown == Some(true)
-            && observed_process_identity == &request.process_identity
+        self.expectation.validate(scope, envelope).is_ok()
+            && observed_process_identity == &self.process_identity
     }
 }
 
@@ -443,7 +415,7 @@ struct ManagedWorker {
     heartbeat_nonce: Option<String>,
     next_heartbeat_at: Option<Instant>,
     last_heartbeat_ack_at: Option<Instant>,
-    last_stop_outcome: Option<WorkerStopOutcome>,
+    last_stop_outcome: Option<SupervisorStopOutcome>,
 }
 
 impl ManagedWorker {
@@ -961,17 +933,18 @@ impl ManagedWorker {
 
     fn await_stop_ack(
         &mut self,
-        request: &WorkerStopRequest,
-    ) -> Result<Option<WorkerStopAck>, SupervisorError> {
+        request: &SupervisorStopRequest,
+    ) -> Result<Option<IpcEnvelope>, SupervisorError> {
         let mut deferred = VecDeque::new();
         let mut deferred_bytes = 0usize;
         loop {
             while let Some(frame) = self.take_dispatched_frame() {
                 let envelope = IpcEnvelope::parse(&frame).map_err(SupervisorError::Ipc)?;
-                if envelope.correlation_id.as_deref() == Some(request.stop_correlation_id.as_str()) {
-                    let ack = WorkerStopAck::from_envelope(&envelope);
+                if envelope.correlation_id.as_deref()
+                    == Some(request.expectation.correlation_id.as_str())
+                {
                     self.restore_deferred_inbound(deferred);
-                    return Ok(Some(ack));
+                    return Ok(Some(envelope));
                 }
                 deferred_bytes = deferred_bytes.saturating_add(frame.len());
                 deferred.push_back(frame);
@@ -1020,7 +993,7 @@ impl ManagedWorker {
         Ok(exit)
     }
 
-    fn force_stop(&mut self, outcome: WorkerStopOutcome) -> Result<(), SupervisorError> {
+    fn force_stop(&mut self, outcome: SupervisorStopOutcome) -> Result<(), SupervisorError> {
         if self.stopped {
             self.last_stop_outcome = Some(outcome);
             return Ok(());
@@ -1270,6 +1243,19 @@ impl ManagedWorker {
             self.last_exit,
         ))
     }
+}
+
+fn random_uuid() -> Result<String, SupervisorError> {
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes)
+        .map_err(|error| SupervisorError::Ipc(format!("CSPRNG UUID generation failed: {error}")))?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Ok(format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    ))
 }
 
 fn deterministic_uuid(seed: &str) -> String {
@@ -1718,7 +1704,7 @@ impl WorkerSupervisor {
         if startup_enabled {
             if let Err(error) = self.advance_worker_startup(&id) {
                 if let Some(mut worker) = self.workers.remove(&id) {
-                    let _ = worker.force_stop(WorkerStopOutcome::ForcedBeforeReady);
+                    let _ = worker.force_stop(SupervisorStopOutcome::ForcedBeforeReady);
                 }
                 return Err(error);
             }
@@ -1826,7 +1812,7 @@ impl WorkerSupervisor {
             let exit = worker.child.try_wait().map_err(SupervisorError::Wait)?;
             if exit.is_some() {
                 worker.last_exit = exit;
-                worker.force_stop(WorkerStopOutcome::AlreadyExited)?;
+                worker.force_stop(SupervisorStopOutcome::AlreadyExited)?;
                 return Ok(status_from(
                     id, WorkerState::Stopped, None, worker.restart_count, worker.last_exit,
                 ));
@@ -1862,28 +1848,22 @@ impl WorkerSupervisor {
             let identity = process_identity.ok_or_else(|| {
                 SupervisorError::HandshakeRejected("READY Worker process identity is unavailable".to_owned())
             })?;
-            let stop_correlation_id = deterministic_uuid(&format!(
-                "worker-stop:{}:{}:{}:{}:{}:{}",
-                id, generation, sequence, identity.pid, identity.start_token, identity.executable_sha256
-            ));
-            let stop_request = WorkerStopRequest {
-                worker_id: scope.worker_id.clone(),
+            let message_id = random_uuid()?;
+            let lifecycle_attempt_id = random_uuid()?;
+            let (body, expectation) = build_stop_request(
+                &scope,
                 generation,
-                stop_correlation_id: stop_correlation_id.clone(),
+                sequence,
+                &message_id,
+                &lifecycle_attempt_id,
+                &utc_rfc3339_now(),
+            )
+            .map_err(SupervisorError::Ipc)?;
+            let stop_request = SupervisorStopRequest {
+                expectation,
                 process_identity: identity.clone(),
                 stop_grace_deadline: deadline,
             };
-            let envelope = serde_json::json!({
-                "contract":"avic.driver.ipc", "version":1, "message_id":stop_correlation_id,
-                "kind":"shutdown", "installation_id":scope.installation_id,
-                "project_id":scope.project_id, "station_id":scope.station_id,
-                "driver_instance_id":scope.driver_instance_id, "worker_id":scope.worker_id,
-                "generation":generation, "sequence":sequence, "sent_at":utc_rfc3339_now(),
-                "correlation_id":null, "payload":{"shutdown_version":1}
-            });
-            let body = serde_json::to_vec(&envelope).map_err(|error| {
-                SupervisorError::Ipc(format!("STOP request serialization failed: {error}"))
-            })?;
             match self.enqueue_frame(id, &body, STOP_GRACE_TIMEOUT) {
                 Ok(receipt) => match receipt.result.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                     Ok(Ok(())) => {
@@ -1899,7 +1879,11 @@ impl WorkerSupervisor {
                                         None => worker.child.process_identity().ok(),
                                     };
                                     ack_valid = observed_identity.as_ref().is_some_and(|observed| {
-                                        ack.validate_stop_ack_identity(&stop_request, observed)
+                                        stop_request.validate_stop_ack_identity(
+                                            &scope,
+                                            &ack,
+                                            observed,
+                                        )
                                     });
                                 }
                                 Ok(None) => {}
@@ -1927,24 +1911,24 @@ impl WorkerSupervisor {
         let deadline_forced = force_terminate_after_deadline(Instant::now(), deadline, process_exited);
         if ack_valid && exited_within_grace {
             worker.last_exit = worker.child.try_wait().map_err(SupervisorError::Wait)?;
-            worker.force_stop(WorkerStopOutcome::GracefulAckAndExit)?;
+            worker.force_stop(SupervisorStopOutcome::GracefulAckAndExit)?;
         } else {
             let outcome = if protocol_violation {
-                WorkerStopOutcome::ForcedOnProtocolViolation
+                SupervisorStopOutcome::ForcedOnProtocolViolation
             } else if process_exited {
                 if ack_valid {
-                    WorkerStopOutcome::ExitedAfterDeadline
+                    SupervisorStopOutcome::ExitedAfterDeadline
                 } else if ready {
-                    WorkerStopOutcome::ExitedWithoutAck
+                    SupervisorStopOutcome::ExitedWithoutAck
                 } else {
-                    WorkerStopOutcome::AlreadyExited
+                    SupervisorStopOutcome::AlreadyExited
                 }
             } else if !ready {
-                WorkerStopOutcome::ForcedBeforeReady
+                SupervisorStopOutcome::ForcedBeforeReady
             } else if deadline_forced {
-                WorkerStopOutcome::ForcedAfterDeadline
+                SupervisorStopOutcome::ForcedAfterDeadline
             } else {
-                WorkerStopOutcome::ForcedAfterDeadline
+                SupervisorStopOutcome::ForcedAfterDeadline
             };
             worker.force_stop(outcome)?;
         }
@@ -1962,7 +1946,7 @@ impl WorkerSupervisor {
         ))
     }
 
-    pub fn stop_outcome(&self, id: &str) -> Result<Option<WorkerStopOutcome>, SupervisorError> {
+    pub fn stop_outcome(&self, id: &str) -> Result<Option<SupervisorStopOutcome>, SupervisorError> {
         self.workers
             .get(id)
             .map(|worker| worker.last_stop_outcome)
@@ -2526,7 +2510,7 @@ impl Default for WorkerSupervisor {
 impl Drop for WorkerSupervisor {
     fn drop(&mut self) {
         for worker in self.workers.values_mut() {
-            let _ = worker.force_stop(WorkerStopOutcome::ForcedBeforeReady);
+            let _ = worker.force_stop(SupervisorStopOutcome::ForcedBeforeReady);
         }
     }
 }
@@ -3884,7 +3868,7 @@ mod tests {
         assert_eq!(status.state, WorkerState::Stopped);
         let worker = supervisor.workers.get("stop-reap").unwrap();
         assert!(worker.last_exit.is_some());
-        assert_eq!(worker.last_stop_outcome, Some(WorkerStopOutcome::ForcedAfterDeadline));
+        assert_eq!(worker.last_stop_outcome, Some(SupervisorStopOutcome::ForcedAfterDeadline));
         assert_eq!(original.pid, worker.child.id());
         assert!(worker.child.try_wait().unwrap().is_some());
     }
@@ -3903,7 +3887,7 @@ mod tests {
         assert!(started.elapsed() < STOP_GRACE_TIMEOUT + Duration::from_secs(2));
         assert_eq!(
             supervisor.stop_outcome("stop-ack-lost").unwrap(),
-            Some(WorkerStopOutcome::ForcedAfterDeadline)
+            Some(SupervisorStopOutcome::ForcedAfterDeadline)
         );
     }
 
