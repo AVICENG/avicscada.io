@@ -23,7 +23,10 @@ impl ProcessIdentity {
             return Err(ControlSyncError::InvalidProcessIdentity);
         }
         if self.executable_sha256.len() != 64
-            || !self.executable_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            || !self
+                .executable_sha256
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit())
         {
             return Err(ControlSyncError::InvalidProcessIdentity);
         }
@@ -95,14 +98,26 @@ pub struct BindingSnapshot {
 pub enum ControlSyncError {
     InvalidDescriptor,
     InvalidProcessIdentity,
-    StaleControlRevision { current: u64, received: u64 },
-    EpochMustIncrease { current: u64, received: u64 },
+    StaleControlRevision {
+        current: u64,
+        received: u64,
+    },
+    EpochMustIncrease {
+        current: u64,
+        received: u64,
+    },
     DriverInstanceBusy(String),
     UnknownSession(String),
-    InvalidTransition { state: BindingState, operation: &'static str },
+    InvalidTransition {
+        state: BindingState,
+        operation: &'static str,
+    },
     ProcessIdentityMismatch,
     LeaseExpired,
-    LeaseRevisionMustIncrease { current: u64, received: u64 },
+    LeaseRevisionMustIncrease {
+        current: u64,
+        received: u64,
+    },
     ArithmeticOverflow,
 }
 
@@ -132,12 +147,18 @@ impl ControlBindingRegistry {
                 received: descriptor.control_revision,
             });
         }
-        if self.bindings_by_session.contains_key(&descriptor.session_id) {
+        if self
+            .bindings_by_session
+            .contains_key(&descriptor.session_id)
+        {
             return Err(ControlSyncError::DriverInstanceBusy(
                 descriptor.driver_instance_id,
             ));
         }
-        if self.owner_by_driver.contains_key(&descriptor.driver_instance_id) {
+        if self
+            .owner_by_driver
+            .contains_key(&descriptor.driver_instance_id)
+        {
             return Err(ControlSyncError::DriverInstanceBusy(
                 descriptor.driver_instance_id,
             ));
@@ -549,7 +570,10 @@ mod tests {
                 operation: "renew_lease"
             })
         ));
-        assert_eq!(registry.snapshot("s1").unwrap().state, BindingState::Expired);
+        assert_eq!(
+            registry.snapshot("s1").unwrap().state,
+            BindingState::Expired
+        );
     }
 
     #[test]
