@@ -487,3 +487,7 @@ PR не может пройти Architecture Gate, если обязательн
 - Generation Warm-up/Dependency Readiness: **SPECIFIED**, implementation/acceptance pending.
 
 Ни один из этих пунктов не объявляется реализованным данным ADR change. Production enablement остаётся запрещённым до соответствующих implementation and acceptance gates.
+
+SNMP также реализуется как отдельный C Worker.
+Python остаётся Engineering Plane и не запускает протокольные драйверы.
+SNMPv1/v2c read-only polling — первый функциональный этап; SNMPv3 USM authPriv обязателен как целевой security этап. SET запрещён до Command Engine integration. Trap/Inform требуют отдельной durable event receipt policy.
