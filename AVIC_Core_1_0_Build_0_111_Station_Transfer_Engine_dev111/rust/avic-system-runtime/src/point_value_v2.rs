@@ -273,7 +273,11 @@ impl CanonicalPointValueV2 {
         if !valid_identifier(&self.point_class_version, 64) {
             return Err(CanonicalPointValueV2Error::InvalidPointClassVersion);
         }
-        if self.source_status.as_ref().is_some_and(|status| !valid_status(status)) {
+        if self
+            .source_status
+            .as_ref()
+            .is_some_and(|status| !valid_status(status))
+        {
             return Err(CanonicalPointValueV2Error::InvalidSourceStatus);
         }
         if !timestamp_metadata_matches(
