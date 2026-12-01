@@ -305,7 +305,7 @@ impl WorkerUdsEndpoint {
 
     /// Legacy unbound ingress. Do not use for production Worker admission;
     /// production endpoints must call receive_and_enqueue_trusted.
-    #[deprecated(note = "use receive_and_enqueue_trusted with a Station-issued binding")]
+    #[cfg(test)]
     pub fn receive_and_enqueue(
         &self,
         hub: &mut WorkerIngressHub,
