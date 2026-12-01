@@ -219,7 +219,11 @@ static int validate_v1_request(json_t *request, json_int_t *sequence)
 static int copy_scope(worker_t *worker, json_t *request)
 {
     json_int_t generation;
-    if (!copystr(worker->installation_id, sizeof(worker->installation_id), request, "installation_id") ||
+    json_t *payload = json_object_get(request, "payload");
+    if (!json_is_object(payload) || json_object_size(payload) != 2 ||
+        !json_object_get(payload, "handshake_version") ||
+        !json_object_get(payload, "driver_id") ||
+        !copystr(worker->installation_id, sizeof(worker->installation_id), request, "installation_id") ||
         !copystr(worker->project_id, sizeof(worker->project_id), request, "project_id") ||
         !copystr(worker->station_id, sizeof(worker->station_id), request, "station_id") ||
         !copystr(worker->driver_instance_id, sizeof(worker->driver_instance_id), request, "driver_instance_id") ||
