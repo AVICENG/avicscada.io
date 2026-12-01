@@ -773,7 +773,7 @@ jobs:
               force_pos = stop_body.find("force_terminate_and_reap(")
               if min(request_pos, send_pos, receive_pos, validate_pos, identity_before, identity_after, exit_pos, force_pos) < 0:
                   missing_runtime_source.append("lib.rs: STOP must build request, verify process identity, send/receive/validate ACK, reverify identity, wait exit and force/reap")
-              elif not (identity_before < request_pos < send_pos < receive_pos < validate_pos < identity_after < exit_pos < force_pos):
+              elif not (request_pos < identity_before < send_pos < receive_pos < validate_pos < identity_after < exit_pos < force_pos):
                   missing_runtime_source.append("lib.rs: STOP request/ACK/process-identity/deadline/force-reap ordering is invalid")
               identity_start = supervisor_text.find("fn process_identity_matches(")
               if identity_start < 0:
