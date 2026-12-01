@@ -81,7 +81,7 @@ Worker не получает прямого доступа к Point Runtime, к�
 
 ### 2.4 KNX
 
-KNX остаётся согласованным исключением: Python/xknx driver управляется Python AVIC Core DriverManager. Его lifecycle не принадлежит Rust Supervisor и не смешивается с C Worker process lifecycle. Это не разрешает Python fallback для BACnet, Modbus или других C Worker. При переходе Point Runtime в Rust Station Runtime KNX должен использовать утверждённый DriverManager → Station Runtime IPC ingress; текущий прямой доступ к Python Core Point Runtime является переходным legacy path.
+KNX остаётся согласованным Python/xknx protocol exception, но исполняется в отдельном Python Adapter Host/runner profile, lifecycle которого управляет Rust Supervisor отдельно от Native C Worker Host. Python DriverManager отвечает только за catalog/configuration/inventory, не владеет процессом. Это не разрешает Python fallback для BACnet, Modbus или других C Workers. KNX Adapter Host передаёт telemetry напрямую в Rust Station Runtime по binary bounded authenticated Data Plane; текущий in-process доступ к Python Core Point Runtime является transitional legacy path.
 
 ## 3. Граница доверия и запуск Worker
 

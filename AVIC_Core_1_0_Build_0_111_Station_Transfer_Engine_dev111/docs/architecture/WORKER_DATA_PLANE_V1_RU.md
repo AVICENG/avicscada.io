@@ -86,7 +86,7 @@ ACK подтверждает только атомарное помещение 
 
 ## 8. Обязательная изоляция каналов и проверка каждого драйвера
 
-Общее PointValue schema и общий IPC/Data Plane envelope — это общий контракт, а не одна общая очередь или один общий исполнительный канал для всех драйверов. C Workers используют C SDK; KNX Python DriverManager использует утверждённый bidirectional IPC ingress в Station Runtime и не использует C SDK или C Worker endpoint.
+Общее PointValue schema и общий IPC/Data Plane envelope — это общий контракт, а не одна общая очередь или один общий исполнительный канал для всех драйверов. C Workers используют C SDK; KNX Python Adapter Host использует прямой binary bounded authenticated ingress в Station Runtime, отдельно от C SDK; Python DriverManager не владеет его процессом.
 
 Обязательные правила для каждого Driver Instance / Worker:
 - отдельная аутентифицированная IPC session/channel, привязанная к trusted Worker Registry и OS process identity;
@@ -100,7 +100,7 @@ ACK подтверждает только атомарное помещение 
 
 ### Обязательный Driver Admission Gate — без исключений
 
-Ни один протокольный драйвер (BACnet/IP, Modbus TCP/RTU, MQTT, SNMP, OPC UA, Siemens S7 и любой будущий C-протокол) не допускается к production enablement, пока для его конкретного C Worker не пройдены все проверки. KNX/xknx — единственное исключение по языку: Python driver под управлением Python AVIC Core DriverManager, не часть C SDK и не Rust Supervisor C Worker lifecycle; для него действует отдельная Python acceptance matrix с эквивалентными quality/fault-isolation требованиями:
+Ни один протокольный драйвер (BACnet/IP, Modbus TCP/RTU, MQTT, SNMP, OPC UA, Siemens S7 и любой будущий C-протокол) не допускается к production enablement, пока для его конкретного C Worker не пройдены все проверки. KNX/xknx — единственное исключение по языку: отдельный Python Adapter Host profile под lifecycle Rust Supervisor; не часть C SDK и не Native C Worker Host. Для него действует отдельная Python runner acceptance matrix с эквивалентными quality/fault-isolation требованиями:
 
 1. Registry binding: уникальные Worker ID, Station/Driver Instance binding и source_id; frame identity не считается аутентификацией.
 2. OS isolation: отдельная transport session и проверка OS peer identity / Named Pipe token+ACL.
@@ -409,20 +409,3 @@ Added common transport retry API for Linux UDS and Windows Named Pipe:
 The exact-frame retry is safe with the Host session receipt: a repeated accepted frame with identical Worker ID, generation, sequence, correlation ID and SHA-256 payload fingerprint receives a duplicate ACK without a second ingress enqueue. The receipt remains in-memory and covers only the last telemetry receipt; this is not durable exactly-once across Host restart.
 
 **C tests:** Linux and Windows include a dedicated retry-policy test covering transient retry, backpressure NACK retry, non-retryable NACK, peer identity failure, max-attempt limit and byte-for-byte frame preservation.
-
-
-## Требования ADR 30.11.2026 — эксплуатационная детализация
-
-### KNX/Python exception
-KNX не использует C SDK и не входит в C Worker lifecycle. Python DriverManager остаётся единственным process owner KNX, но передаёт telemetry в Station Runtime только через асинхронный bounded IPC ingress. Receive loop не блокируется Point Runtime/FBD; queue item/byte/rate limits, deadline, backpressure, overflow diagnostics, Generation/sequence/source/quality validation обязательны. GIL/GC pause, flood, xknx reconnect и зависание не должны задерживать FBD или соседние Worker lanes. Прямой in-process вызов `core.point_runtime` — только legacy до завершения миграции.
-
-### Fencing
-Каждый frame/session обязан быть связан с Station ID, Worker ID, Driver Instance, OS process identity, Artifact ID, Generation, monotonic Epoch, session ID и sequence. PID без process identity + epoch недостаточен. Station Runtime отклоняет stale session/generation/epoch. При restart/takeover сначала отзывается authority старой session и завершается старый process tree, затем разрешается новая session. Для команд действуют Command Engine lease/epoch/deadline и запрет автоматического replay при неизвестном исходе. Устройство без remote fencing support может исполнить уже отправленный пакет; в таком случае обязательны transport close, OUTCOME_UNKNOWN, независимый physical readback и reconciliation. Абсолютная защита от уже отправленного пакета не заявляется.
-
-### Бинарный bounded hot path
-JSON/text serialization запрещены на высокочастотном Data Plane. Wire contract — бинарный, версионированный, ABI-independent, с explicit endian, fixed header, строгими length/reserved checks и bounded payload. Linux UDS и Windows Named Pipes — локальные transport adapters; Shared Memory/ring buffer допустим только после доказательства atomics/memory ordering, ownership, ACL, crash recovery и backpressure. Zero-copy/FlatBuffers — только после benchmark; не считается уже реализованным. Per-Worker lanes + Station ceiling + fairness обязательны.
-
-### FBD state migration
-Artifact manifest должен содержать stable Block ID, block type, runtime/state-schema version и явную policy PRESERVE_COMPATIBLE / MIGRATE / RESET_DECLARED. Activation переносит snapshot на commit barrier только по совместимой схеме или детерминированному мигратору. Таймеры, интеграторы, PID, latch и edge-trigger не сбрасываются и не переносятся молча. Если обязательная миграция невозможна — activate отклоняется, активная Generation сохраняется. Rollback не переигрывает физические команды/side effects.
-
-Эти требования являются acceptance gates для production. Наличие framing/codec/transport slice не доказывает, что все они реализованы.

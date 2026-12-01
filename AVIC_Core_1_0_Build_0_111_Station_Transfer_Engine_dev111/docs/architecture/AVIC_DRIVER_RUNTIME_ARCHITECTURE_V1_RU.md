@@ -6,10 +6,10 @@
 
 ## 1. Выбранная архитектура
 
-AVIC использует обязательную архитектуру C-only для всех протокольных драйверов. Единственное исключение — KNX, для которого используется Python/xknx driver под управлением Python AVIC Core DriverManager; его lifecycle не принадлежит Rust Supervisor и не смешивается с C Worker lifecycle. Python в Core допустим как управляющая оболочка, адаптер IPC, конфигурация и инженерная интеграция; он не реализует сетевой/полевой протокол драйвера. Rust может использоваться как инфраструктурный процессный supervisor/IPC, но не как протокольный движок.
+AVIC использует обязательную архитектуру C-only для всех протокольных драйверов. Единственное исключение — KNX Python/xknx Adapter Host. Его process lifecycle управляется Rust Supervisor через отдельный runner profile, не смешанный с Native C Worker Host; Python DriverManager отвечает только за catalog/configuration/inventory. Python в Core допустим как управляющая оболочка, адаптер IPC, конфигурация и инженерная интеграция; он не реализует сетевой/полевой протокол драйвера. Rust может использоваться как инфраструктурный процессный supervisor/IPC, но не как протокольный движок.
 
 - C — изолированные протокольные Workers для зрелых нативных библиотек и предсказуемого доступа к serial/network API. Приоритет: BACnet/IP на Steve Karg BACnet Stack, Modbus RTU/TCP на libmodbus/текущем C Worker, MQTT на Eclipse Paho C.
-- Python — специализированные интеграции, где зрелая библиотека даёт существенное преимущество. KNX — отдельный Python DriverManager adapter; текущая реализация in-process, отдельный OS process этим решением не утверждается. Тяжёлые и блокирующие операции не выполняются в event loop.
+- Python — специализированные интеграции, где зрелая библиотека даёт существенное преимущество. KNX — отдельный Python/xknx Adapter Host/runner profile под Rust Supervisor lifecycle control. Он не запускается in-process в Python Core; Python DriverManager не является process owner. Тяжёлые и блокирующие операции не выполняются в event loop.
 - Rust — инфраструктура: управление жизненным циклом Worker, IPC, контроль поколений/последовательностей, bounded queues, отказоустойчивое завершение процессов, сетевые сервисы и inter-station communication.
 - AVIC Core Point Runtime — единственный авторитетный владелец текущих значений, качества и времени точек. Ни один Worker и Rust transport cache не создают независимую CVT.
 
@@ -155,7 +155,7 @@ BACnet/IP field protocol реализуется C Worker на Steve Karg BACnet 
 - OPC UA Client/Server — C Worker.
 - Siemens S7 — C Worker.
 - Wired M-Bus, Trend proprietary/vCNC и любые будущие протоколы — C Worker.
-- KNXnet/IP — единственное исключение: Python/xknx driver под Python AVIC Core DriverManager; он не является C Worker и не управляется Rust Supervisor.
+- KNXnet/IP — единственное исключение: Python/xknx Adapter Host под отдельным runner profile Rust Supervisor; он не является Native C Worker и не использует C SDK.
 
 Запрещено:
 - Python/Rust protocol fallback или переключатель engine для любого драйвера, кроме KNX (и KNX допускает только Python).
