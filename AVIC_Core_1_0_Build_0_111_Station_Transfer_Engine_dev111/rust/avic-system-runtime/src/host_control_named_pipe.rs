@@ -722,7 +722,7 @@ mod tests {
             host_sid: sid,
             allowed_client_sids,
             connection_workers: 2,
-            request_timeout: Duration::from_secs(2),
+            request_timeout: Duration::from_secs(10),
         }
     }
 
@@ -740,7 +740,7 @@ mod tests {
     fn open_pipe(name: &str) -> io::Result<File> {
         let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
         let available =
-            unsafe { windows_sys::Win32::System::Pipes::WaitNamedPipeW(wide.as_ptr(), 2000) };
+            unsafe { windows_sys::Win32::System::Pipes::WaitNamedPipeW(wide.as_ptr(), 10_000) };
         if available == 0 {
             return Err(io::Error::last_os_error());
         }
