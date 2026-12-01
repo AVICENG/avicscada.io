@@ -28,6 +28,7 @@ pub mod session_handshake;
 pub mod startup_grace;
 pub mod station_ingress;
 pub mod station_runtime;
+pub mod station_runtime_node;
 pub mod station_control_service;
 #[cfg(target_os = "linux")]
 pub mod station_control_uds;
