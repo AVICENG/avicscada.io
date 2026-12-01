@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::process::Child;
 
@@ -337,6 +338,22 @@ impl WorkerProcess {
         }
     }
 
+    /// Release the retained leader handle only after the caller has
+    /// observed its signaled state. Windows Job accounting does not decrement
+    /// ActiveProcesses until references to terminated process objects are gone.
+    #[cfg(windows)]
+    pub(crate) fn release_process_handle_after_exit(&mut self) {
+        if !self.process_handle.is_null() {
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.process_handle);
+            }
+            self.process_handle = std::ptr::null_mut();
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn release_process_handle_after_exit(&mut self) {}
+
     pub(crate) fn kill(&mut self) -> io::Result<()> {
         #[cfg(unix)]
         {
@@ -363,8 +380,10 @@ impl WorkerProcess {
 #[cfg(windows)]
 impl Drop for WorkerProcess {
     fn drop(&mut self) {
-        unsafe {
-            windows_sys::Win32::Foundation::CloseHandle(self.process_handle);
+        if !self.process_handle.is_null() {
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.process_handle);
+            }
         }
     }
 }
@@ -410,6 +429,93 @@ impl ProcessContainment {
                 Ok(())
             }
         }
+    }
+
+    /// Wait until no process in this containment boundary can execute.
+    /// This is a bounded quiescence check, not a claim that orphaned Unix
+    /// grandchildren have been waitpid-reaped by this Supervisor.
+    pub(crate) fn wait_for_tree_exit_until(&self, deadline: Instant) -> io::Result<bool> {
+        loop {
+            if self.active_process_count()? == 0 {
+                return Ok(true);
+            }
+            // Linux process-group membership can change while SIGKILL is being
+            // delivered. Re-issue it while members remain, closing the fork
+            // race for descendants that were created during the first signal.
+            #[cfg(target_os = "linux")]
+            self.terminate_tree()?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(false);
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(10)));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn active_process_count(&self) -> io::Result<u32> {
+        let mut active = 0u32;
+        for entry in std::fs::read_dir("/proc")? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(pid_text) = name.to_str() else { continue };
+            if !pid_text.bytes().all(|byte| byte.is_ascii_digit()) {
+                continue;
+            }
+            let stat_path = entry.path().join("stat");
+            let stat = match std::fs::read_to_string(&stat_path) {
+                Ok(value) => value,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            let close = stat.rfind(')').ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "malformed Linux process stat during containment reap")
+            })?;
+            let fields: Vec<&str> = stat[close + 1..].split_whitespace().collect();
+            let state = fields.first().copied().unwrap_or("");
+            let process_group = fields.get(2).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "missing Linux process group during containment reap")
+            })?.parse::<i32>().map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "invalid Linux process group during containment reap")
+            })?;
+            if process_group == self.process_group_id && !matches!(state, "Z" | "X" | "x") {
+                active = active.checked_add(1).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "Linux containment process count overflow")
+                })?;
+            }
+        }
+        Ok(active)
+    }
+
+    #[cfg(windows)]
+    fn active_process_count(&self) -> io::Result<u32> {
+        use std::mem::zeroed;
+        use windows_sys::Win32::System::JobObjects::{
+            QueryInformationJobObject, JobObjectBasicAccountingInformation,
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        };
+        let mut accounting: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { zeroed() };
+        let queried = unsafe {
+            QueryInformationJobObject(
+                self.job,
+                JobObjectBasicAccountingInformation,
+                &mut accounting as *mut _ as *mut core::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        if queried == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(accounting.ActiveProcesses)
+    }
+
+    #[cfg(all(unix, not(target_os = "linux")))]
+    fn active_process_count(&self) -> io::Result<u32> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "bounded process-group quiescence is implemented only for Linux and Windows",
+        ))
     }
 
     pub(crate) fn terminate(&self, child: &mut WorkerProcess) -> io::Result<()> {
@@ -1065,7 +1171,10 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let script = format!("sleep 60 & echo $! > '{}' ; wait", pid_file.display());
+        // The leader exits immediately, leaving a descendant in the same
+        // process group. STOP must still terminate that descendant before
+        // the Supervisor releases its retained containment handle.
+        let script = format!("sleep 60 & echo $! > '{}' ; exit 0", pid_file.display());
         let (mut child, containment) = WorkerProcess::spawn(
             Path::new("/bin/sh"),
             &[OsString::from("-c"), OsString::from(script)],
@@ -1086,30 +1195,53 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         };
 
+        let leader_exit = child.wait().unwrap();
+        assert_eq!(leader_exit.code, Some(0), "fixture leader must exit before containment cleanup");
         containment.terminate_tree().unwrap();
-        drop(containment);
-        let _ = child.wait();
-
         let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            let proc_stat = std::fs::read_to_string(format!("/proc/{grandchild_pid}/stat"));
-            let terminated = match proc_stat {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => true,
-                Ok(stat) => stat.split_whitespace().nth(2) == Some("Z"),
-                Err(_) => false,
-            };
-            if terminated {
-                break;
-            }
+        assert!(
+            containment.wait_for_tree_exit_until(deadline).unwrap(),
+            "process group still had an executing member after SIGKILL"
+        );
 
-            assert!(
-                Instant::now() < deadline,
-                "grandchild process {grandchild_pid} survived process-group termination"
-            );
-            thread::sleep(Duration::from_millis(20));
-        }
+        let proc_stat = std::fs::read_to_string(format!("/proc/{grandchild_pid}/stat"));
+        let terminated = match proc_stat {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            Ok(stat) => stat.rfind(')').and_then(|close| stat[close + 1..].split_whitespace().next()) == Some("Z"),
+            Err(_) => false,
+        };
+        assert!(terminated, "grandchild process {grandchild_pid} is still executing");
+        drop(containment);
 
         let _ = std::fs::remove_file(pid_file);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn process_group_quiescence_timeout_is_bounded_and_recoverable() {
+        use std::ffi::OsString;
+        use std::time::{Duration, Instant};
+
+        let (mut child, containment) = WorkerProcess::spawn(
+            Path::new("/bin/sleep"),
+            &[OsString::from("60")],
+        )
+        .unwrap();
+
+        assert!(
+            !containment
+                .wait_for_tree_exit_until(Instant::now() + Duration::from_millis(40))
+                .unwrap(),
+            "live process group must not be reported quiescent"
+        );
+        containment.terminate_tree().unwrap();
+        assert!(
+            containment
+                .wait_for_tree_exit_until(Instant::now() + Duration::from_secs(3))
+                .unwrap(),
+            "terminated process group did not become quiescent"
+        );
+        let _ = child.wait().unwrap();
     }
 
     #[cfg(windows)]
@@ -1255,9 +1387,14 @@ mod tests {
             "grandchild exited before Job Object close"
         );
         assert!(worker.try_wait().unwrap().is_none());
+        assert!(
+            !containment
+                .wait_for_tree_exit_until(Instant::now() + Duration::from_millis(40))
+                .unwrap(),
+            "live Windows Job must not be reported quiescent"
+        );
 
         containment.terminate_tree().unwrap();
-        drop(containment);
 
         let worker_deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -1266,10 +1403,11 @@ mod tests {
             }
             assert!(
                 Instant::now() < worker_deadline,
-                "Worker survived closing the Job Object"
+                "Worker survived TerminateJobObject"
             );
             thread::sleep(Duration::from_millis(20));
         }
+        worker.release_process_handle_after_exit();
 
         let descendant_deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -1277,7 +1415,7 @@ mod tests {
                 WAIT_OBJECT_0 => break,
                 WAIT_TIMEOUT => assert!(
                     Instant::now() < descendant_deadline,
-                    "Worker descendant survived closing the Job Object"
+                    "Worker descendant survived TerminateJobObject"
                 ),
                 _ => panic!(
                     "WaitForSingleObject on Worker descendant failed: {}",
@@ -1287,9 +1425,17 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
 
+        // ActiveProcesses is decremented after references to terminated
+        // process objects are released; close the test's descendant handle
+        // before checking Job accounting.
         unsafe {
             CloseHandle(grandchild);
         }
+        assert!(
+            containment.wait_for_tree_exit_until(Instant::now() + Duration::from_secs(5)).unwrap(),
+            "Windows Job Object still has active processes after all process handles closed"
+        );
+        drop(containment);
         let _ = std::fs::remove_file(pid_file);
     }
 

@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 
 
 def read_exact(stream, length: int) -> bytes:
@@ -22,11 +23,16 @@ def read_exact(stream, length: int) -> bytes:
     return bytes(data)
 
 
+def utc_now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
 def exchange(process, sequence: int, kind: str, payload: dict, scope: dict) -> dict:
     request = {
         "contract": "avic.driver.ipc", "version": 1,
-        "message_id": str(uuid.uuid4()), "sequence": sequence,
-        **scope, "kind": kind, "payload": payload,
+        "message_id": str(uuid.uuid4()), "kind": kind,
+        **scope, "sequence": sequence, "sent_at": utc_now(),
+        "correlation_id": None, "payload": payload,
     }
     body = json.dumps(request, separators=(",", ":")).encode()
     process.stdin.write(struct.pack(">I", len(body)) + body)
@@ -34,8 +40,15 @@ def exchange(process, sequence: int, kind: str, payload: dict, scope: dict) -> d
     size = struct.unpack(">I", read_exact(process.stdout, 4))[0]
     if not 0 < size <= 1024 * 1024:
         raise RuntimeError(f"invalid response size {size}")
-    return json.loads(read_exact(process.stdout, size))
-
+    response = json.loads(read_exact(process.stdout, size))
+    expected_fields = {
+        "contract", "version", "message_id", "kind", "installation_id",
+        "project_id", "station_id", "driver_instance_id", "worker_id",
+        "generation", "sequence", "sent_at", "correlation_id", "payload",
+    }
+    if set(response) != expected_fields or response.get("correlation_id") != request["message_id"]:
+        raise RuntimeError(f"KNX Worker response violates shared IPC v1 correlation: {response!r}")
+    return response
 
 def main() -> int:
     if len(sys.argv) != 2:
@@ -109,14 +122,17 @@ def main() -> int:
     assert process.stdin is not None and process.stdout is not None
     scope = {
         "installation_id": "ci-installation", "project_id": "ci-project",
-        "station_id": "ci-station", "artifact_id": "ci-artifact-generation-9",
-        "session_id": str(uuid.uuid4()), "epoch": 4, "control_revision": 1,
-        "driver_instance_id": "ci-knx-tunnel",
+        "station_id": "ci-station", "driver_instance_id": "ci-knx-tunnel",
         "worker_id": str(uuid.uuid4()), "generation": 9,
+    }
+    binding = {
+        "artifact_id": "ci-artifact-generation-9",
+        "session_id": str(uuid.uuid4()), "epoch": 4, "control_revision": 1,
     }
     try:
         ready = exchange(process, 1, "initialize",
-            {"handshake_version": 1, "driver_id": "knxnet-ip"}, scope)
+            {"handshake_version": 1, "driver_id": "knxnet-ip",
+             "trusted_binding": binding}, scope)
         if ready.get("kind") != "ready":
             raise RuntimeError(f"KNX Worker did not negotiate READY: {ready!r}")
         configured = exchange(process, 2, "configure", {
@@ -189,17 +205,21 @@ def main() -> int:
                 or payload_after_reconnect.get("value") is not True):
             raise RuntimeError(f"KNX telemetry did not resume after reconnect: {after_reconnect!r}")
 
-        stopped = exchange(process, 12, "stop", {}, scope)
-        if stopped.get("kind") != "status" or not disconnected.wait(2):
-            raise RuntimeError(f"KNX DISCONNECT_REQUEST/RESPONSE failed: {stopped!r}")
-        exchange(process, 13, "shutdown", {}, scope)
+        attempt = str(uuid.uuid4())
+        stopped = exchange(process, 12, "stop", {
+            "stop_version": 1, "lifecycle_attempt_id": attempt,
+        }, scope)
+        if (stopped.get("kind") != "stop_ack" or stopped.get("payload") != {
+            "stop_version": 1, "lifecycle_attempt_id": attempt,
+        } or not disconnected.wait(2)):
+            raise RuntimeError(f"KNX DISCONNECT/STOP_ACK failed: {stopped!r}")
         process.stdin.close()
         code = process.wait(timeout=5)
         if code != 0:
             raise RuntimeError(f"KNX Worker exited with {code}: {process.stderr.read().decode(errors='replace')}")
         if server_errors:
             raise RuntimeError("; ".join(server_errors))
-        print("KNX C Worker tunneling CONNECT/READY/telegram/ACK/duplicate-fence/keepalive/reconnect/DISCONNECT passed")
+        print("KNX C Worker shared IPC v1/tunneling CONNECT/READY/telegram/ACK/duplicate-fence/keepalive/reconnect/correlated STOP_ACK passed")
         return 0
     finally:
         if process.poll() is None:

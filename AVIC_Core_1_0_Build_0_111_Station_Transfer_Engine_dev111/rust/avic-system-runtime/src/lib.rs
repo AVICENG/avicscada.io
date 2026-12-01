@@ -41,6 +41,7 @@ pub mod worker_named_pipe;
 pub mod worker_payload;
 pub mod worker_registry;
 pub mod worker_session;
+pub mod worker_stop;
 #[cfg(target_os = "linux")]
 pub mod worker_uds;
 use epoch::SupervisorEpochLock;
@@ -50,6 +51,7 @@ use lifecycle::{
 };
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
 use crate::control_sync::ProcessIdentity;
+use crate::worker_stop::{build_stop_request, StopAckExpectation, WorkerStopOutcome};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
@@ -71,6 +73,8 @@ const STDERR_TAIL_CAPACITY: usize = 16 * 1024;
 const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const DEFAULT_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_STOP_GRACE: Duration = Duration::from_secs(5);
+const DEFAULT_STOP_REAP_TIMEOUT: Duration = Duration::from_secs(2);
 const INBOUND_MAILBOX_CAPACITY: usize = 128;
 const INBOUND_MAILBOX_MAX_BYTES: usize = 4 * 1024 * 1024;
 const INBOUND_DISPATCH_BATCH: usize = 64;
@@ -288,6 +292,8 @@ pub struct WorkerStatus {
     pub restart_count: u32,
     pub last_exit_code: Option<i32>,
     pub last_signal_termination: bool,
+    /// Explicit graceful/forced STOP result; never infer it from Stopped state.
+    pub stop_outcome: Option<WorkerStopOutcome>,
 }
 
 /// A point-in-time binding between a trusted Worker registration and the
@@ -339,6 +345,8 @@ enum StartupPhase {
 struct ManagedWorker {
     spec: WorkerSpec,
     child: WorkerProcess,
+    /// Immutable OS identity captured from the exact launched process handle.
+    process_identity: ProcessIdentity,
     containment: Option<Arc<ProcessContainment>>,
     restart_count: u32,
     last_exit: Option<ProcessExit>,
@@ -369,6 +377,7 @@ struct ManagedWorker {
     heartbeat_nonce: Option<String>,
     next_heartbeat_at: Option<Instant>,
     last_heartbeat_ack_at: Option<Instant>,
+    last_stop_outcome: Option<WorkerStopOutcome>,
 }
 
 impl ManagedWorker {
@@ -378,10 +387,19 @@ impl ManagedWorker {
     ) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
         let startup_enabled = spec.initial_config.is_some();
-        let io = spawn_child_io(&spec)?;
+        let mut io = spawn_child_io(&spec)?;
+        let process_identity = match io.child.process_identity() {
+            Ok(identity) => identity,
+            Err(error) => {
+                let _ = io.containment.terminate(&mut io.child);
+                let _ = io.child.wait();
+                return Err(SupervisorError::Spawn(error));
+            }
+        };
         let mut worker = Self {
             spec,
             child: io.child,
+            process_identity,
             containment: Some(io.containment),
             restart_count: 0,
             last_exit: None,
@@ -415,6 +433,7 @@ impl ManagedWorker {
             heartbeat_nonce: None,
             next_heartbeat_at: None,
             last_heartbeat_ack_at: None,
+            last_stop_outcome: None,
         };
         worker.transition_to(WorkerLifecycleState::Starting)?;
         Ok(worker)
@@ -677,15 +696,16 @@ impl ManagedWorker {
                 }
             };
 
-            let is_internal_heartbeat_ack = serde_json::from_slice::<serde_json::Value>(&frame)
-                .ok()
-                .and_then(|value| {
-                    value
-                        .get("kind")
-                        .and_then(serde_json::Value::as_str)
-                        .map(|kind| kind == "heartbeat_ack")
-                })
-                .unwrap_or(false);
+            let parsed_header = serde_json::from_slice::<serde_json::Value>(&frame).ok();
+            let is_internal_heartbeat_ack = parsed_header
+                .as_ref()
+                .and_then(|value| value.get("kind"))
+                .and_then(serde_json::Value::as_str)
+                == Some("heartbeat_ack");
+            let is_correlated_response = parsed_header
+                .as_ref()
+                .and_then(|value| value.get("correlation_id"))
+                .is_some_and(|value| !value.is_null());
             match self.accept_inbound_frame(&frame) {
                 Ok(()) => {}
                 Err(SupervisorError::DeadlineExceeded) => {
@@ -718,6 +738,13 @@ impl ManagedWorker {
             }
             self.inbound_mailbox_bytes += frame.len();
             self.inbound_mailbox.push_back(frame);
+            // Return one correlated response to its caller before consuming a
+            // following EOF/error item. A Worker is permitted to exit immediately
+            // after STOP_ACK; batching EOF behind that ACK would incorrectly
+            // quarantine a valid graceful stop before the caller can verify it.
+            if is_correlated_response {
+                break;
+            }
         }
         Ok(())
     }
@@ -733,13 +760,11 @@ impl ManagedWorker {
             return Ok(false);
         }
         if !self.stopped && self.lifecycle_state != WorkerLifecycleState::Exited {
-            if let Some(containment) = self.containment.as_ref() {
-                containment
-                    .terminate(&mut self.child)
-                    .map_err(SupervisorError::Stop)?;
-            }
-            self.containment.take();
-            self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
+            let exit = self.terminate_and_confirm_tree_until(
+                None,
+                Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+            )?;
+            self.last_exit = Some(exit);
             self.close_io_threads()?;
             self.transition_to(WorkerLifecycleState::Exited)?;
         }
@@ -807,13 +832,11 @@ impl ManagedWorker {
                 ))
             }
             Some(exit) => {
-                if let Some(containment) = self.containment.as_ref() {
-                    containment
-                        .terminate(&mut self.child)
-                        .map_err(SupervisorError::Stop)?;
-                }
-                self.containment.take();
-                self.last_exit = Some(exit);
+                let confirmed_exit = self.terminate_and_confirm_tree_until(
+                    Some(exit),
+                    Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                )?;
+                self.last_exit = Some(confirmed_exit);
                 if self.lifecycle_state != WorkerLifecycleState::Exited {
                     self.transition_to(WorkerLifecycleState::Exited)?;
                 }
@@ -851,30 +874,180 @@ impl ManagedWorker {
         if self.lifecycle_state == WorkerLifecycleState::Quarantined {
             return Ok(());
         }
-        if self
-            .child
-            .try_wait()
-            .map_err(SupervisorError::Wait)?
-            .is_none()
-        {
-            if let Some(containment) = self.containment.as_ref() {
-                containment
-                    .terminate(&mut self.child)
-                    .map_err(SupervisorError::Stop)?;
-            } else {
-                self.child.kill().map_err(SupervisorError::Stop)?;
-            }
+        let exit = self.terminate_and_confirm_tree_until(
+            None,
+            Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+        )?;
+        // Keep the lifecycle quarantined after confirmed process-tree cleanup.
+        // On failure the helper leaves containment retained and already marks
+        // this Worker Quarantined; no restart or ownership release is allowed.
+        if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+            self.transition_to(WorkerLifecycleState::Quarantined)?;
         }
-        // Mark quarantine before joining I/O threads. Even if cleanup hits its
-        // bounded join deadline, the watchdog must never restart an untrusted Worker.
-        self.transition_to(WorkerLifecycleState::Quarantined)?;
         self.stopped = true;
-        self.containment.take();
         self.outstanding_requests.clear();
         self.initialize_correlation_id = None;
-        self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
+        self.last_exit = Some(exit);
         self.close_io_threads()?;
         Ok(())
+    }
+
+    fn process_identity_matches(&self) -> Result<bool, SupervisorError> {
+        let current = self
+            .child
+            .process_identity()
+            .map_err(SupervisorError::Wait)?;
+        if current != self.process_identity {
+            return Ok(false);
+        }
+        process_host::verify_process_identity(&self.process_identity)
+            .map_err(SupervisorError::Wait)
+    }
+
+    fn build_stop_request(
+        &self,
+    ) -> Result<(Vec<u8>, StopAckExpectation), SupervisorError> {
+        if self.stopped {
+            return Err(SupervisorError::Ipc(
+                "cannot STOP an already stopped Worker".to_owned(),
+            ));
+        }
+        let sequence = self
+            .outbound_sequence
+            .checked_add(1)
+            .ok_or_else(|| {
+                SupervisorError::Ipc("Worker outbound sequence exhausted".to_owned())
+            })?;
+        let message_id = random_uuid()?;
+        let lifecycle_attempt_id = random_uuid()?;
+        build_stop_request(
+            &self.spec.expected_scope,
+            self.generation.value(),
+            sequence,
+            &message_id,
+            &lifecycle_attempt_id,
+            &utc_rfc3339_now(),
+        )
+        .map_err(SupervisorError::Ipc)
+    }
+
+    fn wait_for_exit_until(
+        &mut self,
+        deadline: Instant,
+    ) -> Result<Option<ProcessExit>, SupervisorError> {
+        loop {
+            if let Some(exit) = self.child.try_wait().map_err(SupervisorError::Wait)? {
+                return Ok(Some(exit));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+            thread::sleep(remaining.min(Duration::from_millis(10)));
+        }
+    }
+
+    /// Terminate and confirm the complete OS containment boundary under one
+    /// monotonic deadline. No lifecycle transition or containment release is
+    /// allowed until both the leader and every tracked boundary member exit.
+    fn terminate_and_confirm_tree_until(
+        &mut self,
+        known_exit: Option<ProcessExit>,
+        deadline: Instant,
+    ) -> Result<ProcessExit, SupervisorError> {
+        let termination = match self.containment.as_ref() {
+            Some(containment) => containment.terminate_tree(),
+            None => Err(io::Error::other("Worker containment handle is missing")),
+        };
+        if let Err(error) = termination {
+            self.last_stop_outcome = Some(WorkerStopOutcome::ForceTerminationFailed);
+            if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                self.transition_to(WorkerLifecycleState::Quarantined)?;
+            }
+            return Err(SupervisorError::Stop(error));
+        }
+
+        let exit = match known_exit {
+            Some(exit) => exit,
+            None => match self.wait_for_exit_until(deadline)? {
+                Some(exit) => exit,
+                None => {
+                    self.last_stop_outcome = Some(WorkerStopOutcome::ReapTimeout);
+                    if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                        self.transition_to(WorkerLifecycleState::Quarantined)?;
+                    }
+                    return Err(SupervisorError::DeadlineExceeded);
+                }
+            },
+        };
+
+        // Windows Job accounting reaches zero only after references to exited
+        // process objects are released. The leader's signaled state was
+        // observed above, so its retained handle can now be closed.
+        self.child.release_process_handle_after_exit();
+        if let Some(containment) = self.containment.as_ref() {
+            match containment.wait_for_tree_exit_until(deadline) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.last_stop_outcome = Some(WorkerStopOutcome::ReapTimeout);
+                    if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                        self.transition_to(WorkerLifecycleState::Quarantined)?;
+                    }
+                    return Err(SupervisorError::DeadlineExceeded);
+                }
+                Err(error) => {
+                    self.last_stop_outcome = Some(WorkerStopOutcome::ForceTerminationFailed);
+                    if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                        self.transition_to(WorkerLifecycleState::Quarantined)?;
+                    }
+                    return Err(SupervisorError::Stop(error));
+                }
+            }
+        }
+        self.containment.take();
+        Ok(exit)
+    }
+
+    fn complete_stop(
+        &mut self,
+        exit: ProcessExit,
+        outcome: WorkerStopOutcome,
+        reap_deadline: Instant,
+    ) -> Result<(), SupervisorError> {
+        let exit = self.terminate_and_confirm_tree_until(Some(exit), reap_deadline)?;
+        self.last_exit = Some(exit);
+        self.stopped = true;
+        self.last_stop_outcome = Some(outcome);
+        self.outstanding_requests.clear();
+        if self.lifecycle_state != WorkerLifecycleState::Stopped {
+            self.transition_to(WorkerLifecycleState::Stopped)?;
+        }
+        self.close_io_threads()?;
+        Ok(())
+    }
+
+    fn force_terminate_and_reap(
+        &mut self,
+        deadline: Instant,
+        outcome_on_success: WorkerStopOutcome,
+    ) -> Result<WorkerStopOutcome, SupervisorError> {
+        let exit = match self.terminate_and_confirm_tree_until(None, deadline) {
+            Ok(exit) => exit,
+            Err(SupervisorError::DeadlineExceeded) => {
+                self.last_stop_outcome = Some(WorkerStopOutcome::ReapTimeout);
+                return Ok(WorkerStopOutcome::ReapTimeout);
+            }
+            Err(error) => return Err(error),
+        };
+        self.last_exit = Some(exit);
+        self.stopped = true;
+        self.last_stop_outcome = Some(outcome_on_success);
+        self.outstanding_requests.clear();
+        if self.lifecycle_state != WorkerLifecycleState::Stopped {
+            self.transition_to(WorkerLifecycleState::Stopped)?;
+        }
+        self.close_io_threads()?;
+        Ok(outcome_on_success)
     }
 
     fn stop(&mut self) -> Result<(), SupervisorError> {
@@ -886,24 +1059,13 @@ impl ManagedWorker {
         {
             self.transition_to(WorkerLifecycleState::Stopping)?;
         }
-        if let Some(containment) = self.containment.as_ref() {
-            containment
-                .terminate(&mut self.child)
-                .map_err(SupervisorError::Stop)?;
-        } else if self
-            .child
-            .try_wait()
-            .map_err(SupervisorError::Wait)?
-            .is_none()
-        {
-            self.child.kill().map_err(SupervisorError::Stop)?;
+        match self.force_terminate_and_reap(
+            Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+            WorkerStopOutcome::GracefulTimeoutForced,
+        )? {
+            WorkerStopOutcome::ReapTimeout => Err(SupervisorError::DeadlineExceeded),
+            _ => Ok(()),
         }
-        self.containment.take();
-        self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
-        self.close_io_threads()?;
-        self.stopped = true;
-        self.transition_to(WorkerLifecycleState::Stopped)?;
-        Ok(())
     }
 
     fn watchdog_observe(
@@ -944,13 +1106,9 @@ impl ManagedWorker {
             return Ok(None);
         }
 
-        if let Some(containment) = self.containment.as_ref() {
-            containment
-                .terminate(&mut self.child)
-                .map_err(SupervisorError::Stop)?;
-        }
-        self.containment.take();
-        self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
+        let reap_deadline = Instant::now() + DEFAULT_STOP_REAP_TIMEOUT;
+        let confirmed_exit = self.terminate_and_confirm_tree_until(exit, reap_deadline)?;
+        self.last_exit = Some(confirmed_exit);
         self.close_io_threads()?;
         self.outstanding_requests.clear();
         self.heartbeat_correlation_id = None;
@@ -1014,8 +1172,19 @@ impl ManagedWorker {
         self.restart_count += 1;
 
         match spawn_child_io(&self.spec) {
-            Ok(io) => {
+            Ok(mut io) => {
+                let process_identity = match io.child.process_identity() {
+                    Ok(identity) => identity,
+                    Err(error) => {
+                        let _ = io.containment.terminate(&mut io.child);
+                        let _ = io.child.wait();
+                        self.transition_to(WorkerLifecycleState::FailedLockout)?;
+                        self.next_restart_at = None;
+                        return Err(SupervisorError::Spawn(error));
+                    }
+                };
                 self.child = io.child;
+                self.process_identity = process_identity;
                 self.containment = Some(io.containment);
                 self.outbound = Some(io.outbound);
                 self.outbound_bytes = io.outbound_bytes;
@@ -1043,6 +1212,7 @@ impl ManagedWorker {
                 self.started = false;
                 self.stderr_tail = io.stderr_tail;
                 self.last_exit = None;
+                self.last_stop_outcome = None;
                 self.next_restart_at = None;
                 self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
                 Ok(Some(WatchdogAction::ProcessSpawned))
@@ -1089,21 +1259,14 @@ impl ManagedWorker {
                 self.last_exit,
             ));
         }
-        if self
-            .child
-            .try_wait()
-            .map_err(SupervisorError::Wait)?
-            .is_none()
-        {
+        let Some(observed_exit) = self.child.try_wait().map_err(SupervisorError::Wait)? else {
             return self.status();
-        }
-        self.last_exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
-        if let Some(containment) = self.containment.as_ref() {
-            containment
-                .terminate(&mut self.child)
-                .map_err(SupervisorError::Stop)?;
-        }
-        self.containment.take();
+        };
+        let confirmed_exit = self.terminate_and_confirm_tree_until(
+            Some(observed_exit),
+            Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+        )?;
+        self.last_exit = Some(confirmed_exit);
         self.close_io_threads()?;
         if self.lifecycle_state != WorkerLifecycleState::Exited {
             self.transition_to(WorkerLifecycleState::Exited)?;
@@ -1126,6 +1289,20 @@ impl ManagedWorker {
             self.last_exit,
         ))
     }
+}
+
+fn random_uuid() -> Result<String, SupervisorError> {
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes).map_err(|error| {
+        SupervisorError::Ipc(format!("cryptographic random UUID generation failed: {error}"))
+    })?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Ok(format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    ))
 }
 
 fn deterministic_uuid(seed: &str) -> String {
@@ -1436,6 +1613,7 @@ fn status_from(
         restart_count,
         last_exit_code: exit.and_then(|value| value.code()),
         last_signal_termination: exit.map(|value| value.code().is_none()).unwrap_or(false),
+        stop_outcome: None,
     }
 }
 
@@ -1650,10 +1828,13 @@ impl WorkerSupervisor {
     }
 
     pub fn status(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
-        self.workers
+        let worker = self
+            .workers
             .get_mut(id)
-            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?
-            .status()
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        let mut status = worker.status()?;
+        status.stop_outcome = worker.last_stop_outcome;
+        Ok(status)
     }
 
     pub fn restart_if_exited(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
@@ -1663,25 +1844,236 @@ impl WorkerSupervisor {
             .restart()
     }
 
+    /// Stop through the correlated STOP/ACK control contract.
+    /// A `Stopped` state alone does not mean graceful ACK; inspect
+    /// `WorkerStatus.stop_outcome` to distinguish acknowledged and forced outcomes.
     pub fn stop(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        self.stop_with_outcome(id).map(|(status, _)| status)
+    }
+
+    /// Stop one Worker using the correlated application STOP/ACK contract,
+    /// then wait for process exit. Forced containment termination is a distinct
+    /// outcome and is never reported as a graceful acknowledgement.
+    pub fn stop_with_outcome(
+        &mut self,
+        id: &str,
+    ) -> Result<(WorkerStatus, WorkerStopOutcome), SupervisorError> {
+        let (request_result, scope, identity_check) = {
+            let worker = self
+                .workers
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            if worker.stopped {
+                let outcome = worker
+                    .last_stop_outcome
+                    .unwrap_or(WorkerStopOutcome::AlreadyStopped);
+                let mut status = status_from(
+                    id,
+                    WorkerState::Stopped,
+                    None,
+                    worker.restart_count,
+                    worker.last_exit,
+                );
+                status.stop_outcome = Some(outcome);
+                return Ok((status, outcome));
+            }
+            if worker.lifecycle_state != WorkerLifecycleState::Stopping {
+                worker.transition_to(WorkerLifecycleState::Stopping)?;
+            }
+            (
+                worker.build_stop_request(),
+                worker.spec.expected_scope.clone(),
+                worker.process_identity_matches(),
+            )
+        };
+
+        // Entropy, scope validation or serialization failure must never leave a
+        // live Worker running without a STOP request. Fail closed through the
+        // Supervisor-owned containment and bounded reap path.
+        let (body, expectation) = match request_result {
+            Ok(request) => request,
+            Err(_build_error) => {
+                let worker = self
+                    .workers
+                    .get_mut(id)
+                    .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+                let outcome = if let Some(exit) =
+                    worker.child.try_wait().map_err(SupervisorError::Wait)?
+                {
+                    worker.complete_stop(
+                        exit,
+                        WorkerStopOutcome::ProcessExitedBeforeAck,
+                        Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                    )?;
+                    WorkerStopOutcome::ProcessExitedBeforeAck
+                } else {
+                    worker.force_terminate_and_reap(
+                        Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                        WorkerStopOutcome::StopRequestBuildFailedForced,
+                    )?
+                };
+                let status = self.status(id)?;
+                return Ok((status, outcome));
+            }
+        };
+
+        if !matches!(identity_check, Ok(true)) {
+            let worker = self
+                .workers
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            let outcome = if let Some(exit) =
+                worker.child.try_wait().map_err(SupervisorError::Wait)?
+            {
+                worker.complete_stop(
+                    exit,
+                    WorkerStopOutcome::ProcessExitedBeforeAck,
+                    Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                )?;
+                WorkerStopOutcome::ProcessExitedBeforeAck
+            } else {
+                worker.force_terminate_and_reap(
+                    Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                    WorkerStopOutcome::ProcessIdentityMismatchForced,
+                )?
+            };
+            let status = self.status(id)?;
+            return Ok((status, outcome));
+        }
+
+        let grace_deadline = Instant::now() + DEFAULT_STOP_GRACE;
+        let mut forced_outcome = None;
+        let write_timeout = grace_deadline.saturating_duration_since(Instant::now());
+        if write_timeout.is_zero()
+            || self.send_frame_with_timeout(id, &body, write_timeout).is_err()
+        {
+            forced_outcome = Some(WorkerStopOutcome::StopSendFailedForced);
+        }
+
+        let mut acknowledged = false;
+        if forced_outcome.is_none() {
+            loop {
+                let remaining = grace_deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                match self.receive_frame(id, remaining) {
+                    Ok(Some(frame)) => {
+                        let envelope = match IpcEnvelope::parse(&frame) {
+                            Ok(envelope) => envelope,
+                            Err(_) => {
+                                forced_outcome = Some(WorkerStopOutcome::InvalidAckForced);
+                                break;
+                            }
+                        };
+                        if envelope.correlation_id.as_deref()
+                            != Some(expectation.correlation_id.as_str())
+                        {
+                            // A response to another already-outstanding request is
+                            // consumed by the single dispatcher; keep waiting for STOP_ACK.
+                            continue;
+                        }
+                        if envelope.kind == "error" {
+                            forced_outcome = Some(WorkerStopOutcome::StopRejectedForced);
+                        } else if expectation.validate(&scope, &envelope).is_ok() {
+                            acknowledged = true;
+                        } else {
+                            forced_outcome = Some(WorkerStopOutcome::InvalidAckForced);
+                        }
+                        break;
+                    }
+                    Ok(None) | Err(SupervisorError::DeadlineExceeded) => break,
+                    Err(_error) => {
+                        // A broken response channel is a failed STOP exchange, not
+                        // permission to bypass the configured grace deadline.
+                        forced_outcome = Some(WorkerStopOutcome::InvalidAckForced);
+                        break;
+                    }
+                }
+                if acknowledged || forced_outcome.is_some() {
+                    break;
+                }
+            }
+        }
+
+        let reap_deadline = Instant::now() + DEFAULT_STOP_REAP_TIMEOUT;
+        let worker = self
+            .workers
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        if acknowledged {
+            let identity_still_bound = match worker.child.try_wait() {
+                Ok(Some(_)) => true,
+                Ok(None) => worker.process_identity_matches().unwrap_or(false),
+                Err(_) => false,
+            };
+            if !identity_still_bound {
+                let outcome = worker.force_terminate_and_reap(
+                    Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                    WorkerStopOutcome::ProcessIdentityMismatchForced,
+                )?;
+                let status = self.status(id)?;
+                return Ok((status, outcome));
+            }
+        }
+        // Even malformed/rejected ACKs and send/receive failures must not
+        // shorten the grace period. The process may still complete shutdown
+        // independently; observe/reap it before considering forced containment.
+        let process_exit = worker.wait_for_exit_until(grace_deadline)?;
+        let outcome = match (acknowledged, process_exit) {
+            (true, Some(exit)) => {
+                worker.complete_stop(exit, WorkerStopOutcome::StopAcknowledged, reap_deadline)?;
+                WorkerStopOutcome::StopAcknowledged
+            }
+            (true, None) => worker.force_terminate_and_reap(
+                reap_deadline,
+                WorkerStopOutcome::AckedProcessExitTimeoutForced,
+            )?,
+            (false, Some(exit)) => {
+                let outcome =
+                    forced_outcome.unwrap_or(WorkerStopOutcome::ProcessExitedBeforeAck);
+                worker.complete_stop(exit, outcome, reap_deadline)?;
+                outcome
+            }
+            (false, None) => worker.force_terminate_and_reap(
+                reap_deadline,
+                forced_outcome.unwrap_or(WorkerStopOutcome::GracefulTimeoutForced),
+            )?,
+        };
+        let final_outcome = worker.last_stop_outcome.unwrap_or(outcome);
+        let status = self.status(id)?;
+        Ok((status, final_outcome))
+    }
+
+    pub fn last_stop_outcome(
+        &self,
+        id: &str,
+    ) -> Result<Option<WorkerStopOutcome>, SupervisorError> {
+        self.workers
+            .get(id)
+            .map(|worker| worker.last_stop_outcome)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))
+    }
+
+    #[cfg(test)]
+    fn force_stop_for_test(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
         let worker = self
             .workers
             .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
         worker.stop()?;
         Ok(status_from(
-            id,
-            WorkerState::Stopped,
-            None,
-            worker.restart_count,
-            worker.last_exit,
+            id, WorkerState::Stopped, None, worker.restart_count, worker.last_exit,
         ))
     }
 
     pub fn stop_all(&mut self) -> Vec<(String, Result<(), SupervisorError>)> {
-        self.workers
-            .iter_mut()
-            .map(|(id, worker)| (id.clone(), worker.stop()))
+        let ids: Vec<String> = self.workers.keys().cloned().collect();
+        ids.into_iter()
+            .map(|id| {
+                let result = self.stop(&id).map(|_| ());
+                (id, result)
+            })
             .collect()
     }
 
@@ -2243,6 +2635,7 @@ impl Drop for WorkerSupervisor {
 mod tests {
     use super::*;
     use std::path::Path;
+    use std::process::Command;
     use std::time::Instant;
 
     #[test]
@@ -2542,6 +2935,177 @@ mod tests {
         }
     }
 
+    fn stop_ack_fixture_spec(id: &str, wrong_attempt: bool) -> WorkerSpec {
+        #[cfg(windows)]
+        let python = "python";
+        #[cfg(not(windows))]
+        let python = "python3";
+        let output = Command::new(python)
+            .args(["-c", "import sys; print(sys.executable)"])
+            .output()
+            .expect("Python must be available for Rust Supervisor IPC fixture tests");
+        assert!(output.status.success());
+        let executable =
+            PathBuf::from(String::from_utf8(output.stdout).unwrap().trim().to_owned());
+        let executable_hash = {
+            use sha2::{Digest, Sha256};
+            format!("{:x}", Sha256::digest(std::fs::read(&executable).unwrap()))
+        };
+        let script = format!(r#"
+import datetime, json, struct, sys, uuid, time
+header = sys.stdin.buffer.read(4)
+if len(header) != 4:
+    raise SystemExit(21)
+length = struct.unpack(">I", header)[0]
+request = json.loads(sys.stdin.buffer.read(length))
+if request.get("kind") != "stop" or request.get("payload", {{}}).get("stop_version") != 1:
+    raise SystemExit(22)
+attempt = request["payload"]["lifecycle_attempt_id"]
+if {wrong_attempt}:
+    attempt = str(uuid.uuid4())
+response = dict(request)
+response.update({{
+    "message_id": str(uuid.uuid4()),
+    "kind": "stop_ack",
+    "sequence": 1,
+    "sent_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+    "correlation_id": request["message_id"],
+    "payload": {{"stop_version": 1, "lifecycle_attempt_id": attempt}},
+}})
+body = json.dumps(response, separators=(",", ":")).encode()
+sys.stdout.buffer.write(struct.pack(">I", len(body)) + body)
+sys.stdout.buffer.flush()
+if {wrong_attempt}:
+    time.sleep(10)
+"#, wrong_attempt=if wrong_attempt { "True" } else { "False" });
+        let mut spec = fixture_spec(id, true);
+        spec.executable = executable;
+        spec.args = vec!["-c".into(), script.into()];
+        spec.expected_executable_sha256 = executable_hash.clone();
+        spec.expected_identity.executable_sha256 = executable_hash;
+        spec
+    }
+
+    fn exit_before_ack_fixture_spec(id: &str) -> WorkerSpec {
+        let mut spec = stop_ack_fixture_spec(id, false);
+        spec.args = vec!["-c".into(), "import time; time.sleep(0.1)".into()];
+        spec
+    }
+
+    fn prepare_worker_for_stop_test(supervisor: &mut WorkerSupervisor, id: &str) {
+        let worker = supervisor.workers.get_mut(id).unwrap();
+        worker.transition_to(WorkerLifecycleState::Ready).unwrap();
+        worker.startup_phase = StartupPhase::Complete;
+        worker.started = true;
+        worker.startup_deadline = None;
+    }
+
+    #[test]
+    fn supervisor_stop_records_process_exit_before_ack() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(exit_before_ack_fixture_spec("stop-exit-before-ack"))
+            .unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-exit-before-ack");
+        {
+            let worker = supervisor.workers.get_mut("stop-exit-before-ack").unwrap();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                if worker.child.try_wait().unwrap().is_some() {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "fixture did not exit before STOP");
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let (status, outcome) = supervisor
+            .stop_with_outcome("stop-exit-before-ack")
+            .unwrap();
+        assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(status.stop_outcome, Some(WorkerStopOutcome::ProcessExitedBeforeAck));
+        assert_eq!(outcome, WorkerStopOutcome::ProcessExitedBeforeAck);
+    }
+
+    #[test]
+    fn supervisor_stop_waits_for_exact_correlated_ack_and_process_reap() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(stop_ack_fixture_spec("stop-ack-valid", false))
+            .unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-ack-valid");
+        let (status, outcome) = supervisor.stop_with_outcome("stop-ack-valid").unwrap();
+        assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(status.stop_outcome, Some(WorkerStopOutcome::StopAcknowledged));
+        assert_eq!(outcome, WorkerStopOutcome::StopAcknowledged);
+        assert_eq!(
+            supervisor.last_stop_outcome("stop-ack-valid").unwrap(),
+            Some(WorkerStopOutcome::StopAcknowledged)
+        );
+    }
+
+    #[test]
+    fn supervisor_stop_ignores_duplicate_correlated_ack_frames() {
+        let mut spec = stop_ack_fixture_spec("stop-ack-duplicate", false);
+        let script = spec.args[1]
+            .to_string_lossy()
+            .replace(
+                "sys.stdout.buffer.flush()",
+                "sys.stdout.buffer.write(struct.pack(\">I\", len(body)) + body); sys.stdout.buffer.flush()",
+            );
+        spec.args[1] = OsString::from(script);
+
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(spec).unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-ack-duplicate");
+        let (status, outcome) = supervisor
+            .stop_with_outcome("stop-ack-duplicate")
+            .unwrap();
+        assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(status.stop_outcome, Some(WorkerStopOutcome::StopAcknowledged));
+        assert_eq!(outcome, WorkerStopOutcome::StopAcknowledged);
+    }
+
+    #[test]
+    fn supervisor_stop_rejects_mismatched_lifecycle_attempt_and_records_forced_outcome() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(stop_ack_fixture_spec("stop-ack-invalid", true))
+            .unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-ack-invalid");
+        let started = Instant::now();
+        let (status, outcome) = supervisor.stop_with_outcome("stop-ack-invalid").unwrap();
+        assert!(
+            started.elapsed() >= DEFAULT_STOP_GRACE,
+            "invalid ACK must not shorten STOP grace period"
+        );
+        assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(status.stop_outcome, Some(WorkerStopOutcome::InvalidAckForced));
+        assert_eq!(outcome, WorkerStopOutcome::InvalidAckForced);
+    }
+
+    #[test]
+    fn does_not_force_terminate_before_stop_deadline() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(stop_ack_fixture_spec("stop-ack-deadline", true)).unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-ack-deadline");
+        let started = Instant::now();
+        let (_, outcome) = supervisor.stop_with_outcome("stop-ack-deadline").unwrap();
+        assert!(started.elapsed() >= DEFAULT_STOP_GRACE);
+        assert_eq!(outcome, WorkerStopOutcome::InvalidAckForced);
+    }
+
+    #[test]
+    fn stop_ack_lost_uses_bounded_termination() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec("stop-ack-lost", true)).unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-ack-lost");
+        let started = Instant::now();
+        let (_, outcome) = supervisor.stop_with_outcome("stop-ack-lost").unwrap();
+        assert!(started.elapsed() >= DEFAULT_STOP_GRACE);
+        assert!(started.elapsed() < DEFAULT_STOP_GRACE + DEFAULT_STOP_REAP_TIMEOUT + Duration::from_secs(2));
+        assert_eq!(outcome, WorkerStopOutcome::GracefulTimeoutForced);
+    }
+
     #[test]
     fn watchdog_sends_heartbeat_to_ready_idle_worker_and_tracks_lease() {
         let mut supervisor = WorkerSupervisor::new();
@@ -2570,7 +3134,7 @@ mod tests {
             .outstanding_requests
             .get(correlation_id)
             .is_some_and(|deadline| *deadline > Instant::now()));
-        supervisor.stop("heartbeat-send").unwrap();
+        supervisor.force_stop_for_test("heartbeat-send").unwrap();
     }
 
     #[test]
@@ -2623,7 +3187,7 @@ mod tests {
         assert!(worker.heartbeat_nonce.is_none());
         assert!(worker.last_heartbeat_ack_at.is_some());
         assert!(!worker.outstanding_requests.contains_key(heartbeat_id));
-        supervisor.stop("heartbeat-ack-valid").unwrap();
+        supervisor.force_stop_for_test("heartbeat-ack-valid").unwrap();
     }
 
     #[test]
@@ -2698,7 +3262,7 @@ mod tests {
             supervisor.workers["heartbeat-suppressed"].outbound_sequence,
             0
         );
-        supervisor.stop("heartbeat-suppressed").unwrap();
+        supervisor.force_stop_for_test("heartbeat-suppressed").unwrap();
     }
 
     #[test]
@@ -2729,7 +3293,7 @@ mod tests {
             supervisor.lifecycle_state("heartbeat-timeout").unwrap(),
             WorkerLifecycleState::Backoff
         );
-        supervisor.stop("heartbeat-timeout").unwrap();
+        supervisor.force_stop_for_test("heartbeat-timeout").unwrap();
     }
 
     #[test]
@@ -2764,7 +3328,7 @@ mod tests {
         assert!(worker.startup_deadline.is_some());
         assert!(worker.outstanding_requests.is_empty());
         assert_eq!(worker.status().unwrap().state, WorkerState::Ready);
-        supervisor.stop("ready-worker").unwrap();
+        supervisor.force_stop_for_test("ready-worker").unwrap();
     }
 
     #[test]
@@ -2887,8 +3451,8 @@ mod tests {
             WorkerLifecycleState::Starting
         );
 
-        supervisor.stop("startup-hung").unwrap();
-        supervisor.stop("startup-healthy").unwrap();
+        supervisor.force_stop_for_test("startup-hung").unwrap();
+        supervisor.force_stop_for_test("startup-healthy").unwrap();
     }
 
     #[test]
@@ -2923,7 +3487,7 @@ mod tests {
         assert!(worker.inbound_mailbox.is_empty());
         assert_eq!(worker.inbound_mailbox_bytes, 0);
 
-        supervisor.stop("inbound-dispatch").unwrap();
+        supervisor.force_stop_for_test("inbound-dispatch").unwrap();
         assert!(supervisor
             .workers
             .get("inbound-dispatch")
@@ -2943,7 +3507,7 @@ mod tests {
             WorkerLifecycleState::Starting
         );
         assert_eq!(supervisor.generation("fixture").unwrap(), 1);
-        let stopped = supervisor.stop("fixture").unwrap();
+        let stopped = supervisor.force_stop_for_test("fixture").unwrap();
         assert_eq!(stopped.state, WorkerState::Stopped);
         assert_eq!(
             supervisor.lifecycle_state("fixture").unwrap(),
@@ -2960,7 +3524,7 @@ mod tests {
         assert_eq!(first.state, WorkerState::Starting);
         let first_generation = supervisor.generation("restart-after-stop").unwrap();
 
-        let stopped = supervisor.stop("restart-after-stop").unwrap();
+        let stopped = supervisor.force_stop_for_test("restart-after-stop").unwrap();
         assert_eq!(stopped.state, WorkerState::Stopped);
 
         let second = supervisor
@@ -2970,7 +3534,7 @@ mod tests {
         let second_generation = supervisor.generation("restart-after-stop").unwrap();
         assert!(second_generation > first_generation);
 
-        supervisor.stop("restart-after-stop").unwrap();
+        supervisor.force_stop_for_test("restart-after-stop").unwrap();
     }
 
     #[test]
@@ -3007,7 +3571,7 @@ mod tests {
             .unwrap()
             .accept_inbound_frame(&frame);
         assert!(matches!(result, Err(SupervisorError::HandshakeRejected(_))));
-        supervisor.stop("ready-downgrade").unwrap();
+        supervisor.force_stop_for_test("ready-downgrade").unwrap();
     }
 
     #[test]
@@ -3049,7 +3613,7 @@ mod tests {
         );
         assert_eq!(supervisor.status("exits").unwrap().restart_count, 1);
         assert_eq!(supervisor.generation("exits").unwrap(), 2);
-        supervisor.stop("exits").unwrap();
+        supervisor.force_stop_for_test("exits").unwrap();
     }
 
     #[test]
@@ -3066,7 +3630,7 @@ mod tests {
             supervisor.send_frame_with_timeout("blocked-writer", &next, Duration::from_millis(40));
         assert!(matches!(result, Err(SupervisorError::DeadlineExceeded)));
         assert!(started.elapsed() < Duration::from_secs(1));
-        supervisor.stop("blocked-writer").unwrap();
+        supervisor.force_stop_for_test("blocked-writer").unwrap();
     }
 
     #[test]
@@ -3095,7 +3659,7 @@ mod tests {
             Duration::from_millis(15),
         );
         assert!(matches!(result, Err(SupervisorError::QueueFull)));
-        supervisor.stop("bounded-queue").unwrap();
+        supervisor.force_stop_for_test("bounded-queue").unwrap();
     }
 
     #[test]
@@ -3121,7 +3685,7 @@ mod tests {
         assert!(restarted, "watchdog did not restart an exited Worker");
         assert_eq!(supervisor.status("watchdog-exit").unwrap().restart_count, 1);
         assert_eq!(supervisor.generation("watchdog-exit").unwrap(), 2);
-        supervisor.stop("watchdog-exit").unwrap();
+        supervisor.force_stop_for_test("watchdog-exit").unwrap();
     }
 
     #[test]
@@ -3161,7 +3725,7 @@ mod tests {
         assert!(events
             .iter()
             .any(|event| event.action == WatchdogAction::ProcessSpawned));
-        supervisor.stop("watchdog-send-timeout").unwrap();
+        supervisor.force_stop_for_test("watchdog-send-timeout").unwrap();
     }
 
     #[test]
@@ -3199,7 +3763,7 @@ mod tests {
             supervisor.lifecycle_state("watchdog-timeout").unwrap(),
             WorkerLifecycleState::Starting
         );
-        supervisor.stop("watchdog-timeout").unwrap();
+        supervisor.force_stop_for_test("watchdog-timeout").unwrap();
     }
 
     #[test]
@@ -3224,7 +3788,7 @@ mod tests {
             supervisor.send_frame("bounded-outstanding", &overflow),
             Err(SupervisorError::QueueFull)
         ));
-        supervisor.stop("bounded-outstanding").unwrap();
+        supervisor.force_stop_for_test("bounded-outstanding").unwrap();
     }
     #[test]
     fn recovery_policy_quarantines_protocol_and_security_faults() {
@@ -3346,7 +3910,7 @@ mod tests {
 
         // Stopping one process must not stop or mutate another worker.
         assert_eq!(
-            supervisor.stop("independent-a").unwrap().state,
+            supervisor.force_stop_for_test("independent-a").unwrap().state,
             WorkerState::Stopped
         );
         assert_eq!(
@@ -3373,7 +3937,7 @@ mod tests {
         );
         assert_eq!(supervisor.worker_count(), 3);
         assert_eq!(
-            supervisor.stop("independent-b").unwrap().state,
+            supervisor.force_stop_for_test("independent-b").unwrap().state,
             WorkerState::Stopped
         );
         assert_eq!(
@@ -3479,6 +4043,6 @@ mod tests {
             supervisor.workers["staged-startup"].startup_phase,
             StartupPhase::Complete
         );
-        supervisor.stop("staged-startup").unwrap();
+        supervisor.force_stop_for_test("staged-startup").unwrap();
     }
 }

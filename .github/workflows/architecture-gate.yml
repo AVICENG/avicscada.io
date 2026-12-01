@@ -142,12 +142,110 @@ jobs:
               print("SNMP C codec is missing required BER/OID and v2c GET/response markers:")
               print("\\n".join(f"- {item}" for item in missing_snmp_markers))
               sys.exit(1)
-          if "SNMP C Worker READY v1" not in snmp_main or "control_revision" not in snmp_main:
-              print("SNMP C Worker is missing READY v1 or fenced IPC identity")
+          snmp_ipc_markers = [
+              '"message_id"', '"correlation_id"', '"sent_at"',
+              'IPC_FIELDS 14u', 'valid_utc_timestamp', 'scope_matches',
+              'outgoing_sequence', 'exact_stop_payload', '"stop_ack"',
+              '"lifecycle_attempt_id"',
+          ]
+          missing_snmp_ipc = [marker for marker in snmp_ipc_markers if marker not in snmp_main]
+          if missing_snmp_ipc:
+              print("SNMP C Worker does not implement the exact shared IPC v1 envelope / correlated STOP_ACK:")
+              print("\\n".join(f"- {item}" for item in missing_snmp_ipc))
               sys.exit(1)
-          if "verify_fence" not in snmp_smoke or "graceful shutdown" not in snmp_smoke:
-              print("SNMP C Worker smoke suite is missing full identity fencing or graceful shutdown coverage")
+          snmp_smoke_markers = [
+              'set(response) != required', 'response["correlation_id"]',
+              '"stop_ack"', 'verify_invalid_stop', 'verify_fence',
+          ]
+          missing_snmp_smoke = [marker for marker in snmp_smoke_markers if marker not in snmp_smoke]
+          if missing_snmp_smoke:
+              print("SNMP C Worker smoke suite is missing exact-envelope, correlated STOP_ACK or negative fencing coverage:")
+              print("\\n".join(f"- {item}" for item in missing_snmp_smoke))
               sys.exit(1)
+
+          stop_smoke_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/worker_stop_ack_smoke.py")
+          if not stop_smoke_path.is_file():
+              print("Cross-protocol C Worker STOP v1 acceptance harness is missing")
+              sys.exit(1)
+          stop_smoke = stop_smoke_path.read_text(encoding="utf-8")
+          stop_smoke_markers = [
+              "expected_fields", 'response["correlation_id"]',
+              'response["sequence"] != sequence',
+              'response["sent_at"] == request["sent_at"]', "def invalid_stop(",
+              "def invalid_envelope(", "STOP_ACK_REQUIRED", "lifecycle_attempt_id",
+              'timespec="milliseconds"',
+          ]
+          missing_stop_smoke = [marker for marker in stop_smoke_markers if marker not in stop_smoke]
+          if missing_stop_smoke:
+              print("Cross-protocol STOP v1 acceptance harness is incomplete:")
+              print("\\n".join(f"- {item}" for item in missing_stop_smoke))
+              sys.exit(1)
+
+          worker_stop_specs = {
+              "Modbus": (
+                  Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker/src/main.c"),
+                  "valid_stop_payload", "validate_v1_request",
+              ),
+              "BACnet": (
+                  Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/src/main.c"),
+                  "valid_stop_payload", "validate_v1_request",
+              ),
+              "KNX": (
+                  Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker/src/main.c"),
+                  "valid_stop_payload", "validate_v1_request",
+              ),
+              "MQTT": (
+                  Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker/src/main.c"),
+                  "valid_stop_payload", "validate_v1_request",
+              ),
+              "SNMP": (snmp_worker_root / "src/main.c", "exact_stop_payload", "validate_envelope"),
+          }
+          for worker_name, (worker_path, stop_validator, envelope_validator) in worker_stop_specs.items():
+              if not worker_path.is_file():
+                  print(f"{worker_name} C Worker STOP implementation is missing: {worker_path}")
+                  sys.exit(1)
+              worker_source = worker_path.read_text(encoding="utf-8")
+              for marker in (stop_validator, envelope_validator, "valid_utc_timestamp",
+                             '"stop_ack"', "STOP_ACK_REQUIRED", "lifecycle_attempt_id"):
+                  if marker not in worker_source:
+                      print(f"{worker_name} C Worker IPC/STOP v1 contract is incomplete: missing {marker}")
+                      sys.exit(1)
+              if worker_name == "MQTT" and "stop_event_writer" not in worker_source:
+                  print("MQTT STOP must quiesce its asynchronous event writer before STOP_ACK")
+                  sys.exit(1)
+
+          fractional_timestamp_specs = {
+              "KNX": (
+                  Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker/src/main.c"),
+                  "value",
+              ),
+              "SNMP": (snmp_worker_root / "src/main.c", "s"),
+          }
+          for worker_name, (worker_path, timestamp_var) in fractional_timestamp_specs.items():
+              worker_source = worker_path.read_text(encoding="utf-8")
+              if "body >= 21" not in worker_source or f"{timestamp_var}[19] == '.'" not in worker_source:
+                  print(f"{worker_name} C Worker rejects Supervisor RFC3339 millisecond timestamps")
+                  sys.exit(1)
+
+          stop_ci_specs = {
+              ".github/workflows/avic-core-ci.yml": [" modbus", " bacnet", " mqtt"],
+              ".github/workflows/knx-c-worker-ci.yml": [" knx"],
+              ".github/workflows/snmp-c-worker-ci.yml": [" snmp"],
+          }
+          for workflow_name, required_args in stop_ci_specs.items():
+              workflow_path = Path(workflow_name)
+              if not workflow_path.is_file():
+                  print(f"STOP v1 CI workflow is missing: {workflow_name}")
+                  sys.exit(1)
+              workflow_text = workflow_path.read_text(encoding="utf-8")
+              if "worker_stop_ack_smoke.py" not in workflow_text:
+                  print(f"STOP v1 CI workflow does not execute the shared acceptance harness: {workflow_name}")
+                  sys.exit(1)
+              for driver_arg in required_args:
+                  if f"worker_stop_ack_smoke.py" not in workflow_text or driver_arg not in workflow_text:
+                      print(f"STOP v1 CI workflow {workflow_name} is missing driver target {driver_arg.strip()}")
+                      sys.exit(1)
+
           if '"mqtt": self._build_mqtt_adapter' in driver_manager or "PROTOTYPE / LEGACY INTEGRATION PATH" not in driver_manager:
               print("MQTT DEV267 prototype must remain disabled in Python DriverManager until Rust Supervisor and direct Station Runtime acceptance")
               sys.exit(1)
@@ -523,6 +621,16 @@ jobs:
                   "pidfd_identity_verification_accepts_current_process_and_rejects_mismatch",
                   "GetProcessTimes(",
                   "QueryFullProcessImageNameW(",
+                  "pub(crate) fn wait_for_tree_exit_until(",
+                  "QueryInformationJobObject(",
+                  "JOBOBJECT_BASIC_ACCOUNTING_INFORMATION",
+                  "accounting.ActiveProcesses",
+                  "process_group == self.process_group_id",
+                  "self.terminate_tree()?",
+                  "release_process_handle_after_exit",
+                  "process_group_quiescence_timeout_is_bounded_and_recoverable",
+                  "process_group_termination_kills_worker_descendants",
+                  "windows_terminate_job_kills_worker_descendants",
               ],
               "station_control_service.rs": [
                   "pub fn submit_frame(",
@@ -555,6 +663,52 @@ jobs:
                   "pub mod station_control_uds;",
                   "pub mod station_control_named_pipe;",
                   "pub mod station_runtime_node;",
+                  "pub mod worker_stop;",
+                  "pub fn stop_with_outcome(",
+                  "pub fn last_stop_outcome(",
+                  "pub stop_outcome: Option<WorkerStopOutcome>",
+                  "DEFAULT_STOP_GRACE",
+                  "DEFAULT_STOP_REAP_TIMEOUT",
+                  "fn build_stop_request(",
+                  "fn force_terminate_and_reap(",
+                  "fn wait_for_exit_until(",
+                  "fn terminate_and_confirm_tree_until(",
+                  "self.terminate_and_confirm_tree_until(exit, reap_deadline)?",
+                  "self.terminate_and_confirm_tree_until(None, deadline)",
+                  "fn process_identity_matches(&self)",
+                  "worker.process_identity_matches()",
+                  "self.process_identity",
+                  "fn random_uuid()",
+                  "if is_correlated_response",
+                  "supervisor_stop_waits_for_exact_correlated_ack_and_process_reap",
+                  "supervisor_stop_records_process_exit_before_ack",
+                  "supervisor_stop_ignores_duplicate_correlated_ack_frames",
+                  "supervisor_stop_rejects_mismatched_lifecycle_attempt_and_records_forced_outcome",
+                  "started.elapsed() >= DEFAULT_STOP_GRACE",
+              ],
+              "worker_stop.rs": [
+                  "pub struct StopAckExpectation",
+                  "pub enum WorkerStopOutcome",
+                  "StopAcknowledged",
+                  "GracefulTimeoutForced",
+                  "ProcessExitedBeforeAck",
+                  "StopRequestBuildFailedForced",
+                  "StopSendFailedForced",
+                  "StopRejectedForced",
+                  "InvalidAckForced",
+                  "ProcessIdentityMismatchForced",
+                  "AckedProcessExitTimeoutForced",
+                  "AlreadyStopped",
+                  "ForceTerminationFailed",
+                  "ReapTimeout",
+                  "pub fn validate(",
+                  "pub fn build_stop_request(",
+                  "RFC 4122 UUIDs",
+                  "STOP message and lifecycle attempt IDs must be independent",
+                  "stop_request_builder_binds_request_correlation_and_lifecycle_attempt_separately",
+                  "stop_request_builder_rejects_invalid_ids_generation_sequence_and_timestamp",
+                  "stop_ack_rejects_wrong_correlation_and_generation",
+                  "stop_ack_rejects_wrong_worker_kind_version_and_attempt_replay",
               ],
               "station_runtime.rs": [
                   "startup_readiness: Option<StartupGraceCoordinator>",
