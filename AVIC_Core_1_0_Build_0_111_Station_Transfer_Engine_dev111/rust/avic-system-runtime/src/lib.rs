@@ -1879,7 +1879,9 @@ impl WorkerSupervisor {
     ) -> Result<bool, SupervisorError> {
         if let Some(quarantine) = self.quarantined_spawns.get_mut(id) {
             if quarantine.worker_id != id {
-                return Err(SupervisorError::Ipc("startup quarantine Worker ID mismatch".to_owned()));
+                return Err(SupervisorError::Ipc(
+                    "startup quarantine Worker ID mismatch".to_owned(),
+                ));
             }
             if quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT)? {
                 self.quarantined_spawns.remove(id);
@@ -1890,7 +1892,9 @@ impl WorkerSupervisor {
         if let Some(worker) = self.workers.get_mut(id) {
             if let Some(quarantine) = worker.pending_spawn_quarantine.as_mut() {
                 if quarantine.worker_id != id {
-                    return Err(SupervisorError::Ipc("restart quarantine Worker ID mismatch".to_owned()));
+                    return Err(SupervisorError::Ipc(
+                        "restart quarantine Worker ID mismatch".to_owned(),
+                    ));
                 }
                 if quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT)? {
                     worker.pending_spawn_quarantine.take();
@@ -2051,7 +2055,9 @@ impl WorkerSupervisor {
     pub fn status(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
         if let Some(quarantine) = self.quarantined_spawns.get(id) {
             if quarantine.worker_id != id {
-                return Err(SupervisorError::Ipc("startup quarantine Worker ID mismatch".to_owned()));
+                return Err(SupervisorError::Ipc(
+                    "startup quarantine Worker ID mismatch".to_owned(),
+                ));
             }
             return Ok(status_from(
                 id,
