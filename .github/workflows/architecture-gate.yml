@@ -78,6 +78,10 @@ jobs:
               "poll_routing",
               "poll_tunneling",
               "tunneling.receive",
+              "schedule_tunnel_reconnect",
+              "reconnect_backoff_ms",
+              "reconnect_wait",
+              "reconnected",
               "0x0530u",
               "0x0420u",
               "0x0421u",
@@ -115,6 +119,11 @@ jobs:
           if "verify_scope_fencing" not in knx_worker_smoke:
               print("KNX C Worker smoke suite is missing stale-scope fencing acceptance coverage")
               sys.exit(1)
+          knx_tunnel_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/knx_c_worker_tunnel_smoke.py").read_text(encoding="utf-8")
+          for marker in ["drop_next_keepalive", "TUNNEL_KEEPALIVE_FAILED", "reconnect_wait", "reconnected", "connect_count != 2"]:
+              if marker not in knx_tunnel_smoke:
+                  print(f"KNX tunneling reconnect acceptance is missing: {marker}")
+                  sys.exit(1)
           snmp_worker_root = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker")
           snmp_required_files = [snmp_worker_root / "CMakeLists.txt", snmp_worker_root / "src/snmp_ber.c", snmp_worker_root / "src/snmp_ber.h", snmp_worker_root / "src/main.c", snmp_worker_root / "tests/test_snmp_ber.c", Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/drivers/SNMP_C_WORKER_DEV352_RU.md"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py"), Path(".github/workflows/snmp-c-worker-ci.yml"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/DRIVER_LANGUAGE_AND_SNMP_POLICY_RU.md")]
           missing_snmp_files = [str(path) for path in snmp_required_files if not path.is_file()]
