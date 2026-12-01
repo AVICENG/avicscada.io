@@ -169,10 +169,9 @@ impl ControlBindingRegistry {
             lease_deadline_ms: None,
             lease_revision: 0,
         };
-        let _ = self.bindings_by_session.insert(
-            snapshot.descriptor.session_id.clone(),
-            snapshot.clone(),
-        );
+        let _ = self
+            .bindings_by_session
+            .insert(snapshot.descriptor.session_id.clone(), snapshot.clone());
         Ok(snapshot)
     }
 
@@ -218,11 +217,7 @@ impl ControlBindingRegistry {
 
     /// Activate only after authenticated READY and successful process identity
     /// verification. now_ms must come from a monotonic clock, not wall clock.
-    pub fn activate(
-        &mut self,
-        session_id: &str,
-        now_ms: u64,
-    ) -> Result<(), ControlSyncError> {
+    pub fn activate(&mut self, session_id: &str, now_ms: u64) -> Result<(), ControlSyncError> {
         let binding = self.binding_mut(session_id)?;
         if binding.state != BindingState::Ready {
             return Err(ControlSyncError::InvalidTransition {
@@ -253,7 +248,10 @@ impl ControlBindingRegistry {
                 operation: "renew_lease",
             });
         }
-        if binding.lease_deadline_ms.is_some_and(|deadline| now_ms >= deadline) {
+        if binding
+            .lease_deadline_ms
+            .is_some_and(|deadline| now_ms >= deadline)
+        {
             binding.state = BindingState::Expired;
             return Err(ControlSyncError::InvalidTransition {
                 state: BindingState::Expired,
@@ -288,7 +286,9 @@ impl ControlBindingRegistry {
             return false;
         };
         if binding.state == BindingState::Active
-            && binding.lease_deadline_ms.is_some_and(|deadline| now_ms >= deadline)
+            && binding
+                .lease_deadline_ms
+                .is_some_and(|deadline| now_ms >= deadline)
         {
             binding.state = BindingState::Expired;
         }
@@ -296,7 +296,9 @@ impl ControlBindingRegistry {
             && binding.descriptor.worker_id == worker_id
             && binding.descriptor.generation == generation
             && binding.descriptor.epoch == epoch
-            && binding.lease_deadline_ms.is_some_and(|deadline| now_ms < deadline)
+            && binding
+                .lease_deadline_ms
+                .is_some_and(|deadline| now_ms < deadline)
     }
 
     /// Revoke immediately disables admission. The driver reservation is retained
@@ -350,10 +352,7 @@ impl ControlBindingRegistry {
         self.last_control_revision
     }
 
-    fn binding_mut(
-        &mut self,
-        session_id: &str,
-    ) -> Result<&mut BindingSnapshot, ControlSyncError> {
+    fn binding_mut(&mut self, session_id: &str) -> Result<&mut BindingSnapshot, ControlSyncError> {
         self.bindings_by_session
             .get_mut(session_id)
             .ok_or_else(|| ControlSyncError::UnknownSession(session_id.to_owned()))
@@ -421,7 +420,10 @@ mod tests {
             registry.worker_ready("s1", &reused_pid),
             Err(ControlSyncError::ProcessIdentityMismatch)
         );
-        assert_eq!(registry.snapshot("s1").unwrap().state, BindingState::Launching);
+        assert_eq!(
+            registry.snapshot("s1").unwrap().state,
+            BindingState::Launching
+        );
     }
 
     #[test]
@@ -448,7 +450,10 @@ mod tests {
         let identity = activate(&mut registry, "s1");
         assert!(registry.admits("s1", "bacnet-a", 42, 1, 1_099));
         assert!(!registry.admits("s1", "bacnet-a", 42, 1, 1_100));
-        assert_eq!(registry.snapshot("s1").unwrap().state, BindingState::Expired);
+        assert_eq!(
+            registry.snapshot("s1").unwrap().state,
+            BindingState::Expired
+        );
         assert!(matches!(
             registry.prepare(descriptor("s2", 2, 2)),
             Err(ControlSyncError::DriverInstanceBusy(_))
@@ -558,7 +563,10 @@ mod tests {
             registry.confirm_process_reaped("s1", &different_process),
             Err(ControlSyncError::ProcessIdentityMismatch)
         );
-        assert_eq!(registry.snapshot("s1").unwrap().state, BindingState::Revoking);
+        assert_eq!(
+            registry.snapshot("s1").unwrap().state,
+            BindingState::Revoking
+        );
         registry.confirm_process_reaped("s1", &identity).unwrap();
     }
 }
