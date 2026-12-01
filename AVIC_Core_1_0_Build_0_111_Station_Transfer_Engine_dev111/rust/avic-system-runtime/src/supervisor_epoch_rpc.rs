@@ -256,6 +256,120 @@ pub mod linux_uds {
     }
 }
 
+
+#[cfg(windows)]
+pub mod windows_named_pipe {
+    use super::*;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+    use std::ptr;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAG_OVERLAPPED};
+    use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
+    use windows_sys::Win32::System::Threading::CreateEventW;
+
+    /// Windows connector for Runtime -> Supervisor epoch queries. The
+    /// connected server process-token SID is checked before the first byte.
+    pub struct WindowsNamedPipeEpochConnector {
+        pipe_name: Vec<u16>,
+        allowed_server_sids: Vec<String>,
+    }
+
+    impl WindowsNamedPipeEpochConnector {
+        pub fn new(pipe_name: &str, allowed_server_sids: Vec<String>) -> io::Result<Self> {
+            const PREFIX: &str = r"\\.\pipe\avic-runtime-host-";
+            let suffix = pipe_name.strip_prefix(PREFIX);
+            if suffix.is_none()
+                || suffix.is_some_and(|value| value.is_empty() || value.len() > 96
+                    || !value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')))
+                || allowed_server_sids.is_empty()
+                || allowed_server_sids.len() > 32
+                || allowed_server_sids.iter().any(|sid| !valid_sid(sid))
+            {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Supervisor epoch Named Pipe policy"));
+            }
+            Ok(Self {
+                pipe_name: pipe_name.encode_utf16().chain(Some(0)).collect(),
+                allowed_server_sids,
+            })
+        }
+    }
+
+    fn valid_sid(value: &str) -> bool {
+        value.starts_with("S-1-") && value.len() >= 7 && value.len() <= 184
+            && value.is_ascii() && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    }
+
+    struct OwnedPipeDeadlineStream {
+        pipe: OwnedHandle,
+        event: OwnedHandle,
+        deadline: Instant,
+    }
+
+    impl Read for OwnedPipeDeadlineStream {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let mut io = crate::station_control_named_pipe::PipeDeadlineIo {
+                pipe: self.pipe.as_raw_handle() as HANDLE,
+                shutdown_event: self.event.as_raw_handle() as HANDLE,
+                deadline: self.deadline,
+            };
+            io.read(buffer)
+        }
+    }
+
+    impl Write for OwnedPipeDeadlineStream {
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            let mut io = crate::station_control_named_pipe::PipeDeadlineIo {
+                pipe: self.pipe.as_raw_handle() as HANDLE,
+                shutdown_event: self.event.as_raw_handle() as HANDLE,
+                deadline: self.deadline,
+            };
+            io.write(buffer)
+        }
+        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    }
+
+    impl SupervisorEpochRpcConnector for WindowsNamedPipeEpochConnector {
+        fn connect_authenticated(&self, deadline: Instant, _request_id: &str) -> io::Result<Box<dyn EpochRpcStream>> {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch pipe deadline expired"));
+            }
+            let wait_ms = remaining.as_millis().saturating_add(1).min(u32::MAX as u128) as u32;
+            if unsafe { WaitNamedPipeW(self.pipe_name.as_ptr(), wait_ms) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let raw_pipe = unsafe {
+                CreateFileW(
+                    self.pipe_name.as_ptr(),
+                    0x8000_0000 | 0x4000_0000,
+                    0,
+                    ptr::null(),
+                    3,
+                    FILE_FLAG_OVERLAPPED,
+                    ptr::null_mut(),
+                )
+            };
+            if raw_pipe == INVALID_HANDLE_VALUE {
+                return Err(io::Error::last_os_error());
+            }
+            let pipe = unsafe { OwnedHandle::from_raw_handle(raw_pipe as RawHandle) };
+            let server_sid = crate::station_control_named_pipe::authenticated_server_sid(raw_pipe)?;
+            if !self.allowed_server_sids.iter().any(|sid| sid.eq_ignore_ascii_case(&server_sid)) {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Supervisor Named Pipe server SID rejected"));
+            }
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch pipe peer admission timed out"));
+            }
+            let raw_event = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
+            if raw_event.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let event = unsafe { OwnedHandle::from_raw_handle(raw_event as RawHandle) };
+            Ok(Box::new(OwnedPipeDeadlineStream { pipe, event, deadline }))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
