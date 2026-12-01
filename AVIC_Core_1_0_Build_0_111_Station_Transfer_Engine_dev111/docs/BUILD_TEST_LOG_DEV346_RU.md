@@ -775,3 +775,12 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Added fixed byte-for-byte golden vector and tests for roundtrip, payload/header tamper, truncation, length mismatch, unknown version/kind/flags, identity validation, payload ceiling, multiple records, commit-index gap, partial tail and full-record corruption.
 - Module is filesystem-free: no append, flush, lock, truncate, checkpoint, replay, durable receipt or ACK semantics.
 - Exact-head Rust Linux/Windows, C SDK Linux/Windows + ASan/UBSan and full AVIC Core CI pending after PR creation.
+
+
+### DEV349B exact-head CI correction — 01.12.2026
+
+- Initial Rust Supervisor CI run `46606427929`: Linux and Windows formatting/tests passed; Clippy failed on both platforms due to `unnecessary_lazy_evaluations` in the checked-length overflow mapping in `ingress_journal.rs`.
+- Corrected `ok_or_else` to `ok_or`; no runtime semantics, error policy, WAL format, ownership or ACK behavior changed.
+- Correction commit: `50de49497e504ca112e455c42685da9fa6da8725`.
+- Exact-head Rust Linux/Windows CI, C SDK Linux/Windows + ASan/UBSan and full AVIC Core CI must rerun and pass before DEV349B is considered merge-ready.
+- Architecture recheck: WAL codec remains owned by Rust Station Runtime; Supervisor remains process-lifecycle-only; Worker Data Plane v1.0 remains volatile; no Python WAL ownership, telemetry proxy, command journal or physical command replay added.
