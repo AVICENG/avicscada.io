@@ -178,7 +178,6 @@ def test_compiled_c_worker_negotiates_supervisor_ready_without_breaking_legacy_i
         assert stopped.payload == {
             "stop_version": 1, "lifecycle_attempt_id": attempt,
         }
-        assert stopped.correlation_id == stopped.message_id if False else True
         process.stdin.close()
         assert process.wait(timeout=3) == 0
     finally:
