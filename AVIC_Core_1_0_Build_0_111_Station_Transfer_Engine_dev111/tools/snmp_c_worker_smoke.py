@@ -173,9 +173,16 @@ def main():
     }:
         raise RuntimeError(f"heartbeat failed: {heartbeat!r}")
 
-    stopped = exchange(process, 4, "shutdown", {"shutdown_version": 1}, scope)
-    if stopped.get("kind") != "status" or stopped.get("payload") != {
-        "state": "STOPPED", "shutdown": True
+    legacy = exchange(process, 4, "shutdown", {}, scope)
+    if legacy.get("kind") != "error" or legacy.get("payload", {}).get("code") != "STOP_ACK_REQUIRED":
+        raise RuntimeError(f"legacy shutdown path was not rejected: {legacy!r}")
+
+    attempt = str(uuid.uuid4())
+    stopped = exchange(process, 5, "stop", {
+        "stop_version": 1, "lifecycle_attempt_id": attempt
+    }, scope)
+    if stopped.get("kind") != "stop_ack" or stopped.get("payload") != {
+        "stop_version": 1, "lifecycle_attempt_id": attempt
     }:
         raise RuntimeError(f"correlated STOP_ACK payload is invalid: {stopped!r}")
     if process.wait(timeout=5) != 0:
@@ -206,7 +213,15 @@ def main():
         executable, lambda request: request.update(sequence=2),
         "initialize sequence other than one",
     )
-    print("SNMP C Worker exact IPC v1 envelope, scope/sequence fencing and correlated STOP_ACK passed")
+    verify_rejected_request(
+        executable, lambda request: request.update(payload={"stop_version": 2, "lifecycle_attempt_id": str(uuid.uuid4())}),
+        "invalid STOP version",
+    )
+    verify_rejected_request(
+        executable, lambda request: request.update(payload={"stop_version": 1, "lifecycle_attempt_id": "not-a-uuid"}),
+        "invalid lifecycle attempt UUID",
+    )
+    print("SNMP C Worker exact IPC v1 envelope, scope/sequence fencing, legacy shutdown rejection and correlated STOP_ACK passed")
 
 
 if __name__ == "__main__":
