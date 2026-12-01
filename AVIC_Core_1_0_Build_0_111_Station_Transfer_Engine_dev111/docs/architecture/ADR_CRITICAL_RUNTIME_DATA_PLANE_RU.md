@@ -418,6 +418,29 @@ Acceptance: preserve-compatible and each migration version, declared reset audit
 
 Acceptance: потеря канала до/после PREPARE, потеря каждого ACK, reorder/duplicate/stale revision, Supervisor crash, Runtime crash, process zombie, PID reuse, delayed old frame, expiry, reconnect/resync, Epoch rollback и simultaneous activation race. Проверки обязательны на Windows и Linux.
 
+### 18.6 Канонический envelope Control-to-Data
+
+Каждое сообщение Supervisor ↔ Station Runtime несёт единый versioned envelope. Поля обязательны, если для конкретного message type явно не указано обратное:
+
+- `protocol_version`, `message_type`, `message_id` (идемпотентный UUID), `correlation_id`, `control_revision`;
+- `station_id`, `worker_id`, `driver_instance_id`, `artifact_id`, `generation`, `epoch`, `session_id`;
+- `issued_at` только для аудита, `deadline_monotonic`/lease budget для исполнения, `sequence` и `key_id`;
+- `payload_length`, `capability_scope`, `binding_digest`, `capability_digest`, `auth_proof`.
+
+Envelope имеет строгий максимальный размер, schema validation, bounded decode и запрет неизвестных критических полей/версий. Поля identity не могут переопределяться содержимым payload. `issued_at` не используется для fencing/timeout; authoritative timeouts используют monotonic clock. Любое сообщение, не прошедшее проверку размера, версии, схемы, подписи/MAC, sequence, deadline или identity tuple, отвергается до изменения binding state.
+
+Control message sequence монотонен в пределах session/revision. Дубликат того же `message_id` с тем же digest возвращает сохранённый результат без повторного side effect; тот же ID с иным digest — security/protocol violation. Out-of-order, stale revision, stale Generation/Epoch, unknown key ID и replayed nonce — fail closed с отдельной диагностикой.
+
+### 18.7 Двухсторонняя активация, fencing и failure matrix
+
+Единая активация состоит из двух независимых подтверждений: Supervisor подтверждает OS process identity и запуск процесса; Runtime подтверждает binding/session admission и Generation policy. `WORKER_READY` не означает `BINDING_ACTIVE`; только подтверждённый `BINDING_ACTIVE` разрешает Worker Data Plane traffic в рамках выданных capability scopes.
+
+Нормативные состояния binding: `ABSENT → PREPARING → PREPARED → STARTING → AUTHENTICATING → ACTIVE → REVOKING → REVOKED`. Ошибка/timeout в любой фазе переводит binding в `FAILED` или `REVOKED`; переход обратно в ACTIVE возможен только через новый revision и новую Epoch/Session. Запрещены неявные переходы, auto-resume после lease expiry и повторное использование прежней Session ID.
+
+При одновременном restart Supervisor/Runtime выполняется resync по полному `CONTROL_SNAPSHOT`; локальные кэши не считаются источником истины для чужого процесса. Если Runtime потерял durable/authoritative binding state, все не доказанные активными сессии закрываются fail-closed и проходят новый handshake. Если Supervisor потерял process handle/identity, PID lookup сам по себе не восстанавливает доверие: процесс изолируется/terminates, binding revokes, затем создаётся новая Epoch.
+
+Обязательная fault matrix для Windows и Linux: потеря каждого control ACK; duplicate с тем же и другим digest; reorder; stale revision/Generation/Epoch; PID reuse; process handle invalidation; forged peer credentials; wrong SID/UID; invalid MAC; replay nonce; unknown key ID; key expiry; rotation collision; revoke while telemetry/command frame in flight; Runtime restart между PREPARE и ACTIVE; Supervisor restart после запуска Worker; lease expiry при разрыве IPC; split-brain попытка второго owner; oversized/malformed envelope. Для каждого случая тест фиксирует ожидаемый fail-closed state, отсутствие telemetry admission/command dispatch и audit diagnostic.
+
 ### 18.5 Session key establishment, rotation and revocation
 
 Сессионная аутентификация является обязательной частью Control-to-Data и Worker Data IPC; PID, локальный адрес сокета или знание Station ID сами по себе не являются доказательством подлинности.
