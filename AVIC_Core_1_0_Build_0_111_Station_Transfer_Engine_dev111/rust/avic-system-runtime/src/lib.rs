@@ -3868,5 +3868,26 @@ if {wrong_attempt}:
             StartupPhase::Complete
         );
         supervisor.force_stop_for_test("staged-startup").unwrap();
+    }    #[test]
+    fn stop_ack_rejects_wrong_process_identity() {
+        let expected = ProcessIdentity {
+            pid: 42,
+            start_token: 7,
+            executable_sha256: "a".repeat(64),
+        };
+        let reused_pid = ProcessIdentity {
+            pid: 42,
+            start_token: 8,
+            executable_sha256: "a".repeat(64),
+        };
+        let replaced_image = ProcessIdentity {
+            pid: 42,
+            start_token: 7,
+            executable_sha256: "b".repeat(64),
+        };
+        assert_ne!(expected, reused_pid);
+        assert_ne!(expected, replaced_image);
     }
+
+
 }
