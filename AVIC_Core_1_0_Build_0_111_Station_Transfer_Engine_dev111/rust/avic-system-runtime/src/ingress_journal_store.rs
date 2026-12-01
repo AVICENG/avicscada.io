@@ -145,6 +145,9 @@ impl IngressJournalFileStore {
         -> Result<(Self, IngressJournalRecovery), IngressJournalStoreError>
     {
         let path = path.as_ref().to_path_buf();
+        if !path.is_absolute() {
+            return Err(IngressJournalStoreError::InvalidConfiguration("journal path must be absolute"));
+        }
         let station_id = station_id.into();
         if station_id.is_empty() || station_id.len() > 128 {
             return Err(IngressJournalStoreError::InvalidConfiguration("Station ID"));
@@ -469,13 +472,16 @@ mod tests {
             let (mut s,_)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap();
             s.append(&record(1)).unwrap();
             s.append(&record(2)).unwrap();
+            s.append(&record(3)).unwrap();
         }
         let mut bytes=std::fs::read(&p).unwrap();
-        let first_len=u32::from_be_bytes(bytes[16+INGRESS_JOURNAL_FILE_HEADER_SIZE..20+INGRESS_JOURNAL_FILE_HEADER_SIZE].try_into().unwrap()) as usize;
-        let second_start=INGRESS_JOURNAL_FILE_HEADER_SIZE+first_len;
-        let second_last=bytes.len()-1;
+        let first_start=INGRESS_JOURNAL_FILE_HEADER_SIZE;
+        let first_len=u32::from_be_bytes(bytes[first_start+16..first_start+20].try_into().unwrap()) as usize;
+        let second_start=first_start+first_len;
+        let second_len=u32::from_be_bytes(bytes[second_start+16..second_start+20].try_into().unwrap()) as usize;
+        let second_last=second_start+second_len-1;
         bytes[second_last]^=0x20;
-        assert!(second_start < second_last);
+        assert!(second_last < bytes.len()-1);
         std::fs::write(&p,&bytes).unwrap();
         let before=std::fs::read(&p).unwrap();
         assert!(matches!(IngressJournalFileStore::open(&p,"station-a",limits()),Err(IngressJournalStoreError::CorruptRecord{..})));
