@@ -1193,6 +1193,34 @@ mod tests {
         let _ = std::fs::remove_file(pid_file);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn process_group_quiescence_timeout_is_bounded_and_recoverable() {
+        use std::ffi::OsString;
+        use std::time::{Duration, Instant};
+
+        let (mut child, containment) = WorkerProcess::spawn(
+            Path::new("/bin/sleep"),
+            &[OsString::from("60")],
+        )
+        .unwrap();
+
+        assert!(
+            !containment
+                .wait_for_tree_exit_until(Instant::now() + Duration::from_millis(40))
+                .unwrap(),
+            "live process group must not be reported quiescent"
+        );
+        containment.terminate_tree().unwrap();
+        assert!(
+            containment
+                .wait_for_tree_exit_until(Instant::now() + Duration::from_secs(3))
+                .unwrap(),
+            "terminated process group did not become quiescent"
+        );
+        let _ = child.wait().unwrap();
+    }
+
     #[cfg(windows)]
     #[test]
     fn windows_worker_is_job_assigned_before_execution_and_killed_on_close() {
