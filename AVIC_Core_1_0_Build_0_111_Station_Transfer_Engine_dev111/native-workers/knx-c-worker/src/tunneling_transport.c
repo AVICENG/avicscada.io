@@ -74,6 +74,35 @@ static int endpoint_equal(const struct sockaddr_in *left, const struct sockaddr_
            left->sin_port == right->sin_port;
 }
 
+static int enqueue_pending(avic_knx_tunnel_transport *transport, const uint8_t *data, size_t length,
+                          const struct sockaddr_in *peer)
+{
+    if (length == 0u || length > AVIC_KNX_PENDING_MAX_DATAGRAM ||
+        transport->pending_count >= AVIC_KNX_PENDING_CAPACITY) return 0;
+    unsigned index = transport->pending_write_index;
+    memcpy(transport->pending_datagrams[index], data, length);
+    transport->pending_lengths[index] = length;
+    transport->pending_peers[index] = *peer;
+    transport->pending_write_index = (index + 1u) % AVIC_KNX_PENDING_CAPACITY;
+    transport->pending_count++;
+    return 1;
+}
+
+static int dequeue_pending(avic_knx_tunnel_transport *transport, uint8_t *data, size_t capacity,
+                          struct sockaddr_in *peer)
+{
+    if (transport->pending_count == 0u) return 0;
+    unsigned index = transport->pending_read_index;
+    size_t length = transport->pending_lengths[index];
+    if (length > capacity) return -1;
+    memcpy(data, transport->pending_datagrams[index], length);
+    *peer = transport->pending_peers[index];
+    transport->pending_lengths[index] = 0u;
+    transport->pending_read_index = (index + 1u) % AVIC_KNX_PENDING_CAPACITY;
+    transport->pending_count--;
+    return (int)length;
+}
+
 void avic_knx_tunnel_init(avic_knx_tunnel_transport *transport)
 {
     if (transport == NULL) return;
@@ -185,7 +214,7 @@ static uint64_t monotonic_milliseconds(void)
 
 int avic_knx_tunnel_keepalive(avic_knx_tunnel_transport *transport, unsigned timeout_ms)
 {
-    uint8_t request[24], response[64];
+    uint8_t request[24], response[AVIC_KNXNETIP_MAX_DATAGRAM];
     size_t request_length = 0;
     struct sockaddr_in peer;
     avic_knxnetip_view packet;
@@ -198,16 +227,28 @@ int avic_knx_tunnel_keepalive(avic_knx_tunnel_transport *transport, unsigned tim
         transport->connected = 0;
         return 0;
     }
-    received = receive_datagram(transport, response, sizeof(response), timeout_ms, &peer);
-    if (received <= 0 || !endpoint_equal(&peer, &transport->remote_endpoint) ||
-        avic_knxnetip_decode(response, (size_t)received, &packet) != AVIC_KNX_OK ||
-        packet.service_type != 0x0208u || packet.body_length != 2u ||
-        packet.body[0] != transport->channel_id || packet.body[1] != 0u) {
-        transport->connected = 0;
-        return 0;
+    uint64_t deadline = monotonic_milliseconds() + timeout_ms;
+    for (;;) {
+        uint64_t now = monotonic_milliseconds();
+        if (now >= deadline) { transport->connected = 0; return 0; }
+        unsigned remaining = (unsigned)(deadline - now);
+        received = receive_datagram(transport, response, sizeof(response), remaining, &peer);
+        if (received <= 0) { transport->connected = 0; return 0; }
+        if (avic_knxnetip_decode(response, (size_t)received, &packet) != AVIC_KNX_OK) continue;
+        if (packet.service_type == KNXNETIP_TUNNELING_REQUEST &&
+            endpoint_equal(&peer, &transport->data_endpoint)) {
+            if (!enqueue_pending(transport, response, (size_t)received, &peer)) {
+                transport->connected = 0;
+                return 0;
+            }
+            continue;
+        }
+        if (packet.service_type == 0x0208u && endpoint_equal(&peer, &transport->remote_endpoint) &&
+            packet.body_length == 2u && packet.body[0] == transport->channel_id && packet.body[1] == 0u) {
+            transport->last_keepalive_ms = monotonic_milliseconds();
+            return 1;
+        }
     }
-    transport->last_keepalive_ms = monotonic_milliseconds();
-    return 1;
 }
 
 int avic_knx_tunnel_poll(avic_knx_tunnel_transport *transport,
@@ -228,7 +269,8 @@ int avic_knx_tunnel_poll(avic_knx_tunnel_transport *transport,
     if (transport->last_keepalive_ms == 0u) transport->last_keepalive_ms = now_ms;
     if (now_ms > transport->last_keepalive_ms && now_ms - transport->last_keepalive_ms >= 60000u &&
         !avic_knx_tunnel_keepalive(transport, 1500u)) return -1;
-    received = receive_datagram(transport, datagram, sizeof(datagram), timeout_ms, &peer);
+    received = dequeue_pending(transport, datagram, sizeof(datagram), &peer);
+    if (received == 0) received = receive_datagram(transport, datagram, sizeof(datagram), timeout_ms, &peer);
     if (received == 0) return 0;
     if (received < 0 || !endpoint_equal(&peer, &transport->data_endpoint)) return -1;
     status = avic_knxnetip_decode(datagram, (size_t)received, &packet);
