@@ -671,3 +671,13 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Follow-up added optional native source sequence and explicit source timestamp basis/precision; canonical and Worker envelopes validate these independently from Worker frame and Point sequence.
 - Canonical validation also checks that freshness-expiry reason codes are paired with an Expired freshness state; v2 contract now records timestamp basis/precision and native source sequence semantics.
 - A static source audit caught and corrected a stale helper name in the Canonical validator before final CI acceptance.
+
+
+### DEV348D exact-head verification — 01.12.2026
+- Code/test HEAD `47f0c60557aaa991ab086f938e1f34db7975eefc`.
+- Rust Supervisor CI: Linux PASS (rustfmt, 164 unit tests, Clippy); Windows PASS (Windows Named Pipe helper build, 150 unit tests, Clippy).
+- Worker Data Plane C SDK CI: Linux PASS, Windows PASS, ASan/UBSan PASS.
+- AVIC Core CI run `46600381353` is still pending with no jobs published; no Core PASS is claimed for this Rust-only increment.
+- Earlier attempts exposed and corrected: rustfmt layout; missing native-sequence validation; Clippy's `unnecessary_map_or`; and a Windows Host Control named-pipe test client that did not explicitly request impersonation QoS. The last fix is test-helper-only; production Host Control implementation was not changed by DEV348D.
+- Generic AVIC validation accepts native protocol sequence zero (zero-based native counters are valid). Invalid/untrusted source timestamp can be retained with no normalized timestamp value and explicit unknown basis.
+- No production v2 codec, Point Class runtime, freshness engine, migration, WAL/replay or driver hardware acceptance is claimed.
