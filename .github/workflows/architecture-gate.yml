@@ -254,6 +254,8 @@ jobs:
               "dependency-scoped command admission без deferred queue",
               "suppression только явно разрешённых transient startup diagnostics",
               "`session_auth.rs` использует audited `hmac` crate для HMAC-SHA256 mutual proof",
+              "`SessionKeyMaterial` теперь вычисляет и проверяет session-scoped HMAC-SHA256 MAC",
+              "ограничивает размер кадра 1 MiB",
               "transcript binding к Station/Worker/Driver/Artifact/Generation/Epoch/Session/Control Revision",
               "bounded in-memory replay guard",
               "`zeroize` для derived key material",
@@ -361,6 +363,9 @@ jobs:
                   "pub fn verify_runtime_proof(",
                   "pub struct SessionReplayGuard",
                   "self.bytes.zeroize()",
+                  "pub fn authenticate_frame(",
+                  "pub fn verify_frame_mac(",
+                  "MAX_AUTHENTICATED_FRAME_BYTES",
               ],
               "control_sync.rs": [
                   "pub struct ControlBindingRegistry",
