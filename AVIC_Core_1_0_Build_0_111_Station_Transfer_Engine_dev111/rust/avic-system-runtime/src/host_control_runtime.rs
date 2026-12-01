@@ -64,10 +64,11 @@ impl HostControlClient {
     /// authenticated platform transport rather than sharing this client.
     pub fn current_supervisor_epoch(&self) -> io::Result<u64> {
         static REQUEST_SEQUENCE: AtomicU64 = AtomicU64::new(1);
-        let sequence = REQUEST_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        if sequence == 0 || sequence == u64::MAX {
-            return Err(io::Error::other("Supervisor epoch request sequence exhausted"));
-        }
+        let sequence = REQUEST_SEQUENCE.fetch_update(
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+            |current| current.checked_add(1),
+        ).map_err(|_| io::Error::other("Supervisor epoch request sequence exhausted"))?;
         let request_id = format!("epoch-{sequence}");
         let body = serde_json::to_vec(&serde_json::json!({
             "contract": crate::host_control::HOST_CONTROL_CONTRACT,
