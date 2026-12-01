@@ -64,3 +64,8 @@ This is not yet an external SNMP agent acceptance test, now verifies kernel conn
 
 
 DEV362 peer-filtering acceptance: `avic_snmp_udp_local_port()` exposes the ephemeral local UDP port for diagnostics/tests only. The loopback fixture sends a forged datagram from a second source socket to that port while the transport is connected to the legitimate agent endpoint. The exchange must ignore the forged packet and return the legitimate configured receive timeout. This proves the connected socket's peer filter for the tested OS; production firewall/network threat acceptance remains separate.
+
+
+## DEV363 — UDP handle lifecycle hardening
+
+The transport now has an explicit `avic_snmp_udp_init()` precondition. The lifecycle cookie distinguishes initialized handles from accidental zeroed/uninitialized storage; `open()` rejects uninitialized handles and duplicate opens, preventing silent socket replacement/leak. `exchange()`, local-port diagnostics and `close()` validate lifecycle state. `close()` remains idempotent for an initialized handle. Callers must initialize each handle exactly once before first use and must serialize open/exchange/close; this API is not concurrently thread-safe. No scheduler or protocol polling has been activated in `main.c`.
