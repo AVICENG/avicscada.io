@@ -382,17 +382,23 @@ mod tests {
         .encode_authenticated(&verification_key)
         .unwrap();
 
-        let mut incoming = Vec::new();
-        write_control_stream_frame(&mut incoming, &request).unwrap();
-        let mut incoming = std::io::Cursor::new(incoming);
-        let mut outgoing = Vec::new();
-        serve_one_control_stream(&mut incoming, &client, Duration::from_secs(2)).unwrap();
-        // Use a duplex cursor to validate the response path separately.
-        let mut response_stream = std::io::Cursor::new(outgoing);
-        assert_eq!(
-            read_control_stream_frame(&mut response_stream).unwrap(),
-            None
-        );
+        let mut bytes = Vec::new();
+        write_control_stream_frame(&mut bytes, &request).unwrap();
+        let request_end = bytes.len() as u64;
+        let mut stream = std::io::Cursor::new(bytes);
+        serve_one_control_stream(&mut stream, &client, Duration::from_secs(2)).unwrap();
+        stream.set_position(request_end);
+        let reply = read_control_stream_frame(&mut stream)
+            .unwrap()
+            .unwrap();
+        let decoded = ControlEnvelope::decode_authenticated(
+            &reply,
+            &verification_key,
+            clock.now_ns(),
+        )
+        .unwrap();
+        assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
+        assert_eq!(decoded.correlation_id, [9; 16]);
         service.shutdown().unwrap();
     }
 
