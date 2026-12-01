@@ -752,7 +752,11 @@ mod tests {
             .unwrap();
         assert!(key.verify_frame_mac(SessionDirection::SupervisorToRuntime, frame, &mac).unwrap());
         assert!(!key
-            .verify_frame_mac(b"tampered-control-frame", &mac)
+            .verify_frame_mac(
+                SessionDirection::SupervisorToRuntime,
+                b"tampered-control-frame",
+                &mac,
+            )
             .unwrap());
         let mut other_context = context();
         other_context.epoch += 1;
