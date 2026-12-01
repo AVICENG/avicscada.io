@@ -87,7 +87,7 @@ fn parse_epoch_journal(journal: &str) -> io::Result<u32> {
     if journal.is_empty() {
         return Ok(previous);
     }
-    if !journal.ends_with('\\n') {
+    if !journal.ends_with('\n') {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Supervisor epoch journal ends with an incomplete record",
@@ -118,19 +118,19 @@ mod tests {
     #[test]
     fn epoch_journal_accepts_empty_and_strictly_increasing_records() {
         assert_eq!(parse_epoch_journal("").unwrap(), 0);
-        assert_eq!(parse_epoch_journal("epoch=1\\nepoch=2\\nepoch=9\\n").unwrap(), 9);
+        assert_eq!(parse_epoch_journal("epoch=1\nepoch=2\nepoch=9\n").unwrap(), 9);
     }
 
     #[test]
     fn epoch_journal_rejects_corruption_instead_of_skipping_records() {
         for journal in [
-            "epoch=1\\ncorrupt\\nepoch=2\\n",
-            "epoch=1\\nepoch=x\\n",
-            "epoch=2\\nepoch=1\\n",
-            "epoch=1\\nepoch=1\\n",
-            "epoch=0\\n",
+            "epoch=1\ncorrupt\nepoch=2\n",
+            "epoch=1\nepoch=x\n",
+            "epoch=2\nepoch=1\n",
+            "epoch=1\nepoch=1\n",
+            "epoch=0\n",
             "epoch=1",
-            "\\n",
+            "\n",
         ] {
             assert!(
                 parse_epoch_journal(journal).is_err(),
