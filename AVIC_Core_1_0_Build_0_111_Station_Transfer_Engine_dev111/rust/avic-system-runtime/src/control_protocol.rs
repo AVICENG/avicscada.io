@@ -634,7 +634,9 @@ mod tests {
         // Simulate a sender that owns the session key but attempts to reuse it
         // for a frame whose Generation does not match the negotiated context.
         let expected = envelope();
-        let mut frame = expected.encode_authenticated(&key, SessionDirection::SupervisorToRuntime).unwrap();
+        let mut frame = expected
+            .encode_authenticated(&key, SessionDirection::SupervisorToRuntime)
+            .unwrap();
         const GENERATION_OFFSET: usize = 70;
         frame[GENERATION_OFFSET..GENERATION_OFFSET + 8].copy_from_slice(&43u64.to_be_bytes());
         let body_len = frame.len() - MAC_BYTES;
@@ -673,7 +675,9 @@ mod tests {
     #[test]
     fn wrong_session_key_and_expired_deadline_are_rejected() {
         let key = key();
-        let frame = envelope().encode_authenticated(&key, SessionDirection::SupervisorToRuntime).unwrap();
+        let frame = envelope()
+            .encode_authenticated(&key, SessionDirection::SupervisorToRuntime)
+            .unwrap();
         let mut other_context = context();
         other_context.epoch += 1;
         let other_key = derive_session_key(
