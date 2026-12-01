@@ -188,6 +188,40 @@ jobs:
           if '"mqtt", "MQTT", "MQTT 3.1.1 / 5.0"' not in driver_catalog or "anonymous TCP" not in driver_catalog or "without TLS" not in driver_catalog:
               print("MQTT catalog must accurately disclose the current anonymous/no-TLS prototype")
               sys.exit(1)
+          required_driver_flow_markers = [
+              "## 5.1 Единая классификация потоков и буферизации",
+              "Циклический опрос (Polling)",
+              "Событийный (Event / CoV)",
+              "Uplink / Репликация",
+              "Один кадр/ответ или ограниченный snapshot",
+              "Buffer Overflow / Uncertain",
+              "TRANSPORT_ACCEPTED",
+              "STORAGE_DURABLE_ACK",
+              "ни один AVIC C Worker и ни Rust Supervisor не создаёт собственный protocol spool",
+              "Дисковый WAL, журналы, retention, compaction, storage quota и flash-wear policy принадлежат исключительно Rust Station Runtime",
+          ]
+          missing_driver_flow_markers = [item for item in required_driver_flow_markers if item not in adr]
+          if missing_driver_flow_markers:
+              print("C Worker flow classification/disk ownership policy is missing:")
+              print("\\n".join(f"- {item}" for item in missing_driver_flow_markers))
+              sys.exit(1)
+          worker_roots = [
+              Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker"),
+              Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker"),
+              Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker"),
+          ]
+          forbidden_worker_storage = ["sqlite3_open", "fopen(", "open(", "CreateFile(", "WriteFile(", "wal_path", "spool_path", "telemetry.wal", "event.wal"]
+          for worker_root in worker_roots:
+              if not worker_root.is_dir():
+                  continue
+              for source_path in worker_root.rglob("*"):
+                  if source_path.suffix.lower() not in {".c", ".h", ".cc", ".cpp"}:
+                      continue
+                  source_text = source_path.read_text(encoding="utf-8", errors="replace")
+                  found = [token for token in forbidden_worker_storage if token in source_text]
+                  if found:
+                      print(f"C Worker must not implement disk WAL/spool ({source_path}): {found}")
+                      sys.exit(1)
           required_runtime_markers = [
               "Дата утверждения: 30.11.2026",
               "Rust Supervisor — Process Control Plane",
@@ -198,6 +232,11 @@ jobs:
               "Python остаётся Engineering Plane и не запускает протокольные драйверы",
               "KNX реализуется как отдельный C Worker",
               "VOLATILE_ACCEPTED",
+              "## 20.4 Нормативная классификация потоков и disk ownership",
+              "только Rust Station Runtime владеет дисковым WAL",
+              "bounded stateless/in-memory",
+              "Buffer Overflow",
+              "Communication Failure",
               "### 4.4 Uplink durability: WAL Outbox, MQTT transport ACK и remote durable ACK",
               "Uplink Cursor",
               "Durable Ack Cursor",
