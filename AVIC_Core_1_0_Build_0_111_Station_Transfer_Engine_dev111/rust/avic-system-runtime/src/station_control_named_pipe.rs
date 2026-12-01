@@ -503,8 +503,6 @@ fn connect_pipe(pipe: HANDLE, shutdown_event: HANDLE) -> io::Result<()> {
     wait_overlapped(pipe, &mut overlapped, event_handle, shutdown_event, None).map(|_| ())
 }
 
-#[cfg(test)]
-
 fn serve_authenticated_one_request(
     pipe: HANDLE,
     shutdown_event: HANDLE,
@@ -541,6 +539,7 @@ fn serve_authenticated_one_request(
     )
 }
 
+#[cfg(test)]
 fn serve_one_request(
     pipe: HANDLE,
     shutdown_event: HANDLE,
