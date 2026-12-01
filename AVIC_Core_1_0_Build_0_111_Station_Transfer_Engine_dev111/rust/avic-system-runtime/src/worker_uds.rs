@@ -48,7 +48,6 @@ pub enum WorkerUdsError {
     BindingNotAdmitted,
     UnknownWorker(String),
     DuplicateWorker(String),
-    Supervisor(String),
     AcceptTimeout,
     Io(String),
     PeerCredentialsUnavailable,
@@ -455,9 +454,9 @@ struct ActiveWorkerUdsEndpoint {
     generation: u64,
 }
 
-/// Single-owner registry that binds each telemetry UDS endpoint to the exact
-/// PID and generation currently owned by WorkerSupervisor. It never starts or
-/// stops processes; lifecycle remains exclusively owned by WorkerSupervisor.
+/// Single-owner registry that binds telemetry endpoints only to the exact
+/// process identity and Generation admitted by Station Runtime. It never
+/// starts or stops processes and does not access Supervisor process state.
 pub struct WorkerUdsEndpointManager {
     registrations: std::collections::BTreeMap<String, WorkerUdsRegistration>,
     endpoints: std::collections::BTreeMap<String, ActiveWorkerUdsEndpoint>,
@@ -514,8 +513,7 @@ impl WorkerUdsEndpointManager {
         Ok(())
     }
 
-    /// Reconcile one endpoint. An endpoint exists only while the Supervisor
-    /// reports READY and a live PID; PID or generation change forces close+rebind.
+    /// Test-only reconciliation helper for synthetic Supervisor lifecycle fixtures.
     #[cfg(test)]
     fn reconcile(
         &mut self,
