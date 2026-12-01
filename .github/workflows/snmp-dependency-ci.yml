@@ -1,0 +1,73 @@
+name: AVIC SNMP C Worker dependency gate
+
+on:
+  pull_request:
+    paths:
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/drivers/SNMP_C_WORKER_DESIGN_RU.md'
+      - '.github/workflows/snmp-dependency-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avic-snmp-dependency-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  netsnmp-linux:
+    name: Net-SNMP 5.9.5.2 / Ubuntu + OpenSSL
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install source build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git autoconf automake libtool pkg-config \
+            libssl-dev libwrap0-dev libpci-dev libperl-dev bison flex
+      - name: Build pinned Net-SNMP and verify USM authPriv
+        env:
+          AVIC_NETSNMP_OPENSSL_PREFIX: /usr
+          AVIC_NETSNMP_BUILD_JOBS: 2
+        run: bash AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker/ci/build-net-snmp.sh
+
+  netsnmp-windows-ucrt64:
+    name: Net-SNMP 5.9.5.2 / Windows UCRT64 + OpenSSL
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install MSYS2 UCRT64 source build dependencies
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            make
+            diffutils
+            autoconf
+            automake
+            libtool
+            perl
+            bison
+            flex
+            pkgconf
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-libiconv
+      - name: Build pinned Net-SNMP and verify USM authPriv
+        env:
+          AVIC_NETSNMP_OPENSSL_PREFIX: /ucrt64
+          AVIC_NETSNMP_BUILD_JOBS: 2
+        run: bash AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker/ci/build-net-snmp.sh
