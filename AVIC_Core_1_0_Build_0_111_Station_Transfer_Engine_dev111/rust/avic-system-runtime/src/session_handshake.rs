@@ -662,9 +662,13 @@ mod tests {
                 .unwrap();
         let hello = HandshakeHello::decode(&hello.encode().unwrap()).unwrap();
 
-        let (runtime, challenge) =
-            RuntimeHandshake::accept_hello_with_nonce(hello, &context(), secret(), [0x22; NONCE_BYTES])
-                .unwrap();
+        let (runtime, challenge) = RuntimeHandshake::accept_hello_with_nonce(
+            hello,
+            &context(),
+            secret(),
+            [0x22; NONCE_BYTES],
+        )
+        .unwrap();
         let challenge = HandshakeChallenge::decode(&challenge.encode().unwrap()).unwrap();
 
         let mut supervisor_replay = SessionReplayGuard::new(16).unwrap();
