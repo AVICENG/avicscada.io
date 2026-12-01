@@ -98,7 +98,9 @@ def main() -> int:
     assert process.stdin is not None and process.stdout is not None
     scope = {
         "installation_id": "ci-installation", "project_id": "ci-project",
-        "station_id": "ci-station", "driver_instance_id": "ci-knx-tunnel",
+        "station_id": "ci-station", "artifact_id": "ci-artifact-generation-9",
+        "session_id": str(uuid.uuid4()), "epoch": 4, "control_revision": 1,
+        "driver_instance_id": "ci-knx-tunnel",
         "worker_id": str(uuid.uuid4()), "generation": 9,
     }
     try:
