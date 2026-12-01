@@ -39,3 +39,12 @@ Rust Supervisor — единственный владелец жизненног
 ## Миграция
 
 Старые Python SNMP adapters/launchers не удаляются до инвентаризации, маркировки `legacy/non-executing`, миграции catalog/DriverManager, conformance tests и подтверждённого отсутствия runtime fallback. Никакой Python fallback после включения C Worker.
+## MQTT — C Worker only
+
+MQTT реализуется отдельным Paho MQTTAsync C Worker. DEV267 существует как ранний read-only MQTT 3.1.1 anonymous TCP prototype, но он не является production-ready: TLS/SecretStore, MQTT 5.0, Rust Supervisor lifecycle, direct Station Runtime Data Plane, durable Store-and-Forward and Sparkplug B acceptance отсутствуют.
+
+Production profile: TLS 1.2+ с hostname/CA validation, mTLS для контроллеров как целевой профиль, SecretStore secure handoff, QoS 0/1/2 с dedup/idempotency, persistent sessions, bounded offline/in-flight buffers, reconnect/backoff, source timestamp/quality and explicit stale handling. Raw secrets запрещены в IPC JSON, argv, environment и logs.
+
+MQTT callbacks не выполняют IPC/Point Runtime I/O. Они копируют данные в bounded ring buffer и освобождают Paho memory; отдельный writer thread делает IPC. Store-and-Forward истории принадлежит Station Runtime WAL, а не Paho RAM buffer. Broker ACK не равен durable WAL receipt. Sparkplug B (Tahu/protobuf, Birth/Death, typed metrics) — отдельный acceptance gate; publish/SET выключены до Command Engine integration.
+
+До закрытия перечисленных gates DEV267 маркируется `PROTOTYPE / LEGACY INTEGRATION PATH`, а не промышленный MQTT runtime.
