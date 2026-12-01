@@ -138,6 +138,7 @@ pub struct SessionProof {
 pub struct SessionKeyMaterial {
     key_id: String,
     bytes: [u8; 32],
+    context: SessionContext,
     transcript_sha256: [u8; 32],
 }
 
@@ -165,6 +166,11 @@ impl SessionKeyMaterial {
 
     pub fn key_id(&self) -> &str {
         &self.key_id
+    }
+
+    /// Immutable identity tuple cryptographically bound to this session key.
+    pub fn context(&self) -> &SessionContext {
+        &self.context
     }
 
     /// Authenticate the exact canonical frame bytes (excluding the MAC field).
@@ -346,6 +352,7 @@ pub fn derive_session_key(
     Ok(SessionKeyMaterial {
         key_id: key_id.to_owned(),
         bytes: hmac_sha256(secret, &input),
+        context: context.clone(),
         transcript_sha256: Sha256::digest(&transcript).into(),
     })
 }
