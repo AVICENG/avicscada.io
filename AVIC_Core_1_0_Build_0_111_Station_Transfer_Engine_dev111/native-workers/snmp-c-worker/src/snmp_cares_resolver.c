@@ -190,9 +190,25 @@ avic_snmp_cares_status avic_snmp_cares_resolver_step(
             }
         }
     }
-    if (ares_process_fds(r->channel, events, event_count,
+    if (ares_process_fds(r->channel, event_count ? events : NULL, event_count,
                          ARES_PROCESS_FLAG_NONE) != ARES_SUCCESS)
         return AVIC_SNMP_CARES_IO_FAILED;
+    return AVIC_SNMP_CARES_OK;
+}
+
+
+avic_snmp_cares_status avic_snmp_cares_resolver_fence(
+    avic_snmp_cares_resolver *r, uint64_t generation, uint64_t epoch) {
+    avic_snmp_resolver_status status;
+    if (!r || !r->initialized || generation == 0u || epoch == 0u)
+        return AVIC_SNMP_CARES_INVALID_ARGUMENT;
+    status = avic_snmp_resolver_fence(&r->guard, generation, epoch);
+    if (status == AVIC_SNMP_RESOLVER_INVALID_ARGUMENT)
+        return AVIC_SNMP_CARES_INVALID_ARGUMENT;
+    if (status == AVIC_SNMP_RESOLVER_CANCEL_PENDING) {
+        ares_cancel(r->channel);
+        return r->callback_pending ? AVIC_SNMP_CARES_CANCELLED : AVIC_SNMP_CARES_BUSY;
+    }
     return AVIC_SNMP_CARES_OK;
 }
 

@@ -11,6 +11,37 @@ static void on_result(void *user, int status, const struct sockaddr *address,
     result->status = status;
     if (address && length > 0) result->family = address->sa_family;
 }
+
+static void test_cancel_drains_callback(void) {
+    avic_snmp_cares_resolver resolver;
+    avic_snmp_resolver_token token = {2u, 4u, 5u, UINT64_C(9999999999999)};
+    test_result result;
+    memset(&result, 0, sizeof(result));
+    assert(avic_snmp_cares_resolver_init(&resolver, 4u, 5u) == AVIC_SNMP_CARES_OK);
+    assert(avic_snmp_cares_resolver_submit(&resolver, "cancel-me.invalid", &token,
+                                           on_result, &result) == AVIC_SNMP_CARES_OK);
+    assert(avic_snmp_cares_resolver_cancel(&resolver, 2u) == AVIC_SNMP_CARES_CANCELLED);
+    assert(result.called == 1);
+    assert(result.status == ARES_ECANCELLED);
+    assert(avic_snmp_cares_resolver_retire(&resolver) == AVIC_SNMP_CARES_OK);
+    assert(avic_snmp_cares_resolver_destroy(&resolver) == AVIC_SNMP_CARES_OK);
+}
+
+static void test_generation_fence_cancels_old_callback(void) {
+    avic_snmp_cares_resolver resolver;
+    avic_snmp_resolver_token token = {3u, 8u, 9u, UINT64_C(9999999999999)};
+    test_result result;
+    memset(&result, 0, sizeof(result));
+    assert(avic_snmp_cares_resolver_init(&resolver, 8u, 9u) == AVIC_SNMP_CARES_OK);
+    assert(avic_snmp_cares_resolver_submit(&resolver, "old-epoch.invalid", &token,
+                                           on_result, &result) == AVIC_SNMP_CARES_OK);
+    assert(avic_snmp_cares_resolver_fence(&resolver, 10u, 11u) == AVIC_SNMP_CARES_CANCELLED);
+    assert(result.called == 1);
+    assert(result.status == ARES_ECANCELLED);
+    assert(avic_snmp_cares_resolver_retire(&resolver) == AVIC_SNMP_CARES_OK);
+    assert(avic_snmp_cares_resolver_destroy(&resolver) == AVIC_SNMP_CARES_OK);
+}
+
 int main(void) {
     avic_snmp_cares_resolver resolver;
     avic_snmp_resolver_token token = {1u, 1u, 1u, UINT64_C(9999999999999)};
@@ -27,6 +58,8 @@ int main(void) {
     assert(result.family == AF_INET);
     assert(avic_snmp_cares_resolver_retire(&resolver) == AVIC_SNMP_CARES_OK);
     assert(avic_snmp_cares_resolver_destroy(&resolver) == AVIC_SNMP_CARES_OK);
+    test_cancel_drains_callback();
+    test_generation_fence_cancels_old_callback();
     puts("SNMP c-ares resolver adapter tests passed");
     return 0;
 }

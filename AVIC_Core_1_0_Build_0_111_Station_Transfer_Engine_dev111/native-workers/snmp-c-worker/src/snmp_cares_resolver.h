@@ -51,6 +51,8 @@ avic_snmp_cares_status avic_snmp_cares_resolver_submit(
     avic_snmp_cares_result_fn callback, void *callback_user);
 avic_snmp_cares_status avic_snmp_cares_resolver_step(
     avic_snmp_cares_resolver *resolver, uint32_t max_wait_ms);
+avic_snmp_cares_status avic_snmp_cares_resolver_fence(
+    avic_snmp_cares_resolver *resolver, uint64_t generation, uint64_t epoch);
 avic_snmp_cares_status avic_snmp_cares_resolver_cancel(
     avic_snmp_cares_resolver *resolver, uint64_t request_id);
 avic_snmp_cares_status avic_snmp_cares_resolver_retire(
