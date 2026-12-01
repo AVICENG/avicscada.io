@@ -251,6 +251,67 @@ int avic_knx_tunnel_keepalive(avic_knx_tunnel_transport *transport, unsigned tim
     }
 }
 
+avic_knx_tunnel_send_result avic_knx_tunnel_send_cemi(avic_knx_tunnel_transport *transport,
+                                                        const uint8_t *cemi, size_t cemi_length,
+                                                        unsigned timeout_ms)
+{
+    uint8_t request[AVIC_KNXNETIP_MAX_DATAGRAM];
+    uint8_t response[AVIC_KNXNETIP_MAX_DATAGRAM];
+    size_t request_length = 0;
+    struct sockaddr_in peer;
+    avic_knxnetip_view packet;
+    avic_knx_tunneling_ack ack;
+    int received;
+    if (transport == NULL || !transport->connected)
+        return AVIC_KNX_SEND_NOT_CONNECTED;
+    if (cemi == NULL || timeout_ms < 100u || timeout_ms > 5000u ||
+        avic_knx_cemi_decode(cemi, cemi_length, &(avic_knx_cemi_view){0}) != AVIC_KNX_OK)
+        return AVIC_KNX_SEND_INVALID_FRAME;
+    if (avic_knx_tunnel_request_encode(transport->channel_id, transport->next_tx_sequence,
+            cemi, cemi_length, request, sizeof(request), &request_length) != AVIC_KNX_OK)
+        return AVIC_KNX_SEND_INVALID_FRAME;
+    if (!send_datagram(transport, &transport->data_endpoint, request, request_length))
+        return AVIC_KNX_SEND_IO_ERROR;
+
+    uint64_t deadline = monotonic_milliseconds() + timeout_ms;
+    for (;;) {
+        uint64_t now = monotonic_milliseconds();
+        if (now >= deadline) {
+            /* The router may have accepted the datagram; never retry a field
+               write here. Fence the channel and let Command Engine await readback. */
+            transport->connected = 0;
+            return AVIC_KNX_SEND_TIMEOUT_UNCERTAIN;
+        }
+        received = receive_datagram(transport, response, sizeof(response),
+                                    (unsigned)(deadline - now), &peer);
+        if (received <= 0) {
+            transport->connected = 0;
+            return AVIC_KNX_SEND_TIMEOUT_UNCERTAIN;
+        }
+        if (!endpoint_equal(&peer, &transport->data_endpoint) ||
+            avic_knxnetip_decode(response, (size_t)received, &packet) != AVIC_KNX_OK)
+            continue;
+        if (packet.service_type == KNXNETIP_TUNNELING_REQUEST) {
+            if (!enqueue_pending(transport, response, (size_t)received, &peer)) {
+                transport->connected = 0;
+                return AVIC_KNX_SEND_IO_ERROR;
+            }
+            continue;
+        }
+        if (packet.service_type != 0x0421u ||
+            avic_knx_tunneling_ack_decode(response, (size_t)received, &ack) != AVIC_KNX_OK)
+            continue;
+        if (ack.channel_id != transport->channel_id || ack.sequence != transport->next_tx_sequence)
+            continue;
+        if (ack.status != 0u) {
+            transport->connected = 0;
+            return AVIC_KNX_SEND_PROTOCOL_NACK;
+        }
+        transport->next_tx_sequence++;
+        return AVIC_KNX_SEND_ACKED;
+    }
+}
+
 int avic_knx_tunnel_poll(avic_knx_tunnel_transport *transport,
                          unsigned timeout_ms, avic_knx_cemi_view *cemi,
                          char source_ip[16], int *duplicate)
