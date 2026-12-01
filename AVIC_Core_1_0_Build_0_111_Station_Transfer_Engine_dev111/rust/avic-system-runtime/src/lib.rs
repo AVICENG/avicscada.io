@@ -26,6 +26,7 @@ mod process_host;
 pub mod session_auth;
 pub mod session_handshake;
 pub mod startup_grace;
+pub mod supervisor_epoch_rpc;
 pub mod station_ingress;
 pub mod station_runtime;
 pub mod station_runtime_node;
