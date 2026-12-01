@@ -345,7 +345,7 @@ jobs:
               print("SNMP UDP transport is missing bounded/cross-platform safety markers:")
               print("\\n".join(f"- {item}" for item in missing_snmp_udp_markers))
               sys.exit(1)
-          snmp_udp_integration_markers = ["pthread_create", "CreateThread", "avic_snmp_build_get_v2c", "avic_snmp_decode_response_v2c", "AVIC_SNMP_UDP_TIMEOUT", "AVIC_SNMP_UDP_LIMIT_EXCEEDED"]
+          snmp_udp_integration_markers = ["pthread_create", "CreateThread", "avic_snmp_build_get_v2c", "avic_snmp_decode_response_v2c", "avic_snmp_udp_local_port", "const uint8_t forged[]", "AVIC_SNMP_UDP_TIMEOUT", "AVIC_SNMP_UDP_LIMIT_EXCEEDED"]
           missing_snmp_udp_integration = [marker for marker in snmp_udp_integration_markers if marker not in snmp_udp_test]
           if missing_snmp_udp_integration:
               print("SNMP loopback transport/BER integration coverage is incomplete:")
