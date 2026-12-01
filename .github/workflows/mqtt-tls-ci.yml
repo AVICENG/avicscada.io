@@ -83,13 +83,13 @@ jobs:
         run: |
           $vcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
           if ([string]::IsNullOrWhiteSpace($vcpkgRoot)) { throw "VCPKG_INSTALLATION_ROOT is unavailable" }
-          & "$vcpkgRoot\vcpkg.exe" install --x-manifest-root="$PWD\native-workers\mqtt-c-worker" --triplet x64-windows
+          & "$vcpkgRoot\vcpkg.exe" install --x-manifest-root="$PWD\native-workers\mqtt-c-worker" --triplet x64-windows-static-md
           if ($LASTEXITCODE -ne 0) { throw "vcpkg OpenSSL install failed: $LASTEXITCODE" }
           "VCPKG_ROOT=$vcpkgRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Configure MQTT C Worker with pinned OpenSSL
         shell: pwsh
         run: |
-          cmake -S native-workers/mqtt-c-worker -B build/mqtt-c-worker -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
+          cmake -S native-workers/mqtt-c-worker -B build/mqtt-c-worker -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
       - name: Build MQTT C Worker
         run: cmake --build build/mqtt-c-worker --config Release --parallel 2
       - name: Install AVIC Core test dependencies
