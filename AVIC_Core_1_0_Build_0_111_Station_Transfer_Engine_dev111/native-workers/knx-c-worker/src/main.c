@@ -367,8 +367,8 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
             worker->ready = 1; reply_kind = "ready";
             reply_payload = json_pack("{s:s,s:s,s:s,s:o}", "driver_id", "knxnet-ip",
                 "package_version", "0.1.0", "ipc_contract_version", "1.0",
-                "capabilities", json_pack("[s,s,s,s]", "routing.receive", "cemi.decode",
-                    "group_address.decode", "dpt.decode.1.001/5.001/9.001/14.000"));
+                "capabilities", json_pack("[s,s,s,s,s]", "routing.receive", "tunneling.receive",
+                    "cemi.decode", "group_address.decode", "dpt.decode.1.001/5.001/9.001/14.000"));
         }
     } else if (strcmp(kind, "heartbeat") == 0) {
         const char *nonce = strval(payload, "nonce");
@@ -381,41 +381,76 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
     } else if (strcmp(kind, "configure") == 0) {
         const char *mode = strval(payload, "mode");
         const char *multicast = strval(payload, "multicast");
+        const char *remote_host = strval(payload, "remote_host");
         json_int_t port;
-        if (!worker->ready || worker->started || mode == NULL || strcmp(mode, "routing") != 0 ||
-            !intval(payload, "local_port", &port) || port < 1 || port > 65535 ||
-            (multicast != NULL && (strlen(multicast) >= sizeof(worker->multicast)))) {
-            reply_payload = error_payload("INVALID_CONFIGURATION",
-                "Initial KNX Worker slice accepts routing mode, local_port 1..65535 and optional multicast IPv4");
+        if (!worker->ready || worker->started || mode == NULL) {
+            reply_payload = error_payload("INVALID_CONFIGURATION", "READY Worker and explicit routing/tunneling mode are required");
+        } else if (strcmp(mode, "routing") == 0) {
+            struct in_addr group_address;
+            if (!intval(payload, "local_port", &port) || port < 1 || port > 65535 ||
+                (multicast != NULL && strlen(multicast) >= sizeof(worker->multicast)) ||
+                inet_pton(AF_INET, multicast == NULL ? DEFAULT_MULTICAST : multicast, &group_address) != 1 ||
+                !IN_MULTICAST(ntohl(group_address.s_addr))) {
+                reply_payload = error_payload("INVALID_CONFIGURATION",
+                    "Routing requires local_port 1..65535 and a valid KNX multicast IPv4 group");
+            } else {
+                worker->local_port = (unsigned)port;
+                (void)snprintf(worker->multicast, sizeof(worker->multicast), "%s",
+                    multicast == NULL ? DEFAULT_MULTICAST : multicast);
+                (void)snprintf(worker->mode, sizeof(worker->mode), "%s", "routing");
+                worker->configured = 1; reply_kind = "configured";
+                reply_payload = json_pack("{s:b,s:s,s:s,s:i}", "configured", 1,
+                    "mode", "routing", "multicast", worker->multicast, "local_port", (int)worker->local_port);
+            }
+        } else if (strcmp(mode, "tunneling") == 0) {
+            struct in_addr remote_address;
+            json_int_t remote_port, connect_timeout;
+            if (remote_host == NULL || strlen(remote_host) >= sizeof(worker->remote_host) ||
+                inet_pton(AF_INET, remote_host, &remote_address) != 1 ||
+                !intval(payload, "remote_port", &remote_port) || remote_port < 1 || remote_port > 65535 ||
+                !intval(payload, "connect_timeout_ms", &connect_timeout) ||
+                connect_timeout < 100 || connect_timeout > 10000) {
+                reply_payload = error_payload("INVALID_CONFIGURATION",
+                    "Tunneling requires remote_host IPv4, remote_port 1..65535 and connect_timeout_ms 100..10000");
+            } else {
+                (void)snprintf(worker->remote_host, sizeof(worker->remote_host), "%s", remote_host);
+                worker->remote_port = (unsigned)remote_port;
+                worker->connect_timeout_ms = (unsigned)connect_timeout;
+                (void)snprintf(worker->mode, sizeof(worker->mode), "%s", "tunneling");
+                worker->configured = 1; reply_kind = "configured";
+                reply_payload = json_pack("{s:b,s:s,s:s,s:i}", "configured", 1,
+                    "mode", "tunneling", "remote_host", worker->remote_host,
+                    "remote_port", (int)worker->remote_port);
+            }
         } else {
-            worker->local_port = (unsigned)port;
-            (void)snprintf(worker->multicast, sizeof(worker->multicast), "%s",
-                multicast == NULL ? DEFAULT_MULTICAST : multicast);
-            worker->configured = 1; reply_kind = "configured";
-            reply_payload = json_pack("{s:b,s:s,s:s,s:i}", "configured", 1,
-                "mode", "routing", "multicast", worker->multicast, "local_port", (int)worker->local_port);
+            reply_payload = error_payload("UNSUPPORTED_MODE", "Only KNXnet/IP routing and tunneling modes are supported");
         }
     } else if (strcmp(kind, "start") == 0) {
-        if (!worker->configured) reply_payload = error_payload("CONFIGURE_REQUIRED", "Configure KNX routing before start");
-        else if (!start_routing(worker)) reply_payload = error_payload("ROUTING_SOCKET_FAILED", "Unable to bind UDP port or join KNX multicast group");
-        else { reply_kind = "status"; reply_payload = json_pack("{s:s,s:s}", "state", "RUNNING", "mode", "routing"); }
+        if (!worker->configured) reply_payload = error_payload("CONFIGURE_REQUIRED", "Configure KNXnet/IP before start");
+        else if (strcmp(worker->mode, "routing") == 0 && !start_routing(worker))
+            reply_payload = error_payload("ROUTING_SOCKET_FAILED", "Unable to bind UDP port or join KNX multicast group");
+        else if (strcmp(worker->mode, "tunneling") == 0 && !start_tunneling(worker))
+            reply_payload = error_payload("TUNNEL_CONNECT_FAILED", "KNXnet/IP CONNECT_REQUEST failed, timed out or returned an invalid channel/data endpoint");
+        else { reply_kind = "status"; reply_payload = json_pack("{s:s,s:s}", "state", "RUNNING", "mode", worker->mode); }
     } else if (strcmp(kind, "poll") == 0) {
         json_int_t timeout;
-        if (!worker->started) reply_payload = error_payload("DRIVER_NOT_RUNNING", "KNX routing socket is not running");
+        if (!worker->started) reply_payload = error_payload("DRIVER_NOT_RUNNING", "KNXnet/IP socket is not running");
         else if (!intval(payload, "timeout_ms", &timeout) || timeout < 1 || timeout > 5000)
             reply_payload = error_payload("INVALID_TIMEOUT", "poll timeout must be in range 1..5000 ms");
+        else if (strcmp(worker->mode, "tunneling") == 0)
+            reply_payload = poll_tunneling(worker, (unsigned)timeout, &reply_kind);
         else reply_payload = poll_routing(worker, (unsigned)timeout, &reply_kind);
     } else if (strcmp(kind, "get_status") == 0) {
         reply_kind = "status"; reply_payload = json_pack("{s:s,s:b,s:b,s:s}",
             "state", worker->started ? "RUNNING" : "STOPPED",
-            "configured", worker->configured, "tunneling_supported", 0, "mode", "routing-only-initial-slice");
+            "configured", worker->configured, "tunneling_supported", 1,
+            "mode", worker->mode[0] == 0 ? "unconfigured" : worker->mode);
     } else if (strcmp(kind, "stop") == 0) {
         stop_socket(worker); reply_kind = "status";
         reply_payload = json_pack("{s:s}", "state", "STOPPED");
     } else if (strcmp(kind, "shutdown") == 0) {
         stop_socket(worker); *exit_after = 1; reply_kind = "status";
-        reply_payload = json_pack("{s:s,s:b}", "state", "STOPPED", "shutdown", 1);
-    } else if (strcmp(kind, "write") == 0 || strcmp(kind, "write_group") == 0) {
+        reply_payload = json_pack("{s:s,s:b}", "state", "STOPPED", "shutdown", 1);    } else if (strcmp(kind, "write") == 0 || strcmp(kind, "write_group") == 0) {
         reply_payload = error_payload("COMMAND_PATH_NOT_CONNECTED",
             "KNX writes remain disabled until Station Runtime Command Engine IPC is integrated");
     } else {
@@ -438,6 +473,7 @@ int main(int argc, char **argv)
 #endif
     worker_t worker; memset(&worker, 0, sizeof(worker));
     worker.socket_fd = INVALID_SOCKET;
+    avic_knx_tunnel_init(&worker.tunnel);
     (void)snprintf(worker.multicast, sizeof(worker.multicast), "%s", DEFAULT_MULTICAST);
     for (;;) {
         json_t *request = NULL; int read_result = read_frame(&request);
