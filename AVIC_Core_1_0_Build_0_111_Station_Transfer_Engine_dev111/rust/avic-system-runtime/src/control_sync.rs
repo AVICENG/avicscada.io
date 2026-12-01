@@ -251,6 +251,9 @@ impl ControlBindingRegistry {
                 operation: "process_started",
             });
         }
+        if binding.authenticated_key_id.is_none() {
+            return Err(ControlSyncError::SessionNotAuthenticated);
+        }
         binding.process_identity = Some(identity);
         binding.state = BindingState::Launching;
         Ok(())
@@ -513,11 +516,8 @@ mod tests {
         registry.prepare(descriptor.clone()).unwrap();
         assert!(!registry.admits("s1", "bacnet-a", 42, 1, 101));
         assert_eq!(
-            registry.worker_ready("s1", &identity),
-            Err(ControlSyncError::InvalidTransition {
-                state: BindingState::Prepared,
-                operation: "worker_ready"
-            })
+            registry.process_started("s1", identity.clone()),
+            Err(ControlSyncError::SessionNotAuthenticated)
         );
         registry
             .authenticate_session("s1", verified_session(&descriptor))
