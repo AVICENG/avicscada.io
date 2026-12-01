@@ -374,9 +374,9 @@ impl StartupQuarantine {
         let containment = Arc::clone(self.containment.as_ref().ok_or_else(|| {
             SupervisorError::Stop(io::Error::other("startup quarantine lost containment ownership"))
         })?);
-        containment.terminate_tree().map_err(SupervisorError::Stop)?;
 
         if self.observed_exit.is_none() {
+            containment.terminate_tree().map_err(SupervisorError::Stop)?;
             loop {
                 match self.child.try_wait().map_err(SupervisorError::Wait)? {
                     Some(exit) => {
