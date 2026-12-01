@@ -114,11 +114,27 @@ jobs:
           if "verify_scope_fencing" not in knx_worker_smoke:
               print("KNX C Worker smoke suite is missing stale-scope fencing acceptance coverage")
               sys.exit(1)
+          snmp_worker_root = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker")
+          snmp_required_files = [snmp_worker_root / "CMakeLists.txt", snmp_worker_root / "src/snmp_codec.c", snmp_worker_root / "src/snmp_codec.h", snmp_worker_root / "tests/test_snmp_codec.c", Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/drivers/SNMP_C_WORKER_DEV352_RU.md"), Path(".github/workflows/snmp-c-worker-ci.yml"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/DRIVER_LANGUAGE_AND_SNMP_POLICY_RU.md")]
+          missing_snmp_files = [str(path) for path in snmp_required_files if not path.is_file()]
+          if missing_snmp_files:
+              print("SNMP C Worker foundation/gate files are missing:")
+              print("\\n".join(f"- {item}" for item in missing_snmp_files))
+              sys.exit(1)
+          snmp_source = (snmp_worker_root / "src/snmp_codec.c").read_text(encoding="utf-8")
+          snmp_required_markers = ["read_tlv", "avic_snmp_message_decode", "avic_snmp_oid_decode", "avic_snmp_value_decode", "AVIC_SNMP_MAX_OID_ARCS"]
+          missing_snmp_markers = [marker for marker in snmp_required_markers if marker not in snmp_source]
+          if missing_snmp_markers:
+              print("SNMP C codec is missing required bounded BER/OID parser markers:")
+              print("\\n".join(f"- {item}" for item in missing_snmp_markers))
+              sys.exit(1)
           required_runtime_markers = [
               "Дата утверждения: 30.11.2026",
               "Rust Supervisor — Process Control Plane",
               "Rust Station Runtime — Execution / Data Plane",
               "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
+              "SNMP также реализуется как отдельный C Worker",
+              "Python остаётся Engineering Plane и не запускает протокольные драйверы",
               "KNX реализуется как отдельный C Worker",
               "VOLATILE_ACCEPTED",
               "OUTCOME_UNKNOWN",
