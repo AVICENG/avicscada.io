@@ -46,6 +46,9 @@ pub fn build_stop_request(
     if !is_uuid(message_id) || !is_uuid(lifecycle_attempt_id) {
         return Err("STOP message and lifecycle attempt IDs must be UUIDs".to_owned());
     }
+    if message_id == lifecycle_attempt_id {
+        return Err("STOP message ID and lifecycle attempt ID must be independently generated".to_owned());
+    }
     let envelope = serde_json::json!({
         "contract": "avic.driver.ipc",
         "version": 1,
@@ -198,6 +201,9 @@ mod tests {
         );
         assert!(
             build_stop_request(&scope, 1, 0, valid, valid, "2026-12-01T12:00:00Z").is_err()
+        );
+        assert!(
+            build_stop_request(&scope, 1, 1, valid, valid, "2026-12-01T12:00:00Z").is_err()
         );
         assert!(
             build_stop_request(&scope, 1, 1, "bad-id", valid, "2026-12-01T12:00:00Z").is_err()
