@@ -72,6 +72,21 @@ MQTT является обязательным C Worker, а не Python-клие
 7. Sparkplug B only after Tahu/protobuf conformance and NBIRTH/NDEATH/DBIRTH/DDEATH lifecycle tests.
 8. MQTT publish remains disabled until Command Engine acceptance; protocol PUBACK/PUBCOMP is not physical readback.
 
+### 4.1 Обязательный MQTT Uplink Outbox contract
+
+MQTT uplink обязан реализовывать правила Transactional Outbox из нормативного Runtime ADR:
+- локальный Station Runtime WAL — единственный источник истины и долговременное хранилище неподтверждённого uplink;
+- раздельные `Uplink Cursor` и `Durable Ack Cursor`;
+- bounded batches (начальный ориентир 50–100 записей с item/byte limits) и минимальный ограниченный RAM buffer в C Worker;
+- MQTT `PUBACK` = только `TRANSPORT_ACCEPTED`, освобождает transport buffer, но не разрешает WAL deletion/compaction;
+- только аутентифицированный прикладной `STORAGE_DURABLE_ACK` / `REMOTE_DURABLE_ACK` после durable commit на центральном Station Runtime может продвинуть непрерывный `Durable Ack Cursor`;
+- центральная дедупликация атомарна по `(Station ID, Generation, Source Identity, Sequence)`; повторная доставка не создаёт повторных записей и side effects;
+- потеря ACK, reconnect и crash приводят к безопасной повторной отправке; end-to-end exactly-once не заявляется;
+- WAL compaction разрешена только для последовательностей, подтверждённых всеми обязательными destinations/replicas; PUBACK/QoS/broker persistence недостаточны;
+- обязательны fault tests для crash до/после PUBACK и remote durable commit, duplicate/gap/out-of-order, forged/replayed ACK, broker outage, WAL full и restart/replay.
+
+MQTT inbound и полевой ingress не наследуют эту семантику: `VOLATILE_ACCEPTED` остаётся отдельным локальным Worker Data Plane ACK. `TRANSPORT_ACCEPTED` и `STORAGE_DURABLE_ACK` относятся к uplink/federation и не должны смешиваться с ACK команд или физическим readback.
+
 ## 5. Единый контракт каждого C Worker
 
 Целевой профиль SNMP Worker:
