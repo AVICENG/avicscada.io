@@ -46,6 +46,46 @@ def require(response: dict, expected_kind: str) -> dict:
     return response.get("payload") or {}
 
 
+def verify_scope_fencing(executable: str) -> None:
+    fields = {
+        "generation": 2, "epoch": 2, "control_revision": 2,
+        "artifact_id": "stale-artifact", "session_id": str(uuid.uuid4()),
+    }
+    for field, stale_value in fields.items():
+        process = subprocess.Popen([executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, bufsize=0)
+        assert process.stdin is not None and process.stdout is not None
+        scope = {
+            "installation_id": "ci-installation", "project_id": "ci-project",
+            "station_id": "ci-station", "artifact_id": "ci-artifact-generation-1",
+            "session_id": str(uuid.uuid4()), "epoch": 1, "control_revision": 1,
+            "driver_instance_id": "ci-knx-driver", "worker_id": str(uuid.uuid4()),
+            "generation": 1,
+        }
+        ready = exchange(process, 1, "initialize",
+                         {"handshake_version": 1, "driver_id": "knxnet-ip"}, scope)
+        if ready.get("kind") != "ready":
+            raise RuntimeError(f"scope-fencing setup failed: {ready!r}")
+        stale_scope = dict(scope)
+        stale_scope[field] = stale_value
+        request = {
+            "contract": "avic.driver.ipc", "version": 1,
+            "message_id": str(uuid.uuid4()), "sequence": 2,
+            **stale_scope, "kind": "heartbeat",
+            "payload": {"heartbeat_version": 1, "nonce": "stale-scope"},
+        }
+        body = json.dumps(request, separators=(",", ":")).encode("utf-8")
+        process.stdin.write(struct.pack(">I", len(body)) + body)
+        process.stdin.flush()
+        process.stdin.close()
+        code = process.wait(timeout=5)
+        if code != 3:
+            raise RuntimeError(f"stale {field} was not fenced; worker exit code={code}")
+        process.stdout.close()
+        if process.stderr is not None:
+            process.stderr.close()
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         raise SystemExit("usage: knx_c_worker_smoke.py PATH_TO_KNX_WORKER")
@@ -117,7 +157,8 @@ def main() -> int:
         code = process.wait(timeout=5)
         if code != 0:
             raise RuntimeError(f"KNX Worker exited with {code}: {process.stderr.read().decode(errors='replace')}")
-        print("KNX C Worker READY/heartbeat/configure/routing multicast/cEMI/stop smoke passed")
+        verify_scope_fencing(executable)
+        print("KNX C Worker READY/heartbeat/configure/routing multicast/typed point/stop and scope fencing passed")
         return 0
     finally:
         if process.poll() is None:
