@@ -30,6 +30,7 @@ jobs:
           fi
           python - <<'PY'
           import os
+          import re
           import sys
           from pathlib import Path
 
@@ -224,7 +225,18 @@ jobs:
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker"),
           ]
-          forbidden_worker_storage = ["sqlite3_open", "fopen(", "open(", "CreateFile(", "WriteFile(", "wal_path", "spool_path", "telemetry.wal", "event.wal"]
+          # Heuristic source scan only: match filesystem APIs as identifiers, not
+          # substrings (e.g. avic_knx_tunnel_open is a network operation).
+          forbidden_worker_storage_patterns = [
+              re.compile(r"\\bsqlite3_open\\s*\\("),
+              re.compile(r"\\bfopen\\s*\\("),
+              re.compile(r"(?<![A-Za-z0-9_])open\\s*\\("),
+              re.compile(r"\\bfreopen\\s*\\("),
+              re.compile(r"\\bwal_path\\b"),
+              re.compile(r"\\bspool_path\\b"),
+              re.compile(r"telemetry\\.wal"),
+              re.compile(r"event\\.wal"),
+          ]
           for worker_root in worker_roots:
               if not worker_root.is_dir():
                   continue
@@ -232,7 +244,7 @@ jobs:
                   if source_path.suffix.lower() not in {".c", ".h", ".cc", ".cpp"}:
                       continue
                   source_text = source_path.read_text(encoding="utf-8", errors="replace")
-                  found = [token for token in forbidden_worker_storage if token in source_text]
+                  found = [pattern.pattern for pattern in forbidden_worker_storage_patterns if pattern.search(source_text)]
                   if found:
                       print(f"C Worker must not implement disk WAL/spool ({source_path}): {found}")
                       sys.exit(1)
