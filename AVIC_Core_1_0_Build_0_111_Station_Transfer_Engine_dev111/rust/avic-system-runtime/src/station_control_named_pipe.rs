@@ -8,7 +8,9 @@
 #![cfg(windows)]
 
 use crate::control_protocol::write_control_stream_frame;
-use crate::session_auth::{SessionDirection, SessionTransport};
+use crate::session_auth::SessionTransport;
+#[cfg(test)]
+use crate::session_auth::SessionDirection;
 use crate::station_control_handshake::StationControlAdmission;
 #[cfg(test)]
 use crate::control_protocol::read_control_stream_frame;
