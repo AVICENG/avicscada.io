@@ -25,6 +25,7 @@ static avic_mstp_config valid_config(void)
     memset(&config, 0, sizeof(config));
     memcpy(config.serial_port, "/dev/ttyUSB0", sizeof("/dev/ttyUSB0"));
     config.baud_rate = 38400u;
+    config.node_role = AVIC_MSTP_NODE_MASTER;
     config.station_mac = 10u;
     config.max_master = 127u;
     config.max_info_frames = 1u;
@@ -55,6 +56,16 @@ int main(void)
     if (!expect_status("unsupported_baud", &config, AVIC_MSTP_CONFIG_UNSUPPORTED_BAUD)) return 1;
     config = valid_config(); config.station_mac = 128u;
     if (!expect_status("master_mac_range", &config, AVIC_MSTP_CONFIG_INVALID_STATION_MAC)) return 1;
+    config = valid_config(); config.station_mac = 127u; config.max_master = 127u;
+    if (!expect_status("master_mac_upper_boundary", &config, AVIC_MSTP_CONFIG_OK)) return 1;
+    config = valid_config(); config.node_role = AVIC_MSTP_NODE_SLAVE; config.station_mac = 128u;
+    if (!expect_status("slave_mac_lower_boundary", &config, AVIC_MSTP_CONFIG_OK)) return 1;
+    config.station_mac = 254u;
+    if (!expect_status("slave_mac_upper_boundary", &config, AVIC_MSTP_CONFIG_OK)) return 1;
+    config.station_mac = 255u;
+    if (!expect_status("broadcast_mac_rejected", &config, AVIC_MSTP_CONFIG_INVALID_STATION_MAC)) return 1;
+    config = valid_config(); config.node_role = (avic_mstp_node_role)9;
+    if (!expect_status("invalid_node_role", &config, AVIC_MSTP_CONFIG_INVALID_NODE_ROLE)) return 1;
     config = valid_config(); config.max_master = 0u;
     if (!expect_status("zero_max_master", &config, AVIC_MSTP_CONFIG_INVALID_MAX_MASTER)) return 1;
     config = valid_config(); config.max_master = 128u;
