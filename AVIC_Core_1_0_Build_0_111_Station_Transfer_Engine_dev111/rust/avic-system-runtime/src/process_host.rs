@@ -726,6 +726,128 @@ fn windows_spawn(
     ))
 }
 
+/// Verify a supplied identity against the current kernel process record and
+/// the executable image currently mapped by that process. A PID match alone is
+/// deliberately insufficient because the PID may have been reused.
+pub(crate) fn verify_process_identity(identity: &ProcessIdentity) -> io::Result<bool> {
+    if identity.pid == 0 || identity.start_token == 0 || identity.executable_sha256.len() != 64 {
+        return Ok(false);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let start_token = linux_process_start_token(identity.pid)?;
+        if start_token != identity.start_token {
+            return Ok(false);
+        }
+        let image_path = PathBuf::from(format!("/proc/{}/exe", identity.pid));
+        let executable_sha256 = sha256_file(&image_path)?;
+        Ok(executable_sha256.eq_ignore_ascii_case(&identity.executable_sha256))
+    }
+
+    #[cfg(windows)]
+    unsafe {
+        use std::mem::zeroed;
+        use std::os::windows::ffi::OsStringExt;
+        use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+        use windows_sys::Win32::System::Threading::{
+            GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
+            PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, identity.pid);
+        if handle.is_null() {
+            return Ok(false);
+        }
+        struct ProcessHandle(HANDLE);
+        impl Drop for ProcessHandle {
+            fn drop(&mut self) {
+                unsafe { CloseHandle(self.0) };
+            }
+        }
+        let process = ProcessHandle(handle);
+        let mut creation: FILETIME = zeroed();
+        let mut exit: FILETIME = zeroed();
+        let mut kernel: FILETIME = zeroed();
+        let mut user: FILETIME = zeroed();
+        if GetProcessTimes(
+            process.0,
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        ) == 0
+        {
+            return Ok(false);
+        }
+        let start_token =
+            ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64;
+        if start_token != identity.start_token {
+            return Ok(false);
+        }
+        let mut image = vec![0u16; 32_768];
+        let mut image_len = image.len() as u32;
+        if QueryFullProcessImageNameW(
+            process.0,
+            0,
+            image.as_mut_ptr(),
+            &mut image_len,
+        ) == 0
+        {
+            return Ok(false);
+        }
+        let image_path = PathBuf::from(std::ffi::OsString::from_wide(
+            &image[..image_len as usize],
+        ));
+        let executable_sha256 = sha256_file(&image_path)?;
+        Ok(executable_sha256.eq_ignore_ascii_case(&identity.executable_sha256))
+    }
+
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        Ok(false)
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn verify_process_start_token(identity: &ProcessIdentity) -> io::Result<bool> {
+    if identity.pid == 0 || identity.start_token == 0 {
+        return Ok(false);
+    }
+    Ok(linux_process_start_token(identity.pid)? == identity.start_token)
+}
+
+#[cfg(windows)]
+pub(crate) fn verify_process_start_token(identity: &ProcessIdentity) -> io::Result<bool> {
+    use std::mem::zeroed;
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, identity.pid) };
+    if handle.is_null() {
+        return Ok(false);
+    }
+    let mut creation: FILETIME = unsafe { zeroed() };
+    let mut exit: FILETIME = unsafe { zeroed() };
+    let mut kernel: FILETIME = unsafe { zeroed() };
+    let mut user: FILETIME = unsafe { zeroed() };
+    let queried = unsafe {
+        GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user)
+    };
+    unsafe { windows_sys::Win32::Foundation::CloseHandle(handle) };
+    if queried == 0 {
+        return Ok(false);
+    }
+    let start_token =
+        ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64;
+    Ok(start_token == identity.start_token)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+pub(crate) fn verify_process_start_token(_: &ProcessIdentity) -> io::Result<bool> {
+    Ok(false)
+}
+
 #[cfg(target_os = "linux")]
 fn linux_process_start_token(pid: u32) -> io::Result<u64> {
     let path = format!("/proc/{pid}/stat");
