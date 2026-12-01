@@ -373,6 +373,14 @@ impl ControlBindingRegistry {
         self.last_control_revision
     }
 
+    /// True while any binding still owns a process/driver reservation.
+    /// Expired or REVOKING is still owned; only confirmed REVOKED is released.
+    pub fn has_unreleased_bindings(&self) -> bool {
+        self.bindings_by_session
+            .values()
+            .any(|binding| binding.state != BindingState::Revoked)
+    }
+
     fn binding_mut(&mut self, session_id: &str) -> Result<&mut BindingSnapshot, ControlSyncError> {
         self.bindings_by_session
             .get_mut(session_id)
