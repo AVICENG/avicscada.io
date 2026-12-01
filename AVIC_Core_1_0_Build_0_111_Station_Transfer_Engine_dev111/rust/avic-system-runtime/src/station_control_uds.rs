@@ -171,14 +171,14 @@ impl StationControlUdsServer {
                 gid: created.gid(),
             },
         };
-        let socket_bytes = std::os::unix::ffi::OsStrExt::as_bytes(config.socket_path.as_os_str());
-        let socket_c_path = std::ffi::CString::new(socket_bytes).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidInput, "Station UDS socket path contains NUL")
-        })?;
-        if unsafe { libc::chown(socket_c_path.as_ptr(), config.host_uid, allowed_gid) } != 0 {
+        // Change ownership and mode through the bound listener descriptor, not
+        // by re-opening the path (which could be replaced between checks).
+        if unsafe { libc::fchown(listener.as_raw_fd(), config.host_uid, allowed_gid) } != 0 {
             return Err(io::Error::last_os_error());
         }
-        fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o660))?;
+        if unsafe { libc::fchmod(listener.as_raw_fd(), 0o660) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
         let metadata = fs::symlink_metadata(&config.socket_path)?;
         if metadata.file_type().is_socket()
             && metadata.dev() == created.dev()
