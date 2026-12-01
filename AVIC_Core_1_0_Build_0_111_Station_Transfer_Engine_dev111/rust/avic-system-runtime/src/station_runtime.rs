@@ -313,6 +313,28 @@ impl StationRuntime {
         Ok(())
     }
 
+    /// Resolve the unique live control binding for a Worker in this Station
+    /// Generation. Transport adapters may use this to bind an endpoint, but
+    /// MUST revalidate the lease before every enqueue and before publication.
+    pub(crate) fn active_worker_ingress_binding(
+        &self,
+        worker_id: &str,
+        now_monotonic_ms: u64,
+    ) -> Option<BindingSnapshot> {
+        if self.state != StationRuntimeState::Running {
+            return None;
+        }
+        let binding = self
+            .control_bindings
+            .active_binding_for_worker(worker_id, now_monotonic_ms)?;
+        if binding.descriptor.station_id != self.station_id
+            || binding.descriptor.generation != self.generation
+        {
+            return None;
+        }
+        Some(binding)
+    }
+
     /// Mutable access is intended only for the single Station Runtime control
     /// owner. It is not exposed through telemetry IPC or Python Core.
     pub fn control_bindings_mut(&mut self) -> &mut ControlBindingRegistry {
