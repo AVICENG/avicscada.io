@@ -3633,18 +3633,20 @@ sys.stdout.buffer.flush()
     #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn startup_quarantine_blocks_worker_id_reuse() {
-        let spec = fixture_spec("partial-spawn-quarantine", true);
-        let io = match spawn_child_io(&spec) {
-            Ok(io) => io,
-            Err(failure) => panic!("fixture spawn failed: {}", failure.error),
-        };
-        let quarantine = io.into_quarantine(spec.id.clone());
-
+        let id = "partial-spawn-quarantine";
+        let spec = fixture_spec(id, true);
         let mut supervisor = WorkerSupervisor::new();
-        supervisor.quarantined_spawns.insert(spec.id.clone(), quarantine);
+        fail_next_spawn_stage_for_test(SpawnStage::StderrDrainer);
+
+        assert!(
+            supervisor.start(spec.clone()).is_err(),
+            "injected stderr drainer startup failure must fail Worker start"
+        );
+        assert!(supervisor.quarantined_spawns.contains_key(id));
+        assert_eq!(supervisor.status(id).unwrap().state, WorkerState::Quarantined);
         supervisor
             .quarantined_spawns
-            .get(&spec.id)
+            .get(id)
             .unwrap()
             .containment
             .as_ref()
@@ -3652,21 +3654,21 @@ sys.stdout.buffer.flush()
             .set_termination_failure_for_test(true);
 
         assert!(
-            supervisor.retry_quarantined_spawn(&spec.id).is_err(),
+            supervisor.retry_quarantined_spawn(id).is_err(),
             "containment failure must not be treated as successful bootstrap cleanup"
         );
-        let retained = supervisor.quarantined_spawns.get(&spec.id).unwrap();
+        let retained = supervisor.quarantined_spawns.get(id).unwrap();
         assert!(retained.containment.is_some());
         assert!(retained.child.try_wait().unwrap().is_none());
         assert!(
-            retained.writer.is_some()
-                && retained.stdout_reader.is_some()
-                && retained.stderr_drainer.is_some(),
-            "all started I/O thread handles must remain owned"
+            retained.writer.is_some() && retained.stdout_reader.is_some(),
+            "started I/O thread handles must remain owned"
         );
+        assert!(retained.stderr_drainer.is_none());
+
         assert!(
             matches!(
-                supervisor.start(fixture_spec(&spec.id, false)),
+                supervisor.start(fixture_spec(id, false)),
                 Err(SupervisorError::DuplicateWorker(_))
             ),
             "Worker ID reuse must remain fenced while partial process ownership is retained"
@@ -3674,17 +3676,25 @@ sys.stdout.buffer.flush()
 
         supervisor
             .quarantined_spawns
-            .get(&spec.id)
+            .get(id)
             .unwrap()
             .containment
             .as_ref()
             .unwrap()
             .set_termination_failure_for_test(false);
-        assert!(supervisor.retry_quarantined_spawn(&spec.id).unwrap());
-        assert!(!supervisor.quarantined_spawns.contains_key(&spec.id));
+        assert!(supervisor.retry_quarantined_spawn(id).unwrap());
+        assert!(!supervisor.quarantined_spawns.contains_key(id));
 
-        supervisor.start(fixture_spec(&spec.id, false)).unwrap();
-        supervisor.stop(&spec.id).unwrap();
+        supervisor.start(fixture_spec(id, true)).unwrap();
+        supervisor
+            .workers
+            .get_mut(id)
+            .unwrap()
+            .force_terminate_and_reap(
+                Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                WorkerStopOutcome::GracefulTimeoutForced,
+            )
+            .unwrap();
     }
 
     #[cfg(any(target_os = "linux", windows))]
