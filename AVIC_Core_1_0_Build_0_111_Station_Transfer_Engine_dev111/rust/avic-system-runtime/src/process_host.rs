@@ -155,6 +155,8 @@ impl WorkerProcess {
             let pid = child.id();
             let containment = ProcessContainment {
                 process_group_id: pid as i32,
+                #[cfg(test)]
+                force_active_process_count_for_test: AtomicBool::new(false),
             };
 
             let stdin = child
@@ -397,6 +399,8 @@ pub(crate) struct ProcessContainment {
     job: windows_sys::Win32::Foundation::HANDLE,
     #[cfg(all(test, windows))]
     fail_accounting_query_for_test: AtomicBool,
+    #[cfg(test)]
+    force_active_process_count_for_test: AtomicBool,
 }
 
 // SAFETY: the process-group identifier is an immutable integer. A Windows Job
@@ -458,6 +462,10 @@ impl ProcessContainment {
 
     #[cfg(target_os = "linux")]
     fn active_process_count(&self) -> io::Result<u32> {
+        #[cfg(test)]
+        if self.force_active_process_count_for_test.load(Ordering::SeqCst) {
+            return Ok(1);
+        }
         let mut active = 0u32;
         for entry in std::fs::read_dir("/proc")? {
             let entry = entry?;
@@ -494,6 +502,10 @@ impl ProcessContainment {
     #[cfg(windows)]
     fn active_process_count(&self) -> io::Result<u32> {
         #[cfg(test)]
+        if self.force_active_process_count_for_test.load(Ordering::SeqCst) {
+            return Ok(1);
+        }
+        #[cfg(test)]
         if self.fail_accounting_query_for_test.load(Ordering::SeqCst) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -524,6 +536,11 @@ impl ProcessContainment {
     #[cfg(all(test, windows))]
     pub(crate) fn set_accounting_query_failure_for_test(&self, enabled: bool) {
         self.fail_accounting_query_for_test.store(enabled, Ordering::SeqCst);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_active_process_count_for_test(&self, active: bool) {
+        self.force_active_process_count_for_test.store(active, Ordering::SeqCst);
     }
 
     #[cfg(all(unix, not(target_os = "linux")))]
@@ -833,6 +850,8 @@ fn windows_spawn(
         job: job.into_raw(),
         #[cfg(test)]
         fail_accounting_query_for_test: AtomicBool::new(false),
+        #[cfg(test)]
+        force_active_process_count_for_test: AtomicBool::new(false),
     };
     let stdin = unsafe { File::from_raw_handle(parent_stdin.into_raw() as RawHandle) };
     let stdout = unsafe { File::from_raw_handle(parent_stdout.into_raw() as RawHandle) };
