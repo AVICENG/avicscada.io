@@ -33,27 +33,26 @@ jobs:
           import sys
           from pathlib import Path
 
-          root = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111")
-          adr_path = root / "docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md"
-          policy_test_path = root / "tests/test_driver_language_policy_dev286.py"
+          adr_path = Path("docs/architecture/ADR_PROTOCOL_DRIVERS_C_WORKERS_ONLY_RU.md")
+          runtime_adr_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md")
           if not adr_path.is_file():
-              print(f"Normative ADR is missing: {adr_path}")
+              print(f"Normative C-only driver ADR is missing: {adr_path}")
               sys.exit(1)
-          if not policy_test_path.is_file():
-              print(f"C-only/KNX language policy test is missing: {policy_test_path}")
+          if not runtime_adr_path.is_file():
+              print(f"Runtime architecture ADR is missing: {runtime_adr_path}")
               sys.exit(1)
 
           adr = adr_path.read_text(encoding="utf-8")
-          policy_test = policy_test_path.read_text(encoding="utf-8")
+          runtime_adr = runtime_adr_path.read_text(encoding="utf-8")
           required_adr_markers = [
               "Дата утверждения: 30.11.2026",
               "Rust Supervisor — Process Control Plane",
               "Rust Station Runtime — Execution / Data Plane",
-              "Все протокольные драйверы реализуются на C",
-              "KNX — единственное исключение",
+              "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
+              "KNX — C Worker, только KNXnet/IP",
               "VOLATILE_ACCEPTED",
               "OUTCOME_UNKNOWN",
-              "KNX Python Adapter Host — isolated exception",
+              "Python protocol adapters, Python Adapter Host и Python subprocess runner в production",
               "Rust Supervisor owns its OS process lifecycle",
               "monotonic Station/Worker Epoch",
               "Linux UDS",
@@ -68,7 +67,7 @@ jobs:
               "Last-Known-Good",
               "## 20. Telemetry Admission, event reliability и overload control",
               "VOLATILE_ACCEPTED",
-              "## 21. KNX Python Adapter Host resource containment",
+              "## 21. KNX C Worker containment и протокольная область",
               "Windows Job Object",
               "Linux cgroup v2",
               "## 22. Generation Warm-up, Startup Grace и безопасное восстановление",
@@ -79,15 +78,13 @@ jobs:
               "SPECIFIED / IMPLEMENTED / TESTED / ACCEPTED",
           ]
           missing_adr = [marker for marker in required_adr_markers if marker not in adr]
-
-          required_policy_markers = [
-              'engines["knxnet-ip"] == ["python"]',
-              'engines["bacnet-ip"] == ["c"]',
-              'engines["modbus-tcp"] == ["c"]',
-              'engines["mqtt"] == ["c"]',
-              '== {"knxnet-ip"}',
+          runtime_policy_markers = [
+              "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
+              "KNX — C Worker, только KNXnet/IP",
+              "Python protocol adapters, Python Adapter Host и Python subprocess runner в production",
+              "Supervisor является единственным владельцем их OS lifecycle",
           ]
-          missing_policy = [marker for marker in required_policy_markers if marker not in policy_test]
+          missing_policy = [marker for marker in runtime_policy_markers if marker not in runtime_adr]
 
           body = os.environ.get("PR_BODY", "")
           required_sections = [
@@ -105,9 +102,9 @@ jobs:
               "Для команд: OWN, Authority/Lease",
               "Для deployment: Release ID/Artifact ID/Generation",
               "Проверено разделение Control Plane / Data Plane",
-              "Проверена языковая политика C-only, KNX/Python exception",
+              "Проверена языковая политика C Workers only, включая KNX",
               "Проверены Windows/Linux и negative/fault-injection tests",
-              "Проверена изоляция KNX Adapter Host и отсутствие блокировки FBD",
+              "Проверена изоляция KNX C Worker и отсутствие блокировки FBD",
               "Проверен fencing: process identity, Generation, Epoch/session/sequence",
               "Проверен бинарный bounded IPC и отсутствие Supervisor telemetry proxy",
               "Проверена FBD state migration policy для Artifact Generation",
@@ -130,7 +127,7 @@ jobs:
               ):
                   unchecked.append(phrase)
 
-          adr_reference = "docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md"
+          adr_reference = "docs/architecture/ADR_PROTOCOL_DRIVERS_C_WORKERS_ONLY_RU.md"
           if adr_reference not in body:
               missing.append(f"PR must reference normative ADR: {adr_reference}")
 
@@ -139,7 +136,7 @@ jobs:
                   print("Normative ADR is missing required architecture markers:")
                   print("\\n".join(f"- {item}" for item in missing_adr))
               if missing_policy:
-                  print("C-only/KNX language policy test is missing required assertions:")
+                  print("Runtime architecture ADR is missing required C-only/KNX policy markers:")
                   print("\\n".join(f"- {item}" for item in missing_policy))
               if missing:
                   print("Missing required PR sections/references:")
@@ -148,5 +145,5 @@ jobs:
                   print("Required architecture checks must be checked [x]:")
                   print("\\n".join(f"- {item}" for item in unchecked))
               sys.exit(1)
-          print("Architecture Gate passed: normative ADR, C-only/KNX test guard and all mandatory PR reviews are present.")
+          print("Architecture Gate passed: C-only driver ADR, runtime C-only policy and all mandatory PR reviews are present.")
           PY
