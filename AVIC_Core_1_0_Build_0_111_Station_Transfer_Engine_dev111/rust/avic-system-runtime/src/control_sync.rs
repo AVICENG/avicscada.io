@@ -458,9 +458,47 @@ mod tests {
         }
     }
 
+    fn verified_session(descriptor: &BindingDescriptor) -> VerifiedSession {
+        let context = SessionContext {
+            station_id: descriptor.station_id.clone(),
+            worker_id: descriptor.worker_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(),
+            artifact_id: descriptor.artifact_id.clone(),
+            generation: descriptor.generation,
+            epoch: descriptor.epoch,
+            session_id: descriptor.session_id.clone(),
+            control_revision: descriptor.control_revision,
+            protocol_version: descriptor.protocol_version,
+        };
+        let secret = [0x5a; 32];
+        let supervisor_nonce = [0x11; 32];
+        let runtime_nonce = [0x22; 32];
+        let proof = crate::session_auth::create_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+        )
+        .unwrap();
+        crate::session_auth::verify_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+            &proof,
+        )
+        .unwrap()
+    }
+
     fn activate(registry: &mut ControlBindingRegistry, session: &str) -> ProcessIdentity {
         let identity = process();
-        registry.prepare(descriptor(session, 1, 1)).unwrap();
+        let descriptor = descriptor(session, 1, 1);
+        registry.prepare(descriptor.clone()).unwrap();
+        registry
+            .authenticate_session(session, verified_session(&descriptor))
+            .unwrap();
         registry.process_started(session, identity.clone()).unwrap();
         registry.worker_ready(session, &identity).unwrap();
         registry.activate(session, 100).unwrap();
@@ -471,8 +509,19 @@ mod tests {
     fn binding_requires_prepare_verified_process_ready_then_activate() {
         let mut registry = ControlBindingRegistry::new();
         let identity = process();
-        registry.prepare(descriptor("s1", 1, 1)).unwrap();
+        let descriptor = descriptor("s1", 1, 1);
+        registry.prepare(descriptor.clone()).unwrap();
         assert!(!registry.admits("s1", "bacnet-a", 42, 1, 101));
+        assert_eq!(
+            registry.worker_ready("s1", &identity),
+            Err(ControlSyncError::InvalidTransition {
+                state: BindingState::Prepared,
+                operation: "worker_ready"
+            })
+        );
+        registry
+            .authenticate_session("s1", verified_session(&descriptor))
+            .unwrap();
         registry.process_started("s1", identity.clone()).unwrap();
         assert!(!registry.admits("s1", "bacnet-a", 42, 1, 101));
         registry.worker_ready("s1", &identity).unwrap();
@@ -485,7 +534,11 @@ mod tests {
     fn rejects_wrong_process_identity_even_when_pid_matches() {
         let mut registry = ControlBindingRegistry::new();
         let identity = process();
-        registry.prepare(descriptor("s1", 1, 1)).unwrap();
+        let descriptor = descriptor("s1", 1, 1);
+        registry.prepare(descriptor.clone()).unwrap();
+        registry
+            .authenticate_session("s1", verified_session(&descriptor))
+            .unwrap();
         registry.process_started("s1", identity.clone()).unwrap();
         let mut reused_pid = identity;
         reused_pid.start_token += 1;
@@ -503,7 +556,11 @@ mod tests {
     fn rejects_stale_control_revision_and_non_increasing_epoch() {
         let mut registry = ControlBindingRegistry::new();
         let identity = process();
-        registry.prepare(descriptor("s1", 5, 7)).unwrap();
+        let descriptor = descriptor("s1", 5, 7);
+        registry.prepare(descriptor.clone()).unwrap();
+        registry
+            .authenticate_session("s1", verified_session(&descriptor))
+            .unwrap();
         registry.process_started("s1", identity.clone()).unwrap();
         assert!(matches!(
             registry.prepare(descriptor("s2", 5, 8)),
