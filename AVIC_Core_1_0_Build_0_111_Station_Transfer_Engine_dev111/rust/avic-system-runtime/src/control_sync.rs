@@ -6,6 +6,7 @@
 //! the peer and supply a ProcessIdentity obtained from a verified OS process handle.
 //! No telemetry payload passes through this control-plane module.
 
+use crate::session_auth::{SessionContext, VerifiedSession};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +46,7 @@ pub struct BindingDescriptor {
     pub session_id: String,
     /// Monotonic control revision allocated by Supervisor.
     pub control_revision: u64,
+    pub protocol_version: u16,
     /// Bounded lease duration; renewal uses a monotonic clock supplied by caller.
     pub lease_duration_ms: u64,
 }
@@ -65,6 +67,7 @@ impl BindingDescriptor {
         if self.generation == 0
             || self.epoch == 0
             || self.control_revision == 0
+            || self.protocol_version == 0
             || self.lease_duration_ms == 0
             || self.lease_duration_ms > 300_000
         {
@@ -92,6 +95,7 @@ pub struct BindingSnapshot {
     pub process_identity: Option<ProcessIdentity>,
     pub lease_deadline_ms: Option<u64>,
     pub lease_revision: u64,
+    pub authenticated_key_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +118,8 @@ pub enum ControlSyncError {
     },
     ProcessIdentityMismatch,
     LeaseExpired,
+    SessionNotAuthenticated,
+    SessionContextMismatch,
     LeaseRevisionMustIncrease {
         current: u64,
         received: u64,
@@ -189,11 +195,45 @@ impl ControlBindingRegistry {
             process_identity: None,
             lease_deadline_ms: None,
             lease_revision: 0,
+            authenticated_key_id: None,
         };
         let _ = self
             .bindings_by_session
             .insert(snapshot.descriptor.session_id.clone(), snapshot.clone());
         Ok(snapshot)
+    }
+
+    /// Record a mutually verified Supervisor ↔ Runtime session proof. The
+    /// VerifiedSession can only be produced by successful cryptographic proof
+    /// verification; the context must exactly match the prepared binding.
+    pub fn authenticate_session(
+        &mut self,
+        session_id: &str,
+        verified: VerifiedSession,
+    ) -> Result<(), ControlSyncError> {
+        let binding = self.binding_mut(session_id)?;
+        if binding.state != BindingState::Prepared {
+            return Err(ControlSyncError::InvalidTransition {
+                state: binding.state,
+                operation: "authenticate_session",
+            });
+        }
+        let expected = SessionContext {
+            station_id: binding.descriptor.station_id.clone(),
+            worker_id: binding.descriptor.worker_id.clone(),
+            driver_instance_id: binding.descriptor.driver_instance_id.clone(),
+            artifact_id: binding.descriptor.artifact_id.clone(),
+            generation: binding.descriptor.generation,
+            epoch: binding.descriptor.epoch,
+            session_id: binding.descriptor.session_id.clone(),
+            control_revision: binding.descriptor.control_revision,
+            protocol_version: binding.descriptor.protocol_version,
+        };
+        if verified.context() != &expected {
+            return Err(ControlSyncError::SessionContextMismatch);
+        }
+        binding.authenticated_key_id = Some(verified.key_id().to_owned());
+        Ok(())
     }
 
     /// Called only after Supervisor has spawned the process and verified its OS
@@ -228,6 +268,9 @@ impl ControlBindingRegistry {
                 state: binding.state,
                 operation: "worker_ready",
             });
+        }
+        if binding.authenticated_key_id.is_none() {
+            return Err(ControlSyncError::SessionNotAuthenticated);
         }
         if binding.process_identity.as_ref() != Some(identity) {
             return Err(ControlSyncError::ProcessIdentityMismatch);
@@ -402,6 +445,7 @@ mod tests {
             epoch,
             session_id: session.into(),
             control_revision: revision,
+            protocol_version: 1,
             lease_duration_ms: 1_000,
         }
     }
