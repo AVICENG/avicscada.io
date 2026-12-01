@@ -764,6 +764,9 @@ jobs:
               kill_positions = [p for p in (stop_body.find(".terminate("), stop_body.find(".kill(")) if p >= 0]
               if ack_pos < 0 or deadline_pos < ack_pos or force_pos < deadline_pos or any(p < ack_pos for p in kill_positions):
                   missing_runtime_source.append("lib.rs: stop() must await correlated STOP_ACK, honor monotonic grace deadline, then force-stop/reap")
+              for token in ["protocol_violation = ready && (process_identity.is_none() || sequence.is_none())", "if !ack_valid", "WorkerStopOutcome::ForcedOnProtocolViolation"]:
+                  if token not in stop_body:
+                      missing_runtime_source.append(f"lib.rs: STOP must immediately isolate missing identity or invalid ACK ({token})")
               if "STOP_GRACE_TIMEOUT" not in supervisor_text or "wait_for_process_exit_until(" not in supervisor_text:
                   missing_runtime_source.append("lib.rs: STOP must use a bounded monotonic grace period and await process exit")
           # Every protocol C Worker must implement the same strict STOP v1 request/ACK.
