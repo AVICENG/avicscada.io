@@ -116,8 +116,8 @@ PR/изменение драйвера блокируется, если:
 1. Закрыть Rust Supervisor и реальный Supervisor ↔ Station Runtime control/admission transport.
 2. Завершить C Worker contract и общий harness/conformance suite.
 3. Привести существующие Modbus C и BACnet C Workers к единому контракту.
-4. Реализовать SNMP как C Worker.
-5. Реализовать KNXnet/IP как C Worker (Tunneling + Routing).
+4. Реализовать KNX только как C Worker для KNXnet/IP (Tunneling + Routing); USB/UART/TPUART/serial не входят в первую реализацию.
+5. Реализовать SNMP только как C Worker: read-only SNMPv1/v2c foundation, затем SNMPv3 USM authPriv, GETNEXT/GETBULK и Trap/Inform по отдельным acceptance gates.
 6. Перевести DriverManager на единый IPC contract; удалить старый Python process launcher после миграции и тестов.
 7. Удалить/архивировать Python adapters как неисполняемый legacy после подтверждённой замены.
 
@@ -134,3 +134,10 @@ PR/изменение драйвера блокируется, если:
 - русскоязычной документации с точным перечнем реализованного и ограничений.
 
 Архитектурное решение принято сейчас; промышленная готовность отдельных Workers должна подтверждаться отдельно по результатам кода и испытаний.
+
+
+## 10. Уточнение по KNX и SNMP (2026-12-01)
+
+- KNX: единственный scope первой реализации — KNXnet/IP over Ethernet, Tunneling + Routing. Python/xknx — LEGACY / NON-EXECUTING, не fallback. USB/UART/TPUART/serial и knxd не входят в первую реализацию. Secure profiles — отдельные будущие этапы после security acceptance.
+- SNMP: обязательный отдельный C Worker. Python SNMP adapters не являются целевой архитектурой. Первая функциональная ступень — read-only SNMPv1/v2c; SNMPv3 USM authPriv, GETNEXT/GETBULK, Trap/Inform и SET имеют отдельные gates. SET остаётся запрещённым до Command Engine integration.
+- На текущем этапе SNMP C BER/v2c codec и development IPC control harness являются фундаментом, но не production-ready протокольным Worker: UDP polling, Supervisor lifecycle registration, secure credential delivery, Station Runtime Data Plane и hardware/agent acceptance ещё не завершены.
