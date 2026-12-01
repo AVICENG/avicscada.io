@@ -339,7 +339,7 @@ jobs:
               print("SNMP C codec is missing required BER/OID and v2c GET/response markers:")
               print("\\n".join(f"- {item}" for item in missing_snmp_markers))
               sys.exit(1)
-          snmp_udp_required_markers = ["getaddrinfo", "AF_UNSPEC", "SO_RCVTIMEO", "SO_SNDTIMEO", "FD_CLOEXEC", "AVIC_SNMP_UDP_MAX_DATAGRAM", "AVIC_SNMP_UDP_LIMIT_EXCEEDED", "MSG_TRUNC", "WSAEMSGSIZE"]
+          snmp_udp_required_markers = ["avic_snmp_udp_init", "AVIC_SNMP_UDP_LIFECYCLE_COOKIE", "lifecycle_cookie", "getaddrinfo", "AF_UNSPEC", "SO_RCVTIMEO", "SO_SNDTIMEO", "FD_CLOEXEC", "AVIC_SNMP_UDP_MAX_DATAGRAM", "AVIC_SNMP_UDP_LIMIT_EXCEEDED", "MSG_TRUNC", "WSAEMSGSIZE"]
           missing_snmp_udp_markers = [marker for marker in snmp_udp_required_markers if marker not in snmp_udp]
           if missing_snmp_udp_markers:
               print("SNMP UDP transport is missing bounded/cross-platform safety markers:")
