@@ -58,13 +58,19 @@ impl SupervisorStationControlClient {
         }
         if context.validate().is_err() {
             secret.zeroize();
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Supervisor session context"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Supervisor session context",
+            ));
         }
         let replay_guard = match SessionReplayGuard::new(replay_capacity) {
             Ok(guard) => guard,
             Err(_) => {
                 secret.zeroize();
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Supervisor replay guard capacity"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "invalid Supervisor replay guard capacity",
+                ));
             }
         };
         Ok(Self {
@@ -95,7 +101,12 @@ impl SupervisorStationControlClient {
             self.context.clone(),
             self.transport,
         )
-        .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "cannot initialize Supervisor handshake"))?;
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "cannot initialize Supervisor handshake",
+            )
+        })?;
         write_handshake_frame(
             stream,
             &hello.encode().map_err(|_| {
@@ -104,16 +115,25 @@ impl SupervisorStationControlClient {
         )?;
 
         let challenge_frame = read_handshake_frame(stream)?
-            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime Challenge"))?;
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime Challenge")
+            })?;
         let challenge = HandshakeChallenge::decode(&challenge_frame)
-            .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "invalid Runtime Challenge"))?;
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::PermissionDenied, "invalid Runtime Challenge")
+            })?;
         let (finish, pending) = {
             let mut replay = self.replay_guard.lock().map_err(|_| {
                 io::Error::other("Supervisor replay guard is poisoned")
             })?;
             handshake
                 .accept_challenge(challenge, &mut replay)
-                .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Runtime proof rejected or replayed"))?
+                .map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "Runtime proof rejected or replayed",
+                    )
+                })?
         };
         write_handshake_frame(
             stream,
@@ -123,23 +143,43 @@ impl SupervisorStationControlClient {
         )?;
 
         let confirm_frame = read_handshake_frame(stream)?
-            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime Confirm"))?;
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime Confirm")
+            })?;
         let confirm = HandshakeConfirm::decode(&confirm_frame)
-            .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "invalid Runtime Confirm"))?;
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::PermissionDenied, "invalid Runtime Confirm")
+            })?;
         let session_key = pending
             .accept_confirm(confirm)
-            .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Runtime confirmation rejected"))?;
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::PermissionDenied, "Runtime confirmation rejected")
+            })?;
 
         let request_frame = request.encode_authenticated(&session_key).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidInput, "control request does not match authenticated session")
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "control request does not match authenticated session",
+            )
         })?;
         write_control_stream_frame(stream, &request_frame)?;
         stream.flush()?;
 
         let reply_frame = read_control_stream_frame(stream)?
-            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime control reply"))?;
-        let reply = ControlEnvelope::decode_authenticated(&reply_frame, &session_key, now_monotonic_ns)
-            .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Runtime reply authentication or validation failed"))?;
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime control reply")
+            })?;
+        let reply = ControlEnvelope::decode_authenticated(
+            &reply_frame,
+            &session_key,
+            now_monotonic_ns,
+        )
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Runtime reply authentication or validation failed",
+                )
+            })?;
         if reply.session_id != self.context.session_id
             || reply.correlation_id != request.message_id
         {
@@ -265,7 +305,12 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
 
     let mut credential = credentials
         .resolve(&hello.key_id, &hello.context)
-        .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "control credential unavailable"))?;
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "control credential unavailable",
+            )
+        })?;
     validate_credential_scope(&credential, &hello)?;
 
     let (runtime_handshake, challenge) = RuntimeHandshake::accept_hello(
@@ -274,9 +319,21 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
         credential.take_secret(),
         transport,
     )
-    .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Supervisor authentication failed"))?;
-    write_handshake_frame(stream, &challenge.encode()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "cannot encode Runtime Challenge"))?)?;
+    .map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Supervisor authentication failed",
+        )
+    })?;
+    write_handshake_frame(
+        stream,
+        &challenge.encode().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "cannot encode Runtime Challenge",
+            )
+        })?,
+    )?;
 
     let finish_frame = read_handshake_frame(stream)?
         .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Supervisor Finish"))?;
@@ -289,7 +346,12 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
         })?;
         runtime_handshake
             .accept_finish(finish, &mut guard)
-            .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Supervisor proof rejected or replayed"))?
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Supervisor proof rejected or replayed",
+                )
+            })?
     };
 
     // Register the authenticated key with the single Runtime owner before
@@ -303,9 +365,18 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
             credential.capability_digest,
             timeout,
         )
-        .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime refused session registration"))?;
-    write_handshake_frame(stream, &confirm.encode()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "cannot encode Runtime Confirm"))?)?;
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Runtime refused session registration",
+            )
+        })?;
+    write_handshake_frame(
+        stream,
+        &confirm.encode().map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "cannot encode Runtime Confirm")
+        })?,
+    )?;
 
     let Some(control_frame) = read_control_stream_frame(stream)? else {
         return Ok(());
@@ -320,7 +391,12 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
     }
     let (_, reply) = client
         .submit_frame(control_frame, timeout)
-        .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime rejected control frame"))?;
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Runtime rejected control frame",
+            )
+        })?;
     write_control_stream_frame(stream, &reply)?;
     stream.flush()
 }
@@ -424,12 +500,14 @@ mod tests {
 
     #[test]
     fn credential_scope_rejects_context_or_capability_substitution() {
-        let wrong_context = StationControlCredential::new(context(9), 9, [0x55; 32], vec![0x5a; 32]);
+        let wrong_context =
+            StationControlCredential::new(context(9), 9, [0x55; 32], vec![0x5a; 32]);
         assert_eq!(
             validate_credential_scope(&wrong_context, &hello(10)).unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
         );
-        let empty_capability = StationControlCredential::new(context(9), 9, [0; 32], vec![0x5a; 32]);
+        let empty_capability =
+            StationControlCredential::new(context(9), 9, [0; 32], vec![0x5a; 32]);
         assert_eq!(
             validate_credential_scope(&empty_capability, &hello(9)).unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
@@ -475,7 +553,10 @@ fn read_handshake_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> 
 
 fn write_handshake_frame<W: Write>(writer: &mut W, frame: &[u8]) -> io::Result<()> {
     if frame.is_empty() || frame.len() > MAX_HANDSHAKE_FRAME_BYTES {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "handshake frame exceeds 4096-byte limit"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "handshake frame exceeds 4096-byte limit",
+        ));
     }
     write_control_stream_frame(writer, frame)?;
     writer.flush()
