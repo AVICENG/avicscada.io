@@ -775,7 +775,7 @@ jobs:
               "native-workers/mqtt-c-worker/src/main.c",
           ]
           for relative in worker_main_paths:
-              main_path = repo_root / relative
+              main_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111") / relative
               if not main_path.is_file():
                   missing_runtime_source.append(f"{relative}: required C Worker source is missing")
                   continue
