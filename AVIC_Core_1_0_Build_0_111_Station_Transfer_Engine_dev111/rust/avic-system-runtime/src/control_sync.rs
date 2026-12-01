@@ -155,9 +155,10 @@ impl ControlBindingRegistry {
         }
 
         self.last_control_revision = descriptor.control_revision;
-        self.last_epoch_by_driver
+        let _ = self
+            .last_epoch_by_driver
             .insert(descriptor.driver_instance_id.clone(), descriptor.epoch);
-        self.owner_by_driver.insert(
+        let _ = self.owner_by_driver.insert(
             descriptor.driver_instance_id.clone(),
             descriptor.session_id.clone(),
         );
@@ -168,7 +169,7 @@ impl ControlBindingRegistry {
             lease_deadline_ms: None,
             lease_revision: 0,
         };
-        self.bindings_by_session.insert(
+        let _ = self.bindings_by_session.insert(
             snapshot.descriptor.session_id.clone(),
             snapshot.clone(),
         );
@@ -337,7 +338,7 @@ impl ControlBindingRegistry {
         }
         let driver_id = binding.descriptor.driver_instance_id.clone();
         binding.state = BindingState::Revoked;
-        self.owner_by_driver.remove(&driver_id);
+        let _ = self.owner_by_driver.remove(&driver_id);
         Ok(())
     }
 
