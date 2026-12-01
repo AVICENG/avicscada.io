@@ -81,6 +81,30 @@ jobs:
               if marker not in event_journal_format:
                   print(f"DEV358 event journal format is missing required marker: {marker}")
                   sys.exit(1)
+          critical_event_codec_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/critical_event_journal.rs")
+          if not critical_event_codec_path.is_file():
+              print("Critical Event Journal codec foundation is missing")
+              sys.exit(1)
+          critical_event_codec = critical_event_codec_path.read_text(encoding="utf-8")
+          for marker in [
+              "pub fn encode_file_header(",
+              "pub fn decode_file_header(",
+              "pub fn encode_record(",
+              "pub fn decode_record(",
+              "CRITICAL_EVENT_MAX_BATCH_ITEMS",
+              "idempotency_key",
+              "PayloadDigestMismatch",
+              "RecordDigestMismatch",
+              "fn record_roundtrips_deterministically()",
+              "fn record_rejects_unknown_kind_version_and_reserved_bits()",
+              "fn record_rejects_payload_and_record_digest_tampering()",
+          ]:
+              if marker not in critical_event_codec:
+                  print(f"Critical Event Journal codec is missing required validation: {marker}")
+                  sys.exit(1)
+          if "filesystem-free" not in critical_event_codec or "receipt issuance" not in critical_event_codec:
+              print("Critical Event Journal codec must remain codec-only; persistence/receipt belongs to Station Runtime store")
+              sys.exit(1)
           telemetry_journal_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/ingress_journal.rs")
           telemetry_journal = telemetry_journal_path.read_text(encoding="utf-8")
           for marker in [
