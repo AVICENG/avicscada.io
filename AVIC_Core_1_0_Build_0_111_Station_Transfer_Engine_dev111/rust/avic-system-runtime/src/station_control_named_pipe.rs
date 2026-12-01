@@ -35,9 +35,10 @@ use windows_sys::Win32::System::Pipes::{
     PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, OpenProcess, OpenProcessToken,
+    CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcess, OpenProcessToken,
+    OpenThreadToken,
     SetEvent,
-    WaitForMultipleObjects, WaitForSingleObject,
+    RevertToSelf, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
@@ -505,9 +506,37 @@ fn authenticated_client_sid(pipe: HANDLE) -> io::Result<String> {
         if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
             return Err(io::Error::last_os_error());
         }
-        let sid = token_user_sid_string(token);
+        let process_sid = token_user_sid_string(token);
         unsafe { CloseHandle(token) };
-        sid
+        let process_sid = process_sid?;
+
+        // The impersonated thread token is bound by the kernel to this exact
+        // pipe connection. Compare it with the PID-derived process token SID;
+        // neither a caller-supplied PID nor a PID-only lookup is sufficient.
+        if unsafe { ImpersonateNamedPipeClient(pipe) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let pipe_sid = (|| {
+            let mut pipe_token: HANDLE = ptr::null_mut();
+            if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut pipe_token) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let sid = token_user_sid_string(pipe_token);
+            unsafe { CloseHandle(pipe_token) };
+            sid
+        })();
+        let reverted = unsafe { RevertToSelf() };
+        if reverted == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let pipe_sid = pipe_sid?;
+        if !process_sid.eq_ignore_ascii_case(&pipe_sid) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "process token SID does not match the connected named-pipe peer SID",
+            ));
+        }
+        Ok(pipe_sid)
     })();
     unsafe { CloseHandle(process) };
     result
