@@ -119,11 +119,9 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
             .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Supervisor proof rejected or replayed"))?
     };
 
-    // Confirm is sent only after the Supervisor proof and replay check pass.
-    // The server does not read a lifecycle frame until the owner queue has
-    // installed the matching key and immutable context.
-    write_handshake_frame(stream, &confirm.encode()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "cannot encode Runtime Confirm"))?)?;
+    // Register the authenticated key with the single Runtime owner before
+    // confirming success to the Supervisor. A failed owner-queue admission
+    // must never produce a successful handshake acknowledgement.
     let expected_context = session_key.context().clone();
     client
         .register_session_key(
@@ -133,6 +131,8 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
             timeout,
         )
         .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime refused session registration"))?;
+    write_handshake_frame(stream, &confirm.encode()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "cannot encode Runtime Confirm"))?)?;
 
     let Some(control_frame) = read_control_stream_frame(stream)? else {
         return Ok(());
