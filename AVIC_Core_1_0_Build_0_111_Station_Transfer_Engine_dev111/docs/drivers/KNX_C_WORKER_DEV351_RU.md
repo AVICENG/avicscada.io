@@ -43,13 +43,13 @@ Created `native-workers/knx-c-worker`:
 ## 4. Explicit implementation limits — do not overclaim
 
 The first executable slice is routing receive/parse only. It is not the complete KNX driver:
-- KNXnet/IP Tunneling connect/state/disconnect handshake is not yet implemented.
-- Routing transmit and GroupValueRead/Write command execution are not implemented.
+- KNXnet/IP Tunneling CONNECT_REQUEST/RESPONSE, data endpoint negotiation, Tunneling Request/ACK, sequence handling and DISCONNECT are implemented in the initial transport slice; periodic connection-state keepalive, automatic reconnect and server lease recovery are not yet implemented.
+- Routing transmit and GroupValueRead/GroupValueWrite command execution are not implemented; all field writes remain disabled.
 - Station Runtime authenticated UDS/Windows Named Pipe Data Plane client is not wired into this executable; the current framed stdin/stdout path is a development control harness, not production telemetry transport.
 - No Supervisor launch manifest/READY process identity verification is wired to this executable yet.
 - No DriverManager C Worker registration or command ownership integration is enabled.
 - DPT codecs are a small explicit initial set, not full DPT catalogue support.
-- No hardware KNX/IP router or actuator interoperability test has been performed.
+- No hardware KNX/IP router or actuator interoperability test has been performed; the tunnel simulator is protocol-level local acceptance only.
 - No KNX Secure support is implemented or claimed.
 
 The catalog must remain fail-closed: `runtime_start_supported=false` and `c_engine_available=false` until full Supervisor/Station Runtime IPC integration and acceptance.
@@ -71,4 +71,4 @@ The catalog must remain fail-closed: `runtime_start_supported=false` and `c_engi
 - TESTED: automated test ran successfully on named commit/platform.
 - ACCEPTED: complete acceptance, including IPC, Supervisor, Station Runtime, failure recovery and field interoperability.
 
-At this commit, only the codec and initial Routing receive/control-harness slice are IMPLEMENTED in source. TESTED/ACCEPTED status must be taken exclusively from exact-HEAD CI and subsequent integration evidence.
+At this commit, the codec, Routing receive, and initial Tunneling receive/control-harness slices are IMPLEMENTED in source. TESTED/ACCEPTED status must be taken exclusively from exact-HEAD CI and subsequent integration evidence.
