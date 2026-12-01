@@ -707,7 +707,7 @@ jobs:
               if marker not in snmp_udp + (snmp_worker_root / "src/snmp_udp.h").read_text(encoding="utf-8"):
                   print(f"SNMP native error classification is missing marker: {marker}")
                   sys.exit(1)
-          for marker in ["WSAEINTR", "WSAEWOULDBLOCK", "WSAETIMEDOUT", "WSAEINVAL", "EINTR", "EAGAIN", "ETIMEDOUT", "EINVAL", "INT32_MAX"]:
+          for marker in ["WSAEINTR", "WSAEWOULDBLOCK", "WSAETIMEDOUT", "WSAEINVAL", "EINTR", "EAGAIN", "ETIMEDOUT", "EINVAL", "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "WSAECONNRESET", "INT32_MAX"]:
               if marker not in snmp_error_policy_test:
                   print(f"SNMP error-policy tests are missing cross-platform coverage: {marker}")
                   sys.exit(1)
