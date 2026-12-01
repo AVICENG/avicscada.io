@@ -96,6 +96,7 @@ def verify_scope_fencing(executable: str) -> None:
         request = {
             "contract": "avic.driver.ipc", "version": 1,
             "message_id": str(uuid.uuid4()), "sequence": 2,
+            "sent_at": utc_now(), "correlation_id": None,
             **stale_scope, "kind": "heartbeat",
             "payload": {"heartbeat_version": 1, "nonce": "stale-scope"},
         }
