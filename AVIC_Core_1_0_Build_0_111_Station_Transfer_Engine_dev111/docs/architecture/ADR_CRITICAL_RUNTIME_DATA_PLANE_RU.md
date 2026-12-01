@@ -77,7 +77,7 @@ KNX остаётся Python/xknx protocol implementation, но исполняе�
 
 ## 3. Обязательная языковая политика драйверов
 
-**Все протокольные драйверы реализуются на C, единственное исключение — KNX на Python под управлением Python AVIC Core DriverManager.**
+**Все протокольные драйверы реализуются на C, единственное исключение — KNX на Python/xknx в отдельном Python Adapter Host под lifecycle Rust Supervisor. Python AVIC Core DriverManager отвечает только за catalog/configuration/inventory.**
 
 - BACnet/IP и будущий BACnet MS/TP — C Worker.
 - Modbus TCP и Modbus RTU — C Worker.
@@ -317,10 +317,12 @@ Acceptance: malformed/oversized frames, invalid identity, stale Generation/Epoch
 
 ## 17. FBD state migration across Artifact Generation
 
-Station Artifact manifest must declare for each stateful block: stable Block ID, block type, implementation/runtime version, state schema version and one explicit policy:
+Station Artifact manifest must declare for each stateful block: stable Block ID, block type, implementation/runtime version, state schema version and one explicit migration policy. Candidate labels for this policy are:
 - `PRESERVE_COMPATIBLE` — preserve only with verified compatible type/schema;
 - `MIGRATE` — run a registered deterministic, versioned migration;
 - `RESET_DECLARED` — reset only when explicitly approved in the engineering artifact and audit trail.
+
+These labels describe the required policy classes; the exact serialized enum/schema version is frozen only by the corresponding Artifact schema implementation and acceptance. No code may silently infer a reset or migration.
 
 At stage, new Artifact is validated without modifying active state. At activate, Station Runtime takes a consistent old-generation FBD state snapshot at the commit barrier and switches Artifact ID + Generation + state atomically. No heuristic transfer by page position, display name or tag. Timer, counter, integrator, PID, latch and edge/trigger state must not silently reset or migrate. Missing/failed mandatory migrator blocks activate and leaves the old Generation active. Rollback restores only a compatible state snapshot; it never replays physical commands or external side effects.
 
