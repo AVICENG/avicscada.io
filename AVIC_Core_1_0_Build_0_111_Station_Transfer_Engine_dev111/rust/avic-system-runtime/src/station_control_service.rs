@@ -13,7 +13,7 @@ use crate::station_runtime::{
 };
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -62,6 +62,7 @@ enum Command {
 pub struct StationRuntimeControlClient {
     sender: SyncSender<Command>,
     clock: StationMonotonicClock,
+    accepting: Arc<Mutex<bool>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -123,10 +124,23 @@ impl StationRuntimeControlClient {
             frame,
             response: response_tx,
         };
-        match self.sender.try_send(command) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) => return Err(StationControlServiceError::QueueFull),
-            Err(TrySendError::Disconnected(_)) => return Err(StationControlServiceError::Stopped),
+        {
+            let accepting = self
+                .accepting
+                .lock()
+                .map_err(|_| StationControlServiceError::Stopped)?;
+            if !*accepting {
+                return Err(StationControlServiceError::Stopped);
+            }
+            match self.sender.try_send(command) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => {
+                    return Err(StationControlServiceError::QueueFull);
+                }
+                Err(TrySendError::Disconnected(_)) => {
+                    return Err(StationControlServiceError::Stopped);
+                }
+            }
         }
         match response_rx.recv_timeout(timeout) {
             Ok(Ok(result)) => Ok(result),
@@ -157,11 +171,16 @@ impl StationRuntimeControlService {
         }
         let (sender, receiver) = mpsc::sync_channel(STATION_CONTROL_QUEUE_CAPACITY);
         let thread_clock = clock.clone();
+        let accepting = Arc::new(Mutex::new(true));
         let join = thread::Builder::new()
             .name("avic-station-runtime-control".to_owned())
             .spawn(move || run_owner(runtime, receiver, thread_clock))?;
         Ok(Self {
-            client: StationRuntimeControlClient { sender, clock },
+            client: StationRuntimeControlClient {
+                sender,
+                clock,
+                accepting,
+            },
             join: Some(join),
         })
     }
@@ -171,17 +190,26 @@ impl StationRuntimeControlService {
     }
 
     pub fn shutdown(mut self) -> thread::Result<()> {
-        let _ = self.client.sender.send(Command::Shutdown);
+        self.close_admission_and_send_shutdown();
         match self.join.take() {
             Some(join) => join.join(),
             None => Ok(()),
+        }
+    }
+
+    fn close_admission_and_send_shutdown(&self) {
+        if let Ok(mut accepting) = self.client.accepting.lock() {
+            if *accepting {
+                *accepting = false;
+                let _ = self.client.sender.send(Command::Shutdown);
+            }
         }
     }
 }
 
 impl Drop for StationRuntimeControlService {
     fn drop(&mut self) {
-        let _ = self.client.sender.send(Command::Shutdown);
+        self.close_admission_and_send_shutdown();
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
@@ -400,6 +428,32 @@ mod tests {
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
         assert_eq!(decoded.correlation_id, [9; 16]);
         service.shutdown().unwrap();
+    }
+
+    #[test]
+    fn shutdown_closes_admission_for_previously_cloned_clients() {
+        let context = context();
+        let key = key(&context);
+        let mut runtime =
+            StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        runtime
+            .register_control_session_key(key, &context, [0x55; 32])
+            .unwrap();
+        runtime.start().unwrap();
+
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let stale_client = service.client();
+        service.shutdown().unwrap();
+
+        assert_eq!(
+            stale_client.submit(
+                context.session_id,
+                vec![1],
+                Duration::from_secs(1),
+            ),
+            Err(StationControlServiceError::Stopped)
+        );
     }
 
     #[test]
