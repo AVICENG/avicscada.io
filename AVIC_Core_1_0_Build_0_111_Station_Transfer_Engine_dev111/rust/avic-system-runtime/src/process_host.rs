@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::Child;
 
+#[cfg(any(unix, all(windows, test)))]
 const SAFE_ENVIRONMENT_KEYS: [&str; 8] = [
     "LANG",
     "LC_ALL",
@@ -20,6 +21,7 @@ const SAFE_ENVIRONMENT_KEYS: [&str; 8] = [
     "WINDIR",
 ];
 
+#[cfg(any(unix, all(windows, test)))]
 fn safe_environment() -> Vec<(OsString, OsString)> {
     SAFE_ENVIRONMENT_KEYS
         .iter()
