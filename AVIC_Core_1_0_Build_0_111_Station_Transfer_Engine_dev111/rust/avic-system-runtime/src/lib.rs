@@ -1792,6 +1792,7 @@ pub struct WatchdogEvent {
 /// Owns isolated child processes. It never interprets protocol payloads.
 pub struct WorkerSupervisor {
     workers: BTreeMap<String, ManagedWorker>,
+    startup_quarantines: BTreeMap<String, StartupQuarantine>,
     supervisor_epoch: u32,
     _epoch_lock: Option<SupervisorEpochLock>,
 }
@@ -1803,6 +1804,7 @@ impl WorkerSupervisor {
     pub fn new() -> Self {
         Self {
             workers: BTreeMap::new(),
+            startup_quarantines: BTreeMap::new(),
             supervisor_epoch: 0,
             _epoch_lock: None,
         }
@@ -1817,6 +1819,7 @@ impl WorkerSupervisor {
         let supervisor_epoch = lock.epoch();
         Ok(Self {
             workers: BTreeMap::new(),
+            startup_quarantines: BTreeMap::new(),
             supervisor_epoch,
             _epoch_lock: Some(lock),
         })
@@ -1824,6 +1827,38 @@ impl WorkerSupervisor {
 
     pub fn supervisor_epoch(&self) -> u32 {
         self.supervisor_epoch
+    }
+
+    /// Retry cleanup of a partially spawned Worker. The Worker ID remains
+    /// fenced until leader exit, containment quiescence and I/O thread exit
+    /// have all been confirmed.
+    pub fn retry_startup_quarantine_cleanup(
+        &mut self,
+        id: &str,
+    ) -> Result<bool, SupervisorError> {
+        if let Some(quarantine) = self.startup_quarantines.get_mut(id) {
+            if quarantine.worker_id != id {
+                return Err(SupervisorError::Ipc("startup quarantine Worker ID mismatch".to_owned()));
+            }
+            if quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT)? {
+                self.startup_quarantines.remove(id);
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if let Some(worker) = self.workers.get_mut(id) {
+            if let Some(quarantine) = worker.pending_spawn_quarantine.as_mut() {
+                if quarantine.worker_id != id {
+                    return Err(SupervisorError::Ipc("restart quarantine Worker ID mismatch".to_owned()));
+                }
+                if quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT)? {
+                    worker.pending_spawn_quarantine.take();
+                    return Ok(true);
+                }
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
@@ -1850,7 +1885,18 @@ impl WorkerSupervisor {
                 .ok_or_else(|| {
                     SupervisorError::Ipc("invalid initial worker generation".to_owned())
                 })?;
-        let worker = ManagedWorker::spawn(spec, initial_generation)?;
+        if self.startup_quarantines.contains_key(&id) {
+            return Err(SupervisorError::DuplicateWorker(id));
+        }
+        let worker = match ManagedWorker::spawn(spec, initial_generation) {
+            Ok(worker) => worker,
+            Err(mut failure) => {
+                if let Some(quarantine) = failure.quarantine.take() {
+                    self.startup_quarantines.insert(id.clone(), quarantine);
+                }
+                return Err(failure.error);
+            }
+        };
         if previous_generation > 0 {
             // Replace the prior record only after the new process has spawned
             // successfully; a failed spawn leaves the final STOPPED status queryable.
@@ -1860,8 +1906,14 @@ impl WorkerSupervisor {
         self.workers.insert(id.clone(), worker);
         if startup_enabled {
             if let Err(error) = self.advance_worker_startup(&id) {
-                if let Some(mut worker) = self.workers.remove(&id) {
-                    let _ = worker.stop();
+                // Keep the record under Supervisor ownership while bounded
+                // STOP/reap runs. Never remove-and-drop a possibly live Worker.
+                if let Some(worker) = self.workers.get_mut(&id) {
+                    if let Err(cleanup_error) = worker.stop() {
+                        return Err(SupervisorError::Ipc(format!(
+                            "startup failed ({error}); bounded cleanup also failed ({cleanup_error})"
+                        )));
+                    }
                 }
                 return Err(error);
             }
