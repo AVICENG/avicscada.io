@@ -105,9 +105,12 @@ avic_knx_status avic_knx_cemi_decode(const uint8_t *cemi, size_t length,
 avic_knx_status avic_knx_group_address_parse(uint16_t raw,
                                               avic_knx_group_address *address);
 uint16_t avic_knx_group_address_pack(uint16_t main, uint8_t middle, uint8_t sub);
+avic_knx_status avic_knx_apci_decode(const uint8_t *tpdu, size_t length, uint16_t *apci);
 avic_knx_status avic_knx_dpt1_decode(const uint8_t *tpdu, size_t length, uint8_t *value);
 avic_knx_status avic_knx_dpt1_encode(uint8_t value, uint8_t *tpdu, size_t capacity, size_t *written);
 avic_knx_status avic_knx_dpt5_decode(const uint8_t *tpdu, size_t length, uint8_t *value);
+avic_knx_status avic_knx_dpt5_001_decode(const uint8_t *tpdu, size_t length, float *percentage);
+avic_knx_status avic_knx_dpt5_001_encode(float percentage, uint8_t *tpdu, size_t capacity, size_t *written);
 avic_knx_status avic_knx_dpt5_encode(uint8_t value, uint8_t *tpdu, size_t capacity, size_t *written);
 avic_knx_status avic_knx_dpt9_decode(const uint8_t *tpdu, size_t length, float *value);
 avic_knx_status avic_knx_dpt9_encode(float value, uint8_t *tpdu, size_t capacity, size_t *written);
