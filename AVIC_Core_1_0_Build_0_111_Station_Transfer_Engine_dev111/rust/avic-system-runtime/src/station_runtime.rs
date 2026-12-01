@@ -1487,12 +1487,22 @@ mod tests {
             [0x33; 32],
             runtime.control_session_keys.get(session_id).unwrap(),
         );
-        assert_eq!(
-            runtime
-                .apply_supervisor_control_frame(session_id, &reaped, 202)
-                .unwrap(),
-            RuntimeControlOutcome::BindingRevoked
-        );
+        let (revoke_outcome, runtime_reply) = runtime
+            .apply_supervisor_control_frame_with_reply(
+                session_id,
+                &reaped,
+                202,
+                1_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(revoke_outcome, RuntimeControlOutcome::BindingRevoked);
+        let tombstone = runtime.revoked_control_tombstones.get(session_id).unwrap();
+        let decoded_reply =
+            ControlEnvelope::decode_authenticated(&runtime_reply, &tombstone.key, 202_000_000)
+                .unwrap();
+        assert_eq!(decoded_reply.message_type, ControlMessageType::BindingRevoked);
+        assert_eq!(decoded_reply.correlation_id, [6u8; 16]);
+        assert_eq!(decoded_reply.sequence, 1);
         assert_eq!(
             runtime
                 .control_bindings
