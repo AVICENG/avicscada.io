@@ -243,3 +243,17 @@ Architecture Gate должен блокировать PR без обязател
 - Отдельно спроектировать/принять Site HA и field hardware acceptance.
 
 **Наличие этого ADR фиксирует обязательную целевую архитектуру, но не является доказательством, что все перечисленные функции уже реализованы.**
+
+
+## 13. Текущее состояние реализации и запрет преждевременного production enablement
+
+Нормативная архитектура описывает целевое состояние, а не утверждает его фактическую готовность. На дату 30.11.2026 в репозитории необходимо различать следующие foundation-компоненты и production boundaries:
+
+- Исполняемый `avic-runtime-host` является Runtime Host / Rust Supervisor: Host Control, trusted Worker Registry и lifecycle процессов.
+- `station_runtime.rs`, `station_ingress.rs`, `worker_ingress.rs`, `worker_payload.rs`, `worker_session.rs`, `worker_uds.rs`, `worker_named_pipe.rs` и `ingress_journal.rs` — существующие Rust foundation-модули. Сам факт их компиляции в crate `avic-system-runtime` не доказывает, что отдельный Station Runtime process boundary и production deployment уже реализованы.
+- UDS/Named Pipe Worker Data Plane endpoint managers не должны запускаться внутри Supervisor как telemetry proxy. До production enablement требуется отдельный Station Runtime-owned execution boundary; Supervisor передаёт только проверенные control-plane binding snapshots (Worker ID, PID/process identity, Generation, lifecycle/readiness), не telemetry payload.
+- Текущий Worker Data Plane admission остаётся foundation: C SDK/transport integration, отдельная Station Runtime ownership и полный Driver Admission Gate должны быть подтверждены для каждого Worker. Никакой драйвер не считается production-ready только по наличию parser, codec или unit tests.
+- DEV349B предоставляет WAL record codec/scanner; DEV349C на текущем этапе предоставляет file-header design/codec. File writer, OS lock, durable flush, recovery/truncation и durable ACK не заявляются до фактической реализации и Linux/Windows acceptance.
+- До доказательства указанной границы никакой telemetry hot path, Point Runtime или WAL не включается в production через Supervisor Host process. Временный foundation-код не создаёт права на изменение целевой архитектуры.
+
+Следующее архитектурное изменение, которое переносит Station Runtime из foundation в исполняемую подсистему, обязано определить process boundary, authenticated control binding contract с Supervisor, прямое Worker ↔ Station Runtime transport, Windows/Linux service lifecycle и failover/restart semantics до подключения production Workers.
