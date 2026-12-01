@@ -155,10 +155,10 @@ mod tests {
 
         let first = SupervisorEpochLock::acquire(&state_dir).unwrap();
         assert_eq!(first.epoch(), 1);
-        assert_eq!(
-            SupervisorEpochLock::acquire(&state_dir).unwrap_err().kind(),
-            io::ErrorKind::WouldBlock
-        );
+        assert!(matches!(
+            SupervisorEpochLock::acquire(&state_dir),
+            Err(ref error) if error.kind() == io::ErrorKind::WouldBlock
+        ));
         drop(first);
 
         let second = SupervisorEpochLock::acquire(&state_dir).unwrap();
