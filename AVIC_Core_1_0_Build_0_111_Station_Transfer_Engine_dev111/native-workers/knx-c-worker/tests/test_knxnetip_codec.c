@@ -25,6 +25,45 @@ static void test_knxnetip_header(void)
       assert(avic_knxnetip_decode(bad,6,&view)==AVIC_KNX_UNSUPPORTED_SERVICE); }
 }
 
+static void test_tunneling_control_codec(void)
+{
+    const uint8_t local_ip[4] = {192, 168, 10, 100};
+    uint8_t packet[64]; size_t written = 0;
+    avic_knx_connect_response response;
+    avic_knx_tunneling_view tunnel;
+    assert(avic_knx_connect_request_encode(local_ip, 3671, packet, sizeof(packet), &written)==AVIC_KNX_OK);
+    assert(written==18 && packet[2]==0x02 && packet[3]==0x05);
+    assert(packet[6]==8 && packet[7]==1 && packet[8]==192 && packet[11]==100);
+    assert(packet[12]==0x0e && packet[13]==0x57);
+    assert(packet[14]==4 && packet[15]==4 && packet[16]==2 && packet[17]==0);
+
+    {
+        const uint8_t connect_response[] = {
+            0x06,0x10,0x02,0x06,0x00,0x14,
+            0x07,0x00,0x08,0x01,192,168,10,20,0x0e,0x57,0x04,0x04,0x02,0x00
+        };
+        assert(avic_knx_connect_response_decode(connect_response,sizeof(connect_response),&response)==AVIC_KNX_OK);
+        assert(response.channel_id==7 && response.status==0);
+        assert(response.data_endpoint.address[0]==192 && response.data_endpoint.address[3]==20);
+        assert(response.data_endpoint.port==3671 && response.connection_type==4 && response.knx_layer==2);
+    }
+    {
+        const uint8_t tunnel_request[] = {
+            0x06,0x10,0x04,0x20,0x00,0x0f,
+            0x07,0x00,0x00,0x00,0x29,0x00,0xbc,0xe0,0x11,0x01,0x00,0x02,0x01,0x00,0x81
+        };
+        assert(avic_knx_tunneling_decode(tunnel_request,sizeof(tunnel_request),&tunnel)==AVIC_KNX_OK);
+        assert(tunnel.channel_id==7 && tunnel.sequence==0 && tunnel.cemi_length==11);
+        assert(avic_knx_tunneling_ack_encode(7,0,0,packet,sizeof(packet),&written)==AVIC_KNX_OK);
+        assert(written==10 && packet[2]==0x04 && packet[3]==0x21);
+        assert(packet[6]==7 && packet[7]==0 && packet[8]==0 && packet[9]==0);
+    }
+    assert(avic_knx_connection_state_request_encode(local_ip,3671,7,packet,sizeof(packet),&written)==AVIC_KNX_OK);
+    assert(written==16 && packet[2]==0x02 && packet[3]==0x07 && packet[14]==7);
+    assert(avic_knx_disconnect_request_encode(local_ip,3671,7,packet,sizeof(packet),&written)==AVIC_KNX_OK);
+    assert(written==16 && packet[2]==0x02 && packet[3]==0x09 && packet[14]==7);
+}
+
 static void test_cemi_group_address(void)
 {
     const uint8_t cemi[] = {
@@ -70,6 +109,7 @@ static void test_dpt9_and_dpt14(void)
 int main(void)
 {
     test_knxnetip_header();
+    test_tunneling_control_codec();
     test_cemi_group_address();
     test_dpt1_and_dpt5();
     test_dpt9_and_dpt14();
