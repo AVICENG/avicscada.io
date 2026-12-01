@@ -814,5 +814,11 @@ mod tests {
             HandshakeHello::decode(&vec![0; MAX_HANDSHAKE_FRAME_BYTES + 1]),
             Err(HandshakeError::FrameTooLarge)
         );
+        let mut legacy_v1 = hello.encode().unwrap();
+        legacy_v1[4..6].copy_from_slice(&1u16.to_be_bytes());
+        assert_eq!(
+            HandshakeHello::decode(&legacy_v1),
+            Err(HandshakeError::UnsupportedVersion)
+        );
     }
 }
