@@ -274,8 +274,10 @@ impl CanonicalPointValueV2 {
         if self.source_status.as_ref().is_some_and(|status| !valid_status(status)) {
             return Err(CanonicalPointValueV2Error::InvalidSourceStatus);
         }
-        if !timestamp_quality_matches(
+        if !timestamp_metadata_matches(
             self.source_timestamp_ns,
+            self.source_timestamp_basis,
+            self.source_timestamp_precision_ns,
             self.source_timestamp_quality,
         ) {
             return Err(CanonicalPointValueV2Error::TimestampQualityMismatch);
