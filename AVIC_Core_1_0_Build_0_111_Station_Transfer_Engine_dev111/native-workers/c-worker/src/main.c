@@ -27,7 +27,7 @@ typedef struct {
     uint64_t generation;
     uint64_t incoming_sequence;
     uint64_t outgoing_sequence;
-    int initialized, configured, started;
+    int initialized, supervisor_handshake, configured, started;
     char protocol[32];
     char host[256];
     char serial_port[256];
@@ -435,6 +435,19 @@ static int check_scope(worker_t *w, json_t *request) {
         && get_string(request, "worker_id") && strcmp(get_string(request, "worker_id"), w->worker_id) == 0;
 }
 
+static int valid_heartbeat_nonce(json_t *nonce) {
+    if (!json_is_string(nonce)) return 0;
+    const char *value = json_string_value(nonce);
+    size_t length = json_string_length(nonce);
+    if (!value || length == 0 || length > 64 || strlen(value) != length) return 0;
+    for (size_t i = 0; i < length; i++) {
+        char ch = value[i];
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+              || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_')) return 0;
+    }
+    return 1;
+}
+
 static int process(worker_t *w, json_t *request, int *exit_after) {
     const char *kind = get_string(request, "kind");
     const char *contract = get_string(request, "contract");
@@ -472,6 +485,7 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
                 response_payload = error_payload("DRIVER_ID_MISMATCH",
                                                   "Modbus C Worker supports modbus-tcp or modbus-rtu");
             } else {
+                w->supervisor_handshake = 1;
                 response_kind = "ready";
                 response_payload = json_pack(
                     "{s:s,s:s,s:s,s:o}",
@@ -480,6 +494,19 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
                     "ipc_contract_version", "1.0",
                     "capabilities", json_pack("[s,s]", "point.read", "diagnostics.read"));
             }
+        }
+    } else if (strcmp(kind, "heartbeat") == 0) {
+        json_t *heartbeat_version = json_object_get(payload, "heartbeat_version");
+        json_t *nonce = json_object_get(payload, "nonce");
+        const char *nonce_value = valid_heartbeat_nonce(nonce) ? json_string_value(nonce) : NULL;
+        if (!w->supervisor_handshake || !json_is_integer(heartbeat_version)
+            || json_integer_value(heartbeat_version) != 1 || !nonce_value) {
+            response_payload = error_payload("INVALID_HEARTBEAT",
+                                              "Heartbeat requires negotiated READY and a bounded nonce");
+        } else {
+            response_kind = "heartbeat_ack";
+            response_payload = json_pack("{s:i,s:s}", "heartbeat_version", 1,
+                                         "nonce", nonce_value);
         }
     } else if (strcmp(kind, "configure") == 0) {
         if (w->started || contains_secret_key(payload)) {

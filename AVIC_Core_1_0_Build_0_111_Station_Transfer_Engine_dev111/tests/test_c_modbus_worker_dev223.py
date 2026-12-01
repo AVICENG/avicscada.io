@@ -144,7 +144,29 @@ def test_compiled_c_worker_negotiates_supervisor_ready_without_breaking_legacy_i
             "ipc_contract_version": "1.0",
             "capabilities": ["point.read", "diagnostics.read"],
         }
-        stopped = exchange("shutdown", 2, {})
+        heartbeat_id = str(uuid4())
+        heartbeat = DriverEnvelope(
+            contract="avic.driver.ipc", version=1, message_id=heartbeat_id,
+            kind="heartbeat", **scope, sequence=2,
+            sent_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            correlation_id=None, payload={"heartbeat_version": 1, "nonce": "modbus-heartbeat-1"},
+        )
+        process.stdin.write(encode_frame(heartbeat))
+        process.stdin.flush()
+        heartbeat_ack = read_frame(process.stdout)
+        assert heartbeat_ack is not None and heartbeat_ack.kind == "heartbeat_ack"
+        assert heartbeat_ack.correlation_id == heartbeat_id
+        assert heartbeat_ack.payload == {
+            "heartbeat_version": 1, "nonce": "modbus-heartbeat-1",
+        }
+
+        invalid_heartbeat = exchange(
+            "heartbeat", 3, {"heartbeat_version": 1, "nonce": "not a valid nonce"},
+        )
+        assert invalid_heartbeat.kind == "error"
+        assert invalid_heartbeat.payload["code"] == "INVALID_HEARTBEAT"
+
+        stopped = exchange("shutdown", 4, {})
         assert stopped.kind == "status" and stopped.payload["shutdown"] is True
         process.stdin.close()
         assert process.wait(timeout=3) == 0
