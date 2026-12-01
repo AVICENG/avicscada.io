@@ -1,4 +1,5 @@
 #include "avic_worker_data_v1.h"
+#include "avic_worker_payload_v1.h"
 
 #include <stdio.h>
 #include <stdlib.h>
