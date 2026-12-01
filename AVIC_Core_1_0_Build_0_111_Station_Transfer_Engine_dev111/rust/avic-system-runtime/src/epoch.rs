@@ -55,9 +55,8 @@ impl SupervisorEpochLock {
         let mut journal = String::new();
         epoch_file.seek(SeekFrom::Start(0))?;
         epoch_file.read_to_string(&mut journal)?;
-        if !journal.is_empty() && !journal.ends_with('\n') {
-            writeln!(epoch_file)?;
-        }
+        // Never repair a torn final record: that could turn corruption into
+        // an accepted epoch and permit stale-session fencing to roll forward unsafely.
         let previous = parse_epoch_journal(&journal)?;
         let epoch = previous
             .checked_add(1)
@@ -167,6 +166,34 @@ mod tests {
 
         let journal = fs::read_to_string(state_dir.join("supervisor-epoch.log")).unwrap();
         assert_eq!(parse_epoch_journal(&journal).unwrap(), 2);
+        fs::remove_dir_all(state_dir).unwrap();
+    }
+
+
+    #[test]
+    fn supervisor_refuses_to_start_from_a_torn_epoch_record() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let state_dir = std::env::temp_dir().join(format!(
+            "avic-supervisor-epoch-torn-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&state_dir).unwrap();
+        fs::write(state_dir.join("supervisor-epoch.log"), b"epoch=7").unwrap();
+
+        let result = SupervisorEpochLock::acquire(&state_dir);
+        assert!(matches!(
+            result,
+            Err(ref error) if error.kind() == io::ErrorKind::InvalidData
+        ));
+        assert_eq!(
+            fs::read(state_dir.join("supervisor-epoch.log")).unwrap(),
+            b"epoch=7"
+        );
         fs::remove_dir_all(state_dir).unwrap();
     }
 
