@@ -662,8 +662,10 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Существующий `PointValue v1` и его production path не изменялись.
 - Добавлены отдельные типы `WorkerSampleV2` (только source-observed fields) и `CanonicalPointValueV2` (Runtime-owned source/effective quality and freshness metadata).
 - Добавлены закрытые enum-типы SourceQuality, EffectiveQuality, SourceTimestampQuality, FreshnessState, FreshnessBasis, QualityReason.
-- Добавлены bounded identity/status validation, Generation/PointSequence/schema checks, timestamp quality consistency, freshness basis consistency, запрет Effective GOOD при source UNKNOWN/UNCERTAIN/BAD или invalid/untrusted timestamp, и требование явной причины для Effective COMM_LOST.
+- Добавлены bounded identity/status validation, Generation/PointSequence/native sequence/schema checks, timestamp basis/precision/provenance validation, freshness basis consistency, запрет Effective GOOD при source UNKNOWN/UNCERTAIN/BAD или invalid/untrusted timestamp, и требование явной причины для Effective COMM_LOST.
 - Добавлены unit tests для schema invariants and fail-closed cases.
 - Не добавлены serde wire codec, IPC payload integration, Point Class lookup, freshness scheduler, persistence, history migration или v1 adapter.
 - DEV348D is additive type foundation only; it is not production PointValue v2 and does not change current v1 runtime behavior.
 - Exact-head Rust Linux/Windows, Clippy/rustfmt and AVIC Core CI pending after branch/PR creation.
+
+- Follow-up added optional native source sequence and explicit source timestamp basis/precision; canonical and Worker envelopes validate these independently from Worker frame and Point sequence.
