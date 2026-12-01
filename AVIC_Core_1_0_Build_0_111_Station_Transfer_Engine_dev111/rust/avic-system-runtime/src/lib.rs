@@ -3757,89 +3757,73 @@ mod tests {
         );
         supervisor.stop("staged-startup").unwrap();
     }
-    #[test]
-    fn rejects_stop_ack_wrong_correlation() {
-        let identity = ProcessIdentity { pid: 42, start_token: 7, executable_sha256: "a".repeat(64) };
-        let request = WorkerStopRequest {
+    fn stop_ack_fixture() -> (WorkerScope, SupervisorStopRequest, IpcEnvelope, ProcessIdentity) {
+        let identity = ProcessIdentity {
+            pid: 42,
+            start_token: 7,
+            executable_sha256: "a".repeat(64),
+        };
+        let scope = WorkerScope {
+            installation_id: "installation-1".into(),
+            project_id: "project-1".into(),
+            station_id: "station-1".into(),
+            driver_instance_id: "driver-1".into(),
             worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
-            generation: 9,
-            stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+        };
+        let request = SupervisorStopRequest {
+            expectation: StopAckExpectation {
+                worker_id: scope.worker_id.clone(),
+                generation: 9,
+                correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+                lifecycle_attempt_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7".into(),
+            },
             process_identity: identity.clone(),
             stop_grace_deadline: Instant::now() + Duration::from_secs(1),
         };
-        let ack = WorkerStopAck {
-            kind: "status".into(),
-            worker_id: request.worker_id.clone(),
-            generation: request.generation,
-            stop_correlation_id: Some("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7".into()),
-            state: Some("STOPPED".into()),
-            shutdown: Some(true),
-        };
-        assert!(!ack.validate_stop_ack_identity(&request, &identity));
+        let envelope = IpcEnvelope::parse(&serde_json::to_vec(&serde_json::json!({
+            "contract":"avic.driver.ipc", "version":1,
+            "message_id":"f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d8",
+            "kind":"stop_ack", "installation_id":"installation-1",
+            "project_id":"project-1", "station_id":"station-1",
+            "driver_instance_id":"driver-1",
+            "worker_id":"f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5",
+            "generation":9, "sequence":3, "sent_at":"2026-12-01T12:00:00Z",
+            "correlation_id":"f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6",
+            "payload":{"stop_version":1,"lifecycle_attempt_id":"f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7"}
+        })).unwrap()).unwrap();
+        (scope, request, envelope, identity)
+    }
+
+    #[test]
+    fn rejects_stop_ack_wrong_correlation() {
+        let (scope, request, mut envelope, identity) = stop_ack_fixture();
+        envelope.correlation_id = Some("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d9".into());
+        assert!(!request.validate_stop_ack_identity(&scope, &envelope, &identity));
     }
 
     #[test]
     fn rejects_stop_ack_wrong_worker() {
-        let identity = ProcessIdentity { pid: 42, start_token: 7, executable_sha256: "a".repeat(64) };
-        let request = WorkerStopRequest {
-            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
-            generation: 9,
-            stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
-            process_identity: identity.clone(),
-            stop_grace_deadline: Instant::now() + Duration::from_secs(1),
-        };
-        let ack = WorkerStopAck {
-            kind: "status".into(),
-            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d8".into(),
-            generation: request.generation,
-            stop_correlation_id: Some(request.stop_correlation_id.clone()),
-            state: Some("STOPPED".into()),
-            shutdown: Some(true),
-        };
-        assert!(!ack.validate_stop_ack_identity(&request, &identity));
+        let (scope, request, mut envelope, identity) = stop_ack_fixture();
+        envelope.worker_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3da".into();
+        assert!(!request.validate_stop_ack_identity(&scope, &envelope, &identity));
     }
 
     #[test]
     fn rejects_stop_ack_wrong_process_identity() {
-        let identity = ProcessIdentity { pid: 42, start_token: 7, executable_sha256: "a".repeat(64) };
-        let request = WorkerStopRequest {
-            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
-            generation: 9,
-            stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
-            process_identity: identity.clone(),
-            stop_grace_deadline: Instant::now() + Duration::from_secs(1),
+        let (scope, request, envelope, _) = stop_ack_fixture();
+        let replaced = ProcessIdentity {
+            pid: 42,
+            start_token: 8,
+            executable_sha256: "a".repeat(64),
         };
-        let ack = WorkerStopAck {
-            kind: "status".into(),
-            worker_id: request.worker_id.clone(),
-            generation: request.generation,
-            stop_correlation_id: Some(request.stop_correlation_id.clone()),
-            state: Some("STOPPED".into()),
-            shutdown: Some(true),
-        };
-        let replaced = ProcessIdentity { pid: 42, start_token: 8, executable_sha256: "a".repeat(64) };
-        assert!(!ack.validate_stop_ack_identity(&request, &replaced));
+        assert!(!request.validate_stop_ack_identity(&scope, &envelope, &replaced));
     }
 
     #[test]
     fn rejects_stale_stop_ack_after_restart() {
-        let identity = ProcessIdentity { pid: 42, start_token: 7, executable_sha256: "a".repeat(64) };
-        let request = WorkerStopRequest {
-            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
-            generation: 9,
-            stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
-            process_identity: identity.clone(),
-            stop_grace_deadline: Instant::now() + Duration::from_secs(1),
-        };
-        let ack = WorkerStopAck {
-            kind: "status".into(),
-            worker_id: request.worker_id.clone(),
-            generation: request.generation + 1,
-            stop_correlation_id: Some(request.stop_correlation_id.clone()),
-            state: Some("STOPPED".into()),
-            shutdown: Some(true),
-        };
-        assert!(!ack.validate_stop_ack_identity(&request, &identity));
+        let (scope, request, mut envelope, identity) = stop_ack_fixture();
+        envelope.generation += 1;
+        assert!(!request.validate_stop_ack_identity(&scope, &envelope, &identity));
     }
 
     #[test]
