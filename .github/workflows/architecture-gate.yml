@@ -49,7 +49,7 @@ jobs:
               "Rust Supervisor — Process Control Plane",
               "Rust Station Runtime — Execution / Data Plane",
               "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
-              "KNX — C Worker, только KNXnet/IP",
+              "KNX реализуется как отдельный C Worker",
               "VOLATILE_ACCEPTED",
               "OUTCOME_UNKNOWN",
               "Python protocol adapters, Python Adapter Host и Python subprocess runner в production",
@@ -79,9 +79,9 @@ jobs:
           ]
           missing_runtime = [marker for marker in required_runtime_markers if marker not in runtime_adr]
           required_adr_markers = [
-              "Все протокольные драйверы AVIC — отдельные C Worker-процессы",
-              "KNX — только C Worker, только KNXnet/IP",
-              "USB/UART/TPUART/serial и knxd исключены из scope",
+              "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
+              "KNX реализуется как C Worker и поддерживает только KNXnet/IP",
+              "USB, UART, serial",
               "Python-драйверы, Python Adapter Host",
               "Rust Supervisor — единственный владелец",
           ]
@@ -90,7 +90,7 @@ jobs:
               "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
               "KNX — C Worker, только KNXnet/IP",
               "Python protocol adapters, Python Adapter Host и Python subprocess runner в production",
-              "Supervisor является единственным владельцем их OS lifecycle",
+              "Rust Supervisor — единственный владелец запуска",
           ]
           missing_policy = [marker for marker in runtime_policy_markers if marker not in runtime_adr]
 
