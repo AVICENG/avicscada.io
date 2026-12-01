@@ -403,8 +403,9 @@ impl WorkerIngressHub {
                     PointPublishError::InvalidPointId
                     | PointPublishError::InvalidSourceId
                     | PointPublishError::UnsupportedSchemaVersion
-                    | PointPublishError::SessionNotAdmitted
+                    | PointPublishError::StaleGeneration { .. }
                     | PointPublishError::StaleSequence { .. }
+                    | PointPublishError::StartupReadinessRejected
                     | PointPublishError::SessionNotAdmitted => true,
                 };
                 if permanent {
@@ -539,6 +540,7 @@ mod tests {
             worker_id: "bacnet".into(),
             driver_instance_id: "bacnet-segment-a".into(),
             artifact_id: "artifact-42".into(),
+            capability_digest: [0x33; 32],
             generation: 42,
             epoch: 7,
             session_id: "session-7".into(),
