@@ -446,7 +446,10 @@ mod tests {
             .unwrap();
         assert!(independent.allowed);
         assert!(!dependent.allowed);
-        assert_eq!(coordinator.generation_state(), GenerationWarmupState::Degraded);
+        assert_eq!(
+            coordinator.generation_state(),
+            GenerationWarmupState::Degraded
+        );
     }
 
     #[test]
@@ -538,6 +541,9 @@ mod tests {
         ));
         coordinator.reset_generation(8, 2_000).unwrap();
         assert_eq!(coordinator.generation(), 8);
-        assert_eq!(coordinator.generation_state(), GenerationWarmupState::Warming);
+        assert_eq!(
+            coordinator.generation_state(),
+            GenerationWarmupState::Warming
+        );
     }
 }
