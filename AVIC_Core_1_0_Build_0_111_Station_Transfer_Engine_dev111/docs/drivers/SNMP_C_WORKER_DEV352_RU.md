@@ -95,4 +95,4 @@ Added a pure retry planner with `max_attempts` (1–10), base delay, capped expo
 
 Текущий Python SecretStore не предоставляет native credential broker. Поэтому DEV366 не реализует получение community/v3 secrets, не помещает секреты в обычный IPC/configuration и не подключает очередь к `main.c` или UDP polling. До запуска polling требуется отдельный аутентифицированный, scoped, short-lived credential broker/session contract, согласованный с Rust Supervisor; Worker не получает доступ к SecretStore-файлам или Core DB.
 
-**Проверки:** добавлен CTest `snmp-bounded-poll-queue` для FIFO, duplicate IDs, capacity, cancellation, reactivation, stale generation/epoch и timeout validation. CI/Architecture Gate должны подтвердить компиляцию на Windows/Linux; до этого статус IMPLEMENTED / CI-PENDING, не TESTED / ACCEPTED.
+**Проверки:** добавлен CTest `snmp-bounded-poll-queue` для FIFO-порядка, duplicate pending IDs, capacity, cancellation, reactivation, stale generation/epoch, timeout, host и OID validation. CI/Architecture Gate должны подтвердить компиляцию на Windows/Linux; до этого статус IMPLEMENTED / CI-PENDING, не TESTED / ACCEPTED.
