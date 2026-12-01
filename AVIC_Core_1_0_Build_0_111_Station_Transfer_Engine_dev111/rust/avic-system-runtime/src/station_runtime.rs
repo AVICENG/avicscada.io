@@ -622,7 +622,12 @@ impl StationRuntime {
             self.control_session_keys.get(session_id)
         {
             let request =
-                ControlEnvelope::decode_authenticated(request_frame, key, now_monotonic_ns)?;
+                ControlEnvelope::decode_authenticated(
+                    request_frame,
+                    key,
+                    now_monotonic_ns,
+                    SessionDirection::SupervisorToRuntime,
+                )?;
             let digest = *self
                 .control_capability_digests
                 .get(session_id)
