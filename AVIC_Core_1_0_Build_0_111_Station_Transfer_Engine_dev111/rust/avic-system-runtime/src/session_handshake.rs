@@ -282,7 +282,7 @@ impl HandshakeHello {
         let mut cursor = 0usize;
         let key_id = read_string(body, &mut cursor)?;
         let context = decode_context(body, &mut cursor)?;
-        let supervisor_nonce = take(body, &mut cursor, NONCE_BYTES)?
+        let supervisor_nonce: [u8; NONCE_BYTES] = take(body, &mut cursor, NONCE_BYTES)?
             .try_into()
             .map_err(|_| HandshakeError::Truncated)?;
         if cursor != body.len() || supervisor_nonce.iter().all(|byte| *byte == 0) {
@@ -483,7 +483,7 @@ impl SupervisorHandshake {
             &self.hello.supervisor_nonce,
             &challenge.runtime_nonce,
         )?;
-        if supervisor_proof.transcript_sha256 != verified.transcript_sha256() {
+        if supervisor_proof.transcript_sha256 != *verified.transcript_sha256() {
             return Err(HandshakeError::TranscriptMismatch);
         }
         let key = derive_session_key(
