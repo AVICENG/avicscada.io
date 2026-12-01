@@ -510,6 +510,7 @@ impl SupervisorHandshake {
     }
 }
 
+#[derive(Debug)]
 pub struct PendingSupervisorSession {
     key: SessionKeyMaterial,
     transcript_sha256: [u8; PROOF_BYTES],
@@ -708,42 +709,17 @@ mod tests {
 
     #[test]
     fn duplicate_handshake_transcript_is_rejected_by_replay_guard() {
-        let (_, hello) = SupervisorHandshake::begin_with_nonce(
-            "key-7",
-            secret(),
-            context(),
-            [0x11; NONCE_BYTES],
-        )
-        .unwrap();
-        let (runtime, challenge) = RuntimeHandshake::accept_hello_with_nonce(
-            hello.clone(),
-            secret(),
-            [0x22; NONCE_BYTES],
-        )
-        .unwrap();
+        let ctx = context();
+        let supervisor_nonce = [0x11; NONCE_BYTES];
+        let runtime_nonce = [0x22; NONCE_BYTES];
         let mut replay = SessionReplayGuard::new(16).unwrap();
-        let _ = runtime;
         replay
-            .record(&hello.context, &hello.supervisor_nonce, &[0x22; NONCE_BYTES])
+            .record(&ctx, &supervisor_nonce, &runtime_nonce)
             .unwrap();
-        let (_runtime, _challenge) = RuntimeHandshake::accept_hello_with_nonce(
-            hello,
-            secret(),
-            [0x22; NONCE_BYTES],
-        )
-        .unwrap();
-        assert!(matches!(
-            replay.record(
-                &_challenge_context_placeholder(),
-                &[0x11; NONCE_BYTES],
-                &[0x22; NONCE_BYTES]
-            ),
+        assert_eq!(
+            replay.record(&ctx, &supervisor_nonce, &runtime_nonce),
             Err(SessionAuthError::Replay)
-        ));
-    }
-
-    fn _challenge_context_placeholder() -> SessionContext {
-        context()
+        );
     }
 
     #[test]
