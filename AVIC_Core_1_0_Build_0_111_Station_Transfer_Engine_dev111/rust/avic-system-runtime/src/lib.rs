@@ -2785,7 +2785,7 @@ mod tests {
             format!("{:x}", Sha256::digest(std::fs::read(&executable).unwrap()))
         };
         let script = format!(r#"
-import datetime, json, struct, sys, uuid
+import datetime, json, struct, sys, uuid, time
 header = sys.stdin.buffer.read(4)
 if len(header) != 4:
     raise SystemExit(21)
@@ -2808,6 +2808,8 @@ response.update({{
 body = json.dumps(response, separators=(",", ":")).encode()
 sys.stdout.buffer.write(struct.pack(">I", len(body)) + body)
 sys.stdout.buffer.flush()
+if {wrong_attempt}:
+    time.sleep(10)
 "#, wrong_attempt=if wrong_attempt { "True" } else { "False" });
         let mut spec = fixture_spec(id, true);
         spec.executable = executable;
@@ -2844,9 +2846,34 @@ sys.stdout.buffer.flush()
         let mut supervisor = WorkerSupervisor::new();
         supervisor.start(stop_ack_fixture_spec("stop-ack-invalid", true)).unwrap();
         prepare_worker_for_stop_test(&mut supervisor, "stop-ack-invalid");
+        let started = Instant::now();
         let (status, outcome) = supervisor.stop_with_outcome("stop-ack-invalid").unwrap();
+        assert!(started.elapsed() >= DEFAULT_STOP_GRACE, "invalid ACK must not shorten STOP grace period");
         assert_eq!(status.state, WorkerState::Stopped);
         assert_eq!(outcome, WorkerStopOutcome::InvalidAckForced);
+    }
+
+    #[test]
+    fn does_not_force_terminate_before_stop_deadline() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(stop_ack_fixture_spec("stop-ack-deadline", true)).unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-ack-deadline");
+        let started = Instant::now();
+        let (_, outcome) = supervisor.stop_with_outcome("stop-ack-deadline").unwrap();
+        assert!(started.elapsed() >= DEFAULT_STOP_GRACE);
+        assert_eq!(outcome, WorkerStopOutcome::InvalidAckForced);
+    }
+
+    #[test]
+    fn stop_ack_lost_uses_bounded_termination() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec("stop-ack-lost", true)).unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-ack-lost");
+        let started = Instant::now();
+        let (_, outcome) = supervisor.stop_with_outcome("stop-ack-lost").unwrap();
+        assert!(started.elapsed() >= DEFAULT_STOP_GRACE);
+        assert!(started.elapsed() < DEFAULT_STOP_GRACE + DEFAULT_STOP_REAP_TIMEOUT + Duration::from_secs(2));
+        assert_eq!(outcome, WorkerStopOutcome::GracefulTimeoutForced);
     }
 
     #[test]
