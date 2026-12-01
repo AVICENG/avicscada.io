@@ -688,7 +688,7 @@ impl Write for PipeDeadlineIo {
     }
 }
 
-fn current_process_sid() -> io::Result<String> {
+pub(crate) fn current_process_sid() -> io::Result<String> {
     let mut token: HANDLE = ptr::null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return Err(io::Error::last_os_error());
