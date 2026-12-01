@@ -352,7 +352,7 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
     } else if(!strcmp(kind,"stop")){
         const char *attempt = strval(p, "lifecycle_attempt_id");
         json_int_t stop_version = 0;
-        if (!intval(p, "stop_version", &stop_version) || stop_version != 1 || !uuid_ok(attempt)) {
+        if (!json_is_object(p) || json_object_size(p) != 2 || !intval(p, "stop_version", &stop_version) || stop_version != 1 || !uuid_ok(attempt)) {
             out = error_payload("INVALID_STOP", "STOP v1 lifecycle attempt is invalid");
         } else {
             if (w->started) stop_stack(w);
