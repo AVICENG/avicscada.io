@@ -1782,8 +1782,13 @@ impl WorkerSupervisor {
                 .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
             if worker.stopped {
                 let outcome = worker.last_stop_outcome.unwrap_or(WorkerStopOutcome::AlreadyStopped);
+                let state = if worker.lifecycle_state == WorkerLifecycleState::Quarantined {
+                    WorkerState::Quarantined
+                } else {
+                    WorkerState::Stopped
+                };
                 let status = status_from(
-                    id, WorkerState::Stopped, None, worker.restart_count, worker.last_exit,
+                    id, state, None, worker.restart_count, worker.last_exit,
                 );
                 return Ok((status, outcome));
             }
