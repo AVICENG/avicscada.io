@@ -1085,6 +1085,322 @@ mod tests {
         );
     }
 
+    fn control_session_context(session_id: &str) -> SessionContext {
+        SessionContext {
+            station_id: "station-a".into(),
+            worker_id: "worker-a".into(),
+            driver_instance_id: "bacnet-segment-a".into(),
+            artifact_id: "artifact-42".into(),
+            generation: 42,
+            epoch: 7,
+            session_id: session_id.into(),
+            control_revision: 1,
+            protocol_version: CONTROL_PROTOCOL_VERSION,
+        }
+    }
+
+    fn control_session_key(context: &SessionContext) -> SessionKeyMaterial {
+        crate::session_auth::derive_session_key(
+            "runtime-control-key-v1",
+            &[0x5a; 32],
+            context,
+            &[0x11; 32],
+            &[0x22; 32],
+        )
+        .unwrap()
+    }
+
+    fn control_frame(
+        context: &SessionContext,
+        message_type: ControlMessageType,
+        sequence: u64,
+        payload: Vec<u8>,
+        capability_digest: [u8; 32],
+        key: &SessionKeyMaterial,
+    ) -> Vec<u8> {
+        ControlEnvelope {
+            message_type,
+            message_id: [sequence as u8; 16],
+            correlation_id: [0xa5; 16],
+            control_revision: context.control_revision,
+            sequence,
+            deadline_monotonic_ns: 1_000_000_000_000,
+            station_id: context.station_id.clone(),
+            worker_id: context.worker_id.clone(),
+            driver_instance_id: context.driver_instance_id.clone(),
+            artifact_id: context.artifact_id.clone(),
+            generation: context.generation,
+            epoch: context.epoch,
+            session_id: context.session_id.clone(),
+            key_id: key.key_id().to_owned(),
+            capability_digest,
+            payload,
+        }
+        .encode_authenticated(key)
+        .unwrap()
+    }
+
+    fn process_identity_payload(pid: u32, start_token: u64, executable_digest: [u8; 32]) -> Vec<u8> {
+        let mut payload = Vec::with_capacity(44);
+        payload.extend_from_slice(&pid.to_be_bytes());
+        payload.extend_from_slice(&start_token.to_be_bytes());
+        payload.extend_from_slice(&executable_digest);
+        payload
+    }
+
+    #[test]
+    fn authenticated_supervisor_control_dispatch_runs_fenced_binding_lifecycle() {
+        use crate::control_sync::BindingState;
+
+        let session_id = "control-session-42-7";
+        let context = control_session_context(session_id);
+        let key = control_session_key(&context);
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime
+            .register_control_session_key(key, &context, [0x33; 32])
+            .unwrap();
+        runtime.start().unwrap();
+
+        let prepare = control_frame(
+            &context,
+            ControlMessageType::PrepareBinding,
+            1,
+            1_000u64.to_be_bytes().to_vec(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &prepare, 100)
+                .unwrap(),
+            RuntimeControlOutcome::BindingPrepared
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &prepare, 100)
+                .unwrap(),
+            RuntimeControlOutcome::Duplicate
+        );
+        assert_eq!(
+            runtime
+                .control_bindings
+                .snapshot(session_id)
+                .unwrap()
+                .state,
+            BindingState::Prepared
+        );
+
+        let worker_ready = control_frame(
+            &context,
+            ControlMessageType::WorkerReady,
+            2,
+            process_identity_payload(1234, 88, [0xbb; 32]),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &worker_ready, 101)
+                .unwrap(),
+            RuntimeControlOutcome::WorkerReady
+        );
+        assert_eq!(
+            runtime
+                .control_bindings
+                .snapshot(session_id)
+                .unwrap()
+                .state,
+            BindingState::Ready
+        );
+
+        let activate = control_frame(
+            &context,
+            ControlMessageType::ActivateBinding,
+            3,
+            Vec::new(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &activate, 102)
+                .unwrap(),
+            RuntimeControlOutcome::BindingActive
+        );
+        assert_eq!(
+            runtime
+                .control_bindings
+                .snapshot(session_id)
+                .unwrap()
+                .state,
+            BindingState::Active
+        );
+
+        let renew = control_frame(
+            &context,
+            ControlMessageType::RenewBinding,
+            4,
+            Vec::new(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &renew, 200)
+                .unwrap(),
+            RuntimeControlOutcome::LeaseRenewed
+        );
+
+        let revoke = control_frame(
+            &context,
+            ControlMessageType::RevokeBinding,
+            5,
+            Vec::new(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &revoke, 201)
+                .unwrap(),
+            RuntimeControlOutcome::BindingRevoking
+        );
+        assert_eq!(
+            runtime
+                .control_bindings
+                .snapshot(session_id)
+                .unwrap()
+                .state,
+            BindingState::Revoking
+        );
+
+        let reaped = control_frame(
+            &context,
+            ControlMessageType::BindingRevoked,
+            6,
+            process_identity_payload(1234, 88, [0xbb; 32]),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &reaped, 202)
+                .unwrap(),
+            RuntimeControlOutcome::BindingRevoked
+        );
+        assert_eq!(
+            runtime
+                .control_bindings
+                .snapshot(session_id)
+                .unwrap()
+                .state,
+            BindingState::Revoked
+        );
+        assert!(!runtime.control_session_keys.contains_key(session_id));
+        assert!(!runtime.control_capability_digests.contains_key(session_id));
+        assert!(!runtime.control_replay_guards.contains_key(session_id));
+    }
+
+    #[test]
+    fn control_frame_capability_mismatch_fails_before_binding_mutation() {
+        let session_id = "control-capability-mismatch";
+        let context = control_session_context(session_id);
+        let key = control_session_key(&context);
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime
+            .register_control_session_key(key, &context, [0x33; 32])
+            .unwrap();
+        runtime.start().unwrap();
+
+        let bad = control_frame(
+            &context,
+            ControlMessageType::PrepareBinding,
+            1,
+            1_000u64.to_be_bytes().to_vec(),
+            [0x44; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime.apply_supervisor_control_frame(session_id, &bad, 100),
+            Err(RuntimeControlError::CapabilityDigestMismatch)
+        );
+        assert!(runtime.control_bindings.snapshot(session_id).is_none());
+
+        let corrected = control_frame(
+            &context,
+            ControlMessageType::PrepareBinding,
+            1,
+            1_000u64.to_be_bytes().to_vec(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &corrected, 100)
+                .unwrap(),
+            RuntimeControlOutcome::BindingPrepared
+        );
+    }
+
+    #[test]
+    fn control_session_key_must_match_trusted_artifact_context() {
+        let expected = control_session_context("control-trusted-context");
+        let mut foreign = expected.clone();
+        foreign.worker_id = "other-worker".into();
+        let key = control_session_key(&foreign);
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        assert_eq!(
+            runtime.register_control_session_key(key, &expected, [0x33; 32]),
+            Err(RuntimeControlError::InvalidSessionContext)
+        );
+    }
+
+    #[test]
+    fn control_sequence_gap_does_not_consume_message_or_mutate_binding() {
+        let session_id = "control-sequence-gap";
+        let context = control_session_context(session_id);
+        let key = control_session_key(&context);
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime
+            .register_control_session_key(key, &context, [0x33; 32])
+            .unwrap();
+        runtime.start().unwrap();
+
+        let skipped = control_frame(
+            &context,
+            ControlMessageType::PrepareBinding,
+            2,
+            1_000u64.to_be_bytes().to_vec(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime.apply_supervisor_control_frame(session_id, &skipped, 100),
+            Err(RuntimeControlError::Binding(
+                ControlSyncError::ControlSequenceGap {
+                    expected: 1,
+                    received: 2
+                }
+            ))
+        );
+        assert!(runtime.control_bindings.snapshot(session_id).is_none());
+
+        let first = control_frame(
+            &context,
+            ControlMessageType::PrepareBinding,
+            1,
+            1_000u64.to_be_bytes().to_vec(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &first, 100)
+                .unwrap(),
+            RuntimeControlOutcome::BindingPrepared
+        );
+    }
+
     #[test]
     fn source_timestamp_is_not_fabricated() {
         let mut runtime = StationRuntime::new("station-a", 1).unwrap();
