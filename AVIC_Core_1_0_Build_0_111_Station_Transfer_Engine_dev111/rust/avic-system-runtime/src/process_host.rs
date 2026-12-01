@@ -179,7 +179,21 @@ impl WorkerProcess {
             ))
         }
 
-        #[cfg(windows)]
+        // Production Windows Worker launch is deliberately fail-closed until
+        // installer-provisioned Host SID, handle-based ACL/reparse verification,
+        // and same-handle hash-to-CreateProcess protection are implemented and
+        // accepted by real Windows security tests. Unit tests retain the process
+        // fixture path; it is not compiled into production binaries.
+        #[cfg(all(windows, not(test)))]
+        {
+            let _ = (path, args);
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Windows Worker launch is disabled until trusted registry ACL and same-handle executable verification are accepted",
+            ))
+        }
+
+        #[cfg(all(windows, test))]
         {
             windows_spawn(path, args)
         }
@@ -431,7 +445,7 @@ impl Drop for ProcessContainment {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 fn windows_spawn(
     path: &Path,
     args: &[std::ffi::OsString],
