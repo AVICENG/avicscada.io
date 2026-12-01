@@ -679,7 +679,6 @@ jobs:
                   "GracefulTimeoutForced",
                   "ProcessExitedBeforeAck",
                   "StopRequestBuildFailedForced",
-                  "StopRequestBuildFailedForced",
                   "StopSendFailedForced",
                   "StopRejectedForced",
                   "InvalidAckForced",
