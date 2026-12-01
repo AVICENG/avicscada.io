@@ -763,7 +763,7 @@ pub(crate) fn verify_process_identity(identity: &ProcessIdentity) -> io::Result<
             if result < 0 {
                 return Err(io::Error::last_os_error());
             }
-            Ok(result == 0 || descriptor.revents & libc::POLLIN == 0)
+            Ok(result == 0 && descriptor.revents == 0)
         }
 
         if !pidfd_is_live(pidfd.as_raw_fd())? {
@@ -1025,6 +1025,29 @@ mod tests {
         );
 
         std::env::remove_var(secret_key);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pidfd_identity_verification_accepts_current_process_and_rejects_mismatch() {
+        let pid = std::process::id();
+        let start_token = linux_process_start_token(pid).expect("current process stat");
+        let executable_sha256 = sha256_file(Path::new("/proc/self/exe"))
+            .expect("current executable hash");
+        let identity = ProcessIdentity {
+            pid,
+            start_token,
+            executable_sha256: executable_sha256.clone(),
+        };
+        assert!(verify_process_identity(&identity).expect("pidfd verification"));
+
+        let mut wrong_hash = identity.clone();
+        wrong_hash.executable_sha256 = "0".repeat(64);
+        assert!(!verify_process_identity(&wrong_hash).expect("wrong hash check"));
+
+        let mut wrong_start = identity;
+        wrong_start.start_token = wrong_start.start_token.saturating_add(1);
+        assert!(!verify_process_identity(&wrong_start).expect("wrong start token check"));
     }
 
     #[cfg(target_os = "linux")]
