@@ -124,12 +124,12 @@ Freshness deadline нельзя назначать универсально вс
 
 Причины:
 - Worker Data Plane v1 использует bounded one-frame request/response transport, а не постоянно открытую сессию; отдельный heartbeat frame не даёт надёжной независимой гарантии живости.
-- Процессный heartbeat уже принадлежит Rust Supervisor через Host Control / Supervisor watchdog. Дублирование в Station Runtime создало бы два потенциально расходящихся источника process liveness.
+- Процессный heartbeat уже принадлежит Rust Supervisor через свой Worker lifecycle control stream (отдельно от Python Core ↔ Supervisor Host Control IPC и Worker Data Plane). Дублирование в Station Runtime создало бы два потенциально расходящихся источника process liveness.
 - Состояние Data Plane определяется по аутентифицированным соединениям, успешному приёму telemetry, ошибкам/таймаутам транспорта и per-point freshness policy. Оно не подтверждает жизнь процесса само по себе.
 - Point freshness/CommLost остаётся семантикой конкретной точки и её sampling policy, а не глобальным выводом из отсутствия heartbeat frame.
 
 Обязательные границы:
-- Rust Supervisor — единственный владелец process heartbeat, process watchdog, restart и lifecycle.
+- Rust Supervisor — единственный владелец process heartbeat, process watchdog, restart и lifecycle через отдельный Worker lifecycle control stream; он не смешивается с telemetry Data Plane и Python Host Control IPC.
 - Rust Station Runtime — владелец Data Plane ingress и Point/Signal freshness/quality, но не process lifecycle.
 - Worker frame sequence v1 относится только к `TELEMETRY_BATCH`.
 - HELLO/READY/lifecycle handshakes не должны обходить Host Control/Registry authority; их дальнейшее wire usage определяется отдельным версионированным contract.
