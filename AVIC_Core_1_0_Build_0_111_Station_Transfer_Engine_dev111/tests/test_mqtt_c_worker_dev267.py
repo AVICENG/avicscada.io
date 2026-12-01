@@ -349,18 +349,24 @@ class _PointRuntime:
     os.environ.get("AVIC_MQTT_C_BROKER_TEST") != "1",
     reason="Mosquitto round-trip is enabled only in native integration jobs",
 )
-def test_mqtt_paho_c_worker_mosquitto_to_point_runtime():
+def test_mqtt_paho_c_worker_mosquitto_to_point_runtime(tmp_path):
     publisher = shutil.which("mosquitto_pub")
     if not publisher:
         pytest.fail("mosquitto_pub is required for MQTT native round-trip")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    ca_file, cert_file, key_file = _make_tls_material(tmp_path)
+    broker = _start_local_mosquitto(tmp_path, port, ca_file, cert_file, key_file)
     runtime = _PointRuntime()
     adapter = MqttCWorkerPointAdapter(
         worker_command=[str(_worker())],
         core=SimpleNamespace(point_runtime=runtime),
         driver_instance_id="driver-ci-point-runtime",
         config={
-            "host": "127.0.0.1", "port": 18883, "keepalive": 30,
+            "host": "localhost", "port": port, "keepalive": 30,
             "client_id": f"avic-ci-{uuid4().hex[:12]}", "protocol": "3.1.1",
+            "tls_ca_certs": str(ca_file),
         },
         bindings=[
             MqttPointBinding(
@@ -372,7 +378,7 @@ def test_mqtt_paho_c_worker_mosquitto_to_point_runtime():
         station_id="station-ci", generation=1,
     )
     try:
-        with socket.create_connection(("127.0.0.1", 18883), timeout=2):
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
             pass
         adapter.start()
         deadline = time.monotonic() + 8
@@ -388,7 +394,7 @@ def test_mqtt_paho_c_worker_mosquitto_to_point_runtime():
             raise AssertionError("Paho C Worker did not connect to local Mosquitto: " + repr(adapter.diagnostics()) + "; broker_log=" + detail)
         time.sleep(0.25)
         subprocess.run(
-            [publisher, "-h", "127.0.0.1", "-p", "18883",
+            [publisher, "-h", "localhost", "-p", str(port), "--cafile", str(ca_file),
              "-t", "avic/ci/telemetry", "-q", "1", "-m", '{"value":23.75}'],
             check=True, timeout=5, capture_output=True,
         )
