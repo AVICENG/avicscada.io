@@ -326,7 +326,7 @@ static json_t *make_telegram_payload(const worker_t *worker, const avic_knx_cemi
     (void)avic_knx_apci_decode(cemi->tpdu, cemi->tpdu_length, &apci);
     if (cemi->destination_is_group) binding = find_point_binding(worker, cemi->destination_address);
     if (binding == NULL) quality = "NOT_BOUND";
-    else if (apci != 0x040u && apci != 0x080u) quality = "NO_VALUE";
+    else if (apci != 0x01u && apci != 0x02u) quality = "NO_VALUE";
     else if (strcmp(binding->dpt, "1.001") == 0) {
         uint8_t value = 0u;
         if (avic_knx_dpt1_decode(cemi->tpdu, cemi->tpdu_length, &value) == AVIC_KNX_OK) {
