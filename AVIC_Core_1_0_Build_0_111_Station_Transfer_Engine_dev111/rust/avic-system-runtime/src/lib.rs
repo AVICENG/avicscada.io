@@ -1924,7 +1924,11 @@ impl WorkerSupervisor {
             let outcome = if let Some(exit) =
                 worker.child.try_wait().map_err(SupervisorError::Wait)?
             {
-                worker.complete_stop(exit, WorkerStopOutcome::ProcessExitedBeforeAck)?;
+                worker.complete_stop(
+                    exit,
+                    WorkerStopOutcome::ProcessExitedBeforeAck,
+                    Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                )?;
                 WorkerStopOutcome::ProcessExitedBeforeAck
             } else {
                 worker.force_terminate_and_reap(
