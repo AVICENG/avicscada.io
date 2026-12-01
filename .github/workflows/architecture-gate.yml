@@ -779,8 +779,14 @@ jobs:
               if marker not in snmp_main: missing_runtime_source.append(f"SNMP C Worker missing shared IPC v1/STOP marker: {marker}")
           for marker in ['set(response) != required', 'response["correlation_id"]', '"stop_ack"', 'verify_invalid_stop', 'verify_fence']:
               if marker not in snmp_smoke: missing_runtime_source.append(f"SNMP C Worker smoke missing STOP/fencing marker: {marker}")
+          knx_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/knx_c_worker_smoke.py").read_text(encoding="utf-8", errors="replace")
+          for marker in ['set(response) != required', '"stop_ack"', '"lifecycle_attempt_id"', '"sent_at"', '"correlation_id"', 'verify_scope_fencing']:
+              if marker not in knx_smoke: missing_runtime_source.append(f"KNX C Worker smoke missing exact IPC v1/STOP_ACK marker: {marker}")
+          bacnet_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_ipc_smoke.py").read_text(encoding="utf-8", errors="replace")
+          for marker in ['"stop_ack"', '"lifecycle_attempt_id"', '"sent_at"', '"correlation_id"']:
+              if marker not in bacnet_smoke: missing_runtime_source.append(f"BACnet C Worker smoke missing correlated STOP_ACK marker: {marker}")
 
-          # Every protocol C Worker must implement the same correlated shutdown response.
+          # Every protocol C Worker must implement the same correlated STOP v1 response.
           worker_main_paths = [
               "native-workers/c-worker/src/main.c",
               "native-workers/bacnet-c-worker/src/main.c",
