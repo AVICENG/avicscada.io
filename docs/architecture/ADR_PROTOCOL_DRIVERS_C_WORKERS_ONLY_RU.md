@@ -41,6 +41,39 @@ KNX IP Secure и KNX Data Secure не заявляются поддержива�
 
 SNMP входит в обязательный набор C Workers и не реализуется как Python-плагин или Python Adapter Host.
 
+## 4. MQTT — отдельный C Worker для Edge-to-Cloud
+
+MQTT является обязательным C Worker, а не Python-клиентом. Его основная роль — исходящее соединение Station/AVIC Controller к брокеру через NAT/firewall/mobile uplink, подписка на внешнюю телеметрию и публикация разрешённых Station Runtime событий после отдельного Command/Data policy. Брокер не заменяет Station Runtime, Point Runtime или локальный WAL.
+
+Целевой MQTT Worker:
+- Eclipse Paho MQTT C `MQTTAsync` — выбранная базовая библиотека; конкретная версия, лицензии EPL-2.0/EDL-1.0, NOTICE/SBOM и собранные компоненты фиксируются в dependency inventory.
+- MQTT 3.1.1 и MQTT 5.0; MQTT 5 properties/session expiry/reason codes проходят отдельные compatibility tests.
+- TLS 1.2+ минимум, hostname verification и доверенная CA chain обязательны для production; mTLS поддерживается как целевой вариант для AVIC Controller ↔ broker. Plain TCP допускается только в локальном тестовом профиле и никогда не маркируется production-secure.
+- Username/password, client certificate/private key и другие секреты передаются только через SecretStore-backed secure handoff; запрещены raw secrets в JSON IPC, argv, environment, логах и project exports. Поддержать ротацию credentials/certificates без утечки и с контролируемым reconnect.
+- QoS 0/1/2 поддерживаются с точной семантикой. QoS 1 допускает дубликаты; QoS 2 не является end-to-end exactly-once для Point Runtime/WAL. Обработка должна иметь message identity/deduplication и явную application idempotency policy.
+- Persistent sessions, stable client identity, session expiry, subscription restoration, retained messages и Last Will / Testament должны иметь явно заданную конфигурацию и тесты. LWT/Death не заменяет Worker fencing, а Birth/online не означает, что точки уже GOOD.
+- Paho callbacks не блокируют IPC/Station Runtime. Callback копирует bounded payload/topic/properties в ограниченный ring buffer, освобождает Paho-owned memory и возвращается. Отдельный writer/IPC thread выполняет доставку с backpressure.
+- Все in-flight/offline buffers имеют count+byte limits, TTL/expiry, overflow policy, diagnostics и resource ceiling. Неограниченная очередь запрещена; при overflow критические данные не теряются молча.
+- Store-and-Forward для истории принадлежит Station Runtime WAL/локальному durable spool, а не volatile MQTT client memory. Worker queue и broker QoS ACK не равны durable history ACK. Для входящих QoS 1/2 нельзя заявлять durable acceptance, пока не реализована и не проверена схема ручного ACK после WAL receipt или эквивалентный replay/dedup protocol. QoS 0 не даёт брокерной гарантии доставки.
+- Report-by-exception/deadband — политика источника/публикации, не гарантия MQTT. AVIC сохраняет source timestamp, receive timestamp, typed value, quality, source identity, generation/sequence и stale semantics; heartbeat/keepalive не подменяет point freshness.
+- Sparkplug B (Eclipse Tahu / protobuf profile) — отдельный целевой interoperability слой поверх MQTT: NBIRTH/NDEATH, DBIRTH/DDEATH, metric aliases/types/timestamps, payload schema и state transitions. Нельзя объявлять Sparkplug B support до protobuf/Tahu implementation, conformance vectors и broker/edge acceptance. Birth/Death не являются сертификатами; это protocol lifecycle messages.
+- MQTT publish/control не обходит Rust Station Runtime Command Engine. Publish в поле остаётся выключенным, пока не пройдены LEASE → ARB → VALID, fencing, idempotency, ACK/readback и authorization gates.
+
+Первый уже существующий DEV267 C executable — только ранний read-only subscribe prototype: MQTT 3.1.1 anonymous TCP, без TLS/SecretStore, без MQTT 5/Sparkplug B, с in-memory bounded callback queue и Python adapter/launcher integration. Он не является production Edge-to-Cloud или автономным Store-and-Forward решением. Его статус — `PROTOTYPE / LEGACY INTEGRATION PATH`, пока lifecycle не передан Rust Supervisor, телеметрия не подключена напрямую к Station Runtime и не закрыты security/durability gates.
+
+### MQTT-specific Architecture Gates
+
+1. TLS certificate chain + hostname verification, mTLS/credential delivery, secret rotation and negative certificate tests.
+2. QoS 0/1/2 duplicate/reconnect/session-expiry tests; explicit message identity and idempotency.
+3. Paho callback thread isolation, bounded ring by count+bytes, queue saturation/flood tests and bounded shutdown.
+4. Offline spool/WAL crash recovery, disk-full/power-loss, replay ordering, duplicate suppression and durable receipt semantics. `VOLATILE_ACCEPTED` is not durable.
+5. Supervisor owns process identity/lifecycle; Worker→Station Runtime direct Data Plane path, no Python launcher/adapter hot path.
+6. MQTT 3.1.1/5.0 broker matrix, Windows/Linux CI, sanitizer/soak and reconnect tests.
+7. Sparkplug B only after Tahu/protobuf conformance and NBIRTH/NDEATH/DBIRTH/DDEATH lifecycle tests.
+8. MQTT publish remains disabled until Command Engine acceptance; protocol PUBACK/PUBCOMP is not physical readback.
+
+## 5. Единый контракт каждого C Worker
+
 Целевой профиль SNMP Worker:
 - manager/poller: SNMP GET, GETNEXT и GETBULK для чтения OID;
 - приём SNMP TRAP и INFORM на выделенном UDP endpoint с ограниченной очередью и защитой от flood;
@@ -52,7 +85,7 @@ SNMP входит в обязательный набор C Workers и не ре�
 
 Первый C slice включает отдельный Worker process, общий IPC identity/fencing scope и ограниченный BER/SNMPv2c GET/Response codec с malformed-packet tests. Наличие codec не означает готовность сетевого polling, SNMPv3 security, traps/informs, SecretStore delivery или команд. Эти части остаются отдельными acceptance gates и не должны обозначаться как поддерживаемые до реализации и CI.
 
-## 4. Единый контракт каждого C Worker
+## 5. Единый контракт каждого C Worker
 
 Каждый Worker обязан:
 - запускаться и завершаться только через Rust Supervisor;
@@ -68,7 +101,7 @@ SNMP входит в обязательный набор C Workers и не ре�
 - публиковать канонические value/quality/timestamps/source_id/generation/sequence/status_flags/schema_version;
 - не создавать параллельный Python путь к тому же физическому устройству.
 
-## 5. Владение и потоки
+## 6. Владение и потоки
 
 **Control Plane:** Python Engineering → Rust Supervisor → lifecycle C Worker.  
 **Telemetry Data Plane:** C Worker → Rust Station Runtime → Point/Signal Runtime → FBD / consumers.  
@@ -76,7 +109,7 @@ SNMP входит в обязательный набор C Workers и не ре�
 
 Supervisor не маршрутизирует высокочастотные значения и команды. Python не запускает, не перезапускает и не завершает Workers.
 
-## 6. Legacy и миграция
+## 7. Legacy и миграция
 
 Любая существующая Python-реализация драйвера, Python Adapter Host или прежний launcher:
 - помечается `LEGACY / NON-EXECUTING` в целевой конфигурации и документации;
@@ -86,7 +119,7 @@ Supervisor не маршрутизирует высокочастотные зн
 
 Запрещено считать старый Python код частью целевой runtime-архитектуры или добавлять новые функции в него.
 
-## 7. Architecture Gates — обязательные проверки для каждого драйвера
+## 8. Architecture Gates — обязательные проверки для каждого драйвера
 
 PR/изменение драйвера блокируется, если:
 1. Worker не является C-процессом (KNX также);
@@ -111,19 +144,20 @@ PR/изменение драйвера блокируется, если:
 - Windows и Linux, если обе платформы заявлены;
 - ресурсные пределы и длительный soak test.
 
-## 8. Порядок реализации
+## 9. Порядок реализации
 
 1. Закрыть Rust Supervisor и реальный Supervisor ↔ Station Runtime control/admission transport.
 2. Завершить C Worker contract и общий harness/conformance suite.
 3. Привести существующие Modbus C и BACnet C Workers к единому контракту.
 4. Реализовать KNX только как C Worker для KNXnet/IP (Tunneling + Routing); USB/UART/TPUART/serial не входят в первую реализацию.
 5. Реализовать SNMP только как C Worker: read-only SNMPv1/v2c foundation, затем SNMPv3 USM authPriv, GETNEXT/GETBULK и Trap/Inform по отдельным acceptance gates.
-6. Перевести DriverManager на единый IPC contract; удалить старый Python process launcher после миграции и тестов.
-7. Удалить/архивировать Python adapters как неисполняемый legacy после подтверждённой замены.
+6. Перевести MQTT C Worker с DEV267 prototype на Rust Supervisor lifecycle + direct Station Runtime Data Plane; закрыть TLS/SecretStore, QoS/durability, offline WAL and MQTT 5/Sparkplug gates.
+7. Перевести DriverManager на единый IPC contract; удалить старый Python process launcher после миграции и тестов.
+8. Удалить/архивировать Python adapters как неисполняемый legacy после подтверждённой замены.
 
 Порядок не разрешает начинать KNX или любой другой драйвер в обход незакрытых архитектурных gates.
 
-## 9. Критерии завершения
+## 10. Критерии завершения
 
 Решение считается внедрённым только после:
 - фактического C Worker для каждого заявленного протокола;
@@ -136,7 +170,7 @@ PR/изменение драйвера блокируется, если:
 Архитектурное решение принято сейчас; промышленная готовность отдельных Workers должна подтверждаться отдельно по результатам кода и испытаний.
 
 
-## 10. Уточнение по KNX и SNMP (2026-12-01)
+## 11. Уточнение по KNX и SNMP (2026-12-01)
 
 - KNX: единственный scope первой реализации — KNXnet/IP over Ethernet, Tunneling + Routing. Python/xknx — LEGACY / NON-EXECUTING, не fallback. USB/UART/TPUART/serial и knxd не входят в первую реализацию. Secure profiles — отдельные будущие этапы после security acceptance.
 - SNMP: обязательный отдельный C Worker. Python SNMP adapters не являются целевой архитектурой. Первая функциональная ступень — read-only SNMPv1/v2c; SNMPv3 USM authPriv, GETNEXT/GETBULK, Trap/Inform и SET имеют отдельные gates. SET остаётся запрещённым до Command Engine integration.
