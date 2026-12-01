@@ -820,6 +820,22 @@ jobs:
               lines = [line.strip() for line in body.splitlines() if phrase in line]
               if not lines or not any(line.startswith("- [x]") or line.startswith("- [X]") for line in lines): unchecked.append(phrase)
 
+          # The Windows Worker identity contract is normative, but documentation
+          # never substitutes for the source/API and OS-level tests checked above.
+          windows_identity_contract_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/WINDOWS_WORKER_TRUSTED_IDENTITY_DEV362_RU.md")
+          windows_identity_contract = windows_identity_contract_path.read_text(encoding="utf-8", errors="replace") if windows_identity_contract_path.is_file() else ""
+          for contract_phrase in [
+              "same-object launch contract",
+              "FILE_FLAG_OPEN_REPARSE_POINT",
+              "GetFinalPathNameByHandleW",
+              "verified_handle_sha256",
+              "GetProcessId(process_handle)",
+              "rejects_executable_replacement_between_verify_and_launch",
+              "NOT IMPLEMENTED / NOT ACCEPTED",
+          ]:
+              if contract_phrase not in windows_identity_contract:
+                  missing_runtime_source.append(f"Windows Worker identity contract missing: {contract_phrase}")
+
           # Endpoint fencing must happen before OS process shutdown on both platforms.
           def rust_fn_body(source_text, signature):
               start = source_text.find(signature)
