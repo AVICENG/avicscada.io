@@ -71,15 +71,6 @@ def new_scope() -> dict:
     }
 
 
-def trusted_binding() -> dict:
-    return {
-        "artifact_id": "ci-artifact-generation-1",
-        "session_id": str(uuid.uuid4()),
-        "epoch": 1,
-        "control_revision": 1,
-    }
-
-
 def verify_scope_fencing(executable: str) -> None:
     fields = {
         "generation": 2,
@@ -95,8 +86,7 @@ def verify_scope_fencing(executable: str) -> None:
         assert process.stdin is not None and process.stdout is not None
         scope = new_scope()
         ready = exchange(process, 1, "initialize",
-                         {"handshake_version": 1, "driver_id": "knxnet-ip",
-                          "trusted_binding": trusted_binding()}, scope)
+                         {"handshake_version": 1, "driver_id": "knxnet-ip"}, scope)
         if ready.get("kind") != "ready":
             raise RuntimeError(f"scope-fencing setup failed: {ready!r}")
         stale_scope = dict(scope)
@@ -120,33 +110,33 @@ def verify_scope_fencing(executable: str) -> None:
             process.stderr.close()
 
 
-def verify_invalid_trusted_binding(executable: str) -> None:
-    for binding in [
-        {"artifact_id": "artifact", "session_id": str(uuid.uuid4()), "epoch": 0, "control_revision": 1},
-        {"artifact_id": "artifact", "session_id": "not-a-uuid", "epoch": 1, "control_revision": 1},
-        {"artifact_id": "artifact", "session_id": str(uuid.uuid4()), "epoch": 1, "control_revision": 0},
-    ]:
-        process = subprocess.Popen([executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, bufsize=0)
-        assert process.stdin is not None
-        request = {
-            "contract": "avic.driver.ipc", "version": 1,
-            "message_id": str(uuid.uuid4()), "kind": "initialize",
-            **new_scope(), "sequence": 1, "sent_at": utc_now(),
-            "correlation_id": None,
-            "payload": {"handshake_version": 1, "driver_id": "knxnet-ip",
-                        "trusted_binding": binding},
-        }
-        body = json.dumps(request, separators=(",", ":")).encode("utf-8")
-        process.stdin.write(struct.pack(">I", len(body)) + body)
-        process.stdin.close()
-        code = process.wait(timeout=5)
-        if code != 3:
-            raise RuntimeError(f"invalid trusted binding was not rejected: {binding!r}")
-        if process.stdout is not None:
-            process.stdout.close()
-        if process.stderr is not None:
-            process.stderr.close()
+def verify_worker_cannot_choose_trusted_binding(executable: str) -> None:
+    process = subprocess.Popen([executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, bufsize=0)
+    assert process.stdin is not None
+    request = {
+        "contract": "avic.driver.ipc", "version": 1,
+        "message_id": str(uuid.uuid4()), "kind": "initialize",
+        **new_scope(), "sequence": 1, "sent_at": utc_now(),
+        "correlation_id": None,
+        "payload": {
+            "handshake_version": 1, "driver_id": "knxnet-ip",
+            "trusted_binding": {
+                "artifact_id": "untrusted-worker-payload",
+                "session_id": str(uuid.uuid4()), "epoch": 1, "control_revision": 1,
+            },
+        },
+    }
+    body = json.dumps(request, separators=(",", ":")).encode("utf-8")
+    process.stdin.write(struct.pack(">I", len(body)) + body)
+    process.stdin.close()
+    code = process.wait(timeout=5)
+    if code != 3:
+        raise RuntimeError("KNX Worker accepted Session/Epoch/Lease data from Worker payload")
+    if process.stdout is not None:
+        process.stdout.close()
+    if process.stderr is not None:
+        process.stderr.close()
 
 
 def main() -> int:
@@ -159,10 +149,9 @@ def main() -> int:
     )
     assert process.stdin is not None and process.stdout is not None
     scope = new_scope()
-    binding = trusted_binding()
     try:
         ready = exchange(process, 1, "initialize",
-            {"handshake_version": 1, "driver_id": "knxnet-ip", "trusted_binding": binding}, scope)
+            {"handshake_version": 1, "driver_id": "knxnet-ip"}, scope)
         payload = require(ready, "ready")
         if payload.get("driver_id") != "knxnet-ip":
             raise RuntimeError("KNX Worker READY did not bind driver_id")
@@ -214,8 +203,8 @@ def main() -> int:
         if code != 0:
             raise RuntimeError(f"KNX Worker exited with {code}: {process.stderr.read().decode(errors='replace')}")
         verify_scope_fencing(executable)
-        verify_invalid_trusted_binding(executable)
-        print("KNX C Worker shared IPC v1/READY/heartbeat/configure/routing multicast/typed point/correlated STOP_ACK and fencing passed")
+        verify_worker_cannot_choose_trusted_binding(executable)
+        print("KNX C Worker shared IPC v1/READY/heartbeat/configure/routing multicast/typed point/correlated STOP_ACK, scope fencing and Worker-binding rejection passed")
         return 0
     finally:
         if process.poll() is None:
