@@ -805,6 +805,50 @@ mod tests {
     }
 
     #[test]
+    fn station_issued_opaque_binding_controls_trusted_batch_admission() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+
+        let binding = runtime
+            .active_worker_ingress_binding("bacnet", 101)
+            .expect("Station Runtime must issue a token only for an ACTIVE live binding");
+        assert_eq!(binding.worker_id(), "bacnet");
+        assert_eq!(binding.session_id(), "session-7");
+        assert_eq!(binding.generation(), 42);
+        assert_eq!(binding.epoch(), 7);
+        assert_eq!(binding.process_identity().pid, 1234);
+
+        hub.enqueue_trusted_batch(
+            &binding,
+            vec![WorkerPoint {
+                point_id: "ahu.supply_temp".into(),
+                point: point("bacnet", 42, 1),
+            }],
+        )
+        .unwrap();
+        assert_eq!(hub.stats().queued_items, 1);
+        assert_eq!(
+            hub.publish_next(&mut runtime, 101),
+            WorkerPublishOutcome::Published {
+                worker_id: "bacnet".into()
+            }
+        );
+
+        let wrong_generation = vec![WorkerPoint {
+            point_id: "ahu.return_temp".into(),
+            point: point("bacnet", 43, 2),
+        }];
+        assert_eq!(
+            hub.enqueue_trusted_batch(&binding, wrong_generation),
+            Err(WorkerIngressError::InvalidSessionBinding)
+        );
+        assert_eq!(hub.stats().queued_items, 0);
+    }
+
+    #[test]
     fn bound_telemetry_is_published_only_for_active_matching_session() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         hub.register_worker(approval("bacnet"), "bacnet").unwrap();
