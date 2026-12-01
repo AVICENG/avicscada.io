@@ -1,0 +1,258 @@
+//! Bounded in-process owner queue for the Station Runtime Control Plane.
+//!
+//! This service is intentionally separate from HostControlRuntime: it owns only
+//! StationRuntime lifecycle/control-frame application and never starts/stops C
+//! Workers, proxies telemetry, or accepts physical command payloads.
+
+use crate::control_protocol::MAX_CONTROL_FRAME_BYTES;
+use crate::station_runtime::{RuntimeControlError, RuntimeControlOutcome, StationRuntime};
+use std::io;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+pub const STATION_CONTROL_QUEUE_CAPACITY: usize = 128;
+pub const DEFAULT_CONTROL_REPLY_TTL_NS: u64 = 2_000_000_000;
+
+enum Command {
+    Apply {
+        session_id: String,
+        frame: Vec<u8>,
+        response: SyncSender<Result<(RuntimeControlOutcome, Vec<u8>), RuntimeControlError>>,
+    },
+    Shutdown,
+}
+
+#[derive(Clone)]
+pub struct StationRuntimeControlClient {
+    sender: SyncSender<Command>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum StationControlServiceError {
+    InvalidFrame,
+    QueueFull,
+    Stopped,
+    Timeout,
+    Runtime(RuntimeControlError),
+}
+
+impl From<RuntimeControlError> for StationControlServiceError {
+    fn from(value: RuntimeControlError) -> Self {
+        Self::Runtime(value)
+    }
+}
+
+impl StationRuntimeControlClient {
+    /// Submit one candidate frame to the single Runtime owner. A timed-out
+    /// request may still finish, so retry the exact same frame/message ID.
+    pub fn submit(
+        &self,
+        session_id: impl Into<String>,
+        frame: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<(RuntimeControlOutcome, Vec<u8>), StationControlServiceError> {
+        if frame.is_empty() || frame.len() > MAX_CONTROL_FRAME_BYTES || timeout.is_zero() {
+            return Err(StationControlServiceError::InvalidFrame);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        let command = Command::Apply {
+            session_id: session_id.into(),
+            frame,
+            response: response_tx,
+        };
+        match self.sender.try_send(command) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => return Err(StationControlServiceError::QueueFull),
+            Err(TrySendError::Disconnected(_)) => return Err(StationControlServiceError::Stopped),
+        }
+        match response_rx.recv_timeout(timeout) {
+            Ok(Ok(result)) => Ok(result),
+            Ok(Err(error)) => Err(StationControlServiceError::Runtime(error)),
+            Err(RecvTimeoutError::Timeout) => Err(StationControlServiceError::Timeout),
+            Err(RecvTimeoutError::Disconnected) => Err(StationControlServiceError::Stopped),
+        }
+    }
+}
+
+pub struct StationRuntimeControlService {
+    client: StationRuntimeControlClient,
+    join: Option<JoinHandle<()>>,
+}
+
+impl StationRuntimeControlService {
+    /// Transfer exclusive mutable ownership of a started StationRuntime to its
+    /// dedicated control thread. The queue is count- and frame-size-bounded.
+    pub fn start(runtime: StationRuntime) -> io::Result<Self> {
+        let (sender, receiver) = mpsc::sync_channel(STATION_CONTROL_QUEUE_CAPACITY);
+        let join = thread::Builder::new()
+            .name("avic-station-runtime-control".to_owned())
+            .spawn(move || run_owner(runtime, receiver))?;
+        Ok(Self {
+            client: StationRuntimeControlClient { sender },
+            join: Some(join),
+        })
+    }
+
+    pub fn client(&self) -> StationRuntimeControlClient {
+        self.client.clone()
+    }
+
+    pub fn shutdown(mut self) -> thread::Result<()> {
+        let _ = self.client.sender.send(Command::Shutdown);
+        match self.join.take() {
+            Some(join) => join.join(),
+            None => Ok(()),
+        }
+    }
+}
+
+fn run_owner(mut runtime: StationRuntime, receiver: Receiver<Command>) {
+    let monotonic_origin = Instant::now();
+    while let Ok(command) = receiver.recv() {
+        match command {
+            Command::Apply {
+                session_id,
+                frame,
+                response,
+            } => {
+                let now_monotonic_ns =
+                    u64::try_from(monotonic_origin.elapsed().as_nanos()).unwrap_or(u64::MAX);
+                let now_monotonic_ms = now_monotonic_ns / 1_000_000;
+                let result = runtime.apply_supervisor_control_frame_with_reply(
+                    &session_id,
+                    &frame,
+                    now_monotonic_ms,
+                    DEFAULT_CONTROL_REPLY_TTL_NS,
+                );
+                let _ = response.send(result);
+            }
+            Command::Shutdown => break,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control_protocol::{
+        read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
+        ControlMessageType,
+    };
+    use crate::session_auth::{derive_session_key, SessionContext};
+    use crate::station_runtime::StationRuntime;
+
+    fn context() -> SessionContext {
+        SessionContext {
+            station_id: "station-service-test".into(),
+            worker_id: "worker-service-test".into(),
+            driver_instance_id: "modbus-test-segment".into(),
+            artifact_id: "artifact-service-test".into(),
+            generation: 5,
+            epoch: 2,
+            session_id: "session-service-test".into(),
+            control_revision: 1,
+            protocol_version: 1,
+        }
+    }
+
+    fn key(context: &SessionContext) -> crate::session_auth::SessionKeyMaterial {
+        derive_session_key(
+            "service-test-key-v1",
+            &[0x6a; 32],
+            context,
+            &[0x11; 32],
+            &[0x22; 32],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn dedicated_runtime_owner_applies_control_and_returns_signed_reply() {
+        let context = context();
+        let signing_key = key(&context);
+        let verification_key = key(&context);
+        let capability_digest = [0x55; 32];
+        let mut runtime =
+            StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        runtime
+            .register_control_session_key(signing_key, &context, capability_digest)
+            .unwrap();
+        runtime.start().unwrap();
+
+        let service = StationRuntimeControlService::start(runtime).unwrap();
+        let client = service.client();
+        let request = ControlEnvelope {
+            message_type: ControlMessageType::PrepareBinding,
+            message_id: [1; 16],
+            correlation_id: [2; 16],
+            control_revision: context.control_revision,
+            sequence: 1,
+            deadline_monotonic_ns: u64::MAX,
+            station_id: context.station_id.clone(),
+            worker_id: context.worker_id.clone(),
+            driver_instance_id: context.driver_instance_id.clone(),
+            artifact_id: context.artifact_id.clone(),
+            generation: context.generation,
+            epoch: context.epoch,
+            session_id: context.session_id.clone(),
+            key_id: verification_key.key_id().to_owned(),
+            capability_digest,
+            payload: 1_500u64.to_be_bytes().to_vec(),
+        }
+        .encode_authenticated(&verification_key)
+        .unwrap();
+
+        let mut stream = Vec::new();
+        write_control_stream_frame(&mut stream, &request).unwrap();
+        let framed_request = read_control_stream_frame(&mut std::io::Cursor::new(stream))
+            .unwrap()
+            .unwrap();
+
+        let (outcome, reply) = client
+            .submit(
+                context.session_id.clone(),
+                framed_request,
+                Duration::from_secs(2),
+            )
+            .unwrap();
+        assert_eq!(outcome, RuntimeControlOutcome::BindingPrepared);
+        let decoded = ControlEnvelope::decode_authenticated(&reply, &verification_key, 0).unwrap();
+        assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
+        assert_eq!(decoded.correlation_id, [1; 16]);
+
+        service.shutdown().unwrap();
+    }
+
+    #[test]
+    fn service_rejects_unbounded_or_empty_frames_before_queue_admission() {
+        let context = context();
+        let signing_key = key(&context);
+        let mut runtime =
+            StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        runtime
+            .register_control_session_key(signing_key, &context, [0x55; 32])
+            .unwrap();
+        runtime.start().unwrap();
+        let service = StationRuntimeControlService::start(runtime).unwrap();
+        let client = service.client();
+
+        assert_eq!(
+            client.submit(
+                context.session_id.clone(),
+                Vec::new(),
+                Duration::from_secs(1),
+            ),
+            Err(StationControlServiceError::InvalidFrame)
+        );
+        assert_eq!(
+            client.submit(
+                context.session_id.clone(),
+                vec![0; MAX_CONTROL_FRAME_BYTES + 1],
+                Duration::from_secs(1),
+            ),
+            Err(StationControlServiceError::InvalidFrame)
+        );
+        service.shutdown().unwrap();
+    }
+}
