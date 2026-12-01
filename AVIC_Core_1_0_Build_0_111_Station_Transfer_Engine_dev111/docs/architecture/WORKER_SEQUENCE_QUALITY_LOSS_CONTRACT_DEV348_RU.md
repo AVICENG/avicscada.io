@@ -193,7 +193,7 @@ Freshness deadline нельзя назначать универсально вс
 - Worker Data Plane v1 не принимает HEARTBEAT; wire kind 4 зарезервирован и отклоняется Rust decoder и C SDK.
 - Worker frame sequence v1 относится только к TELEMETRY_BATCH.
 - Linux UDS не включает kind 4 в допустимые session frames; Windows Named Pipe использует тот же строгий Rust decoder и принимает только TELEMETRY_BATCH.
-- Process heartbeat остаётся исключительно в Supervisor / Host Control. Отсутствие Data Plane telemetry не может самостоятельно перезапустить процесс и не заменяет watchdog.
+- Process heartbeat остаётся исключительно в Supervisor-owned Worker lifecycle control stream, отдельно от Python Host Control IPC и Worker Data Plane. Отсутствие Data Plane telemetry не может самостоятельно перезапустить процесс и не заменяет watchdog.
 - C SDK, Rust contract и общая документация синхронизированы; добавлены проверки reserved kind 4.
 
 Остаётся вне этого implementation increment:
