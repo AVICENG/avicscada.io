@@ -67,21 +67,27 @@ jobs:
               sys.exit(1)
           knx_source = (knx_worker_root / "src/main.c").read_text(encoding="utf-8")
           knx_codec = (knx_worker_root / "src/knxnetip_codec.c").read_text(encoding="utf-8")
+          knx_tunnel = (knx_worker_root / "src/tunneling_transport.c").read_text(encoding="utf-8")
+          knx_cmake = (knx_worker_root / "CMakeLists.txt").read_text(encoding="utf-8")
           knx_required_markers = [
               "Supervisor READY v1",
               'strcmp(driver_id, "knxnet-ip")',
               "IP_ADD_MEMBERSHIP",
               "poll_routing",
               "poll_tunneling",
+              "tunneling.receive",
               "0x0530u",
               "0x0420u",
+              "0x0421u",
               "avic_knx_tunnel_open",
               "avic_knx_tunnel_poll",
+              "avic_knx_tunneling_ack_encode",
               "AVIC_KNXNETIP_HEADER_SIZE",
               "avic_knx_cemi_decode",
               "avic_knx_dpt9_decode",
+              "src/tunneling_transport.c",
           ]
-          missing_knx_markers = [marker for marker in knx_required_markers if marker not in knx_source + knx_codec]
+          missing_knx_markers = [marker for marker in knx_required_markers if marker not in knx_source + knx_codec + knx_tunnel + knx_cmake]
           if missing_knx_markers:
               print("KNX C Worker is missing required protocol/ownership markers:")
               print("\\n".join(f"- {item}" for item in missing_knx_markers))
