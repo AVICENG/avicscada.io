@@ -138,6 +138,9 @@ jobs:
           if "verify_fence" not in snmp_smoke or "graceful shutdown" not in snmp_smoke:
               print("SNMP C Worker smoke suite is missing full identity fencing or graceful shutdown coverage")
               sys.exit(1)
+          if '"mqtt": self._build_mqtt_adapter' in driver_manager or "PROTOTYPE / LEGACY INTEGRATION PATH" not in driver_manager:
+              print("MQTT DEV267 prototype must remain disabled in Python DriverManager until Rust Supervisor and direct Station Runtime acceptance")
+              sys.exit(1)
           if '"knxnet-ip": self._build_knx_adapter' in driver_manager or "legacy Python/xknx adapter is NON-EXECUTING" not in driver_manager or "no fallback is permitted" not in driver_manager:
               print("Python DriverManager must keep KNX fail-closed and must not register a Python runtime fallback")
               sys.exit(1)
