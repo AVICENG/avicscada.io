@@ -46,12 +46,6 @@ jobs:
       - name: SNMP Worker smoke (Windows)
         if: runner.os == 'Windows'
         run: python AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py build/snmp-c-worker/Release/avic-snmp-c-worker.exe
-      - name: Worker IPC smoke
-        run: python AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py build/snmp-c-worker/Release/avic-snmp-c-worker.exe
-        if: runner.os == 'Windows'
-      - name: Worker IPC smoke (Linux)
-        if: runner.os == 'Linux'
-        run: python AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py build/snmp-c-worker/avic-snmp-c-worker
   sanitizers:
     runs-on: ubuntu-latest
     steps:
