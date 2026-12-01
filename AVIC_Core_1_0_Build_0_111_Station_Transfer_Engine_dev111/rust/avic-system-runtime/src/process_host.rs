@@ -1065,7 +1065,10 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let script = format!("sleep 60 & echo $! > '{}' ; wait", pid_file.display());
+        // The leader exits immediately, leaving a descendant in the same
+        // process group. STOP must still terminate that descendant before
+        // the Supervisor releases its retained containment handle.
+        let script = format!("sleep 60 & echo $! > '{}' ; exit 0", pid_file.display());
         let (mut child, containment) = WorkerProcess::spawn(
             Path::new("/bin/sh"),
             &[OsString::from("-c"), OsString::from(script)],
@@ -1086,9 +1089,10 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         };
 
+        let leader_exit = child.wait().unwrap();
+        assert_eq!(leader_exit.code, Some(0), "fixture leader must exit before containment cleanup");
         containment.terminate_tree().unwrap();
         drop(containment);
-        let _ = child.wait();
 
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
