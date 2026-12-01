@@ -328,8 +328,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_point_without_default_class_fallback() {
-        let registry =
-            PointClassRegistry::load_after_manifest_verification(catalog()).unwrap();
+        let registry = PointClassRegistry::load_after_manifest_verification(catalog()).unwrap();
         let mut value = sample();
         value.point_id = "ahu.return.temp".to_owned();
         assert_eq!(
@@ -342,8 +341,7 @@ mod tests {
 
     #[test]
     fn rejects_source_binding_mismatch() {
-        let registry =
-            PointClassRegistry::load_after_manifest_verification(catalog()).unwrap();
+        let registry = PointClassRegistry::load_after_manifest_verification(catalog()).unwrap();
         let mut value = sample();
         value.source_id = "worker:modbus-02".to_owned();
         assert_eq!(
@@ -356,8 +354,7 @@ mod tests {
 
     #[test]
     fn rejects_old_or_future_generation_sample() {
-        let registry =
-            PointClassRegistry::load_after_manifest_verification(catalog()).unwrap();
+        let registry = PointClassRegistry::load_after_manifest_verification(catalog()).unwrap();
         let mut value = sample();
         value.generation = 6;
         assert_eq!(
@@ -371,8 +368,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_worker_sample_before_binding_resolution() {
-        let registry =
-            PointClassRegistry::load_after_manifest_verification(catalog()).unwrap();
+        let registry = PointClassRegistry::load_after_manifest_verification(catalog()).unwrap();
         let mut value = sample();
         value.point_sequence = 0;
         assert!(matches!(
