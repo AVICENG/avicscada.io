@@ -815,7 +815,7 @@ jobs:
           for marker in ['"stop_ack"', '"lifecycle_attempt_id"', '"sent_at"', '"correlation_id"']:
               if marker not in bacnet_smoke: missing_runtime_source.append(f"BACnet C Worker smoke missing correlated/negative STOP_ACK marker: {marker}")
           bacnet_negative = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_ipc_negative_acceptance.py").read_text(encoding="utf-8", errors="replace")
-          for marker in ["invalid envelope", "wrong correlation", "STOP_ACK_REQUIRED", "sequence"]:
+          for marker in ["wrong_worker_id", "wrong_installation", "wrong_project", "wrong_station", "stale_generation", "replayed_sequence", "extra_top_level_field", "missing_sent_at", "non_null_request_correlation", "duplicate_json_key"]:
               if marker not in bacnet_negative: missing_runtime_source.append(f"BACnet C Worker negative IPC acceptance missing: {marker}")
           modbus_tests = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_c_modbus_worker_dev223.py").read_text(encoding="utf-8", errors="replace")
           for marker in ['"stop_ack"', '"lifecycle_attempt_id"']:
