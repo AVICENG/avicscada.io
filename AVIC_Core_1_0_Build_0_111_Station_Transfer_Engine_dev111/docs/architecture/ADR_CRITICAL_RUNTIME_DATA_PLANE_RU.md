@@ -491,3 +491,33 @@ PR не может пройти Architecture Gate, если обязательн
 SNMP также реализуется как отдельный C Worker.
 Python остаётся Engineering Plane и не запускает протокольные драйверы.
 SNMPv1/v2c read-only polling — первый функциональный этап; SNMPv3 USM authPriv обязателен как целевой security этап. SET запрещён до Command Engine integration. Trap/Inform требуют отдельной durable event receipt policy.
+
+## 25. MQTT C Worker — Edge-to-Cloud, security and Store-and-Forward
+
+MQTT — отдельный C Worker под единственным lifecycle owner Rust Supervisor. Он инициирует исходящее соединение к брокеру, поэтому удалённый объект за NAT/firewall/mobile uplink не требует входящего port-forward. MQTT broker — транспортный посредник, не замена Station Runtime/WAL.
+
+**Production security:** TLS 1.2+ с полной CA-chain и hostname verification; mTLS — целевой профиль для AVIC Controller. Секреты/сертификаты поступают из SecretStore через защищённый handoff; raw secret запрещён в JSON IPC, argv, environment, logs и artifacts. Anonymous TCP — только локальный тест.
+
+**Paho threading:** callbacks только валидируют границы, копируют payload/topic/properties в bounded ring queue и освобождают память Paho. Они не пишут IPC и не вызывают Station Runtime. Отдельный writer thread передаёт данные с count+byte limits, backpressure и наблюдаемым overflow policy. Offline/in-flight buffer ограничен по count, bytes и TTL; OOM не является допустимым механизмом контроля.
+
+**QoS и durability:** QoS 0/1/2 — broker protocol delivery semantics, не гарантия end-to-end exactly-once. QoS 1 допускает duplicate; QoS 2 не устраняет duplicate после преобразования/повторной обработки на стороне AVIC. Нужны message identity, deduplication и idempotency. Broker PUBACK/PUBCOMP не равны WAL durable receipt и не равны физическому readback.
+
+Store-and-Forward истории выполняет локальный Station Runtime WAL/durable spool. Для входящих QoS 1/2 требуется доказать, что broker acknowledgement следует только после durable receipt или есть эквивалентная replay/dedup recovery схема. Пока этот путь не реализован, приём остаётся VOLATILE_ACCEPTED и не заявляется как без потерь. QoS 0 не имеет гарантии брокерной повторной доставки.
+
+Persistent session/client identity/session expiry/subscription restore, retained messages и LWT должны быть явно настроены. Birth/Death lifecycle messages — не сертификаты и не замена Worker generation/session fencing. Point quality GOOD появляется только после свежего валидного sample; потеря соединения переводит связанные точки в STALE/COMMUNICATION_FAILURE согласно timeout policy.
+
+Sparkplug B — отдельный этап поверх MQTT (Tahu/protobuf): NBIRTH/NDEATH, DBIRTH/DDEATH, typed metrics, aliases, timestamps и payload schema. Не заявлять Sparkplug совместимость до conformance vectors и broker/edge acceptance.
+
+MQTT publish/control запрещён в обход Rust Station Runtime Command Engine. PUBACK/PUBCOMP не подтверждают физическое исполнение; команды требуют LEASE→ARB→VALID, fencing, idempotency, timeout outcome и независимого readback.
+
+### MQTT acceptance gates
+
+- TLS chain/hostname/mTLS/secret rotation и invalid certificate tests на Windows/Linux.
+- QoS 0/1/2 duplicate, reconnect, persistent session, session expiry, retained/LWT and broker restart matrix.
+- callback thread isolation, bounded queue count+bytes, saturation/flood, bounded shutdown and resource ceiling.
+- local WAL durability, crash/power-loss/disk-full/replay ordering/dedup; prove ack-after-durable or explicitly retain VOLATILE_ACCEPTED.
+- Rust Supervisor lifecycle + authenticated Worker IPC + direct Worker→Station Runtime Data Plane; no Python adapter/launcher hot path.
+- MQTT 3.1.1/5.0 broker interoperability; Sparkplug B is separate gated capability.
+- SET/publish disabled until Command Engine acceptance.
+
+**Текущий кодовый статус:** DEV267 Paho C Worker — read-only MQTT 3.1.1 anonymous TCP prototype; TLS, SecretStore, MQTT 5, Sparkplug B, durable Store-and-Forward, Rust Supervisor lifecycle and direct Station Runtime Data Plane are not implemented. It is not production-ready.
