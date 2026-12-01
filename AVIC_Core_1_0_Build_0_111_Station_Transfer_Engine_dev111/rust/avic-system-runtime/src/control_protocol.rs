@@ -335,8 +335,7 @@ fn read_string(input: &[u8], cursor: &mut usize) -> Result<String, ControlProtoc
         return Err(ControlProtocolError::InvalidField);
     }
     let bytes = take(input, cursor, length)?;
-    let value =
-        std::str::from_utf8(bytes).map_err(|_| ControlProtocolError::InvalidField)?;
+    let value = std::str::from_utf8(bytes).map_err(|_| ControlProtocolError::InvalidField)?;
     if value.trim().is_empty() || value.bytes().any(|byte| byte.is_ascii_control()) {
         return Err(ControlProtocolError::InvalidField);
     }
@@ -363,14 +362,7 @@ mod tests {
     }
 
     fn key() -> SessionKeyMaterial {
-        derive_session_key(
-            "key-7",
-            &[0x5a; 32],
-            &context(),
-            &[0x11; 32],
-            &[0x22; 32],
-        )
-        .unwrap()
+        derive_session_key("key-7", &[0x5a; 32], &context(), &[0x11; 32], &[0x22; 32]).unwrap()
     }
 
     fn envelope() -> ControlEnvelope {
@@ -433,8 +425,7 @@ mod tests {
         let expected = envelope();
         let mut frame = expected.encode_authenticated(&key).unwrap();
         const GENERATION_OFFSET: usize = 70;
-        frame[GENERATION_OFFSET..GENERATION_OFFSET + 8]
-            .copy_from_slice(&43u64.to_be_bytes());
+        frame[GENERATION_OFFSET..GENERATION_OFFSET + 8].copy_from_slice(&43u64.to_be_bytes());
         let body_len = frame.len() - MAC_BYTES;
         let mac = key.authenticate_frame(&frame[..body_len]).unwrap();
         frame[body_len..].copy_from_slice(&mac);
@@ -478,11 +469,7 @@ mod tests {
             Err(ControlProtocolError::Truncated)
         );
         assert_eq!(
-            ControlEnvelope::decode_authenticated(
-                &vec![0; MAX_CONTROL_FRAME_BYTES + 1],
-                &key,
-                1
-            ),
+            ControlEnvelope::decode_authenticated(&vec![0; MAX_CONTROL_FRAME_BYTES + 1], &key, 1),
             Err(ControlProtocolError::FrameTooLarge)
         );
         let mut unknown = envelope();
