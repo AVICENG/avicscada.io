@@ -6,6 +6,7 @@
 
 pub mod control_protocol;
 pub mod critical_event_journal;
+pub mod critical_event_store;
 pub mod control_sync;
 pub mod driver_admission;
 mod epoch;
