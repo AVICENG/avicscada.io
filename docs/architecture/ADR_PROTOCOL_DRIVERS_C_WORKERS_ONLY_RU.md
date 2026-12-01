@@ -87,6 +87,25 @@ MQTT uplink обязан реализовывать правила Transactional
 
 MQTT inbound и полевой ingress не наследуют эту семантику: `VOLATILE_ACCEPTED` остаётся отдельным локальным Worker Data Plane ACK. `TRANSPORT_ACCEPTED` и `STORAGE_DURABLE_ACK` относятся к uplink/federation и не должны смешиваться с ACK команд или физическим readback.
 
+## 5.1 Единая классификация потоков и буферизации
+
+| Класс потока | Примеры протоколов | Буфер внутри C Worker | ACK | Поведение при обрыве |
+|---|---|---|---|---|
+| **Циклический опрос (Polling)** | Modbus, BACnet polling, SNMP GET/GETNEXT/GETBULK | Минимальный bounded буфер: один кадр/ответ или ограниченный snapshot; без долговременной очереди | `VOLATILE_ACCEPTED` после приёма Runtime; не означает durable WAL commit | Runtime выставляет Communication Failure / Stale по timeout и freshness policy. После восстановления Worker выполняет полный или policy-defined re-poll; пропущенные samples не выдумываются. |
+| **Событийный (Event / CoV)** | KNX group telegrams, BACnet CoV, SNMP TRAP/INFORM, будущие IEC-104 | Ограниченный кольцевой RAM buffer с жёсткими item/byte limits, счётчиками и backpressure где протокол допускает | `VOLATILE_ACCEPTED` после приёма Runtime; не является durable receipt | При overflow Worker выставляет Buffer Overflow / Uncertain / gap diagnostic и счётчики потерь. Replay возможен только при поддержке источника; гарантия без потерь не заявляется без source replay/durable receipt. |
+| **Uplink / Репликация** | MQTT (Sparkplug B), Station Sync / Federation | Минимальный bounded network/in-flight buffer; не offline spool | `TRANSPORT_ACCEPTED` (например MQTT PUBACK) плюс `STORAGE_DURABLE_ACK` от центрального Runtime | Повторная доставка из локального Station Runtime WAL/Outbox по `Durable Ack Cursor`; идемпотентность и durable ACK на приёмнике. C Worker не хранит долговременную очередь. |
+
+**Нормативное правило владения диском:** ни один AVIC C Worker и ни Rust Supervisor не создаёт собственный protocol spool, WAL, historian, alarm journal или долговременный retry-файл. Дисковый WAL, журналы, retention, compaction, storage quota и flash-wear policy принадлежат исключительно Rust Station Runtime. C Workers остаются bounded stateless/in-memory процессами; Supervisor управляет lifecycle/control plane и не становится хранилищем данных.
+
+Временные credential/certificate/config files, необходимые протокольному стеку и управляемые SecretStore/Deployment policy, не являются data spool и не могут содержать telemetry/event backlog.
+
+**Нормативные границы:**
+- `VOLATILE_ACCEPTED` применяется к входящему полевому Worker → локальный Runtime ingress; не гарантирует durable storage.
+- Event RAM ring buffer — только краткосрочная защита от микрозадержек. При заполнении обязательны overflow/quality/gap signals; скрытая потеря запрещена.
+- MQTT/uplink ACK определяется разделом 4.4 Runtime ADR: PUBACK — транспортный уровень, `STORAGE_DURABLE_ACK` — durable commit приёмником.
+- Polling timeout меняет point communication quality/freshness; восстановление GOOD требует нового успешного опроса.
+- Буферные лимиты задаются одновременно в items и bytes, входят в ресурсные ограничения Worker и проверяются fault-injection тестами.
+
 ## 5. Единый контракт каждого C Worker
 
 Целевой профиль SNMP Worker:
