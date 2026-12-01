@@ -17,7 +17,7 @@ jobs:
       - name: Checkout PR merge ref
         uses: actions/checkout@v4
 
-      - name: Validate normative ADR and mandatory architecture review
+      - name: Enforce normative ADR, implementation guards and PR review
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           EVENT_NAME: ${{ github.event_name }}
@@ -33,15 +33,18 @@ jobs:
           import sys
           from pathlib import Path
 
-          adr_path = Path(
-              "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/"
-              "docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md"
-          )
+          root = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111")
+          adr_path = root / "docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md"
+          policy_test_path = root / "tests/test_driver_language_policy_dev286.py"
           if not adr_path.is_file():
               print(f"Normative ADR is missing: {adr_path}")
               sys.exit(1)
+          if not policy_test_path.is_file():
+              print(f"C-only/KNX language policy test is missing: {policy_test_path}")
+              sys.exit(1)
 
           adr = adr_path.read_text(encoding="utf-8")
+          policy_test = policy_test_path.read_text(encoding="utf-8")
           required_adr_markers = [
               "Дата утверждения: 30.11.2026",
               "Rust Supervisor — Process Control Plane",
@@ -49,10 +52,26 @@ jobs:
               "Все протокольные драйверы реализуются на C",
               "KNX — единственное исключение",
               "VOLATILE_ACCEPTED",
-              "LEASE",
-              "Artifact ID",
+              "OUTCOME_UNKNOWN",
+              "KNX Python Adapter Host — isolated exception",
+              "Rust Supervisor owns its OS process lifecycle",
+              "monotonic Station/Worker Epoch",
+              "Linux UDS",
+              "Windows Named Pipes",
+              "PRESERVE_COMPATIBLE",
+              "RESET_DECLARED",
+              "FBD state snapshot",
           ]
           missing_adr = [marker for marker in required_adr_markers if marker not in adr]
+
+          required_policy_markers = [
+              'engines["knxnet-ip"] == ["python"]',
+              'engines["bacnet-ip"] == ["c"]',
+              'engines["modbus-tcp"] == ["c"]',
+              'engines["mqtt"] == ["c"]',
+              '== {"knxnet-ip"}',
+          ]
+          missing_policy = [marker for marker in required_policy_markers if marker not in policy_test]
 
           body = os.environ.get("PR_BODY", "")
           required_sections = [
@@ -72,6 +91,10 @@ jobs:
               "Проверено разделение Control Plane / Data Plane",
               "Проверена языковая политика C-only, KNX/Python exception",
               "Проверены Windows/Linux и negative/fault-injection tests",
+              "Проверена изоляция KNX Adapter Host и отсутствие блокировки FBD",
+              "Проверен fencing: process identity, Generation, Epoch/session/sequence",
+              "Проверен бинарный bounded IPC и отсутствие Supervisor telemetry proxy",
+              "Проверена FBD state migration policy для Artifact Generation",
           ]
           missing = [section for section in required_sections if section not in body]
           unchecked = []
@@ -87,10 +110,13 @@ jobs:
           if adr_reference not in body:
               missing.append(f"PR must reference normative ADR: {adr_reference}")
 
-          if missing_adr or missing or unchecked:
+          if missing_adr or missing_policy or missing or unchecked:
               if missing_adr:
                   print("Normative ADR is missing required architecture markers:")
                   print("\\n".join(f"- {item}" for item in missing_adr))
+              if missing_policy:
+                  print("C-only/KNX language policy test is missing required assertions:")
+                  print("\\n".join(f"- {item}" for item in missing_policy))
               if missing:
                   print("Missing required PR sections/references:")
                   print("\\n".join(f"- {item}" for item in missing))
@@ -98,5 +124,5 @@ jobs:
                   print("Required architecture checks must be checked [x]:")
                   print("\\n".join(f"- {item}" for item in unchecked))
               sys.exit(1)
-          print("Architecture Gate passed: normative ADR and mandatory PR review are present.")
+          print("Architecture Gate passed: normative ADR, C-only/KNX test guard and all mandatory PR reviews are present.")
           PY

@@ -73,7 +73,7 @@ C Worker владеет только конкретным протокольны
 
 ### 2.5 KNX — отдельное Python-исключение
 
-KNX остаётся Python/xknx driver под управлением Python AVIC Core DriverManager. Его lifecycle остаётся в Python DriverManager и не передаётся Rust Supervisor; он не включается в C Worker Host, C Worker SDK или C Worker restart/fencing domain. Это отдельный согласованный путь, а не Python fallback для других протоколов. При переходе Point Runtime в Rust Station Runtime KNX должен публиковать telemetry через утверждённый bidirectional DriverManager/Station Runtime IPC ingress contract. Прямое изменение Python Core Point Runtime — текущая legacy/foundation интеграция, а не конечная точка целевой архитектуры.
+KNX остаётся Python/xknx protocol implementation, но исполняется в отдельном изолированном Python Adapter Host/runner profile с выделенным/pinned venv и явным набором зависимостей. Rust Supervisor владеет его process lifecycle, watchdog, resource limits, graceful shutdown, restart и recovery, однако KNX не смешивается с Native C Worker Host, C SDK или C Worker restart/fencing policy. Python DriverManager отвечает только за catalog/configuration/inventory и не запускает, не перезапускает и не владеет production driver processes. Python Adapter Host передаёт telemetry напрямую в Rust Station Runtime по asynchronous binary bounded authenticated Data Plane contract; Supervisor не проксирует payload. GIL/GC pause, asyncio stall, reconnect/flood или зависание KNX не должны блокировать FBD Scheduler либо соседние C Worker lanes. In-process KNX adapter внутри Python Core — transitional legacy path, не целевая production архитектура.
 
 ## 3. Обязательная языковая политика драйверов
 
@@ -86,7 +86,7 @@ KNX остаётся Python/xknx driver под управлением Python AVI
 - OPC UA Client/Server — C Worker.
 - Siemens S7 — C Worker.
 - Любые новые протокольные драйверы — C Worker, если отдельным решением не изменена политика.
-- **KNX — единственное исключение:** Python/xknx driver, управляемый Python AVIC Core DriverManager; он не является C Worker и не управляется Rust Supervisor.
+- **KNX — единственное исключение:** Python/xknx implementation в отдельном Python Adapter Host profile; lifecycle управляется Rust Supervisor отдельно от Native C Worker Host.
 
 Запрещено:
 - Python fallback для BACnet, Modbus, MQTT, OPC UA, S7, SNMP и других C-драйверов;
@@ -94,7 +94,7 @@ KNX остаётся Python/xknx driver под управлением Python AVI
 - загрузка native protocol libraries внутрь Python Core;
 - автоматическое переключение на legacy adapter при отказе нового Worker.
 
-KNX Python driver остаётся отдельным путём под Python DriverManager; его lifecycle не смешивается с C Worker lifecycle Rust Supervisor. KNX не включается в C SDK и не подключается к C Worker endpoint. Для передачи данных в Station Runtime используется утверждённый bidirectional DriverManager/Station Runtime IPC ingress contract; он обязан иметь bounded delivery, scope, Generation/sequence, quality mapping и fault diagnostics. Текущая in-process интеграция с Python Core Point Runtime не является конечной архитектурой после переноса Point Runtime в Rust.
+KNX Python Adapter Host остаётся отдельным runner profile под lifecycle control Rust Supervisor; его lifecycle policy отделена от Native C Worker Host. KNX не включается в C SDK и не использует C Worker process profile. Для передачи данных в Station Runtime Python Adapter Host использует прямой binary bounded authenticated Data Plane ingress; Supervisor не принимает и не пересылает telemetry payload. Python DriverManager остаётся catalog/configuration/inventory facade, без process ownership. Текущая in-process интеграция с Python Core Point Runtime является transitional legacy path.
 
 ## 4. Worker IPC и Data Plane
 
@@ -120,7 +120,7 @@ Worker Data Plane v1.0:
 - ACK семантика остаётся **VOLATILE_ACCEPTED**: подтверждается admission полного кадра в bounded ingress lane/sequence acceptance, но не durable storage и не публикация Point Runtime;
 - ACK не означает запись в Historian, выполнение команды или физический readback;
 - ACK v1.0 нельзя переименовать в durable ACK без отдельной версии wire contract;
-- C SDK применяется только к C Workers. KNX использует Python DriverManager interface и утверждённый IPC ingress contract; он не использует C SDK и не входит в C Worker process lifecycle.
+- C SDK применяется только к C Workers. KNX Python Adapter Host реализует совместимый binary Data Plane transport отдельно от C SDK и имеет отдельный Supervisor runner profile; Python DriverManager не владеет его process lifecycle.
 
 ### 4.3 Обязательная проверка каждого драйвера
 
@@ -145,6 +145,8 @@ Worker Data Plane v1.0:
 - Один и тот же скомпилированный FBD model должен иметь целевой runtime path как для PC SCADA, так и для будущих Linux/JACE-подобных контроллеров.
 - Python Core может author/compile/inspect FBD, но не является production execution engine для deployed controller logic.
 - FBD Scheduler не находится в Rust Supervisor и не запускается как независимый конкурирующий scheduler в Python после migration.
+- Каждый FBD block имеет stable Block ID, block type и versioned state schema; Station Artifact фиксирует используемые block versions и dependencies. Добавление/удаление/обновление блока не должно молча ломать существующий проект или менять состояние блоков без явной migration policy.
+- При activate Runtime проверяет совместимость block/state schemas и выполняет только объявленную детерминированную migration; если обязательная migration невозможна, activate отклоняется и активная Generation остаётся неизменной. Таймеры, интеграторы, PID, latch и edge-trigger state нельзя молча сбрасывать.
 - HMI/mimic и API читают авторитетный Point Runtime snapshot; любые команды из UI/FBD/API проходят через Command Engine.
 
 ## 6. Command Gateway / Engine — обязательный путь команд
@@ -162,6 +164,7 @@ Worker Data Plane v1.0:
 - OWN/Authority/Lease и arbitration не обходятся никаким источником, включая FBD и внутренние сервисы.
 - ACK/NACK транспортного уровня, ACK протокола и физический readback — разные события.
 - SENT/ACK не доказывает физическое исполнение. Подтверждение физического состояния приходит из независимого readback/feedback по политике устройства.
+- Если устройство не поддерживает remote fencing, уже отправленный пакет физической команды нельзя отозвать. При разрыве связи/неопределённом исходе команда получает состояние OUTCOME_UNKNOWN; требуется независимый physical readback и reconciliation.
 - Toggle/reset/start/stop и другие неидемпотентные команды нельзя безусловно replay после неопределённого исхода.
 - Telemetry WAL не является command journal; восстановление telemetry не повторяет физические команды.
 - Для Command Engine HA не допускаются два активных владельца одного объекта; lease/epoch fencing и ownership переход должны исключать split-brain.
@@ -184,7 +187,7 @@ Worker Data Plane v1.0:
 
 - Ingress WAL принадлежит только Rust Station Runtime.
 - Rust Supervisor не открывает, не блокирует, не читает и не пишет telemetry WAL.
-- C Workers и KNX Python DriverManager не имеют filesystem доступа к WAL и не назначают commit index.
+- C Workers и KNX Python Adapter Host не имеют filesystem доступа к WAL и не назначают commit index.
 - Python Core не является production persistence fallback.
 - WAL содержит проверенные telemetry batches и доверенные Station/Artifact/Worker/Generation metadata; command journal физического управления отделён.
 - Восстановление принимает только непрерывный verified prefix; incomplete final tail может быть обрезан по строгим правилам; complete corruption приводит к fail-closed и сохранению исходного файла.
@@ -200,6 +203,8 @@ Worker Data Plane v1.0:
 
 - Power loss, process crash, IPC loss, device disconnect и host restart обрабатываются явными lifecycle/recovery state machines.
 - После рестарта Worker получает новое Generation; сообщения старого поколения fenced.
+- Fencing проверяет process identity вместе с Worker ID, Station/Driver scope, Artifact ID, Generation и активным epoch/session/sequence; PID сам по себе не доказывает идентичность процесса или право публикации.
+- Station Runtime отвергает stale Generation/epoch/session и sequence regression; Supervisor подтверждает остановку старого process tree до разрешения нового C/Python Adapter Host generation.
 - Serial resource ownership не освобождается, пока завершение старого process tree не подтверждено.
 - Protocol reconnect и process restart — разные состояния; сетевой disconnect сам по себе не всегда требует перезапуска процесса.
 - Quarantine для security/protocol violation не снимается watchdog автоматически без явного recovery decision.
@@ -219,7 +224,7 @@ Worker Data Plane v1.0:
 
 - Старые Python protocol adapters/launchers и прежние driver paths сохраняются для исторического анализа, но после успешной миграции конкретного драйвера маркируются **LEGACY / NON-EXECUTING** и исключаются из production discovery/launch catalog.
 - Нельзя удалять legacy до прохождения acceptance нового C/Python Worker и доказанного rollback plan; нельзя одновременно разрешать старый и новый process owner.
-- KNX Python DriverManager path — не legacy: это единственное утверждённое исключение; его lifecycle не передаётся Rust Supervisor.
+- KNX Python Adapter Host path — не legacy: это единственное утверждённое исключение; Rust Supervisor управляет его отдельным runner profile. Старый in-process KNX adapter в Python Core является transitional legacy.
 - Старые архитектурные документы с Python Core Point Runtime, общим Supervisor telemetry broker или Rust protocol drivers считаются superseded там, где противоречат этому ADR.
 
 ## 11. Обязательная проверка изменений
@@ -258,76 +263,65 @@ Architecture Gate должен блокировать PR без обязател
 - UDS/Named Pipe Worker Data Plane endpoint managers не должны запускаться внутри Supervisor как telemetry proxy. До production enablement требуется отдельный Station Runtime-owned execution boundary; Supervisor передаёт только проверенные control-plane binding snapshots (Worker ID, PID/process identity, Generation, lifecycle/readiness), не telemetry payload.
 - Текущий Worker Data Plane admission остаётся foundation: C SDK/transport integration, отдельная Station Runtime ownership и полный Driver Admission Gate должны быть подтверждены для каждого Worker. Никакой драйвер не считается production-ready только по наличию parser, codec или unit tests.
 - DEV349B предоставляет WAL record codec/scanner; DEV349C на текущем этапе предоставляет file-header design/codec. File writer, OS lock, durable flush, recovery/truncation и durable ACK не заявляются до фактической реализации и Linux/Windows acceptance.
-- Текущий `knx_adapter.py` создаётся Python DriverManager и напрямую получает `core.point_runtime`; это прежняя in-process интеграция. При активации Rust Station Runtime она должна быть заменена на утверждённый DriverManager → Station Runtime IPC ingress без передачи KNX lifecycle Rust Supervisor.
+- Текущий `knx_adapter.py` создаётся in-process внутри Python DriverManager и напрямую получает `core.point_runtime`; это transitional legacy и не соответствует production target. Production target — отдельный Python/xknx Adapter Host/runner profile с lifecycle под Rust Supervisor, отдельно от Native C Worker Host, и прямым binary bounded Data Plane ingress в Station Runtime. Python DriverManager остаётся только catalog/configuration/inventory facade.
 - До доказательства указанной границы никакой telemetry hot path, Point Runtime или WAL не включается в production через Supervisor Host process. Временный foundation-код не создаёт права на изменение целевой архитектуры.
 
 Следующее архитектурное изменение, которое переносит Station Runtime из foundation в исполняемую подсистему, обязано определить process boundary, authenticated control binding contract с Supervisor, прямое Worker ↔ Station Runtime transport, Windows/Linux service lifecycle и failover/restart semantics до подключения production Workers.
 
 
-## 14. KNX Python Worker — асинхронная изоляция от FBD
+## 14. KNX Python Adapter Host — isolated exception
 
-KNX/xknx остаётся единственным Python protocol driver и сохраняет свой утверждённый lifecycle под Python AVIC Core DriverManager. Это исключение по языку и владельцу процесса, но не исключение из admission, isolation, observability и failure-containment требований.
+KNX remains the only Python protocol implementation. Its production process is a separate Python/xknx Adapter Host runner profile; **Rust Supervisor owns its OS process lifecycle**, watchdog, resource limits, graceful stop, restart, recovery and fencing. Python AVIC Core DriverManager is only catalog/configuration/inventory facade: it must not launch, restart or own production KNX processes. KNX is not part of Native C Worker Host or C SDK and does not inherit C Worker restart policy.
 
-Обязательная целевая схема:
-- KNX DriverManager adapter публикует значения в Rust Station Runtime через отдельный асинхронный IPC ingress; прямой доступ KNX adapter к production `core.point_runtime` после миграции запрещён.
-- Передача выполняется через bounded per-KNX queue с лимитами item/bytes/rate, deadline, backpressure и явной политикой overflow.
-- KNX receive loop не ждёт обработки Point Runtime/FBD и не выполняет синхронные вызовы в контуре FBD.
-- Python GIL, GC pause, зависание xknx, reconnect или flood KNX не блокируют Station Runtime, FBD Scheduler или другие Worker lanes.
-- Переполнение/потеря данных отражаются через diagnostics и Point Quality/staleness; нельзя молча отбрасывать samples и оставлять GOOD quality.
-- Sequence, Station/Driver Instance scope, Generation, source identity, timestamps и quality mapping проверяются Station Runtime так же строго, как для C Workers.
-- Supervisor не становится владельцем KNX lifecycle; DriverManager остаётся единственным process owner KNX. Не допускается второй watchdog/launcher того же процесса.
+Production data path:
+`KNX Python Adapter Host ↔ authenticated asynchronous binary bounded IPC ↔ Rust Station Runtime`.
 
-Acceptance: flood/slow consumer, GC/pause injection, xknx disconnect/reconnect, malformed telegram, queue saturation, deadline expiry, stale Generation, process crash/restart и независимая работа FBD должны быть покрыты тестами. KNX не считается production-ready для Rust Station Runtime до end-to-end acceptance этого IPC пути на Windows и Linux.
+Mandatory properties:
+- Receive loop never waits for Point Runtime/FBD processing and has no synchronous callback into Python Core Point Runtime.
+- Per-KNX lane has item/byte/rate bounds, deadlines, backpressure, overflow policy and health counters; Station-wide ceiling and fairness apply.
+- GIL/GC pause, asyncio stall, xknx reconnect/flood or process crash cannot block FBD Scheduler or neighboring C Worker lanes.
+- Station Runtime validates trusted Worker/Adapter ID, Station/Driver Instance scope, Artifact ID, Generation, Epoch, session, sequence, timestamp and quality.
+- Queue overflow, dropped samples, stale data or reconnect gaps are visible in diagnostics and reflected in Point Quality/freshness; no silent loss with GOOD quality.
+- Current in-process `knx_adapter.py` direct access to `core.point_runtime` is transitional LEGACY / NON-EXECUTING for production. It may remain only during controlled migration, not as a silent fallback.
 
-## 15. Fencing — process identity недостаточно
+Acceptance: KNX flood/slow consumer, GC/asyncio stall injection, xknx disconnect/reconnect, malformed telegram, queue saturation, deadline expiry, stale Generation/Epoch, process crash/restart and independent FBD execution; Windows and Linux service lifecycle and transport parity. Until these pass, KNX Adapter Host is not production-ready.
 
-PID сам по себе не является fencing token: PID может переиспользоваться, а старый Worker может иметь уже подготовленный или отправленный сетевой пакет. Для каждого Worker session и каждого сообщения Data Plane обязательны:
-- trusted Worker ID и Driver Instance scope;
+## 15. Worker fencing and stale process containment
+
+PID alone is never a fencing token. Every authenticated Worker/Adapter session and every Data Plane frame binds:
+- trusted Worker/Adapter ID and Driver Instance scope;
 - Station ID;
-- process identity, привязанная к OS process handle/child identity, а не только к строковому PID;
-- активные Artifact ID и Generation;
-- монотонный Station/Worker Epoch (fencing token), не переиспользуемый после restart/takeover;
-- sequence и session identity.
+- OS process identity tied to the Supervisor-owned process handle/child identity, not only a PID string;
+- Artifact ID and Generation;
+- monotonic Station/Worker Epoch (fencing token), unique across restart/takeover;
+- session identity and monotonically checked sequence.
 
-Station Runtime принимает telemetry только если все identity/scope/generation/epoch соответствуют актуальному trusted binding. При stop/restart/quarantine/takeover старые sessions и endpoints отзываются до admission новой session; stale frame всегда отклоняется. Supervisor сначала отзывает Worker authority и завершает process tree (graceful stop → bounded wait → terminate/kill → reap), затем сообщает новый binding. Новый Worker не получает authority до подтверждения снятия старого владельца или внешнего fencing.
+Station Runtime admits telemetry only for the current trusted binding and rejects stale process identity, session, Generation, Epoch or sequence. On restart/quarantine/takeover Supervisor revokes old authority, terminates and reaps the old process tree (graceful stop → bounded wait → terminate/kill → reap), and confirms exclusive resource ownership before authorizing a new process/session. Serial/socket/transport ownership is not handed to a replacement while the old process may still own it.
 
-Для команд действуют дополнительные ограничения:
-- Worker не может самостоятельно создавать/повторять физические команды; каждый write доставляется только по Command Engine receipt с конкретным owner/lease/epoch/generation/deadline.
-- После потери lease/epoch Worker обязан прекратить выдачу новых writes и закрыть/сбросить принадлежащие ему transport sessions при остановке.
-- Повтор команды с неопределённым исходом запрещён, пока Command Engine не выполнит reconciliation/readback и не установит безопасную повторяемость.
-- Протоколы/устройства, поддерживающие remote fencing token или transaction sequence, должны использовать его; поддержка фиксируется в capability manifest.
+Commands additionally require Command Engine receipt bound to current OWN/Authority/Lease, Epoch, Generation and deadline. Worker cannot autonomously create or replay physical writes. Unknown command outcome requires reconciliation/readback before retry. Protocol/device remote fencing or transaction sequence must be used where supported and declared in capability manifest.
 
-**Физическое ограничение:** BACnet/Modbus и другие устройства могут не поддерживать удалённый epoch/fencing token. AVIC не может отозвать пакет, который уже покинул хост/NIC и находится в сети или принят устройством. Для таких устройств acceptance обязана включать bounded process termination, transport close, single-owner lease, command expiry до отправки (если поддерживается), независимый physical readback и состояние OUTCOME_UNKNOWN при неопределённом результате. Нельзя заявлять абсолютную защиту от уже отправленного пакета без поддержки со стороны устройства/протокола.
+**Physical limitation:** if a field device does not support remote fencing, AVIC cannot retract a packet already sent beyond the host/NIC or accepted by the device. Do not claim absolute fencing for such devices. On uncertain outcome use `OUTCOME_UNKNOWN`, independent physical readback and Command Engine reconciliation; never replay non-idempotent writes blindly.
 
-## 16. IPC hot path — бинарный, bounded, измеряемый
+## 16. Binary bounded Worker Data Plane
 
-Worker ↔ Station Runtime Data Plane не использует JSON, текстовые сериализаторы или неограниченные очереди на горячем пути. Wire format должен быть бинарным, версионированным, с явным endian, фиксированными размерами header, проверяемыми длинами, reserved-zero правилами и bounded payload.
+The high-frequency C Worker / KNX Adapter Host ↔ Rust Station Runtime hot path is binary, versioned, authenticated, bounded and ABI-independent. JSON/text serialization and unbounded queues are prohibited on this path. Wire format defines explicit endian, fixed header, schema/version, strict lengths, reserved-zero checks, bounded payload, identity/generation/epoch/session/sequence and quality/timestamp semantics.
 
-Транспортная стратегия:
-- Shared Memory / bounded ring buffer допустимы для процессов на одном host, если ownership, атомарность публикации, memory ordering, crash recovery, backpressure и ACL доказаны.
-- Linux UDS и Windows Named Pipes остаются поддерживаемыми локальными transport adapters; transport API и wire contract едины.
-- Zero-copy/FlatBuffers/fixed-layout оптимизация выбирается только после benchmark на целевых Windows/Linux хостах; формат не должен зависеть от ABI/packing компилятора C.
-- Каждый Worker имеет отдельную lane, fairness budget и лимит памяти; общий Station ceiling обязателен.
-- Медленный Worker не блокирует соседние lanes или FBD Scheduler. На saturation применяются bounded backpressure/deadline и корректное ухудшение Quality, а не скрытая потеря данных.
-- Supervisor Control Plane передаёт только control-plane binding/health, никогда telemetry payload.
+Supported local transport adapters:
+- Linux UDS;
+- Windows Named Pipes;
+- Shared Memory / bounded ring buffer only after explicit proof of ownership, atomics, memory ordering, ACL, crash recovery, backpressure and Windows/Linux parity.
 
-Acceptance: throughput/latency p50/p95/p99, CPU per point/sec, memory bound, flood isolation, slow reader, process crash mid-frame, malformed/oversized frame, sequence gap/duplicate, Windows/Linux parity и soak. Нельзя объявлять zero-copy или deterministic latency без измерений на целевом железе.
+FlatBuffers, zero-copy and fixed-layout optimizations are candidates, not assumed implementation. C ABI/compiler packing must never define the wire format. Each Worker has independent lane, memory/rate ceiling and fairness budget; a slow/flooding Worker cannot block FBD or other lanes. Supervisor Control Plane transmits lifecycle/readiness and trusted binding metadata only, never telemetry payload.
 
-## 17. FBD state migration между Artifact Generation
+Acceptance: malformed/oversized frames, invalid identity, stale Generation/Epoch, duplicate/regressed sequence, disconnect mid-frame, slow reader, queue saturation, crash recovery, flood isolation, p50/p95/p99 latency, throughput, CPU/memory bounds, soak, Windows/Linux parity. Do not claim zero-copy or deterministic latency without measured target-hardware evidence.
 
-Artifact manifest обязан содержать:
-- стабильный Block ID (не позиционный индекс/имя на странице);
-- block type, implementation/runtime version и state schema version;
-- явную state migration policy: `PRESERVE_COMPATIBLE`, `MIGRATE` с указанной версией преобразования или `RESET_DECLARED`;
-- описание зависимостей и execution ordering, нужных для безопасной активации.
+## 17. FBD state migration across Artifact Generation
 
-При `stage` новый Artifact проверяется без изменения активного состояния. Перед `activate` Runtime формирует согласованный snapshot старого FBD state на commit barrier. Состояние переносится только при совпадении стабильного Block ID и совместимых type/schema либо через зарегистрированный детерминированный мигратор. Неизвестная/неподдерживаемая схема не интерпретируется эвристически.
+Station Artifact manifest must declare for each stateful block: stable Block ID, block type, implementation/runtime version, state schema version and one explicit policy:
+- `PRESERVE_COMPATIBLE` — preserve only with verified compatible type/schema;
+- `MIGRATE` — run a registered deterministic, versioned migration;
+- `RESET_DECLARED` — reset only when explicitly approved in the engineering artifact and audit trail.
 
-Правила по умолчанию:
-- Timer, counter, integrator, latch, PID и edge/trigger blocks не должны молча обнуляться или переноситься по совпадению имени.
-- `RESET_DECLARED` разрешён только если инженер явно выбрал reset и политика блока допускает его; событие reset записывается в deployment/audit log.
-- Если блок требует preserve/migrate, но мигратор отсутствует/ошибся, activate отклоняется, активная Generation остаётся неизменной.
-- Переключение выполняется атомарно для Artifact ID + Generation + FBD state snapshot. Нельзя смешивать старые блоки с новой Generation.
-- Rollback использует snapshot, совместимый с возвращаемым Artifact; физические команды и side effects не откатываются повторным исполнением.
+At stage, new Artifact is validated without modifying active state. At activate, Station Runtime takes a consistent old-generation FBD state snapshot at the commit barrier and switches Artifact ID + Generation + state atomically. No heuristic transfer by page position, display name or tag. Timer, counter, integrator, PID, latch and edge/trigger state must not silently reset or migrate. Missing/failed mandatory migrator blocks activate and leaves the old Generation active. Rollback restores only a compatible state snapshot; it never replays physical commands or external side effects.
 
-Acceptance включает hot stage/activate, rollback, несовпадение block ID/type/schema, мигратор error, timer deadline/monotonic clock, integrator continuity, latch/edge semantics, power loss во время stage/activate и Windows/Linux parity.
+Acceptance: preserve-compatible and each migration version, declared reset audit, missing/failed migrator, Block ID/type/schema mismatch, timer monotonic deadlines, integrator continuity, PID/latch/edge semantics, power loss during stage/activate and Windows/Linux parity.
