@@ -1,9 +1,15 @@
-//! Station Runtime foundation: canonical Point/Signal values and generation fencing.
-//!
-//! This module is deliberately independent from Host Control and Worker process
-//! supervision. It does not execute FBD, arbitrate physical commands, or provide
-//! a Worker IPC transport. Those responsibilities are introduced by later,
-//! separately versioned Station Runtime stages.
+// Station Runtime foundation: canonical Point/Signal values, Generation fencing and WAL ownership.
+//
+// WAL codec/storage modules are nested here to make Station Runtime ownership explicit;
+// Rust Supervisor must not call them or own telemetry persistence.
+//
+// This module is deliberately independent from Host Control and Worker process
+// supervision. It does not execute FBD, arbitrate physical commands, or provide
+// a Worker IPC transport. Those responsibilities are introduced by later,
+// separately versioned Station Runtime stages.
+
+#[path = "ingress_journal.rs"]
+pub mod ingress_journal;
 
 use serde_json::Value;
 use std::collections::BTreeMap;

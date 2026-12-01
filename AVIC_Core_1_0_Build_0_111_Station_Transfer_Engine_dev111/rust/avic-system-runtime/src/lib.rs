@@ -13,7 +13,6 @@ pub mod host_control_runtime;
 pub mod host_control_transport;
 #[cfg(target_os = "linux")]
 pub mod host_control_uds;
-pub mod ingress_journal;
 pub mod ipc;
 pub mod lifecycle;
 pub mod point_class_registry;
