@@ -791,7 +791,10 @@ mod tests {
         assert!(ready.exists(), "child did not acquire WAL lock");
         child.kill().expect("terminate lock-owning child");
         let status = child.wait().unwrap();
-        assert!(!status.success(), "killed lock child must not report success");
+        assert!(
+            !status.success(),
+            "killed lock child must not report success"
+        );
 
         let (reopened, recovery) = open_store(&p, "station-a", limits()).unwrap();
         assert_eq!(recovery.record_count, 0);
