@@ -6,7 +6,7 @@
 
 #![cfg(target_os = "linux")]
 
-use crate::session_auth::SessionTransport;
+use crate::session_auth::{SessionDirection, SessionTransport};
 use crate::station_control_handshake::StationControlAdmission;
 #[cfg(test)]
 use crate::station_control_service::serve_one_control_stream;
@@ -627,11 +627,11 @@ mod tests {
             capability_digest: [0x66; 32],
             payload: 1_000u64.to_be_bytes().to_vec(),
         }
-        .encode_authenticated(&verification_key)
+        .encode_authenticated(&verification_key, SessionDirection::SupervisorToRuntime)
         .unwrap();
         write_control_stream_frame(&mut stream, &frame).unwrap();
         let reply = read_control_stream_frame(&mut stream).unwrap().unwrap();
-        let decoded = ControlEnvelope::decode_authenticated(&reply, &verification_key, 0).unwrap();
+        let decoded = ControlEnvelope::decode_authenticated(&reply, &verification_key, 0, SessionDirection::RuntimeToSupervisor).unwrap();
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
         assert_eq!(decoded.correlation_id, [0x11; 16]);
         assert_eq!(decoded.sequence, 1);
