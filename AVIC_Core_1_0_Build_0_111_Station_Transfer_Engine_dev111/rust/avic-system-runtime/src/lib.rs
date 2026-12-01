@@ -1796,8 +1796,28 @@ impl WorkerSupervisor {
                 );
                 return Ok((status, WorkerStopOutcome::ProcessExitedBeforeAck));
             }
-            let identity = worker.child.process_identity().map_err(SupervisorError::Wait)?;
-            if !process_host::verify_process_identity(&identity).map_err(SupervisorError::Wait)? {
+            let identity = match worker.child.process_identity() {
+                Ok(identity) => identity,
+                Err(_) => {
+                    let outcome = worker.force_terminate_and_reap(
+                        Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                        WorkerStopOutcome::InvalidAckForced,
+                    )?;
+                    let status = status_from(
+                        id,
+                        if worker.lifecycle_state == WorkerLifecycleState::Quarantined {
+                            WorkerState::Quarantined
+                        } else {
+                            WorkerState::Stopped
+                        },
+                        None,
+                        worker.restart_count,
+                        worker.last_exit,
+                    );
+                    return Ok((status, outcome));
+                }
+            };
+            if !process_host::verify_process_identity(&identity).unwrap_or(false) {
                 let outcome = worker.force_terminate_and_reap(
                     Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
                     WorkerStopOutcome::InvalidAckForced,
