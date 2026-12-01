@@ -237,6 +237,18 @@ jobs:
                       print(f"C Worker must not implement disk WAL/spool ({source_path}): {found}")
                       sys.exit(1)
           required_runtime_markers = [
+              "### 18.5 Session key establishment, rotation and revocation",
+              "nonce/challenge",
+              "transcript binding",
+              "make-before-break",
+              "key ID",
+              "старый ключ/Session ID немедленно отзывается",
+              "### 22.1 Per-dependency startup policy и конечный автомат",
+              "monotonic clock",
+              "Communication Failure, BAD/UNCERTAIN quality, hardware fault, safety interlock",
+              "Команды, созданные во время WARMING, не ставятся в скрытую очередь",
+              "Optional dependency может оставить Generation в DEGRADED",
+              "старые ключи и session capabilities",
               "Дата утверждения: 30.11.2026",
               "Rust Supervisor — Process Control Plane",
               "Rust Station Runtime — Execution / Data Plane",
