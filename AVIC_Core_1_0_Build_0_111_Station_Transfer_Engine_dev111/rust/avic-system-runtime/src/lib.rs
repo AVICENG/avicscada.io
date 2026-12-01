@@ -371,9 +371,9 @@ impl SpawnedWorkerIo {
 impl StartupQuarantine {
     fn try_cleanup(&mut self, timeout: Duration) -> Result<bool, SupervisorError> {
         let deadline = Instant::now() + timeout;
-        let containment = self.containment.as_ref().ok_or_else(|| {
+        let containment = Arc::clone(self.containment.as_ref().ok_or_else(|| {
             SupervisorError::Stop(io::Error::other("startup quarantine lost containment ownership"))
-        })?;
+        })?);
         containment.terminate_tree().map_err(SupervisorError::Stop)?;
 
         if self.observed_exit.is_none() {
@@ -1775,6 +1775,7 @@ pub struct WatchdogEvent {
 /// Owns isolated child processes. It never interprets protocol payloads.
 pub struct WorkerSupervisor {
     workers: BTreeMap<String, ManagedWorker>,
+    startup_quarantines: BTreeMap<String, StartupQuarantine>,
     supervisor_epoch: u32,
     _epoch_lock: Option<SupervisorEpochLock>,
 }
@@ -1786,6 +1787,7 @@ impl WorkerSupervisor {
     pub fn new() -> Self {
         Self {
             workers: BTreeMap::new(),
+            startup_quarantines: BTreeMap::new(),
             supervisor_epoch: 0,
             _epoch_lock: None,
         }
@@ -1800,6 +1802,7 @@ impl WorkerSupervisor {
         let supervisor_epoch = lock.epoch();
         Ok(Self {
             workers: BTreeMap::new(),
+            startup_quarantines: BTreeMap::new(),
             supervisor_epoch,
             _epoch_lock: Some(lock),
         })
