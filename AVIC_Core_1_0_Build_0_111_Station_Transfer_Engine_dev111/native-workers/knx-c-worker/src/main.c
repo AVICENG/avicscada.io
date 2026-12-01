@@ -435,6 +435,7 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
         } else if (strcmp(mode, "routing") == 0) {
             struct in_addr group_address;
             if (!intval(payload, "local_port", &port) || port < 1 || port > 65535 ||
+                !parse_point_bindings(worker, payload) ||
                 (multicast != NULL && strlen(multicast) >= sizeof(worker->multicast)) ||
                 inet_pton(AF_INET, multicast == NULL ? DEFAULT_MULTICAST : multicast, &group_address) != 1 ||
                 !IN_MULTICAST(ntohl(group_address.s_addr))) {
@@ -453,6 +454,7 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
             struct in_addr remote_address;
             json_int_t remote_port, connect_timeout;
             if (remote_host == NULL || strlen(remote_host) >= sizeof(worker->remote_host) ||
+                !parse_point_bindings(worker, payload) ||
                 inet_pton(AF_INET, remote_host, &remote_address) != 1 ||
                 !intval(payload, "remote_port", &remote_port) || remote_port < 1 || remote_port > 65535 ||
                 !intval(payload, "connect_timeout_ms", &connect_timeout) ||
