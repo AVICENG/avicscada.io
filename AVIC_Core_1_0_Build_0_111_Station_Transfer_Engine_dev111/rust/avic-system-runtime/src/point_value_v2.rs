@@ -70,6 +70,7 @@ pub enum QualityReason {
     SourceMappingUnavailable,
     SourceCommunicationLost,
     FreshnessExpired,
+    FreshnessAtRisk,
     SubscriptionLeaseExpired,
     SourceTimestampInvalid,
     SourceTimestampTooOld,
