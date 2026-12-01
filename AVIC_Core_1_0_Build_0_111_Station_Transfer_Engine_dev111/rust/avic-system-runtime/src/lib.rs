@@ -73,6 +73,8 @@ const STDERR_TAIL_CAPACITY: usize = 16 * 1024;
 const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const DEFAULT_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_STOP_GRACE: Duration = Duration::from_secs(5);
+const DEFAULT_STOP_REAP_TIMEOUT: Duration = Duration::from_secs(2);
 const INBOUND_MAILBOX_CAPACITY: usize = 128;
 const INBOUND_MAILBOX_MAX_BYTES: usize = 4 * 1024 * 1024;
 const INBOUND_DISPATCH_BATCH: usize = 64;
@@ -879,6 +881,86 @@ impl ManagedWorker {
         self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
         self.close_io_threads()?;
         Ok(())
+    }
+
+    fn build_stop_request(&self) -> Result<(Vec<u8>, StopAckExpectation), SupervisorError> {
+        if self.stopped {
+            return Err(SupervisorError::Ipc("cannot STOP an already stopped Worker".to_owned()));
+        }
+        let sequence = self.outbound_sequence.checked_add(1)
+            .ok_or_else(|| SupervisorError::Ipc("Worker outbound sequence exhausted".to_owned()))?;
+        let message_id = random_uuid()?;
+        let lifecycle_attempt_id = random_uuid()?;
+        build_stop_request(
+            &self.spec.expected_scope,
+            self.generation.value(),
+            sequence,
+            &message_id,
+            &lifecycle_attempt_id,
+            &utc_rfc3339_now(),
+        ).map_err(SupervisorError::Ipc)
+    }
+
+    fn wait_for_exit_until(&mut self, deadline: Instant) -> Result<Option<ProcessExit>, SupervisorError> {
+        loop {
+            if let Some(exit) = self.child.try_wait().map_err(SupervisorError::Wait)? {
+                return Ok(Some(exit));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+            thread::sleep(remaining.min(Duration::from_millis(10)));
+        }
+    }
+
+    fn complete_stop(
+        &mut self,
+        exit: ProcessExit,
+        outcome: WorkerStopOutcome,
+    ) -> Result<(), SupervisorError> {
+        self.containment.take();
+        self.last_exit = Some(exit);
+        self.stopped = true;
+        self.last_stop_outcome = Some(outcome);
+        self.outstanding_requests.clear();
+        if self.lifecycle_state != WorkerLifecycleState::Stopped {
+            self.transition_to(WorkerLifecycleState::Stopped)?;
+        }
+        self.close_io_threads()?;
+        Ok(())
+    }
+
+    fn force_terminate_and_reap(
+        &mut self,
+        deadline: Instant,
+        outcome_on_success: WorkerStopOutcome,
+    ) -> Result<WorkerStopOutcome, SupervisorError> {
+        if let Some(exit) = self.child.try_wait().map_err(SupervisorError::Wait)? {
+            self.complete_stop(exit, outcome_on_success)?;
+            return Ok(outcome_on_success);
+        }
+        let termination = if let Some(containment) = self.containment.as_ref() {
+            containment.terminate(&mut self.child)
+        } else {
+            self.child.kill()
+        };
+        if let Err(error) = termination {
+            self.last_stop_outcome = Some(WorkerStopOutcome::ForceTerminationFailed);
+            if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                self.transition_to(WorkerLifecycleState::Quarantined)?;
+            }
+            return Err(SupervisorError::Stop(error));
+        }
+        if let Some(exit) = self.wait_for_exit_until(deadline)? {
+            self.complete_stop(exit, outcome_on_success)?;
+            return Ok(outcome_on_success);
+        }
+        self.last_stop_outcome = Some(WorkerStopOutcome::ReapTimeout);
+        if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+            self.transition_to(WorkerLifecycleState::Quarantined)?;
+        }
+        Ok(WorkerStopOutcome::ReapTimeout)
     }
 
     fn stop(&mut self) -> Result<(), SupervisorError> {
