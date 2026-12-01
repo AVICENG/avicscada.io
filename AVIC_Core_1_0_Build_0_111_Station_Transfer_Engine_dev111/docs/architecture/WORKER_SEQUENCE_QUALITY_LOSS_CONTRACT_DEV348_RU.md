@@ -118,16 +118,25 @@ Freshness deadline нельзя назначать универсально вс
 
 Диагностика должна быть bounded. В DEV348 допускается in-memory counters/latest event как оперативная телеметрия. Durable event journal, crash recovery и replay — DEV349, не обещать сохранность диагностических событий через рестарт до его реализации.
 
-## 8. Обнаруженная интеграционная коллизия — Heartbeat
+## 8. Решение DEV348 — Heartbeat ownership и wire contract
 
-Текущий wire contract допускает `Heartbeat` и требует ненулевой frame sequence. `WorkerSessionGuard` вычисляет gap в общем sequence domain для telemetry/heartbeat. Однако production `WorkerUdsEndpoint::receive_and_enqueue` принимает только `TelemetryBatch` и возвращает `NotTelemetryBatch` для Heartbeat; тестовый `receive_one` и production delivery path имеют разное поведение commit sequence.
+**Решение:** Worker Data Plane v1 не передаёт отдельный `HEARTBEAT` frame. Числовой kind `4` зарезервирован и отклоняется как неизвестный/неподдерживаемый тип. Это изменение фиксируется до production acceptance и миграции реальных Workers; оно не меняет номера остальных frame kinds.
 
-До реализации требуется явное решение:
-- process heartbeat принадлежит Supervisor / Host Control и не должен дублироваться как владелец lifecycle в Station Runtime;
-- data-channel liveness (если она действительно нужна) может сообщать только о состоянии Data Plane session и не заменяет Supervisor process heartbeat;
-- определить, остаётся ли Heartbeat в Worker Data Plane v1, как он ACK/commit-ится и как участвует в общем sequence domain, либо исключается из v1 contract через versioned change.
+Причины:
+- Worker Data Plane v1 использует bounded one-frame request/response transport, а не постоянно открытую сессию; отдельный heartbeat frame не даёт надёжной независимой гарантии живости.
+- Процессный heartbeat уже принадлежит Rust Supervisor через Host Control / Supervisor watchdog. Дублирование в Station Runtime создало бы два потенциально расходящихся источника process liveness.
+- Состояние Data Plane определяется по аутентифицированным соединениям, успешному приёму telemetry, ошибкам/таймаутам транспорта и per-point freshness policy. Оно не подтверждает жизнь процесса само по себе.
+- Point freshness/CommLost остаётся семантикой конкретной точки и её sampling policy, а не глобальным выводом из отсутствия heartbeat frame.
 
-DEV348 запрещает молча считать heartbeat принятым или менять sequence state без согласованного контракта. Это отдельный acceptance item, обязательный для каждого OS transport (Linux UDS и Windows Named Pipe).
+Обязательные границы:
+- Rust Supervisor — единственный владелец process heartbeat, process watchdog, restart и lifecycle.
+- Rust Station Runtime — владелец Data Plane ingress и Point/Signal freshness/quality, но не process lifecycle.
+- Worker frame sequence v1 относится только к `TELEMETRY_BATCH`.
+- HELLO/READY/lifecycle handshakes не должны обходить Host Control/Registry authority; их дальнейшее wire usage определяется отдельным версионированным contract.
+- Linux UDS и Windows Named Pipe обязаны отклонять kind `4` одинаково до sequence preview/commit и без изменения session state.
+- C SDK и Rust decoder обязаны одинаково считать kind `4` unsupported; ACK/NACK, sequence и generation номера других kinds не меняются.
+
+Это окончательное решение для DEV348 v1. Возврат data-channel heartbeat возможен только в следующей версии протокола с отдельной семантикой session liveness, отдельным тестированием и без подмены Supervisor process heartbeat.
 
 ## 9. Acceptance vectors — обязательны для каждого драйвера
 
