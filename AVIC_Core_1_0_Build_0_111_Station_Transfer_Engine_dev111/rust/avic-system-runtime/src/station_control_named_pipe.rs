@@ -7,14 +7,8 @@
 
 #![cfg(windows)]
 
-use crate::control_protocol::{
-    read_control_stream_frame, write_control_stream_frame, ControlEnvelope, ControlMessageType,
-};
-use crate::session_auth::{derive_session_key, SessionContext};
-use crate::station_control_service::{
-    StationMonotonicClock, StationRuntimeControlClient, StationRuntimeControlService,
-};
-use crate::station_runtime::StationRuntime;
+use crate::control_protocol::{read_control_stream_frame, write_control_stream_frame};
+use crate::station_control_service::StationRuntimeControlClient;
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::ptr;
@@ -707,6 +701,12 @@ fn current_process_sid() -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::control_protocol::{ControlEnvelope, ControlMessageType};
+    use crate::session_auth::{derive_session_key, SessionContext};
+    use crate::station_control_service::{
+        StationMonotonicClock, StationRuntimeControlService,
+    };
+    use crate::station_runtime::StationRuntime;
     use std::fs::File;
 
     fn config(
