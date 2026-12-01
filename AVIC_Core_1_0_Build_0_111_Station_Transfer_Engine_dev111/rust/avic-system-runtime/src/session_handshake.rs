@@ -567,7 +567,15 @@ impl RuntimeHandshake {
         secret: Vec<u8>,
         transport: SessionTransport,
     ) -> Result<(Self, HandshakeChallenge), HandshakeError> {
-        Self::accept_hello_with_nonce(hello, expected_context, secret, transport, generate_nonce()?)
+        let mut secret = secret;
+        let runtime_nonce = match generate_nonce() {
+            Ok(nonce) => nonce,
+            Err(error) => {
+                secret.zeroize();
+                return Err(error.into());
+            }
+        };
+        Self::accept_hello_with_nonce(hello, expected_context, secret, transport, runtime_nonce)
     }
 
     pub fn accept_hello_with_nonce(
@@ -577,12 +585,12 @@ impl RuntimeHandshake {
         transport: SessionTransport,
         runtime_nonce: [u8; NONCE_BYTES],
     ) -> Result<(Self, HandshakeChallenge), HandshakeError> {
+        let secret = SecretBytes::new(secret)?;
         hello.encode()?;
         expected_context.validate()?;
         if &hello.context != expected_context {
             return Err(HandshakeError::SessionContextMismatch);
         }
-        let secret = SecretBytes::new(secret)?;
         let proof = create_runtime_proof(
             &hello.key_id,
             secret.expose(),
