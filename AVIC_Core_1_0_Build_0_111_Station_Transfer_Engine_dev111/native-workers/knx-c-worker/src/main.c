@@ -302,6 +302,22 @@ static json_t *error_payload(const char *code, const char *message)
 {
     return json_pack("{s:s,s:s}", "code", code, "message", message);
 }
+static int utc_now(char out[32])
+{
+    struct timespec now;
+    struct tm utc;
+    time_t seconds;
+    if (timespec_get(&now, TIME_UTC) != TIME_UTC) return 0;
+    seconds = now.tv_sec;
+#ifdef _WIN32
+    if (gmtime_s(&utc, &seconds) != 0) return 0;
+#else
+    if (gmtime_r(&seconds, &utc) == NULL) return 0;
+#endif
+    if (strftime(out, 20, "%Y-%m-%dT%H:%M:%S", &utc) != 19) return 0;
+    return snprintf(out + 19, 13, ".%03ldZ", (long)(now.tv_nsec / 1000000L)) == 5;
+}
+
 static json_t *make_response(worker_t *worker, json_t *request,
                              const char *kind, json_t *payload)
 {
@@ -313,6 +329,9 @@ static json_t *make_response(worker_t *worker, json_t *request,
     json_object_set_new(reply, "message_id", json_string(message_id));
     json_object_set_new(reply, "kind", json_string(kind));
     json_object_set_new(reply, "sequence", json_integer((json_int_t)++worker->outgoing_sequence));
+    char stamp[32];
+    if (!utc_now(stamp)) { json_decref(reply); return NULL; }
+    json_object_set_new(reply, "sent_at", json_string(stamp));
     json_object_set_new(reply, "correlation_id",
                         json_deep_copy(json_object_get(request, "message_id")));
     json_object_set_new(reply, "payload", payload);
