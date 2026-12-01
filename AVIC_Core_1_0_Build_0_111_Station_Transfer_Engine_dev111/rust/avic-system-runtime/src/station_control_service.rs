@@ -349,7 +349,7 @@ mod tests {
         read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
         ControlMessageType,
     };
-    use crate::session_auth::{derive_session_key, SessionContext};
+    use crate::session_auth::{derive_session_key, SessionContext, SessionTransport};
     use crate::station_runtime::StationRuntime;
 
     fn context() -> SessionContext {
