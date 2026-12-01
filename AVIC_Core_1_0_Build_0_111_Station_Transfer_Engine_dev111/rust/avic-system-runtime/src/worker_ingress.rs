@@ -6,6 +6,7 @@
 //! This is an in-process scheduling foundation, not an authenticated IPC
 //! transport or a claim that OS-level channels already exist.
 
+use crate::control_sync::{BindingSnapshot, BindingState, ProcessIdentity};
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::station_runtime::{PointPublishError, PointValue, StationRuntime};
 use std::collections::{BTreeMap, VecDeque};
@@ -57,6 +58,49 @@ impl WorkerIngressLimits {
 pub struct WorkerPoint {
     pub point_id: String,
     pub point: PointValue,
+}
+
+/// Opaque, Station-issued identity for one authenticated ACTIVE Worker binding.
+/// Fields are private so protocol frames and external callers cannot manufacture
+/// Session/Epoch authority. It is a snapshot, not a lease: Runtime must revalidate
+/// it before enqueue and again before Point publication.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustedWorkerIngressBinding {
+    worker_id: String,
+    session_id: String,
+    generation: u64,
+    epoch: u64,
+    process_identity: ProcessIdentity,
+}
+
+impl TrustedWorkerIngressBinding {
+    pub(crate) fn from_active_snapshot(
+        snapshot: &BindingSnapshot,
+        now_monotonic_ms: u64,
+    ) -> Option<Self> {
+        if snapshot.state != BindingState::Active
+            || snapshot.authenticated_key_id.is_none()
+            || !snapshot
+                .lease_deadline_ms
+                .is_some_and(|deadline| now_monotonic_ms < deadline)
+        {
+            return None;
+        }
+        let process_identity = snapshot.process_identity.clone()?;
+        Some(Self {
+            worker_id: snapshot.descriptor.worker_id.clone(),
+            session_id: snapshot.descriptor.session_id.clone(),
+            generation: snapshot.descriptor.generation,
+            epoch: snapshot.descriptor.epoch,
+            process_identity,
+        })
+    }
+
+    pub(crate) fn worker_id(&self) -> &str { &self.worker_id }
+    pub(crate) fn session_id(&self) -> &str { &self.session_id }
+    pub(crate) fn generation(&self) -> u64 { self.generation }
+    pub(crate) fn epoch(&self) -> u64 { self.epoch }
+    pub(crate) fn process_identity(&self) -> &ProcessIdentity { &self.process_identity }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -248,6 +292,31 @@ impl WorkerIngressHub {
             worker_id,
             items,
             Some(WorkerBindingContext { session_id, epoch }),
+        )
+    }
+
+    /// Enqueue using an opaque binding minted by the Station Runtime. The
+    /// token's Worker/Generation are checked before bounded admission; the
+    /// session/epoch are retained and revalidated again at publication.
+    pub fn enqueue_trusted_batch(
+        &mut self,
+        binding: &TrustedWorkerIngressBinding,
+        items: Vec<WorkerPoint>,
+    ) -> Result<(), WorkerIngressError> {
+        if items.is_empty()
+            || items
+                .iter()
+                .any(|item| item.point.generation != binding.generation)
+        {
+            return Err(WorkerIngressError::InvalidSessionBinding);
+        }
+        self.enqueue_batch_with_binding(
+            binding.worker_id(),
+            items,
+            Some(WorkerBindingContext {
+                session_id: binding.session_id().to_owned(),
+                epoch: binding.epoch(),
+            }),
         )
     }
 
