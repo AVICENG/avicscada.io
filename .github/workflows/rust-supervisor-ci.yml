@@ -30,6 +30,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Build Windows C Named Pipe end-to-end helper
         if: runner.os == 'Windows'
         shell: pwsh
