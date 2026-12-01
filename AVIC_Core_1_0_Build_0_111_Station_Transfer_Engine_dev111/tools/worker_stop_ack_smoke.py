@@ -95,14 +95,8 @@ def exchange(process: subprocess.Popen, scope: dict, sequence: int,
 
 
 def initialize(process: subprocess.Popen, scope: dict, driver: str) -> None:
+    # Runtime-owned Session/Epoch/Lease is not supplied in Worker IPC payloads.
     payload = {"handshake_version": 1, "driver_id": DRIVER_IDS[driver]}
-    if driver == "knx":
-        payload["trusted_binding"] = {
-            "artifact_id": "ci-stop-artifact",
-            "session_id": str(uuid.uuid4()),
-            "epoch": 1,
-            "control_revision": 1,
-        }
     ready = exchange(process, scope, 1, "initialize", payload)
     if ready["kind"] != "ready":
         raise RuntimeError(f"{driver} Worker did not complete Supervisor READY v1: {ready!r}")
