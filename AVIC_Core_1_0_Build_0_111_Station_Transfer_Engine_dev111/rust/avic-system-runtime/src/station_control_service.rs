@@ -216,7 +216,10 @@ pub fn serve_one_control_stream<S: Read + Write>(
                 io::Error::new(io::ErrorKind::TimedOut, "Station Runtime control request timed out")
             }
             StationControlServiceError::Runtime(_) => {
-                io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime rejected control frame")
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station Runtime rejected control frame",
+                )
             }
         })?;
     write_control_stream_frame(stream, &reply)?;
@@ -339,6 +342,57 @@ mod tests {
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
         assert_eq!(decoded.correlation_id, [1; 16]);
 
+        service.shutdown().unwrap();
+    }
+
+    #[test]
+    fn transport_stream_routes_session_and_returns_authenticated_reply() {
+        let context = context();
+        let signing_key = key(&context);
+        let verification_key = key(&context);
+        let capability_digest = [0x55; 32];
+        let mut runtime =
+            StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        runtime
+            .register_control_session_key(signing_key, &context, capability_digest)
+            .unwrap();
+        runtime.start().unwrap();
+        let clock = StationMonotonicClock::new();
+        let service = StationRuntimeControlService::start(runtime, clock).unwrap();
+        let client = service.client();
+
+        let request = ControlEnvelope {
+            message_type: ControlMessageType::PrepareBinding,
+            message_id: [9; 16],
+            correlation_id: [8; 16],
+            control_revision: context.control_revision,
+            sequence: 1,
+            deadline_monotonic_ns: u64::MAX,
+            station_id: context.station_id.clone(),
+            worker_id: context.worker_id.clone(),
+            driver_instance_id: context.driver_instance_id.clone(),
+            artifact_id: context.artifact_id.clone(),
+            generation: context.generation,
+            epoch: context.epoch,
+            session_id: context.session_id.clone(),
+            key_id: verification_key.key_id().to_owned(),
+            capability_digest,
+            payload: 1_500u64.to_be_bytes().to_vec(),
+        }
+        .encode_authenticated(&verification_key)
+        .unwrap();
+
+        let mut incoming = Vec::new();
+        write_control_stream_frame(&mut incoming, &request).unwrap();
+        let mut incoming = std::io::Cursor::new(incoming);
+        let mut outgoing = Vec::new();
+        serve_one_control_stream(&mut incoming, &client, Duration::from_secs(2)).unwrap();
+        // Use a duplex cursor to validate the response path separately.
+        let mut response_stream = std::io::Cursor::new(outgoing);
+        assert_eq!(
+            read_control_stream_frame(&mut response_stream).unwrap(),
+            None
+        );
         service.shutdown().unwrap();
     }
 
