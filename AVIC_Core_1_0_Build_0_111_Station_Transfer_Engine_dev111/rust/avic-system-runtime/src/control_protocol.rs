@@ -456,7 +456,7 @@ fn read_string(input: &[u8], cursor: &mut usize) -> Result<String, ControlProtoc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session_auth::{derive_session_key, SessionContext};
+    use crate::session_auth::{derive_session_key, SessionContext, SessionTransport};
 
     fn context() -> SessionContext {
         SessionContext {
@@ -473,7 +473,7 @@ mod tests {
     }
 
     fn key() -> SessionKeyMaterial {
-        derive_session_key("key-7", &[0x5a; 32], &context(), &[0x11; 32], &[0x22; 32]).unwrap()
+        derive_session_key("key-7", &[0x5a; 32], &context(), &[0x11; 32], &[0x22; 32], SessionTransport::LinuxUds).unwrap()
     }
 
     fn envelope() -> ControlEnvelope {
@@ -622,6 +622,7 @@ mod tests {
             &other_context,
             &[0x11; 32],
             &[0x22; 32],
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         assert_eq!(
