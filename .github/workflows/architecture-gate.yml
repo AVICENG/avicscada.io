@@ -746,6 +746,8 @@ jobs:
           stop_contract_text = (runtime_src / "worker_stop.rs").read_text(encoding="utf-8", errors="replace")
           for token in ["pub mod worker_stop;", "StopAckExpectation", "build_stop_request(", "stop_version", "lifecycle_attempt_id", "pub fn validate("]:
               if token not in supervisor_text + stop_contract_text: missing_runtime_source.append(f"Shared STOP v1 contract missing: {token}")
+          for token in ["message_id == lifecycle_attempt_id", "message ID and lifecycle attempt ID must be independently generated"]:
+              if token not in stop_contract_text: missing_runtime_source.append(f"STOP message/lifecycle-attempt UUID independence missing: {token}")
           for token in ["pub fn stop_with_outcome(", "pub fn last_stop_outcome(", "DEFAULT_STOP_GRACE", "DEFAULT_STOP_REAP_TIMEOUT", "fn build_stop_request(&self)", "send_frame_with_timeout(", "receive_frame(", "StopAckExpectation", "process_identity_matches(", "force_terminate_and_reap(", "wait_for_exit_until(", "complete_stop(", "last_stop_outcome", "fn random_uuid()", "if is_correlated_response"]:
               if token not in supervisor_text + stop_contract_text: missing_runtime_source.append(f"Supervisor STOP/ACK lifecycle missing: {token}")
           for outcome in ["StopAcknowledged", "GracefulTimeoutForced", "ProcessExitedBeforeAck", "StopSendFailedForced", "StopRejectedForced", "InvalidAckForced", "AckedProcessExitTimeoutForced", "AlreadyStopped", "ForceTerminationFailed", "ReapTimeout"]:
