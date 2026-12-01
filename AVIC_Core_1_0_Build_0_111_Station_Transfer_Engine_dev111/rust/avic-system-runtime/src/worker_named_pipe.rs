@@ -400,7 +400,7 @@ impl WorkerNamedPipeEndpointManager {
         Ok(())
     }
 
-    pub fn reconcile(
+    fn reconcile(
         &mut self,
         binding: &WorkerRuntimeBinding,
     ) -> io::Result<WorkerNamedPipeReconcileOutcome> {
@@ -452,16 +452,33 @@ impl WorkerNamedPipeEndpointManager {
         })
     }
 
+    /// A READY process is not sufficient: the endpoint is bound only while
+    /// Station Runtime reports the matching authenticated ACTIVE lease.
     pub fn reconcile_from_supervisor(
         &mut self,
         supervisor: &mut WorkerSupervisor,
+        runtime: &StationRuntime,
+        now_monotonic_ms: u64,
     ) -> Vec<(String, io::Result<WorkerNamedPipeReconcileOutcome>)> {
         let worker_ids: Vec<String> = self.registrations.keys().cloned().collect();
         worker_ids
             .into_iter()
             .map(|worker_id| {
                 let result = match supervisor.runtime_binding(&worker_id) {
-                    Ok(binding) => self.reconcile(&binding),
+                    Ok(binding) => {
+                        let trusted = runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms);
+                        let matches = trusted.as_ref().is_some_and(|token| {
+                            binding.pid == Some(token.process_identity().pid)
+                                && binding.generation == token.generation()
+                                && binding.lifecycle_state == WorkerLifecycleState::Ready
+                        });
+                        if matches {
+                            self.reconcile(&binding)
+                        } else {
+                            self.deactivate(&worker_id);
+                            Ok(WorkerNamedPipeReconcileOutcome::Inactive)
+                        }
+                    }
                     Err(error) => {
                         self.deactivate(&worker_id);
                         Err(io::Error::other(format!(
@@ -478,6 +495,8 @@ impl WorkerNamedPipeEndpointManager {
         &self,
         worker_id: &str,
         hub: &mut WorkerIngressHub,
+        runtime: &mut StationRuntime,
+        now_monotonic_ms: u64,
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
     ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
@@ -485,9 +504,25 @@ impl WorkerNamedPipeEndpointManager {
             .endpoints
             .get(worker_id)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Worker is not READY"))?;
-        active
-            .endpoint
-            .receive_and_enqueue(hub, receive_timestamp_ns, server_timestamp_ns)
+        let binding = runtime
+            .active_worker_ingress_binding(worker_id, now_monotonic_ms)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime binding is not ACTIVE"))?;
+        if binding.process_identity().pid != active.pid
+            || binding.generation() != active.generation
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Runtime binding does not match the endpoint process",
+            ));
+        }
+        active.endpoint.receive_and_enqueue_trusted(
+            hub,
+            runtime,
+            &binding,
+            now_monotonic_ms,
+            receive_timestamp_ns,
+            server_timestamp_ns,
+        )
     }
 
     pub fn deactivate(&mut self, worker_id: &str) -> bool {
