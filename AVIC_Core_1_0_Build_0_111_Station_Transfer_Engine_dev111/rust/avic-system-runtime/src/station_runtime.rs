@@ -265,7 +265,7 @@ impl StationRuntime {
 
     /// Accept a value only from the active generation and only if its sequence
     /// advances the current value for that point. No timestamp is synthesized.
-    pub fn publish_point(
+    fn publish_point(
         &mut self,
         point_id: impl Into<String>,
         point: PointValue,
