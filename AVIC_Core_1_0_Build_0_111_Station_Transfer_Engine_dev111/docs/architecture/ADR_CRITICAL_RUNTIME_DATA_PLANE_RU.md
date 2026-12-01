@@ -112,7 +112,7 @@ KNX Python driver остаётся отдельным путём под Python D
 
 Целевой путь:
 
-`C Worker (или KNX Python Worker) ↔ authenticated local IPC ↔ Rust Station Runtime`
+`C Worker ↔ authenticated local IPC ↔ Rust Station Runtime`
 
 Rust Supervisor остаётся control plane. Он не принимает telemetry payload для последующей пересылки и не становится hot-path broker.
 
