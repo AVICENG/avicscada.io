@@ -1536,8 +1536,15 @@ impl WorkerSupervisor {
         })
     }
 
+    /// Durable Supervisor epoch for authenticated Station Control credentials.
+    /// Returns zero only for the explicitly ephemeral test/embedding constructor;
+    /// production credential providers must reject that value.
     pub fn supervisor_epoch(&self) -> u32 {
         self.supervisor_epoch
+    }
+
+    pub fn supervisor_epoch_u64(&self) -> u64 {
+        u64::from(self.supervisor_epoch)
     }
 
     pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
