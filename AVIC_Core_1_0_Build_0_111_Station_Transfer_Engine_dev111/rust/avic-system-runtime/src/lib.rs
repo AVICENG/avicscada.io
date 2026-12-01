@@ -1515,6 +1515,22 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
     })
 }
 
+/// Attempt bounded startup cleanup. A false result or error requires the caller
+/// to retain the child and containment handles; neither may be dropped as a
+/// substitute for confirmed leader reap and containment quiescence.
+fn cleanup_until(
+    child: &mut WorkerProcess,
+    containment: &ProcessContainment,
+    deadline: Instant,
+) -> io::Result<bool> {
+    containment.terminate(child)?;
+    if child.wait_until(deadline)?.is_none() {
+        return Ok(false);
+    }
+    child.release_process_handle_after_exit();
+    containment.wait_for_tree_exit_until(deadline)
+}
+
 /// Deliver stdout frames without ever blocking the pipe-draining thread.
 /// A full queue is a worker fault: the caller will fence and terminate that
 /// worker tree instead of allowing unbounded buffering or pipe deadlock.
@@ -4367,4 +4383,34 @@ sys.stdout.buffer.flush()
         );
         supervisor.force_stop_for_test("staged-startup").unwrap();
     }
+    #[test]
+    fn startup_cleanup_failure_keeps_handles_retryable_until_confirmation() {
+        use std::ffi::OsString;
+        use std::time::{Duration, Instant};
+
+        let (mut child, containment) = WorkerProcess::spawn(
+            Path::new("/bin/sh"),
+            &[OsString::from("-c"), OsString::from("sleep 60")],
+        )
+        .expect("spawn cleanup fixture");
+        let containment = Arc::new(containment);
+        containment.set_termination_failure_for_test(true);
+
+        let failed = cleanup_until(
+            &mut child,
+            &containment,
+            Instant::now() + Duration::from_millis(100),
+        );
+        assert!(failed.is_err(), "injected containment failure must be visible");
+        assert!(child.try_wait().expect("leader still owned").is_none());
+
+        containment.set_termination_failure_for_test(false);
+        assert!(cleanup_until(
+            &mut child,
+            &containment,
+            Instant::now() + Duration::from_secs(2),
+        )
+        .expect("retry cleanup"));
+    }
+
 }
