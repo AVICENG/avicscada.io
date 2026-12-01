@@ -674,7 +674,7 @@ jobs:
                   "fn wait_for_exit_until(",
                   "fn terminate_and_confirm_tree_until(",
                   "self.terminate_and_confirm_tree_until(exit, reap_deadline)?",
-                  "self.terminate_and_confirm_tree_until(None, reap_deadline)?",
+                  "self.terminate_and_confirm_tree_until(None, deadline)?",
                   "fn process_identity_matches(&self)",
                   "worker.process_identity_matches()",
                   "self.process_identity",
