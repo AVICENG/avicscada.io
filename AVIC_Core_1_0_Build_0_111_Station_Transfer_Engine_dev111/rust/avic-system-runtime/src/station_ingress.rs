@@ -148,22 +148,20 @@ impl PointIngress {
         Ok(())
     }
 
-    /// Deliver the queue head to StationRuntime. The item is removed only after
-    /// publish_point succeeds; a rejected item remains available for inspection.
+    /// Legacy unbound queue: it may retain samples for inspection, but it
+    /// cannot publish into StationRuntime without a live Control Binding.
+    /// The bound Worker path is WorkerIngressHub::enqueue_bound_batch.
     pub fn publish_next(
         &mut self,
-        runtime: &mut StationRuntime,
+        _runtime: &mut StationRuntime,
     ) -> Result<bool, PointIngressError> {
-        let Some(queued) = self.queue.front() else {
+        if self.queue.is_empty() {
             return Ok(false);
-        };
-        let item = queued.item.clone();
-        if let Err(error) = runtime.publish_point(item.point_id.clone(), item.point) {
-            self.stats.rejected_publish = self.stats.rejected_publish.saturating_add(1);
-            return Err(PointIngressError::PublishRejected(error));
         }
-        let _ = self.pop();
-        Ok(true)
+        self.stats.rejected_publish = self.stats.rejected_publish.saturating_add(1);
+        Err(PointIngressError::PublishRejected(
+            PointPublishError::SessionNotAdmitted,
+        ))
     }
 
     /// Explicit removal for a quarantine/rejection workflow after handling.
@@ -340,7 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn successful_runtime_publish_acknowledges_and_removes_queue_head() {
+    fn unbound_ingress_cannot_publish_into_station_runtime() {
         let mut ingress = PointIngress::new(PointIngressLimits {
             max_items: 2,
             max_bytes: 4096,
@@ -349,10 +347,15 @@ mod tests {
         ingress.try_push("space.temp", point(1)).unwrap();
         let mut runtime = StationRuntime::new("station-a", 1).unwrap();
         runtime.start().unwrap();
-        assert_eq!(ingress.publish_next(&mut runtime), Ok(true));
-        assert!(ingress.is_empty());
-        assert_eq!(runtime.point_snapshot("space.temp").unwrap().sequence, 1);
-        assert_eq!(ingress.stats().dequeued, 1);
+        assert_eq!(
+            ingress.publish_next(&mut runtime),
+            Err(PointIngressError::PublishRejected(
+                PointPublishError::SessionNotAdmitted
+            ))
+        );
+        assert_eq!(ingress.stats().queued_items, 1);
+        assert!(runtime.point_snapshot("space.temp").is_none());
+        assert_eq!(ingress.stats().dequeued, 0);
     }
 
     #[test]
