@@ -149,7 +149,7 @@ int main(void) {
     assert(avic_snmp_decode_response_v2c(response, response_length, "public",
                                          42, &oid, &decoded) == AVIC_SNMP_OK);
     assert(decoded.value_tag == 0x43u && decoded.value_length == 7u);
-    assert(avic_snmp_udp_exchange(&transport, request, sizeof(request),
+    assert(avic_snmp_udp_exchange(&transport, request, request_length,
                                   response, sizeof(response),
                                   &response_length) == AVIC_SNMP_UDP_TIMEOUT);
     assert(avic_snmp_udp_exchange(&transport, request, sizeof(request),
