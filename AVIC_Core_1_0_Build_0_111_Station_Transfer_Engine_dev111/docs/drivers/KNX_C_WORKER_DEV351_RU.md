@@ -35,7 +35,7 @@ Explicitly excluded: USB, UART, TPUART, serial KNX TP, knxd, KNX IP Secure and K
 
 Created `native-workers/knx-c-worker`:
 - `src/knxnetip_codec.h/.c`: KNXnet/IP header validation/encoding, cEMI L_Data frame parsing, group-address parsing/packing, DPT 1.001, 5.001 (0–100% engineering scaling), 9.001 and 14.000 codecs; GroupValueRead/Write cEMI and Tunneling Request frame builders; ACK-aware tunnel send primitive that fences the session on ambiguous timeout and never retries a physical write automatically.
-- `src/main.c`: standalone C process with framed AVIC driver IPC v1 envelope, strict Worker/Station/Driver Instance/Generation scope, Supervisor READY v1 handshake, heartbeat response, routing multicast UDP socket join, bounded poll, KNXnet/IP Routing Indication and cEMI decoding.
+- `src/main.c`: standalone C process with framed AVIC driver IPC v1 envelope, strict Worker/Station/Driver Instance/Artifact/Generation/Session/Epoch/Control Revision scope, Supervisor READY v1 handshake, heartbeat response, routing multicast UDP socket join, bounded poll, KNXnet/IP Routing Indication and cEMI decoding.
 - `tests/test_knxnetip_codec.c`: header/cEMI malformed-frame cases, group-address, DPT codec tests.
 - `CMakeLists.txt`: C11 executable/library, strict compiler warnings and sanitizer option.
 - `.github/workflows/knx-c-worker-ci.yml`: Linux + Windows UCRT64 build/test and Linux ASan/UBSan.
