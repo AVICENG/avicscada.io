@@ -68,7 +68,7 @@ DEV353 не меняет catalog lifecycle и не объявляет ни од�
 | modbus-tcp | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Закрыть Windows/Linux serial/TCP parity, IPC lifecycle, fault/soak и hardware matrix | До acceptance не включать READY |
 | modbus-rtu | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Проверить COM/tty ownership, serial timing, reconnect и bus contention | Отдельная RTU acceptance, не наследовать TCP результат |
 | bacnet-ip | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Довести typed polling/COV, RPM/segmentation и Rust lifecycle/Data Plane | Не считать probe эквивалентом Worker |
-| bacnet-mstp | ACTIVE_WORKSTREAM | NOT_IMPLEMENTED | Выделить отдельный CMake target и MS/TP datalink на pinned Steve Karg stack | Нужны token/timing, serial lease и hardware |
+| bacnet-mstp | ACTIVE_WORKSTREAM | NOT_IMPLEMENTED | Создать самостоятельный MS/TP C Worker и datalink lifecycle на pinned Steve Karg stack; не копировать BIP main.c | BIP Worker проверяет MAC length == 6 и собирается с BACDL_MSTP=OFF; нужны token/timing, serial lease и hardware |
 | knxnet-ip | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Продолжить IPC/Data Plane + Supervisor process identity/STOP-ACK + lease recovery | Не создавать второй KNX runtime; только существующий C Worker |
 | mqtt | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Довести MQTT 5, TLS/mTLS через SecretStore reference, session/ACL/QoS и delivery ACK | Python adapter остаётся NON-EXECUTING |
 | snmp | ACTIVE_WORKSTREAM | PARTIAL_C_FOUNDATION | Расширить GET foundation до GETNEXT/GETBULK, SNMPv3 authPriv, traps/informs | BER bounds/fuzz и Data Plane обязательны |
@@ -92,3 +92,25 @@ DEV353 не меняет catalog lifecycle и не объявляет ни од�
 5. Любой merge, меняющий driver catalog, worker roots или runtime ownership, обязан обновлять этот реестр и проходить Architecture Gate.
 6. Порядок разработки — параллельные workstreams, а не последовательная постановка всех кроме одного на паузу. Реальные кодовые вертикальные срезы начинаются там, где source/spec/library evidence уже достаточно; заблокированные ветки выполняют свои audit/evidence deliverables.
 
+
+
+## 7. DEV354 source audit — BACnet MS/TP и OPC UA Client
+
+### BACnet MS/TP
+
+Проверены текущие исходники `bacnet-stack-probe` и `bacnet-c-worker` на DEV353 head:
+
+- Upstream Steve Karg stack закреплён на commit `45f9831996f1a17504a790da91a4113f2974595c`.
+- В обоих существующих CMake проектах `BACDL_MSTP=OFF`; probe включает только BACnet/IP.
+- Production BACnet/IP Worker в `src/main.c` после `dlenv_init()` требует `local_address.mac_len == 6`, что является IP-specific предположением и неприемлемо для MS/TP.
+- Поэтому запрещено просто включить `BACDL_MSTP=ON` в текущем BACnet/IP target или переименовать probe в MS/TP Worker. Нужен отдельный target, собственный serial/datalink lifecycle, MAC/address validation, token state machine, timer servicing, bounded frame handling и supervisor serial lease.
+- Следующий кодовый этап: отдельный `native-workers/bacnet-mstp-c-worker/` с CMake, использующий тот же pinned upstream commit, но собственные MS/TP transport sources и тесты. До реализации и проверки на физическом RS-485 остаётся NOT_IMPLEMENTED.
+
+### OPC UA Client
+
+- В `native-workers/opcua-native-probe/` уже закреплён open62541 `v1.4.21`, включено шифрование MBEDTLS, subscriptions и отключены upstream examples/tools.
+- Существующий probe проверяет только разрешённые secure SecurityPolicy и запрещает `SecurityPolicy None`; проверяет endpoint authority/port и NodeId bounds; содержит Browse/Read probe logic.
+- Это C probe, а не отдельный Rust-Supervisor-owned AVIC IPC Worker. Не включать его в каталог как operational.
+- Следующий кодовый этап: выделить protocol client core от CLI probe, подключить единый Worker IPC/identity contract и bounded Browse paging/Read request path; credentials/certificates должны поступать только через SecretStore reference/approved handoff, не через произвольные CLI secrets.
+
+Эти результаты — source audit, а не успешная сборка MS/TP или OPC UA Worker. Hardware acceptance и точные CI результаты не заявляются.
