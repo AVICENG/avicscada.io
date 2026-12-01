@@ -24,6 +24,7 @@ pub enum WorkerStopOutcome {
     StopRejectedForced,
     InvalidAckForced,
     AckedProcessExitTimeoutForced,
+    AlreadyStopped,
     ForceTerminationFailed,
     ReapTimeout,
 }
