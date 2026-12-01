@@ -43,7 +43,7 @@ Created `native-workers/knx-c-worker`:
 ## 4. Explicit implementation limits — do not overclaim
 
 The first executable slice is routing receive/parse only. It is not the complete KNX driver:
-- KNXnet/IP Tunneling CONNECT_REQUEST/RESPONSE, data endpoint negotiation, Tunneling Request/ACK, sequence handling and DISCONNECT are implemented in the initial transport slice; periodic connection-state keepalive, automatic reconnect and server lease recovery are not yet implemented.
+- KNXnet/IP Tunneling CONNECT_REQUEST/RESPONSE, data endpoint negotiation, Tunneling Request/ACK, sequence handling and DISCONNECT are implemented in the initial transport slice; automatic reconnect, channel re-establishment and server lease recovery are not yet implemented.
 - Routing transmit and GroupValueRead/GroupValueWrite command execution are not implemented; all field writes remain disabled.
 - Station Runtime authenticated UDS/Windows Named Pipe Data Plane client is not wired into this executable; the current framed stdin/stdout path is a development control harness, not production telemetry transport.
 - No Supervisor launch manifest/READY process identity verification is wired to this executable yet.
