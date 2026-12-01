@@ -10,7 +10,10 @@ use crate::worker_contract::{
     validate_worker_frame, WorkerFrameError, WorkerFrameHeader, WorkerFrameKind,
     WORKER_HEADER_SIZE, WORKER_MAX_PAYLOAD_BYTES,
 };
-use crate::worker_ingress::{WorkerIngressError, WorkerIngressHub, WorkerPoint};
+use crate::worker_ingress::{
+    TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerPoint,
+};
+use crate::station_runtime::StationRuntime;
 use crate::worker_payload::{decode_telemetry_batch, WorkerPayloadError};
 use crate::worker_session::{
     SequenceAcceptance, WorkerSequenceDiagnostics, WorkerSessionError, WorkerSessionGuard,
@@ -41,6 +44,7 @@ pub enum WorkerUdsError {
     UnsupportedFrameKind,
     NotTelemetryBatch,
     WorkerNotReady,
+    BindingNotAdmitted,
     UnknownWorker(String),
     DuplicateWorker(String),
     Supervisor(String),
@@ -237,9 +241,71 @@ impl WorkerUdsEndpoint {
         Ok((stream, actual, parsed, acceptance, frame))
     }
 
-    /// Atomically enqueue a complete telemetry batch and only then commit
-    /// its frame sequence. If any quota/identity check fails, the sequence is
-    /// not advanced, allowing the Worker to retry the same frame.
+    /// Production admission path: an opaque binding issued by Station
+    /// Runtime is revalidated before duplicate ACK or new-batch admission.
+    /// Runtime publication performs a second independent binding/lease check.
+    pub fn receive_and_enqueue_trusted(
+        &self,
+        hub: &mut WorkerIngressHub,
+        runtime: &mut StationRuntime,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+        receive_timestamp_ns: u64,
+        server_timestamp_ns: u64,
+    ) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, usize), WorkerUdsError> {
+        let _serial = self
+            .receive_lock
+            .lock()
+            .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
+        let (mut stream, peer, header, sequence, frame) = self.receive_one_unlocked()?;
+        if binding.worker_id() != self.worker_id
+            || binding.generation() != header.station_generation
+            || binding.process_identity().pid != peer.pid
+            || !runtime.validate_worker_ingress_binding(binding, now_monotonic_ms)
+        {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        if sequence.duplicate {
+            // Duplicate ACK is safe only after current lease/revoke validation.
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Ack, 0)?;
+            return Ok((peer, header, sequence, 0));
+        }
+        let decoded = match decode_telemetry_batch(
+            &frame[WORKER_HEADER_SIZE..],
+            &self.source_id,
+            header.station_generation,
+            receive_timestamp_ns,
+            server_timestamp_ns,
+        ) {
+            Ok(value) => value,
+            Err(error) => {
+                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                return Err(WorkerUdsError::Payload(error));
+            }
+        };
+        let count = decoded.len();
+        let items = decoded
+            .into_iter()
+            .map(|(point_id, point)| WorkerPoint { point_id, point })
+            .collect();
+        if let Err(error) = hub.enqueue_trusted_batch(binding, items) {
+            self.write_delivery_reply(
+                &mut stream,
+                &header,
+                WorkerFrameKind::Nack,
+                ingress_nack_code(&error),
+            )?;
+            return Err(WorkerUdsError::Ingress(error));
+        }
+        self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
+        self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Ack, 0)?;
+        Ok((peer, header, sequence, count))
+    }
+
+    /// Legacy unbound ingress. Do not use for production Worker admission;
+    /// production endpoints must call receive_and_enqueue_trusted.
+    #[deprecated(note = "use receive_and_enqueue_trusted with a Station-issued binding")]
     pub fn receive_and_enqueue(
         &self,
         hub: &mut WorkerIngressHub,
