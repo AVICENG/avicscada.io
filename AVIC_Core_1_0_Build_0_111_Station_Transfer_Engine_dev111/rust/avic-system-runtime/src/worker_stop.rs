@@ -23,6 +23,7 @@ pub enum WorkerStopOutcome {
     StopSendFailedForced,
     StopRejectedForced,
     InvalidAckForced,
+    ProcessIdentityMismatchForced,
     AckedProcessExitTimeoutForced,
     AlreadyStopped,
     ForceTerminationFailed,
