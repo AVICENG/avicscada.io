@@ -373,6 +373,7 @@ mod tests {
             context,
             &[0x11; 32],
             &[0x22; 32],
+            SessionTransport::LinuxUds,
         )
         .unwrap()
     }
