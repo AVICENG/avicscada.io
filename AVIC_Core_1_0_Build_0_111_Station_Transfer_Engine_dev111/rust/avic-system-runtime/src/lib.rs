@@ -2455,13 +2455,15 @@ impl WorkerSupervisor {
             if let Some(index) = results.iter().position(|(worker_id, _)| worker_id == &id) {
                 let existing = &mut results[index].1;
                 if let Err(cleanup_error) = cleanup {
-                    let detail = match existing {
-                        Ok(()) => cleanup_error.to_string(),
+                    match existing {
+                        Ok(()) => *existing = Err(cleanup_error),
                         Err(previous_error) => {
-                            format!("{previous_error}; quarantine cleanup failed: {cleanup_error}")
+                            let detail = format!(
+                                "{previous_error}; quarantine cleanup failed: {cleanup_error}"
+                            );
+                            *existing = Err(SupervisorError::Ipc(detail));
                         }
-                    };
-                    *existing = Err(SupervisorError::Ipc(detail));
+                    }
                 }
             } else {
                 results.push((id, cleanup));
