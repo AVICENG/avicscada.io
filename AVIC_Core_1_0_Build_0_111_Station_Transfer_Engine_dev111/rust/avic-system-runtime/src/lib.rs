@@ -1031,7 +1031,14 @@ impl ManagedWorker {
         deadline: Instant,
         outcome_on_success: WorkerStopOutcome,
     ) -> Result<WorkerStopOutcome, SupervisorError> {
-        let exit = self.terminate_and_confirm_tree_until(None, deadline)?;
+        let exit = match self.terminate_and_confirm_tree_until(None, deadline) {
+            Ok(exit) => exit,
+            Err(SupervisorError::DeadlineExceeded) => {
+                self.last_stop_outcome = Some(WorkerStopOutcome::ReapTimeout);
+                return Ok(WorkerStopOutcome::ReapTimeout);
+            }
+            Err(error) => return Err(error),
+        };
         self.last_exit = Some(exit);
         self.stopped = true;
         self.last_stop_outcome = Some(outcome_on_success);
