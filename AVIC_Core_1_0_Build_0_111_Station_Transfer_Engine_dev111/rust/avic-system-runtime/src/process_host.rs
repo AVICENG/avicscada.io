@@ -439,6 +439,11 @@ impl ProcessContainment {
             if self.active_process_count()? == 0 {
                 return Ok(true);
             }
+            // Linux process-group membership can change while SIGKILL is being
+            // delivered. Re-issue it while members remain, closing the fork
+            // race for descendants that were created during the first signal.
+            #[cfg(target_os = "linux")]
+            self.terminate_tree()?;
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Ok(false);
