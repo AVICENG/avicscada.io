@@ -98,6 +98,16 @@ jobs:
               "fn record_roundtrips_deterministically()",
               "fn record_rejects_unknown_kind_version_and_reserved_bits()",
               "fn record_rejects_payload_and_record_digest_tampering()",
+              "pub fn scan_journal_bytes(",
+              "CRITICAL_EVENT_MAX_JOURNAL_BYTES",
+              "discarded_tail_bytes",
+              "CommitIndexGap",
+              "CorruptRecordAt",
+              "fn scanner_trims_only_a_provably_incomplete_final_header()",
+              "fn scanner_trims_only_a_provably_incomplete_final_record_body()",
+              "fn scanner_fails_closed_on_complete_record_digest_corruption()",
+              "fn scanner_rejects_malformed_header_even_when_body_is_truncated()",
+              "fn scanner_rejects_incorrect_declared_length_before_truncation()",
           ]:
               if marker not in critical_event_codec:
                   print(f"Critical Event Journal codec is missing required validation: {marker}")
