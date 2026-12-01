@@ -96,11 +96,11 @@ impl TrustedWorkerIngressBinding {
         })
     }
 
-    pub(crate) fn worker_id(&self) -> &str { &self.worker_id }
-    pub(crate) fn session_id(&self) -> &str { &self.session_id }
-    pub(crate) fn generation(&self) -> u64 { self.generation }
-    pub(crate) fn epoch(&self) -> u64 { self.epoch }
-    pub(crate) fn process_identity(&self) -> &ProcessIdentity { &self.process_identity }
+    pub fn worker_id(&self) -> &str { &self.worker_id }
+    pub fn session_id(&self) -> &str { &self.session_id }
+    pub fn generation(&self) -> u64 { self.generation }
+    pub fn epoch(&self) -> u64 { self.epoch }
+    pub fn process_identity(&self) -> &ProcessIdentity { &self.process_identity }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
