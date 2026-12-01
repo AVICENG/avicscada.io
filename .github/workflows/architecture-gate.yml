@@ -228,14 +228,14 @@ jobs:
           # Heuristic source scan only: match filesystem APIs as identifiers, not
           # substrings (e.g. avic_knx_tunnel_open is a network operation).
           forbidden_worker_storage_patterns = [
-              re.compile(r"\\bsqlite3_open\\s*\\("),
-              re.compile(r"\\bfopen\\s*\\("),
-              re.compile(r"(?<![A-Za-z0-9_])open\\s*\\("),
-              re.compile(r"\\bfreopen\\s*\\("),
-              re.compile(r"\\bwal_path\\b"),
-              re.compile(r"\\bspool_path\\b"),
-              re.compile(r"telemetry\\.wal"),
-              re.compile(r"event\\.wal"),
+              re.compile(r"\bsqlite3_open\s*\("),
+              re.compile(r"\bfopen\s*\("),
+              re.compile(r"(?<![A-Za-z0-9_])open\s*\("),
+              re.compile(r"\bfreopen\s*\("),
+              re.compile(r"\bwal_path\b"),
+              re.compile(r"\bspool_path\b"),
+              re.compile(r"telemetry\.wal"),
+              re.compile(r"event\.wal"),
           ]
           for worker_root in worker_roots:
               if not worker_root.is_dir():
