@@ -458,6 +458,43 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_named_pipe_epoch_connector_rejects_unallowlisted_server_before_request() {
+        use super::windows_named_pipe::WindowsNamedPipeEpochConnector;
+        use crate::host_control_named_pipe::{NamedPipeHostControlConfig, NamedPipeHostControlServer};
+        use crate::host_control_runtime::HostControlRuntime;
+        use std::sync::atomic::AtomicBool;
+        use std::thread;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let sid = crate::station_control_named_pipe::current_process_sid().unwrap();
+        let rejected_sid = if sid.eq_ignore_ascii_case("S-1-5-18") { "S-1-5-19" } else { "S-1-5-18" };
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let pipe_name = format!(r"\\.\pipe\avic-runtime-host-epoch-test-{nonce}");
+        let server = NamedPipeHostControlServer::bind(NamedPipeHostControlConfig {
+            pipe_name: pipe_name.clone(),
+            host_sid: sid.clone(),
+            allowed_client_sids: vec![sid],
+            connection_workers: 1,
+            request_timeout: Duration::from_secs(2),
+        }).unwrap();
+        let host = HostControlRuntime::start(|| Ok(crate::WorkerSupervisor::new())).unwrap();
+        let shutdown = std::sync::Arc::new(AtomicBool::new(false));
+        let server_shutdown = std::sync::Arc::clone(&shutdown);
+        let client = host.client();
+        let server_thread = thread::spawn(move || server.run(client, server_shutdown).unwrap());
+
+        let connector = WindowsNamedPipeEpochConnector::new(&pipe_name, vec![rejected_sid.into()]).unwrap();
+        let source = SupervisorEpochRpcSource::new(connector, Duration::from_secs(2)).unwrap();
+        let error = source.current_epoch().err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+
+        shutdown.store(true, Ordering::Release);
+        server_thread.join().unwrap();
+        drop(host);
+    }
+
     #[test]
     fn rejects_invalid_timeout() {
         assert!(SupervisorEpochRpcSource::new(
