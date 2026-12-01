@@ -179,7 +179,10 @@ jobs:
           mqtt_runtime_adr = mqtt_runtime_adr_path.read_text(encoding="utf-8")
           mqtt_ci = mqtt_ci_path.read_text(encoding="utf-8")
           mqtt_tests = mqtt_tests_path.read_text(encoding="utf-8")
-          mqtt_required_markers = ["MQTTAsync", "EVENT_CAP", "QUEUE_BYTES_CAP", "MAX_PAYLOAD", "enqueue_event", "on_message", "MQTTAsync_setCallbacks", "MQTTCLIENT_PERSISTENCE_NONE", "tls_ca_file", "MQTT_SSL_VERSION_TLS_1_2", "enableServerCertAuth", "verify=1", "ssl://"]
+          mqtt_required_markers = ["MQTTAsync", "EVENT_CAP", "QUEUE_BYTES_CAP", "MAX_PAYLOAD", "enqueue_event", "on_message", "MQTTAsync_setCallbacks", "MQTTCLIENT_PERSISTENCE_NONE", "tls_ca_file", "absolute_ca_path", "MQTTAsync_SSLOptions_initializer", "MQTT_SSL_VERSION_TLS_1_2", "enableServerCertAuth", "verify=1", "ssl://"]
+          if "tcp://" in mqtt_main:
+              print("MQTT C Worker must not contain a plaintext TCP transport fallback")
+              sys.exit(1)
           missing_mqtt_markers = [item for item in mqtt_required_markers if item not in mqtt_main]
           if missing_mqtt_markers:
               print("MQTT C Worker is missing async callback isolation/bounded queue or explicit prototype persistence/TLS markers:")
