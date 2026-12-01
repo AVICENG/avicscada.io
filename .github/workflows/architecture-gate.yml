@@ -743,10 +743,13 @@ jobs:
               if token not in pipe_text + host_text: missing_runtime_source.append(f"Windows process identity verification missing: {token}")
           for test_name in ["rejects_registry_reparse_point", "rejects_registry_owner_sid_mismatch", "rejects_unprotected_registry_dacl", "rejects_inherited_worker_write_ace", "rejects_effective_worker_write_access", "rejects_executable_replacement_between_verify_and_launch", "rejects_named_pipe_pid_reuse", "rejects_named_pipe_process_start_token_mismatch", "rejects_named_pipe_executable_hash_mismatch"]:
               if test_name not in registry_text + pipe_text: missing_runtime_source.append(f"Windows identity/ACL negative test missing: {test_name}")
-          for token in ["WorkerStopRequest", "WorkerStopAck", "stop_correlation_id", "stop_grace_deadline", "await_stop_ack(", "validate_stop_ack_identity(", "force_terminate_after_deadline(", "confirm_process_reaped("]:
-              if token not in supervisor_text + host_text: missing_runtime_source.append(f"Supervisor STOP/ACK protocol missing: {token}")
-          for test_name in ["rejects_stop_ack_wrong_correlation", "rejects_stop_ack_wrong_worker", "rejects_stop_ack_wrong_process_identity", "rejects_stale_stop_ack_after_restart", "forces_termination_after_stop_deadline", "does_not_force_terminate_before_stop_deadline", "reaps_original_process_identity_before_release", "stop_ack_lost_uses_bounded_termination"]:
-              if test_name not in supervisor_text + host_text: missing_runtime_source.append(f"Supervisor STOP/ACK fault-injection test missing: {test_name}")
+          stop_contract_text = (runtime_src / "worker_stop.rs").read_text(encoding="utf-8", errors="replace")
+          for token in ["pub mod worker_stop;", "StopAckExpectation", "build_stop_request(", "stop_version", "lifecycle_attempt_id", "pub fn validate("]:
+              if token not in supervisor_text + stop_contract_text: missing_runtime_source.append(f"Shared STOP v1 contract missing: {token}")
+          for token in ["stop_grace_deadline", "await_stop_ack(", "validate_stop_ack_identity(", "force_terminate_after_deadline(", "confirm_process_reaped("]:
+              if token not in supervisor_text + host_text: missing_runtime_source.append(f"Supervisor STOP/ACK lifecycle missing: {token}")
+          for test_name in ["stop_request_builder_binds_request_correlation_and_lifecycle_attempt_separately", "stop_request_builder_rejects_invalid_ids_generation_sequence_and_timestamp", "stop_ack_accepts_only_exact_worker_generation_correlation_and_attempt", "stop_ack_rejects_wrong_correlation_and_generation", "stop_ack_rejects_cross_station_or_driver_scope", "stop_ack_rejects_wrong_worker_kind_version_and_attempt_replay", "rejects_stop_ack_wrong_correlation", "rejects_stop_ack_wrong_worker", "rejects_stop_ack_wrong_process_identity", "rejects_stale_stop_ack_after_restart", "forces_termination_after_stop_deadline", "does_not_force_terminate_before_stop_deadline", "reaps_original_process_identity_before_release", "stop_ack_lost_uses_bounded_termination"]:
+              if test_name not in supervisor_text + stop_contract_text: missing_runtime_source.append(f"STOP v1 negative/fault-injection test missing: {test_name}")
           stop_start = supervisor_text.find("pub fn stop(&mut self, id:")
           if stop_start < 0:
               missing_runtime_source.append("lib.rs: Worker stop() implementation not found")
@@ -759,13 +762,24 @@ jobs:
                       if depth == 0: stop_end = index + 1; break
               stop_body = supervisor_text[brace_start:stop_end] if stop_end > brace_start else ""
               ack_pos = stop_body.find("await_stop_ack(")
+              request_pos = stop_body.find("build_stop_request(")
               deadline_pos = stop_body.find("force_terminate_after_deadline(")
               force_pos = stop_body.find("worker.force_stop(")
               kill_positions = [p for p in (stop_body.find(".terminate("), stop_body.find(".kill(")) if p >= 0]
-              if ack_pos < 0 or deadline_pos < ack_pos or force_pos < deadline_pos or any(p < ack_pos for p in kill_positions):
+              if request_pos < 0 or ack_pos < request_pos or deadline_pos < ack_pos or force_pos < deadline_pos or any(p < ack_pos for p in kill_positions):
                   missing_runtime_source.append("lib.rs: stop() must await correlated STOP_ACK, honor monotonic grace deadline, then force-stop/reap")
               if "STOP_GRACE_TIMEOUT" not in supervisor_text or "wait_for_process_exit_until(" not in supervisor_text:
                   missing_runtime_source.append("lib.rs: STOP must use a bounded monotonic grace period and await process exit")
+          snmp_worker_root = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker")
+          snmp_main = (snmp_worker_root / "src/main.c").read_text(encoding="utf-8", errors="replace")
+          snmp_smoke_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py")
+          snmp_smoke = snmp_smoke_path.read_text(encoding="utf-8", errors="replace")
+          snmp_ipc_markers = ['"message_id"', '"correlation_id"', '"sent_at"', 'IPC_FIELDS 14u', 'valid_utc_timestamp', 'scope_matches', 'outgoing_sequence', 'exact_stop_payload', '"stop_ack"', '"lifecycle_attempt_id"']
+          for marker in snmp_ipc_markers:
+              if marker not in snmp_main: missing_runtime_source.append(f"SNMP C Worker missing shared IPC v1/STOP marker: {marker}")
+          for marker in ['set(response) != required', 'response["correlation_id"]', '"stop_ack"', 'verify_invalid_stop', 'verify_fence']:
+              if marker not in snmp_smoke: missing_runtime_source.append(f"SNMP C Worker smoke missing STOP/fencing marker: {marker}")
+
           # Every protocol C Worker must implement the same correlated shutdown response.
           worker_main_paths = [
               "native-workers/c-worker/src/main.c",
@@ -780,11 +794,13 @@ jobs:
                   missing_runtime_source.append(f"{relative}: required C Worker source is missing")
                   continue
               main_text = main_path.read_text(encoding="utf-8", errors="replace")
-              for token in ['"shutdown"', '"STOPPED"', '"shutdown"', '"message_id"', '"sequence"', '"correlation_id"']:
+              for token in ['"stop"', '"stop_ack"', '"stop_version"', '"lifecycle_attempt_id"', '"message_id"', '"sequence"', '"correlation_id"', '"sent_at"']:
                   if token not in main_text:
-                      missing_runtime_source.append(f"{relative}: missing correlated shutdown IPC field/handler {token}")
-              if "STOPPED" in main_text and '"shutdown"' in main_text and "correlation_id" not in main_text:
-                  missing_runtime_source.append(f"{relative}: STOPPED response is not correlated to the request")
+                      missing_runtime_source.append(f"{relative}: missing shared STOP v1 IPC field/handler {token}")
+              if relative.endswith("knx-c-worker/src/main.c"):
+                  for forbidden in ['"artifact_id"', '"session_id"', '"epoch"', '"control_revision"']:
+                      if forbidden in main_text:
+                          missing_runtime_source.append(f"{relative}: Worker must not choose or echo trusted binding field {forbidden}")
 
           for phrase in ["Windows process identity: verified handle, creation time and executable digest", "Windows registry ACL: owner SID, protected DACL, inherited ACE and effective access", "Windows reparse/TOCTOU: inspect and hash the same verified object used for launch", "Worker STOP/ACK: correlation, same process identity and bounded grace deadline", "Forced termination: only after deadline, followed by confirmed process reap", "Windows identity/ACL and STOP/ACK negative/fault-injection tests"]:
               lines = [line.strip() for line in body.splitlines() if phrase in line]
