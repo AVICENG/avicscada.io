@@ -409,3 +409,41 @@ def test_mqtt_paho_c_worker_mosquitto_to_point_runtime(tmp_path):
         if broker.poll() is None:
             broker.terminate()
             broker.wait(timeout=5)
+
+
+
+@pytest.mark.skipif(
+    os.environ.get("AVIC_MQTT_C_BROKER_TEST") != "1",
+    reason="MQTT TLS hostname verification is enabled only in native integration jobs",
+)
+def test_mqtt_paho_c_worker_rejects_tls_hostname_mismatch(tmp_path):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    ca_file, cert_file, key_file = _make_tls_material(tmp_path)
+    broker = _start_local_mosquitto(tmp_path, port, ca_file, cert_file, key_file)
+    worker = NativeDriverWorker(
+        [str(_worker())], installation_id="install-mqtt-hostname",
+        project_id="project-mqtt-hostname", station_id="station-mqtt-hostname",
+        driver_instance_id="driver-mqtt-hostname", generation=1, timeout_seconds=5,
+    )
+    try:
+        worker.start({
+            "protocol": "mqtt", "host": "127.0.0.1", "port": port,
+            "keepalive": 30, "client_id": f"avic-ci-{uuid4().hex[:12]}",
+            "mqtt_version": "3.1.1", "tls_ca_file": str(ca_file),
+            "bindings": [{
+                "point_id": "point-hostname", "topic": "avic/ci/hostname",
+                "qos": 1, "payload_format": "json", "value_path": "value",
+                "scale": 1.0, "offset": 0.0,
+            }],
+        })
+        time.sleep(2)
+        status = worker._request("get_status", {})
+        assert status.kind == "status"
+        assert status.payload["connected"] is False, "TLS hostname mismatch must fail closed"
+    finally:
+        worker.close()
+        if broker.poll() is None:
+            broker.terminate()
+            broker.wait(timeout=5)
