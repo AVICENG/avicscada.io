@@ -276,7 +276,7 @@ jobs:
               "Supervisor → Station Runtime control dispatch",
               "`ControlMessageReplayGuard` отделяет classify от commit",
               "После успешного process reap хранится bounded terminal tombstone",
-              "`apply_supervisor_control_frame_with_reply` выпускает коррелированный HMAC-защищённый response",
+              "`apply_supervisor_control_frame_with_reply` применяет входной lifecycle frame и выпускает коррелированный HMAC-защищённый response",
               "независимой outbound sequence",
               "`WORKER_READY_ACCEPTED`",
               "in-process Runtime API",
