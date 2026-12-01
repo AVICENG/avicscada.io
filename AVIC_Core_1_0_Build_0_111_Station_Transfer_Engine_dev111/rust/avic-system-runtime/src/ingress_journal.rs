@@ -529,7 +529,7 @@ pub fn scan_ingress_journal(
             .and_then(|value| value.checked_add(session_len))
             .and_then(|value| value.checked_add(payload_len))
             .and_then(|value| value.checked_add(INGRESS_JOURNAL_DIGEST_SIZE))
-            .ok_or_else(|| IngressJournalScanError::CorruptRecord {
+            .ok_or(IngressJournalScanError::CorruptRecord {
                 offset,
                 reason: IngressJournalCodecError::LengthOverflow,
             })?;
