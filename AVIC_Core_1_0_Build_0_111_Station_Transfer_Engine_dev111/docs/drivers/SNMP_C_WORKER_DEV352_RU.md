@@ -127,3 +127,16 @@ POSIX EINTR больше не маскируется под timeout: exchange в
 **Ограничение:** шлюз ещё не подключён к polling task — production task по-прежнему отсутствует. В будущем transport task обязан передавать сохранённый native error в этот API, а не вызывать `avic_snmp_retry_plan()` напрямую и не выбирать retry class самостоятельно. Сам planner остаётся низкоуровневой математической функцией; Architecture Gate запрещает считать отдельный planner доказательством корректного error/retry policy.
 
 **Статус:** IMPLEMENTED / CI-PENDING. До прохождения Linux, Windows, sanitizer и Architecture Gate на одном точном HEAD результат не считается проверенным.
+
+
+## DEV369A — c-ares dependency pin and cross-platform CMake integration
+
+Перед реализацией resolver закреплена upstream-зависимость c-ares:
+- release: `1.34.9` (security release от 19 октября 2026);
+- source artifact: официальный GitHub release archive `c-ares-1.34.9.tar.gz`;
+- SHA-256: `9364b70a12eb59a06830fb488d9357f90100dff0d98b23ea3593a183d43e6f2f`;
+- lock-файл: `deps/c-ares.lock.cmake`; CMake FetchContent проверяет `URL_HASH SHA256` до сборки;
+- сборка только static (`CARES_STATIC=ON`, `CARES_SHARED=OFF`), без upstream tools/tests/install; thread-safety включён;
+- SNMP UDP transport транзитивно линкуется с `c-ares::cares`, Windows/Linux используют один и тот же pinned source и target contract.
+
+CMake linkage пока является dependency integration, а не заменой синхронного `getaddrinfo()`: production resolver API, event-loop ownership, cancellation lifetime и Generation/Epoch fencing ещё не реализованы. FetchContent требует доступ к GitHub release URL на configure time; CI должен проверить реальное извлечение архива, SHA-256, сборку и link на Ubuntu и Windows. До exact-head CI PASS статус только IMPLEMENTED / CI-PENDING.

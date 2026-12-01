@@ -394,6 +394,22 @@ jobs:
           if "snmp-error-retry-gate" not in snmp_udp_cmake or "avic-snmp-retry-gate" not in snmp_udp_cmake:
               print("SNMP error-to-retry gate must be a separately compiled CTest target")
               sys.exit(1)
+          snmp_cares_lock_path = snmp_worker_root / "deps/c-ares.lock.cmake"
+          if not snmp_cares_lock_path.is_file():
+              print("SNMP resolver dependency lock is missing")
+              sys.exit(1)
+          snmp_cares_lock = snmp_cares_lock_path.read_text(encoding="utf-8")
+          for marker in ["1.34.9", "9364b70a12eb59a06830fb488d9357f90100dff0d98b23ea3593a183d43e6f2f", "c-ares-1.34.9.tar.gz"]:
+              if marker not in snmp_cares_lock:
+                  print(f"SNMP c-ares dependency lock is missing pinned release/digest marker: {marker}")
+                  sys.exit(1)
+          for marker in ["FetchContent_Declare(avic_cares", "URL_HASH SHA256=${AVIC_CARES_SHA256}", "FetchContent_MakeAvailable(avic_cares)", "CARES_STATIC ON", "CARES_SHARED OFF", "c-ares::cares"]:
+              if marker not in snmp_udp_cmake:
+                  print(f"SNMP CMake does not enforce pinned static c-ares linkage: {marker}")
+                  sys.exit(1)
+          if "getaddrinfo()" not in Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/drivers/SNMP_C_WORKER_DEV352_RU.md").read_text(encoding="utf-8"):
+              print("SNMP docs must explicitly state that synchronous getaddrinfo remains until resolver migration")
+              sys.exit(1)
           snmp_error_policy_test = (snmp_worker_root / "tests/test_snmp_error_policy.c").read_text(encoding="utf-8")
           for marker in ["AVIC_SNMP_ERROR_RETRYABLE", "AVIC_SNMP_ERROR_TERMINAL", "AVIC_SNMP_ERROR_UNKNOWN", "last_native_error", "classify_error"]:
               if marker not in snmp_udp + (snmp_worker_root / "src/snmp_udp.h").read_text(encoding="utf-8"):
