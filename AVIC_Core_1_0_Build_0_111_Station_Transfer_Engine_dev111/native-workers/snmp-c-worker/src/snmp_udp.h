@@ -1,0 +1,26 @@
+#ifndef AVIC_SNMP_UDP_H
+#define AVIC_SNMP_UDP_H
+#include <stddef.h>
+#include <stdint.h>
+#define AVIC_SNMP_UDP_MAX_DATAGRAM 65507u
+typedef enum {
+    AVIC_SNMP_UDP_OK = 0,
+    AVIC_SNMP_UDP_INVALID_ARGUMENT,
+    AVIC_SNMP_UDP_RESOLVE_FAILED,
+    AVIC_SNMP_UDP_SOCKET_FAILED,
+    AVIC_SNMP_UDP_TIMEOUT,
+    AVIC_SNMP_UDP_IO_ERROR,
+    AVIC_SNMP_UDP_LIMIT_EXCEEDED
+} avic_snmp_udp_status;
+typedef struct { intptr_t native_socket; int open; } avic_snmp_udp;
+avic_snmp_udp_status avic_snmp_udp_open(avic_snmp_udp *transport,
+                                        const char *host, uint16_t port,
+                                        uint32_t timeout_ms);
+avic_snmp_udp_status avic_snmp_udp_exchange(avic_snmp_udp *transport,
+                                             const uint8_t *request,
+                                             size_t request_length,
+                                             uint8_t *response,
+                                             size_t response_capacity,
+                                             size_t *response_length);
+void avic_snmp_udp_close(avic_snmp_udp *transport);
+#endif
