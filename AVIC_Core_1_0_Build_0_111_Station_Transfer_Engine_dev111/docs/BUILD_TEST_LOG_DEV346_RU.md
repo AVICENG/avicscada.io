@@ -616,3 +616,9 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 ### CI status
 - New branch HEAD: code commit `e21476e65962a6acf3cbd287b357b39e6c458d37`.
 - Exact-head Rust Linux/Windows, formatting, Clippy and full AVIC Core CI: pending; no PASS claimed until GitHub Actions completes.
+
+
+### DEV348A CI correction — 01.12.2026
+- Initial exact-head AVIC Core CI detected only `cargo fmt --check` formatting differences in `worker_session.rs`; unit tests and Clippy were skipped by that job.
+- Applied the exact rustfmt layout requested by CI in commit `16601b96ddc457819ed4da115828388e0009fc89`.
+- New branch HEAD is expected to trigger a fresh complete CI matrix. Results for the earlier HEAD are not used as acceptance evidence for the corrected HEAD.
