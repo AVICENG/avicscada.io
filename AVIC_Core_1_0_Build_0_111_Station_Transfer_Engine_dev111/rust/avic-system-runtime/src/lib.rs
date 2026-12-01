@@ -1157,6 +1157,7 @@ impl ManagedWorker {
                 self.started = false;
                 self.stderr_tail = io.stderr_tail;
                 self.last_exit = None;
+                self.last_stop_outcome = None;
                 self.next_restart_at = None;
                 self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
                 Ok(Some(WatchdogAction::ProcessSpawned))
