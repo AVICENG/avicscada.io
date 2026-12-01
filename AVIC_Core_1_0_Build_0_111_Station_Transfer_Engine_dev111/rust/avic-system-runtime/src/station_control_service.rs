@@ -4,11 +4,14 @@
 //! StationRuntime lifecycle/control-frame application and never starts/stops C
 //! Workers, proxies telemetry, or accepts physical command payloads.
 
-use crate::control_protocol::MAX_CONTROL_FRAME_BYTES;
+use crate::control_protocol::{
+    read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
+    MAX_CONTROL_FRAME_BYTES,
+};
 use crate::station_runtime::{
     RuntimeControlError, RuntimeControlOutcome, StationRuntime, StationRuntimeState,
 };
-use std::io;
+use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -81,6 +84,19 @@ impl StationRuntimeControlClient {
     /// policy consumers. Do not construct independent time origins per subsystem.
     pub fn monotonic_clock(&self) -> StationMonotonicClock {
         self.clock.clone()
+    }
+
+    /// Route directly from the frame's untrusted session hint. Authentication
+    /// and full identity binding still happen inside StationRuntime before any
+    /// state change; the original bytes are preserved for MAC verification.
+    pub fn submit_frame(
+        &self,
+        frame: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<(RuntimeControlOutcome, Vec<u8>), StationControlServiceError> {
+        let session_id = ControlEnvelope::peek_session_id(&frame)
+            .map_err(|_| StationControlServiceError::InvalidFrame)?;
+        self.submit(session_id, frame, timeout)
     }
 
     /// Submit one candidate frame to the single Runtime owner. A timed-out
@@ -170,6 +186,41 @@ impl Drop for StationRuntimeControlService {
             let _ = join.join();
         }
     }
+}
+
+/// Serve exactly one AVCS frame over an already peer-authenticated stream.
+/// Platform adapters must wrap the stream in an absolute-deadline I/O adapter;
+/// this function bounds frame length, owner-queue admission and response size.
+pub fn serve_one_control_stream<S: Read + Write>(
+    stream: &mut S,
+    client: &StationRuntimeControlClient,
+    timeout: Duration,
+) -> io::Result<()> {
+    let frame = match read_control_stream_frame(stream)? {
+        Some(frame) => frame,
+        None => return Ok(()),
+    };
+    let (_, reply) = client
+        .submit_frame(frame, timeout)
+        .map_err(|error| match error {
+            StationControlServiceError::InvalidFrame => {
+                io::Error::new(io::ErrorKind::InvalidData, "invalid AVCS control frame")
+            }
+            StationControlServiceError::QueueFull => {
+                io::Error::new(io::ErrorKind::WouldBlock, "Station Runtime control queue is full")
+            }
+            StationControlServiceError::Stopped => {
+                io::Error::new(io::ErrorKind::BrokenPipe, "Station Runtime control owner stopped")
+            }
+            StationControlServiceError::Timeout => {
+                io::Error::new(io::ErrorKind::TimedOut, "Station Runtime control request timed out")
+            }
+            StationControlServiceError::Runtime(_) => {
+                io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime rejected control frame")
+            }
+        })?;
+    write_control_stream_frame(stream, &reply)?;
+    stream.flush()
 }
 
 fn run_owner(
@@ -301,7 +352,8 @@ mod tests {
             .register_control_session_key(signing_key, &context, [0x55; 32])
             .unwrap();
         runtime.start().unwrap();
-        let service = StationRuntimeControlService::start(runtime).unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
         let client = service.client();
 
         assert_eq!(
