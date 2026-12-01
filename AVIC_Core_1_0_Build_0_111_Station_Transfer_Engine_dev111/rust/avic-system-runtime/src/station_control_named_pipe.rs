@@ -53,7 +53,7 @@ const PIPE_BUFFER_BYTES: u32 = (64 * 1024) + 4;
 const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Clone, Debug)]
-pub struct NamedPipeStationControlConfig {
+pub struct StationControlNamedPipeConfig {
     /// Local named-pipe path; remote UNC paths are rejected.
     pub pipe_name: String,
     /// SID of the Station Runtime service account, granted access to the pipe object.
@@ -66,7 +66,7 @@ pub struct NamedPipeStationControlConfig {
     pub request_timeout: Duration,
 }
 
-impl NamedPipeStationControlConfig {
+impl StationControlNamedPipeConfig {
     fn validate(&self) -> io::Result<()> {
         const PREFIX: &str = r"\\.\pipe\avic-station-control-";
         let suffix = self.pipe_name.strip_prefix(PREFIX).ok_or_else(|| {
@@ -131,15 +131,15 @@ fn valid_sid(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
-pub struct NamedPipeStationControlServer {
+pub struct StationControlNamedPipeServer {
     first_instance: Option<OwnedHandle>,
-    config: NamedPipeStationControlConfig,
+    config: StationControlNamedPipeConfig,
 }
 
-impl NamedPipeStationControlServer {
+impl StationControlNamedPipeServer {
     /// Reserve the first pipe instance. FILE_FLAG_FIRST_PIPE_INSTANCE prevents
     /// another process from pre-creating the same pipe name.
-    pub fn bind(config: NamedPipeStationControlConfig) -> io::Result<Self> {
+    pub fn bind(config: StationControlNamedPipeConfig) -> io::Result<Self> {
         config.validate()?;
         let actual_host_sid = current_process_sid()?;
         if !actual_host_sid.eq_ignore_ascii_case(&config.host_sid) {
@@ -248,7 +248,7 @@ fn create_event() -> io::Result<OwnedHandle> {
 }
 
 fn create_pipe_instance(
-    config: &NamedPipeStationControlConfig,
+    config: &StationControlNamedPipeConfig,
     first_instance: bool,
 ) -> io::Result<OwnedHandle> {
     let pipe_name: Vec<u16> = config.pipe_name.encode_utf16().chain(Some(0)).collect();
@@ -301,7 +301,7 @@ fn create_pipe_instance(
 
 fn connection_worker(
     pipe: OwnedHandle,
-    config: NamedPipeStationControlConfig,
+    config: StationControlNamedPipeConfig,
     client: StationRuntimeControlClient,
     shutdown_event: HANDLE,
     shutdown: &AtomicBool,
@@ -702,7 +702,10 @@ mod tests {
     use super::*;
     use std::fs::File;
 
-    fn config(pipe_name: String, allowed_client_sids: Vec<String>) -> StationControlNamedPipeConfig {
+    fn config(
+        pipe_name: String,
+        allowed_client_sids: Vec<String>,
+    ) -> StationControlNamedPipeConfig {
         let sid = current_process_sid().unwrap();
         StationControlNamedPipeConfig {
             pipe_name,
@@ -798,7 +801,8 @@ mod tests {
             &[0x22; 32],
         )
         .unwrap();
-        let mut runtime = StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        let mut runtime =
+            StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
         runtime
             .register_control_session_key(key, &context, [0x55; 32])
             .unwrap();
