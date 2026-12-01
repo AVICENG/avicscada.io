@@ -723,7 +723,10 @@ impl StationRuntime {
                 .revoked_control_tombstones
                 .get(session_id)
                 .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
-            Ok(response.encode_authenticated(&tombstone.key, SessionDirection::RuntimeToSupervisor)?)
+            Ok(response.encode_authenticated(
+                &tombstone.key,
+                SessionDirection::RuntimeToSupervisor,
+            )?)
         }
     }
 
