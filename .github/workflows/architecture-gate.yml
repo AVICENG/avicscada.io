@@ -86,6 +86,14 @@ jobs:
               "Single writer per journal",
               "File::sync_all()",
               "Store POISONED",
+              "DEV360 — стабильная Event Identity для всех C Workers",
+              "source_id",
+              "point_id",
+              "event_identity",
+              "DedupCapacityExhausted",
+              "Generation/session/worker_id применяются до дедупликации как fencing/admission",
+              "SNMP Trap/Inform",
+              "MQTT: broker packet identifier",
           ]:
               if marker not in event_journal_format:
                   print(f"DEV358 event journal format is missing required marker: {marker}")
