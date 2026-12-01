@@ -685,7 +685,10 @@ mod tests {
         while !Path::new(&release).exists() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(Path::new(&release).exists(), "parent did not release WAL lock child");
+        assert!(
+            Path::new(&release).exists(),
+            "parent did not release WAL lock child"
+        );
     }
 
     #[test]
