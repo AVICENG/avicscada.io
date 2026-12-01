@@ -76,7 +76,7 @@ def main() -> int:
                         ack_sequences.append(body[2])
                 elif service == 0x0207:
                     response_body = bytes([7, 0])
-                    response = b"\\x06\\x10\\x02\\x08" + struct.pack(">H", 8) + response_body
+                    response = b"\x06\x10\x02\x08" + struct.pack(">H", 8) + response_body
                     server.sendto(response, peer)
                 elif service == 0x0209:
                     response_body = bytes([7, 0])
@@ -142,7 +142,7 @@ def main() -> int:
 
         # Preserve a telegram that arrives while connection-state keepalive is in flight.
         body_next = bytes([4, 7, 1, 0]) + cemi
-        packet_next = b"\\x06\\x10\\x04\\x20" + struct.pack(">H", 6 + len(body_next)) + body_next
+        packet_next = b"\x06\x10\x04\x20" + struct.pack(">H", 6 + len(body_next)) + body_next
         server.sendto(packet_next, client_endpoint["value"])
         keepalive = exchange(process, 6, "keepalive", {"timeout_ms": 1000}, scope)
         if keepalive.get("kind") != "keepalive_ack":
