@@ -115,6 +115,7 @@ mod linux_tests {
     use crate::station_control_uds::{
         StationControlUdsConfig, StationUdsPeerCredentials,
     };
+    use std::os::unix::fs::PermissionsExt;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -128,6 +129,7 @@ mod linux_tests {
             std::process::id()
         ));
         std::fs::create_dir_all(&directory).unwrap();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
         let uid = unsafe { libc::geteuid() };
         let gid = unsafe { libc::getegid() };
         let config = StationControlUdsConfig {
