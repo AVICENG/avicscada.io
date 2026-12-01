@@ -4657,6 +4657,7 @@ sys.stdout.buffer.flush()
         assert!(worker.quarantined_spawn.is_none());
         assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Backoff);
         assert!(worker.next_restart_at.is_some());
+        supervisor.force_stop_for_test("restart-quarantine").unwrap();
     }
 
     #[test]
