@@ -326,6 +326,7 @@ struct WorkerStopRequest {
     worker_id: String,
     generation: u64,
     stop_correlation_id: String,
+    lifecycle_attempt_id: String,
     process_identity: ProcessIdentity,
     stop_grace_deadline: Instant,
 }
@@ -338,8 +339,8 @@ struct WorkerStopAck {
     worker_id: String,
     generation: u64,
     stop_correlation_id: Option<String>,
-    state: Option<String>,
-    shutdown: Option<bool>,
+    stop_version: Option<u64>,
+    lifecycle_attempt_id: Option<String>,
 }
 
 impl WorkerStopAck {
@@ -349,8 +350,8 @@ impl WorkerStopAck {
             worker_id: envelope.worker_id.clone(),
             generation: envelope.generation,
             stop_correlation_id: envelope.correlation_id.clone(),
-            state: envelope.payload.get("state").and_then(serde_json::Value::as_str).map(str::to_owned),
-            shutdown: envelope.payload.get("shutdown").and_then(serde_json::Value::as_bool),
+            stop_version: envelope.payload.get("stop_version").and_then(serde_json::Value::as_u64),
+            lifecycle_attempt_id: envelope.payload.get("lifecycle_attempt_id").and_then(serde_json::Value::as_str).map(str::to_owned),
         }
     }
 
@@ -359,12 +360,12 @@ impl WorkerStopAck {
         request: &WorkerStopRequest,
         observed_process_identity: &ProcessIdentity,
     ) -> bool {
-        self.kind == "status"
+        self.kind == "stop_ack"
             && self.worker_id == request.worker_id
             && self.generation == request.generation
             && self.stop_correlation_id.as_deref() == Some(request.stop_correlation_id.as_str())
-            && self.state.as_deref() == Some("STOPPED")
-            && self.shutdown == Some(true)
+            && self.stop_version == Some(1)
+            && self.lifecycle_attempt_id.as_deref() == Some(request.lifecycle_attempt_id.as_str())
             && observed_process_identity == &request.process_identity
     }
 }
@@ -1271,6 +1272,21 @@ impl ManagedWorker {
     }
 }
 
+fn random_uuid() -> Result<String, SupervisorError> {
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes).map_err(|error| {
+        SupervisorError::Ipc(format!("CSPRNG UUID generation failed: {error}"))
+    })?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Ok(format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5],
+        bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11],
+        bytes[12], bytes[13], bytes[14], bytes[15]
+    ))
+}
+
 fn deterministic_uuid(seed: &str) -> String {
     let digest = Sha256::digest(seed.as_bytes());
     let mut bytes = [0u8; 16];
@@ -1861,24 +1877,24 @@ impl WorkerSupervisor {
             let identity = process_identity.ok_or_else(|| {
                 SupervisorError::HandshakeRejected("READY Worker process identity is unavailable".to_owned())
             })?;
-            let stop_correlation_id = deterministic_uuid(&format!(
-                "worker-stop:{}:{}:{}:{}:{}:{}",
-                id, generation, sequence, identity.pid, identity.start_token, identity.executable_sha256
-            ));
+            let stop_correlation_id = random_uuid()?;
+            let lifecycle_attempt_id = random_uuid()?;
             let stop_request = WorkerStopRequest {
                 worker_id: scope.worker_id.clone(),
                 generation,
                 stop_correlation_id: stop_correlation_id.clone(),
+                lifecycle_attempt_id: lifecycle_attempt_id.clone(),
                 process_identity: identity.clone(),
                 stop_grace_deadline: deadline,
             };
             let envelope = serde_json::json!({
                 "contract":"avic.driver.ipc", "version":1, "message_id":stop_correlation_id,
-                "kind":"shutdown", "installation_id":scope.installation_id,
+                "kind":"stop", "installation_id":scope.installation_id,
                 "project_id":scope.project_id, "station_id":scope.station_id,
                 "driver_instance_id":scope.driver_instance_id, "worker_id":scope.worker_id,
                 "generation":generation, "sequence":sequence, "sent_at":utc_rfc3339_now(),
-                "correlation_id":null, "payload":{"shutdown_version":1}
+                "correlation_id":null,
+                "payload":{"stop_version":1,"lifecycle_attempt_id":lifecycle_attempt_id}
             });
             let body = serde_json::to_vec(&envelope).map_err(|error| {
                 SupervisorError::Ipc(format!("STOP request serialization failed: {error}"))
@@ -3779,16 +3795,17 @@ mod tests {
             worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
             generation: 9,
             stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+            lifecycle_attempt_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7".into(),
             process_identity: identity.clone(),
             stop_grace_deadline: Instant::now() + Duration::from_secs(1),
         };
         let ack = WorkerStopAck {
-            kind: "status".into(),
+            kind: "stop_ack".into(),
             worker_id: request.worker_id.clone(),
             generation: request.generation,
-            stop_correlation_id: Some("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7".into()),
-            state: Some("STOPPED".into()),
-            shutdown: Some(true),
+            stop_correlation_id: Some("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d8".into()),
+            stop_version: Some(1),
+            lifecycle_attempt_id: Some(request.lifecycle_attempt_id.clone()),
         };
         assert!(!ack.validate_stop_ack_identity(&request, &identity));
     }
@@ -3800,16 +3817,17 @@ mod tests {
             worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
             generation: 9,
             stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+            lifecycle_attempt_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7".into(),
             process_identity: identity.clone(),
             stop_grace_deadline: Instant::now() + Duration::from_secs(1),
         };
         let ack = WorkerStopAck {
-            kind: "status".into(),
+            kind: "stop_ack".into(),
             worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d8".into(),
             generation: request.generation,
             stop_correlation_id: Some(request.stop_correlation_id.clone()),
-            state: Some("STOPPED".into()),
-            shutdown: Some(true),
+            stop_version: Some(1),
+            lifecycle_attempt_id: Some(request.lifecycle_attempt_id.clone()),
         };
         assert!(!ack.validate_stop_ack_identity(&request, &identity));
     }
@@ -3821,16 +3839,17 @@ mod tests {
             worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
             generation: 9,
             stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+            lifecycle_attempt_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7".into(),
             process_identity: identity.clone(),
             stop_grace_deadline: Instant::now() + Duration::from_secs(1),
         };
         let ack = WorkerStopAck {
-            kind: "status".into(),
+            kind: "stop_ack".into(),
             worker_id: request.worker_id.clone(),
             generation: request.generation,
             stop_correlation_id: Some(request.stop_correlation_id.clone()),
-            state: Some("STOPPED".into()),
-            shutdown: Some(true),
+            stop_version: Some(1),
+            lifecycle_attempt_id: Some(request.lifecycle_attempt_id.clone()),
         };
         let replaced = ProcessIdentity { pid: 42, start_token: 8, executable_sha256: "a".repeat(64) };
         assert!(!ack.validate_stop_ack_identity(&request, &replaced));
@@ -3843,18 +3862,49 @@ mod tests {
             worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
             generation: 9,
             stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+            lifecycle_attempt_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7".into(),
             process_identity: identity.clone(),
             stop_grace_deadline: Instant::now() + Duration::from_secs(1),
         };
         let ack = WorkerStopAck {
-            kind: "status".into(),
+            kind: "stop_ack".into(),
             worker_id: request.worker_id.clone(),
             generation: request.generation + 1,
             stop_correlation_id: Some(request.stop_correlation_id.clone()),
-            state: Some("STOPPED".into()),
-            shutdown: Some(true),
+            stop_version: Some(1),
+            lifecycle_attempt_id: Some(request.lifecycle_attempt_id.clone()),
         };
         assert!(!ack.validate_stop_ack_identity(&request, &identity));
+    }
+
+    #[test]
+    fn rejects_stop_ack_wrong_kind_version_and_replayed_lifecycle_attempt() {
+        let identity = ProcessIdentity { pid: 42, start_token: 7, executable_sha256: "a".repeat(64) };
+        let request = WorkerStopRequest {
+            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+            generation: 9,
+            stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+            lifecycle_attempt_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7".into(),
+            process_identity: identity.clone(),
+            stop_grace_deadline: Instant::now() + Duration::from_secs(1),
+        };
+        let base = WorkerStopAck {
+            kind: "stop_ack".into(),
+            worker_id: request.worker_id.clone(),
+            generation: request.generation,
+            stop_correlation_id: Some(request.stop_correlation_id.clone()),
+            stop_version: Some(1),
+            lifecycle_attempt_id: Some(request.lifecycle_attempt_id.clone()),
+        };
+        let mut wrong_kind = base.clone();
+        wrong_kind.kind = "status".into();
+        assert!(!wrong_kind.validate_stop_ack_identity(&request, &identity));
+        let mut wrong_version = base.clone();
+        wrong_version.stop_version = Some(2);
+        assert!(!wrong_version.validate_stop_ack_identity(&request, &identity));
+        let mut replayed_attempt = base;
+        replayed_attempt.lifecycle_attempt_id = Some("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d9".into());
+        assert!(!replayed_attempt.validate_stop_ack_identity(&request, &identity));
     }
 
     #[test]
