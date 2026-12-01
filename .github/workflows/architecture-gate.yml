@@ -655,6 +655,7 @@ jobs:
                   "if is_correlated_response",
                   "supervisor_stop_waits_for_exact_correlated_ack_and_process_reap",
                   "supervisor_stop_rejects_mismatched_lifecycle_attempt_and_records_forced_outcome",
+                  "started.elapsed() >= DEFAULT_STOP_GRACE",
               ],
               "worker_stop.rs": [
                   "pub struct StopAckExpectation",
