@@ -84,6 +84,10 @@ pub const MAX_IPC_FRAME_BYTES: usize = 1024 * 1024;
 
 /// Read one length-prefixed IPC body. The four-byte prefix is unsigned
 /// big-endian; the body is UTF-8 JSON validated by the Python Core contract.
+fn same_process_identity(expected: &ProcessIdentity, observed: &ProcessIdentity) -> bool {
+    expected == observed
+}
+
 pub fn read_ipc_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
     let mut header = [0u8; 4];
     let mut received = 0usize;
@@ -1878,7 +1882,7 @@ impl WorkerSupervisor {
                                     Some(_) => expected_process_identity.pid == worker.child.id(),
                                     None => worker.child.process_identity()
                                         .map(|observed| {
-                                            observed == expected_process_identity
+                                            same_process_identity(&expected_process_identity, &observed)
                                                 && process_host::verify_process_identity(&observed).unwrap_or(false)
                                         })
                                         .unwrap_or(false),
@@ -3847,5 +3851,27 @@ sys.stdout.buffer.flush()
             StartupPhase::Complete
         );
         supervisor.force_stop_for_test("staged-startup").unwrap();
+    }    #[test]
+    fn stop_ack_rejects_wrong_process_identity() {
+        let expected = ProcessIdentity {
+            pid: 42,
+            start_token: 7,
+            executable_sha256: "a".repeat(64),
+        };
+        let reused_pid = ProcessIdentity {
+            pid: 42,
+            start_token: 8,
+            executable_sha256: "a".repeat(64),
+        };
+        let replaced_image = ProcessIdentity {
+            pid: 42,
+            start_token: 7,
+            executable_sha256: "b".repeat(64),
+        };
+        assert!(!same_process_identity(&expected, &reused_pid));
+        assert!(!same_process_identity(&expected, &replaced_image));
+        assert!(same_process_identity(&expected, &expected));
     }
+
+
 }
