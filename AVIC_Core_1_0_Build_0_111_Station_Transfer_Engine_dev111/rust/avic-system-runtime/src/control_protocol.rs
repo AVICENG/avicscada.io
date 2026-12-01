@@ -5,6 +5,7 @@
 //! message to ControlBindingRegistry. It never starts processes or admits telemetry.
 
 use crate::session_auth::SessionKeyMaterial;
+use std::io::{self, Read, Write};
 
 pub const CONTROL_PROTOCOL_VERSION: u16 = 1;
 pub const MAX_CONTROL_FRAME_BYTES: usize = 64 * 1024;
@@ -13,6 +14,65 @@ const MAGIC: &[u8; 4] = b"AVCS";
 const MAC_BYTES: usize = 32;
 const ID_BYTES: usize = 16;
 const DIGEST_BYTES: usize = 32;
+pub const CONTROL_STREAM_LENGTH_PREFIX_BYTES: usize = 4;
+
+/// Read one bounded length-prefixed AVCS frame from a byte-stream transport.
+/// The outer length is big-endian u32 and includes the entire authenticated frame.
+pub fn read_control_stream_frame<R: Read>(
+    reader: &mut R,
+) -> io::Result<Option<Vec<u8>>> {
+    let mut prefix = [0u8; CONTROL_STREAM_LENGTH_PREFIX_BYTES];
+    let mut received = 0usize;
+    while received < prefix.len() {
+        match reader.read(&mut prefix[received..])? {
+            0 if received == 0 => return Ok(None),
+            0 => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "truncated AVIC control stream length prefix",
+                ))
+            }
+            count => received += count,
+        }
+    }
+    let length = u32::from_be_bytes(prefix) as usize;
+    if length == 0 || length > MAX_CONTROL_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "AVIC control stream frame length is outside allowed bounds",
+        ));
+    }
+    let mut frame = vec![0u8; length];
+    reader.read_exact(&mut frame).map_err(|error| {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "truncated AVIC control stream frame body",
+            )
+        } else {
+            error
+        }
+    })?;
+    Ok(Some(frame))
+}
+
+/// Write one complete AVCS frame with a bounded big-endian length prefix.
+pub fn write_control_stream_frame<W: Write>(
+    writer: &mut W,
+    frame: &[u8],
+) -> io::Result<()> {
+    if frame.is_empty()
+        || frame.len() > MAX_CONTROL_FRAME_BYTES
+        || frame.len() > u32::MAX as usize
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "AVIC control stream frame length is outside allowed bounds",
+        ));
+    }
+    writer.write_all(&(frame.len() as u32).to_be_bytes())?;
+    writer.write_all(frame)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
@@ -390,6 +450,43 @@ mod tests {
             capability_digest: [0x03; DIGEST_BYTES],
             payload: b"binding-descriptor".to_vec(),
         }
+    }
+
+    #[test]
+    fn control_stream_frame_round_trips_and_rejects_truncation_or_oversize() {
+        let frame = envelope().encode_authenticated(&key()).unwrap();
+        let mut stream = Vec::new();
+        write_control_stream_frame(&mut stream, &frame).unwrap();
+        let mut cursor = std::io::Cursor::new(stream);
+        assert_eq!(
+            read_control_stream_frame(&mut cursor).unwrap(),
+            Some(frame.clone())
+        );
+        assert_eq!(read_control_stream_frame(&mut cursor).unwrap(), None);
+
+        let mut truncated_prefix = std::io::Cursor::new(vec![0, 0]);
+        assert_eq!(
+            read_control_stream_frame(&mut truncated_prefix)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        let mut truncated_body = std::io::Cursor::new(vec![0, 0, 0, 3, 1, 2]);
+        assert_eq!(
+            read_control_stream_frame(&mut truncated_body)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        let mut oversized = std::io::Cursor::new(
+            ((MAX_CONTROL_FRAME_BYTES as u32) + 1).to_be_bytes().to_vec(),
+        );
+        assert_eq!(
+            read_control_stream_frame(&mut oversized)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
     }
 
     #[test]
