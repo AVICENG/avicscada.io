@@ -527,6 +527,72 @@ mod tests {
         }
     }
 
+    fn activate_test_binding(runtime: &mut StationRuntime) {
+        use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+        use crate::session_auth::{
+            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+        };
+
+        let descriptor = BindingDescriptor {
+            station_id: "site-a".into(),
+            worker_id: "bacnet".into(),
+            driver_instance_id: "bacnet-segment-a".into(),
+            artifact_id: "artifact-42".into(),
+            generation: 42,
+            epoch: 7,
+            session_id: "session-7".into(),
+            control_revision: 1,
+            protocol_version: 1,
+            lease_duration_ms: 1_000,
+        };
+        let identity = ProcessIdentity {
+            pid: 1234,
+            start_token: 88,
+            executable_sha256: "b".repeat(64),
+        };
+        let context = SessionContext {
+            station_id: descriptor.station_id.clone(),
+            worker_id: descriptor.worker_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(),
+            artifact_id: descriptor.artifact_id.clone(),
+            generation: descriptor.generation,
+            epoch: descriptor.epoch,
+            session_id: descriptor.session_id.clone(),
+            control_revision: descriptor.control_revision,
+            protocol_version: descriptor.protocol_version,
+        };
+        let secret = [0x5a; 32];
+        let supervisor_nonce = [0x11; 32];
+        let runtime_nonce = [0x22; 32];
+        let proof = create_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+        )
+        .unwrap();
+        let verified = verify_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+            &proof,
+        )
+        .unwrap();
+        let bindings = runtime.control_bindings_mut();
+        bindings.prepare(descriptor).unwrap();
+        bindings
+            .authenticate_session("session-7", verified)
+            .unwrap();
+        bindings
+            .process_started("session-7", identity.clone())
+            .unwrap();
+        bindings.worker_ready("session-7", &identity).unwrap();
+        bindings.activate("session-7", 100).unwrap();
+    }
+
     #[test]
     fn workers_require_explicit_registration_and_unique_identity() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
@@ -663,6 +729,85 @@ mod tests {
             hub.enqueue_batch("bacnet", batch),
             Err(WorkerIngressError::SourceMismatch { .. })
         ));
+        assert_eq!(hub.stats().queued_items, 0);
+    }
+
+    #[test]
+    fn bound_telemetry_is_published_only_for_active_matching_session() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+
+        hub.enqueue_bound_batch(
+            "bacnet",
+            "session-7",
+            7,
+            vec![WorkerPoint {
+                point_id: "ahu.supply_temp".into(),
+                point: point("bacnet", 42, 1),
+            }],
+        )
+        .unwrap();
+
+        assert_eq!(
+            hub.publish_next(&mut runtime, 101),
+            WorkerPublishOutcome::Published {
+                worker_id: "bacnet".into()
+            }
+        );
+        assert_eq!(
+            runtime.point_snapshot("ahu.supply_temp").unwrap().sequence,
+            1
+        );
+    }
+
+    #[test]
+    fn bound_telemetry_is_rejected_after_lease_expiry() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+
+        hub.enqueue_bound_batch(
+            "bacnet",
+            "session-7",
+            7,
+            vec![WorkerPoint {
+                point_id: "ahu.supply_temp".into(),
+                point: point("bacnet", 42, 1),
+            }],
+        )
+        .unwrap();
+
+        assert!(matches!(
+            hub.publish_next(&mut runtime, 1_100),
+            WorkerPublishOutcome::Quarantined {
+                worker_id,
+                error: PointPublishError::SessionNotAdmitted,
+            } if worker_id == "bacnet"
+        ));
+        assert!(runtime.point_snapshot("ahu.supply_temp").is_none());
+    }
+
+    #[test]
+    fn bound_enqueue_rejects_empty_session_or_zero_epoch() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let batch = vec![WorkerPoint {
+            point_id: "p1".into(),
+            point: point("bacnet", 42, 1),
+        }];
+        assert_eq!(
+            hub.enqueue_bound_batch("bacnet", "", 7, batch.clone()),
+            Err(WorkerIngressError::InvalidSessionBinding)
+        );
+        assert_eq!(
+            hub.enqueue_bound_batch("bacnet", "session-7", 0, batch),
+            Err(WorkerIngressError::InvalidSessionBinding)
+        );
         assert_eq!(hub.stats().queued_items, 0);
     }
 
