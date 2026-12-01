@@ -54,3 +54,21 @@ Linux job строит Worker и запускает Mosquitto round-trip до Po
 The DEV268o CI attempt exposed that a background Mosquitto process cannot be started in one workflow step and relied upon in a later step: GitHub-hosted runner cleanup terminates orphan processes between steps. Windows readiness passed, but the following TCP preflight failed with connection refused. Linux also could not open a broker config stored under the workspace path.
 
 The workflow now keeps broker startup, readiness checks, native Worker tests, log collection and broker shutdown in one step on both operating systems. Linux broker config is moved to `/etc/mosquitto/avic-ci.conf` with readable permissions. This is a CI harness correction, not a promotion of MQTT driver status. Reconnect, subscription rejection and soak/fault-injection gates remain open.
+
+## Архитектурная фиксация C-only / DEV352+
+
+MQTT остаётся отдельным C Worker на Eclipse Paho MQTTAsync. DEV267 не является завершённым промышленным Edge-to-Cloud Worker: сейчас код использует MQTT 3.1.1 anonymous TCP, `MQTTCLIENT_PERSISTENCE_NONE`, без TLS/SecretStore, MQTT 5.0, Sparkplug B и durable offline spool. Python adapter/launcher integration не соответствует целевой границе Rust Supervisor + direct Station Runtime Data Plane и является временным prototype path.
+
+### Обязательные production gates
+
+1. TLS 1.2+, CA-chain + hostname validation, mTLS profile, secure SecretStore credential/certificate handoff and rotation. Raw secrets must never enter JSON IPC/argv/env/logs.
+2. MQTT 3.1.1 + 5.0 compatibility; persistent session and explicit session expiry; stable client ID; retained/LWT behavior.
+3. QoS 0/1/2 tests with duplicate suppression and application idempotency. QoS 1 is at-least-once; QoS 2 is not end-to-end exactly-once for AVIC WAL/Point Runtime.
+4. Bounded Paho offline/in-flight queue (message count, bytes, expiry), plus bounded callback ring queue. No unbounded RAM growth.
+5. Callback thread only copies bounded bytes/properties and releases Paho allocations; no IPC write or blocking Point Runtime call. Dedicated IPC writer handles backpressure.
+6. Store-and-Forward history via Station Runtime WAL/durable spool. Broker ACK and `VOLATILE_ACCEPTED` are not durable receipt. Prove manual ACK after WAL receipt or implement replay/dedup semantics; otherwise do not claim no-loss.
+7. Rust Supervisor sole process owner, authenticated bidirectional Worker IPC and direct Worker→Station Runtime Data Plane; remove Python adapter/launcher from production hot path after conformance migration.
+8. Sparkplug B (Eclipse Tahu/protobuf) is a separate capability: NBIRTH/NDEATH, DBIRTH/DDEATH, metric type/timestamp/alias and conformance vectors. Not implemented in DEV267.
+9. MQTT publish/commands stay disabled until Station Runtime Command Engine, fencing, idempotency, ACK/readback and authorization gates pass.
+
+**Readiness:** DEV267 is `PROTOTYPE / LEGACY INTEGRATION PATH`. Its current anonymous TCP read-only behavior is suitable only for controlled test broker acceptance; it must not be presented as secure Edge-to-Cloud or durable Store-and-Forward.
