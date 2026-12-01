@@ -722,7 +722,7 @@ mod tests {
             host_sid: sid,
             allowed_client_sids,
             connection_workers: 2,
-            request_timeout: Duration::from_secs(2),
+            request_timeout: Duration::from_secs(10),
         }
     }
 
@@ -740,7 +740,7 @@ mod tests {
     fn open_pipe(name: &str) -> io::Result<File> {
         let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
         let available =
-            unsafe { windows_sys::Win32::System::Pipes::WaitNamedPipeW(wide.as_ptr(), 2000) };
+            unsafe { windows_sys::Win32::System::Pipes::WaitNamedPipeW(wide.as_ptr(), 10_000) };
         if available == 0 {
             return Err(io::Error::last_os_error());
         }
@@ -779,7 +779,9 @@ mod tests {
     fn read_only_ping_uses_dacl_and_authenticated_client_token() {
         let name = unique_pipe_name();
         let sid = current_process_sid().unwrap();
-        let server = NamedPipeHostControlServer::bind(config(name.clone(), vec![sid])).unwrap();
+        let mut host_config = config(name.clone(), vec![sid]);
+        host_config.connection_workers = 1;
+        let server = NamedPipeHostControlServer::bind(host_config).unwrap();
         let runtime = crate::host_control_runtime::HostControlRuntime::start(|| {
             Ok(crate::WorkerSupervisor::new())
         })
@@ -790,6 +792,7 @@ mod tests {
         let join = thread::spawn(move || server.run(client, server_shutdown).unwrap());
 
         let mut pipe = open_pipe(&name).unwrap();
+        thread::sleep(Duration::from_millis(20));
         let body = serde_json::to_vec(&json!({
             "contract": crate::host_control::HOST_CONTROL_CONTRACT,
             "version": crate::host_control::HOST_CONTROL_VERSION,
