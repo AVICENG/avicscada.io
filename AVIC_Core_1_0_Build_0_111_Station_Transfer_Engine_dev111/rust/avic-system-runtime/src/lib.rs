@@ -49,7 +49,7 @@ use lifecycle::{
     transition_allowed, WorkerGeneration, WorkerIdentity, WorkerLifecycleState, WorkerReady,
 };
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
-use control_sync::ProcessIdentity;
+use crate::control_sync::ProcessIdentity;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
@@ -1921,6 +1921,7 @@ impl WorkerSupervisor {
             || !identity
                 .executable_sha256
                 .eq_ignore_ascii_case(&worker.spec.expected_executable_sha256)
+            || !process_host::verify_process_identity(&identity).unwrap_or(false)
         {
             return Err(SupervisorError::HandshakeRejected(
                 "live Worker process identity does not match the pinned launch descriptor"
