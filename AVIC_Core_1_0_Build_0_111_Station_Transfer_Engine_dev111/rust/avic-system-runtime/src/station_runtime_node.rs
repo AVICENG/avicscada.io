@@ -186,6 +186,34 @@ mod linux_tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
+    fn provisioned_node_start_fails_before_binding_when_credentials_are_missing() {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let directory = std::env::temp_dir().join(format!("avic-station-node-bootstrap-{nonce}"));
+        let uid = unsafe { libc::geteuid() };
+        let gid = unsafe { libc::getegid() };
+        let config = StationControlUdsConfig {
+            socket_path: directory.join("station-control.sock"),
+            host_uid: uid,
+            allowed_peers: vec![StationUdsPeerCredentials { uid, gid }],
+            connection_workers: 1,
+            request_timeout: std::time::Duration::from_secs(2),
+        };
+        let epoch_source: Arc<dyn crate::station_control_handshake::SupervisorEpochSource> =
+            Arc::new(|| Ok(1));
+        let runtime = StationRuntime::new("station-node-bootstrap-test", 1).unwrap();
+        let error = StationRuntimeNode::start_uds_with_provisioned_credentials(
+            runtime,
+            StationMonotonicClock::new(),
+            config,
+            Vec::new(),
+            epoch_source,
+            16,
+        ).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(!directory.exists());
+    }
+
+    #[test]
     fn node_starts_and_stops_separate_uds_endpoint_and_runtime_owner() {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -225,6 +253,33 @@ mod linux_tests {
 mod windows_tests {
     use super::*;
     use crate::station_control_named_pipe::StationControlNamedPipeConfig;
+
+    #[test]
+    fn provisioned_named_pipe_node_fails_before_binding_when_credentials_are_missing() {
+        let sid = crate::station_control_named_pipe::current_process_sid().unwrap();
+        let config = StationControlNamedPipeConfig {
+            pipe_name: format!(
+                r"\\.\pipe\avic-station-control-bootstrap-test-{}",
+                std::process::id()
+            ),
+            host_sid: sid.clone(),
+            allowed_client_sids: vec![sid],
+            connection_workers: 1,
+            request_timeout: std::time::Duration::from_secs(2),
+        };
+        let epoch_source: Arc<dyn crate::station_control_handshake::SupervisorEpochSource> =
+            Arc::new(|| Ok(1));
+        let runtime = StationRuntime::new("station-node-bootstrap-test", 1).unwrap();
+        let error = StationRuntimeNode::start_named_pipe_with_provisioned_credentials(
+            runtime,
+            StationMonotonicClock::new(),
+            config,
+            Vec::new(),
+            epoch_source,
+            16,
+        ).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
 
     #[test]
     fn node_starts_and_stops_separate_named_pipe_endpoint_and_runtime_owner() {
