@@ -132,7 +132,7 @@ Freshness deadline нельзя назначать универсально вс
 - Rust Supervisor — единственный владелец process heartbeat, process watchdog, restart и lifecycle через отдельный Worker lifecycle control stream; он не смешивается с telemetry Data Plane и Python Host Control IPC.
 - Rust Station Runtime — владелец Data Plane ingress и Point/Signal freshness/quality, но не process lifecycle.
 - Worker frame sequence v1 относится только к `TELEMETRY_BATCH`.
-- HELLO/READY/lifecycle handshakes не должны обходить Host Control/Registry authority; их дальнейшее wire usage определяется отдельным версионированным contract.
+- HELLO/READY/lifecycle handshakes не должны обходить Supervisor Worker Registry и его lifecycle control authority; их дальнейшее wire usage определяется отдельным версионированным contract.
 - Linux UDS и Windows Named Pipe обязаны отклонять kind `4` одинаково до sequence preview/commit и без изменения session state.
 - C SDK и Rust decoder обязаны одинаково считать kind `4` unsupported; ACK/NACK, sequence и generation номера других kinds не меняются.
 
