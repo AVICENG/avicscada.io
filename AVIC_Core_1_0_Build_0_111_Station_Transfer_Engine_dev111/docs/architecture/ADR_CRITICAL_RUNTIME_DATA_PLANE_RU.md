@@ -67,13 +67,17 @@ Station Runtime не запускает и не завершает OS проце
 
 Station Runtime — единственный авторитетный владелец текущих значений точек и telemetry WAL. Транспортные очереди/кэши не являются вторым PointStore.
 
-### 2.4 C / Python protocol Workers
+### 2.4 C protocol Workers
 
-Worker владеет только конкретным протокольным обменом, сетевыми/serial соединениями, преобразованием протокольных сообщений и ограниченными локальными буферами/диагностикой. Worker не владеет Point Runtime, RBAC, лицензированием, командной арбитрацией, WAL или Station Artifact activation.
+C Worker владеет только конкретным протокольным обменом, сетевыми/serial соединениями, преобразованием протокольных сообщений и ограниченными локальными буферами/диагностикой. Rust Supervisor единолично управляет OS lifecycle этих C Workers. C Worker не владеет Point Runtime, RBAC, лицензированием, командной арбитрацией, WAL или Station Artifact activation.
+
+### 2.5 KNX — отдельное Python-исключение
+
+KNX остаётся Python/xknx driver под управлением Python AVIC Core DriverManager. Его lifecycle остаётся в Python DriverManager и не передаётся Rust Supervisor; он не включается в C Worker Host, C Worker SDK или C Worker restart/fencing domain. Это отдельный согласованный путь, а не Python fallback для других протоколов. При переходе Point Runtime в Rust Station Runtime KNX должен публиковать telemetry через утверждённый bidirectional DriverManager/Station Runtime IPC ingress contract. Прямое изменение Python Core Point Runtime — текущая legacy/foundation интеграция, а не конечная точка целевой архитектуры.
 
 ## 3. Обязательная языковая политика драйверов
 
-**Все протокольные драйверы реализуются на C, единственное исключение — KNX на Python.**
+**Все протокольные драйверы реализуются на C, единственное исключение — KNX на Python под управлением Python AVIC Core DriverManager.**
 
 - BACnet/IP и будущий BACnet MS/TP — C Worker.
 - Modbus TCP и Modbus RTU — C Worker.
@@ -82,7 +86,7 @@ Worker владеет только конкретным протокольным
 - OPC UA Client/Server — C Worker.
 - Siemens S7 — C Worker.
 - Любые новые протокольные драйверы — C Worker, если отдельным решением не изменена политика.
-- **KNX — единственное исключение:** изолированный Python/xknx Worker.
+- **KNX — единственное исключение:** Python/xknx driver, управляемый Python AVIC Core DriverManager; он не является C Worker и не управляется Rust Supervisor.
 
 Запрещено:
 - Python fallback для BACnet, Modbus, MQTT, OPC UA, S7, SNMP и других C-драйверов;
@@ -90,7 +94,7 @@ Worker владеет только конкретным протокольным
 - загрузка native protocol libraries внутрь Python Core;
 - автоматическое переключение на legacy adapter при отказе нового Worker.
 
-KNX Python Worker не является исключением из требований к изоляции, Registry, scope, Generation, sequence, bounded queues, watchdog, audit и Driver Admission Gate. Его протокольный движок остаётся Python, но lifecycle контролирует Rust Supervisor, а публикация telemetry идёт в Station Runtime по утверждённому IPC/Data Plane contract. KNX не включается в C SDK и обязан иметь отдельную Python-worker acceptance матрицу с теми же семантическими гарантиями.
+KNX Python driver остаётся отдельным путём под Python DriverManager; его lifecycle не смешивается с C Worker lifecycle Rust Supervisor. KNX не включается в C SDK и не подключается к C Worker endpoint. Для передачи данных в Station Runtime используется утверждённый bidirectional DriverManager/Station Runtime IPC ingress contract; он обязан иметь bounded delivery, scope, Generation/sequence, quality mapping и fault diagnostics. Текущая in-process интеграция с Python Core Point Runtime не является конечной архитектурой после переноса Point Runtime в Rust.
 
 ## 4. Worker IPC и Data Plane
 
@@ -116,11 +120,11 @@ Worker Data Plane v1.0:
 - ACK семантика остаётся **VOLATILE_ACCEPTED**: подтверждается admission полного кадра в bounded ingress lane/sequence acceptance, но не durable storage и не публикация Point Runtime;
 - ACK не означает запись в Historian, выполнение команды или физический readback;
 - ACK v1.0 нельзя переименовать в durable ACK без отдельной версии wire contract;
-- C SDK применяется только к C Workers; KNX Python реализует совместимый envelope/transport adapter, но не использует C SDK.
+- C SDK применяется только к C Workers. KNX использует Python DriverManager interface и утверждённый IPC ingress contract; он не использует C SDK и не входит в C Worker process lifecycle.
 
 ### 4.3 Обязательная проверка каждого драйвера
 
-Ни один Worker не допускается в production только на основании общего теста библиотеки. Для каждого протокола и каждого профиля/типа Worker отдельно обязательны:
+Ни один C Worker или KNX Python driver не допускается в production только на основании общего теста библиотеки. Для каждого протокола и каждого профиля отдельно обязательны:
 1. Registry binding, scope и source identity;
 2. OS peer authentication / ACL / process identity;
 3. bounded per-Worker queues и общий Station ceiling;
@@ -180,7 +184,7 @@ Worker Data Plane v1.0:
 
 - Ingress WAL принадлежит только Rust Station Runtime.
 - Rust Supervisor не открывает, не блокирует, не читает и не пишет telemetry WAL.
-- C/Python Workers не имеют filesystem доступа к WAL и не назначают commit index.
+- C Workers и KNX Python DriverManager не имеют filesystem доступа к WAL и не назначают commit index.
 - Python Core не является production persistence fallback.
 - WAL содержит проверенные telemetry batches и доверенные Station/Artifact/Worker/Generation metadata; command journal физического управления отделён.
 - Восстановление принимает только непрерывный verified prefix; incomplete final tail может быть обрезан по строгим правилам; complete corruption приводит к fail-closed и сохранению исходного файла.
@@ -215,7 +219,7 @@ Worker Data Plane v1.0:
 
 - Старые Python protocol adapters/launchers и прежние driver paths сохраняются для исторического анализа, но после успешной миграции конкретного драйвера маркируются **LEGACY / NON-EXECUTING** и исключаются из production discovery/launch catalog.
 - Нельзя удалять legacy до прохождения acceptance нового C/Python Worker и доказанного rollback plan; нельзя одновременно разрешать старый и новый process owner.
-- KNX Python — не legacy: это единственное утверждённое исключение.
+- KNX Python DriverManager path — не legacy: это единственное утверждённое исключение; его lifecycle не передаётся Rust Supervisor.
 - Старые архитектурные документы с Python Core Point Runtime, общим Supervisor telemetry broker или Rust protocol drivers считаются superseded там, где противоречат этому ADR.
 
 ## 11. Обязательная проверка изменений
@@ -254,6 +258,7 @@ Architecture Gate должен блокировать PR без обязател
 - UDS/Named Pipe Worker Data Plane endpoint managers не должны запускаться внутри Supervisor как telemetry proxy. До production enablement требуется отдельный Station Runtime-owned execution boundary; Supervisor передаёт только проверенные control-plane binding snapshots (Worker ID, PID/process identity, Generation, lifecycle/readiness), не telemetry payload.
 - Текущий Worker Data Plane admission остаётся foundation: C SDK/transport integration, отдельная Station Runtime ownership и полный Driver Admission Gate должны быть подтверждены для каждого Worker. Никакой драйвер не считается production-ready только по наличию parser, codec или unit tests.
 - DEV349B предоставляет WAL record codec/scanner; DEV349C на текущем этапе предоставляет file-header design/codec. File writer, OS lock, durable flush, recovery/truncation и durable ACK не заявляются до фактической реализации и Linux/Windows acceptance.
+- Текущий `knx_adapter.py` создаётся Python DriverManager и напрямую получает `core.point_runtime`; это прежняя in-process интеграция. При активации Rust Station Runtime она должна быть заменена на утверждённый DriverManager → Station Runtime IPC ingress без передачи KNX lifecycle Rust Supervisor.
 - До доказательства указанной границы никакой telemetry hot path, Point Runtime или WAL не включается в production через Supervisor Host process. Временный foundation-код не создаёт права на изменение целевой архитектуры.
 
 Следующее архитектурное изменение, которое переносит Station Runtime из foundation в исполняемую подсистему, обязано определить process boundary, authenticated control binding contract с Supervisor, прямое Worker ↔ Station Runtime transport, Windows/Linux service lifecycle и failover/restart semantics до подключения production Workers.

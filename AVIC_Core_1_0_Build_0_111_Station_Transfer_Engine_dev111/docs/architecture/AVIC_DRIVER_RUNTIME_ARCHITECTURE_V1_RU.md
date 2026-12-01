@@ -89,8 +89,10 @@ C/libmodbus — основной протокольный путь. RTU треб
 ### MQTT — C Worker
 Eclipse Paho C. Сначала MQTT 3.1.1 TCP, затем TLS и SecretStore credentials, ACL/QoS/reconnect/retained/LWT policy и soak. Payload становится точкой только после mapping и проверки качества в Core.
 
-### KNX — Python xknx Worker
-Изолированный процесс/event loop с явной привязкой к local IP/interface. Routing и Tunneling — разные режимы; route_back не считается универсальной настройкой Routing. IP forwarding/bridge между сетевыми зонами автоматически не включается. GroupValueRead учитывает read flags устройств, приоритеты и rate limits; отсутствие ответа означает unknown/stale, не ноль.
+### KNX — Python xknx под Python DriverManager
+KNX остаётся Python/xknx driver под управлением Python AVIC Core DriverManager. Его lifecycle не передаётся Rust Supervisor и не смешивается с C Worker lifecycle. Текущий код использует in-process adapter; отдельная process isolation не утверждается этим документом. При переносе Point Runtime в Rust Station Runtime потребуется утверждённый bidirectional IPC ingress contract.
+
+Изолированный event loop с явной привязкой к local IP/interface. Routing и Tunneling — разные режимы; route_back не считается универсальной настройкой Routing. IP forwarding/bridge между сетевыми зонами автоматически не включается. GroupValueRead учитывает read flags устройств, приоритеты и rate limits; отсутствие ответа означает unknown/stale, не ноль.
 
 OPC UA, Siemens S7 и все будущие драйверы обязаны иметь нативный C Worker. Отсутствие зрелой C-библиотеки означает необходимость отдельного C-реализационного/аудиторского этапа, а не разрешение на Python/Rust fallback. KNX остаётся единственным исключением.
 
@@ -108,8 +110,8 @@ OPC UA, Siemens S7 и все будущие драйверы обязаны им
 2. Закрыть Modbus RTU Windows COM и serial ownership.
 3. Довести BACnet C Worker: discovery, RP/RPM, datatype/unit mapping, quality/error mapping, simulator, Driver Manager → Point Runtime.
 4. Довести MQTT C Worker: state synchronization, TLS/credentials, QoS/ACL и soak.
-5. Создать KNX xknx Worker по контракту v1.
-6. Унифицировать запуск, health, diagnostics и package manifest для C Workers; KNX Python Worker остаётся единственным исключением.
+5. Довести KNX Python/xknx DriverManager path; не включать его в C Worker lifecycle.
+6. Унифицировать запуск, health, diagnostics и package manifest для C Workers; KNX Python DriverManager driver остаётся единственным исключением.
 7. Удалять прежние реализации только после acceptance нового пути.
 
 ## Источники и ориентиры
