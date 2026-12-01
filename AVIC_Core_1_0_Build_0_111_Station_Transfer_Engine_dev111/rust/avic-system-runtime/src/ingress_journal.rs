@@ -40,6 +40,7 @@ pub enum IngressJournalCodecError {
     UnsupportedFlags(u32),
     InvalidTotalLength(u32),
     RecordTooLarge(u32),
+    EmptyPayload,
     PayloadTooLarge(u32),
     InvalidIdentity(&'static str),
     InvalidCommitIndex,
@@ -84,6 +85,14 @@ fn digest(bytes: &[u8]) -> [u8; INGRESS_JOURNAL_DIGEST_SIZE] {
     Sha256::digest(bytes).into()
 }
 
+fn valid_worker_or_session_id(value: &str, max_bytes: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= max_bytes
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
+}
+
 fn validate_record(record: &DurableIngressRecord) -> Result<(), IngressJournalCodecError> {
     if record.commit_index == 0 {
         return Err(IngressJournalCodecError::InvalidCommitIndex);
@@ -103,12 +112,17 @@ fn validate_record(record: &DurableIngressRecord) -> Result<(), IngressJournalCo
         ("worker_id", record.worker_id.as_str(), 64),
         ("session_id", record.session_id.as_str(), 64),
     ] {
-        if !valid_identifier(value, max) {
+        let valid = if name == "worker_id" || name == "session_id" {
+            valid_worker_or_session_id(value, max)
+        } else {
+            valid_identifier(value, max)
+        };
+        if !valid {
             return Err(IngressJournalCodecError::InvalidIdentity(name));
         }
     }
     if record.payload.is_empty() {
-        return Err(IngressJournalCodecError::PayloadTooLarge(0));
+        return Err(IngressJournalCodecError::EmptyPayload);
     }
     if record.payload.len() > INGRESS_JOURNAL_MAX_PAYLOAD_BYTES {
         return Err(IngressJournalCodecError::PayloadTooLarge(
@@ -316,6 +330,135 @@ pub fn decode_ingress_record(
     Ok(record)
 }
 
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JournalRecordIndex {
+    pub offset: usize,
+    pub total_len: usize,
+    pub commit_index: u64,
+    pub generation: u64,
+    pub worker_id: String,
+    pub frame_sequence: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JournalScan {
+    pub records: Vec<JournalRecordIndex>,
+    /// Byte offset of the last complete, verified record.
+    pub valid_len: usize,
+    /// True only when the final bytes are an incomplete header or record body.
+    pub incomplete_tail: bool,
+    pub next_commit_index: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IngressJournalScanError {
+    InvalidFirstCommitIndex,
+    CommitIndexMismatch {
+        offset: usize,
+        expected: u64,
+        actual: u64,
+    },
+    RecordCountExceeded {
+        limit: usize,
+    },
+    CommitIndexOverflow,
+    CorruptRecord {
+        offset: usize,
+        reason: IngressJournalCodecError,
+    },
+}
+
+/// Scan concatenated records without modifying the input. A partial final
+/// header/body is reported as an incomplete tail; any complete invalid record
+/// fails closed and is never skipped. Filesystem truncation is a later stage.
+pub fn scan_ingress_journal(
+    bytes: &[u8],
+    first_commit_index: u64,
+    max_records: usize,
+) -> Result<JournalScan, IngressJournalScanError> {
+    if first_commit_index == 0 {
+        return Err(IngressJournalScanError::InvalidFirstCommitIndex);
+    }
+
+    let mut records = Vec::new();
+    let mut offset = 0usize;
+    let mut expected_commit_index = first_commit_index;
+    let mut incomplete_tail = false;
+
+    while offset < bytes.len() {
+        if records.len() >= max_records {
+            return Err(IngressJournalScanError::RecordCountExceeded {
+                limit: max_records,
+            });
+        }
+        let remaining = bytes.len() - offset;
+        if remaining < INGRESS_JOURNAL_HEADER_SIZE {
+            incomplete_tail = true;
+            break;
+        }
+
+        let header = &bytes[offset..offset + INGRESS_JOURNAL_HEADER_SIZE];
+        if header[0..8] != INGRESS_JOURNAL_MAGIC {
+            return Err(IngressJournalScanError::CorruptRecord {
+                offset,
+                reason: IngressJournalCodecError::BadMagic,
+            });
+        }
+        let total_len = read_u32(header, 16);
+        if (total_len as usize)
+            < INGRESS_JOURNAL_HEADER_SIZE + INGRESS_JOURNAL_DIGEST_SIZE
+        {
+            return Err(IngressJournalScanError::CorruptRecord {
+                offset,
+                reason: IngressJournalCodecError::InvalidTotalLength(total_len),
+            });
+        }
+        if total_len as usize > INGRESS_JOURNAL_MAX_RECORD_BYTES {
+            return Err(IngressJournalScanError::CorruptRecord {
+                offset,
+                reason: IngressJournalCodecError::RecordTooLarge(total_len),
+            });
+        }
+        if remaining < total_len as usize {
+            incomplete_tail = true;
+            break;
+        }
+
+        let record_bytes = &bytes[offset..offset + total_len as usize];
+        let record = decode_ingress_record(record_bytes).map_err(|reason| {
+            IngressJournalScanError::CorruptRecord { offset, reason }
+        })?;
+        if record.commit_index != expected_commit_index {
+            return Err(IngressJournalScanError::CommitIndexMismatch {
+                offset,
+                expected: expected_commit_index,
+                actual: record.commit_index,
+            });
+        }
+
+        records.push(JournalRecordIndex {
+            offset,
+            total_len: total_len as usize,
+            commit_index: record.commit_index,
+            generation: record.generation,
+            worker_id: record.worker_id,
+            frame_sequence: record.frame_sequence,
+        });
+        offset += total_len as usize;
+        expected_commit_index = expected_commit_index
+            .checked_add(1)
+            .ok_or(IngressJournalScanError::CommitIndexOverflow)?;
+    }
+
+    Ok(JournalScan {
+        records,
+        valid_len: offset,
+        incomplete_tail,
+        next_commit_index: expected_commit_index,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,6 +579,84 @@ mod tests {
         assert_eq!(
             encode_ingress_record(&invalid),
             Err(IngressJournalCodecError::InvalidCommitIndex)
+        );
+    }
+
+
+    #[test]
+    fn scanner_indexes_contiguous_records_and_next_commit_index() {
+        let first = encode_ingress_record(&record()).unwrap();
+        let mut second_record = record();
+        second_record.commit_index = 2;
+        second_record.frame_sequence = 43;
+        second_record.correlation_id = 100;
+        let second = encode_ingress_record(&second_record).unwrap();
+        let mut bytes = first.clone();
+        bytes.extend_from_slice(&second);
+
+        let scan = scan_ingress_journal(&bytes, 1, 10).unwrap();
+        assert_eq!(scan.records.len(), 2);
+        assert_eq!(scan.records[0].offset, 0);
+        assert_eq!(scan.records[1].offset, first.len());
+        assert_eq!(scan.valid_len, bytes.len());
+        assert!(!scan.incomplete_tail);
+        assert_eq!(scan.next_commit_index, 3);
+    }
+
+    #[test]
+    fn scanner_reports_only_incomplete_final_tail() {
+        let first = encode_ingress_record(&record()).unwrap();
+        let mut second_record = record();
+        second_record.commit_index = 2;
+        second_record.frame_sequence = 43;
+        let second = encode_ingress_record(&second_record).unwrap();
+        let mut bytes = first.clone();
+        bytes.extend_from_slice(&second[..INGRESS_JOURNAL_HEADER_SIZE + 5]);
+
+        let scan = scan_ingress_journal(&bytes, 1, 10).unwrap();
+        assert_eq!(scan.records.len(), 1);
+        assert_eq!(scan.valid_len, first.len());
+        assert!(scan.incomplete_tail);
+        assert_eq!(scan.next_commit_index, 2);
+    }
+
+    #[test]
+    fn scanner_fails_closed_on_complete_corrupt_record() {
+        let mut bytes = encode_ingress_record(&record()).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0x80;
+        assert!(matches!(
+            scan_ingress_journal(&bytes, 1, 10),
+            Err(IngressJournalScanError::CorruptRecord {
+                offset: 0,
+                reason: IngressJournalCodecError::RecordDigestMismatch
+            })
+        ));
+    }
+
+    #[test]
+    fn scanner_rejects_commit_index_gap_and_record_limit() {
+        let mut second_record = record();
+        second_record.commit_index = 3;
+        let second = encode_ingress_record(&second_record).unwrap();
+        assert!(matches!(
+            scan_ingress_journal(&second, 1, 10),
+            Err(IngressJournalScanError::CommitIndexMismatch {
+                expected: 1,
+                actual: 3,
+                ..
+            })
+        ));
+
+        let first = encode_ingress_record(&record()).unwrap();
+        let mut second_record = record();
+        second_record.commit_index = 2;
+        let second = encode_ingress_record(&second_record).unwrap();
+        let mut both = first;
+        both.extend_from_slice(&second);
+        assert_eq!(
+            scan_ingress_journal(&both, 1, 1),
+            Err(IngressJournalScanError::RecordCountExceeded { limit: 1 })
         );
     }
 
