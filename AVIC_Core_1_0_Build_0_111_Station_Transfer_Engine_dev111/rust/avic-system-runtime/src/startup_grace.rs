@@ -77,6 +77,7 @@ pub enum StartupGraceError {
     DuplicateDependency(String),
     UnknownDependency(String),
     InvalidMonotonicTime,
+    OutOfOrderSample,
     EmptyCommandDependencySet,
 }
 
@@ -180,6 +181,12 @@ impl StartupGraceCoordinator {
             .dependencies
             .get_mut(dependency_id)
             .ok_or_else(|| StartupGraceError::UnknownDependency(dependency_id.to_owned()))?;
+        if tracker
+            .last_good_sample_ns
+            .is_some_and(|last_good| sample_monotonic_ns < last_good)
+        {
+            return Err(StartupGraceError::OutOfOrderSample);
+        }
         let age = now_monotonic_ns - sample_monotonic_ns;
         tracker.readiness = if age > tracker.policy.freshness_limit_ns {
             DependencyReadiness::Stale
@@ -336,7 +343,7 @@ mod tests {
             required,
             freshness_limit_ns: 100,
             grace_period_ns: 50,
-            suppressible_transient_codes: ["STARTUP_PENDING".to_owned()].into(),
+            suppressible_transient_codes: ["STARTUP_PENDING".to_owned()].into_iter().collect(),
         }
     }
 
@@ -371,13 +378,10 @@ mod tests {
                 .unwrap(),
             DependencyReadiness::Ready
         );
-        assert_eq!(
-            coordinator
-                .command_admission(&["supply_temp".into()])
-                .unwrap()
-                .allowed,
-            true
-        );
+        assert!(coordinator
+            .command_admission(&["supply_temp".into()])
+            .unwrap()
+            .allowed);
     }
 
     #[test]
@@ -498,6 +502,18 @@ mod tests {
         assert_eq!(
             coordinator.dependency_readiness("supply_temp").unwrap(),
             DependencyReadiness::Stale
+        );
+    }
+
+    #[test]
+    fn older_good_sample_cannot_refresh_a_dependency() {
+        let mut coordinator = coordinator();
+        coordinator
+            .observe_sample("supply_temp", 7, EffectiveQuality::Good, 1_020, 1_030)
+            .unwrap();
+        assert_eq!(
+            coordinator.observe_sample("supply_temp", 7, EffectiveQuality::Good, 1_010, 1_040),
+            Err(StartupGraceError::OutOfOrderSample)
         );
     }
 
