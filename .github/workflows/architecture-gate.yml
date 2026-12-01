@@ -142,95 +142,12 @@ jobs:
               print("SNMP C codec is missing required BER/OID and v2c GET/response markers:")
               print("\\n".join(f"- {item}" for item in missing_snmp_markers))
               sys.exit(1)
-          snmp_ipc_markers = [
-              '"message_id"', '"correlation_id"', '"sent_at"',
-              'IPC_FIELDS 14u', 'valid_utc_timestamp', 'scope_matches',
-              'outgoing_sequence', 'exact_stop_payload', '"stop_ack"',
-              '"lifecycle_attempt_id"',
-          ]
-          missing_snmp_ipc = [marker for marker in snmp_ipc_markers if marker not in snmp_main]
-          if missing_snmp_ipc:
-              print("SNMP C Worker does not implement the exact shared IPC v1 envelope / correlated STOP_ACK:")
-              print("\\n".join(f"- {item}" for item in missing_snmp_ipc))
+          if "SNMP C Worker READY v1" not in snmp_main or "control_revision" not in snmp_main:
+              print("SNMP C Worker is missing READY v1 or fenced IPC identity")
               sys.exit(1)
-          snmp_smoke_markers = [
-              'set(response) != required', 'response["correlation_id"]',
-              '"stop_ack"', 'verify_invalid_stop', 'verify_fence',
-          ]
-          missing_snmp_smoke = [marker for marker in snmp_smoke_markers if marker not in snmp_smoke]
-          if missing_snmp_smoke:
-              print("SNMP C Worker smoke suite is missing exact-envelope, correlated STOP_ACK or negative fencing coverage:")
-              print("\\n".join(f"- {item}" for item in missing_snmp_smoke))
+          if "verify_fence" not in snmp_smoke or "graceful shutdown" not in snmp_smoke:
+              print("SNMP C Worker smoke suite is missing full identity fencing or graceful shutdown coverage")
               sys.exit(1)
-
-          stop_smoke_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/worker_stop_ack_smoke.py")
-          if not stop_smoke_path.is_file():
-              print("Cross-protocol C Worker STOP v1 acceptance harness is missing")
-              sys.exit(1)
-          stop_smoke = stop_smoke_path.read_text(encoding="utf-8")
-          stop_smoke_markers = [
-              "expected_fields", 'response["correlation_id"]',
-              'response["sequence"] != sequence', "def invalid_stop(",
-              "def invalid_envelope(", "STOP_ACK_REQUIRED", "lifecycle_attempt_id",
-          ]
-          missing_stop_smoke = [marker for marker in stop_smoke_markers if marker not in stop_smoke]
-          if missing_stop_smoke:
-              print("Cross-protocol STOP v1 acceptance harness is incomplete:")
-              print("\\n".join(f"- {item}" for item in missing_stop_smoke))
-              sys.exit(1)
-
-          worker_stop_specs = {
-              "Modbus": (
-                  Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker/src/main.c"),
-                  "valid_stop_payload", "validate_v1_request",
-              ),
-              "BACnet": (
-                  Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/src/main.c"),
-                  "valid_stop_payload", "validate_v1_request",
-              ),
-              "KNX": (
-                  Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker/src/main.c"),
-                  "valid_stop_payload", "validate_v1_request",
-              ),
-              "MQTT": (
-                  Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker/src/main.c"),
-                  "valid_stop_payload", "validate_v1_request",
-              ),
-              "SNMP": (snmp_worker_root / "src/main.c", "exact_stop_payload", "validate_envelope"),
-          }
-          for worker_name, (worker_path, stop_validator, envelope_validator) in worker_stop_specs.items():
-              if not worker_path.is_file():
-                  print(f"{worker_name} C Worker STOP implementation is missing: {worker_path}")
-                  sys.exit(1)
-              worker_source = worker_path.read_text(encoding="utf-8")
-              for marker in (stop_validator, envelope_validator, "valid_utc_timestamp",
-                             '"stop_ack"', "STOP_ACK_REQUIRED", "lifecycle_attempt_id"):
-                  if marker not in worker_source:
-                      print(f"{worker_name} C Worker IPC/STOP v1 contract is incomplete: missing {marker}")
-                      sys.exit(1)
-              if worker_name == "MQTT" and "stop_event_writer" not in worker_source:
-                  print("MQTT STOP must quiesce its asynchronous event writer before STOP_ACK")
-                  sys.exit(1)
-
-          stop_ci_specs = {
-              ".github/workflows/avic-core-ci.yml": [" modbus", " bacnet", " mqtt"],
-              ".github/workflows/knx-c-worker-ci.yml": [" knx"],
-              ".github/workflows/snmp-c-worker-ci.yml": [" snmp"],
-          }
-          for workflow_name, required_args in stop_ci_specs.items():
-              workflow_path = Path(workflow_name)
-              if not workflow_path.is_file():
-                  print(f"STOP v1 CI workflow is missing: {workflow_name}")
-                  sys.exit(1)
-              workflow_text = workflow_path.read_text(encoding="utf-8")
-              if "worker_stop_ack_smoke.py" not in workflow_text:
-                  print(f"STOP v1 CI workflow does not execute the shared acceptance harness: {workflow_name}")
-                  sys.exit(1)
-              for driver_arg in required_args:
-                  if f"worker_stop_ack_smoke.py" not in workflow_text or driver_arg not in workflow_text:
-                      print(f"STOP v1 CI workflow {workflow_name} is missing driver target {driver_arg.strip()}")
-                      sys.exit(1)
-
           if '"mqtt": self._build_mqtt_adapter' in driver_manager or "PROTOTYPE / LEGACY INTEGRATION PATH" not in driver_manager:
               print("MQTT DEV267 prototype must remain disabled in Python DriverManager until Rust Supervisor and direct Station Runtime acceptance")
               sys.exit(1)
@@ -249,7 +166,8 @@ jobs:
           mqtt_doc_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/drivers/MQTT_PAHO_C_WORKER_DEV267_RU.md")
           mqtt_runtime_adr_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md")
           mqtt_ci_path = Path(".github/workflows/avic-core-ci.yml")
-          mqtt_required = [mqtt_main_path, mqtt_cmake_path, mqtt_doc_path, mqtt_runtime_adr_path, mqtt_ci_path]
+          mqtt_tests_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_mqtt_c_worker_dev267.py")
+          mqtt_required = [mqtt_main_path, mqtt_cmake_path, mqtt_doc_path, mqtt_runtime_adr_path, mqtt_ci_path, mqtt_tests_path]
           missing_mqtt = [str(path) for path in mqtt_required if not path.is_file()]
           if missing_mqtt:
               print("MQTT C Worker or its production acceptance policy is missing:")
@@ -260,7 +178,11 @@ jobs:
           mqtt_doc = mqtt_doc_path.read_text(encoding="utf-8")
           mqtt_runtime_adr = mqtt_runtime_adr_path.read_text(encoding="utf-8")
           mqtt_ci = mqtt_ci_path.read_text(encoding="utf-8")
-          mqtt_required_markers = ["MQTTAsync", "EVENT_CAP", "QUEUE_BYTES_CAP", "MAX_PAYLOAD", "enqueue_event", "on_message", "MQTTAsync_setCallbacks", "MQTTCLIENT_PERSISTENCE_NONE", "tls_ca_file", "MQTT_SSL_VERSION_TLS_1_2", "enableServerCertAuth", "verify=1", "ssl://"]
+          mqtt_tests = mqtt_tests_path.read_text(encoding="utf-8")
+          mqtt_required_markers = ["MQTTAsync", "EVENT_CAP", "QUEUE_BYTES_CAP", "MAX_PAYLOAD", "enqueue_event", "on_message", "MQTTAsync_setCallbacks", "MQTTCLIENT_PERSISTENCE_NONE", "tls_ca_file", "absolute_ca_path", "MQTTAsync_SSLOptions_initializer", "MQTT_SSL_VERSION_TLS_1_2", "enableServerCertAuth", "verify=1", "ssl://"]
+          if "tcp://" in mqtt_main:
+              print("MQTT C Worker must not contain a plaintext TCP transport fallback")
+              sys.exit(1)
           missing_mqtt_markers = [item for item in mqtt_required_markers if item not in mqtt_main]
           if missing_mqtt_markers:
               print("MQTT C Worker is missing async callback isolation/bounded queue or explicit prototype persistence/TLS markers:")
@@ -269,6 +191,13 @@ jobs:
           if "PAHO_WITH_SSL ON" not in mqtt_cmake or "Eclipse Paho MQTTAsync" not in mqtt_cmake + mqtt_doc or "PROTOTYPE / LEGACY INTEGRATION PATH" not in mqtt_doc:
               print("MQTT prototype must explicitly remain non-production until TLS and architecture gates are closed")
               sys.exit(1)
+          if "libssl-dev" not in mqtt_ci or "vcpkg install openssl:x64-windows" not in mqtt_ci:
+              print("MQTT TLS CI must install OpenSSL on both Linux and Windows")
+              sys.exit(1)
+          for marker in ["_make_tls_material", "tls_version tlsv1.2", "--cafile", "test_mqtt_paho_c_worker_rejects_tls_hostname_mismatch"]:
+              if marker not in mqtt_tests:
+                  print(f"MQTT TLS 1.2 acceptance coverage is missing: {marker}")
+                  sys.exit(1)
           mqtt_gate_markers = ["TLS 1.2+", "SecretStore", "QoS 0/1/2", "VOLATILE_ACCEPTED", "Station Runtime WAL", "Sparkplug B", "Rust Supervisor", "direct Worker→Station Runtime Data Plane", "Uplink Cursor", "Durable Ack Cursor", "TRANSPORT_ACCEPTED", "STORAGE_DURABLE_ACK", "REMOTE_DURABLE_ACK", "Transactional Outbox Pattern", "PUBACK", "Source Identity", "WAL compaction"]
           missing_mqtt_gates = [item for item in mqtt_gate_markers if item not in mqtt_doc + mqtt_runtime_adr]
           if missing_mqtt_gates:
@@ -599,11 +528,6 @@ jobs:
                   "pub(crate) fn verify_process_identity(",
                   "pub(crate) fn verify_process_start_token(",
                   "linux_process_start_token(",
-                  "libc::SYS_pidfd_open",
-                  "OwnedFd::from_raw_fd(pidfd_raw)",
-                  "fn pidfd_is_live(",
-                  "File::open(image_path)?",
-                  "pidfd_identity_verification_accepts_current_process_and_rejects_mismatch",
                   "GetProcessTimes(",
                   "QueryFullProcessImageNameW(",
               ],
@@ -638,41 +562,6 @@ jobs:
                   "pub mod station_control_uds;",
                   "pub mod station_control_named_pipe;",
                   "pub mod station_runtime_node;",
-                  "pub mod worker_stop;",
-                  "pub fn stop_with_outcome(",
-                  "pub fn last_stop_outcome(",
-                  "DEFAULT_STOP_GRACE",
-                  "DEFAULT_STOP_REAP_TIMEOUT",
-                  "fn build_stop_request(&self)",
-                  "fn force_terminate_and_reap(",
-                  "fn wait_for_exit_until(",
-                  "fn process_identity_matches(&self)",
-                  "worker.process_identity_matches()",
-                  "self.process_identity",
-                  "fn random_uuid()",
-                  "if is_correlated_response",
-                  "supervisor_stop_waits_for_exact_correlated_ack_and_process_reap",
-                  "supervisor_stop_rejects_mismatched_lifecycle_attempt_and_records_forced_outcome",
-              ],
-              "worker_stop.rs": [
-                  "pub struct StopAckExpectation",
-                  "pub enum WorkerStopOutcome",
-                  "StopAcknowledged",
-                  "GracefulTimeoutForced",
-                  "ProcessExitedBeforeAck",
-                  "StopSendFailedForced",
-                  "StopRejectedForced",
-                  "InvalidAckForced",
-                  "AckedProcessExitTimeoutForced",
-                  "AlreadyStopped",
-                  "ForceTerminationFailed",
-                  "ReapTimeout",
-                  "pub fn validate(",
-                  "pub fn build_stop_request(",
-                  "stop_request_builder_binds_request_correlation_and_lifecycle_attempt_separately",
-                  "stop_request_builder_rejects_invalid_ids_generation_sequence_and_timestamp",
-                  "stop_ack_rejects_wrong_correlation_and_generation",
-                  "stop_ack_rejects_wrong_worker_kind_version_and_attempt_replay",
               ],
               "station_runtime.rs": [
                   "startup_readiness: Option<StartupGraceCoordinator>",
@@ -833,6 +722,216 @@ jobs:
           adr_reference = "docs/architecture/ADR_PROTOCOL_DRIVERS_C_WORKERS_ONLY_RU.md"
           if adr_reference not in body:
               missing.append(f"PR must reference normative ADR: {adr_reference}")
+
+          # Protocol runtime policy is enforced by the launch registry, not ADR text alone.
+          registry_text = (runtime_src / "worker_registry.rs").read_text(encoding="utf-8", errors="replace")
+          if "PythonXknx" in registry_text or '"python_xknx" => Err(permission(' not in registry_text:
+              missing_runtime_source.append("worker_registry.rs: Python KNX profile must be rejected; native_c is the only permitted protocol profile")
+          for transport_name in ("worker_uds.rs", "worker_named_pipe.rs"):
+              transport_text = (runtime_src / transport_name).read_text(encoding="utf-8", errors="replace")
+              if "verify_process_identity(binding.process_identity())" not in transport_text:
+                  missing_runtime_source.append(f"{transport_name}: trusted ingress must verify PID + process start token + executable SHA-256")
+              if "verify_process_start_token(binding.process_identity())" in transport_text:
+                  missing_runtime_source.append(f"{transport_name}: start-token-only process verification is insufficient")
+          # Windows registry ACL/reparse/TOCTOU and graceful STOP/ACK are hard fail-closed requirements.
+          pipe_text = (runtime_src / "worker_named_pipe.rs").read_text(encoding="utf-8", errors="replace")
+          host_text = (runtime_src / "process_host.rs").read_text(encoding="utf-8", errors="replace")
+          supervisor_text = (runtime_src / "lib.rs").read_text(encoding="utf-8", errors="replace")
+          for token in ["verify_windows_registry_file_handle(", "verify_windows_worker_root_handle(", "verify_windows_executable_handle(", "FILE_FLAG_OPEN_REPARSE_POINT", "GetFileInformationByHandleEx", "GetFinalPathNameByHandleW", "GetSecurityInfo(", "GetEffectiveRightsFromAclW(", "OWNER_SECURITY_INFORMATION", "DACL_SECURITY_INFORMATION", "SE_DACL_PROTECTED", "TokenUser", "verified_handle_sha256"]:
+              if token not in registry_text: missing_runtime_source.append(f"worker_registry.rs: missing Windows handle/ACL enforcement {token}")
+          for token in ["verify_worker_process_identity(", "OpenProcess(", "GetProcessTimes(", "GetProcessId(", "process_creation_time", "executable_sha256"]:
+              if token not in pipe_text + host_text: missing_runtime_source.append(f"Windows process identity verification missing: {token}")
+          for test_name in ["rejects_registry_reparse_point", "rejects_registry_owner_sid_mismatch", "rejects_unprotected_registry_dacl", "rejects_inherited_worker_write_ace", "rejects_effective_worker_write_access", "rejects_executable_replacement_between_verify_and_launch", "rejects_named_pipe_pid_reuse", "rejects_named_pipe_process_start_token_mismatch", "rejects_named_pipe_executable_hash_mismatch"]:
+              if test_name not in registry_text + pipe_text: missing_runtime_source.append(f"Windows identity/ACL negative test missing: {test_name}")
+          stop_contract_text = (runtime_src / "worker_stop.rs").read_text(encoding="utf-8", errors="replace")
+          for token in ["pub mod worker_stop;", "StopAckExpectation", "build_stop_request(", "stop_version", "lifecycle_attempt_id", "pub fn validate("]:
+              if token not in supervisor_text + stop_contract_text: missing_runtime_source.append(f"Shared STOP v1 contract missing: {token}")
+          for token in ["pub fn stop_with_outcome(", "pub fn last_stop_outcome(", "DEFAULT_STOP_GRACE", "DEFAULT_STOP_REAP_TIMEOUT", "fn build_stop_request(&self)", "send_frame_with_timeout(", "receive_frame(", "StopAckExpectation", "process_identity_matches(", "force_terminate_and_reap(", "wait_for_exit_until(", "complete_stop(", "last_stop_outcome", "fn random_uuid()", "if is_correlated_response"]:
+              if token not in supervisor_text + stop_contract_text: missing_runtime_source.append(f"Supervisor STOP/ACK lifecycle missing: {token}")
+          for outcome in ["StopAcknowledged", "GracefulTimeoutForced", "ProcessExitedBeforeAck", "StopSendFailedForced", "StopRejectedForced", "InvalidAckForced", "AckedProcessExitTimeoutForced", "AlreadyStopped", "ForceTerminationFailed", "ReapTimeout"]:
+              if outcome not in stop_contract_text: missing_runtime_source.append(f"WorkerStopOutcome missing distinct result: {outcome}")
+          for test_name in ["stop_request_builder_binds_request_correlation_and_lifecycle_attempt_separately", "stop_request_builder_rejects_invalid_ids_generation_sequence_and_timestamp", "stop_ack_accepts_only_exact_worker_generation_correlation_and_attempt", "stop_ack_rejects_wrong_correlation_and_generation", "stop_ack_rejects_cross_station_or_driver_scope", "stop_ack_rejects_wrong_worker_kind_version_and_attempt_replay", "supervisor_stop_waits_for_exact_correlated_ack_and_process_reap", "supervisor_stop_rejects_mismatched_lifecycle_attempt_and_records_forced_outcome", "supervisor_stop_lost_ack_waits_for_grace_then_forces_and_reaps", "stop_ack_rejects_wrong_process_identity"]:
+              if test_name not in supervisor_text + stop_contract_text: missing_runtime_source.append(f"STOP v1 negative/fault-injection test missing: {test_name}")
+          stop_start = supervisor_text.find("pub fn stop_with_outcome(")
+          if stop_start < 0:
+              missing_runtime_source.append("lib.rs: correlated Worker stop_with_outcome() implementation not found")
+          else:
+              brace_start = supervisor_text.find("{", stop_start); depth = 0; stop_end = -1
+              for index in range(brace_start, len(supervisor_text)):
+                  if supervisor_text[index] == "{": depth += 1
+                  elif supervisor_text[index] == "}":
+                      depth -= 1
+                      if depth == 0: stop_end = index + 1; break
+              stop_body = supervisor_text[brace_start:stop_end] if stop_end > brace_start else ""
+              request_pos = stop_body.find("worker.build_stop_request()")
+              send_pos = stop_body.find("send_frame_with_timeout(")
+              receive_pos = stop_body.find("receive_frame(")
+              validate_pos = stop_body.find("expectation.validate(")
+              identity_before = stop_body.find("worker.process_identity_matches()")
+              identity_after = stop_body.find("worker.process_identity_matches()", identity_before + 1) if identity_before >= 0 else -1
+              exit_pos = stop_body.find("wait_for_exit_until(")
+              force_pos = stop_body.find("force_terminate_and_reap(")
+              if min(request_pos, send_pos, receive_pos, validate_pos, identity_before, identity_after, exit_pos, force_pos) < 0:
+                  missing_runtime_source.append("lib.rs: STOP must build request, verify process identity, send/receive/validate ACK, reverify identity, wait exit and force/reap")
+              elif not (request_pos < identity_before < send_pos < receive_pos < validate_pos < identity_after < exit_pos < force_pos):
+                  missing_runtime_source.append("lib.rs: STOP request/ACK/process-identity/deadline/force-reap ordering is invalid")
+              identity_start = supervisor_text.find("fn process_identity_matches(")
+              if identity_start < 0:
+                  missing_runtime_source.append("lib.rs: retained process identity verification helper missing")
+              else:
+                  identity_body = rust_fn_body(supervisor_text, "fn process_identity_matches(")
+                  for identity_token in ["self.child.process_identity()", "current != self.process_identity", "verify_process_identity(&self.process_identity)"]:
+                      if identity_token not in identity_body:
+                          missing_runtime_source.append(f"lib.rs: process identity helper missing {identity_token}")
+              if "grace_deadline" not in stop_body or "DEFAULT_STOP_GRACE" not in supervisor_text or "DEFAULT_STOP_REAP_TIMEOUT" not in supervisor_text:
+                  missing_runtime_source.append("lib.rs: STOP must use monotonic grace and bounded reap deadlines")
+          force_start = supervisor_text.find("fn force_terminate_and_reap(")
+          if force_start < 0:
+              missing_runtime_source.append("lib.rs: bounded containment termination/reap implementation missing")
+          else:
+              force_open = supervisor_text.find("{", force_start); force_depth = 0; force_end = -1
+              for index in range(force_open, len(supervisor_text)):
+                  if supervisor_text[index] == "{": force_depth += 1
+                  elif supervisor_text[index] == "}":
+                      force_depth -= 1
+                      if force_depth == 0: force_end = index + 1; break
+              force_body = supervisor_text[force_open:force_end] if force_end > force_open else ""
+              if force_body.find("containment.terminate(") < 0 and force_body.find("self.child.kill(") < 0:
+                  missing_runtime_source.append("lib.rs: force/reap must terminate the original containment/process")
+              if force_body.find("wait_for_exit_until(") < 0 or force_body.find("complete_stop(") < 0:
+                  missing_runtime_source.append("lib.rs: forced termination must confirm original process exit before release")
+          snmp_worker_root = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker")
+          snmp_main = (snmp_worker_root / "src/main.c").read_text(encoding="utf-8", errors="replace")
+          snmp_smoke_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py")
+          snmp_smoke = snmp_smoke_path.read_text(encoding="utf-8", errors="replace")
+          snmp_ipc_markers = ['"message_id"', '"correlation_id"', '"sent_at"', 'IPC_FIELDS 14u', 'valid_utc_timestamp', 'scope_matches', 'outgoing_sequence', 'exact_stop_payload', '"stop_ack"', '"lifecycle_attempt_id"']
+          for marker in snmp_ipc_markers:
+              if marker not in snmp_main: missing_runtime_source.append(f"SNMP C Worker missing shared IPC v1/STOP marker: {marker}")
+          for marker in ['set(response) != required', 'response["correlation_id"]', '"stop_ack"', 'verify_invalid_stop', 'verify_fence']:
+              if marker not in snmp_smoke: missing_runtime_source.append(f"SNMP C Worker smoke missing STOP/fencing marker: {marker}")
+          knx_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/knx_c_worker_smoke.py").read_text(encoding="utf-8", errors="replace")
+          for marker in ['set(response) != required', '"stop_ack"', '"lifecycle_attempt_id"', '"sent_at"', '"correlation_id"', 'verify_scope_fencing', 'verify_worker_cannot_choose_trusted_binding']:
+              if marker not in knx_smoke: missing_runtime_source.append(f"KNX C Worker smoke missing exact IPC v1/STOP_ACK marker: {marker}")
+          knx_tunnel_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/knx_c_worker_tunnel_smoke.py").read_text(encoding="utf-8", errors="replace")
+          for marker in ['expected_fields', '"stop_ack"', '"lifecycle_attempt_id"', '"correlation_id"']:
+              if marker not in knx_tunnel_smoke: missing_runtime_source.append(f"KNX tunnel smoke missing shared IPC v1/STOP_ACK marker: {marker}")
+          if "trusted_binding" in knx_tunnel_smoke:
+              missing_runtime_source.append("KNX tunnel smoke must not supply Session/Epoch/Lease through Worker payload")
+          bacnet_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_ipc_smoke.py").read_text(encoding="utf-8", errors="replace")
+          for marker in ['"stop_ack"', '"lifecycle_attempt_id"', '"sent_at"', '"correlation_id"']:
+              if marker not in bacnet_smoke: missing_runtime_source.append(f"BACnet C Worker smoke missing correlated/negative STOP_ACK marker: {marker}")
+          bacnet_negative = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_ipc_negative_acceptance.py").read_text(encoding="utf-8", errors="replace")
+          for marker in ["wrong_worker_id", "wrong_installation", "wrong_project", "wrong_station", "stale_generation", "replayed_sequence", "extra_top_level_field", "missing_sent_at", "non_null_request_correlation", "duplicate_json_key"]:
+              if marker not in bacnet_negative: missing_runtime_source.append(f"BACnet C Worker negative IPC acceptance missing: {marker}")
+          modbus_tests = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_c_modbus_worker_dev223.py").read_text(encoding="utf-8", errors="replace")
+          for marker in ['"stop_ack"', '"lifecycle_attempt_id"']:
+              if marker not in modbus_tests: missing_runtime_source.append(f"Modbus C Worker tests missing correlated/negative STOP_ACK marker: {marker}")
+          mqtt_tests = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_mqtt_c_worker_dev267.py").read_text(encoding="utf-8", errors="replace")
+          for marker in ['"stop_ack"', '"lifecycle_attempt_id"']:
+              if marker not in mqtt_tests: missing_runtime_source.append(f"MQTT C Worker tests missing correlated/negative STOP_ACK marker: {marker}")
+
+          # Every protocol C Worker must implement the same correlated STOP v1 response.
+          worker_main_paths = [
+              "native-workers/c-worker/src/main.c",
+              "native-workers/bacnet-c-worker/src/main.c",
+              "native-workers/knx-c-worker/src/main.c",
+              "native-workers/snmp-c-worker/src/main.c",
+              "native-workers/mqtt-c-worker/src/main.c",
+          ]
+          for relative in worker_main_paths:
+              main_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111") / relative
+              if not main_path.is_file():
+                  missing_runtime_source.append(f"{relative}: required C Worker source is missing")
+                  continue
+              main_text = main_path.read_text(encoding="utf-8", errors="replace")
+              for token in ['"stop"', '"stop_ack"', '"stop_version"', '"lifecycle_attempt_id"', '"message_id"', '"sequence"', '"correlation_id"', '"STOP_ACK_REQUIRED"']:
+                  if token not in main_text:
+                      missing_runtime_source.append(f"{relative}: missing shared STOP v1 IPC field/handler {token}")
+              if relative.endswith("knx-c-worker/src/main.c"):
+                  for forbidden in ['"artifact_id"', '"session_id"', '"epoch"', '"control_revision"', '"trusted_binding"']:
+                      if forbidden in main_text:
+                          missing_runtime_source.append(f"{relative}: Worker must not choose or echo trusted binding field {forbidden}")
+          worker_stop_specs = {
+              "Modbus": (Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker/src/main.c"), "valid_stop_payload", "validate_v1_request"),
+              "BACnet": (Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/src/main.c"), "valid_stop_payload", "validate_v1_request"),
+              "KNX": (Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker/src/main.c"), "valid_stop_payload", "validate_v1_request"),
+              "MQTT": (Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker/src/main.c"), "valid_stop_payload", "validate_v1_request"),
+              "SNMP": (snmp_worker_root / "src/main.c", "exact_stop_payload", "validate_envelope"),
+          }
+          for worker_name, (worker_path, stop_validator, envelope_validator) in worker_stop_specs.items():
+              if not worker_path.is_file():
+                  missing_runtime_source.append(f"{worker_name} C Worker STOP source missing: {worker_path}")
+                  continue
+              worker_source = worker_path.read_text(encoding="utf-8", errors="replace")
+              for marker in (stop_validator, envelope_validator, "valid_utc_timestamp", '"stop_ack"', "STOP_ACK_REQUIRED", "lifecycle_attempt_id"):
+                  if marker not in worker_source:
+                      missing_runtime_source.append(f"{worker_name} C Worker IPC/STOP v1 contract incomplete: {marker}")
+              if worker_name == "MQTT" and "stop_event_writer" not in worker_source:
+                  missing_runtime_source.append("MQTT STOP must quiesce asynchronous event writer before STOP_ACK")
+          stop_smoke_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/worker_stop_ack_smoke.py")
+          if not stop_smoke_path.is_file():
+              missing_runtime_source.append("Cross-protocol C Worker STOP v1 acceptance harness missing")
+          else:
+              stop_smoke = stop_smoke_path.read_text(encoding="utf-8", errors="replace")
+              for marker in ["expected_fields", 'response["correlation_id"]', 'response["sequence"] != sequence', "STOP_ACK_REQUIRED", "def invalid_stop(", "def invalid_envelope(", "lifecycle_attempt_id"]:
+                  if marker not in stop_smoke:
+                      missing_runtime_source.append(f"Cross-protocol STOP v1 harness incomplete: {marker}")
+              if "trusted_binding" in stop_smoke:
+                  missing_runtime_source.append("Cross-protocol STOP harness must not send Runtime-owned Session/Epoch/Lease to KNX Worker")
+          stop_ci_specs = {
+              ".github/workflows/avic-core-ci.yml": [" modbus", " bacnet", " mqtt"],
+              ".github/workflows/knx-c-worker-ci.yml": [" knx"],
+              ".github/workflows/snmp-c-worker-ci.yml": [" snmp"],
+          }
+          for workflow_name, required_args in stop_ci_specs.items():
+              workflow_path = Path(workflow_name)
+              if not workflow_path.is_file():
+                  missing_runtime_source.append(f"STOP v1 CI workflow missing: {workflow_name}")
+                  continue
+              workflow_text = workflow_path.read_text(encoding="utf-8", errors="replace")
+              if "worker_stop_ack_smoke.py" not in workflow_text:
+                  missing_runtime_source.append(f"STOP v1 CI workflow does not run shared harness: {workflow_name}")
+              for driver_arg in required_args:
+                  if driver_arg not in workflow_text:
+                      missing_runtime_source.append(f"STOP v1 CI workflow {workflow_name} missing driver target {driver_arg.strip()}")
+          rust_ci_path = Path(".github/workflows/rust-supervisor-ci.yml")
+          if not rust_ci_path.is_file():
+              missing_runtime_source.append("Rust Supervisor CI workflow missing")
+          else:
+              rust_ci_text = rust_ci_path.read_text(encoding="utf-8", errors="replace")
+              for marker in ["actions/setup-python@v5", "python-version: '3.12'", "cargo test --all-targets", "windows-2025", "avic_worker_named_pipe_e2e_client"]:
+                  if marker not in rust_ci_text:
+                      missing_runtime_source.append(f"Rust Supervisor CI missing STOP/E2E validation marker: {marker}")
+          for token in ["libc::SYS_pidfd_open", "OwnedFd::from_raw_fd(pidfd_raw)", "fn pidfd_is_live(", "File::open(image_path)?", "pidfd_identity_verification_accepts_current_process_and_rejects_mismatch"]:
+              if token not in host_text:
+                  missing_runtime_source.append(f"Linux process identity must be pinned by pidfd: {token}")
+
+          for phrase in ["Windows process identity: verified handle, creation time and executable digest", "Windows registry ACL: owner SID, protected DACL, inherited ACE and effective access", "Windows reparse/TOCTOU: inspect and hash the same verified object used for launch", "Worker STOP/ACK: correlation, same process identity and bounded grace deadline", "Forced termination: only after deadline, followed by confirmed process reap", "Windows identity/ACL and STOP/ACK negative/fault-injection tests"]:
+              lines = [line.strip() for line in body.splitlines() if phrase in line]
+              if not lines or not any(line.startswith("- [x]") or line.startswith("- [X]") for line in lines): unchecked.append(phrase)
+
+          # Endpoint fencing must happen before OS process shutdown on both platforms.
+          def rust_fn_body(source_text, signature):
+              start = source_text.find(signature)
+              if start < 0: return ""
+              opening = source_text.find("{", start)
+              if opening < 0: return ""
+              depth = 0
+              for offset in range(opening, len(source_text)):
+                  if source_text[offset] == "{": depth += 1
+                  elif source_text[offset] == "}":
+                      depth -= 1
+                      if depth == 0: return source_text[opening:offset + 1]
+              return ""
+          linux_stop_body = rust_fn_body(supervisor_text, "pub fn stop_with_worker_data_plane(")
+          if not linux_stop_body or linux_stop_body.find("manager.deactivate(id)") < 0 or linux_stop_body.find("self.stop(id)") < 0 or linux_stop_body.find("manager.deactivate(id)") > linux_stop_body.find("self.stop(id)"):
+              missing_runtime_source.append("Linux stop_with_worker_data_plane must deactivate UDS ingress before stopping Worker")
+          linux_stop_all_body = rust_fn_body(supervisor_text, "pub fn stop_all_with_worker_data_plane(")
+          if not linux_stop_all_body or linux_stop_all_body.find("manager.deactivate_all()") < 0 or linux_stop_all_body.find("self.stop_all()") < 0 or linux_stop_all_body.find("manager.deactivate_all()") > linux_stop_all_body.find("self.stop_all()"):
+              missing_runtime_source.append("Linux stop_all_with_worker_data_plane must deactivate all UDS ingress before stopping Workers")
+          windows_stop_body = rust_fn_body(supervisor_text, "pub fn stop_with_worker_named_pipe_data_plane(")
+          if not windows_stop_body or windows_stop_body.find("manager.deactivate(id)") < 0 or windows_stop_body.find("self.stop(id)") < 0 or windows_stop_body.find("manager.deactivate(id)") > windows_stop_body.find("self.stop(id)"):
+              missing_runtime_source.append("Windows stop_with_worker_named_pipe_data_plane must deactivate Named Pipe ingress before stopping Worker")
 
           if missing_adr or missing_runtime or missing_runtime_source or missing_policy or missing or unchecked:
               if missing_adr:
