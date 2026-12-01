@@ -43,8 +43,33 @@ jobs:
               print(f"Runtime architecture ADR is missing: {runtime_adr_path}")
               sys.exit(1)
 
+          next_wave_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/C_ONLY_DRIVER_NEXT_WAVE_DEV353_RU.md")
+          if not next_wave_path.is_file():
+              print(f"C-only next-wave driver register is missing: {next_wave_path}")
+              sys.exit(1)
+
           adr = adr_path.read_text(encoding="utf-8")
           runtime_adr = runtime_adr_path.read_text(encoding="utf-8")
+          next_wave = next_wave_path.read_text(encoding="utf-8")
+          required_next_wave_ids = [
+              "bacnet-mstp", "opc-ua-client", "mbus", "trend-ip", "lonworks",
+              "opc-ua-server", "s7comm", "opc-da-gateway", "obix", "haystack", "rest-api",
+          ]
+          missing_next_wave_ids = [driver_id for driver_id in required_next_wave_ids if driver_id not in next_wave]
+          if missing_next_wave_ids:
+              print("C-only next-wave register is missing catalog driver IDs:")
+              print("\\n".join(f"- {driver_id}" for driver_id in missing_next_wave_ids))
+              sys.exit(1)
+          for marker in [
+              "Rust Supervisor — единственный владелец",
+              "Ни один C Worker не владеет дисковым WAL/spool",
+              "Windows и Linux build/CI обязательны",
+              "Каталог остаётся PLANNED",
+              "Python/.NET/Rust",
+          ]:
+              if marker not in next_wave:
+                  print(f"C-only next-wave register is missing architecture invariant: {marker}")
+                  sys.exit(1)
           knx_worker_root = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker")
           knx_required_files = [
               knx_worker_root / "CMakeLists.txt",
