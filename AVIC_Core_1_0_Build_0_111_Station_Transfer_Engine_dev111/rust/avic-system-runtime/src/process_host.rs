@@ -27,7 +27,7 @@ fn safe_environment() -> Vec<(OsString, OsString)> {
         .collect()
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 fn windows_environment_block() -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
 
@@ -895,7 +895,7 @@ fn linux_process_start_token(pid: u32) -> io::Result<u64> {
     Ok(start_token)
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 fn build_windows_command_line(path: &Path, args: &[OsString]) -> io::Result<(Vec<u16>, Vec<u16>)> {
     use std::os::windows::ffi::OsStrExt;
 
