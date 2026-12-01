@@ -917,6 +917,148 @@ mod tests {
     }
 
     #[test]
+    fn authenticated_reconnects_complete_full_binding_lifecycle_over_uds() {
+        use crate::control_protocol::{ControlEnvelope, ControlMessageType};
+        use crate::session_auth::{SessionContext, SessionTransport};
+        use crate::station_control_handshake::{
+            ProvisionedStationControlCredential, SupervisorStationControlClient,
+            SupervisorEpochSource,
+        };
+        use crate::station_control_service::StationMonotonicClock;
+        use crate::station_runtime::StationRuntime;
+        use crate::station_runtime_node::StationRuntimeNode;
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "avic-authenticated-lifecycle-uds-{nonce}"
+        ));
+        fs::create_dir_all(&base).unwrap();
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let uid = unsafe { libc::geteuid() };
+        let gid = unsafe { libc::getegid() };
+        let socket_path = base.join("station-control.sock");
+        let config = StationControlUdsConfig {
+            socket_path: socket_path.clone(),
+            host_uid: uid,
+            allowed_peers: vec![StationUdsPeerCredentials { uid, gid }],
+            connection_workers: 2,
+            request_timeout: Duration::from_secs(3),
+        };
+        let key_id = "lifecycle-uds-key".to_owned();
+        let secret = vec![0x5a; 32];
+        let capability_digest = [0x33; 32];
+        let mut context_template = SessionContext {
+            station_id: "station-lifecycle-uds".into(),
+            worker_id: "worker-lifecycle-uds".into(),
+            driver_instance_id: "driver-lifecycle-uds".into(),
+            artifact_id: "artifact-lifecycle-uds".into(),
+            generation: 7,
+            epoch: 0,
+            session_id: "session-lifecycle-uds".into(),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        let provision = ProvisionedStationControlCredential::new(
+            key_id.clone(),
+            context_template.clone(),
+            capability_digest,
+            secret.clone(),
+        ).unwrap();
+        context_template.epoch = 1;
+        let epoch_source: Arc<dyn SupervisorEpochSource> = Arc::new(|| Ok(1));
+        let mut runtime = StationRuntime::new(context_template.station_id.clone(), context_template.generation).unwrap();
+        runtime.start().unwrap();
+        let node = StationRuntimeNode::start_uds_with_provisioned_credentials(
+            runtime,
+            StationMonotonicClock::new(),
+            config,
+            vec![provision],
+            epoch_source,
+            128,
+        ).unwrap();
+
+        let supervisor = SupervisorStationControlClient::new(
+            key_id.clone(),
+            secret,
+            context_template.clone(),
+            SessionTransport::LinuxUds,
+            128,
+        ).unwrap();
+        let client = StationControlUdsClient::new(
+            socket_path,
+            vec![StationUdsPeerCredentials { uid, gid }],
+            Duration::from_secs(3),
+            supervisor,
+        ).unwrap();
+
+        let make_request = |message_type, sequence: u64, payload: Vec<u8>| ControlEnvelope {
+            message_type,
+            message_id: [sequence as u8; 16],
+            correlation_id: [0xa5; 16],
+            control_revision: context_template.control_revision,
+            sequence,
+            deadline_monotonic_ns: u64::MAX,
+            station_id: context_template.station_id.clone(),
+            worker_id: context_template.worker_id.clone(),
+            driver_instance_id: context_template.driver_instance_id.clone(),
+            artifact_id: context_template.artifact_id.clone(),
+            generation: context_template.generation,
+            epoch: context_template.epoch,
+            session_id: context_template.session_id.clone(),
+            key_id: key_id.clone(),
+            capability_digest,
+            payload,
+        };
+
+        let prepare = client.execute(
+            &make_request(ControlMessageType::PrepareBinding, 1, 10_000u64.to_be_bytes().to_vec()),
+            0,
+        ).unwrap();
+        assert_eq!(prepare.message_type, ControlMessageType::BindingPrepared);
+
+        let mut identity_payload = Vec::with_capacity(44);
+        identity_payload.extend_from_slice(&1234u32.to_be_bytes());
+        identity_payload.extend_from_slice(&77u64.to_be_bytes());
+        identity_payload.extend_from_slice(&[0xabu8; 32]);
+        let ready = client.execute(
+            &make_request(ControlMessageType::WorkerReady, 2, identity_payload.clone()),
+            0,
+        ).unwrap();
+        assert_eq!(ready.message_type, ControlMessageType::WorkerReadyAccepted);
+
+        let active = client.execute(
+            &make_request(ControlMessageType::ActivateBinding, 3, Vec::new()),
+            0,
+        ).unwrap();
+        assert_eq!(active.message_type, ControlMessageType::BindingActive);
+
+        let renewed = client.execute(
+            &make_request(ControlMessageType::RenewBinding, 4, Vec::new()),
+            0,
+        ).unwrap();
+        assert_eq!(renewed.message_type, ControlMessageType::LeaseRenewed);
+
+        let revoking = client.execute(
+            &make_request(ControlMessageType::RevokeBinding, 5, Vec::new()),
+            0,
+        ).unwrap();
+        assert_eq!(revoking.message_type, ControlMessageType::BindingRevoking);
+
+        let revoked = client.execute(
+            &make_request(ControlMessageType::BindingRevoked, 6, identity_payload),
+            0,
+        ).unwrap();
+        assert_eq!(revoked.message_type, ControlMessageType::BindingRevoked);
+
+        node.shutdown().unwrap();
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn uds_config_rejects_bad_path_worker_count_and_timeout() {
         let base = std::env::temp_dir().join(format!(
             "avic-station-control-uds-test-{}",
