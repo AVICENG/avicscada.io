@@ -86,7 +86,7 @@ ACK подтверждает только атомарное помещение 
 
 ## 8. Обязательная изоляция каналов и проверка каждого драйвера
 
-Общее PointValue schema и общий IPC/Data Plane envelope — это общий контракт, а не одна общая очередь или один общий исполнительный канал для всех драйверов. C Workers используют C SDK; KNX Python Adapter Host использует прямой binary bounded authenticated ingress в Station Runtime, отдельно от C SDK; Python DriverManager не владеет его процессом.
+Общее PointValue schema и общий IPC/Data Plane envelope — это общий контракт, а не одна общая очередь или один общий исполнительный канал для всех драйверов. Все протокольные драйверы, включая KNXnet/IP, являются отдельными C Worker processes и используют C SDK после прохождения admission gate. Для каждого Worker создаётся отдельная аутентифицированная session/channel и отдельная bounded ingress lane; общего исполнительного канала нет. Python DriverManager не владеет протокольными процессами и не содержит Python fallback.
 
 Обязательные правила для каждого Driver Instance / Worker:
 - отдельная аутентифицированная IPC session/channel, привязанная к trusted Worker Registry и OS process identity;
@@ -100,7 +100,7 @@ ACK подтверждает только атомарное помещение 
 
 ### Обязательный Driver Admission Gate — без исключений
 
-Ни один протокольный драйвер (BACnet/IP, Modbus TCP/RTU, MQTT, SNMP, OPC UA, Siemens S7 и любой будущий C-протокол) не допускается к production enablement, пока для его конкретного C Worker не пройдены все проверки. KNX/xknx — единственное исключение по языку: отдельный Python Adapter Host profile под lifecycle Rust Supervisor; не часть C SDK и не Native C Worker Host. Для него действует отдельная Python runner acceptance matrix с эквивалентными quality/fault-isolation требованиями:
+Ни один протокольный драйвер (включая BACnet/IP, BACnet MS/TP, Modbus TCP/RTU, KNXnet/IP, MQTT, SNMP, OPC UA, Siemens S7 и любой будущий протокол) не допускается к production enablement, пока для его конкретного отдельного C Worker не пройдены все проверки. Исключений по языку нет: KNXnet/IP — C Worker и проходит тот же C SDK / OS identity / generation / quality / fault-isolation admission gate. Python/xknx legacy path остаётся NON-EXECUTING и не может быть fallback. Для каждого C Worker действует единая acceptance matrix:
 
 1. Registry binding: уникальные Worker ID, Station/Driver Instance binding и source_id; frame identity не считается аутентификацией.
 2. OS isolation: отдельная transport session и проверка OS peer identity / Named Pipe token+ACL.
