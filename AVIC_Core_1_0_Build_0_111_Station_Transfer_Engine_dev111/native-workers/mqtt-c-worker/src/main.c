@@ -523,7 +523,7 @@ static int process(worker_t *w,json_t *r,int *quit) {
         else{reply="heartbeat_ack";out=json_pack("{s:i,s:s}","heartbeat_version",1,"nonce",nonce_value);}
     }
     else if(!strcmp(kind,"configure")) {
-        if(w->started||!configure(w,p))out=err_payload("INVALID_CONFIGURATION","MQTT C Worker requires explicit TLS or loopback-only plaintext-test profile; broker credentials are not enabled");
+        if(w->started||!configure(w,p))out=err_payload("INVALID_CONFIGURATION","MQTT C Worker accepts MQTT 3.1.1 only with explicit TLS or loopback-only plaintext-test profile; broker credentials are disabled");
         else {w->configured=1;reply="configured";out=json_pack("{s:b,s:s,s:s,s:b}","configured",1,"protocol","mqtt","transport_security",w->tls_enabled?"tls":"plaintext-test","write_supported",0);}
     } else if(!strcmp(kind,"start")) {
         if(!w->configured)out=err_payload("CONFIGURE_REQUIRED","Configure worker first");
