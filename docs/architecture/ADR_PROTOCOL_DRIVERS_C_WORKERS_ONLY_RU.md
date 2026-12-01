@@ -106,6 +106,39 @@ MQTT inbound и полевой ingress не наследуют эту семан
 - Polling timeout меняет point communication quality/freshness; восстановление GOOD требует нового успешного опроса.
 - Буферные лимиты задаются одновременно в items и bytes, входят в ресурсные ограничения Worker и проверяются fault-injection тестами.
 
+### 5.2 Stateless Storage Rule — обязательный постулат
+
+**Ни один C Worker не владеет дисковым WAL, историей, политиками retention или compaction.** Все долговременное хранение, журналирование, storage quota и flash-wear policy сосредоточены исключительно в Rust Station Runtime.
+
+Зона ответственности C Worker ограничена:
+1. Протокольным обменом с внешним оборудованием или транспортом.
+2. Ограниченной in-memory буферизацией с жёсткими item/byte/resource limits.
+3. Передачей данных и приёмом команд через согласованный Authenticated Binary IPC.
+
+C Worker не создаёт собственные protocol spool, telemetry/event WAL, historian, alarm journal или долговременные retry-файлы. Исключение — временные credential/certificate/config materials, управляемые SecretStore/Deployment policy; они не могут содержать телеметрию, события или очереди повторной отправки. Rust Supervisor также не является владельцем data persistence.
+
+### 5.3 Гарантии доставки и поведение при сбоях
+
+- **Polling:** Worker держит Last Value Cache и ограниченный буфер одного кадра/IPC snapshot. Потеря связи переводит точки в Communication Failure/Stale по timeout и freshness policy. После восстановления GOOD разрешён только после нового успешного опроса; пропущенные samples не синтезируются. После рестарта Runtime выполняет полный или policy-defined re-poll.
+- **Event / CoV:** Worker держит ограниченный RAM ring buffer. Слот освобождается после получения `VOLATILE_ACCEPTED` от Station Runtime. При заполнении Worker выставляет Buffer Overflow/Uncertain и gap/loss diagnostics/counters; скрытая потеря запрещена. Replay гарантируется только если его поддерживает источник или протокол; `VOLATILE_ACCEPTED` не является durable receipt.
+- **Uplink / Federation:** Worker держит только минимальный bounded network/in-flight buffer. `TRANSPORT_ACCEPTED` (MQTT PUBACK) освобождает transport buffer, но не WAL. Только `STORAGE_DURABLE_ACK` после durable commit на центральном приёмнике продвигает `Durable Ack Cursor` и может разрешить compaction по правилам Runtime ADR §4.4.
+- Все буферы ограничиваются одновременно количеством элементов и байтами; overflow, backpressure и drop counters наблюдаемы. Worker не блокирует локальный FBD, Command Engine или safety path из-за uplink/telemetry congestion.
+
+### 5.4 Разделение ACK для Uplink / MQTT
+
+- `TRANSPORT_ACCEPTED` / MQTT `PUBACK` подтверждает приём публикации брокером и позволяет освободить соответствующий оперативный сетевой буфер C Worker. Он **не** подтверждает durable запись на центральной станции и **не** разрешает удалять записи из локального WAL.
+- `STORAGE_DURABLE_ACK` — аутентифицированное прикладное подтверждение центрального приёмника после durable commit диапазона, идентифицированного `(Station ID, Generation, Source Identity, Sequence)`. Только оно продвигает `Durable Ack Cursor`; применяются непрерывность диапазона, проверка адресата/Generation/Source, replay protection и идемпотентная дедупликация.
+- При потере ACK после PUBACK возможна повторная доставка. Контракт — at-least-once с дедупликацией, не end-to-end exactly-once. WAL compaction остаётся исключительно решением Station Runtime и учитывает все обязательные destinations.
+
+### 5.5 Исполнение команд и fencing
+
+- Все команды к физическому оборудованию формирует и авторизует только Rust Station Runtime Command Engine. C Worker получает команду по тому же Authenticated Binary IPC, с уникальными `Command ID`, `Generation`, `Epoch`, `Session ID`, sequence и deadline.
+- Перед записью в физическую шину Worker проверяет активную binding/session identity и точное совпадение Generation/Epoch; stale generation, revoked session, истёкший deadline, повтор/конфликт Command ID и неверный sequence отклоняются до bus side effect.
+- Worker не реализует собственные RBAC, priority arbitration или обход Command Engine. Проверка Worker — дополнительный fencing/validity barrier, а не замена LEASE → ARB → VALID в Runtime.
+- Worker возвращает раздельные transport/protocol outcomes и, где доступно, физический readback. Нормализованные результаты включают `EXECUTED`, `TIMEOUT`, `BUS_ERROR`, `REJECTED_FENCING`; `EXECUTED` означает подтверждённое выполнение по определённой семантике протокола и не должен автоматически трактоваться как физический readback.
+- Отсутствие результата до deadline, crash в неопределённой точке передачи или потеря ACK переводятся Command Engine в `OUTCOME_UNKNOWN` / Uncertain. Автоматический retry разрешён только при явной idempotency policy и безопасной стратегии readback/reconciliation; повтор SET/write по умолчанию запрещён.
+- Командные тесты обязательны: stale Generation/Epoch, revoked/reused Session, expired deadline, duplicate Command ID, crash before/after bus write, потеря protocol ACK, timeout и mismatch между ACK и physical readback.
+
 ## 5. Единый контракт каждого C Worker
 
 Целевой профиль SNMP Worker:
