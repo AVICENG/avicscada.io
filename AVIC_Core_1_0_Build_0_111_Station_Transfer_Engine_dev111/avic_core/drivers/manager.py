@@ -354,43 +354,11 @@ class DriverManagerService:
 
     def _build_mqtt_adapter(self, core, instance: DriverInstance):
         """Fail closed: DEV267 is a migration prototype, not a production Supervisor-managed Worker."""
-        raise RuntimeError("MQTT C Worker DEV267 is PROTOTYPE / LEGACY INTEGRATION PATH; runtime activation is disabled until Rust Supervisor lifecycle, authenticated IPC and direct Station Runtime Data Plane acceptance")
-        """Legacy prototype builder retained below only for migration tests; never reachable from the DriverManager factory."""
-        from pathlib import Path
-        cfg = dict(instance.config)
-        allowed = {"host", "port", "keepalive", "bindings", "protocol", "client_id",
-                   "tls_ca_certs", "engine"}
-        unknown = set(cfg) - allowed
-        if unknown:
-            raise ValueError(f"Неизвестные параметры MQTT: {sorted(unknown)}")
-        engine = cfg.get("engine", "c")
-        if engine != "c":
-            raise ValueError("MQTT допускает только Paho C Worker; Python protocol engine запрещён")
-        host = str(cfg.get("host", "")).strip()
-        if not host:
-            raise ValueError("Для MQTT требуется host")
-        if not isinstance(cfg.get("bindings"), list) or not cfg["bindings"]:
-            raise ValueError("Для MQTT требуется непустой bindings")
-        bindings = [MqttPointBinding(**dict(item)) for item in cfg["bindings"]]
-        protocol_name = str(cfg.get("protocol", "3.1.1"))
-        if protocol_name not in {"3.1.1", "5.0"}:
-            raise ValueError("MQTT protocol must be 3.1.1 or 5.0")
-        ca_file = cfg.get("tls_ca_certs")
-        if ca_file:
-            ca_path = Path(str(ca_file)).expanduser()
-            if not ca_path.is_file():
-                raise ValueError("MQTT TLS CA certificate file does not exist")
-        port = cfg.get("port", 8883 if ca_file else 1883)
-        keepalive = cfg.get("keepalive", 60)
-        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
-            raise ValueError("MQTT port must be an integer from 1 to 65535")
-        if isinstance(keepalive, bool) or not isinstance(keepalive, int) or not 10 <= keepalive <= 3600:
-            raise ValueError("MQTT keepalive must be an integer from 10 to 3600 seconds")
-        if protocol_name != "3.1.1":
-            raise ValueError("MQTT C Worker currently supports MQTT 3.1.1 only")
-        if ca_file:
-            raise ValueError("MQTT C Worker TLS is not enabled until the AVIC credential handoff is implemented")
-        return self._build_mqtt_c_worker_adapter(core, instance, cfg, bindings)
+        raise RuntimeError(
+            "MQTT C Worker DEV267 is PROTOTYPE / LEGACY INTEGRATION PATH; runtime activation is disabled "
+            "until Rust Supervisor lifecycle, authenticated IPC, TLS/SecretStore and durable Station Runtime "
+            "Data Plane acceptance"
+        )
 
     def catalog(self):
         return [{"driver_id": x.driver_id, "name": x.display_name, "protocol": x.protocol,
