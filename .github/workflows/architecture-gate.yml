@@ -269,7 +269,7 @@ jobs:
               "проверка подписи и загрузка Dependency Readiness Graph из реального Artifact manifest",
               "единый readiness snapshot/revision",
               "фактический Command Engine dispatch/inhibit",
-              "actual OS transport integration этих двоичных модулей в отдельный Supervisor ↔ Station Runtime Windows Named Pipes/Linux UDS endpoint",
+              "actual OS transport integration в отдельный Supervisor ↔ Station Runtime Windows Named Pipes/Linux UDS endpoint",
               "Частично интегрирован Supervisor → Station Runtime control dispatch",
               "`ControlMessageReplayGuard` отделяет classify от commit",
               "bounded terminal tombstone",
