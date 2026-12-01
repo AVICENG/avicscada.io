@@ -530,7 +530,7 @@ impl ManagedWorker {
             last_stop_outcome: None,
             pending_spawn_quarantine: None,
         };
-        worker.transition_to(WorkerLifecycleState::Starting)?;
+        worker.transition_to(WorkerLifecycleState::Starting).map_err(SpawnFailure::plain)?;
         Ok(worker)
     }
 
@@ -1665,20 +1665,6 @@ fn try_deliver_inbound_frame(
     }
 }
 
-/// A child must never be orphaned when its pipe setup is only partially
-/// successful. Killing it closes the pipes and lets any already-started
-/// reader thread observe EOF; wait reaps the process before returning.
-fn abort_spawned_child(
-    mut child: WorkerProcess,
-    containment: Arc<ProcessContainment>,
-    detail: &str,
-) -> SupervisorError {
-    let _ = containment.terminate(&mut child);
-    drop(containment);
-    let _ = child.wait();
-    SupervisorError::Ipc(detail.to_owned())
-}
-
 fn validate_spec(spec: &WorkerSpec) -> Result<(), SupervisorError> {
     if spec.id.trim().is_empty() || spec.id.len() > 128 {
         return Err(SupervisorError::InvalidId);
@@ -1832,6 +1818,38 @@ impl WorkerSupervisor {
 
     pub fn supervisor_epoch(&self) -> u32 {
         self.supervisor_epoch
+    }
+
+    /// Retry cleanup of a partially spawned Worker. The Worker ID remains
+    /// fenced and cannot be reused until leader exit, containment quiescence
+    /// and every started I/O thread are confirmed.
+    pub fn retry_startup_quarantine_cleanup(
+        &mut self,
+        id: &str,
+    ) -> Result<bool, SupervisorError> {
+        if let Some(quarantine) = self.startup_quarantines.get_mut(id) {
+            if quarantine.worker_id != id {
+                return Err(SupervisorError::Ipc("startup quarantine Worker ID mismatch".to_owned()));
+            }
+            if quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT)? {
+                self.startup_quarantines.remove(id);
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if let Some(worker) = self.workers.get_mut(id) {
+            if let Some(quarantine) = worker.pending_spawn_quarantine.as_mut() {
+                if quarantine.worker_id != id {
+                    return Err(SupervisorError::Ipc("restart quarantine Worker ID mismatch".to_owned()));
+                }
+                if quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT)? {
+                    worker.pending_spawn_quarantine.take();
+                    return Ok(true);
+                }
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
@@ -2755,6 +2773,12 @@ impl Drop for WorkerSupervisor {
     fn drop(&mut self) {
         for worker in self.workers.values_mut() {
             let _ = worker.stop();
+            if let Some(quarantine) = worker.pending_spawn_quarantine.as_mut() {
+                let _ = quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT);
+            }
+        }
+        for quarantine in self.startup_quarantines.values_mut() {
+            let _ = quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT);
         }
     }
 }
