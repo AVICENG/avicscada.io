@@ -497,7 +497,7 @@ static int valid_heartbeat_nonce(json_t *nonce) {
 static int process(worker_t *w, json_t *request, int *exit_after) {
     const char *kind = get_string(request, "kind");
     const char *contract = get_string(request, "contract");
-    json_int_t version, sequence;
+    json_int_t sequence;
     json_t *payload = json_object_get(request, "payload");
     if (!kind || !contract || strcmp(contract, "avic.driver.ipc") != 0
         || !validate_v1_request(request, &sequence) || !json_is_object(payload)) return 0;
