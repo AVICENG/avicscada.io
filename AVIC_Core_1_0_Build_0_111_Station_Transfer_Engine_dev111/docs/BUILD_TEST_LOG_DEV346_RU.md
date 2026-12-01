@@ -669,3 +669,5 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Exact-head Rust Linux/Windows, Clippy/rustfmt and AVIC Core CI pending after branch/PR creation.
 
 - Follow-up added optional native source sequence and explicit source timestamp basis/precision; canonical and Worker envelopes validate these independently from Worker frame and Point sequence.
+- Canonical validation also checks that freshness-expiry reason codes are paired with an Expired freshness state; v2 contract now records timestamp basis/precision and native source sequence semantics.
+- A static source audit caught and corrected a stale helper name in the Canonical validator before final CI acceptance.
