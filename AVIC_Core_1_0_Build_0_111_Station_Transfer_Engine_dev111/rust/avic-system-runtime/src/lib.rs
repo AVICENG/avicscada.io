@@ -1810,6 +1810,9 @@ pub struct WatchdogEvent {
 pub struct WorkerSupervisor {
     workers: BTreeMap<String, ManagedWorker>,
     quarantined_spawns: BTreeMap<String, QuarantinedSpawn>,
+    /// Last allocated low-order generation per Worker ID, including failed
+    /// partial starts, so a cleaned quarantine can never reuse its generation.
+    generation_counters: BTreeMap<String, u64>,
     supervisor_epoch: u32,
     _epoch_lock: Option<SupervisorEpochLock>,
 }
@@ -1822,6 +1825,7 @@ impl WorkerSupervisor {
         Self {
             workers: BTreeMap::new(),
             quarantined_spawns: BTreeMap::new(),
+            generation_counters: BTreeMap::new(),
             supervisor_epoch: 0,
             _epoch_lock: None,
         }
@@ -1837,6 +1841,7 @@ impl WorkerSupervisor {
         Ok(Self {
             workers: BTreeMap::new(),
             quarantined_spawns: BTreeMap::new(),
+            generation_counters: BTreeMap::new(),
             supervisor_epoch,
             _epoch_lock: Some(lock),
         })
@@ -1860,7 +1865,7 @@ impl WorkerSupervisor {
                 existing.generation.value() & u32::MAX as u64
             }
             Some(_) => return Err(SupervisorError::DuplicateWorker(id)),
-            None => 0,
+            None => self.generation_counters.get(&id).copied().unwrap_or(0),
         };
         let next_generation = previous_generation
             .checked_add(1)
@@ -1873,6 +1878,12 @@ impl WorkerSupervisor {
                 .ok_or_else(|| {
                     SupervisorError::Ipc("invalid initial worker generation".to_owned())
                 })?;
+        // Consume the generation before spawning. Even a partial process that
+        // must enter quarantine permanently consumes this generation number.
+        self.generation_counters.insert(
+            id.clone(),
+            initial_generation.value() & u32::MAX as u64,
+        );
         let worker = match ManagedWorker::spawn(spec, initial_generation) {
             Ok(worker) => worker,
             Err(SupervisorError::QuarantinedSpawn(spawn)) => {
@@ -4589,6 +4600,8 @@ sys.stdout.buffer.flush()
         containment.set_termination_failure_for_test(true);
 
         let mut supervisor = WorkerSupervisor::new();
+        // Generation 1 belonged to the partial process that entered quarantine.
+        supervisor.generation_counters.insert("quarantined-reuse".to_owned(), 1);
         supervisor.quarantined_spawns.insert(
             "quarantined-reuse".to_owned(),
             QuarantinedSpawn {
@@ -4622,6 +4635,7 @@ sys.stdout.buffer.flush()
             .start(fixture_spec("quarantined-reuse", true))
             .expect("Worker ID is reusable only after quarantine cleanup");
         assert_eq!(status.id, "quarantined-reuse");
+        assert_eq!(supervisor.generation("quarantined-reuse").unwrap(), 2);
         supervisor.force_stop_for_test("quarantined-reuse").unwrap();
     }
 
