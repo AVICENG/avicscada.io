@@ -81,6 +81,14 @@ avic_knx_status avic_knx_connect_response_decode(const uint8_t *datagram, size_t
                                                   avic_knx_connect_response *response);
 avic_knx_status avic_knx_tunneling_decode(const uint8_t *datagram, size_t length,
                                            avic_knx_tunneling_view *view);
+avic_knx_status avic_knx_tunnel_request_encode(uint8_t channel_id, uint8_t sequence,
+                                                 const uint8_t *cemi, size_t cemi_length,
+                                                 uint8_t *output, size_t capacity, size_t *written);
+avic_knx_status avic_knx_cemi_group_read_encode(uint16_t source_address, uint16_t group_address,
+                                                 uint8_t *output, size_t capacity, size_t *written);
+avic_knx_status avic_knx_cemi_group_write_encode(uint16_t source_address, uint16_t group_address,
+                                                  const uint8_t *tpdu, size_t tpdu_length,
+                                                  uint8_t *output, size_t capacity, size_t *written);
 avic_knx_status avic_knx_tunneling_ack_encode(uint8_t channel_id, uint8_t sequence,
                                                uint8_t status, uint8_t *output,
                                                size_t capacity, size_t *written);
