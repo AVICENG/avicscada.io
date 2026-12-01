@@ -678,9 +678,14 @@ mod tests {
             return;
         };
         let ready = std::env::var("AVIC_WAL_LOCK_CHILD_READY").unwrap();
+        let release = std::env::var("AVIC_WAL_LOCK_CHILD_RELEASE").unwrap();
         let (_store, _) = open_store(Path::new(&path), "station-a", limits()).unwrap();
         std::fs::write(ready, b"ready").unwrap();
-        std::thread::sleep(std::time::Duration::from_secs(3));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !Path::new(&release).exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(Path::new(&release).exists(), "parent did not release WAL lock child");
     }
 
     #[test]
@@ -691,6 +696,7 @@ mod tests {
         let d = dir();
         let p = d.join("station.wal");
         let ready = d.join("child.ready");
+        let release = d.join("child.release");
         let (store, _) = open_store(&p, "station-a", limits()).unwrap();
         drop(store);
 
@@ -700,6 +706,7 @@ mod tests {
             .arg("--nocapture")
             .env("AVIC_WAL_LOCK_CHILD_PATH", &p)
             .env("AVIC_WAL_LOCK_CHILD_READY", &ready)
+            .env("AVIC_WAL_LOCK_CHILD_RELEASE", &release)
             .spawn()
             .unwrap();
 
@@ -718,6 +725,7 @@ mod tests {
             open_store(&p, "station-a", limits()),
             Err(IngressJournalStoreError::Busy)
         ));
+        std::fs::write(&release, b"release").unwrap();
         assert!(child.wait().unwrap().success());
 
         let (store, _) = open_store(&p, "station-a", limits()).unwrap();
