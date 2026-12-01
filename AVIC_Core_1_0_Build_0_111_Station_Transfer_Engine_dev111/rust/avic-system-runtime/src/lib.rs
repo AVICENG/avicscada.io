@@ -3293,6 +3293,47 @@ sys.stdout.buffer.flush()
     }
 
     #[test]
+    fn supervisor_refuses_uncontained_child_kill_and_quarantines_worker() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start(fixture_spec("stop-uncontained-child", true))
+            .unwrap();
+        prepare_worker_for_stop_test(&mut supervisor, "stop-uncontained-child");
+
+        let containment = supervisor
+            .workers
+            .get_mut("stop-uncontained-child")
+            .unwrap()
+            .containment
+            .take()
+            .expect("spawn must establish containment");
+
+        let worker = supervisor.workers.get_mut("stop-uncontained-child").unwrap();
+        let result = worker.force_terminate_and_reap(
+            Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+            WorkerStopOutcome::GracefulTimeoutForced,
+        );
+        assert!(result.is_err(), "uncontained child.kill must not be used as a fallback");
+        assert!(!worker.stopped, "missing containment must retain process ownership");
+        assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Quarantined);
+        assert_eq!(
+            worker.last_stop_outcome,
+            Some(WorkerStopOutcome::ForceTerminationFailed)
+        );
+
+        // Restore the Supervisor-owned containment solely to clean up the live fixture.
+        worker.containment = Some(containment);
+        let outcome = worker
+            .force_terminate_and_reap(
+                Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                WorkerStopOutcome::GracefulTimeoutForced,
+            )
+            .unwrap();
+        assert_eq!(outcome, WorkerStopOutcome::GracefulTimeoutForced);
+        assert!(worker.stopped, "ownership releases only after confirmed reap");
+    }
+
+    #[test]
     fn supervisor_containment_failure_quarantines_worker_and_retains_ownership() {
         let mut supervisor = WorkerSupervisor::new();
         supervisor.start(fixture_spec("stop-containment-failure", true)).unwrap();
