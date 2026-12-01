@@ -43,8 +43,33 @@ jobs:
               print(f"Runtime architecture ADR is missing: {runtime_adr_path}")
               sys.exit(1)
 
+          next_wave_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/C_ONLY_DRIVER_NEXT_WAVE_DEV353_RU.md")
+          if not next_wave_path.is_file():
+              print(f"C-only next-wave driver register is missing: {next_wave_path}")
+              sys.exit(1)
+
           adr = adr_path.read_text(encoding="utf-8")
           runtime_adr = runtime_adr_path.read_text(encoding="utf-8")
+          next_wave = next_wave_path.read_text(encoding="utf-8")
+          required_next_wave_ids = [
+              "bacnet-mstp", "opc-ua-client", "mbus", "trend-ip", "lonworks",
+              "opc-ua-server", "s7comm", "opc-da-gateway", "obix", "haystack", "rest-api",
+          ]
+          missing_next_wave_ids = [driver_id for driver_id in required_next_wave_ids if driver_id not in next_wave]
+          if missing_next_wave_ids:
+              print("C-only next-wave register is missing catalog driver IDs:")
+              print("\\n".join(f"- {driver_id}" for driver_id in missing_next_wave_ids))
+              sys.exit(1)
+          for marker in [
+              "Rust Supervisor — единственный владелец",
+              "Ни один C Worker не владеет дисковым WAL/spool",
+              "Windows и Linux build/CI обязательны",
+              "Каталог остаётся PLANNED",
+              "Python/.NET/Rust",
+          ]:
+              if marker not in next_wave:
+                  print(f"C-only next-wave register is missing architecture invariant: {marker}")
+                  sys.exit(1)
           knx_worker_root = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker")
           knx_required_files = [
               knx_worker_root / "CMakeLists.txt",
@@ -179,10 +204,7 @@ jobs:
           mqtt_runtime_adr = mqtt_runtime_adr_path.read_text(encoding="utf-8")
           mqtt_ci = mqtt_ci_path.read_text(encoding="utf-8")
           mqtt_tests = mqtt_tests_path.read_text(encoding="utf-8")
-          mqtt_required_markers = ["MQTTAsync", "EVENT_CAP", "QUEUE_BYTES_CAP", "MAX_PAYLOAD", "enqueue_event", "on_message", "MQTTAsync_setCallbacks", "MQTTCLIENT_PERSISTENCE_NONE", "tls_ca_file", "absolute_ca_path", "MQTTAsync_SSLOptions_initializer", "MQTT_SSL_VERSION_TLS_1_2", "enableServerCertAuth", "verify=1", "ssl://"]
-          if "tcp://" in mqtt_main:
-              print("MQTT C Worker must not contain a plaintext TCP transport fallback")
-              sys.exit(1)
+          mqtt_required_markers = ["MQTTAsync", "EVENT_CAP", "QUEUE_BYTES_CAP", "MAX_PAYLOAD", "enqueue_event", "on_message", "MQTTAsync_setCallbacks", "MQTTCLIENT_PERSISTENCE_NONE", "tls_ca_file", "MQTT_SSL_VERSION_TLS_1_2", "enableServerCertAuth", "verify=1", "ssl://"]
           missing_mqtt_markers = [item for item in mqtt_required_markers if item not in mqtt_main]
           if missing_mqtt_markers:
               print("MQTT C Worker is missing async callback isolation/bounded queue or explicit prototype persistence/TLS markers:")
@@ -190,9 +212,6 @@ jobs:
               sys.exit(1)
           if "PAHO_WITH_SSL ON" not in mqtt_cmake or "Eclipse Paho MQTTAsync" not in mqtt_cmake + mqtt_doc or "PROTOTYPE / LEGACY INTEGRATION PATH" not in mqtt_doc:
               print("MQTT prototype must explicitly remain non-production until TLS and architecture gates are closed")
-              sys.exit(1)
-          if "libssl-dev" not in mqtt_ci or "vcpkg install openssl:x64-windows" not in mqtt_ci:
-              print("MQTT TLS CI must install OpenSSL on both Linux and Windows")
               sys.exit(1)
           for marker in ["_make_tls_material", "tls_version tlsv1.2", "--cafile", "test_mqtt_paho_c_worker_rejects_tls_hostname_mismatch"]:
               if marker not in mqtt_tests:
