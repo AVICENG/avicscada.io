@@ -36,12 +36,12 @@ def _worker():
     return path
 
 
-def _config(port: int):
+def _config(port: int, ca_file: Path):
     suffix = uuid4().hex[:12]
     return {
         "protocol": "mqtt", "host": "127.0.0.1", "port": port,
         "keepalive": 30, "client_id": f"avic-ci-{suffix}",
-        "mqtt_version": "3.1.1", "tls_ca_file": str(Path(os.environ.get("TEMP", "/tmp")) / "avic-mqtt-ci-ca.pem"),
+        "mqtt_version": "3.1.1", "tls_ca_file": str(ca_file),
         "bindings": [{
             "point_id": "point-ci", "topic": "avic/ci/telemetry",
             "qos": 1, "payload_format": "json", "value_path": "value",
@@ -50,14 +50,15 @@ def _config(port: int):
     }
 
 
-def test_mqtt_paho_c_worker_ipc_handshake_and_shutdown():
+def test_mqtt_paho_c_worker_ipc_handshake_and_shutdown(tmp_path):
     worker = NativeDriverWorker(
         [str(_worker())], installation_id="install-ci",
         project_id="project-ci", station_id="station-ci",
         driver_instance_id="driver-ci", generation=1, timeout_seconds=5,
     )
+    ca_file, _, _ = _make_tls_material(tmp_path)
     try:
-        worker.start(_config(18884))
+        worker.start(_config(18884, ca_file))
         assert worker.diagnostics()["worker_version"] == "0.1.0"
         status = worker._request("get_status", {})
         assert status.kind == "status"
@@ -149,13 +150,14 @@ def test_mqtt_paho_c_worker_negotiates_supervisor_ready_and_keeps_legacy_client(
         ("port", 65536),
     ],
 )
-def test_mqtt_paho_c_worker_rejects_unsupported_or_invalid_configuration(field, value):
+def test_mqtt_paho_c_worker_rejects_unsupported_or_invalid_configuration(tmp_path, field, value):
     worker = NativeDriverWorker(
         [str(_worker())], installation_id="install-ci",
         project_id="project-ci", station_id="station-ci",
         driver_instance_id="driver-negative-ci", generation=1, timeout_seconds=5,
     )
-    config = _config(18884)
+    ca_file, _, _ = _make_tls_material(tmp_path)
+    config = _config(18884, ca_file)
     if field == "qos":
         config["bindings"][0]["qos"] = value
     else:
