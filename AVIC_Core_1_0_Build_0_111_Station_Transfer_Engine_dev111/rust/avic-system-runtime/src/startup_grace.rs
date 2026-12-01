@@ -170,7 +170,10 @@ impl StartupGraceCoordinator {
                 received: generation,
             });
         }
-        if sample_monotonic_ns > now_monotonic_ns {
+        if now_monotonic_ns < self.started_monotonic_ns
+            || sample_monotonic_ns < self.started_monotonic_ns
+            || sample_monotonic_ns > now_monotonic_ns
+        {
             return Err(StartupGraceError::InvalidMonotonicTime);
         }
         let tracker = self
@@ -280,6 +283,9 @@ impl StartupGraceCoordinator {
         diagnostic_class: StartupDiagnosticClass,
         now_monotonic_ns: u64,
     ) -> Result<bool, StartupGraceError> {
+        if now_monotonic_ns < self.started_monotonic_ns {
+            return Err(StartupGraceError::InvalidMonotonicTime);
+        }
         let tracker = self
             .dependencies
             .get(dependency_id)
@@ -301,6 +307,9 @@ impl StartupGraceCoordinator {
         generation: u64,
         started_monotonic_ns: u64,
     ) -> Result<(), StartupGraceError> {
+        if started_monotonic_ns < self.started_monotonic_ns {
+            return Err(StartupGraceError::InvalidMonotonicTime);
+        }
         if generation <= self.generation {
             return Err(StartupGraceError::GenerationMustIncrease {
                 current: self.generation,
