@@ -208,7 +208,7 @@ fn is_lock_contention(error: &io::Error) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 #[derive(Clone, Copy)]
 enum AppendFailureInjection {
     AfterPartialWrite,
@@ -225,7 +225,7 @@ pub struct IngressJournalFileStore {
     next_commit_index: u64,
     valid_bytes: u64,
     poisoned: bool,
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     fail_next_append: Option<AppendFailureInjection>,
 }
 impl std::fmt::Debug for IngressJournalFileStore {
@@ -349,7 +349,7 @@ impl IngressJournalFileStore {
         }
         let result = (|| -> io::Result<()> {
             self.file.seek(SeekFrom::Start(self.valid_bytes))?;
-            #[cfg(test)]
+            #[cfg(all(test, not(windows)))]
             if let Some(injection) = self.fail_next_append.take() {
                 match injection {
                     AppendFailureInjection::AfterPartialWrite => {
