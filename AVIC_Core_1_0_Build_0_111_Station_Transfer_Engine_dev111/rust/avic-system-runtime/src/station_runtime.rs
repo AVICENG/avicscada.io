@@ -22,7 +22,7 @@ use crate::control_sync::{
     ControlMessageReplayGuard, ControlSyncError, ProcessIdentity,
 };
 use crate::point_value_v2::EffectiveQuality;
-use crate::session_auth::SessionKeyMaterial;
+use crate::session_auth::{SessionContext, SessionKeyMaterial};
 use sha2::{Digest, Sha256};
 use crate::startup_grace::{
     CommandAdmission, DependencyReadiness, StartupDependencyPolicy, StartupGraceCoordinator,
@@ -304,6 +304,7 @@ impl StationRuntime {
     pub fn register_control_session_key(
         &mut self,
         key: SessionKeyMaterial,
+        expected_context: &SessionContext,
         expected_capability_digest: [u8; 32],
     ) -> Result<(), RuntimeControlError> {
         if !matches!(
@@ -312,19 +313,21 @@ impl StationRuntime {
         ) {
             return Err(RuntimeControlError::InvalidRuntimeState(self.state));
         }
-        let context = key.context();
-        context
+        expected_context
             .validate()
             .map_err(|_| RuntimeControlError::InvalidSessionContext)?;
-        if context.station_id != self.station_id || context.generation != self.generation {
+        if key.context() != expected_context
+            || expected_context.station_id != self.station_id
+            || expected_context.generation != self.generation
+        {
             return Err(RuntimeControlError::InvalidSessionContext);
         }
         if expected_capability_digest.iter().all(|byte| *byte == 0) {
             return Err(RuntimeControlError::CapabilityDigestMismatch);
         }
-        let session_id = context.session_id.clone();
+        let session_id = expected_context.session_id.clone();
         if self.control_session_keys.contains_key(&session_id) {
-            return Err(RuntimeControlError::UnknownSession(session_id));
+            return Err(RuntimeControlError::InvalidSessionContext);
         }
         let guard = ControlMessageReplayGuard::new(4096)?;
         self.control_session_keys.insert(session_id.clone(), key);
