@@ -484,7 +484,7 @@ Control Plane transport использует отдельный bounded byte-str
 - transport adapter вызывает `StationRuntimeControlClient.submit`; очередь full немедленно возвращает `QueueFull`, не принимает сообщение и не потребляет sequence;
 - owner thread берёт monotonic timestamp из одного injected `StationMonotonicClock`, применяет lifecycle message и возвращает подписанный ACK с correlation ID; этот же clock handle передаётся telemetry ingress, FBD scheduler, Startup Grace и другим Runtime consumers;
 - timeout вызывающего клиента может произойти после admission и не доказывает, что side effect не выполнен. Повторяется только тот же frame/message ID/digest; replay guard возвращает duplicate результат;
-- shutdown передаётся в отдельную очередь owner thread и join подтверждает завершение владельца.
+- shutdown атомарно закрывает admission для новых submit через все ранее выданные client clones, затем ставит sentinel в bounded queue; уже принятые запросы дренируются до sentinel, после чего join подтверждает завершение owner thread. Новый submit после закрытия возвращает `Stopped`.
 
 Эта очередь — control-plane mailbox, не data-plane path: через неё запрещены telemetry batches, FBD/Command payload, WAL и Worker process start/stop. Rust Supervisor остаётся единственным владельцем C Worker lifecycle, Station Runtime — владельцем binding admission и Point/Signal data plane.
 
