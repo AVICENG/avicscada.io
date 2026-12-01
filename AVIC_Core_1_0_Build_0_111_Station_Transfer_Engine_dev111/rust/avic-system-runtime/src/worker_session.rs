@@ -72,7 +72,10 @@ impl WorkerSessionGuard {
             last_sequence: 0,
             last_telemetry_correlation_id: None,
             last_telemetry_payload_hash: None,
-            diagnostics: WorkerSequenceDiagnostics { generation, ..Default::default() },
+            diagnostics: WorkerSequenceDiagnostics {
+                generation,
+                ..Default::default()
+            },
         })
     }
 
@@ -175,9 +178,14 @@ impl WorkerSessionGuard {
             self.diagnostics.accepted_frames = self.diagnostics.accepted_frames.saturating_add(1);
             self.diagnostics.last_accepted_sequence = frame.sequence;
             if let Some(gap) = acceptance.gap.as_ref() {
-                let missing = gap.last_missing.saturating_sub(gap.first_missing).saturating_add(1);
-                self.diagnostics.frame_gap_events = self.diagnostics.frame_gap_events.saturating_add(1);
-                self.diagnostics.missing_frames = self.diagnostics.missing_frames.saturating_add(missing);
+                let missing = gap
+                    .last_missing
+                    .saturating_sub(gap.first_missing)
+                    .saturating_add(1);
+                self.diagnostics.frame_gap_events =
+                    self.diagnostics.frame_gap_events.saturating_add(1);
+                self.diagnostics.missing_frames =
+                    self.diagnostics.missing_frames.saturating_add(missing);
                 self.diagnostics.last_gap = Some(gap.clone());
             }
             self.last_sequence = frame.sequence;
@@ -208,7 +216,10 @@ impl WorkerSessionGuard {
         self.last_sequence = 0;
         self.last_telemetry_correlation_id = None;
         self.last_telemetry_payload_hash = None;
-        self.diagnostics = WorkerSequenceDiagnostics { generation, ..Default::default() };
+        self.diagnostics = WorkerSequenceDiagnostics {
+            generation,
+            ..Default::default()
+        };
         Ok(())
     }
 
@@ -269,7 +280,13 @@ mod tests {
         assert_eq!(diagnostics.frame_gap_events, 1);
         assert_eq!(diagnostics.missing_frames, 2);
         assert_eq!(diagnostics.last_accepted_sequence, 4);
-        assert_eq!(diagnostics.last_gap, Some(SequenceGap { first_missing: 2, last_missing: 3 }));
+        assert_eq!(
+            diagnostics.last_gap,
+            Some(SequenceGap {
+                first_missing: 2,
+                last_missing: 3
+            })
+        );
     }
 
     #[test]
