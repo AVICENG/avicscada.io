@@ -1824,7 +1824,7 @@ impl WorkerSupervisor {
         &mut self,
         id: &str,
     ) -> Result<(WorkerStatus, WorkerStopOutcome), SupervisorError> {
-        let (body, expectation, scope, identity_check) = {
+        let (request_result, scope, identity_check) = {
             let worker = self
                 .workers
                 .get_mut(id)
@@ -1843,16 +1843,40 @@ impl WorkerSupervisor {
                 status.stop_outcome = Some(outcome);
                 return Ok((status, outcome));
             }
-            let (body, expectation) = worker.build_stop_request()?;
             if worker.lifecycle_state != WorkerLifecycleState::Stopping {
                 worker.transition_to(WorkerLifecycleState::Stopping)?;
             }
             (
-                body,
-                expectation,
+                worker.build_stop_request(),
                 worker.spec.expected_scope.clone(),
                 worker.process_identity_matches(),
             )
+        };
+
+        // Entropy, scope validation or serialization failure must never leave a
+        // live Worker running without a STOP request. Fail closed through the
+        // Supervisor-owned containment and bounded reap path.
+        let (body, expectation) = match request_result {
+            Ok(request) => request,
+            Err(_build_error) => {
+                let worker = self
+                    .workers
+                    .get_mut(id)
+                    .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+                let outcome = if let Some(exit) =
+                    worker.child.try_wait().map_err(SupervisorError::Wait)?
+                {
+                    worker.complete_stop(exit, WorkerStopOutcome::ProcessExitedBeforeAck)?;
+                    WorkerStopOutcome::ProcessExitedBeforeAck
+                } else {
+                    worker.force_terminate_and_reap(
+                        Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                        WorkerStopOutcome::StopRequestBuildFailedForced,
+                    )?
+                };
+                let status = self.status(id)?;
+                return Ok((status, outcome));
+            }
         };
 
         if !matches!(identity_check, Ok(true)) {
