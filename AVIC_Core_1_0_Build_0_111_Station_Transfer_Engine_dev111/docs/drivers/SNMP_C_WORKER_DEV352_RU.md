@@ -13,7 +13,7 @@ SNMP реализуется отдельным C Worker под Rust Supervisor. 
 - OID encode/decode with arc-count and integer-overflow bounds.
 - Worker executable `avic-snmp-c-worker` with framed `avic.driver.ipc` READY v1/heartbeat/configure/stop control harness; scope binds Installation/Project/Station/Artifact/Session/Driver/Worker/Generation/Epoch/Control Revision.
 - CMake/CTest codec suite и CI pipeline для Linux, Windows и ASan/UBSan.
-- DEV361/362: отдельный cross-platform UDP transport module (IPv4/IPv6 resolver, connected UDP peer filtering, bounded send/receive timeout, CLOEXEC/non-inheritable socket, datagram ceiling, explicit oversized/truncated response rejection); transport API + loopback integration tests (successful BER GET/response, timeout, oversized datagram) and Windows `ws2_32` linkage.
+- DEV361/362: отдельный cross-platform UDP transport module (IPv4/IPv6 resolver, connected UDP peer filtering, bounded send/receive timeout, CLOEXEC/non-inheritable socket, datagram ceiling, explicit oversized/truncated response rejection); transport API + loopback integration tests (successful BER GET/response, connected-peer filtering against a forged loopback datagram, timeout, oversized datagram) and Windows `ws2_32` linkage.
 
 ## Что НЕ реализовано
 
@@ -60,4 +60,7 @@ DEV361 does not add protocol writes, disk persistence, a Python fallback, or any
 
 The CTest loopback fixture binds an ephemeral IPv4 loopback UDP port and exercises the actual C client transport with a BER-encoded SNMPv2c GET. It returns a correlated Response-PDU fixture and verifies community, request-id, OID and decoded value through `avic_snmp_decode_response_v2c()`. The same socket then verifies bounded receive timeout and rejection of an oversized datagram. The fixture uses a platform thread and `Threads::Threads` so it runs on Windows and Linux without external network dependencies.
 
-This is not yet an external SNMP agent acceptance test, does not validate network peer spoofing from a second source socket, and does not implement retry/rate policy or a long-lived transport task. `poll` remains NOT_READY.
+This is not yet an external SNMP agent acceptance test, now verifies kernel connected-UDP peer filtering against a second local source socket, and does not implement retry/rate policy or a long-lived transport task. `poll` remains NOT_READY.
+
+
+DEV362 peer-filtering acceptance: `avic_snmp_udp_local_port()` exposes the ephemeral local UDP port for diagnostics/tests only. The loopback fixture sends a forged datagram from a second source socket to that port while the transport is connected to the legitimate agent endpoint. The exchange must ignore the forged packet and return the legitimate configured receive timeout. This proves the connected socket's peer filter for the tested OS; production firewall/network threat acceptance remains separate.
