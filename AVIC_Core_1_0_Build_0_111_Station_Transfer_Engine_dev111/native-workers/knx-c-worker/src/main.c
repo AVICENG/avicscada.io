@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <io.h>
 #include <rpc.h>
+#include <windows.h>
 typedef SOCKET socket_t;
 #define CLOSE_SOCKET closesocket
 #else
@@ -60,6 +61,8 @@ typedef struct {
     struct sockaddr_in remote_endpoint;
     struct sockaddr_in data_endpoint;
     int tunnel_connected;
+    unsigned reconnect_attempts;
+    uint64_t reconnect_at_ms;
     avic_knx_tunnel_transport tunnel;
     point_binding_t bindings[MAX_KNX_POINT_BINDINGS];
     size_t binding_count;
@@ -258,6 +261,36 @@ static json_t *make_response(worker_t *worker, json_t *request,
     json_object_set_new(reply, "payload", payload);
     return reply;
 }
+static uint64_t monotonic_milliseconds(void)
+{
+#ifdef _WIN32
+    return (uint64_t)GetTickCount64();
+#else
+    struct timespec value;
+    if (clock_gettime(CLOCK_MONOTONIC, &value) != 0) return 0u;
+    return (uint64_t)value.tv_sec * 1000u + (uint64_t)value.tv_nsec / 1000000u;
+#endif
+}
+
+static unsigned reconnect_backoff_ms(unsigned attempt)
+{
+    unsigned shift = attempt > 7u ? 6u : (attempt > 0u ? attempt - 1u : 0u);
+    unsigned delay = 500u << shift;
+    return delay > 30000u ? 30000u : delay;
+}
+
+static void schedule_tunnel_reconnect(worker_t *worker)
+{
+    if (worker == NULL || strcmp(worker->mode, "tunneling") != 0 || !worker->started)
+        return;
+    avic_knx_tunnel_close(&worker->tunnel);
+    worker->tunnel_connected = 0;
+    worker->channel_id = 0u;
+    if (worker->reconnect_attempts < 32u) worker->reconnect_attempts++;
+    worker->reconnect_at_ms = monotonic_milliseconds() +
+        reconnect_backoff_ms(worker->reconnect_attempts);
+}
+
 static void stop_socket(worker_t *worker)
 {
     if (worker->socket_fd != INVALID_SOCKET) {
@@ -268,6 +301,8 @@ static void stop_socket(worker_t *worker)
     worker->started = 0;
     worker->tunnel_connected = 0;
     worker->channel_id = 0;
+    worker->reconnect_attempts = 0u;
+    worker->reconnect_at_ms = 0u;
 }
 static int start_tunneling(worker_t *worker)
 {
@@ -277,6 +312,8 @@ static int start_tunneling(worker_t *worker)
     worker->started = 1;
     worker->tunnel_connected = 1;
     worker->channel_id = worker->tunnel.channel_id;
+    worker->reconnect_attempts = 0u;
+    worker->reconnect_at_ms = 0u;
     return 1;
 }
 
@@ -431,7 +468,40 @@ static json_t *poll_tunneling(worker_t *worker, unsigned timeout_ms, const char 
     avic_knx_cemi_view cemi;
     char source_ip[16] = {0};
     int duplicate = 0;
+
+    if (!worker->tunnel_connected || !worker->tunnel.connected) {
+        uint64_t now = monotonic_milliseconds();
+        if (worker->reconnect_at_ms != 0u && now < worker->reconnect_at_ms) {
+            *kind = "reconnect_wait";
+            return json_pack("{s:b,s:i,s:i}",
+                "connected", 0,
+                "attempt", (int)worker->reconnect_attempts,
+                "retry_after_ms", (int)(worker->reconnect_at_ms - now));
+        }
+        unsigned next_attempt = worker->reconnect_attempts + 1u;
+        if (start_tunneling(worker)) {
+            *kind = "reconnected";
+            return json_pack("{s:b,s:i,s:i}",
+                "connected", 1,
+                "attempt", (int)next_attempt,
+                "channel_id", (int)worker->channel_id);
+        }
+        schedule_tunnel_reconnect(worker);
+        *kind = "reconnect_wait";
+        return json_pack("{s:b,s:i,s:i}",
+            "connected", 0,
+            "attempt", (int)worker->reconnect_attempts,
+            "retry_after_ms", (int)reconnect_backoff_ms(worker->reconnect_attempts));
+    }
+
     int result = avic_knx_tunnel_poll(&worker->tunnel, timeout_ms, &cemi, source_ip, &duplicate);
+    worker->tunnel_connected = worker->tunnel.connected;
+    if (!worker->tunnel_connected) {
+        schedule_tunnel_reconnect(worker);
+        *kind = "reconnect_scheduled";
+        return json_pack("{s:b,s:i}",
+            "connected", 0, "retry_after_ms", (int)reconnect_backoff_ms(worker->reconnect_attempts));
+    }
     if (result == 0) {
         if (duplicate) {
             *kind = "duplicate_frame";
@@ -559,7 +629,10 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
             !intval(payload, "timeout_ms", &timeout) || timeout < 100 || timeout > 5000) {
             reply_payload = error_payload("INVALID_KEEPALIVE", "Tunneling keepalive requires a running tunnel and timeout_ms 100..5000");
         } else if (!avic_knx_tunnel_keepalive(&worker->tunnel, (unsigned)timeout)) {
-            reply_payload = error_payload("TUNNEL_KEEPALIVE_FAILED", "KNX connection-state response missing or invalid");
+            schedule_tunnel_reconnect(worker);
+            reply_payload = json_pack("{s:s,s:i}",
+                "code", "TUNNEL_KEEPALIVE_FAILED",
+                "retry_after_ms", (int)reconnect_backoff_ms(worker->reconnect_attempts));
         } else {
             reply_kind = "keepalive_ack";
             reply_payload = json_pack("{s:b,s:i}", "connected", 1, "channel_id", (int)worker->tunnel.channel_id);
