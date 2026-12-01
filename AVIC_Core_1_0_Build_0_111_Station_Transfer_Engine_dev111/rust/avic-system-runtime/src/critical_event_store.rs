@@ -7,8 +7,7 @@
 
 use crate::critical_event_journal::{
     encode_file_header, encode_record, scan_journal_bytes, CriticalEventBatchRecord,
-    CriticalEventCodecError, CriticalEventScanError, CRITICAL_EVENT_FILE_HEADER_SIZE,
-    CRITICAL_EVENT_MAX_JOURNAL_BYTES,
+    CriticalEventCodecError, CriticalEventScanError, CRITICAL_EVENT_MAX_JOURNAL_BYTES,
 };
 use fs2::FileExt;
 use std::fs::{File, OpenOptions};
@@ -100,6 +99,7 @@ fn sync_parent_directory(path: &Path) -> Result<(), CriticalEventStoreError> {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CriticalEventStoreDiagnostics {
+    pub recovery_header_rewrite_count: u64,
     pub recovery_tail_truncation_count: u64,
     pub recovery_tail_truncation_bytes: u64,
     pub recovery_corruption_count: u64,
@@ -175,6 +175,35 @@ impl CriticalEventJournalStore {
             store.file.sync_all()
                 .map_err(|error| io_error("sync_file_header", error))?;
             sync_parent_directory(&store.path)?;
+            return Ok(store);
+        }
+
+        // A partial file header can only originate from journal creation:
+        // no record can be committed before the complete header is durable.
+        // Repair it only when the bytes on disk are an exact prefix of the
+        // expected station-bound header; arbitrary/corrupt bytes fail closed.
+        if file_len < expected_header.len() as u64 {
+            let mut prefix = Vec::with_capacity(file_len as usize);
+            store.file.seek(SeekFrom::Start(0))
+                .map_err(|error| io_error("seek_partial_header", error))?;
+            (&mut store.file).take(file_len)
+                .read_to_end(&mut prefix)
+                .map_err(|error| io_error("read_partial_header", error))?;
+            if !expected_header.starts_with(&prefix) {
+                return Err(CriticalEventStoreError::Scan(
+                    CriticalEventScanError::Codec(CriticalEventCodecError::Truncated)
+                ));
+            }
+            store.file.seek(SeekFrom::Start(0))
+                .map_err(|error| io_error("seek_header_repair", error))?;
+            store.file.write_all(&expected_header)
+                .map_err(|error| io_error("rewrite_partial_header", error))?;
+            store.file.set_len(expected_header.len() as u64)
+                .map_err(|error| io_error("set_repaired_header_length", error))?;
+            store.file.sync_all()
+                .map_err(|error| io_error("sync_repaired_header", error))?;
+            sync_parent_directory(&store.path)?;
+            store.diagnostics.recovery_header_rewrite_count = 1;
             return Ok(store);
         }
 
