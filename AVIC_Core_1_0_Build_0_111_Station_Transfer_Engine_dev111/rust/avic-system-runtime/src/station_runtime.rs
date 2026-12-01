@@ -18,7 +18,7 @@ use crate::control_protocol::{
     ControlEnvelope, ControlMessageType, ControlProtocolError, CONTROL_PROTOCOL_VERSION,
 };
 use crate::control_sync::{
-    BindingDescriptor, BindingSnapshot, ControlBindingRegistry, ControlMessageAcceptance,
+    BindingDescriptor, ControlBindingRegistry, ControlMessageAcceptance,
     ControlMessageReplayGuard, ControlSyncError, ProcessIdentity,
 };
 use crate::worker_ingress::TrustedWorkerIngressBinding;
@@ -317,7 +317,7 @@ impl StationRuntime {
     /// Resolve the unique live control binding for a Worker in this Station
     /// Generation. Transport adapters may use this to bind an endpoint, but
     /// MUST revalidate the lease before every enqueue and before publication.
-    pub(crate) fn active_worker_ingress_binding(
+    pub fn active_worker_ingress_binding(
         &self,
         worker_id: &str,
         now_monotonic_ms: u64,
