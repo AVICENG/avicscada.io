@@ -288,6 +288,8 @@ pub enum WorkerStopOutcome {
     GracefulAckAndExit,
     /// No valid ACK or no exit before the monotonic grace deadline; containment was terminated.
     ForcedAfterDeadline,
+    /// Worker violated IPC validation while stopping and was isolated immediately.
+    ForcedOnProtocolViolation,
     /// Worker had not completed READY, so no protocol shutdown request was trusted.
     ForcedBeforeReady,
     /// Process had already exited before the stop request was issued.
@@ -1731,11 +1733,107 @@ impl WorkerSupervisor {
     }
 
     pub fn stop(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        let (ready, scope, generation, sequence, process_identity, already_exited) = {
+            let worker = self
+                .workers
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            if worker.stopped {
+                return Ok(status_from(
+                    id, WorkerState::Stopped, None, worker.restart_count, worker.last_exit,
+                ));
+            }
+            let exit = worker.child.try_wait().map_err(SupervisorError::Wait)?;
+            if exit.is_some() {
+                worker.last_exit = exit;
+                worker.force_stop(WorkerStopOutcome::AlreadyExited)?;
+                return Ok(status_from(
+                    id, WorkerState::Stopped, None, worker.restart_count, worker.last_exit,
+                ));
+            }
+            let ready = worker.started
+                && worker.lifecycle_state == WorkerLifecycleState::Ready
+                && worker.startup_phase == StartupPhase::Complete;
+            let identity = if ready {
+                Some(worker.child.process_identity().map_err(SupervisorError::Wait)?)
+            } else {
+                None
+            };
+            (
+                ready,
+                worker.spec.expected_scope.clone(),
+                worker.generation.value(),
+                worker.outbound_sequence.checked_add(1).ok_or_else(|| {
+                    SupervisorError::Ipc("Worker STOP sequence exhausted".to_owned())
+                })?,
+                identity,
+                false,
+            )
+        };
+        let deadline = Instant::now() + STOP_GRACE_TIMEOUT;
+        let mut ack_valid = false;
+        let mut protocol_violation = false;
+
+        if ready {
+            let identity = process_identity.expect("ready Worker identity captured");
+            let message_id = deterministic_uuid(&format!(
+                "worker-stop:{}:{}:{}:{}:{}:{}",
+                id, generation, sequence, identity.pid, identity.start_token, identity.executable_sha256
+            ));
+            let envelope = serde_json::json!({
+                "contract":"avic.driver.ipc", "version":1, "message_id":message_id,
+                "kind":"shutdown", "installation_id":scope.installation_id,
+                "project_id":scope.project_id, "station_id":scope.station_id,
+                "driver_instance_id":scope.driver_instance_id, "worker_id":scope.worker_id,
+                "generation":generation, "sequence":sequence, "sent_at":utc_rfc3339_now(),
+                "correlation_id":null, "payload":{"shutdown_version":1}
+            });
+            let body = serde_json::to_vec(&envelope).map_err(|error| {
+                SupervisorError::Ipc(format!("STOP request serialization failed: {error}"))
+            })?;
+            match self.enqueue_frame(id, &body, STOP_GRACE_TIMEOUT) {
+                Ok(receipt) => match receipt.result.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(Ok(())) => {
+                        if let Some(worker) = self.workers.get_mut(id) {
+                            match worker.wait_for_shutdown_ack(&message_id, deadline) {
+                                Ok(true) => {
+                                    let same_process = match worker.child.try_wait().map_err(SupervisorError::Wait)? {
+                                        Some(_) => true,
+                                        None => worker.child.process_identity().map(|current| current == identity).unwrap_or(false),
+                                    };
+                                    ack_valid = same_process;
+                                }
+                                Ok(false) => {}
+                                Err(_) => protocol_violation = true,
+                            }
+                        }
+                    }
+                    Ok(Err(_)) | Err(_) => {}
+                },
+                Err(_) => {}
+            }
+        }
+
         let worker = self
             .workers
             .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
-        worker.stop()?;
+        if ack_valid && worker.wait_for_process_exit_until(deadline)? {
+            worker.last_exit = worker.child.try_wait().map_err(SupervisorError::Wait)?;
+            worker.force_stop(WorkerStopOutcome::GracefulAckAndExit)?;
+        } else {
+            if !protocol_violation && Instant::now() < deadline {
+                let _ = worker.wait_for_process_exit_until(deadline)?;
+            }
+            let outcome = if protocol_violation {
+                WorkerStopOutcome::ForcedOnProtocolViolation
+            } else if !ready {
+                WorkerStopOutcome::ForcedBeforeReady
+            } else {
+                WorkerStopOutcome::ForcedAfterDeadline
+            };
+            worker.force_stop(outcome)?;
+        }
         Ok(status_from(
             id,
             WorkerState::Stopped,
@@ -1745,10 +1843,17 @@ impl WorkerSupervisor {
         ))
     }
 
-    pub fn stop_all(&mut self) -> Vec<(String, Result<(), SupervisorError>)> {
+    pub fn stop_outcome(&self, id: &str) -> Result<Option<WorkerStopOutcome>, SupervisorError> {
         self.workers
-            .iter_mut()
-            .map(|(id, worker)| (id.clone(), worker.stop()))
+            .get(id)
+            .map(|worker| worker.last_stop_outcome)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))
+    }
+
+    pub fn stop_all(&mut self) -> Vec<(String, Result<(), SupervisorError>)> {
+        let ids: Vec<String> = self.workers.keys().cloned().collect();
+        ids.into_iter()
+            .map(|id| (id.clone(), self.stop(&id).map(|_| ())))
             .collect()
     }
 
