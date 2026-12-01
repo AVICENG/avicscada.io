@@ -221,6 +221,10 @@ jobs:
               print("\\n".join(f"- {item}" for item in missing_driver_flow_markers))
               sys.exit(1)
           worker_roots = [
+              # Production protocol workers: Modbus, BACnet, KNX, SNMP and MQTT.
+              # Keep this list aligned with the normative C-Workers-only catalog.
+              Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker"),
+              Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker"),
@@ -239,7 +243,8 @@ jobs:
           ]
           for worker_root in worker_roots:
               if not worker_root.is_dir():
-                  continue
+                  print(f"Required production C Worker root is missing: {worker_root}")
+                  sys.exit(1)
               for source_path in worker_root.rglob("*"):
                   if source_path.suffix.lower() not in {".c", ".h", ".cc", ".cpp"}:
                       continue
