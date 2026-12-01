@@ -13,7 +13,9 @@ use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     CONTROL_STREAM_LENGTH_PREFIX_BYTES,
 };
-use crate::session_auth::{SessionContext, SessionReplayGuard, SessionTransport};
+use crate::session_auth::{
+    SessionContext, SessionDirection, SessionReplayGuard, SessionTransport,
+};
 use crate::session_handshake::{
     HandshakeChallenge, HandshakeConfirm, HandshakeFinish, HandshakeHello,
     RuntimeHandshake, SupervisorHandshake, MAX_HANDSHAKE_FRAME_BYTES,
@@ -156,7 +158,7 @@ impl SupervisorStationControlClient {
                 io::Error::new(io::ErrorKind::PermissionDenied, "Runtime confirmation rejected")
             })?;
 
-        let request_frame = request.encode_authenticated(&session_key).map_err(|_| {
+        let request_frame = request.encode_authenticated(&session_key, SessionDirection::SupervisorToRuntime).map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "control request does not match authenticated session",
@@ -173,6 +175,7 @@ impl SupervisorStationControlClient {
             &reply_frame,
             &session_key,
             now_monotonic_ns,
+            SessionDirection::RuntimeToSupervisor,
         )
             .map_err(|_| {
                 io::Error::new(
