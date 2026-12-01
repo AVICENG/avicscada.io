@@ -681,3 +681,23 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Earlier attempts exposed and corrected: rustfmt layout; missing native-sequence validation; Clippy's `unnecessary_map_or`; and a Windows Host Control named-pipe test client that did not explicitly request impersonation QoS. The last fix is test-helper-only; production Host Control implementation was not changed by DEV348D.
 - Generic AVIC validation accepts native protocol sequence zero (zero-based native counters are valid). Invalid/untrusted source timestamp can be retained with no normalized timestamp value and explicit unknown basis.
 - No production v2 codec, Point Class runtime, freshness engine, migration, WAL/replay or driver hardware acceptance is claimed.
+
+
+## DEV348E — Point Class / monotonic Freshness Evaluator (01.12.2026)
+
+- Добавлен additive Rust module `point_freshness.rs` и экспортирован через `lib.rs`.
+- Реализованы PointClassDescriptor, пять delivery modes, sequence semantics, partial-window policy и fail-closed descriptor validation.
+- Реализована чистая `evaluate_point_freshness` по injected monotonic tick: PERIODIC, ON_CHANGE with/without reaffirmation, EVENT_DRIVEN subscription lease, ON_DEMAND idle, AGGREGATED.
+- Freshness evaluator не мутирует PointValue/EffectiveQuality, не синтезирует CommLost, не использует source timestamp как monotonic tick и не создаёт background timer.
+- Deadline arithmetic checked; clock regression и invalid policy отвергаются.
+- Добавлены unit tests для Fresh/AtRisk/Expired, no first sample, event silence vs lease, on-change reaffirmation, on-demand idle, aggregated deadline, sequence guarantee, zero intervals, overflow, clock regression и class identity.
+- Partial-window policy пока только descriptor metadata; обработка partial windows не реализована.
+- Exact-head Rust Linux/Windows, Clippy, C SDK Linux/Windows/ASan+UBSan and AVIC Core CI pending after PR creation.
+
+
+### DEV348E CI — exact code HEAD `16c50dace5c4079606e1dbc8e6261c0204400820` (01.12.2026)
+- Rust Supervisor CI: Linux PASS — 179 tests, rustfmt, Clippy.
+- Rust Supervisor CI: Windows PASS — 165 tests, Windows Named Pipe helper build, rustfmt, Clippy.
+- Worker Data Plane C SDK CI: Linux PASS, Windows PASS, ASan/UBSan PASS.
+- Full AVIC Core CI run `46601005094`: 30 jobs total; 8 completed successfully, 14 in progress, 8 queued; zero failures at this checkpoint. Overall Core CI remains pending.
+- No production PointValue v2 integration, EffectiveQuality mutation, timer scheduler, Manifest registry, WAL/replay or hardware driver acceptance is claimed.
