@@ -288,7 +288,7 @@ jobs:
                   return ""
               # The production receive function is indented four spaces and its
               # closing brace is the first line-level four-space closing brace.
-              end = re.search(r"\\n    \\}", source_text[start:])
+              end = re.search(r"\n    \}", source_text[start:])
               if end is None:
                   return ""
               return source_text[start:start + end.end()]
@@ -317,7 +317,7 @@ jobs:
                   sys.exit(1)
 
               binding_check = receive_body.index("validate_active_control_binding(")
-              duplicate_branch_match = re.search(r"if (?:sequence|acceptance)\\.duplicate", receive_body)
+              duplicate_branch_match = re.search(r"if (?:sequence|acceptance)\.duplicate", receive_body)
               if duplicate_branch_match is None:
                   print(f"{transport_name} has no explicit duplicate-retry branch")
                   sys.exit(1)
@@ -325,7 +325,7 @@ jobs:
               ack_call_positions = [
                   match.start()
                   for match in re.finditer(
-                      r"(?:self\\.)?write_delivery_reply\\s*\\([^;]*?WorkerFrameKind::Ack",
+                      r"(?:self\.)?write_delivery_reply\s*\([^;]*?WorkerFrameKind::Ack",
                       receive_body,
                       re.DOTALL,
                   )
@@ -336,7 +336,7 @@ jobs:
 
               bound_admission = receive_body.index("enqueue_bound_batch(")
               sequence_commit_match = re.search(
-                  r"(?:self\\.)?commit_sequence\\s*\\(|\\.commit_with_payload\\s*\\(",
+                  r"(?:self\.)?commit_sequence\s*\(|\.commit_with_payload\s*\(",
                   receive_body,
               )
               if sequence_commit_match is None:
