@@ -21,7 +21,10 @@ impl StartupDependencyPolicy {
     pub fn validate(&self) -> Result<(), StartupGraceError> {
         if self.dependency_id.trim().is_empty()
             || self.dependency_id.len() > 128
-            || self.dependency_id.bytes().any(|byte| byte.is_ascii_control())
+            || self
+                .dependency_id
+                .bytes()
+                .any(|byte| byte.is_ascii_control())
             || self.freshness_limit_ns == 0
             || self.grace_period_ns > 86_400_000_000_000
             || self.suppressible_transient_codes.iter().any(|code| {
@@ -206,10 +209,7 @@ impl StartupGraceCoordinator {
 
     /// Advance deadlines using monotonic time only. Wall-clock/NTP changes cannot
     /// extend startup grace or freshness windows.
-    pub fn tick(
-        &mut self,
-        now_monotonic_ns: u64,
-    ) -> Result<(), StartupGraceError> {
+    pub fn tick(&mut self, now_monotonic_ns: u64) -> Result<(), StartupGraceError> {
         if now_monotonic_ns < self.started_monotonic_ns {
             return Err(StartupGraceError::InvalidMonotonicTime);
         }
@@ -348,14 +348,21 @@ mod tests {
     }
 
     fn coordinator() -> StartupGraceCoordinator {
-        StartupGraceCoordinator::new(7, 1_000, [policy("supply_temp", true), policy("optional_vfd", false)])
-            .unwrap()
+        StartupGraceCoordinator::new(
+            7,
+            1_000,
+            [policy("supply_temp", true), policy("optional_vfd", false)],
+        )
+        .unwrap()
     }
 
     #[test]
     fn required_dependencies_hold_generation_in_warming_and_inhibit_commands() {
         let coordinator = coordinator();
-        assert_eq!(coordinator.generation_state(), GenerationWarmupState::Warming);
+        assert_eq!(
+            coordinator.generation_state(),
+            GenerationWarmupState::Warming
+        );
         let admission = coordinator
             .command_admission(&["supply_temp".into()])
             .unwrap();
@@ -378,10 +385,12 @@ mod tests {
                 .unwrap(),
             DependencyReadiness::Ready
         );
-        assert!(coordinator
-            .command_admission(&["supply_temp".into()])
-            .unwrap()
-            .allowed);
+        assert!(
+            coordinator
+                .command_admission(&["supply_temp".into()])
+                .unwrap()
+                .allowed
+        );
     }
 
     #[test]
@@ -417,7 +426,10 @@ mod tests {
             coordinator.dependency_readiness("supply_temp").unwrap(),
             DependencyReadiness::TimedOut
         );
-        assert_eq!(coordinator.generation_state(), GenerationWarmupState::Degraded);
+        assert_eq!(
+            coordinator.generation_state(),
+            GenerationWarmupState::Degraded
+        );
     }
 
     #[test]
