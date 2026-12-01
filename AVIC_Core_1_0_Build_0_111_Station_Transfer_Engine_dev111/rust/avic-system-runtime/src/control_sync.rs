@@ -252,6 +252,13 @@ impl ControlBindingRegistry {
                 operation: "renew_lease",
             });
         }
+        if binding.lease_deadline_ms.is_some_and(|deadline| now_ms >= deadline) {
+            binding.state = BindingState::Expired;
+            return Err(ControlSyncError::InvalidTransition {
+                state: BindingState::Expired,
+                operation: "renew_lease",
+            });
+        }
         if renewal_revision <= binding.lease_revision {
             return Err(ControlSyncError::LeaseRevisionMustIncrease {
                 current: binding.lease_revision,
@@ -419,13 +426,15 @@ mod tests {
     #[test]
     fn rejects_stale_control_revision_and_non_increasing_epoch() {
         let mut registry = ControlBindingRegistry::new();
+        let identity = process();
         registry.prepare(descriptor("s1", 5, 7)).unwrap();
+        registry.process_started("s1", identity.clone()).unwrap();
         assert!(matches!(
             registry.prepare(descriptor("s2", 5, 8)),
             Err(ControlSyncError::StaleControlRevision { .. })
         ));
         registry.revoke("s1").unwrap();
-        registry.confirm_process_reaped("s1", &process()).unwrap();
+        registry.confirm_process_reaped("s1", &identity).unwrap();
         assert!(matches!(
             registry.prepare(descriptor("s2", 6, 7)),
             Err(ControlSyncError::EpochMustIncrease { .. })
