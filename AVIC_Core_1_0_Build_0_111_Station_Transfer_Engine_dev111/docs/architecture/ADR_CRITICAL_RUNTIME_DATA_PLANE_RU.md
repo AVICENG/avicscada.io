@@ -123,6 +123,42 @@ Worker Data Plane v1.0:
 - ACK v1.0 нельзя переименовать в durable ACK без отдельной версии wire contract;
 - Все C Workers, включая KNX, используют единый versioned Worker Data/Control IPC contract и общий conformance suite.
 
+### 4.4 Uplink durability: WAL Outbox, MQTT transport ACK и remote durable ACK
+
+Для восходящей передачи телеметрии/событий Station-to-Station, Edge-to-Cloud и MQTT применяется **Transactional Outbox Pattern**. Локальный Station Runtime WAL является источником истины; C Worker MQTT и брокер не являются хранилищем истории.
+
+**Владение и курсоры**
+- Station Runtime атомарно фиксирует исходящую запись в локальном WAL и делает её доступной в Outbox только после локального durable commit согласно выбранной WAL durability policy.
+- Runtime ведёт отдельный монотонный `Uplink Cursor` (позиция чтения/выдачи) и отдельный `Durable Ack Cursor` (непрерывный диапазон, подтверждённый прикладным приёмником). Это разные состояния и они не могут подменять друг друга.
+- Runtime выдаёт MQTT C Worker ограниченные batches; целевой начальный размер — 50–100 записей, конфигурируемый в пределах жёстких item/byte limits. Большие payload делятся или отклоняются по явной политике, без неограниченного RAM buffering.
+- Worker хранит только небольшой bounded in-memory queue для сглаживания сетевых задержек. Долговременное накопление и replay принадлежат WAL/Outbox Station Runtime. Paho offline/in-flight buffering ограничивается и не считается durable spool.
+- `Uplink Cursor` может продвигаться при успешной выдаче/постановке в ограниченную транспортную обработку по определённому протоколу, но это не разрешает удалять WAL сегменты. После рестарта незавершённые диапазоны восстанавливаются из WAL/Outbox и могут быть отправлены повторно.
+
+**Разделение подтверждений**
+- `WAL_COMMITTED`: запись локально durable committed; только после этого она может быть доступна как гарантированная Outbox запись.
+- `TRANSPORT_ACCEPTED` / MQTT `PUBACK`: брокер принял публикацию согласно MQTT QoS. Это разрешает освободить соответствующий оперативный буфер Worker, но НЕ подтверждает запись на центральной стороне и НЕ разрешает WAL compaction.
+- `STORAGE_DURABLE_ACK` / `REMOTE_DURABLE_ACK`: аутентифицированный прикладной ACK от центрального Station Runtime после durable commit в его WAL. ACK содержит `Station ID`, `Generation`, `Source Identity` и подтверждённый непрерывный диапазон `Sequence ID` (или эквивалентный проверяемый набор диапазонов).
+- `Durable Ack Cursor` продвигается только по непрерывно подтверждённому диапазону в правильном Station/Generation/Source scope. Пропуски, конфликтующие ACK, неизвестная Generation, неподтверждённая идентичность или ACK за пределами реально отправленного диапазона отклоняются и журналируются.
+- Локальная WAL compaction/retention может удалить запись только если её sequence покрыта `Durable Ack Cursor` для всех обязательных uplink destinations/replicas, заданных политикой доставки. `PUBACK`, QoS 1/2, retained message, broker persistence или локальный transport queue сами по себе недостаточны.
+- При потере связи между `PUBACK` и `STORAGE_DURABLE_ACK` отправка повторяется. Это ожидаемая at-least-once доставка; система не заявляет end-to-end exactly-once.
+
+**Идемпотентность и защита от повторов**
+- Центральный приёмник выполняет атомарную дедупликацию и durable commit по ключу `(Station ID, Generation, Source Identity, Sequence)` в той же транзакционной границе, что и запись данных/события и продвижение remote receive cursor.
+- ACK отправляется только после durable commit и содержит идентичность потока и подтверждённый непрерывный sequence range. Повтор уже сохранённых записей возвращает согласованный ACK, но не создаёт повторных архивных записей, alarm/event transitions или side effects.
+- `Generation` не позволяет смешивать последовательности разных Artifact generations; переход Generation требует явной reconciliation/finalization старого потока. Sequence gap, out-of-order и duplicate обрабатываются явно, без молчаливого пропуска.
+- Прикладной ACK защищён аутентификацией канала/сообщения, проверкой Station authorization, Generation/Epoch и replay protection. MQTT topic ACL и broker PUBACK не заменяют проверку полномочий прикладного ACK.
+
+**Надёжность и нагрузка**
+- Backpressure от брокера/центрального Runtime распространяется на выдачу batches, но не блокирует локальный FBD, Command Engine и safety functions.
+- WAL quota, свободное место, максимальный offline horizon, приоритеты alarm/event/telemetry, overflow policy и операторские предупреждения конфигурируются и наблюдаемы. Критические события нельзя молча удалять при заполнении.
+- При заполнении локального WAL система применяет заранее определённую fail-safe retention/admission policy; она не переключается на RAM-only persistence и не объявляет данные доставленными.
+- Тесты обязательны: crash до/после PUBACK; crash до/после remote durable commit; потеря remote ACK; duplicate/out-of-order/gap; неверный Station/Generation/Source; forged/replayed ACK; рестарт Worker/Runtime; broker outage и длительный offline; заполнение WAL; compaction при частичных/нескольких destination ACK; восстановление без потери и без повторных side effects.
+
+**Граница ACK**
+- Входящий полевой Worker → локальный Station Runtime по Worker Data Plane v1.0 по-прежнему использует `VOLATILE_ACCEPTED`; это не меняется данным разделом.
+- Восходящий Uplink/Federation/MQTT использует отдельную семантику `TRANSPORT_ACCEPTED` и `STORAGE_DURABLE_ACK`. Нельзя переименовывать или переиспользовать `VOLATILE_ACCEPTED` как один из этих ACK.
+- MQTT QoS 0/1/2 задаёт только транспортную семантику. Даже QoS 2 не обеспечивает end-to-end exactly-once для WAL, Point Runtime, Historian или alarm/event side effects.
+
 ### 4.3 Обязательная проверка каждого драйвера
 
 Ни один C Worker не допускается в production только на основании общего теста библиотеки. Для каждого протокола и каждого профиля отдельно обязательны:
