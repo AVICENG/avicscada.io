@@ -145,6 +145,8 @@ Worker Data Plane v1.0:
 - Один и тот же скомпилированный FBD model должен иметь целевой runtime path как для PC SCADA, так и для будущих Linux/JACE-подобных контроллеров.
 - Python Core может author/compile/inspect FBD, но не является production execution engine для deployed controller logic.
 - FBD Scheduler не находится в Rust Supervisor и не запускается как независимый конкурирующий scheduler в Python после migration.
+- Каждый FBD block имеет stable Block ID, block type и versioned state schema; Station Artifact фиксирует используемые block versions и dependencies. Добавление/удаление/обновление блока не должно молча ломать существующий проект или менять состояние блоков без явной migration policy.
+- При activate Runtime проверяет совместимость block/state schemas и выполняет только объявленную детерминированную migration; если обязательная migration невозможна, activate отклоняется и активная Generation остаётся неизменной. Таймеры, интеграторы, PID, latch и edge-trigger state нельзя молча сбрасывать.
 - HMI/mimic и API читают авторитетный Point Runtime snapshot; любые команды из UI/FBD/API проходят через Command Engine.
 
 ## 6. Command Gateway / Engine — обязательный путь команд
@@ -162,6 +164,7 @@ Worker Data Plane v1.0:
 - OWN/Authority/Lease и arbitration не обходятся никаким источником, включая FBD и внутренние сервисы.
 - ACK/NACK транспортного уровня, ACK протокола и физический readback — разные события.
 - SENT/ACK не доказывает физическое исполнение. Подтверждение физического состояния приходит из независимого readback/feedback по политике устройства.
+- Если устройство не поддерживает remote fencing, уже отправленный пакет физической команды нельзя отозвать. При разрыве связи/неопределённом исходе команда получает состояние OUTCOME_UNKNOWN; требуется независимый physical readback и reconciliation.
 - Toggle/reset/start/stop и другие неидемпотентные команды нельзя безусловно replay после неопределённого исхода.
 - Telemetry WAL не является command journal; восстановление telemetry не повторяет физические команды.
 - Для Command Engine HA не допускаются два активных владельца одного объекта; lease/epoch fencing и ownership переход должны исключать split-brain.
@@ -200,6 +203,8 @@ Worker Data Plane v1.0:
 
 - Power loss, process crash, IPC loss, device disconnect и host restart обрабатываются явными lifecycle/recovery state machines.
 - После рестарта Worker получает новое Generation; сообщения старого поколения fenced.
+- Fencing проверяет process identity вместе с Worker ID, Station/Driver scope, Generation и активным epoch/session/sequence; PID сам по себе не доказывает идентичность процесса или право публикации.
+- Station Runtime отвергает stale Generation/epoch/session и sequence regression; Supervisor подтверждает остановку старого process tree до разрешения нового C/Python Adapter Host generation.
 - Serial resource ownership не освобождается, пока завершение старого process tree не подтверждено.
 - Protocol reconnect и process restart — разные состояния; сетевой disconnect сам по себе не всегда требует перезапуска процесса.
 - Quarantine для security/protocol violation не снимается watchdog автоматически без явного recovery decision.
@@ -258,7 +263,7 @@ Architecture Gate должен блокировать PR без обязател
 - UDS/Named Pipe Worker Data Plane endpoint managers не должны запускаться внутри Supervisor как telemetry proxy. До production enablement требуется отдельный Station Runtime-owned execution boundary; Supervisor передаёт только проверенные control-plane binding snapshots (Worker ID, PID/process identity, Generation, lifecycle/readiness), не telemetry payload.
 - Текущий Worker Data Plane admission остаётся foundation: C SDK/transport integration, отдельная Station Runtime ownership и полный Driver Admission Gate должны быть подтверждены для каждого Worker. Никакой драйвер не считается production-ready только по наличию parser, codec или unit tests.
 - DEV349B предоставляет WAL record codec/scanner; DEV349C на текущем этапе предоставляет file-header design/codec. File writer, OS lock, durable flush, recovery/truncation и durable ACK не заявляются до фактической реализации и Linux/Windows acceptance.
-- Текущий `knx_adapter.py` создаётся in-process внутри Python DriverManager и напрямую получает `core.point_runtime`; это transitional legacy. Production target — отдельный Python/xknx Adapter Host с lifecycle под Rust Supervisor и прямым binary bounded Data Plane ingress в Station Runtime. Python DriverManager остаётся только catalog/configuration/inventory facade.
+- Текущий `knx_adapter.py` создаётся in-process внутри Python DriverManager и напрямую получает `core.point_runtime`; это transitional legacy и не соответствует production target. Production target — отдельный Python/xknx Adapter Host/runner profile с lifecycle под Rust Supervisor, отдельно от Native C Worker Host, и прямым binary bounded Data Plane ingress в Station Runtime. Python DriverManager остаётся только catalog/configuration/inventory facade.
 - До доказательства указанной границы никакой telemetry hot path, Point Runtime или WAL не включается в production через Supervisor Host process. Временный foundation-код не создаёт права на изменение целевой архитектуры.
 
 Следующее архитектурное изменение, которое переносит Station Runtime из foundation в исполняемую подсистему, обязано определить process boundary, authenticated control binding contract с Supervisor, прямое Worker ↔ Station Runtime transport, Windows/Linux service lifecycle и failover/restart semantics до подключения production Workers.
