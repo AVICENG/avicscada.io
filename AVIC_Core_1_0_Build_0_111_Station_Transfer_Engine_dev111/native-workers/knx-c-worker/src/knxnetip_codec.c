@@ -62,6 +62,112 @@ avic_knx_status avic_knxnetip_encode(uint16_t service_type,
     return AVIC_KNX_OK;
 }
 
+static avic_knx_status encode_hpai(const uint8_t local_ip[4], uint16_t local_port,
+                                         uint8_t output[8])
+{
+    if (local_ip == NULL || output == NULL || local_port == 0u)
+        return AVIC_KNX_INVALID_ARGUMENT;
+    output[0] = 8u; output[1] = 1u;
+    memcpy(output + 2u, local_ip, 4u);
+    output[6] = (uint8_t)(local_port >> 8); output[7] = (uint8_t)local_port;
+    return AVIC_KNX_OK;
+}
+
+avic_knx_status avic_knx_connect_request_encode(const uint8_t local_ip[4], uint16_t local_port,
+                                                uint8_t *output, size_t capacity, size_t *written)
+{
+    uint8_t body[12];
+    avic_knx_status status;
+    if (output == NULL || written == NULL) return AVIC_KNX_INVALID_ARGUMENT;
+    if (capacity < 18u) return AVIC_KNX_TRUNCATED;
+    status = encode_hpai(local_ip, local_port, body);
+    if (status != AVIC_KNX_OK) return status;
+    body[8] = 4u; body[9] = 4u; body[10] = 2u; body[11] = 0u;
+    return avic_knxnetip_encode(0x0205u, body, sizeof(body), output, capacity, written);
+}
+
+avic_knx_status avic_knx_connect_response_decode(const uint8_t *datagram, size_t length,
+                                                  avic_knx_connect_response *response)
+{
+    avic_knxnetip_view packet;
+    avic_knx_status status;
+    const uint8_t *body;
+    if (response == NULL) return AVIC_KNX_INVALID_ARGUMENT;
+    status = avic_knxnetip_decode(datagram, length, &packet);
+    if (status != AVIC_KNX_OK) return status;
+    if (packet.service_type != 0x0206u) return AVIC_KNX_UNSUPPORTED_SERVICE;
+    if (packet.body_length != 14u) return AVIC_KNX_LENGTH_MISMATCH;
+    body = packet.body;
+    if (body[2] != 8u || body[3] != 1u || body[10] != 4u ||
+        body[11] != 4u || body[12] != 2u)
+        return AVIC_KNX_BAD_HEADER_LENGTH;
+    response->channel_id = body[0];
+    response->status = body[1];
+    response->data_endpoint.host_protocol = body[3];
+    memcpy(response->data_endpoint.address, body + 4u, 4u);
+    response->data_endpoint.port = (uint16_t)(((uint16_t)body[8] << 8) | body[9]);
+    response->connection_type = body[11];
+    response->knx_layer = body[12];
+    if (body[13] != 0u) return AVIC_KNX_BAD_HEADER_LENGTH;
+    return AVIC_KNX_OK;
+}
+
+avic_knx_status avic_knx_tunneling_decode(const uint8_t *datagram, size_t length,
+                                           avic_knx_tunneling_view *view)
+{
+    avic_knxnetip_view packet;
+    avic_knx_status status;
+    if (view == NULL) return AVIC_KNX_INVALID_ARGUMENT;
+    status = avic_knxnetip_decode(datagram, length, &packet);
+    if (status != AVIC_KNX_OK) return status;
+    if (packet.service_type != 0x0420u) return AVIC_KNX_UNSUPPORTED_SERVICE;
+    if (packet.body_length < 4u || packet.body[2] != 0u || packet.body[3] != 0u)
+        return AVIC_KNX_LENGTH_MISMATCH;
+    view->channel_id = packet.body[0];
+    view->sequence = packet.body[1];
+    view->cemi = packet.body + 4u;
+    view->cemi_length = packet.body_length - 4u;
+    return AVIC_KNX_OK;
+}
+
+avic_knx_status avic_knx_tunneling_ack_encode(uint8_t channel_id, uint8_t sequence,
+                                               uint8_t status, uint8_t *output,
+                                               size_t capacity, size_t *written)
+{
+    uint8_t body[4] = {channel_id, sequence, 0u, status};
+    return avic_knxnetip_encode(0x0421u, body, sizeof(body), output, capacity, written);
+}
+
+avic_knx_status avic_knx_connection_state_request_encode(const uint8_t local_ip[4],
+                                                           uint16_t local_port, uint8_t channel_id,
+                                                           uint8_t *output, size_t capacity,
+                                                           size_t *written)
+{
+    uint8_t body[10];
+    avic_knx_status status;
+    if (output == NULL || written == NULL) return AVIC_KNX_INVALID_ARGUMENT;
+    if (capacity < 16u) return AVIC_KNX_TRUNCATED;
+    status = encode_hpai(local_ip, local_port, body);
+    if (status != AVIC_KNX_OK) return status;
+    body[8] = channel_id; body[9] = 0u;
+    return avic_knxnetip_encode(0x0207u, body, sizeof(body), output, capacity, written);
+}
+
+avic_knx_status avic_knx_disconnect_request_encode(const uint8_t local_ip[4],
+                                                    uint16_t local_port, uint8_t channel_id,
+                                                    uint8_t *output, size_t capacity,
+                                                    size_t *written)
+{
+    uint8_t body[10];
+    avic_knx_status status;
+    if (output == NULL || written == NULL) return AVIC_KNX_INVALID_ARGUMENT;
+    if (capacity < 16u) return AVIC_KNX_TRUNCATED;
+    status = encode_hpai(local_ip, local_port, body);
+    if (status != AVIC_KNX_OK) return status;
+    body[8] = channel_id; body[9] = 0u;
+    return avic_knxnetip_encode(0x0209u, body, sizeof(body), output, capacity, written);
+}
+
 avic_knx_status avic_knx_cemi_decode(const uint8_t *cemi, size_t length,
                                       avic_knx_cemi_view *view)
 {
