@@ -1831,11 +1831,13 @@ impl WorkerSupervisor {
             Ok(true) => None,
             Ok(false) | Err(_) => Some(WorkerStopOutcome::InvalidAckForced),
         };
-        let write_timeout = grace_deadline.saturating_duration_since(Instant::now());
-        if write_timeout.is_zero()
-            || self.send_frame_with_timeout(id, &body, write_timeout).is_err()
-        {
-            forced_outcome = Some(WorkerStopOutcome::StopSendFailedForced);
+        if forced_outcome.is_none() {
+            let write_timeout = grace_deadline.saturating_duration_since(Instant::now());
+            if write_timeout.is_zero()
+                || self.send_frame_with_timeout(id, &body, write_timeout).is_err()
+            {
+                forced_outcome = Some(WorkerStopOutcome::StopSendFailedForced);
+            }
         }
 
         let mut acknowledged = false;
