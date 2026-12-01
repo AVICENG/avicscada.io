@@ -111,13 +111,18 @@ pub struct CriticalEventStoreDiagnostics {
     pub poisoned: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CriticalEventReceiptLevel {
+    /// Journal record append and OS file sync barrier completed. This does not
+    /// mean Alarm Engine publication or physical protocol acknowledgement.
+    DurableCommitted,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CriticalEventDurableReceipt {
     pub commit_index: u64,
     pub batch_id: [u8; 16],
-    /// This is the journal append + OS file sync barrier receipt. It does not
-    /// mean Alarm Engine publication or physical protocol acknowledgement.
-    pub durable_committed: bool,
+    pub level: CriticalEventReceiptLevel,
 }
 
 pub struct CriticalEventJournalStore {
@@ -301,7 +306,7 @@ impl CriticalEventJournalStore {
         Ok(CriticalEventDurableReceipt {
             commit_index: next_commit_index,
             batch_id: record.batch_id,
-            durable_committed: true,
+            level: CriticalEventReceiptLevel::DurableCommitted,
         })
     }
 
@@ -412,7 +417,7 @@ mod tests {
             let mut store = CriticalEventJournalStore::open(&path, "station-a").unwrap();
             assert_eq!(store.last_commit_index(), 0);
             let receipt = store.append(sample_record("station-a")).unwrap();
-            assert!(receipt.durable_committed);
+            assert_eq!(receipt.level, CriticalEventReceiptLevel::DurableCommitted);
             assert_eq!(receipt.commit_index, 1);
             assert_eq!(store.last_commit_index(), 1);
         }
