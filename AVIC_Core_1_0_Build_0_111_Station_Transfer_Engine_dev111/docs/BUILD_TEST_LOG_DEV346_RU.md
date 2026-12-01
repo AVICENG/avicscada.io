@@ -701,3 +701,17 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Worker Data Plane C SDK CI: Linux PASS, Windows PASS, ASan/UBSan PASS.
 - Full AVIC Core CI run `46601005094`: 30 jobs total; 8 completed successfully, 14 in progress, 8 queued; zero failures at this checkpoint. Overall Core CI remains pending.
 - No production PointValue v2 integration, EffectiveQuality mutation, timer scheduler, Manifest registry, WAL/replay or hardware driver acceptance is claimed.
+
+
+## DEV348F — immutable Point Class registry (01.12.2026)
+
+- Добавлен additive Rust module `point_class_registry.rs`, экспортирован через `lib.rs`.
+- Registry загружает Point Class descriptors и point bindings из Manifest-derived catalog; вызывающий слой обязан проверить подпись/digest/Artifact ID/Generation до вызова `load_after_manifest_verification`. Сам модуль криптографическую подпись не проверяет.
+- Классы адресуются точной парой class_id + immutable class_version; multiple versions могут сосуществовать.
+- Binding задаёт point_id + registered source_id + exact class_id/version; duplicate/unknown bindings отвергаются.
+- `resolve_sample` валидирует WorkerSampleV2, Generation, point ID, registered source ID и возвращает точный immutable descriptor.
+- Worker payload не содержит Point Class ID/version/policy; no default/latest fallback.
+- Registry immutable within Generation; обновление должно происходить новым verified Artifact/Generation.
+- Добавлены unit tests: exact resolution, duplicate class/binding, unknown version/point, source mismatch, Generation fencing, invalid descriptor/sample.
+- Manifest parser/signature verification, atomic activation/rollback, Worker ingress integration, persistence and production PointValue v2 path не реализованы.
+- Exact-head Rust Linux/Windows, C SDK Linux/Windows + ASan/UBSan and full AVIC Core CI pending after PR creation.
