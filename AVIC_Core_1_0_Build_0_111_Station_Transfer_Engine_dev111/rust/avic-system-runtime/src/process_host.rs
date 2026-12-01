@@ -338,6 +338,22 @@ impl WorkerProcess {
         }
     }
 
+    /// Release the retained leader handle only after the caller has
+    /// observed its signaled state. Windows Job accounting does not decrement
+    /// ActiveProcesses until references to terminated process objects are gone.
+    #[cfg(windows)]
+    pub(crate) fn release_process_handle_after_exit(&mut self) {
+        if !self.process_handle.is_null() {
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.process_handle);
+            }
+            self.process_handle = std::ptr::null_mut();
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn release_process_handle_after_exit(&mut self) {}
+
     pub(crate) fn kill(&mut self) -> io::Result<()> {
         #[cfg(unix)]
         {
@@ -364,8 +380,10 @@ impl WorkerProcess {
 #[cfg(windows)]
 impl Drop for WorkerProcess {
     fn drop(&mut self) {
-        unsafe {
-            windows_sys::Win32::Foundation::CloseHandle(self.process_handle);
+        if !self.process_handle.is_null() {
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.process_handle);
+            }
         }
     }
 }
