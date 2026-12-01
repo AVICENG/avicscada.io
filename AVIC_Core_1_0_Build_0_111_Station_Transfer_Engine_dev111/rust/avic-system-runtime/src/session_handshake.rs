@@ -9,8 +9,8 @@ use crate::session_auth::{
     verify_runtime_proof, verify_supervisor_proof, SessionAuthError, SessionContext,
     SessionKeyMaterial, SessionProof, SessionReplayGuard,
 };
-use zeroize::Zeroize;
 use std::fmt;
+use zeroize::Zeroize;
 
 const MAGIC: &[u8; 4] = b"AVCH";
 const VERSION: u16 = 1;
@@ -246,10 +246,7 @@ fn encode_context(out: &mut Vec<u8>, context: &SessionContext) -> Result<(), Han
     Ok(())
 }
 
-fn decode_context(
-    input: &[u8],
-    cursor: &mut usize,
-) -> Result<SessionContext, HandshakeError> {
+fn decode_context(input: &[u8], cursor: &mut usize) -> Result<SessionContext, HandshakeError> {
     let context = SessionContext {
         station_id: read_string(input, cursor)?,
         worker_id: read_string(input, cursor)?,
@@ -653,13 +650,9 @@ mod tests {
     #[test]
     fn full_mutual_handshake_round_trips_over_binary_frames() {
         let ctx = context();
-        let (supervisor, hello) = SupervisorHandshake::begin_with_nonce(
-            "key-7",
-            secret(),
-            ctx,
-            [0x11; NONCE_BYTES],
-        )
-        .unwrap();
+        let (supervisor, hello) =
+            SupervisorHandshake::begin_with_nonce("key-7", secret(), ctx, [0x11; NONCE_BYTES])
+                .unwrap();
         let hello = HandshakeHello::decode(&hello.encode().unwrap()).unwrap();
 
         let (runtime, challenge) =
@@ -673,9 +666,7 @@ mod tests {
             .accept_challenge(challenge, &mut supervisor_replay)
             .unwrap();
         let finish = HandshakeFinish::decode(&finish.encode().unwrap()).unwrap();
-        let (confirm, runtime_key) = runtime
-            .accept_finish(finish, &mut runtime_replay)
-            .unwrap();
+        let (confirm, runtime_key) = runtime.accept_finish(finish, &mut runtime_replay).unwrap();
         let confirm = HandshakeConfirm::decode(&confirm.encode().unwrap()).unwrap();
         let supervisor_key = pending.accept_confirm(confirm).unwrap();
 
@@ -693,15 +684,14 @@ mod tests {
             [0x11; NONCE_BYTES],
         )
         .unwrap();
-        let (runtime, challenge) = RuntimeHandshake::accept_hello_with_nonce(
-            hello,
-            vec![0x6b; 32],
-            [0x22; NONCE_BYTES],
-        )
-        .unwrap();
+        let (runtime, challenge) =
+            RuntimeHandshake::accept_hello_with_nonce(hello, vec![0x6b; 32], [0x22; NONCE_BYTES])
+                .unwrap();
         let mut replay = SessionReplayGuard::new(16).unwrap();
         assert_eq!(
-            supervisor.accept_challenge(challenge, &mut replay).unwrap_err(),
+            supervisor
+                .accept_challenge(challenge, &mut replay)
+                .unwrap_err(),
             HandshakeError::SessionAuth(SessionAuthError::InvalidProof)
         );
         drop(runtime);
