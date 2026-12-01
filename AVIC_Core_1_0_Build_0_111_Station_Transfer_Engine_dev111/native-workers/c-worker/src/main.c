@@ -571,8 +571,19 @@ configure_done:
         else if (contains_secret_key(payload)) response_payload = error_payload("SECRET_IN_REQUEST", "Secret field rejected");
         else response_payload = handle_read(w, payload, &response_kind);
     } else if (strcmp(kind, "stop") == 0) {
-        w->started = 0; close_modbus(w); response_kind = "status";
-        response_payload = json_pack("{s:s,s:b}", "state", "STOPPED", "write_supported", 0);
+        const char *attempt = get_string(payload, "lifecycle_attempt_id");
+        json_int_t stop_version = 0;
+        if (!get_int(payload, "stop_version", &stop_version) || stop_version != 1
+            || !valid_uuid(attempt)) {
+            response_payload = error_payload("INVALID_STOP", "STOP v1 lifecycle attempt is invalid");
+        } else {
+            w->started = 0;
+            close_modbus(w);
+            response_kind = "stop_ack";
+            response_payload = json_pack("{s:i,s:s}", "stop_version", 1,
+                                         "lifecycle_attempt_id", attempt);
+            *exit_after = 1;
+        }
     } else if (strcmp(kind, "get_status") == 0) {
         response_kind = "status";
         response_payload = json_pack("{s:s,s:b,s:b}", "state", w->started ? "RUNNING" : "STOPPED",
