@@ -6,9 +6,13 @@
 
 #![cfg(target_os = "linux")]
 
-use crate::station_control_service::{
-    serve_one_control_stream, StationRuntimeControlClient,
+use crate::session_auth::SessionReplayGuard;
+use crate::station_control_handshake::{
+    serve_authenticated_control_stream, StationControlCredentialProvider,
 };
+#[cfg(test)]
+use crate::station_control_service::serve_one_control_stream;
+use crate::station_control_service::StationRuntimeControlClient;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
@@ -235,6 +239,60 @@ impl StationControlUdsServer {
     pub fn run(
         self,
         client: StationRuntimeControlClient,
+        credentials: Arc<dyn StationControlCredentialProvider>,
+        replay_guard: Arc<Mutex<SessionReplayGuard>>,
+        shutdown: Arc<AtomicBool>,
+    ) -> io::Result<()> {
+        let (sender, receiver) =
+            mpsc::sync_channel::<ConnectionWork>(self.config.connection_workers * 2);
+        let receiver = Arc::new(Mutex::new(receiver));
+        let mut workers: Vec<JoinHandle<()>> = Vec::with_capacity(self.config.connection_workers);
+        for index in 0..self.config.connection_workers {
+            let worker_receiver = Arc::clone(&receiver);
+            let worker_client = client.clone();
+            let worker_credentials = Arc::clone(&credentials);
+            let worker_replay_guard = Arc::clone(&replay_guard);
+            let timeout = self.config.request_timeout;
+            match thread::Builder::new()
+                .name(format!("avic-station-control-uds-{index}"))
+                .spawn(move || {
+                    connection_worker(
+                        worker_receiver,
+                        worker_client,
+                        worker_credentials,
+                        worker_replay_guard,
+                        timeout,
+                    )
+                })
+            {
+                Ok(worker) => workers.push(worker),
+                Err(error) => {
+                    for _ in 0..workers.len() {
+                        let _ = sender.send(ConnectionWork::Shutdown);
+                    }
+                    for worker in workers {
+                        let _ = worker.join();
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        let result = self.accept_loop(&sender, &shutdown);
+        for _ in 0..workers.len() {
+            let _ = sender.send(ConnectionWork::Shutdown);
+        }
+        for worker in workers {
+            if worker.join().is_err() && result.is_ok() {
+                return Err(io::Error::other("Station UDS worker thread panicked"));
+            }
+        }
+        result
+    }
+
+    #[cfg(test)]
+    fn run_legacy_for_tests(
+        self,
+        client: StationRuntimeControlClient,
         shutdown: Arc<AtomicBool>,
     ) -> io::Result<()> {
         let (sender, receiver) =
@@ -312,6 +370,8 @@ impl StationControlUdsServer {
 fn connection_worker(
     receiver: Arc<Mutex<Receiver<ConnectionWork>>>,
     client: StationRuntimeControlClient,
+    credentials: Arc<dyn StationControlCredentialProvider>,
+    replay_guard: Arc<Mutex<SessionReplayGuard>>,
     timeout: Duration,
 ) {
     loop {
@@ -329,7 +389,13 @@ fn connection_worker(
                     stream: &mut stream,
                     deadline,
                 };
-                let _ = serve_one_control_stream(&mut io, &client, timeout);
+                let _ = serve_authenticated_control_stream(
+                    &mut io,
+                    &client,
+                    credentials.as_ref(),
+                    &replay_guard,
+                    timeout,
+                );
             }
             Ok(ConnectionWork::Shutdown) | Err(_) => return,
         }
@@ -519,7 +585,7 @@ mod tests {
         let client = service.client();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
-        let join = thread::spawn(move || server.run(client, server_shutdown).unwrap());
+        let join = thread::spawn(move || server.run_legacy_for_tests(client, server_shutdown).unwrap());
 
         let mut stream = UnixStream::connect(&socket_path).unwrap();
         stream
