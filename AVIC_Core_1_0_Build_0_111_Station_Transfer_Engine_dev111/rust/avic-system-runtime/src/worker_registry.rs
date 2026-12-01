@@ -441,15 +441,30 @@ fn contains_secret_key(value: &serde_json::Value) -> bool {
 fn parse_runtime_profile(value: &str) -> io::Result<WorkerRuntimeProfile> {
     match value {
         "native_c" => Ok(WorkerRuntimeProfile::NativeC),
-        "python_xknx" => Err(permission("KNX and every other protocol must execute as an isolated native C Worker; Python protocol profiles are forbidden")),
+        "python_xknx" => Err(permission(
+            "KNX and every other protocol must execute as an isolated native C Worker; Python protocol profiles are forbidden",
+        )),
         _ => Err(invalid("runtime_profile must be native_c")),
     }
 }
 
-fn validate_profile(_profile: WorkerRuntimeProfile, executable: &Path, _args: &[std::ffi::OsString]) -> io::Result<()> {
-    let name = executable.file_name().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-    if matches!(name.as_str(), "python" | "python3" | "python.exe" | "python3.exe") {
-        return Err(permission("protocol Worker registry cannot launch a Python interpreter; use a native C Worker executable"));
+fn validate_profile(
+    _profile: WorkerRuntimeProfile,
+    executable: &Path,
+    _args: &[std::ffi::OsString],
+) -> io::Result<()> {
+    let name = executable
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(
+        name.as_str(),
+        "python" | "python3" | "python.exe" | "python3.exe"
+    ) {
+        return Err(permission(
+            "protocol Worker registry cannot launch a Python interpreter; use a native C Worker executable",
+        ));
     }
     Ok(())
 }
@@ -531,10 +546,21 @@ mod tests {
     #[test]
     fn rejects_python_protocol_profiles_and_interpreters() {
         assert!(parse_runtime_profile("native_c").is_ok());
-        assert_eq!(parse_runtime_profile("python_xknx").unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-        assert_eq!(parse_runtime_profile("python").unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            parse_runtime_profile("python_xknx").unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            parse_runtime_profile("python").unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
         for interpreter in ["python", "python3", "python.exe", "python3.exe"] {
-            assert_eq!(validate_profile(WorkerRuntimeProfile::NativeC, Path::new(interpreter), &[]).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            assert_eq!(
+                validate_profile(WorkerRuntimeProfile::NativeC, Path::new(interpreter), &[])
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::PermissionDenied
+            );
         }
         assert!(validate_profile(WorkerRuntimeProfile::NativeC, Path::new("avic-knx-c-worker"), &[]).is_ok());
     }
