@@ -747,8 +747,10 @@ mod tests {
         )
         .unwrap();
         let frame = b"canonical-control-frame-v1";
-        let mac = key.authenticate_frame(frame).unwrap();
-        assert!(key.verify_frame_mac(frame, &mac).unwrap());
+        let mac = key
+            .authenticate_frame(SessionDirection::SupervisorToRuntime, frame)
+            .unwrap();
+        assert!(key.verify_frame_mac(SessionDirection::SupervisorToRuntime, frame, &mac).unwrap());
         assert!(!key
             .verify_frame_mac(b"tampered-control-frame", &mac)
             .unwrap());
@@ -763,9 +765,9 @@ mod tests {
             SessionTransport::LinuxUds,
         )
         .unwrap();
-        assert!(!other_key.verify_frame_mac(frame, &mac).unwrap());
+        assert!(!other_key.verify_frame_mac(SessionDirection::SupervisorToRuntime, frame, &mac).unwrap());
         assert_eq!(
-            key.authenticate_frame(&vec![0; MAX_AUTHENTICATED_FRAME_BYTES + 1]),
+            key.authenticate_frame(SessionDirection::SupervisorToRuntime, &vec![0; MAX_AUTHENTICATED_FRAME_BYTES + 1]),
             Err(SessionAuthError::FrameTooLarge)
         );
     }
