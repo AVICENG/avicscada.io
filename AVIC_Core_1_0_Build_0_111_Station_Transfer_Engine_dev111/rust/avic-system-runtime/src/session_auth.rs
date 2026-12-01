@@ -407,6 +407,7 @@ impl SessionReplayGuard {
         context: &SessionContext,
         supervisor_nonce: &[u8; 32],
         runtime_nonce: &[u8; 32],
+        transport: SessionTransport,
     ) -> Result<(), SessionAuthError> {
         let transcript = context.transcript(supervisor_nonce, runtime_nonce, transport)?;
         if context.epoch < self.highest_epoch {
