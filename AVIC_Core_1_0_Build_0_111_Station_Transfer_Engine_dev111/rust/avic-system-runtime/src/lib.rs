@@ -84,6 +84,10 @@ pub const MAX_IPC_FRAME_BYTES: usize = 1024 * 1024;
 
 /// Read one length-prefixed IPC body. The four-byte prefix is unsigned
 /// big-endian; the body is UTF-8 JSON validated by the Python Core contract.
+fn stop_ack_process_identity_matches(expected: &ProcessIdentity, observed: &ProcessIdentity) -> bool {
+    expected == observed
+}
+
 pub fn read_ipc_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
     let mut header = [0u8; 4];
     let mut received = 0usize;
@@ -3755,4 +3759,61 @@ mod tests {
         );
         supervisor.stop("staged-startup").unwrap();
     }
+    #[test]
+    fn rejects_stop_ack_wrong_process_identity() {
+        let expected = ProcessIdentity {
+            pid: 42,
+            start_token: 7,
+            executable_sha256: "a".repeat(64),
+        };
+        let replaced = ProcessIdentity {
+            pid: 42,
+            start_token: 8,
+            executable_sha256: "a".repeat(64),
+        };
+        assert!(!stop_ack_process_identity_matches(&expected, &replaced));
+    }
+
+    #[test]
+    fn stop_ack_lost_uses_bounded_termination_and_reaps_original_process() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec("stop-ack-lost", true)).unwrap();
+        let worker = supervisor.workers.get_mut("stop-ack-lost").unwrap();
+        worker.started = true;
+        worker.startup_phase = StartupPhase::Complete;
+        worker.outbound_sequence = 1;
+        worker.transition_to(WorkerLifecycleState::Ready).unwrap();
+        let original_identity = worker.child.process_identity().unwrap();
+
+        let started = Instant::now();
+        let (status, outcome) = supervisor.stop_with_outcome("stop-ack-lost").unwrap();
+        assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(outcome, WorkerStopOutcome::GracefulTimeoutForced);
+        assert!(started.elapsed() < DEFAULT_STOP_GRACE + DEFAULT_STOP_REAP_TIMEOUT + Duration::from_secs(2));
+
+        let worker = supervisor.workers.get("stop-ack-lost").unwrap();
+        assert!(worker.last_exit.is_some());
+        assert_eq!(worker.last_stop_outcome, Some(WorkerStopOutcome::GracefulTimeoutForced));
+        assert_eq!(original_identity.pid, worker.child.id());
+        assert!(worker.child.try_wait().unwrap().is_some());
+    }
+
+    #[test]
+    fn does_not_force_terminate_before_stop_deadline_when_process_exits() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec("stop-exits-before-deadline", false)).unwrap();
+        let worker = supervisor.workers.get_mut("stop-exits-before-deadline").unwrap();
+        worker.started = true;
+        worker.startup_phase = StartupPhase::Complete;
+        worker.outbound_sequence = 1;
+        worker.transition_to(WorkerLifecycleState::Ready).unwrap();
+
+        let started = Instant::now();
+        let (status, outcome) = supervisor.stop_with_outcome("stop-exits-before-deadline").unwrap();
+        assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(outcome, WorkerStopOutcome::ProcessExitedBeforeAck);
+        assert!(started.elapsed() < DEFAULT_STOP_GRACE);
+        assert!(supervisor.workers["stop-exits-before-deadline"].last_exit.is_some());
+    }
+
 }
