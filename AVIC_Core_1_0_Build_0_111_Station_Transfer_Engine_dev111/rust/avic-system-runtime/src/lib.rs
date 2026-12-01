@@ -970,6 +970,9 @@ impl ManagedWorker {
         }
         self.containment.take();
         self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
+        self.outstanding_requests.clear();
+        self.initialize_correlation_id = None;
+        self.startup_correlation_id = None;
         self.close_io_threads()?;
         self.stopped = true;
         self.last_stop_outcome = Some(outcome);
@@ -1114,6 +1117,7 @@ impl ManagedWorker {
                 self.started = false;
                 self.stderr_tail = io.stderr_tail;
                 self.last_exit = None;
+                self.last_stop_outcome = None;
                 self.next_restart_at = None;
                 self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
                 Ok(Some(WatchdogAction::ProcessSpawned))
@@ -1761,6 +1765,11 @@ impl WorkerSupervisor {
             } else {
                 None
             };
+            if worker.lifecycle_state != WorkerLifecycleState::Stopping
+                && worker.lifecycle_state != WorkerLifecycleState::Stopped
+            {
+                worker.transition_to(WorkerLifecycleState::Stopping)?;
+            }
             (
                 ready,
                 worker.spec.expected_scope.clone(),
