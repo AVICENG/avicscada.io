@@ -120,3 +120,8 @@ A newly created journal file also requires durable publication of its directory 
 ## 10. Non-claims
 
 DEV349C does not establish production durability by unit tests alone. It does not prove controller power-loss behavior, storage hardware cache honesty, OS/filesystem guarantees beyond tested platform contracts, end-to-end durable receipts, Point Runtime atomic publish, C Worker retry, checkpoint/compaction or Site HA. Production enablement remains blocked until DEV349D–F and field acceptance.
+
+
+## Текущая граница модуля
+
+WAL codec вложен в `station_runtime::ingress_journal`. Это логическое ownership-разделение; оно не означает, что отдельный production Station Runtime process уже запущен или что файловая durability реализована.
