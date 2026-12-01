@@ -133,9 +133,10 @@ impl StationRuntimeControlService {
             ));
         }
         let (sender, receiver) = mpsc::sync_channel(STATION_CONTROL_QUEUE_CAPACITY);
+        let thread_clock = clock.clone();
         let join = thread::Builder::new()
             .name("avic-station-runtime-control".to_owned())
-                    .spawn(move || run_owner(runtime, receiver, clock.clone()))?;
+            .spawn(move || run_owner(runtime, receiver, thread_clock))?;
         Ok(Self {
             client: StationRuntimeControlClient { sender, clock },
             join: Some(join),
@@ -176,7 +177,6 @@ fn run_owner(
                 frame,
                 response,
             } => {
-                let now_monotonic_ns = clock.now_ns();
                 let now_monotonic_ms = clock.now_ms();
                 let result = runtime.apply_supervisor_control_frame_with_reply(
                     &session_id,
