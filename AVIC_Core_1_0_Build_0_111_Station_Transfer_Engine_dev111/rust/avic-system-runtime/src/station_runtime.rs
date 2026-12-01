@@ -1191,7 +1191,11 @@ mod tests {
         .unwrap()
     }
 
-    fn process_identity_payload(pid: u32, start_token: u64, executable_digest: [u8; 32]) -> Vec<u8> {
+    fn process_identity_payload(
+        pid: u32,
+        start_token: u64,
+        executable_digest: [u8; 32],
+    ) -> Vec<u8> {
         let mut payload = Vec::with_capacity(44);
         payload.extend_from_slice(&pid.to_be_bytes());
         payload.extend_from_slice(&start_token.to_be_bytes());
