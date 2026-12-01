@@ -91,12 +91,19 @@ impl StationRuntimeControlClient {
         frame: Vec<u8>,
         timeout: Duration,
     ) -> Result<(RuntimeControlOutcome, Vec<u8>), StationControlServiceError> {
-        if frame.is_empty() || frame.len() > MAX_CONTROL_FRAME_BYTES || timeout.is_zero() {
+        let session_id = session_id.into();
+        if frame.is_empty()
+            || frame.len() > MAX_CONTROL_FRAME_BYTES
+            || timeout.is_zero()
+            || session_id.trim().is_empty()
+            || session_id.len() > 128
+            || session_id.bytes().any(|byte| byte.is_ascii_control())
+        {
             return Err(StationControlServiceError::InvalidFrame);
         }
         let (response_tx, response_rx) = mpsc::sync_channel(1);
         let command = Command::Apply {
-            session_id: session_id.into(),
+            session_id,
             frame,
             response: response_tx,
         };
