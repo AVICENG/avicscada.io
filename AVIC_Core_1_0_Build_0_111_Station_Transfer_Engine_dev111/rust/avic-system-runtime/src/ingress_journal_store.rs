@@ -70,6 +70,62 @@ pub struct IngressJournalAppendResult {
     pub commit_index: u64, pub durable_file_bytes: u64,
 }
 
+
+fn validated_record_total_len(
+    header: &[u8; INGRESS_JOURNAL_HEADER_SIZE],
+) -> Result<usize, IngressJournalCodecError> {
+    let read_u16 = |offset: usize| u16::from_be_bytes([header[offset], header[offset + 1]]);
+    let read_u32 = |offset: usize| u32::from_be_bytes(header[offset..offset + 4].try_into().expect("fixed field"));
+    let read_u64 = |offset: usize| u64::from_be_bytes(header[offset..offset + 8].try_into().expect("fixed field"));
+    if header[0..8] != *b"AVICWAL1" { return Err(IngressJournalCodecError::BadMagic); }
+    let major = read_u16(8);
+    if major != 1 { return Err(IngressJournalCodecError::UnsupportedMajor(major)); }
+    let minor = read_u16(10);
+    if minor > 0 { return Err(IngressJournalCodecError::UnsupportedMinor(minor)); }
+    let header_size = read_u16(12);
+    if header_size as usize != INGRESS_JOURNAL_HEADER_SIZE {
+        return Err(IngressJournalCodecError::InvalidHeaderSize(header_size));
+    }
+    let kind = read_u16(14);
+    if kind != 1 { return Err(IngressJournalCodecError::UnknownRecordKind(kind)); }
+    let total = read_u32(16) as usize;
+    if total < INGRESS_JOURNAL_HEADER_SIZE + 32 {
+        return Err(IngressJournalCodecError::InvalidTotalLength(total as u32));
+    }
+    if total > INGRESS_JOURNAL_MAX_RECORD_BYTES {
+        return Err(IngressJournalCodecError::RecordTooLarge(total as u32));
+    }
+    for (offset, max, name) in [(52,128,"station_id"),(54,128,"artifact_id"),(56,64,"worker_id"),(58,64,"session_id")] {
+        let value = read_u16(offset) as usize;
+        if value == 0 || value > max {
+            return Err(IngressJournalCodecError::InvalidIdentity(name));
+        }
+    }
+    let payload_len = read_u32(60) as usize;
+    if payload_len == 0 { return Err(IngressJournalCodecError::EmptyPayload); }
+    if payload_len > super::ingress_journal::INGRESS_JOURNAL_MAX_PAYLOAD_BYTES {
+        return Err(IngressJournalCodecError::PayloadTooLarge(payload_len as u32));
+    }
+    let flags = read_u32(64);
+    if flags != 0 { return Err(IngressJournalCodecError::UnsupportedFlags(flags)); }
+    if read_u64(20) == 0 { return Err(IngressJournalCodecError::InvalidCommitIndex); }
+    if read_u64(28) == 0 { return Err(IngressJournalCodecError::InvalidGeneration); }
+    if read_u64(36) == 0 { return Err(IngressJournalCodecError::InvalidFrameSequence); }
+    if read_u64(44) == 0 { return Err(IngressJournalCodecError::InvalidCorrelationId); }
+    let expected = INGRESS_JOURNAL_HEADER_SIZE
+        .checked_add(read_u16(52) as usize)
+        .and_then(|v| v.checked_add(read_u16(54) as usize))
+        .and_then(|v| v.checked_add(read_u16(56) as usize))
+        .and_then(|v| v.checked_add(read_u16(58) as usize))
+        .and_then(|v| v.checked_add(payload_len))
+        .and_then(|v| v.checked_add(32))
+        .ok_or(IngressJournalCodecError::LengthOverflow)?;
+    if expected != total {
+        return Err(IngressJournalCodecError::RecordLengthMismatch { expected, actual: total });
+    }
+    Ok(total)
+}
+
 pub struct IngressJournalFileStore {
     path: PathBuf, file: File, station_id: String, limits: IngressJournalStoreLimits,
     record_count: usize, next_commit_index: u64, valid_bytes: u64, poisoned: bool,
@@ -132,6 +188,8 @@ impl IngressJournalFileStore {
         if self.record_count >= self.limits.max_records {
             return Err(IngressJournalStoreError::RecordLimitExceeded { limit: self.limits.max_records });
         }
+        let next_commit_index = self.next_commit_index.checked_add(1)
+            .ok_or(IngressJournalStoreError::LengthOverflow)?;
         let encoded = encode_ingress_record(record).map_err(|reason| {
             IngressJournalStoreError::CorruptRecord { offset: self.valid_bytes, reason }
         })?;
@@ -151,8 +209,7 @@ impl IngressJournalFileStore {
         }
         self.valid_bytes = new_len;
         self.record_count += 1;
-        self.next_commit_index = self.next_commit_index.checked_add(1)
-            .ok_or(IngressJournalStoreError::LengthOverflow)?;
+        self.next_commit_index = next_commit_index;
         Ok(IngressJournalAppendResult { commit_index: record.commit_index, durable_file_bytes: self.valid_bytes })
     }
 
@@ -196,12 +253,8 @@ impl IngressJournalFileStore {
             self.file.seek(SeekFrom::Start(offset))?;
             let mut header = [0u8; INGRESS_JOURNAL_HEADER_SIZE];
             self.file.read_exact(&mut header)?;
-            let total = u32::from_be_bytes(header[16..20].try_into().expect("fixed length field")) as usize;
-            if total < INGRESS_JOURNAL_HEADER_SIZE + 32 || total > INGRESS_JOURNAL_MAX_RECORD_BYTES {
-                return Err(IngressJournalStoreError::CorruptRecord {
-                    offset, reason: IngressJournalCodecError::InvalidTotalLength(total as u32)
-                });
-            }
+            let total = validated_record_total_len(&header)
+                .map_err(|reason| IngressJournalStoreError::CorruptRecord { offset, reason })?;
             if remaining < total as u64 { incomplete = true; break; }
             let mut bytes = Vec::with_capacity(total);
             bytes.extend_from_slice(&header);
@@ -380,7 +433,9 @@ mod tests {
         let d=dir(); let p=d.join("station.wal");
         let (s,_)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap();
         assert!(matches!(IngressJournalFileStore::open(&p,"station-a",limits()),Err(IngressJournalStoreError::Busy)));
-        drop(s); let (_s,_)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap();
+        drop(s);
+        let (s2,_)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap();
+        drop(s2);
         std::fs::remove_dir_all(d).unwrap();
     }
     #[test]
