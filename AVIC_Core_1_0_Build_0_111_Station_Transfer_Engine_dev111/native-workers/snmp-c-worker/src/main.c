@@ -239,11 +239,14 @@ static int send_message(scope_t *scope, json_t *request,
     return send_response(scope, request, kind, payload);
 }
 
-static int shutdown_payload_valid(json_t *request) {
-    json_t *payload = json_object_get(request, "payload");
-    uint64_t version;
-    return json_is_object(payload) && json_object_size(payload) == 1
-        && positive_integer(payload, "shutdown_version", &version) && version == 1;
+static int exact_stop_payload(json_t *payload, const char **attempt) {
+    json_t *version = json_object_get(payload, "stop_version");
+    json_t *id = json_object_get(payload, "lifecycle_attempt_id");
+    if (!json_is_object(payload) || json_object_size(payload) != 2
+        || !json_is_integer(version) || json_integer_value(version) != 1
+        || !json_is_string(id) || !valid_uuid(json_string_value(id))) return 0;
+    *attempt = json_string_value(id);
+    return 1;
 }
 
 int main(void) {
@@ -321,16 +324,22 @@ int main(void) {
             } else if (kind != NULL && strcmp(kind, "stop") == 0) {
                 json_t *stopped = json_pack("{s:s}", "state", "STOPPED");
                 ok = send_response(&scope, request, "status", stopped);
-            } else if (kind != NULL && strcmp(kind, "shutdown") == 0) {
-                if (!shutdown_payload_valid(request)) {
+            } else if (kind != NULL && strcmp(kind, "stop") == 0) {
+                const char *attempt = NULL;
+                if (!exact_stop_payload(payload, &attempt)) {
                     json_decref(request);
                     return 3;
                 }
-                json_t *stopped = json_pack("{s:s,s:b}",
-                    "state", "STOPPED", "shutdown", 1);
-                ok = send_response(&scope, request, "status", stopped);
+                json_t *ack = json_pack("{s:i,s:s}",
+                    "stop_version", 1, "lifecycle_attempt_id", attempt);
+                ok = send_response(&scope, request, "stop_ack", ack);
                 json_decref(request);
-                return ok ? 0 : 3;
+                return ok ? 0 : 4;
+            } else if (kind != NULL && strcmp(kind, "shutdown") == 0) {
+                json_t *error = json_pack("{s:s,s:s}",
+                    "code", "STOP_ACK_REQUIRED",
+                    "message", "Use correlated STOP v1; shutdown is not a supported lifecycle command");
+                ok = send_response(&scope, request, "error", error);
             } else if (kind != NULL && strcmp(kind, "start") == 0) {
                 ok = send_message(&scope, request, "error",
                     "SNMP polling is not implemented; Worker remains fail-closed");
