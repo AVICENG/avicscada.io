@@ -179,6 +179,14 @@ int main(void) {
     assert(avic_snmp_udp_exchange(&transport, request, request_length,
                                   response, sizeof(response),
                                   &response_length) == AVIC_SNMP_UDP_TIMEOUT);
+    assert(avic_snmp_udp_last_native_error(&transport) != 0);
+#ifdef _WIN32
+    assert(avic_snmp_udp_classify_error(avic_snmp_udp_last_native_error(&transport)) ==
+           AVIC_SNMP_ERROR_RETRYABLE);
+#else
+    assert(avic_snmp_udp_classify_error(avic_snmp_udp_last_native_error(&transport)) ==
+           AVIC_SNMP_ERROR_RETRYABLE);
+#endif
     assert(avic_snmp_udp_exchange(&transport, request, request_length,
                                   response, 8u,
                                   &response_length) == AVIC_SNMP_UDP_LIMIT_EXCEEDED);
