@@ -7,7 +7,13 @@
 
 #![cfg(windows)]
 
-use crate::control_protocol::{read_control_stream_frame, write_control_stream_frame};
+use crate::control_protocol::write_control_stream_frame;
+use crate::session_auth::SessionReplayGuard;
+use crate::station_control_handshake::{
+    serve_authenticated_control_stream, StationControlCredentialProvider,
+};
+#[cfg(test)]
+use crate::control_protocol::read_control_stream_frame;
 use crate::station_control_service::StationRuntimeControlClient;
 use std::io::{self, Read, Write};
 use std::os::windows::io::{FromRawHandle, OwnedHandle, RawHandle};
@@ -154,6 +160,97 @@ impl StationControlNamedPipeServer {
 
     /// Run a fixed number of overlapped pipe instances until shutdown.
     pub fn run(
+        mut self,
+        client: StationRuntimeControlClient,
+        credentials: Arc<dyn StationControlCredentialProvider>,
+        replay_guard: Arc<Mutex<SessionReplayGuard>>,
+        shutdown: Arc<AtomicBool>,
+    ) -> io::Result<()> {
+        let shutdown_event = create_event()?;
+        let shutdown_handle = shutdown_event.as_raw_handle() as usize;
+        let (failure_tx, failure_rx) = mpsc::channel::<io::Error>();
+        let mut workers: Vec<thread::JoinHandle<()>> =
+            Vec::with_capacity(self.config.connection_workers);
+
+        for index in 0..self.config.connection_workers {
+            let pipe = if index == 0 {
+                self.first_instance.take().ok_or_else(|| {
+                    io::Error::other("first named-pipe instance was already consumed")
+                })?
+            } else {
+                match create_pipe_instance(&self.config, false) {
+                    Ok(pipe) => pipe,
+                    Err(error) => {
+                        unsafe { SetEvent(shutdown_handle as HANDLE) };
+                        for worker in workers {
+                            let _ = worker.join();
+                        }
+                        return Err(error);
+                    }
+                }
+            };
+            let worker_config = self.config.clone();
+            let worker_client = client.clone();
+            let worker_credentials = Arc::clone(&credentials);
+            let worker_replay_guard = Arc::clone(&replay_guard);
+            let worker_shutdown = Arc::clone(&shutdown);
+            let worker_failure = failure_tx.clone();
+            let handle = thread::Builder::new()
+                .name(format!("avic-station-control-pipe-{index}"))
+                .spawn(move || {
+                    if let Err(error) = connection_worker(
+                        pipe,
+                        worker_config,
+                        worker_client,
+                        worker_credentials,
+                        worker_replay_guard,
+                        shutdown_handle as HANDLE,
+                        worker_shutdown.as_ref(),
+                    ) {
+                        if !worker_shutdown.load(Ordering::Acquire) {
+                            let _ = worker_failure.send(error);
+                        }
+                    }
+                });
+            match handle {
+                Ok(handle) => workers.push(handle),
+                Err(error) => {
+                    unsafe { SetEvent(shutdown_handle as HANDLE) };
+                    for worker in workers {
+                        let _ = worker.join();
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        drop(failure_tx);
+
+        let result = loop {
+            if shutdown.load(Ordering::Acquire) {
+                break Ok(());
+            }
+            match failure_rx.try_recv() {
+                Ok(error) => break Err(error),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    break Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "all Station Control named-pipe workers stopped",
+                    ));
+                }
+                Err(mpsc::TryRecvError::Empty) => thread::sleep(SHUTDOWN_POLL_INTERVAL),
+            }
+        };
+
+        unsafe { SetEvent(shutdown_handle as HANDLE) };
+        for worker in workers {
+            if worker.join().is_err() && result.is_ok() {
+                return Err(io::Error::other("named-pipe connection worker panicked"));
+            }
+        }
+        result
+    }
+    #[cfg(test)]
+    fn run_legacy_for_tests(
         mut self,
         client: StationRuntimeControlClient,
         shutdown: Arc<AtomicBool>,
@@ -304,6 +401,8 @@ fn connection_worker(
     pipe: OwnedHandle,
     config: StationControlNamedPipeConfig,
     client: StationRuntimeControlClient,
+    credentials: Arc<dyn StationControlCredentialProvider>,
+    replay_guard: Arc<Mutex<SessionReplayGuard>>,
     shutdown_event: HANDLE,
     shutdown: &AtomicBool,
 ) -> io::Result<()> {
@@ -320,10 +419,12 @@ fn connection_worker(
             Err(error) => return Err(error),
         }
 
-        if let Err(error) = serve_one_request(
+        if let Err(error) = serve_authenticated_one_request(
             pipe_handle,
             shutdown_event,
             &client,
+            credentials.as_ref(),
+            &replay_guard,
             &config.allowed_client_sids,
             config.request_timeout,
         ) {
@@ -364,6 +465,44 @@ fn connect_pipe(pipe: HANDLE, shutdown_event: HANDLE) -> io::Result<()> {
         return Err(io::Error::from_raw_os_error(error as i32));
     }
     wait_overlapped(pipe, &mut overlapped, event_handle, shutdown_event, None).map(|_| ())
+}
+
+#[cfg(test)]
+
+fn serve_authenticated_one_request(
+    pipe: HANDLE,
+    shutdown_event: HANDLE,
+    client: &StationRuntimeControlClient,
+    credentials: &dyn StationControlCredentialProvider,
+    replay_guard: &Arc<Mutex<SessionReplayGuard>>,
+    allowed_client_sids: &[String],
+    timeout: Duration,
+) -> io::Result<()> {
+    let deadline = Instant::now() + timeout;
+    let client_sid = authenticated_client_sid(pipe).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station Control client process identity or token unavailable",
+        )
+    })?;
+    if !allowed_client_sids
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(&client_sid))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station Control client SID is not allowlisted",
+        ));
+    }
+
+    let mut io = PipeDeadlineIo { pipe, shutdown_event, deadline };
+    serve_authenticated_control_stream(
+        &mut io,
+        client,
+        credentials,
+        replay_guard,
+        timeout,
+    )
 }
 
 fn serve_one_request(
@@ -881,7 +1020,7 @@ mod tests {
         let client = service.client();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
-        let join = thread::spawn(move || server.run(client, server_shutdown).unwrap());
+        let join = thread::spawn(move || server.run_legacy_for_tests(client, server_shutdown).unwrap());
 
         let mut pipe = open_pipe(&name).unwrap();
         let frame = ControlEnvelope {
@@ -953,7 +1092,7 @@ mod tests {
         let client = service.client();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
-        let join = thread::spawn(move || server.run(client, server_shutdown).unwrap());
+        let join = thread::spawn(move || server.run_legacy_for_tests(client, server_shutdown).unwrap());
 
         match open_pipe(&name) {
             Ok(mut pipe) => {
