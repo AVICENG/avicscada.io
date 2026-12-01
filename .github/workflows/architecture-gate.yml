@@ -14,7 +14,10 @@ jobs:
     name: architecture-gate
     runs-on: ubuntu-latest
     steps:
-      - name: Validate mandatory architecture review in PR body
+      - name: Checkout PR merge ref
+        uses: actions/checkout@v4
+
+      - name: Validate normative ADR and mandatory architecture review
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           EVENT_NAME: ${{ github.event_name }}
@@ -28,6 +31,28 @@ jobs:
           python - <<'PY'
           import os
           import sys
+          from pathlib import Path
+
+          adr_path = Path(
+              "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/"
+              "docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md"
+          )
+          if not adr_path.is_file():
+              print(f"Normative ADR is missing: {adr_path}")
+              sys.exit(1)
+
+          adr = adr_path.read_text(encoding="utf-8")
+          required_adr_markers = [
+              "Дата утверждения: 30.11.2026",
+              "Rust Supervisor — Process Control Plane",
+              "Rust Station Runtime — Execution / Data Plane",
+              "Все протокольные драйверы реализуются на C",
+              "KNX — единственное исключение",
+              "VOLATILE_ACCEPTED",
+              "LEASE",
+              "Artifact ID",
+          ]
+          missing_adr = [marker for marker in required_adr_markers if marker not in adr]
 
           body = os.environ.get("PR_BODY", "")
           required_sections = [
@@ -44,20 +69,34 @@ jobs:
               "После изменения фактический diff повторно сверён",
               "Для команд: OWN, Authority/Lease",
               "Для deployment: Release ID/Artifact ID/Generation",
+              "Проверено разделение Control Plane / Data Plane",
+              "Проверена языковая политика C-only, KNX/Python exception",
+              "Проверены Windows/Linux и negative/fault-injection tests",
           ]
-          missing = [s for s in required_sections if s not in body]
+          missing = [section for section in required_sections if section not in body]
           unchecked = []
           for phrase in required_checks:
               lines = [line.strip() for line in body.splitlines() if phrase in line]
-              if not lines or not any(line.startswith("- [x]") or line.startswith("- [X]") for line in lines):
+              if not lines or not any(
+                  line.startswith("- [x]") or line.startswith("- [X]")
+                  for line in lines
+              ):
                   unchecked.append(phrase)
-          if missing or unchecked:
+
+          adr_reference = "docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md"
+          if adr_reference not in body:
+              missing.append(f"PR must reference normative ADR: {adr_reference}")
+
+          if missing_adr or missing or unchecked:
+              if missing_adr:
+                  print("Normative ADR is missing required architecture markers:")
+                  print("\\n".join(f"- {item}" for item in missing_adr))
               if missing:
-                  print("Missing required PR sections:")
+                  print("Missing required PR sections/references:")
                   print("\\n".join(f"- {item}" for item in missing))
               if unchecked:
                   print("Required architecture checks must be checked [x]:")
                   print("\\n".join(f"- {item}" for item in unchecked))
               sys.exit(1)
-          print("Architecture Gate passed: required architecture review is present.")
+          print("Architecture Gate passed: normative ADR and mandatory PR review are present.")
           PY
