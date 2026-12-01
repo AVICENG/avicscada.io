@@ -990,6 +990,17 @@ mod tests {
 
         let bad = d.join("bad.wal");
         {
+            #[cfg(unix)]
+            let mut f = {
+                use std::os::unix::fs::OpenOptionsExt;
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&bad)
+                    .unwrap()
+            };
+            #[cfg(windows)]
             let mut f = OpenOptions::new()
                 .write(true)
                 .create_new(true)
