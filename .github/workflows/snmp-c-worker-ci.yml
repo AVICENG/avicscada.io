@@ -8,6 +8,7 @@ on:
       - '.github/workflows/architecture-gate.yml'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/worker_stop_ack_smoke.py'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
   push:
     branches: [main, 'architecture/**']
     paths:
