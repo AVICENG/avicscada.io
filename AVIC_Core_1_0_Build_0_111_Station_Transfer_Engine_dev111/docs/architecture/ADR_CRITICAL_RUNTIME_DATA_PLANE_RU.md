@@ -521,3 +521,5 @@ MQTT publish/control запрещён в обход Rust Station Runtime Command
 - SET/publish disabled until Command Engine acceptance.
 
 **Текущий кодовый статус:** DEV267 Paho C Worker — read-only MQTT 3.1.1 anonymous TCP prototype; TLS, SecretStore, MQTT 5, Sparkplug B, durable Store-and-Forward, Rust Supervisor lifecycle and direct Station Runtime Data Plane are not implemented. It is not production-ready.
+
+MQTT также реализуется как отдельный C Worker; существующий Paho C prototype остаётся read-only и не считается production-ready до общей Supervisor/Station Runtime integration.
