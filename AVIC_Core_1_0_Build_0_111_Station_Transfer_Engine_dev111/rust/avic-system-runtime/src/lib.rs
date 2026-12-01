@@ -4538,25 +4538,10 @@ sys.stdout.buffer.flush()
     }
     #[test]
     fn quarantined_spawn_retains_owner_on_failure_and_blocks_id_until_retry_succeeds() {
-        use std::ffi::OsString;
         use std::time::Duration;
 
-        #[cfg(unix)]
-        let (executable, args) = (
-            Path::new("/bin/sh").to_path_buf(),
-            vec![OsString::from("-c"), OsString::from("sleep 60")],
-        );
-        #[cfg(windows)]
-        let (executable, args) = (
-            Path::new(r"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe").to_path_buf(),
-            vec![
-                OsString::from("-NoProfile"),
-                OsString::from("-Command"),
-                OsString::from("Start-Sleep -Seconds 60"),
-            ],
-        );
-
-        let (child, containment) = WorkerProcess::spawn(&executable, &args)
+        let fixture = fixture_spec("quarantined-reuse", true);
+        let (child, containment) = WorkerProcess::spawn(&fixture.executable, &fixture.args)
             .expect("spawn quarantine fixture");
         let containment = Arc::new(containment);
         containment.set_termination_failure_for_test(true);
