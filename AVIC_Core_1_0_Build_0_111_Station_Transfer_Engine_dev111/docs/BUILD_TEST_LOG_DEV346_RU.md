@@ -742,3 +742,16 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Added tests for arbitrary initial sequence, monotonic-only gaps, contiguous gaps, cursor advancement, duplicates, out-of-order, registry Generation fencing and tracker/registry Generation mismatch.
 - No persistence/WAL/replay, QualityReason mapping, EffectiveQuality mutation, CommLost synthesis, native sequence interpretation, failover cursor transfer or production ingress integration.
 - Exact-head Rust Linux/Windows, C SDK Linux/Windows + ASan/UBSan and full AVIC Core CI pending after PR creation.
+
+
+## DEV348I — Point Sequence gap → Quality policy (01.12.2026)
+
+- Добавлен QualityReason::PointSequenceGap.
+- Added decide_effective_quality_with_sequence and evaluate_sample_quality_with_sequence; they combine Registry-resolved Point Class, monotonic Freshness evaluation and Generation-scoped Point Sequence Tracker.
+- Freshness is evaluated before the tracker mutates its cursor; invalid/stale Generation or freshness errors do not advance cursor.
+- Confirmed ContiguousExpected gap maps GOOD to UNCERTAIN / PointSequenceGap, never COMM_LOST.
+- MonotonicOnly numeric gap remains diagnostic-only and does not degrade quality.
+- Priority remains EXPIRED→COMM_LOST, source BAD→BAD, source UNCERTAIN/UNKNOWN→UNCERTAIN, invalid/untrusted timestamp→UNCERTAIN, confirmed sequence gap→UNCERTAIN, AT_RISK→UNCERTAIN.
+- Added integration-style tests for confirmed contiguous loss and monotonic-only numeric gap.
+- No stateful transition persistence, last-valid value, retransmission/replay, native sequence policy, durable cursor checkpoint, failover transfer, alarm delivery or production ingress integration.
+- Exact-head Rust Linux/Windows, C SDK Linux/Windows + ASan/UBSan and full AVIC Core CI pending after PR creation.

@@ -71,6 +71,7 @@ pub enum QualityReason {
     SourceCommunicationLost,
     FreshnessExpired,
     FreshnessAtRisk,
+    PointSequenceGap,
     SubscriptionLeaseExpired,
     SourceTimestampInvalid,
     SourceTimestampTooOld,
