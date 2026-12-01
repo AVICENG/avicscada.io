@@ -297,6 +297,10 @@ jobs:
               "### 18.8 Authenticated Binary Control Frame v1",
               "### 18.9 Pre-session HELLO / CHALLENGE / FINISH / CONFIRM",
               "### 18.10 Station Runtime control owner и stream framing",
+              "Linux Unix Domain Socket Station Runtime Control Plane endpoint",
+              "SO_PEERCRED",
+              "StationControlUdsServer",
+              "StationControlUdsPeerCredentials",
               "4-byte unsigned big-endian length prefix",
               "Все компоненты Station Runtime должны использовать один process-scoped `StationMonotonicClock`",
               "этот же clock handle передаётся telemetry ingress, FBD scheduler, Startup Grace",
@@ -452,6 +456,8 @@ jobs:
                   "pub fn command_admission(",
               ],
               "station_control_service.rs": [
+                  "pub fn submit_frame(",
+                  "pub fn serve_one_control_stream<",
                   "pub const STATION_CONTROL_QUEUE_CAPACITY: usize = 128",
                   "pub struct StationMonotonicClock",
                   "pub fn now_ns(&self)",
@@ -473,6 +479,7 @@ jobs:
               ],
               "lib.rs": [
                   "pub mod station_control_service;",
+                  "pub mod station_control_uds;",
               ],
               "station_runtime.rs": [
                   "startup_readiness: Option<StartupGraceCoordinator>",
