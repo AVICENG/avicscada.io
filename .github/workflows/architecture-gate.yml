@@ -177,13 +177,13 @@ jobs:
           mqtt_doc = mqtt_doc_path.read_text(encoding="utf-8")
           mqtt_runtime_adr = mqtt_runtime_adr_path.read_text(encoding="utf-8")
           mqtt_ci = mqtt_ci_path.read_text(encoding="utf-8")
-          mqtt_required_markers = ["MQTTAsync", "EVENT_CAP", "QUEUE_BYTES_CAP", "MAX_PAYLOAD", "enqueue_event", "on_message", "MQTTAsync_setCallbacks", "MQTTCLIENT_PERSISTENCE_NONE", "tls_ca_file"]
+          mqtt_required_markers = ["MQTTAsync", "EVENT_CAP", "QUEUE_BYTES_CAP", "MAX_PAYLOAD", "enqueue_event", "on_message", "MQTTAsync_setCallbacks", "MQTTCLIENT_PERSISTENCE_NONE", "tls_ca_file", "MQTT_SSL_VERSION_TLS_1_2", "enableServerCertAuth", "verify=1", "ssl://"]
           missing_mqtt_markers = [item for item in mqtt_required_markers if item not in mqtt_main]
           if missing_mqtt_markers:
               print("MQTT C Worker is missing async callback isolation/bounded queue or explicit prototype persistence/TLS markers:")
               print("\\n".join(f"- {item}" for item in missing_mqtt_markers))
               sys.exit(1)
-          if "PAHO_WITH_SSL OFF" not in mqtt_cmake or "Eclipse Paho MQTTAsync" not in mqtt_cmake + mqtt_doc or "PROTOTYPE / LEGACY INTEGRATION PATH" not in mqtt_doc:
+          if "PAHO_WITH_SSL ON" not in mqtt_cmake or "Eclipse Paho MQTTAsync" not in mqtt_cmake + mqtt_doc or "PROTOTYPE / LEGACY INTEGRATION PATH" not in mqtt_doc:
               print("MQTT prototype must explicitly remain non-production until TLS and architecture gates are closed")
               sys.exit(1)
           mqtt_gate_markers = ["TLS 1.2+", "SecretStore", "QoS 0/1/2", "VOLATILE_ACCEPTED", "Station Runtime WAL", "Sparkplug B", "Rust Supervisor", "direct Worker→Station Runtime Data Plane", "Uplink Cursor", "Durable Ack Cursor", "TRANSPORT_ACCEPTED", "STORAGE_DURABLE_ACK", "REMOTE_DURABLE_ACK", "Transactional Outbox Pattern", "PUBACK", "Source Identity", "WAL compaction"]
@@ -195,8 +195,8 @@ jobs:
           if "mqtt-paho-c-worker-linux:" not in mqtt_ci or "mqtt-paho-c-worker-windows:" not in mqtt_ci or "test_mqtt_c_worker_dev267.py" not in mqtt_ci:
               print("MQTT C Worker Linux/Windows broker acceptance jobs are missing")
               sys.exit(1)
-          if '"mqtt", "MQTT", "MQTT 3.1.1 / 5.0"' not in driver_catalog or "anonymous TCP" not in driver_catalog or "without TLS" not in driver_catalog:
-              print("MQTT catalog must accurately disclose the current anonymous/no-TLS prototype")
+          if '"mqtt", "MQTT", "MQTT 3.1.1 / 5.0"' not in driver_catalog or "TLS 1.2+ server certificate-chain and hostname verification" not in driver_catalog or "Plain TCP is rejected" not in driver_catalog:
+              print("MQTT catalog must accurately disclose mandatory TLS server authentication and the remaining prototype limitations")
               sys.exit(1)
           required_driver_flow_markers = [
               "## 5.1 Единая классификация потоков и буферизации",
