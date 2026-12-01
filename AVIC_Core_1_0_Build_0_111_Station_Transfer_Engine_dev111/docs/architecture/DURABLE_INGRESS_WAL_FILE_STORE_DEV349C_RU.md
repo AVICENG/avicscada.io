@@ -143,7 +143,7 @@ The WAL codec is nested under `station_runtime::ingress_journal`; this is logica
 - truncate + sync только incomplete final tail; полная corruption оставляет файл неизменным и возвращает ошибку;
 - append с лимитами, write + sync_data и poison после write/flush error;
 - deterministic test-only fault injection: partial write and sync failure; обе ошибки poison handle, append не возвращает успех, torn tail восстанавливается только до последней проверенной границы;
-- tests на create/append/reopen, cross-process exclusive lock, torn tail, complete corruption at final and middle record, incomplete initial header vs complete invalid header, Station mismatch, foreign-Station append rejection, record-count ceiling, Unix symlink/permissive mode и Windows refusal to runtime-create WAL;
+- tests на create/append/reopen, cross-process exclusive lock и освобождение lock после принудительного завершения writer process, torn tail, complete corruption at final and middle record, incomplete initial header vs complete invalid header, Station mismatch, foreign-Station append rejection, record-count ceiling, Unix symlink/permissive mode и Windows refusal to runtime-create WAL;
 - test-only Windows named-pipe ping fixture isolated to one worker and 10-second timeout; production timeout defaults не менялись.
 
 ### Оставшиеся обязательные блокеры
