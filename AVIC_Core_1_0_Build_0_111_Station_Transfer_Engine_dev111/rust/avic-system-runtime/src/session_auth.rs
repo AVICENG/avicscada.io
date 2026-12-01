@@ -5,6 +5,7 @@
 //! through the platform secret provider. Transport integration is a separate gate.
 
 use sha2::{Digest, Sha256};
+use zeroize::Zeroize;
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 
@@ -123,7 +124,7 @@ impl fmt::Debug for SessionKeyMaterial {
 
 impl Drop for SessionKeyMaterial {
     fn drop(&mut self) {
-        self.bytes.fill(0);
+        self.bytes.zeroize();
     }
 }
 
