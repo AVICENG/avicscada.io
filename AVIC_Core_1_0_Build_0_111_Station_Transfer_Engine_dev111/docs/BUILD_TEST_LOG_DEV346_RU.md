@@ -765,3 +765,32 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Defined torn-tail handling, fail-closed full-record corruption, single-writer lock, disk-full backpressure and no silent volatile fallback.
 - Defined monotonic-clock rebase requirements after restart and separation from command journal/physical command replay.
 - No WAL codec/filesystem writer, durable ACK, checkpoint, replay or production persistence is implemented in DEV349A.
+
+## DEV349B — WAL record codec and bounded scanner (01.12.2026)
+
+- Added additive Rust module ingress_journal.rs and exported it through lib.rs.
+- Implemented fixed 100-byte big-endian WAL header, TelemetryBatchCommit kind, bounded identity/payload/record fields, payload SHA-256 and full-record SHA-256 trailer.
+- Implemented strict encode/decode with fail-closed version/kind/flags/length/identity/index/generation/sequence/digest validation.
+- Added bounded concatenated-record scanner with contiguous commit-index enforcement, record-count ceiling, complete-record corruption failure and explicit incomplete-tail reporting.
+- Added fixed byte-for-byte golden vector and tests for roundtrip, payload/header tamper, truncation, length mismatch, unknown version/kind/flags, identity validation, payload ceiling, multiple records, commit-index gap, partial tail and full-record corruption.
+- Module is filesystem-free: no append, flush, lock, truncate, checkpoint, replay, durable receipt or ACK semantics.
+- Exact-head Rust Linux/Windows, C SDK Linux/Windows + ASan/UBSan and full AVIC Core CI pending after PR creation.
+
+
+### DEV349B exact-head CI correction — 01.12.2026
+
+- Initial Rust Supervisor CI run `46606427929`: Linux and Windows formatting/tests passed; Clippy failed on both platforms due to `unnecessary_lazy_evaluations` in the checked-length overflow mapping in `ingress_journal.rs`.
+- Corrected `ok_or_else` to `ok_or`; no runtime semantics, error policy, WAL format, ownership or ACK behavior changed.
+- Correction commit: `50de49497e504ca112e455c42685da9fa6da8725`.
+- Exact-head Rust Linux/Windows CI, C SDK Linux/Windows + ASan/UBSan and full AVIC Core CI must rerun and pass before DEV349B is considered merge-ready.
+- Architecture recheck: WAL codec remains owned by Rust Station Runtime; Supervisor remains process-lifecycle-only; Worker Data Plane v1.0 remains volatile; no Python WAL ownership, telemetry proxy, command journal or physical command replay added.
+
+
+### DEV349B exact corrected-head CI — `8d9a40b99b52437796dae79722bd4bc87d0899a6` (01.12.2026)
+
+- Rust Supervisor CI run `46606929225`: Linux PASS (format, Rust tests, Clippy); Windows PASS (Named Pipe helper build, format, Rust tests, Clippy).
+- Worker Data Plane SDK CI run `46606929425`: Linux PASS; Windows PASS; ASan + UBSan PASS.
+- AVIC Core CI run `46606929257`: queued/pending at this checkpoint; full Core CI is NOT claimed.
+- These results are for exact corrected HEAD `8d9a40b99b52437796dae79722bd4bc87d0899a6`.
+- Architecture Gate check is not present in the current PR #97 check-run set. PR body now contains the required architecture review sections/checks, but automated gate execution must be restored/verified for this stacked PR base before merge.
+- No filesystem durability, durable ACK, replay, checkpoint, compaction, production or hardware acceptance is claimed.
