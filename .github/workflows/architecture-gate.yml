@@ -142,11 +142,25 @@ jobs:
               print("SNMP C codec is missing required BER/OID and v2c GET/response markers:")
               print("\\n".join(f"- {item}" for item in missing_snmp_markers))
               sys.exit(1)
-          if "SNMP C Worker READY v1" not in snmp_main or "control_revision" not in snmp_main:
-              print("SNMP C Worker is missing READY v1 or fenced IPC identity")
+          snmp_ipc_markers = [
+              '"message_id"', '"correlation_id"', '"sent_at"',
+              'IPC_FIELDS 14u', 'valid_utc_timestamp', 'scope_matches',
+              'outgoing_sequence', 'exact_stop_payload', '"stop_ack"',
+              '"lifecycle_attempt_id"',
+          ]
+          missing_snmp_ipc = [marker for marker in snmp_ipc_markers if marker not in snmp_main]
+          if missing_snmp_ipc:
+              print("SNMP C Worker does not implement the exact shared IPC v1 envelope / correlated STOP_ACK:")
+              print("\\n".join(f"- {item}" for item in missing_snmp_ipc))
               sys.exit(1)
-          if "verify_fence" not in snmp_smoke or "graceful shutdown" not in snmp_smoke:
-              print("SNMP C Worker smoke suite is missing full identity fencing or graceful shutdown coverage")
+          snmp_smoke_markers = [
+              'set(response) != required', 'response["correlation_id"]',
+              '"stop_ack"', 'verify_invalid_stop', 'verify_fence',
+          ]
+          missing_snmp_smoke = [marker for marker in snmp_smoke_markers if marker not in snmp_smoke]
+          if missing_snmp_smoke:
+              print("SNMP C Worker smoke suite is missing exact-envelope, correlated STOP_ACK or negative fencing coverage:")
+              print("\\n".join(f"- {item}" for item in missing_snmp_smoke))
               sys.exit(1)
           if '"mqtt": self._build_mqtt_adapter' in driver_manager or "PROTOTYPE / LEGACY INTEGRATION PATH" not in driver_manager:
               print("MQTT DEV267 prototype must remain disabled in Python DriverManager until Rust Supervisor and direct Station Runtime acceptance")
