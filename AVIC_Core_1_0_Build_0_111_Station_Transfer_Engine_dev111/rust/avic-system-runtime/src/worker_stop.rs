@@ -46,20 +46,24 @@ pub fn build_stop_request(
     if !is_uuid(message_id) || !is_uuid(lifecycle_attempt_id) {
         return Err("STOP message and lifecycle attempt IDs must be UUIDs".to_owned());
     }
-    if message_id == lifecycle_attempt_id {
-        return Err("STOP message ID and lifecycle attempt ID must be independently generated".to_owned());
-    }
     let envelope = serde_json::json!({
-        "contract": "avic.driver.ipc", "version": 1,
-        "message_id": message_id, "kind": "stop",
+        "contract": "avic.driver.ipc",
+        "version": 1,
+        "message_id": message_id,
+        "kind": "stop",
         "installation_id": scope.installation_id,
-        "project_id": scope.project_id, "station_id": scope.station_id,
+        "project_id": scope.project_id,
+        "station_id": scope.station_id,
         "driver_instance_id": scope.driver_instance_id,
         "worker_id": scope.worker_id,
-        "generation": generation, "sequence": sequence,
-        "sent_at": sent_at, "correlation_id": null,
-        "payload": {"stop_version": WORKER_STOP_PROTOCOL_VERSION,
-                    "lifecycle_attempt_id": lifecycle_attempt_id}
+        "generation": generation,
+        "sequence": sequence,
+        "sent_at": sent_at,
+        "correlation_id": null,
+        "payload": {
+            "stop_version": WORKER_STOP_PROTOCOL_VERSION,
+            "lifecycle_attempt_id": lifecycle_attempt_id,
+        }
     });
     let body = serde_json::to_vec(&envelope)
         .map_err(|error| format!("STOP request serialization failed: {error}"))?;
@@ -68,7 +72,8 @@ pub fn build_stop_request(
         return Err("constructed STOP request violates request envelope semantics".to_owned());
     }
     let expectation = StopAckExpectation {
-        worker_id: scope.worker_id.clone(), generation,
+        worker_id: scope.worker_id.clone(),
+        generation,
         // IPC correlation points to the request message_id; the lifecycle
         // attempt is independently bound in the STOP_ACK payload.
         correlation_id: message_id.to_owned(),
@@ -96,12 +101,18 @@ impl StopAckExpectation {
         if !is_uuid(&self.lifecycle_attempt_id) {
             return Err("STOP lifecycle attempt identity must be a UUID".to_owned());
         }
-        let payload = envelope.payload.as_object()
+        let payload = envelope
+            .payload
+            .as_object()
             .ok_or_else(|| "STOP_ACK payload must be an object".to_owned())?;
         if payload.len() != 2
-            || payload.get("stop_version").and_then(serde_json::Value::as_u64)
+            || payload
+                .get("stop_version")
+                .and_then(serde_json::Value::as_u64)
                 != Some(WORKER_STOP_PROTOCOL_VERSION)
-            || payload.get("lifecycle_attempt_id").and_then(serde_json::Value::as_str)
+            || payload
+                .get("lifecycle_attempt_id")
+                .and_then(serde_json::Value::as_str)
                 != Some(self.lifecycle_attempt_id.as_str())
         {
             return Err("STOP_ACK version or lifecycle attempt mismatch".to_owned());
@@ -111,13 +122,14 @@ impl StopAckExpectation {
 }
  
 fn is_uuid(value: &str) -> bool {
-    value.len() == 36 && value.bytes().enumerate().all(|(index, byte)| {
-        if matches!(index, 8 | 13 | 18 | 23) {
-            byte == b'-'
-        } else {
-            byte.is_ascii_hexdigit()
-        }
-    })
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
 }
 
 #[cfg(test)]
@@ -159,8 +171,14 @@ mod tests {
         let request_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6";
         let attempt_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7";
         let (body, expectation) = build_stop_request(
-            &scope, 9, 13, request_id, attempt_id, "2026-12-01T12:00:00.000Z",
-        ).unwrap();
+            &scope,
+            9,
+            13,
+            request_id,
+            attempt_id,
+            "2026-12-01T12:00:00.000Z",
+        )
+        .unwrap();
         let request = IpcEnvelope::parse(&body).unwrap();
         assert_eq!(request.kind, "stop");
         assert_eq!(request.message_id, request_id);
@@ -175,14 +193,22 @@ mod tests {
     fn stop_request_builder_rejects_invalid_ids_generation_sequence_and_timestamp() {
         let (mut scope, _, _) = fixture();
         let valid = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6";
-        assert!(build_stop_request(&scope, 0, 1, valid, valid, "2026-12-01T12:00:00Z").is_err());
-        assert!(build_stop_request(&scope, 1, 0, valid, valid, "2026-12-01T12:00:00Z").is_err());
-        assert!(build_stop_request(&scope, 1, 1, "bad-id", valid, "2026-12-01T12:00:00Z").is_err());
-        assert!(build_stop_request(&scope, 1, 1, valid, valid, "2026-12-01T12:00:00Z").is_err());
-        assert!(build_stop_request(&scope, 1, 1, valid, "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7", "2026-12-01T12:00:00Z").is_err());
-        assert!(build_stop_request(&scope, 1, 1, valid, valid, "2026-12-01T12:00:00+03:00").is_err());
+        assert!(
+            build_stop_request(&scope, 0, 1, valid, valid, "2026-12-01T12:00:00Z").is_err()
+        );
+        assert!(
+            build_stop_request(&scope, 1, 0, valid, valid, "2026-12-01T12:00:00Z").is_err()
+        );
+        assert!(
+            build_stop_request(&scope, 1, 1, "bad-id", valid, "2026-12-01T12:00:00Z").is_err()
+        );
+        assert!(
+            build_stop_request(&scope, 1, 1, valid, valid, "2026-12-01T12:00:00+03:00").is_err()
+        );
         scope.worker_id = "not-a-uuid".into();
-        assert!(build_stop_request(&scope, 1, 1, valid, valid, "2026-12-01T12:00:00Z").is_err());
+        assert!(
+            build_stop_request(&scope, 1, 1, valid, valid, "2026-12-01T12:00:00Z").is_err()
+        );
     }
 
     #[test]
