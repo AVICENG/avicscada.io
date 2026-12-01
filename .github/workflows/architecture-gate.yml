@@ -782,6 +782,11 @@ jobs:
           knx_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/knx_c_worker_smoke.py").read_text(encoding="utf-8", errors="replace")
           for marker in ['set(response) != required', '"stop_ack"', '"lifecycle_attempt_id"', '"sent_at"', '"correlation_id"', 'verify_scope_fencing', 'verify_worker_cannot_choose_trusted_binding']:
               if marker not in knx_smoke: missing_runtime_source.append(f"KNX C Worker smoke missing exact IPC v1/STOP_ACK marker: {marker}")
+          knx_tunnel_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/knx_c_worker_tunnel_smoke.py").read_text(encoding="utf-8", errors="replace")
+          for marker in ['expected_fields', '"stop_ack"', '"lifecycle_attempt_id"', '"correlation_id"']:
+              if marker not in knx_tunnel_smoke: missing_runtime_source.append(f"KNX tunnel smoke missing shared IPC v1/STOP_ACK marker: {marker}")
+          if "trusted_binding" in knx_tunnel_smoke:
+              missing_runtime_source.append("KNX tunnel smoke must not supply Session/Epoch/Lease through Worker payload")
           bacnet_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_ipc_smoke.py").read_text(encoding="utf-8", errors="replace")
           for marker in ['"stop_ack"', '"lifecycle_attempt_id"', '"sent_at"', '"correlation_id"']:
               if marker not in bacnet_smoke: missing_runtime_source.append(f"BACnet C Worker smoke missing correlated/negative STOP_ACK marker: {marker}")
