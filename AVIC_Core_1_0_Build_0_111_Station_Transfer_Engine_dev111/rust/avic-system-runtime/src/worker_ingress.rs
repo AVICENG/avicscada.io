@@ -18,7 +18,7 @@ const MAX_TOTAL_ITEMS: usize = 262_144;
 const MAX_TOTAL_BYTES: usize = 256 * 1024 * 1024;
 // In-memory quarantine is bounded and diagnostic only; durable audit/recovery is a later stage.
 const MAX_QUARANTINE_ITEMS: usize = 1024;
-const MAX_QUARANTINE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_QUARANTINE_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorkerLaneLimits {
@@ -338,7 +338,7 @@ impl WorkerIngressHub {
                 WorkerPublishOutcome::Published { worker_id }
             }
             Err(error) => {
-                let permanent = !matches!(error, PointPublishError::RuntimeNotRunning);
+                let permanent = !matches!(&error, PointPublishError::RuntimeNotRunning);
                 if permanent {
                     let bytes = self.lanes[&worker_id]
                         .queue
