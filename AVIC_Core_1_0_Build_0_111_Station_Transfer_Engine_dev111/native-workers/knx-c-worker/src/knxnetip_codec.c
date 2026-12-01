@@ -281,6 +281,14 @@ static avic_knx_status apci_check(const uint8_t *tpdu, size_t length, uint16_t e
     return AVIC_KNX_OK;
 }
 
+avic_knx_status avic_knx_apci_decode(const uint8_t *tpdu, size_t length, uint16_t *apci)
+{
+    if (tpdu == NULL || apci == NULL) return AVIC_KNX_INVALID_ARGUMENT;
+    if (length < 2u) return AVIC_KNX_BAD_TPDU;
+    *apci = (uint16_t)(((uint16_t)(tpdu[0] & 0x03u) << 8) | (tpdu[1] & 0xC0u));
+    return AVIC_KNX_OK;
+}
+
 avic_knx_status avic_knx_dpt1_decode(const uint8_t *tpdu, size_t length, uint8_t *value)
 {
     avic_knx_status s;
@@ -321,6 +329,27 @@ avic_knx_status avic_knx_dpt5_encode(uint8_t value, uint8_t *tpdu, size_t capaci
     if (capacity < 3u) return AVIC_KNX_TRUNCATED;
     tpdu[0] = 0x00u; tpdu[1] = 0x80u; tpdu[2] = value; *written = 3u;
     return AVIC_KNX_OK;
+}
+
+avic_knx_status avic_knx_dpt5_001_decode(const uint8_t *tpdu, size_t length, float *percentage)
+{
+    uint8_t raw = 0u;
+    avic_knx_status status;
+    if (percentage == NULL) return AVIC_KNX_INVALID_ARGUMENT;
+    status = avic_knx_dpt5_decode(tpdu, length, &raw);
+    if (status != AVIC_KNX_OK) return status;
+    *percentage = ((float)raw * 100.0f) / 255.0f;
+    return AVIC_KNX_OK;
+}
+
+avic_knx_status avic_knx_dpt5_001_encode(float percentage, uint8_t *tpdu, size_t capacity, size_t *written)
+{
+    long raw;
+    if (tpdu == NULL || written == NULL) return AVIC_KNX_INVALID_ARGUMENT;
+    if (!isfinite(percentage) || percentage < 0.0f || percentage > 100.0f)
+        return AVIC_KNX_VALUE_OUT_OF_RANGE;
+    raw = lroundf(percentage * 255.0f / 100.0f);
+    return avic_knx_dpt5_encode((uint8_t)raw, tpdu, capacity, written);
 }
 
 avic_knx_status avic_knx_dpt9_decode(const uint8_t *tpdu, size_t length, float *value)
