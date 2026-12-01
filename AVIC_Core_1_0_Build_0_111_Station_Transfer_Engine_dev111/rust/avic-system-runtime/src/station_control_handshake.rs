@@ -10,18 +10,148 @@
 //! Only then is one authenticated AVCS control request accepted.
 
 use crate::control_protocol::{
-    write_control_stream_frame, ControlEnvelope, CONTROL_STREAM_LENGTH_PREFIX_BYTES,
+    read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
+    CONTROL_STREAM_LENGTH_PREFIX_BYTES,
 };
 use crate::session_auth::{SessionContext, SessionReplayGuard, SessionTransport};
 use crate::session_handshake::{
-    HandshakeFinish, HandshakeHello, RuntimeHandshake,
-    MAX_HANDSHAKE_FRAME_BYTES,
+    HandshakeChallenge, HandshakeConfirm, HandshakeFinish, HandshakeHello,
+    RuntimeHandshake, SupervisorHandshake, SessionAuthError, MAX_HANDSHAKE_FRAME_BYTES,
 };
 use crate::station_control_service::StationRuntimeControlClient;
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use zeroize::Zeroize;
+
+/// Supervisor-side mutual-authenticated client for the Station Runtime Control endpoint.
+/// The caller supplies an already OS-authenticated, absolute-deadline transport stream;
+/// this client never opens sockets or falls back to the legacy one-frame protocol.
+pub struct SupervisorStationControlClient {
+    key_id: String,
+    secret: Vec<u8>,
+    context: SessionContext,
+    transport: SessionTransport,
+    replay_guard: Mutex<SessionReplayGuard>,
+}
+
+impl SupervisorStationControlClient {
+    pub fn new(
+        key_id: String,
+        secret: Vec<u8>,
+        context: SessionContext,
+        transport: SessionTransport,
+        replay_capacity: usize,
+    ) -> io::Result<Self> {
+        if key_id.trim().is_empty()
+            || key_id.len() > 128
+            || key_id.bytes().any(|byte| byte.is_ascii_control())
+            || secret.len() < 32
+            || secret.len() > 4096
+        {
+            let mut secret = secret;
+            secret.zeroize();
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Supervisor Station Control credential",
+            ));
+        }
+        context.validate().map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidInput, "invalid Supervisor session context")
+        })?;
+        let replay_guard = SessionReplayGuard::new(replay_capacity).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidInput, "invalid Supervisor replay guard capacity")
+        })?;
+        Ok(Self {
+            key_id,
+            secret,
+            context,
+            transport,
+            replay_guard: Mutex::new(replay_guard),
+        })
+    }
+
+    /// Complete V2 mutual authentication, send one authenticated control
+    /// envelope and verify the correlated Runtime reply. The stream must have
+    /// an absolute I/O deadline enforced by its platform adapter.
+    pub fn execute<S: Read + Write>(
+        &self,
+        stream: &mut S,
+        request: &ControlEnvelope,
+        now_monotonic_ns: u64,
+        timeout: Duration,
+    ) -> io::Result<ControlEnvelope> {
+        if timeout.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "control timeout is zero"));
+        }
+        let (handshake, hello) = SupervisorHandshake::begin(
+            self.key_id.clone(),
+            self.secret.clone(),
+            self.context.clone(),
+            self.transport,
+        )
+        .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "cannot initialize Supervisor handshake"))?;
+        write_handshake_frame(
+            stream,
+            &hello.encode().map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "cannot encode Supervisor Hello")
+            })?,
+        )?;
+
+        let challenge_frame = read_handshake_frame(stream)?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime Challenge"))?;
+        let challenge = HandshakeChallenge::decode(&challenge_frame)
+            .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "invalid Runtime Challenge"))?;
+        let (finish, pending) = {
+            let mut replay = self.replay_guard.lock().map_err(|_| {
+                io::Error::other("Supervisor replay guard is poisoned")
+            })?;
+            handshake
+                .accept_challenge(challenge, &mut replay)
+                .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Runtime proof rejected or replayed"))?
+        };
+        write_handshake_frame(
+            stream,
+            &finish.encode().map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "cannot encode Supervisor Finish")
+            })?,
+        )?;
+
+        let confirm_frame = read_handshake_frame(stream)?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime Confirm"))?;
+        let confirm = HandshakeConfirm::decode(&confirm_frame)
+            .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "invalid Runtime Confirm"))?;
+        let session_key = pending
+            .accept_confirm(confirm)
+            .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Runtime confirmation rejected"))?;
+
+        let request_frame = request.encode_authenticated(&session_key).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidInput, "control request does not match authenticated session")
+        })?;
+        write_control_stream_frame(stream, &request_frame)?;
+        stream.flush()?;
+
+        let reply_frame = read_control_stream_frame(stream)?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime control reply"))?;
+        let reply = ControlEnvelope::decode_authenticated(&reply_frame, &session_key, now_monotonic_ns)
+            .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Runtime reply authentication or validation failed"))?;
+        if reply.session_id != self.context.session_id
+            || reply.correlation_id != request.message_id
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Runtime reply correlation or session does not match request",
+            ));
+        }
+        Ok(reply)
+    }
+}
+
+impl Drop for SupervisorStationControlClient {
+    fn drop(&mut self) {
+        self.secret.zeroize();
+    }
+}
 
 /// Secret material and the exact expected session scope supplied by a trusted
 /// platform credential provider. The key is wiped when this value is dropped.
