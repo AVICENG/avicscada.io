@@ -6,8 +6,11 @@
 
 #![cfg(target_os = "linux")]
 
+use crate::control_protocol::ControlEnvelope;
 use crate::session_auth::{SessionDirection, SessionTransport};
-use crate::station_control_handshake::StationControlAdmission;
+use crate::station_control_handshake::{
+    StationControlAdmission, SupervisorStationControlClient,
+};
 #[cfg(test)]
 use crate::station_control_service::serve_one_control_stream;
 use crate::station_control_service::StationRuntimeControlClient;
@@ -30,6 +33,70 @@ const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 pub struct StationUdsPeerCredentials {
     pub uid: u32,
     pub gid: u32,
+}
+
+/// Supervisor-side UDS connector. It verifies the connected Runtime's
+/// SO_PEERCRED identity before sending the first handshake byte.
+pub struct StationControlUdsClient {
+    socket_path: PathBuf,
+    allowed_server_peers: Vec<StationUdsPeerCredentials>,
+    request_timeout: Duration,
+    client: SupervisorStationControlClient,
+}
+
+impl StationControlUdsClient {
+    pub fn new(
+        socket_path: PathBuf,
+        allowed_server_peers: Vec<StationUdsPeerCredentials>,
+        request_timeout: Duration,
+        client: SupervisorStationControlClient,
+    ) -> io::Result<Self> {
+        if !socket_path.is_absolute()
+            || allowed_server_peers.is_empty()
+            || allowed_server_peers.len() > 32
+            || request_timeout.is_zero()
+            || request_timeout > Duration::from_secs(300)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Supervisor Station UDS client configuration",
+            ));
+        }
+        Ok(Self {
+            socket_path,
+            allowed_server_peers,
+            request_timeout,
+            client,
+        })
+    }
+
+    fn connect_checked(&self) -> io::Result<UnixStream> {
+        let stream = UnixStream::connect(&self.socket_path)?;
+        let peer = peer_credentials(&stream)?;
+        if !self.allowed_server_peers.contains(&peer) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station UDS server SO_PEERCRED identity is not allowlisted",
+            ));
+        }
+        stream.set_nonblocking(true)?;
+        Ok(stream)
+    }
+
+    pub fn execute(
+        &self,
+        request: &ControlEnvelope,
+        now_monotonic_ns: u64,
+    ) -> io::Result<ControlEnvelope> {
+        let mut stream = self.connect_checked()?;
+        let deadline = Instant::now() + self.request_timeout;
+        let mut io = DeadlineUnixStream {
+            stream: &mut stream,
+            deadline,
+        };
+        self.client
+            .execute(&mut io, request, now_monotonic_ns, self.request_timeout)
+    }
 }
 
 #[derive(Clone, Debug)]
