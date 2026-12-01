@@ -103,7 +103,7 @@ BUILTIN_DRIVERS: tuple[DriverCatalogEntry, ...] = (
     _planned(
         "mqtt", "MQTT", "MQTT 3.1.1 / 5.0",
         DriverCategory.INTEGRATION,
-        "Eclipse Paho MQTTAsync C Worker DEV267 is a read-only MQTT 3.1.1 prototype with mandatory TLS 1.2+ server certificate-chain and hostname verification. Client certificate/mTLS and SecretStore credential handoff, MQTT 5.0, persistent sessions, bounded offline queue, durable WAL receipt, Rust Supervisor lifecycle and direct Station Runtime Data Plane acceptance remain outstanding. Plain TCP is rejected; Sparkplug B is a separate future gate; no Python fallback.",
+        "Eclipse Paho MQTTAsync C Worker DEV267 is a read-only MQTT 3.1.1 prototype with mandatory TLS 1.2 server certificate-chain and hostname verification. Client certificate/mTLS and SecretStore credential handoff, MQTT 5.0, persistent sessions, bounded offline queue, durable WAL receipt, Rust Supervisor lifecycle and direct Station Runtime Data Plane acceptance remain outstanding. Plain TCP is rejected; Sparkplug B is a separate future gate; no Python fallback.",
     ),
     _planned(
         "s7comm", "Siemens S7", "S7comm / S7CommPlus over ISO-on-TCP",
