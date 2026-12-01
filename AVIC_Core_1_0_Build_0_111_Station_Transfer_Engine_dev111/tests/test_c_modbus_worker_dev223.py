@@ -122,8 +122,9 @@ def test_compiled_c_worker_negotiates_supervisor_ready_without_breaking_legacy_i
     }
 
     def exchange(kind, sequence, payload):
+        message_id = str(uuid4())
         envelope = DriverEnvelope(
-            contract="avic.driver.ipc", version=1, message_id=str(uuid4()),
+            contract="avic.driver.ipc", version=1, message_id=message_id,
             kind=kind, **scope, sequence=sequence,
             sent_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             correlation_id=None, payload=payload,
@@ -132,6 +133,7 @@ def test_compiled_c_worker_negotiates_supervisor_ready_without_breaking_legacy_i
         process.stdin.flush()
         response = read_frame(process.stdout)
         assert response is not None, f"Worker closed IPC during {kind}"
+        assert response.correlation_id == message_id
         return response
 
     try:
