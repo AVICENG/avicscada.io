@@ -653,6 +653,8 @@ jobs:
                   "if is_correlated_response",
                   "supervisor_stop_waits_for_exact_correlated_ack_and_process_reap",
                   "supervisor_stop_rejects_mismatched_lifecycle_attempt_and_records_forced_outcome",
+                  "does_not_force_terminate_before_stop_deadline",
+                  "stop_ack_lost_uses_bounded_termination",
               ],
               "worker_stop.rs": [
                   "pub struct StopAckExpectation",
@@ -752,6 +754,35 @@ jobs:
               for token in required_tokens:
                   if token not in source_text:
                       missing_runtime_source.append(f"{source_path}: missing {token}")
+
+          # Forced termination must be dominated by the monotonic STOP grace wait,
+          # including send failures, malformed ACKs and receive-channel errors.
+          supervisor_text = (runtime_src / "lib.rs").read_text(encoding="utf-8", errors="replace")
+          stop_start = supervisor_text.find("pub fn stop_with_outcome(")
+          stop_end = supervisor_text.find("pub fn last_stop_outcome(", stop_start)
+          stop_body = supervisor_text[stop_start:stop_end] if stop_start >= 0 and stop_end > stop_start else ""
+          grace_wait = stop_body.find("worker.wait_for_exit_until(grace_deadline)?")
+          force_call = stop_body.find("worker.force_terminate_and_reap(")
+          if grace_wait < 0 or force_call < grace_wait:
+              missing_runtime_source.append("Supervisor STOP must wait until the grace deadline/process exit before any forced termination")
+          for failure_marker in ["StopSendFailedForced", "InvalidAckForced", "StopRejectedForced"]:
+              if failure_marker not in stop_body:
+                  missing_runtime_source.append(f"Supervisor STOP must retain distinct failure outcome {failure_marker}")
+
+          # Ingress must be revoked before STOP/ACK/process teardown on both OSes.
+          for method_name, deactivate_call, stop_call in [
+              ("stop_with_worker_data_plane", "manager.deactivate(id);", "self.stop(id)"),
+              ("stop_all_with_worker_data_plane", "manager.deactivate_all();", "self.stop_all()"),
+              ("stop_with_worker_named_pipe_data_plane", "manager.deactivate(id);", "self.stop(id)"),
+              ("stop_all_with_worker_named_pipe_data_plane", "manager.deactivate_all();", "self.stop_all()"),
+          ]:
+              method_start = supervisor_text.find(f"pub fn {method_name}(")
+              next_method = supervisor_text.find("\n    pub fn ", method_start + 1)
+              method_body = supervisor_text[method_start:next_method if next_method >= 0 else len(supervisor_text)]
+              deactivate_pos = method_body.find(deactivate_call)
+              stop_pos = method_body.find(stop_call)
+              if method_start < 0 or deactivate_pos < 0 or stop_pos < deactivate_pos:
+                  missing_runtime_source.append(f"{method_name}: ingress endpoint must be deactivated before Worker STOP")
 
           # Production UDS/Named Pipe paths must be bound to a current Station
           # Runtime lease before enqueue and before duplicate ACK. Legacy unbound
