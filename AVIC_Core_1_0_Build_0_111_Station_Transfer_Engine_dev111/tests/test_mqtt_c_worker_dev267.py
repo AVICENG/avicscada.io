@@ -164,20 +164,70 @@ def test_mqtt_paho_c_worker_rejects_unsupported_or_invalid_configuration(field, 
     assert worker.diagnostics()["process_alive"] is False
 
 
-def _start_local_mosquitto(tmp_path, port):
+def _make_tls_material(tmp_path):
+    ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    server_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = datetime.utcnow()
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "AVIC MQTT CI Test CA")])
+    server_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    ca_cert = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name).issuer_name(ca_name).public_key(ca_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=2))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(ca_key, hashes.SHA256())
+    )
+    server_cert = (
+        x509.CertificateBuilder()
+        .subject_name(server_name).issuer_name(ca_name).public_key(server_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=2))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+        .sign(ca_key, hashes.SHA256())
+    )
+    ca_file = tmp_path / "mqtt-test-ca.pem"
+    cert_file = tmp_path / "mqtt-test-server.pem"
+    key_file = tmp_path / "mqtt-test-server.key"
+    ca_file.write_bytes(ca_cert.public_bytes(serialization.Encoding.PEM))
+    cert_file.write_bytes(server_cert.public_bytes(serialization.Encoding.PEM))
+    key_file.write_bytes(server_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption(),
+    ))
+    return ca_file, cert_file, key_file
+
+
+def _start_local_mosquitto(tmp_path, port, ca_file, cert_file, key_file):
     executable = shutil.which("mosquitto")
     if not executable:
-        pytest.fail("mosquitto executable is required for reconnect acceptance")
+        pytest.fail("mosquitto executable is required for TLS acceptance")
     config_dir = os.environ.get("AVIC_MQTT_BROKER_CONFIG_DIR")
     if os.name != "nt" and config_dir:
-        # Ubuntu's Mosquitto AppArmor profile permits configuration files
-        # under /etc/mosquitto, not pytest's private /tmp directories.
-        config = Path(config_dir) / f"avic-reconnect-{port}.conf"
+        broker_dir = Path(config_dir)
+        config = broker_dir / f"avic-tls-{port}.conf"
+        broker_ca = broker_dir / f"avic-tls-{port}-ca.pem"
+        broker_cert = broker_dir / f"avic-tls-{port}-server.pem"
+        broker_key = broker_dir / f"avic-tls-{port}-server.key"
+        for source, destination in ((ca_file, broker_ca), (cert_file, broker_cert), (key_file, broker_key)):
+            subprocess.run(
+                ["sudo", "tee", str(destination)],
+                input=source.read_bytes(), check=True, stdout=subprocess.DEVNULL,
+            )
+            subprocess.run(["sudo", "chmod", "644", str(destination)], check=True)
     else:
         config = tmp_path / f"mosquitto-{port}.conf"
+        broker_ca, broker_cert, broker_key = ca_file, cert_file, key_file
     log = tmp_path / f"mosquitto-{port}.log"
     config_text = (
         f"listener {port} 127.0.0.1\nallow_anonymous true\npersistence false\n"
+        f"cafile {broker_ca}\ncertfile {broker_cert}\nkeyfile {broker_key}\n"
+        "tls_version tlsv1.2\n"
     )
     if os.name != "nt" and config_dir:
         subprocess.run(
@@ -208,7 +258,6 @@ def _start_local_mosquitto(tmp_path, port):
     process.terminate()
     process.wait(timeout=3)
     pytest.fail(f"Mosquitto did not start listening; log={log.read_text(encoding='utf-8', errors='replace') if log.exists() else ''}")
-
 
 @pytest.mark.skipif(
     os.environ.get("AVIC_MQTT_C_BROKER_TEST") != "1",
