@@ -469,6 +469,22 @@ Rate/deadband настройки типизированы, версиониро�
 
 Acceptance: 1 kHz noisy point, burst/flood, slow WAL, disk full, scheduler overrun, simultaneous multi-worker load, event storm, deadband boundary, coalescing accounting, backpressure, sequence gap and recovery. Измерять throughput, p50/p95/p99 latency, queue depth, CPU/RAM and fairness на Windows/Linux и целевом hardware.
 
+## 20.4 Нормативная классификация потоков и disk ownership
+
+| Класс потока | Примеры | Буфер C Worker | Семантика | Восстановление |
+|---|---|---|---|---|
+| Polling | Modbus, BACnet polling, SNMP polling | Один кадр/ограниченный snapshot | `VOLATILE_ACCEPTED` | Communication Failure/Stale по timeout; полный или policy-defined re-poll после reconnect |
+| Event / CoV | KNX, BACnet CoV, SNMP TRAP/INFORM, IEC-104 (будущий scope) | Bounded RAM ring buffer с item/byte limits | `VOLATILE_ACCEPTED` | Overflow → Buffer Overflow/Uncertain/gap; replay только при поддержке источника |
+| Uplink / Federation | MQTT Sparkplug B, Station Sync | Минимальный bounded network buffer | `TRANSPORT_ACCEPTED` + `STORAGE_DURABLE_ACK` | Replay из локального Runtime WAL/Outbox, дедупликация на приёмнике |
+
+**Disk ownership — обязательный инвариант:** только Rust Station Runtime владеет дисковым WAL, historian, alarm/event journal, retention, compaction, storage quotas и flash-wear policy. Ни C Worker, ни Rust Supervisor не имеют собственного protocol spool, telemetry WAL, event WAL или долговременного retry storage. C Workers — bounded stateless/in-memory процессы; Supervisor — lifecycle/control plane, не data persistence layer.
+
+Для polling потеря связи приводит к Communication Failure/Stale по timeout и freshness policy; после reconnect требуется успешный re-poll до восстановления GOOD. Для event/CoV Worker использует только ограниченный RAM ring; overflow обязан быть видимым через quality/diagnostics/counters. `VOLATILE_ACCEPTED` не обещает durable receipt. Uplink применяет Outbox contract из раздела 4.4.
+
+Исключение: временные credential/certificate/config files, если они обязательны для протокольного стека и управляются SecretStore/Deployment policy, не являются data spool и не могут хранить telemetry/events.
+
+Acceptance для всех классов: отсутствие worker-owned WAL/spool; ограничения RAM по item/byte; polling disconnect/re-poll; event ring overflow и gap reporting; uplink replay/dedup/durable ACK; restart/crash; disk full и flash quota policy в Runtime. Тесты подтверждают, что Worker не пишет данные на диск для восстановления телеметрии/событий.
+
 ## 21. KNX C Worker containment и протокольная область
 
 KNX — обычный изолированный C Worker под теми же lifecycle, identity, IPC, resource, restart и fencing правилами, что BACnet/Modbus/SNMP.
