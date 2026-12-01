@@ -41,7 +41,7 @@ typedef struct {
     uint8_t status;
     avic_knx_hpai data_endpoint;
     uint8_t connection_type;
-    uint8_t knx_layer;
+    uint16_t individual_address;
 } avic_knx_connect_response;
 
 typedef struct {
