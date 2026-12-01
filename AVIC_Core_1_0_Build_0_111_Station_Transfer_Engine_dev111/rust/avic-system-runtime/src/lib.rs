@@ -980,24 +980,13 @@ impl ManagedWorker {
         {
             self.transition_to(WorkerLifecycleState::Stopping)?;
         }
-        if let Some(containment) = self.containment.as_ref() {
-            containment
-                .terminate(&mut self.child)
-                .map_err(SupervisorError::Stop)?;
-        } else if self
-            .child
-            .try_wait()
-            .map_err(SupervisorError::Wait)?
-            .is_none()
-        {
-            self.child.kill().map_err(SupervisorError::Stop)?;
+        match self.force_terminate_and_reap(
+            Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+            WorkerStopOutcome::GracefulTimeoutForced,
+        )? {
+            WorkerStopOutcome::ReapTimeout => Err(SupervisorError::DeadlineExceeded),
+            _ => Ok(()),
         }
-        self.containment.take();
-        self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
-        self.close_io_threads()?;
-        self.stopped = true;
-        self.transition_to(WorkerLifecycleState::Stopped)?;
-        Ok(())
     }
 
     fn watchdog_observe(
