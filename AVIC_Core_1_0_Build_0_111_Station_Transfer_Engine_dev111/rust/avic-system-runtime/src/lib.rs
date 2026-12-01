@@ -1922,8 +1922,9 @@ impl WorkerSupervisor {
                 )?
             }
         } else if let Some(exit) = worker.child.try_wait().map_err(SupervisorError::Wait)? {
-            worker.complete_stop(exit, WorkerStopOutcome::ProcessExitedBeforeAck)?;
-            WorkerStopOutcome::ProcessExitedBeforeAck
+            let outcome = forced_outcome.unwrap_or(WorkerStopOutcome::ProcessExitedBeforeAck);
+            worker.complete_stop(exit, outcome)?;
+            outcome
         } else {
             worker.force_terminate_and_reap(
                 reap_deadline,
