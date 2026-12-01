@@ -3300,7 +3300,43 @@ sys.stdout.buffer.flush()
 
     #[cfg(any(target_os = "linux", windows))]
     #[test]
-    fn partial_spawn_cleanup_failure_retains_process_and_blocks_worker_id_reuse() {
+    fn startup_cleanup_failure_retains_process_and_containment() {
+        let spec = fixture_spec("startup-cleanup-retained-ownership", true);
+        let io = match spawn_child_io(&spec) {
+            Ok(io) => io,
+            Err(failure) => panic!("fixture spawn failed: {}", failure.error),
+        };
+        let mut quarantine = io.into_quarantine(spec.id);
+        quarantine
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_termination_failure_for_test(true);
+
+        assert!(
+            quarantine.try_cleanup(Duration::from_millis(100)).is_err(),
+            "injected termination failure must be returned"
+        );
+        assert!(quarantine.containment.is_some(), "containment handle was dropped");
+        assert!(quarantine.child.try_wait().unwrap().is_none(), "leader was not retained");
+        assert!(
+            quarantine.writer.is_some()
+                && quarantine.stdout_reader.is_some()
+                && quarantine.stderr_drainer.is_some(),
+            "started I/O thread ownership was not retained"
+        );
+
+        quarantine
+            .containment
+            .as_ref()
+            .unwrap()
+            .set_termination_failure_for_test(false);
+        assert!(quarantine.try_cleanup(Duration::from_secs(2)).unwrap());
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn startup_quarantine_blocks_worker_id_reuse() {
         let spec = fixture_spec("partial-spawn-quarantine", true);
         let io = match spawn_child_io(&spec) {
             Ok(io) => io,
