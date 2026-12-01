@@ -18,7 +18,8 @@ use crate::worker_payload::{decode_telemetry_batch, WorkerPayloadError};
 use crate::worker_session::{
     SequenceAcceptance, WorkerSequenceDiagnostics, WorkerSessionError, WorkerSessionGuard,
 };
-use crate::{WorkerLifecycleState, WorkerRuntimeBinding, WorkerSupervisor};
+#[cfg(test)]
+use crate::{WorkerLifecycleState, WorkerRuntimeBinding};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
@@ -515,6 +516,7 @@ impl WorkerUdsEndpointManager {
 
     /// Reconcile one endpoint. An endpoint exists only while the Supervisor
     /// reports READY and a live PID; PID or generation change forces close+rebind.
+    #[cfg(test)]
     fn reconcile(
         &mut self,
         binding: &WorkerRuntimeBinding,
@@ -566,14 +568,11 @@ impl WorkerUdsEndpointManager {
         })
     }
 
-    /// Reconcile every registered endpoint from the Supervisor's current
-    /// process handles. Each Worker is handled independently.
-    /// Bind endpoints only when both Supervisor process identity and the
-    /// Station Runtime's authenticated ACTIVE binding agree. READY alone is
-    /// insufficient authority to expose a telemetry endpoint.
-    pub fn reconcile_from_supervisor(
+    /// Reconcile endpoints solely from Station Runtime's authenticated
+    /// ACTIVE binding snapshot. Supervisor remains outside the telemetry path;
+    /// the process identity arrives through the control-plane lifecycle frame.
+    pub fn reconcile_from_runtime(
         &mut self,
-        supervisor: &mut WorkerSupervisor,
         runtime: &StationRuntime,
         now_monotonic_ms: u64,
     ) -> Vec<(String, Result<WorkerUdsReconcileOutcome, WorkerUdsError>)> {
@@ -581,29 +580,64 @@ impl WorkerUdsEndpointManager {
         worker_ids
             .into_iter()
             .map(|worker_id| {
-                let result = match supervisor.runtime_binding(&worker_id) {
-                    Ok(binding) => {
-                        let trusted = runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms);
-                        let matches = trusted.as_ref().is_some_and(|token| {
-                            binding.pid == Some(token.process_identity().pid)
-                                && binding.generation == token.generation()
-                                && binding.lifecycle_state == WorkerLifecycleState::Ready
-                        });
-                        if matches {
-                            self.reconcile(&binding)
-                        } else {
-                            self.deactivate(&worker_id);
-                            Ok(WorkerUdsReconcileOutcome::Inactive)
-                        }
-                    }
-                    Err(error) => {
+                let result = match runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms) {
+                    Some(binding) => self.reconcile_active(
+                        &worker_id,
+                        binding.process_identity().pid,
+                        binding.generation(),
+                    ),
+                    None => {
                         self.deactivate(&worker_id);
-                        Err(WorkerUdsError::Supervisor(error.to_string()))
+                        Ok(WorkerUdsReconcileOutcome::Inactive)
                     }
                 };
                 (worker_id, result)
             })
             .collect()
+    }
+
+    fn reconcile_active(
+        &mut self,
+        worker_id: &str,
+        pid: u32,
+        generation: u64,
+    ) -> Result<WorkerUdsReconcileOutcome, WorkerUdsError> {
+        let registration = self
+            .registrations
+            .get(worker_id)
+            .ok_or_else(|| WorkerUdsError::UnknownWorker(worker_id.to_owned()))?;
+        if pid == 0 || generation == 0 {
+            self.deactivate(worker_id);
+            return Ok(WorkerUdsReconcileOutcome::Inactive);
+        }
+        if let Some(current) = self.endpoints.get(worker_id) {
+            if current.pid == pid && current.generation == generation {
+                return Ok(WorkerUdsReconcileOutcome::Unchanged);
+            }
+        }
+        let was_active = self.endpoints.remove(worker_id).is_some();
+        let expected_peer = PeerIdentity {
+            pid,
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let endpoint = WorkerUdsEndpoint::bind(
+            &registration.path,
+            worker_id.to_owned(),
+            registration.source_id.clone(),
+            expected_peer,
+            generation,
+            registration.io_timeout,
+        )?;
+        self.endpoints.insert(
+            worker_id.to_owned(),
+            ActiveWorkerUdsEndpoint { endpoint, pid, generation },
+        );
+        Ok(if was_active {
+            WorkerUdsReconcileOutcome::Rebound
+        } else {
+            WorkerUdsReconcileOutcome::Bound
+        })
     }
 
     pub fn receive_and_enqueue(
@@ -1018,12 +1052,12 @@ mod tests {
         );
         assert!(path.exists());
 
-        let mut supervisor = WorkerSupervisor::new();
-        let runtime = StationRuntime::new("test-station", 1).unwrap();
-        let results = manager.reconcile_from_supervisor(&mut supervisor, &runtime, 0);
+        let mut runtime = StationRuntime::new("test-station", 1).unwrap();
+        runtime.start().unwrap();
+        let results = manager.reconcile_from_runtime(&runtime, 0);
         assert!(matches!(
             results.as_slice(),
-            [(_, Err(WorkerUdsError::Supervisor(_)))]
+            [(_, Ok(WorkerUdsReconcileOutcome::Inactive))]
         ));
         assert_eq!(manager.active_binding("bacnet-fail-closed"), None);
         assert!(!path.exists());
