@@ -990,7 +990,7 @@ mod tests {
     fn generation_switch_waits_for_worker_binding_revoke_and_process_reap() {
         use crate::control_sync::{BindingDescriptor, ProcessIdentity};
         use crate::session_auth::{
-            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+            create_supervisor_proof, verify_supervisor_proof, SessionContext, SessionTransport,
         };
 
         let mut runtime = StationRuntime::new("station-a", 42).unwrap();
@@ -1033,6 +1033,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         let verified = verify_supervisor_proof(
@@ -1128,6 +1129,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         let verified = verify_supervisor_proof(
@@ -1239,6 +1241,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         let verified = verify_supervisor_proof(
