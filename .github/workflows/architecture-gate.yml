@@ -720,6 +720,49 @@ jobs:
           if adr_reference not in body:
               missing.append(f"PR must reference normative ADR: {adr_reference}")
 
+          # Protocol runtime policy is enforced by the launch registry, not ADR text alone.
+          registry_text = (runtime_src / "worker_registry.rs").read_text(encoding="utf-8", errors="replace")
+          if "PythonXknx" in registry_text or '"python_xknx" => Err(permission(' not in registry_text:
+              missing_runtime_source.append("worker_registry.rs: Python KNX profile must be rejected; native_c is the only permitted protocol profile")
+          for transport_name in ("worker_uds.rs", "worker_named_pipe.rs"):
+              transport_text = (runtime_src / transport_name).read_text(encoding="utf-8", errors="replace")
+              if "verify_process_identity(binding.process_identity())" not in transport_text:
+                  missing_runtime_source.append(f"{transport_name}: trusted ingress must verify PID + process start token + executable SHA-256")
+              if "verify_process_start_token(binding.process_identity())" in transport_text:
+                  missing_runtime_source.append(f"{transport_name}: start-token-only process verification is insufficient")
+
+          # Windows identity/ACL and graceful STOP/ACK remain fail-closed gates.
+          pipe_text = (runtime_src / "worker_named_pipe.rs").read_text(encoding="utf-8", errors="replace")
+          host_text = (runtime_src / "process_host.rs").read_text(encoding="utf-8", errors="replace")
+          supervisor_text = (runtime_src / "lib.rs").read_text(encoding="utf-8", errors="replace")
+          for token in ["verify_windows_registry_file_handle(", "verify_windows_worker_root_handle(", "verify_windows_executable_handle(", "FILE_FLAG_OPEN_REPARSE_POINT", "GetFileInformationByHandleEx", "GetFinalPathNameByHandleW", "GetSecurityInfo(", "GetEffectiveRightsFromAclW(", "OWNER_SECURITY_INFORMATION", "DACL_SECURITY_INFORMATION", "SE_DACL_PROTECTED", "TokenUser", "verified_handle_sha256"]:
+              if token not in registry_text: missing_runtime_source.append(f"worker_registry.rs: missing Windows handle/ACL enforcement {token}")
+          for token in ["verify_worker_process_identity(", "OpenProcess(", "GetProcessTimes(", "GetProcessId(", "process_creation_time", "executable_sha256"]:
+              if token not in pipe_text + host_text: missing_runtime_source.append(f"Windows process identity verification missing: {token}")
+          for test_name in ["rejects_registry_reparse_point", "rejects_registry_owner_sid_mismatch", "rejects_unprotected_registry_dacl", "rejects_inherited_worker_write_ace", "rejects_effective_worker_write_access", "rejects_executable_replacement_between_verify_and_launch", "rejects_named_pipe_pid_reuse", "rejects_named_pipe_process_start_token_mismatch", "rejects_named_pipe_executable_hash_mismatch"]:
+              if test_name not in registry_text + pipe_text: missing_runtime_source.append(f"Windows identity/ACL negative test missing: {test_name}")
+          for token in ["WorkerStopRequest", "WorkerStopAck", "stop_correlation_id", "stop_grace_deadline", "await_stop_ack(", "validate_stop_ack_identity(", "force_terminate_after_deadline(", "confirm_process_reaped("]:
+              if token not in supervisor_text + host_text: missing_runtime_source.append(f"Supervisor STOP/ACK protocol missing: {token}")
+          for test_name in ["rejects_stop_ack_wrong_correlation", "rejects_stop_ack_wrong_worker", "rejects_stop_ack_wrong_process_identity", "rejects_stale_stop_ack_after_restart", "forces_termination_after_stop_deadline", "does_not_force_terminate_before_stop_deadline", "reaps_original_process_identity_before_release", "stop_ack_lost_uses_bounded_termination"]:
+              if test_name not in supervisor_text + host_text: missing_runtime_source.append(f"Supervisor STOP/ACK fault-injection test missing: {test_name}")
+          stop_start = supervisor_text.find("fn stop(&mut self)")
+          if stop_start < 0:
+              missing_runtime_source.append("lib.rs: Worker stop() implementation not found")
+          else:
+              brace_start = supervisor_text.find("{", stop_start); depth = 0; stop_end = -1
+              for index in range(brace_start, len(supervisor_text)):
+                  if supervisor_text[index] == "{": depth += 1
+                  elif supervisor_text[index] == "}":
+                      depth -= 1
+                      if depth == 0: stop_end = index + 1; break
+              stop_body = supervisor_text[brace_start:stop_end] if stop_end > brace_start else ""
+              ack_pos = stop_body.find("await_stop_ack(")
+              kill_positions = [p for p in (stop_body.find(".terminate("), stop_body.find(".kill(")) if p >= 0]
+              if ack_pos < 0 or any(p < ack_pos for p in kill_positions): missing_runtime_source.append("lib.rs: stop() must await correlated STOP_ACK before forced termination")
+          for phrase in ["Windows process identity: verified handle, creation time and executable digest", "Windows registry ACL: owner SID, protected DACL, inherited ACE and effective access", "Windows reparse/TOCTOU: inspect and hash the same verified object used for launch", "Worker STOP/ACK: correlation, same process identity and bounded grace deadline", "Forced termination: only after deadline, followed by confirmed process reap", "Windows identity/ACL and STOP/ACK negative/fault-injection tests"]:
+              lines = [line.strip() for line in body.splitlines() if phrase in line]
+              if not lines or not any(line.startswith("- [x]") or line.startswith("- [X]") for line in lines): unchecked.append(phrase)
+
           if missing_adr or missing_runtime or missing_runtime_source or missing_policy or missing or unchecked:
               if missing_adr:
                   print("Normative ADR is missing required architecture markers:")
