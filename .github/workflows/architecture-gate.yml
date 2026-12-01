@@ -790,6 +790,9 @@ jobs:
           bacnet_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_ipc_smoke.py").read_text(encoding="utf-8", errors="replace")
           for marker in ['"stop_ack"', '"lifecycle_attempt_id"', '"sent_at"', '"correlation_id"']:
               if marker not in bacnet_smoke: missing_runtime_source.append(f"BACnet C Worker smoke missing correlated/negative STOP_ACK marker: {marker}")
+          bacnet_negative = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_ipc_negative_acceptance.py").read_text(encoding="utf-8", errors="replace")
+          for marker in ["invalid envelope", "wrong correlation", "STOP_ACK_REQUIRED", "sequence"]:
+              if marker not in bacnet_negative: missing_runtime_source.append(f"BACnet C Worker negative IPC acceptance missing: {marker}")
           modbus_tests = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_c_modbus_worker_dev223.py").read_text(encoding="utf-8", errors="replace")
           for marker in ['"stop_ack"', '"lifecycle_attempt_id"']:
               if marker not in modbus_tests: missing_runtime_source.append(f"Modbus C Worker tests missing correlated/negative STOP_ACK marker: {marker}")
@@ -840,7 +843,7 @@ jobs:
               missing_runtime_source.append("Cross-protocol C Worker STOP v1 acceptance harness missing")
           else:
               stop_smoke = stop_smoke_path.read_text(encoding="utf-8", errors="replace")
-              for marker in ["expected_fields", 'response["correlation_id"]', "STOP_ACK_REQUIRED", "def invalid_stop(", "lifecycle_attempt_id"]:
+              for marker in ["expected_fields", 'response["correlation_id"]', 'response["sequence"] != sequence', "STOP_ACK_REQUIRED", "def invalid_stop(", "def invalid_envelope(", "lifecycle_attempt_id"]:
                   if marker not in stop_smoke:
                       missing_runtime_source.append(f"Cross-protocol STOP v1 harness incomplete: {marker}")
           stop_ci_specs = {
@@ -859,7 +862,7 @@ jobs:
               for driver_arg in required_args:
                   if driver_arg not in workflow_text:
                       missing_runtime_source.append(f"STOP v1 CI workflow {workflow_name} missing driver target {driver_arg.strip()}")
-          for token in ["libc::SYS_pidfd_open", "OwnedFd::from_raw_fd(pidfd_raw)", "fn pidfd_is_live(", "File::open(image_path)?"]:
+          for token in ["libc::SYS_pidfd_open", "OwnedFd::from_raw_fd(pidfd_raw)", "fn pidfd_is_live(", "File::open(image_path)?", "pidfd_identity_verification_accepts_current_process_and_rejects_mismatch"]:
               if token not in host_text:
                   missing_runtime_source.append(f"Linux process identity must be pinned by pidfd: {token}")
 
