@@ -31,7 +31,7 @@
 
 | Порядок | Driver ID | C engine / решение | Первый вертикальный срез | Блокирующий gate |
 |---:|---|---|---|---|
-| 1 | bacnet-mstp | Steve Karg BACnet Stack, тот же pinned commit что BACnet/IP | C Worker + MS/TP datalink, token state machine, serial lease, read-only Who-Is/I-Am + ReadProperty | RS-485 timing, Windows/Linux serial, token recovery, реальный MSTP шлюз |
+| 1 | bacnet-mstp | Steve Karg BACnet Stack, pinned commit `45f9831996f1a17504a790da91a4113f2974595c` | DEV355 C Worker configuration foundation; отдельный собственный RS-485 HAL + Steve Karg MS/TP FSM предстоят | 1 ms service loop / ≤5 ms jitter, master/slave MAC, Windows/Linux serial recovery, token recovery, hardware |
 | 2 | opc-ua-client | open62541 v1.4.21 (уже есть C probe) | C IPC Worker, secure endpoint selection, certificate/SecretStore reference, Browse paging, Read | certificate lifecycle, namespace URI remap, subscriptions/reconnect, server interoperability |
 | 3 | mbus | libmbus, только wired EN 13757-2/-3 | C Worker, serial/TCP gateway, primary scan, secondary select, read-only records | pinned upstream/license/API audit, decoder golden vectors, приборы нескольких производителей |
 | 4 | trend-ip | отдельный C vCNC/Trend protocol engine; BACnet не подменяет proprietary interface | захват и документирование подтверждённых кадров, затем read-only C codec | нет утверждённой спецификации/захвата и подтверждённого Trend hardware profile; ничего не угадывать |
@@ -104,7 +104,7 @@ DEV353 не меняет catalog lifecycle и не объявляет ни од�
 - В обоих существующих CMake проектах `BACDL_MSTP=OFF`; probe включает только BACnet/IP.
 - Production BACnet/IP Worker в `src/main.c` после `dlenv_init()` требует `local_address.mac_len == 6`, что является IP-specific предположением и неприемлемо для MS/TP.
 - Поэтому запрещено просто включить `BACDL_MSTP=ON` в текущем BACnet/IP target или переименовать probe в MS/TP Worker. Нужен отдельный target, собственный serial/datalink lifecycle, MAC/address validation, token state machine, timer servicing, bounded frame handling и supervisor serial lease.
-- Следующий кодовый этап: отдельный `native-workers/bacnet-mstp-c-worker/` с CMake, использующий тот же pinned upstream commit, но собственные MS/TP transport sources и тесты. До реализации и проверки на физическом RS-485 остаётся NOT_IMPLEMENTED.
+- Следующий кодовый этап: собственный RS-485 HAL и timing service loop в уже созданном `native-workers/bacnet-mstp-c-worker/`, затем собственная datalink glue integration к Steve Karg MS/TP FSM. Конфигурационный foundation не является реализацией MS/TP протокола.
 
 ### OPC UA Client
 
