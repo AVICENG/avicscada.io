@@ -221,10 +221,56 @@ jobs:
               print("\\n".join(f"- {item}" for item in missing_driver_flow_markers))
               sys.exit(1)
           worker_roots = [
+              Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker"),
+              Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker"),
           ]
+          missing_worker_roots = [str(root) for root in worker_roots if not root.is_dir()]
+          if missing_worker_roots:
+              print("Every registered protocol C Worker root is mandatory; missing roots:")
+              print("\\n".join(f"- {root}" for root in missing_worker_roots))
+              sys.exit(1)
+
+          # Actual OS transport call sites are part of the architecture contract.
+          # Merely declaring enqueue_bound_batch elsewhere is not sufficient.
+          runtime_src = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src")
+          transport_contracts = {
+              "worker_uds.rs": "UDS",
+              "worker_named_pipe.rs": "Windows Named Pipe",
+          }
+          for source_name, transport_name in transport_contracts.items():
+              source_path = runtime_src / source_name
+              if not source_path.is_file():
+                  print(f"{transport_name} production transport source is missing: {source_path}")
+                  sys.exit(1)
+              source_text = source_path.read_text(encoding="utf-8", errors="replace")
+              required_calls = [
+                  "validate_active_control_binding(",
+                  "enqueue_bound_batch(",
+                  "commit_with_payload(",
+                  "WorkerFrameKind::Ack",
+              ]
+              missing_calls = [call for call in required_calls if call not in source_text]
+              if missing_calls:
+                  print(f"{transport_name} does not enforce trusted admission/ACK contract: {missing_calls}")
+                  sys.exit(1)
+              if ".enqueue_batch(" in source_text:
+                  print(f"{transport_name} production ingress must not call unbound enqueue_batch()")
+                  sys.exit(1)
+              binding_check = source_text.index("validate_active_control_binding(")
+              duplicate_branch = source_text.find("if sequence.duplicate")
+              if duplicate_branch >= 0 and binding_check > duplicate_branch:
+                  print(f"{transport_name} duplicate ACK path does not revalidate active binding first")
+                  sys.exit(1)
+              bound_admission = source_text.index("enqueue_bound_batch(")
+              sequence_commit = source_text.index("commit_with_payload(")
+              positive_ack = source_text.index("WorkerFrameKind::Ack")
+              if not (binding_check < bound_admission < sequence_commit < positive_ack):
+                  print(f"{transport_name} must order trusted binding → bound admission → sequence commit → ACK")
+                  sys.exit(1)
+
           # Heuristic source scan only: match filesystem APIs as identifiers, not
           # substrings (e.g. avic_knx_tunnel_open is a network operation).
           forbidden_worker_storage_patterns = [
