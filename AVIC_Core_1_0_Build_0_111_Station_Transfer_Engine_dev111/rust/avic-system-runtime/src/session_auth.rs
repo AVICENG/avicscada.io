@@ -184,11 +184,7 @@ fn constant_time_eq(left: &[u8; 32], right: &[u8; 32]) -> bool {
         == 0
 }
 
-fn proof_for(
-    secret: &[u8],
-    domain: &[u8],
-    transcript: &[u8],
-) -> [u8; 32] {
+fn proof_for(secret: &[u8], domain: &[u8], transcript: &[u8]) -> [u8; 32] {
     let mut message = Vec::with_capacity(domain.len() + transcript.len());
     message.extend_from_slice(domain);
     message.extend_from_slice(transcript);
@@ -467,13 +463,7 @@ mod tests {
             Err(SessionAuthError::KeyIdMismatch)
         );
         assert_eq!(
-            create_runtime_proof(
-                "key-1",
-                &secret,
-                &context(),
-                &[0; 32],
-                &runtime_nonce,
-            ),
+            create_runtime_proof("key-1", &secret, &context(), &[0; 32], &runtime_nonce,),
             Err(SessionAuthError::InvalidNonce)
         );
     }
@@ -518,7 +508,9 @@ mod tests {
         );
         let mut next = context();
         next.epoch += 1;
-        guard.record(&next, &supervisor_nonce, &runtime_nonce).unwrap();
+        guard
+            .record(&next, &supervisor_nonce, &runtime_nonce)
+            .unwrap();
         assert_eq!(guard.order.len(), 1);
     }
 }
