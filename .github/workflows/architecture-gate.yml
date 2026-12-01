@@ -52,13 +52,23 @@ jobs:
           runtime_adr = runtime_adr_path.read_text(encoding="utf-8")
           next_wave = next_wave_path.read_text(encoding="utf-8")
           required_next_wave_ids = [
-              "bacnet-mstp", "opc-ua-client", "mbus", "trend-ip", "lonworks",
-              "opc-ua-server", "s7comm", "opc-da-gateway", "obix", "haystack", "rest-api",
+              "modbus-tcp", "modbus-rtu", "bacnet-ip", "bacnet-mstp",
+              "knxnet-ip", "mqtt", "snmp", "opc-ua-client", "mbus",
+              "trend-ip", "lonworks", "opc-ua-server", "s7comm",
+              "opc-da-gateway", "obix", "haystack", "rest-api",
           ]
           missing_next_wave_ids = [driver_id for driver_id in required_next_wave_ids if driver_id not in next_wave]
           if missing_next_wave_ids:
               print("C-only next-wave register is missing catalog driver IDs:")
               print("\\n".join(f"- {driver_id}" for driver_id in missing_next_wave_ids))
+              sys.exit(1)
+          inactive_workstreams = [
+              driver_id for driver_id in required_next_wave_ids
+              if not re.search(r"\\|\\s*" + re.escape(driver_id) + r"\\s*\\|\\s*ACTIVE_WORKSTREAM\\s*\\|", next_wave)
+          ]
+          if inactive_workstreams:
+              print("Every catalog C driver must retain an ACTIVE_WORKSTREAM row:")
+              print("\\n".join(f"- {driver_id}" for driver_id in inactive_workstreams))
               sys.exit(1)
           for marker in [
               "Rust Supervisor — единственный владелец",
