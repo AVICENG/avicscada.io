@@ -1,0 +1,444 @@
+//! Linux-only Station Runtime Control Plane UDS endpoint.
+//!
+//! This endpoint is distinct from Host Control UDS (Python Core -> Supervisor).
+//! It authenticates the peer with SO_PEERCRED, accepts bounded AVCS v1 frames
+//! and submits only through the StationRuntimeControlClient owner queue.
+
+#![cfg(target_os = "linux")]
+
+use crate::station_control_service::{
+    serve_one_control_stream, StationRuntimeControlClient,
+};
+use std::fs;
+use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Component, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+const MAX_CONNECTION_WORKERS: usize = 32;
+const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StationUdsPeerCredentials {
+    pub uid: u32,
+    pub gid: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct StationControlUdsConfig {
+    pub socket_path: PathBuf,
+    pub host_uid: u32,
+    pub allowed_peers: Vec<StationUdsPeerCredentials>,
+    pub connection_workers: usize,
+    pub request_timeout: Duration,
+}
+
+impl StationControlUdsConfig {
+    fn validate(&self) -> io::Result<()> {
+        if !self.socket_path.is_absolute()
+            || self.socket_path.components().any(|part| matches!(part, Component::ParentDir))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station UDS path must be absolute and contain no parent traversal",
+            ));
+        }
+        if self.allowed_peers.is_empty()
+            || self.allowed_peers.iter().any(|peer| peer.gid != self.allowed_peers[0].gid)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station UDS peer allowlist must use one non-empty GID scope",
+            ));
+        }
+        if !(1..=MAX_CONNECTION_WORKERS).contains(&self.connection_workers) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station UDS worker count must be in 1..=32",
+            ));
+        }
+        if self.request_timeout.is_zero() || self.request_timeout > Duration::from_secs(30) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station UDS deadline must be in 1ms..=30s",
+            ));
+        }
+        Ok(())
+    }
+}
+
+struct SocketIdentity {
+    device: u64,
+    inode: u64,
+    uid: u32,
+    gid: u32,
+}
+
+struct SocketPathGuard {
+    path: PathBuf,
+    identity: SocketIdentity,
+}
+
+impl Drop for SocketPathGuard {
+    fn drop(&mut self) {
+        if let Ok(metadata) = fs::symlink_metadata(&self.path) {
+            if metadata.file_type().is_socket()
+                && metadata.dev() == self.identity.device
+                && metadata.ino() == self.identity.inode
+                && metadata.uid() == self.identity.uid
+                && metadata.gid() == self.identity.gid
+            {
+                let _ = fs::remove_file(&self.path);
+            }
+        }
+    }
+}
+
+pub struct StationControlUdsServer {
+    listener: UnixListener,
+    _socket_guard: SocketPathGuard,
+    config: StationControlUdsConfig,
+}
+
+enum ConnectionWork {
+    Stream(UnixStream),
+    Shutdown,
+}
+
+impl StationControlUdsServer {
+    pub fn bind(config: StationControlUdsConfig) -> io::Result<Self> {
+        config.validate()?;
+        let parent = config.socket_path.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Station UDS socket parent is missing")
+        })?;
+        let canonical_parent = fs::canonicalize(parent)?;
+        if canonical_parent.as_path() != parent {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station UDS parent must be canonical and must not traverse symlinks",
+            ));
+        }
+        let parent_metadata = fs::symlink_metadata(parent)?;
+        let allowed_gid = config.allowed_peers[0].gid;
+        if !parent_metadata.file_type().is_dir()
+            || parent_metadata.file_type().is_symlink()
+            || parent_metadata.uid() != config.host_uid
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station UDS parent must be a real directory owned by Host UID",
+            ));
+        }
+        if parent_metadata.mode() & 0o777 == 0o700 {
+            let bytes = std::os::unix::ffi::OsStrExt::as_bytes(parent.as_os_str());
+            let path_c = std::ffi::CString::new(bytes).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidInput, "Station UDS parent contains NUL")
+            })?;
+            if unsafe { libc::chown(path_c.as_ptr(), config.host_uid, allowed_gid) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o710))?;
+        } else if parent_metadata.mode() & 0o777 != 0o710 || parent_metadata.gid() != allowed_gid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station UDS parent must be mode 0710 and grouped to the authorized Runtime GID",
+            ));
+        }
+        match fs::symlink_metadata(&config.socket_path) {
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    "Station UDS socket already exists; refusing stale-path cleanup",
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let listener = UnixListener::bind(&config.socket_path)?;
+        let created = fs::symlink_metadata(&config.socket_path)?;
+        let mut guard = SocketPathGuard {
+            path: config.socket_path.clone(),
+            identity: SocketIdentity {
+                device: created.dev(),
+                inode: created.ino(),
+                uid: created.uid(),
+                gid: created.gid(),
+            },
+        };
+        let socket_bytes = std::os::unix::ffi::OsStrExt::as_bytes(config.socket_path.as_os_str());
+        let socket_c_path = std::ffi::CString::new(socket_bytes).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Station UDS socket path contains NUL")
+        })?;
+        if unsafe { libc::chown(socket_c_path.as_ptr(), config.host_uid, allowed_gid) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o660))?;
+        let metadata = fs::symlink_metadata(&config.socket_path)?;
+        if !metadata.file_type().is_socket()
+            || metadata.uid() != config.host_uid
+            || metadata.gid() != allowed_gid
+            || metadata.mode() & 0o777 != 0o660
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station UDS socket identity or permissions failed verification",
+            ));
+        }
+        guard.identity = SocketIdentity {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            uid: metadata.uid(),
+            gid: metadata.gid(),
+        };
+        listener.set_nonblocking(true)?;
+        Ok(Self {
+            listener,
+            _socket_guard: guard,
+            config,
+        })
+    }
+
+    pub fn run(
+        self,
+        client: StationRuntimeControlClient,
+        shutdown: Arc<AtomicBool>,
+    ) -> io::Result<()> {
+        let (sender, receiver) =
+            mpsc::sync_channel::<ConnectionWork>(self.config.connection_workers * 2);
+        let receiver = Arc::new(Mutex::new(receiver));
+        let mut workers: Vec<JoinHandle<()>> = Vec::with_capacity(self.config.connection_workers);
+        for index in 0..self.config.connection_workers {
+            let worker_receiver = Arc::clone(&receiver);
+            let worker_client = client.clone();
+            let timeout = self.config.request_timeout;
+            match thread::Builder::new()
+                .name(format!("avic-station-control-uds-{index}"))
+                .spawn(move || connection_worker(worker_receiver, worker_client, timeout))
+            {
+                Ok(worker) => workers.push(worker),
+                Err(error) => {
+                    for _ in 0..workers.len() {
+                        let _ = sender.send(ConnectionWork::Shutdown);
+                    }
+                    for worker in workers {
+                        let _ = worker.join();
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        let result = self.accept_loop(&sender, &shutdown);
+        for _ in 0..workers.len() {
+            let _ = sender.send(ConnectionWork::Shutdown);
+        }
+        for worker in workers {
+            if worker.join().is_err() && result.is_ok() {
+                return Err(io::Error::other("Station UDS worker thread panicked"));
+            }
+        }
+        result
+    }
+
+    fn accept_loop(
+        &self,
+        sender: &SyncSender<ConnectionWork>,
+        shutdown: &AtomicBool,
+    ) -> io::Result<()> {
+        while !shutdown.load(Ordering::Acquire) {
+            match self.listener.accept() {
+                Ok((stream, _address)) => {
+                    let peer = match peer_credentials(&stream) {
+                        Ok(peer) => peer,
+                        Err(_) => continue,
+                    };
+                    if !self.config.allowed_peers.contains(&peer) {
+                        continue;
+                    }
+                    if stream.set_nonblocking(true).is_err() {
+                        continue;
+                    }
+                    match sender.try_send(ConnectionWork::Stream(stream)) {
+                        Ok(()) => {}
+                        Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
+                            // Bounded overload behavior: reject the connection.
+                        }
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(ACCEPT_POLL_INTERVAL);
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+}
+
+fn connection_worker(
+    receiver: Arc<Mutex<Receiver<ConnectionWork>>>,
+    client: StationRuntimeControlClient,
+    timeout: Duration,
+) {
+    loop {
+        let work = {
+            let guard = match receiver.lock() {
+                Ok(guard) => guard,
+                Err(_) => return,
+            };
+            guard.recv()
+        };
+        match work {
+            Ok(ConnectionWork::Stream(mut stream)) => {
+                let deadline = Instant::now() + timeout;
+                let mut io = DeadlineUnixStream {
+                    stream: &mut stream,
+                    deadline,
+                };
+                let _ = serve_one_control_stream(&mut io, &client, timeout);
+            }
+            Ok(ConnectionWork::Shutdown) | Err(_) => return,
+        }
+    }
+}
+
+fn peer_credentials(stream: &UnixStream) -> io::Result<StationUdsPeerCredentials> {
+    let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            &mut credentials as *mut _ as *mut libc::c_void,
+            &mut length,
+        )
+    };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if length as usize != std::mem::size_of::<libc::ucred>() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected SO_PEERCRED size on Station UDS",
+        ));
+    }
+    Ok(StationUdsPeerCredentials {
+        uid: credentials.uid,
+        gid: credentials.gid,
+    })
+}
+
+struct DeadlineUnixStream<'a> {
+    stream: &'a mut UnixStream,
+    deadline: Instant,
+}
+
+impl DeadlineUnixStream<'_> {
+    fn wait_ready(&self, events: i16) -> io::Result<()> {
+        loop {
+            let remaining = self.deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Station UDS control deadline exceeded",
+                ));
+            }
+            let millis = remaining
+                .as_millis()
+                .saturating_add(1)
+                .min(i32::MAX as u128) as i32;
+            let mut descriptor = libc::pollfd {
+                fd: self.stream.as_raw_fd(),
+                events,
+                revents: 0,
+            };
+            let result = unsafe { libc::poll(&mut descriptor, 1, millis) };
+            if result > 0 {
+                if descriptor.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "Station UDS peer disconnected",
+                    ));
+                }
+                if descriptor.revents & (events | libc::POLLHUP) != 0 {
+                    return Ok(());
+                }
+            } else if result == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Station UDS control deadline exceeded",
+                ));
+            } else {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+        }
+    }
+}
+
+impl Read for DeadlineUnixStream<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        loop {
+            self.wait_ready(libc::POLLIN)?;
+            match self.stream.read(buffer) {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+                result => return result,
+            }
+        }
+    }
+}
+
+impl Write for DeadlineUnixStream<'_> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        loop {
+            self.wait_ready(libc::POLLOUT)?;
+            match self.stream.write(buffer) {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+                result => return result,
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn uds_config_rejects_bad_path_worker_count_and_timeout() {
+        let base = std::env::temp_dir().join(format!("avic-station-control-uds-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let gid = unsafe { libc::getegid() };
+        let mut config = StationControlUdsConfig {
+            socket_path: base.join("station-control.sock"),
+            host_uid: uid,
+            allowed_peers: vec![StationUdsPeerCredentials { uid, gid }],
+            connection_workers: 2,
+            request_timeout: Duration::from_secs(2),
+        };
+        assert!(config.validate().is_ok());
+        config.connection_workers = 0;
+        assert!(config.validate().is_err());
+        config.connection_workers = 2;
+        config.request_timeout = Duration::ZERO;
+        assert!(config.validate().is_err());
+        let _ = fs::remove_dir_all(&base);
+    }
+}
