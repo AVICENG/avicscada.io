@@ -103,14 +103,19 @@ static int utc_now(char out[32]) {
 }
 
 static int valid_utc_timestamp(const char *s) {
-    if (!s || strlen(s) != 20 || s[4] != '-' || s[7] != '-' ||
-        s[10] != 'T' || s[13] != ':' || s[16] != ':' || s[19] != 'Z')
-        return 0;
-    for (size_t i = 0; i < 19; ++i) {
+    size_t length;
+    if (!s) return 0;
+    length = strlen(s);
+    if (length < 20 || s[length - 1] != 'Z') return 0;
+    size_t body = length - 1;
+    if (body < 19 || s[4] != '-' || s[7] != '-' ||
+        s[10] != 'T' || s[13] != ':' || s[16] != ':') return 0;
+    for (size_t i = 0; i < body; ++i) {
         if (i == 4 || i == 7 || i == 10 || i == 13 || i == 16) continue;
+        if (i == 19 && body > 19 && s[i] == '.') continue;
         if (s[i] < '0' || s[i] > '9') return 0;
     }
-    return 1;
+    return body == 19 || (body >= 21 && s[19] == '.');
 }
 
 static int validate_envelope(json_t *j, uint64_t *sequence) {
