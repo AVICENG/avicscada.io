@@ -1857,7 +1857,7 @@ impl WorkerSupervisor {
                 && worker.lifecycle_state == WorkerLifecycleState::Ready
                 && worker.startup_phase == StartupPhase::Complete;
             let identity = if ready {
-                Some(worker.child.process_identity().map_err(SupervisorError::Wait)?)
+                worker.child.process_identity().ok()
             } else {
                 None
             };
@@ -1878,12 +1878,12 @@ impl WorkerSupervisor {
         };
         let deadline = Instant::now() + STOP_GRACE_TIMEOUT;
         let mut ack_valid = false;
-        let mut protocol_violation = false;
+        // A READY process whose retained-handle identity cannot be measured is
+        // isolated immediately; never send STOP to an identity we cannot bind.
+        let mut protocol_violation = ready && process_identity.is_none();
 
         if ready {
-            let identity = process_identity.ok_or_else(|| {
-                SupervisorError::HandshakeRejected("READY Worker process identity is unavailable".to_owned())
-            })?;
+            if let Some(identity) = process_identity.clone() {
             let stop_correlation_id = random_uuid()?;
             let lifecycle_attempt_id = random_uuid()?;
             let stop_request = WorkerStopRequest {
@@ -1923,6 +1923,11 @@ impl WorkerSupervisor {
                                     ack_valid = observed_identity.as_ref().is_some_and(|observed| {
                                         ack.validate_stop_ack_identity(&stop_request, observed)
                                     });
+                                    if !ack_valid {
+                                        // A present but stale, malformed or wrong-process ACK
+                                        // is a protocol/security violation, not an ordinary timeout.
+                                        protocol_violation = true;
+                                    }
                                 }
                                 Ok(None) => {}
                                 Err(SupervisorError::DeadlineExceeded) => {}
@@ -1933,6 +1938,9 @@ impl WorkerSupervisor {
                     Ok(Err(_)) | Err(_) => {}
                 },
                 Err(_) => {}
+            }
+            } else {
+                protocol_violation = true;
             }
         }
 
