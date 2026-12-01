@@ -460,7 +460,7 @@ jobs:
                   "ControlMessageType::BindingRevoked",
                   ".record(envelope.sequence, envelope.message_id, canonical_digest)",
                   "self.revoked_control_tombstones.insert(",
-                  "ControlMessageType::Duplicate",
+                  "RuntimeControlOutcome::Duplicate",
                   "REVOKED_CONTROL_TOMBSTONE_CAPACITY",
                   "pub fn configure_startup_readiness(",
                   ".observe_sample(",
