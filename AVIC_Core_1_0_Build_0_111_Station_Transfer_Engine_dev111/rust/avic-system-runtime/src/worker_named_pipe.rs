@@ -7,6 +7,7 @@
 #![cfg(windows)]
 
 use crate::driver_admission::DriverAdmissionApproval;
+#[cfg(test)]
 use crate::lifecycle::WorkerLifecycleState;
 use crate::worker_contract::{
     validate_worker_frame, WorkerFrameHeader, WorkerFrameKind, WORKER_HEADER_SIZE,
@@ -18,7 +19,8 @@ use crate::worker_ingress::{
 use crate::station_runtime::StationRuntime;
 use crate::worker_payload::decode_telemetry_batch;
 use crate::worker_session::{SequenceAcceptance, WorkerSequenceDiagnostics, WorkerSessionGuard};
-use crate::{WorkerRuntimeBinding, WorkerSupervisor};
+#[cfg(test)]
+use crate::WorkerRuntimeBinding;
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
@@ -400,6 +402,7 @@ impl WorkerNamedPipeEndpointManager {
         Ok(())
     }
 
+    #[cfg(test)]
     fn reconcile(
         &mut self,
         binding: &WorkerRuntimeBinding,
@@ -452,11 +455,11 @@ impl WorkerNamedPipeEndpointManager {
         })
     }
 
-    /// A READY process is not sufficient: the endpoint is bound only while
-    /// Station Runtime reports the matching authenticated ACTIVE lease.
-    pub fn reconcile_from_supervisor(
+    /// Reconcile endpoints solely from Station Runtime's authenticated
+    /// ACTIVE binding snapshot. No direct Supervisor reference enters the
+    /// telemetry endpoint manager.
+    pub fn reconcile_from_runtime(
         &mut self,
-        supervisor: &mut WorkerSupervisor,
         runtime: &StationRuntime,
         now_monotonic_ms: u64,
     ) -> Vec<(String, io::Result<WorkerNamedPipeReconcileOutcome>)> {
@@ -464,31 +467,60 @@ impl WorkerNamedPipeEndpointManager {
         worker_ids
             .into_iter()
             .map(|worker_id| {
-                let result = match supervisor.runtime_binding(&worker_id) {
-                    Ok(binding) => {
-                        let trusted = runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms);
-                        let matches = trusted.as_ref().is_some_and(|token| {
-                            binding.pid == Some(token.process_identity().pid)
-                                && binding.generation == token.generation()
-                                && binding.lifecycle_state == WorkerLifecycleState::Ready
-                        });
-                        if matches {
-                            self.reconcile(&binding)
-                        } else {
-                            self.deactivate(&worker_id);
-                            Ok(WorkerNamedPipeReconcileOutcome::Inactive)
-                        }
-                    }
-                    Err(error) => {
+                let result = match runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms) {
+                    Some(binding) => self.reconcile_active(
+                        &worker_id,
+                        binding.process_identity().pid,
+                        binding.generation(),
+                    ),
+                    None => {
                         self.deactivate(&worker_id);
-                        Err(io::Error::other(format!(
-                            "Supervisor binding unavailable: {error:?}"
-                        )))
+                        Ok(WorkerNamedPipeReconcileOutcome::Inactive)
                     }
                 };
                 (worker_id, result)
             })
             .collect()
+    }
+
+    fn reconcile_active(
+        &mut self,
+        worker_id: &str,
+        pid: u32,
+        generation: u64,
+    ) -> io::Result<WorkerNamedPipeReconcileOutcome> {
+        let registration = self.registrations.get(worker_id).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "Worker Named Pipe registration not found")
+        })?;
+        if pid == 0 || generation == 0 {
+            self.deactivate(worker_id);
+            return Ok(WorkerNamedPipeReconcileOutcome::Inactive);
+        }
+        if let Some(current) = self.endpoints.get(worker_id) {
+            if current.pid == pid && current.generation == generation {
+                return Ok(WorkerNamedPipeReconcileOutcome::Unchanged);
+            }
+        }
+        let was_active = self.endpoints.remove(worker_id).is_some();
+        let endpoint = WorkerNamedPipeEndpoint::bind(WorkerNamedPipeConfig {
+            pipe_name: registration.pipe_name.clone(),
+            host_sid: registration.host_sid.clone(),
+            worker_sid: registration.worker_sid.clone(),
+            worker_pid: pid,
+            worker_id: worker_id.to_owned(),
+            source_id: registration.source_id.clone(),
+            station_generation: generation,
+            io_timeout: registration.io_timeout,
+        })?;
+        self.endpoints.insert(
+            worker_id.to_owned(),
+            ActiveWorkerNamedPipeEndpoint { endpoint, pid, generation },
+        );
+        Ok(if was_active {
+            WorkerNamedPipeReconcileOutcome::Rebound
+        } else {
+            WorkerNamedPipeReconcileOutcome::Bound
+        })
     }
 
     pub fn receive_and_enqueue(
