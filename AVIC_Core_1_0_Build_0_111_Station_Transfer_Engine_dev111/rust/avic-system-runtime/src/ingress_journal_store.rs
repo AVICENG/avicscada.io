@@ -463,6 +463,27 @@ mod tests {
         assert_eq!(std::fs::read(&p).unwrap(),before); std::fs::remove_dir_all(d).unwrap();
     }
     #[test]
+    fn middle_record_corruption_is_not_skipped_or_repaired() {
+        let d=dir(); let p=d.join("station.wal");
+        {
+            let (mut s,_)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap();
+            s.append(&record(1)).unwrap();
+            s.append(&record(2)).unwrap();
+        }
+        let mut bytes=std::fs::read(&p).unwrap();
+        let first_len=u32::from_be_bytes(bytes[16+INGRESS_JOURNAL_FILE_HEADER_SIZE..20+INGRESS_JOURNAL_FILE_HEADER_SIZE].try_into().unwrap()) as usize;
+        let second_start=INGRESS_JOURNAL_FILE_HEADER_SIZE+first_len;
+        let second_last=bytes.len()-1;
+        bytes[second_last]^=0x20;
+        assert!(second_start < second_last);
+        std::fs::write(&p,&bytes).unwrap();
+        let before=std::fs::read(&p).unwrap();
+        assert!(matches!(IngressJournalFileStore::open(&p,"station-a",limits()),Err(IngressJournalStoreError::CorruptRecord{..})));
+        assert_eq!(std::fs::read(&p).unwrap(),before);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
     fn station_mismatch_and_limits_are_rejected() {
         let d=dir(); let p=d.join("station.wal");
         let (s,_)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap(); drop(s);
