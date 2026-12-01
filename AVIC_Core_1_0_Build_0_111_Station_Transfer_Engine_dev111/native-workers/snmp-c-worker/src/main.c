@@ -279,10 +279,14 @@ int main(void) {
                     json_t *ack = json_pack("{s:i,s:s}",
                         "stop_version", 1, "lifecycle_attempt_id", attempt);
                     ok = ack && send_response(&w, request, "stop_ack", ack);
-                    /* send_response consumes the payload reference on success. */
                     json_decref(request);
                     return ok ? 0 : 4;
                 }
+            } else if (strcmp(kind, "shutdown") == 0) {
+                json_t *error = json_pack("{s:s,s:s}",
+                    "code", "STOP_ACK_REQUIRED",
+                    "message", "Use correlated STOP v1; shutdown is not a supported lifecycle command");
+                ok = error && send_response(&w, request, "error", error);
             }
         }
 
