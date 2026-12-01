@@ -564,6 +564,9 @@ mod tests {
     #[test]
     fn point_publication_requires_active_control_binding() {
         use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+        use crate::session_auth::{
+            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+        };
 
         let mut runtime = StationRuntime::new("station-a", 42).unwrap();
         runtime.start().unwrap();
@@ -577,6 +580,7 @@ mod tests {
             epoch: 7,
             session_id: "session-7".into(),
             control_revision: 1,
+            protocol_version: 1,
             lease_duration_ms: 1_000,
         };
         let identity = ProcessIdentity {
