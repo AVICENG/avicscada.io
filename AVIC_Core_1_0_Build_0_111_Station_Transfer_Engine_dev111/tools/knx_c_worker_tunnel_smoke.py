@@ -125,14 +125,11 @@ def main() -> int:
         "station_id": "ci-station", "driver_instance_id": "ci-knx-tunnel",
         "worker_id": str(uuid.uuid4()), "generation": 9,
     }
-    binding = {
-        "artifact_id": "ci-artifact-generation-9",
-        "session_id": str(uuid.uuid4()), "epoch": 4, "control_revision": 1,
-    }
     try:
+        # Trusted Session/Epoch/Lease binding is installed by authenticated
+        # Supervisor ↔ Station Runtime control sync, never by Worker payload.
         ready = exchange(process, 1, "initialize",
-            {"handshake_version": 1, "driver_id": "knxnet-ip",
-             "trusted_binding": binding}, scope)
+            {"handshake_version": 1, "driver_id": "knxnet-ip"}, scope)
         if ready.get("kind") != "ready":
             raise RuntimeError(f"KNX Worker did not negotiate READY: {ready!r}")
         configured = exchange(process, 2, "configure", {
