@@ -975,10 +975,22 @@ impl ManagedWorker {
         loop {
             while let Some(frame) = self.take_dispatched_frame() {
                 let envelope = IpcEnvelope::parse(&frame).map_err(SupervisorError::Ipc)?;
-                if envelope.correlation_id.as_deref() == Some(request.stop_correlation_id.as_str()) {
+                if envelope.kind == "stop_ack" {
+                    if envelope.correlation_id.as_deref() != Some(request.stop_correlation_id.as_str()) {
+                        self.restore_deferred_inbound(deferred);
+                        return Err(SupervisorError::Ipc(
+                            "uncorrelated or stale STOP_ACK received during active STOP attempt".to_owned()
+                        ));
+                    }
                     let ack = WorkerStopAck::from_envelope(&envelope);
                     self.restore_deferred_inbound(deferred);
                     return Ok(Some(ack));
+                }
+                if envelope.correlation_id.as_deref() == Some(request.stop_correlation_id.as_str()) {
+                    self.restore_deferred_inbound(deferred);
+                    return Err(SupervisorError::Ipc(
+                        "STOP response correlation matched but message kind was not stop_ack".to_owned()
+                    ));
                 }
                 deferred_bytes = deferred_bytes.saturating_add(frame.len());
                 deferred.push_back(frame);
