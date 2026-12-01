@@ -31,6 +31,27 @@ typedef struct {
 } avic_knxnetip_view;
 
 typedef struct {
+    uint8_t host_protocol;
+    uint8_t address[4];
+    uint16_t port;
+} avic_knx_hpai;
+
+typedef struct {
+    uint8_t channel_id;
+    uint8_t status;
+    avic_knx_hpai data_endpoint;
+    uint8_t connection_type;
+    uint8_t knx_layer;
+} avic_knx_connect_response;
+
+typedef struct {
+    uint8_t channel_id;
+    uint8_t sequence;
+    const uint8_t *cemi;
+    size_t cemi_length;
+} avic_knx_tunneling_view;
+
+typedef struct {
     uint8_t message_code;
     uint8_t control_1;
     uint8_t control_2;
@@ -54,6 +75,23 @@ avic_knx_status avic_knxnetip_encode(uint16_t service_type,
                                       const uint8_t *body, size_t body_length,
                                       uint8_t *output, size_t capacity,
                                       size_t *written);
+avic_knx_status avic_knx_connect_request_encode(const uint8_t local_ip[4], uint16_t local_port,
+                                                uint8_t *output, size_t capacity, size_t *written);
+avic_knx_status avic_knx_connect_response_decode(const uint8_t *datagram, size_t length,
+                                                  avic_knx_connect_response *response);
+avic_knx_status avic_knx_tunneling_decode(const uint8_t *datagram, size_t length,
+                                           avic_knx_tunneling_view *view);
+avic_knx_status avic_knx_tunneling_ack_encode(uint8_t channel_id, uint8_t sequence,
+                                               uint8_t status, uint8_t *output,
+                                               size_t capacity, size_t *written);
+avic_knx_status avic_knx_connection_state_request_encode(const uint8_t local_ip[4],
+                                                           uint16_t local_port, uint8_t channel_id,
+                                                           uint8_t *output, size_t capacity,
+                                                           size_t *written);
+avic_knx_status avic_knx_disconnect_request_encode(const uint8_t local_ip[4],
+                                                    uint16_t local_port, uint8_t channel_id,
+                                                    uint8_t *output, size_t capacity,
+                                                    size_t *written);
 avic_knx_status avic_knx_cemi_decode(const uint8_t *cemi, size_t length,
                                       avic_knx_cemi_view *view);
 avic_knx_status avic_knx_group_address_parse(uint16_t raw,
