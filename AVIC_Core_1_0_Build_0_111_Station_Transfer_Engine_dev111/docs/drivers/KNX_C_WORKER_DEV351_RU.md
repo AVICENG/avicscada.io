@@ -40,7 +40,17 @@ Created `native-workers/knx-c-worker`:
 - `CMakeLists.txt`: C11 executable/library, strict compiler warnings and sanitizer option.
 - `.github/workflows/knx-c-worker-ci.yml`: Linux + Windows UCRT64 build/test and Linux ASan/UBSan.
 
-## 4. Explicit implementation limits — do not overclaim
+## 4. Wire-format invariants covered by the C codec
+
+- KNXnet/IP tunneling connection request carries HPAI followed by CRI; connect response validates HPAI and CRD and retains the gateway-assigned individual address.
+- Tunneling Request and ACK include the 4-byte connection header with the leading structure-length byte; channel, sequence, reserved and status fields are validated at their correct offsets.
+- Connection State and Disconnect requests carry channel/reserved before HPAI.
+- APCI service extraction uses the 4-bit GroupValueRead/Response/Write service field (0/1/2), not the raw shifted APDU bits.
+- A tunnel data endpoint advertised by a gateway must resolve to the configured gateway host; endpoint redirection is rejected.
+- Duplicate incoming tunnel sequence is ACKed but never republished. Incoming telegrams arriving during keepalive are held in a bounded eight-frame queue and delivered by the next poll.
+- Outbound tunnel send primitive distinguishes ACKED, protocol NACK, local I/O error and TIMEOUT_UNCERTAIN. An ambiguous timeout fences the session and is never automatically retried; a tunneling ACK is not a physical device readback.
+
+## 5. Explicit implementation limits — do not overclaim
 
 The first executable slice is routing receive/parse only. It is not the complete KNX driver:
 - KNXnet/IP Tunneling CONNECT_REQUEST/RESPONSE, data endpoint negotiation, Tunneling Request/ACK, sequence handling and DISCONNECT are implemented in the initial transport slice; automatic reconnect, channel re-establishment and server lease recovery are not yet implemented.
@@ -54,7 +64,7 @@ The first executable slice is routing receive/parse only. It is not the complete
 
 The catalog must remain fail-closed: `runtime_start_supported=false` and `c_engine_available=false` until full Supervisor/Station Runtime IPC integration and acceptance.
 
-## 5. Required next implementation slices
+## 6. Required next implementation slices
 
 1. Complete routing telegram decode, DPT dispatch, source/quality/timestamp and bounded telemetry batching.
 2. Implement KNXnet/IP Tunneling: CONNECT_REQUEST/RESPONSE, connection state, channel ID, CRD, HPAI, sequence and ACK handling, disconnect/reconnect.
@@ -64,7 +74,7 @@ The catalog must remain fail-closed: `runtime_start_supported=false` and `c_engi
 6. Add routing/tunneling simulator tests, malformed and flood tests, duplicate/out-of-order tests, reconnect/fault injection, command uncertainty tests, Windows/Linux acceptance and soak.
 7. Enable DriverManager only after all preceding gates are green; remove legacy Python files after consumer audit.
 
-## 6. Status vocabulary
+## 7. Status vocabulary
 
 - SPECIFIED: normative scope and gates recorded.
 - IMPLEMENTED: code exists for the explicitly named slice.
