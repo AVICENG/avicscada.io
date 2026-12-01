@@ -9,6 +9,7 @@ use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
+use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
 const DOMAIN_TRANSCRIPT: &[u8] = b"AVIC/CONTROL-SESSION/V1/TRANSCRIPT";
@@ -230,10 +231,7 @@ pub fn generate_nonce() -> Result<[u8; 32], SessionAuthError> {
 }
 
 fn constant_time_eq(left: &[u8; 32], right: &[u8; 32]) -> bool {
-    left.iter()
-        .zip(right.iter())
-        .fold(0u8, |difference, (a, b)| difference | (a ^ b))
-        == 0
+    bool::from(left.ct_eq(right))
 }
 
 fn proof_for(secret: &[u8], domain: &[u8], transcript: &[u8]) -> [u8; 32] {
@@ -364,6 +362,7 @@ pub struct SessionReplayGuard {
     capacity: usize,
     order: VecDeque<[u8; 32]>,
     seen: BTreeSet<[u8; 32]>,
+    highest_epoch: u64,
 }
 
 impl SessionReplayGuard {
@@ -375,6 +374,7 @@ impl SessionReplayGuard {
             capacity,
             order: VecDeque::with_capacity(capacity),
             seen: BTreeSet::new(),
+            highest_epoch: 0,
         })
     }
 
@@ -385,6 +385,9 @@ impl SessionReplayGuard {
         runtime_nonce: &[u8; 32],
     ) -> Result<(), SessionAuthError> {
         let transcript = context.transcript(supervisor_nonce, runtime_nonce)?;
+        if context.epoch < self.highest_epoch {
+            return Err(SessionAuthError::Replay);
+        }
         let fingerprint: [u8; 32] = Sha256::digest(&transcript).into();
         if self.seen.contains(&fingerprint) {
             return Err(SessionAuthError::Replay);
@@ -396,6 +399,7 @@ impl SessionReplayGuard {
         }
         self.order.push_back(fingerprint);
         self.seen.insert(fingerprint);
+        self.highest_epoch = self.highest_epoch.max(context.epoch);
         Ok(())
     }
 }
@@ -615,5 +619,10 @@ mod tests {
             .record(&next, &supervisor_nonce, &runtime_nonce)
             .unwrap();
         assert_eq!(guard.order.len(), 1);
+        assert_eq!(
+            guard.record(&context(), &supervisor_nonce, &runtime_nonce),
+            Err(SessionAuthError::Replay),
+            "a validly authenticated session from an older Supervisor epoch must be fenced"
+        );
     }
 }
