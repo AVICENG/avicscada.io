@@ -160,7 +160,7 @@ def test_mqtt_paho_c_worker_rejects_unsupported_or_invalid_configuration(field, 
         config["bindings"][0]["qos"] = value
     else:
         config[field] = value
-    with pytest.raises(NativeWorkerError, match="MQTT C Worker accepts"):
+    with pytest.raises(NativeWorkerError, match="MQTT C Worker requires"):
         worker.start(config)
     assert worker.diagnostics()["process_alive"] is False
 
