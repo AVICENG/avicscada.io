@@ -135,19 +135,19 @@ The WAL codec is nested under `station_runtime::ingress_journal`; this is logica
 
 В `rust/avic-system-runtime/src/ingress_journal_store.rs`, подключённом только как `station_runtime::ingress_journal_store`, добавлена первая реализация file-store:
 - эксклюзивный неблокирующий lock через OS file handle;
-- Unix no-follow open, проверка owner/mode для WAL и private parent directory;
-- Windows open reparse-point handle и отказ для reparse file/directory;
-- создание Station header и durable flush заголовка с sync родительского каталога;
+- Unix: runtime-created WAL открывается через O_NOFOLLOW/O_CLOEXEC с mode 0600; проверяются owner/mode WAL и private parent directory; header sync_all и parent-directory sync_all после создания;
+- Windows: runtime открывает только уже существующий Host/installer-preprovisioned WAL через reparse-point handle; reparse file/directory отвергаются, отсутствие файла завершается fail-closed. Runtime не создаёт Windows WAL, пока directory-entry durability не подтверждена;
+- Station header записывается и sync_all выполняется до возврата успешного open; для Windows это относится только к предварительно созданной записи каталога;
 - последовательный recovery по одному ограниченному record buffer, проверка total length по полям до выделения record buffer;
 - проверка Station ID и непрерывного commit index;
 - truncate + sync только incomplete final tail; полная corruption оставляет файл неизменным и возвращает ошибку;
 - append с лимитами, write + sync_data и poison после write/flush error;
-- tests на create/append/reopen, lock contention, torn tail, complete corruption at final and middle record, incomplete initial header vs complete invalid header, Station mismatch, record-count ceiling, Unix symlink и permissive mode.
+- tests на create/append/reopen, cross-process exclusive lock, torn tail, complete corruption at final and middle record, incomplete initial header vs complete invalid header, Station mismatch, foreign-Station append rejection, record-count ceiling, Unix symlink/permissive mode и Windows refusal to runtime-create WAL.
 
 ### Оставшиеся обязательные блокеры
 
-- Точный commit ещё должен пройти Rust CI на Linux и Windows; локальная среда не используется как доказательство сборки.
-- Windows restrictive service-account ACL verification пока не реализована в runtime. Проверка reparse points не эквивалентна проверке DACL; production open на Windows нельзя считать принятым до отдельной ACL реализации и service-identity acceptance.
+- На commit b6f12aaf3e763b9f3873d1f5ade9f19a7690674a Rust Supervisor CI прошёл на Linux и Windows: formatting, tests и Clippy PASS; Worker Data Plane SDK CI PASS. AVIC Core CI оставался pending. Эти результаты относятся к указанному commit, а не к последующим изменениям.
+- Windows restrictive service-account ACL verification пока не реализована в runtime. Проверка reparse points не эквивалентна проверке DACL; Host/installer должен обеспечить durable directory-entry publication и restrictive service ACL. Production open на Windows нельзя считать принятым до отдельной ACL реализации и service-identity acceptance.
 - Нет fault-injection для short write / flush failure и подтверждения poison semantics под реальными ошибками ОС.
 - Не проверены power-loss, файловая система/диск cache guarantees и field acceptance.
 - DEV349C не публикует Point/Sequence state и не выдаёт Worker durable receipt/ACK. `VOLATILE_ACCEPTED` остаётся единственной действующей семантикой Worker Data Plane v1.0.
