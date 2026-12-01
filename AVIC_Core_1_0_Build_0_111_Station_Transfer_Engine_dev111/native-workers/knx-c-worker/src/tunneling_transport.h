@@ -22,12 +22,14 @@ typedef struct {
     uint8_t next_rx_sequence;
     int have_rx_sequence;
     int connected;
+    uint64_t last_keepalive_ms;
 } avic_knx_tunnel_transport;
 
 void avic_knx_tunnel_init(avic_knx_tunnel_transport *transport);
 int avic_knx_tunnel_open(avic_knx_tunnel_transport *transport,
                          const char *remote_ipv4, uint16_t remote_port,
                          unsigned timeout_ms);
+int avic_knx_tunnel_keepalive(avic_knx_tunnel_transport *transport, unsigned timeout_ms);
 int avic_knx_tunnel_poll(avic_knx_tunnel_transport *transport,
                          unsigned timeout_ms, avic_knx_cemi_view *cemi,
                          char source_ip[16], int *duplicate);
