@@ -409,3 +409,20 @@ Added common transport retry API for Linux UDS and Windows Named Pipe:
 The exact-frame retry is safe with the Host session receipt: a repeated accepted frame with identical Worker ID, generation, sequence, correlation ID and SHA-256 payload fingerprint receives a duplicate ACK without a second ingress enqueue. The receipt remains in-memory and covers only the last telemetry receipt; this is not durable exactly-once across Host restart.
 
 **C tests:** Linux and Windows include a dedicated retry-policy test covering transient retry, backpressure NACK retry, non-retryable NACK, peer identity failure, max-attempt limit and byte-for-byte frame preservation.
+
+
+## Требования ADR 30.11.2026 — эксплуатационная детализация
+
+### KNX/Python exception
+KNX не использует C SDK и не входит в C Worker lifecycle. Python DriverManager остаётся единственным process owner KNX, но передаёт telemetry в Station Runtime только через асинхронный bounded IPC ingress. Receive loop не блокируется Point Runtime/FBD; queue item/byte/rate limits, deadline, backpressure, overflow diagnostics, Generation/sequence/source/quality validation обязательны. GIL/GC pause, flood, xknx reconnect и зависание не должны задерживать FBD или соседние Worker lanes. Прямой in-process вызов `core.point_runtime` — только legacy до завершения миграции.
+
+### Fencing
+Каждый frame/session обязан быть связан с Station ID, Worker ID, Driver Instance, OS process identity, Artifact ID, Generation, monotonic Epoch, session ID и sequence. PID без process identity + epoch недостаточен. Station Runtime отклоняет stale session/generation/epoch. При restart/takeover сначала отзывается authority старой session и завершается старый process tree, затем разрешается новая session. Для команд действуют Command Engine lease/epoch/deadline и запрет автоматического replay при неизвестном исходе. Устройство без remote fencing support может исполнить уже отправленный пакет; в таком случае обязательны transport close, OUTCOME_UNKNOWN, независимый physical readback и reconciliation. Абсолютная защита от уже отправленного пакета не заявляется.
+
+### Бинарный bounded hot path
+JSON/text serialization запрещены на высокочастотном Data Plane. Wire contract — бинарный, версионированный, ABI-independent, с explicit endian, fixed header, строгими length/reserved checks и bounded payload. Linux UDS и Windows Named Pipes — локальные transport adapters; Shared Memory/ring buffer допустим только после доказательства atomics/memory ordering, ownership, ACL, crash recovery и backpressure. Zero-copy/FlatBuffers — только после benchmark; не считается уже реализованным. Per-Worker lanes + Station ceiling + fairness обязательны.
+
+### FBD state migration
+Artifact manifest должен содержать stable Block ID, block type, runtime/state-schema version и явную policy PRESERVE_COMPATIBLE / MIGRATE / RESET_DECLARED. Activation переносит snapshot на commit barrier только по совместимой схеме или детерминированному мигратору. Таймеры, интеграторы, PID, latch и edge-trigger не сбрасываются и не переносятся молча. Если обязательная миграция невозможна — activate отклоняется, активная Generation сохраняется. Rollback не переигрывает физические команды/side effects.
+
+Эти требования являются acceptance gates для production. Наличие framing/codec/transport slice не доказывает, что все они реализованы.
