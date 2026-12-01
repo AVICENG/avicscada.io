@@ -69,6 +69,7 @@ jobs:
           knx_codec = (knx_worker_root / "src/knxnetip_codec.c").read_text(encoding="utf-8")
           knx_tunnel = (knx_worker_root / "src/tunneling_transport.c").read_text(encoding="utf-8")
           knx_cmake = (knx_worker_root / "CMakeLists.txt").read_text(encoding="utf-8")
+          knx_worker_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/knx_c_worker_smoke.py").read_text(encoding="utf-8")
           knx_required_markers = [
               "Supervisor READY v1",
               'strcmp(driver_id, "knxnet-ip")',
@@ -100,7 +101,6 @@ jobs:
               "worker->epoch",
               "worker->control_revision",
               "scope_matches",
-              "verify_scope_fencing",
               "AVIC_KNXNETIP_HEADER_SIZE",
               "avic_knx_cemi_decode",
               "avic_knx_dpt9_decode",
@@ -110,6 +110,9 @@ jobs:
           if missing_knx_markers:
               print("KNX C Worker is missing required protocol/ownership markers:")
               print("\\n".join(f"- {item}" for item in missing_knx_markers))
+              sys.exit(1)
+          if "verify_scope_fencing" not in knx_worker_smoke:
+              print("KNX C Worker smoke suite is missing stale-scope fencing acceptance coverage")
               sys.exit(1)
           required_runtime_markers = [
               "Дата утверждения: 30.11.2026",
