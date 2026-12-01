@@ -47,16 +47,23 @@ pub fn build_stop_request(
         return Err("STOP message and lifecycle attempt IDs must be UUIDs".to_owned());
     }
     let envelope = serde_json::json!({
-        "contract": "avic.driver.ipc", "version": 1,
-        "message_id": message_id, "kind": "stop",
+        "contract": "avic.driver.ipc",
+        "version": 1,
+        "message_id": message_id,
+        "kind": "stop",
         "installation_id": scope.installation_id,
-        "project_id": scope.project_id, "station_id": scope.station_id,
+        "project_id": scope.project_id,
+        "station_id": scope.station_id,
         "driver_instance_id": scope.driver_instance_id,
         "worker_id": scope.worker_id,
-        "generation": generation, "sequence": sequence,
-        "sent_at": sent_at, "correlation_id": null,
-        "payload": {"stop_version": WORKER_STOP_PROTOCOL_VERSION,
-                    "lifecycle_attempt_id": lifecycle_attempt_id}
+        "generation": generation,
+        "sequence": sequence,
+        "sent_at": sent_at,
+        "correlation_id": null,
+        "payload": {
+            "stop_version": WORKER_STOP_PROTOCOL_VERSION,
+            "lifecycle_attempt_id": lifecycle_attempt_id,
+        }
     });
     let body = serde_json::to_vec(&envelope)
         .map_err(|error| format!("STOP request serialization failed: {error}"))?;
@@ -65,7 +72,8 @@ pub fn build_stop_request(
         return Err("constructed STOP request violates request envelope semantics".to_owned());
     }
     let expectation = StopAckExpectation {
-        worker_id: scope.worker_id.clone(), generation,
+        worker_id: scope.worker_id.clone(),
+        generation,
         // IPC correlation points to the request message_id; the lifecycle
         // attempt is independently bound in the STOP_ACK payload.
         correlation_id: message_id.to_owned(),
@@ -93,12 +101,18 @@ impl StopAckExpectation {
         if !is_uuid(&self.lifecycle_attempt_id) {
             return Err("STOP lifecycle attempt identity must be a UUID".to_owned());
         }
-        let payload = envelope.payload.as_object()
+        let payload = envelope
+            .payload
+            .as_object()
             .ok_or_else(|| "STOP_ACK payload must be an object".to_owned())?;
         if payload.len() != 2
-            || payload.get("stop_version").and_then(serde_json::Value::as_u64)
+            || payload
+                .get("stop_version")
+                .and_then(serde_json::Value::as_u64)
                 != Some(WORKER_STOP_PROTOCOL_VERSION)
-            || payload.get("lifecycle_attempt_id").and_then(serde_json::Value::as_str)
+            || payload
+                .get("lifecycle_attempt_id")
+                .and_then(serde_json::Value::as_str)
                 != Some(self.lifecycle_attempt_id.as_str())
         {
             return Err("STOP_ACK version or lifecycle attempt mismatch".to_owned());
