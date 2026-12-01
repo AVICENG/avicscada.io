@@ -2000,31 +2000,38 @@ impl WorkerSupervisor {
         &mut self,
         id: &str,
     ) -> Result<bool, SupervisorError> {
-        if let Some(quarantine) = self.quarantined_spawns.get_mut(id) {
-            if quarantine.worker_id != id {
-                return Err(SupervisorError::Ipc(
-                    "startup quarantine Worker ID mismatch".to_owned(),
-                ));
-            }
-            if quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT)? {
-                self.quarantined_spawns.remove(id);
-                return Ok(true);
-            }
-            return Ok(false);
-        }
-        if let Some(worker) = self.workers.get_mut(id) {
-            if let Some(quarantine) = worker.pending_spawn_quarantine.as_mut() {
+        let initial_cleanup_complete = match self.quarantined_spawns.get_mut(id) {
+            Some(quarantine) => {
                 if quarantine.worker_id != id {
                     return Err(SupervisorError::Ipc(
-                        "restart quarantine Worker ID mismatch".to_owned(),
+                        "startup quarantine Worker ID mismatch".to_owned(),
                     ));
                 }
-                if quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT)? {
-                    worker.pending_spawn_quarantine.take();
-                    return Ok(true);
+                quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT)?
+            }
+            None => true,
+        };
+        if !initial_cleanup_complete {
+            return Ok(false);
+        }
+        self.quarantined_spawns.remove(id);
+
+        if let Some(worker) = self.workers.get_mut(id) {
+            let restart_cleanup_complete = match worker.pending_spawn_quarantine.as_mut() {
+                Some(quarantine) => {
+                    if quarantine.worker_id != id {
+                        return Err(SupervisorError::Ipc(
+                            "restart quarantine Worker ID mismatch".to_owned(),
+                        ));
+                    }
+                    quarantine.try_cleanup(DEFAULT_STOP_REAP_TIMEOUT)?
                 }
+                None => true,
+            };
+            if !restart_cleanup_complete {
                 return Ok(false);
             }
+            worker.pending_spawn_quarantine.take();
         }
         Ok(true)
     }
