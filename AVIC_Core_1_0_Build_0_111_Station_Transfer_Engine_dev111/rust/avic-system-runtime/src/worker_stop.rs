@@ -203,6 +203,9 @@ mod tests {
             build_stop_request(&scope, 1, 0, valid, valid, "2026-12-01T12:00:00Z").is_err()
         );
         assert!(
+            build_stop_request(&scope, 1, 1, valid, valid, "2026-12-01T12:00:00Z").is_err()
+        );
+        assert!(
             build_stop_request(&scope, 1, 1, "bad-id", valid, "2026-12-01T12:00:00Z").is_err()
         );
         assert!(
