@@ -160,6 +160,17 @@ static int valid_uuid(const char *value)
     }
     return 1;
 }
+static int valid_stop_payload(json_t *payload, const char **attempt)
+{
+    json_t *version = json_object_get(payload, "stop_version");
+    json_t *id = json_object_get(payload, "lifecycle_attempt_id");
+    if (!json_is_object(payload) || json_object_size(payload) != 2 ||
+        !json_is_integer(version) || json_integer_value(version) != 1 ||
+        !json_is_string(id) || !valid_uuid(json_string_value(id))) return 0;
+    *attempt = json_string_value(id);
+    return 1;
+}
+
 static int copy_scope(worker_t *worker, json_t *request)
 {
     json_int_t generation, epoch, control_revision;
@@ -643,8 +654,13 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
             "configured", worker->configured, "tunneling_supported", 1,
             "mode", worker->mode[0] == 0 ? "unconfigured" : worker->mode);
     } else if (strcmp(kind, "stop") == 0) {
-        stop_socket(worker); reply_kind = "status";
-        reply_payload = json_pack("{s:s}", "state", "STOPPED");
+        const char *attempt = NULL;
+        if (!valid_stop_payload(payload, &attempt)) return 0;
+        stop_socket(worker);
+        reply_kind = "stop_ack";
+        reply_payload = json_pack("{s:i,s:s}", "stop_version", 1,
+                                  "lifecycle_attempt_id", attempt);
+        *exit_after = 1;
     } else if (strcmp(kind, "shutdown") == 0) {
         stop_socket(worker); *exit_after = 1; reply_kind = "status";
         reply_payload = json_pack("{s:s,s:b}", "state", "STOPPED", "shutdown", 1);    } else if (strcmp(kind, "write") == 0 || strcmp(kind, "write_group") == 0) {
