@@ -1411,8 +1411,10 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Some(pipe) => pipe,
         None => {
             return Err(abort_spawned_child(
+                &spec.id,
                 child,
                 containment,
+                Vec::new(),
                 "worker stdin pipe was not created",
             ))
         }
@@ -1421,8 +1423,10 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Some(pipe) => pipe,
         None => {
             return Err(abort_spawned_child(
+                &spec.id,
                 child,
                 containment,
+                Vec::new(),
                 "worker stdout pipe was not created",
             ))
         }
@@ -1431,8 +1435,10 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Some(pipe) => pipe,
         None => {
             return Err(abort_spawned_child(
+                &spec.id,
                 child,
                 containment,
+                Vec::new(),
                 "worker stderr pipe was not created",
             ))
         }
@@ -1468,8 +1474,10 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Ok(handle) => handle,
         Err(error) => {
             return Err(abort_spawned_child(
+                &spec.id,
                 child,
                 containment,
+                Vec::new(),
                 &format!("stdin writer spawn failed: {error}"),
             ))
         }
@@ -1508,14 +1516,13 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Ok(handle) => handle,
         Err(error) => {
             drop(outbound_sender);
-            let mut child = child;
-            let _ = containment.terminate(&mut child);
-            drop(containment);
-            let _ = child.wait();
-            let _ = writer.join();
-            return Err(SupervisorError::Ipc(format!(
-                "stdout reader spawn failed: {error}"
-            )));
+            return Err(abort_spawned_child(
+                &spec.id,
+                child,
+                containment,
+                vec![writer],
+                &format!("stdout reader spawn failed: {error}"),
+            ));
         }
     };
 
@@ -1547,15 +1554,13 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Err(error) => {
             drop(outbound_sender);
             drop(receiver);
-            let mut child = child;
-            let _ = containment.terminate(&mut child);
-            drop(containment);
-            let _ = child.wait();
-            let _ = writer.join();
-            let _ = stdout_reader.join();
-            return Err(SupervisorError::Ipc(format!(
-                "stderr drainer spawn failed: {error}"
-            )));
+            return Err(abort_spawned_child(
+                &spec.id,
+                child,
+                containment,
+                vec![writer, stdout_reader],
+                &format!("stderr drainer spawn failed: {error}"),
+            ));
         }
     };
     Ok(SpawnedWorkerIo {
@@ -2719,7 +2724,7 @@ impl WorkerSupervisor {
                 Some(spawn) => spawn.retry_cleanup_until(deadline),
                 None => continue,
             };
-            if matches!(result, Ok(true)) {
+            if matches!(&result, Ok(true)) {
                 self.quarantined_spawns.remove(&id);
             }
             results.push((id, result));
