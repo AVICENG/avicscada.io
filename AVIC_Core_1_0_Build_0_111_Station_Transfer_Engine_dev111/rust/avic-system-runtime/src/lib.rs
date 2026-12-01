@@ -1052,7 +1052,12 @@ impl ManagedWorker {
         self.close_io_threads()?;
         self.stopped = true;
         self.last_stop_outcome = Some(outcome);
-        self.transition_to(WorkerLifecycleState::Stopped)?;
+        let terminal_state = if outcome == WorkerStopOutcome::ForcedOnProtocolViolation {
+            WorkerLifecycleState::Quarantined
+        } else {
+            WorkerLifecycleState::Stopped
+        };
+        self.transition_to(terminal_state)?;
         Ok(())
     }
 
