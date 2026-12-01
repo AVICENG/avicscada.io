@@ -395,6 +395,18 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> { Ok(()) }
     }
 
+    struct FixedConnector(Vec<u8>);
+
+    impl SupervisorEpochRpcConnector for FixedConnector {
+        fn connect_authenticated(
+            &self,
+            _deadline: Instant,
+            _request_id: &str,
+        ) -> io::Result<Box<dyn EpochRpcStream>> {
+            Ok(Box::new(ResponseStream(Cursor::new(self.0.clone()))))
+        }
+    }
+
     struct TestConnector {
         epoch: u64,
         calls: AtomicUsize,
@@ -431,6 +443,68 @@ mod tests {
         let zero = TestConnector { epoch: 0, calls: AtomicUsize::new(0) };
         let source = SupervisorEpochRpcSource::new(zero, Duration::from_secs(1)).unwrap();
         assert_eq!(source.current_epoch().unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn epoch_rpc_rejects_wrong_correlation_and_malformed_owner_responses() {
+        let wrong = serde_json::to_vec(&json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_VERSION,
+            "request_id": "not-the-request",
+            "ok": true,
+            "result": {"epoch": 7}
+        })).unwrap();
+        let mut framed = Vec::new();
+        write_host_control_frame(&mut framed, &wrong).unwrap();
+        let source = SupervisorEpochRpcSource::new(
+            FixedConnector(framed),
+            Duration::from_secs(1),
+        ).unwrap();
+        assert_eq!(
+            source.current_epoch().unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+
+        let mut malformed = Vec::new();
+        write_host_control_frame(&mut malformed, b"not-json").unwrap();
+        let source = SupervisorEpochRpcSource::new(
+            FixedConnector(malformed),
+            Duration::from_secs(1),
+        ).unwrap();
+        assert_eq!(
+            source.current_epoch().unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn epoch_rpc_rejects_owner_error_and_unexpected_eof() {
+        let denied = serde_json::to_vec(&json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_VERSION,
+            "request_id": "ignored-by-this-fault-fixture",
+            "ok": false,
+            "error": {"code": "supervisor_epoch_unavailable"}
+        })).unwrap();
+        let mut framed = Vec::new();
+        write_host_control_frame(&mut framed, &denied).unwrap();
+        let source = SupervisorEpochRpcSource::new(
+            FixedConnector(framed),
+            Duration::from_secs(1),
+        ).unwrap();
+        assert_eq!(
+            source.current_epoch().unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+
+        let source = SupervisorEpochRpcSource::new(
+            FixedConnector(Vec::new()),
+            Duration::from_secs(1),
+        ).unwrap();
+        assert_eq!(
+            source.current_epoch().unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
     }
 
     #[cfg(target_os = "linux")]
