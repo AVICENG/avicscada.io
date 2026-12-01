@@ -643,6 +643,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
     fn open_store(
         path: &Path,
         station_id: &str,
