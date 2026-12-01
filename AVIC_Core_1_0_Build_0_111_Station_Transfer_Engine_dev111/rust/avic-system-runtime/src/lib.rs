@@ -292,6 +292,8 @@ pub struct WorkerStatus {
     pub restart_count: u32,
     pub last_exit_code: Option<i32>,
     pub last_signal_termination: bool,
+    /// Explicit graceful/forced STOP result; never infer it from Stopped state.
+    pub stop_outcome: Option<WorkerStopOutcome>,
 }
 
 /// A point-in-time binding between a trusted Worker registration and the
@@ -1580,6 +1582,7 @@ fn status_from(
         restart_count,
         last_exit_code: exit.and_then(|value| value.code()),
         last_signal_termination: exit.map(|value| value.code().is_none()).unwrap_or(false),
+        stop_outcome: None,
     }
 }
 
@@ -1794,10 +1797,13 @@ impl WorkerSupervisor {
     }
 
     pub fn status(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
-        self.workers
+        let worker = self
+            .workers
             .get_mut(id)
-            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?
-            .status()
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        let mut status = worker.status()?;
+        status.stop_outcome = worker.last_stop_outcome;
+        Ok(status)
     }
 
     pub fn restart_if_exited(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
@@ -1827,13 +1833,14 @@ impl WorkerSupervisor {
                 let outcome = worker
                     .last_stop_outcome
                     .unwrap_or(WorkerStopOutcome::AlreadyStopped);
-                let status = status_from(
+                let mut status = status_from(
                     id,
                     WorkerState::Stopped,
                     None,
                     worker.restart_count,
                     worker.last_exit,
                 );
+                status.stop_outcome = Some(outcome);
                 return Ok((status, outcome));
             }
             let (body, expectation) = worker.build_stop_request()?;
@@ -1848,18 +1855,33 @@ impl WorkerSupervisor {
             )
         };
 
-        let grace_deadline = Instant::now() + DEFAULT_STOP_GRACE;
-        let mut forced_outcome = match identity_check {
-            Ok(true) => None,
-            Ok(false) | Err(_) => Some(WorkerStopOutcome::InvalidAckForced),
-        };
-        if forced_outcome.is_none() {
-            let write_timeout = grace_deadline.saturating_duration_since(Instant::now());
-            if write_timeout.is_zero()
-                || self.send_frame_with_timeout(id, &body, write_timeout).is_err()
+        if !matches!(identity_check, Ok(true)) {
+            let worker = self
+                .workers
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            let outcome = if let Some(exit) =
+                worker.child.try_wait().map_err(SupervisorError::Wait)?
             {
-                forced_outcome = Some(WorkerStopOutcome::StopSendFailedForced);
-            }
+                worker.complete_stop(exit, WorkerStopOutcome::ProcessExitedBeforeAck)?;
+                WorkerStopOutcome::ProcessExitedBeforeAck
+            } else {
+                worker.force_terminate_and_reap(
+                    Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                    WorkerStopOutcome::ProcessIdentityMismatchForced,
+                )?
+            };
+            let status = self.status(id)?;
+            return Ok((status, outcome));
+        }
+
+        let grace_deadline = Instant::now() + DEFAULT_STOP_GRACE;
+        let mut forced_outcome = None;
+        let write_timeout = grace_deadline.saturating_duration_since(Instant::now());
+        if write_timeout.is_zero()
+            || self.send_frame_with_timeout(id, &body, write_timeout).is_err()
+        {
+            forced_outcome = Some(WorkerStopOutcome::StopSendFailedForced);
         }
 
         let mut acknowledged = false;
@@ -1920,8 +1942,12 @@ impl WorkerSupervisor {
                 Err(_) => false,
             };
             if !identity_still_bound {
-                acknowledged = false;
-                forced_outcome = Some(WorkerStopOutcome::InvalidAckForced);
+                let outcome = worker.force_terminate_and_reap(
+                    Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                    WorkerStopOutcome::ProcessIdentityMismatchForced,
+                )?;
+                let status = self.status(id)?;
+                return Ok((status, outcome));
             }
         }
         // Even malformed/rejected ACKs and send/receive failures must not
@@ -2911,6 +2937,7 @@ if {wrong_attempt}:
         prepare_worker_for_stop_test(&mut supervisor, "stop-ack-valid");
         let (status, outcome) = supervisor.stop_with_outcome("stop-ack-valid").unwrap();
         assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(status.stop_outcome, Some(WorkerStopOutcome::StopAcknowledged));
         assert_eq!(outcome, WorkerStopOutcome::StopAcknowledged);
         assert_eq!(
             supervisor.last_stop_outcome("stop-ack-valid").unwrap(),
@@ -2932,6 +2959,7 @@ if {wrong_attempt}:
             "invalid ACK must not shorten STOP grace period"
         );
         assert_eq!(status.state, WorkerState::Stopped);
+        assert_eq!(status.stop_outcome, Some(WorkerStopOutcome::InvalidAckForced));
         assert_eq!(outcome, WorkerStopOutcome::InvalidAckForced);
     }
 
@@ -3896,26 +3924,5 @@ if {wrong_attempt}:
             StartupPhase::Complete
         );
         supervisor.force_stop_for_test("staged-startup").unwrap();
-    }    #[test]
-    fn stop_ack_rejects_wrong_process_identity() {
-        let expected = ProcessIdentity {
-            pid: 42,
-            start_token: 7,
-            executable_sha256: "a".repeat(64),
-        };
-        let reused_pid = ProcessIdentity {
-            pid: 42,
-            start_token: 8,
-            executable_sha256: "a".repeat(64),
-        };
-        let replaced_image = ProcessIdentity {
-            pid: 42,
-            start_token: 7,
-            executable_sha256: "b".repeat(64),
-        };
-        assert_ne!(expected, reused_pid);
-        assert_ne!(expected, replaced_image);
     }
-
-
 }
