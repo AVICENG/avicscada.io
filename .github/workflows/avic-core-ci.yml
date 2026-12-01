@@ -579,7 +579,8 @@ jobs:
           AVIC_MQTT_C_BROKER_TEST: "1"
         run: |
           $mosquittoDir = Join-Path $env:ProgramFiles "mosquitto"
-          $env:PATH = "$mosquittoDir;$env:PATH"
+          $opensslBin = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed/x64-windows/bin"
+          $env:PATH = "$opensslBin;$mosquittoDir;$env:PATH"
           python -m pytest -q tests/test_mqtt_c_worker_dev267.py
           if ($LASTEXITCODE -ne 0) { throw "MQTT C Worker TLS acceptance failed with exit code $LASTEXITCODE" }
 
