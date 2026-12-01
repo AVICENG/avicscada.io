@@ -1133,16 +1133,19 @@ mod tests {
             Duration::from_secs(2),
         )
         .unwrap();
-        let send = |socket: PathBuf| {
+        let send = |socket: PathBuf, correlation_id: u64| {
             thread::spawn(move || {
+                let mut bytes = frame("bacnet-a");
+                bytes[100..108].copy_from_slice(&correlation_id.to_be_bytes());
                 let mut stream = UnixStream::connect(socket).unwrap();
                 use std::io::Write;
-                stream.write_all(&frame("bacnet-a")).unwrap();
+                stream.write_all(&bytes).unwrap();
             })
         };
-        send(path.clone()).join().unwrap();
+        send(path.clone(), 1).join().unwrap();
         assert!(endpoint.receive_one().is_ok());
-        send(path.clone()).join().unwrap();
+        // Same frame sequence with a different correlation is not an exact retry.
+        send(path.clone(), 2).join().unwrap();
         assert!(matches!(
             endpoint.receive_one(),
             Err(WorkerUdsError::Session(
