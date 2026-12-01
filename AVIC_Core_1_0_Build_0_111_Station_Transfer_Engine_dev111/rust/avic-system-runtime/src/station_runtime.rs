@@ -1407,6 +1407,7 @@ mod tests {
             context,
             &[0x11; 32],
             &[0x22; 32],
+            crate::session_auth::SessionTransport::LinuxUds,
         )
         .unwrap()
     }
@@ -1479,6 +1480,7 @@ mod tests {
             &context,
             &[0x51; 32],
             &[0x62; 32],
+            crate::session_auth::SessionTransport::LinuxUds,
         ).unwrap();
         assert_eq!(
             runtime.register_control_session_key(wrong_key_id, &context, [0x33; 32]),
@@ -1491,6 +1493,7 @@ mod tests {
             &context,
             &[0x31; 32],
             &[0x42; 32],
+            crate::session_auth::SessionTransport::LinuxUds,
         ).unwrap();
         runtime
             .register_control_session_key(replacement_key, &context, [0x33; 32])
