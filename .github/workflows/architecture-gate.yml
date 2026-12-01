@@ -53,7 +53,7 @@ jobs:
               "VOLATILE_ACCEPTED",
               "OUTCOME_UNKNOWN",
               "Python protocol adapters, Python Adapter Host и Python subprocess runner в production",
-              "Rust Supervisor owns its OS process lifecycle",
+              "Rust Supervisor является единственным владельцем OS lifecycle",
               "monotonic Station/Worker Epoch",
               "Linux UDS",
               "Windows Named Pipes",
@@ -90,7 +90,7 @@ jobs:
               "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
               "KNX — C Worker, только KNXnet/IP",
               "Python protocol adapters, Python Adapter Host и Python subprocess runner в production",
-              "Rust Supervisor — единственный владелец запуска",
+              "Rust Supervisor является единственным владельцем их OS lifecycle",
           ]
           missing_policy = [marker for marker in runtime_policy_markers if marker not in runtime_adr]
 
