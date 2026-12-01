@@ -39,6 +39,13 @@ pub enum SourceTimestampQuality {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceTimestampBasis {
+    UtcUnixEpochNanoseconds,
+    Unknown,
+    NotProvided,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FreshnessState {
     NotApplicable,
     Fresh,
@@ -88,7 +95,10 @@ pub struct WorkerSampleV2 {
     pub source_quality: SourceQuality,
     pub source_status: Option<SourceStatus>,
     pub source_timestamp_ns: Option<u64>,
+    pub source_timestamp_basis: SourceTimestampBasis,
+    pub source_timestamp_precision_ns: Option<u64>,
     pub source_timestamp_quality: SourceTimestampQuality,
+    pub native_source_sequence: Option<u64>,
     pub source_id: String,
     pub generation: u64,
     pub point_sequence: u64,
@@ -102,6 +112,7 @@ pub enum WorkerSampleV2Error {
     InvalidSourceId,
     InvalidGeneration,
     InvalidPointSequence,
+    InvalidNativeSourceSequence,
     InvalidSourceStatus,
     TimestampQualityMismatch,
 }
@@ -116,7 +127,10 @@ pub struct CanonicalPointValueV2 {
     pub effective_quality: EffectiveQuality,
     pub source_status: Option<SourceStatus>,
     pub source_timestamp_ns: Option<u64>,
+    pub source_timestamp_basis: SourceTimestampBasis,
+    pub source_timestamp_precision_ns: Option<u64>,
     pub source_timestamp_quality: SourceTimestampQuality,
+    pub native_source_sequence: Option<u64>,
     pub receive_timestamp_ns: u64,
     pub server_timestamp_ns: u64,
     pub last_valid_receive_timestamp_ns: Option<u64>,
@@ -165,15 +179,31 @@ fn valid_status(status: &SourceStatus) -> bool {
         && valid_identifier(&status.code, MAX_STATUS_CODE_BYTES)
 }
 
-fn timestamp_quality_matches(
+fn timestamp_metadata_matches(
     timestamp: Option<u64>,
+    basis: SourceTimestampBasis,
+    precision_ns: Option<u64>,
     quality: SourceTimestampQuality,
 ) -> bool {
-    match (timestamp, quality) {
-        (Some(_), SourceTimestampQuality::Valid)
-        | (Some(_), SourceTimestampQuality::Invalid)
-        | (Some(_), SourceTimestampQuality::Untrusted)
-        | (None, SourceTimestampQuality::Missing) => true,
+    match (timestamp, basis, precision_ns, quality) {
+        (
+            Some(_),
+            SourceTimestampBasis::UtcUnixEpochNanoseconds,
+            Some(precision),
+            SourceTimestampQuality::Valid,
+        ) if precision > 0 => true,
+        (
+            Some(_),
+            SourceTimestampBasis::Unknown | SourceTimestampBasis::UtcUnixEpochNanoseconds,
+            precision,
+            SourceTimestampQuality::Invalid | SourceTimestampQuality::Untrusted,
+        ) => precision.is_none_or(|value| value > 0),
+        (
+            None,
+            SourceTimestampBasis::NotProvided,
+            None,
+            SourceTimestampQuality::Missing,
+        ) => true,
         _ => false,
     }
 }
@@ -200,8 +230,10 @@ impl WorkerSampleV2 {
         if self.source_status.as_ref().is_some_and(|status| !valid_status(status)) {
             return Err(WorkerSampleV2Error::InvalidSourceStatus);
         }
-        if !timestamp_quality_matches(
+        if !timestamp_metadata_matches(
             self.source_timestamp_ns,
+            self.source_timestamp_basis,
+            self.source_timestamp_precision_ns,
             self.source_timestamp_quality,
         ) {
             return Err(WorkerSampleV2Error::TimestampQualityMismatch);
@@ -293,7 +325,10 @@ mod tests {
             source_quality: SourceQuality::Good,
             source_status: None,
             source_timestamp_ns: Some(100),
+            source_timestamp_basis: SourceTimestampBasis::UtcUnixEpochNanoseconds,
+            source_timestamp_precision_ns: Some(1_000_000),
             source_timestamp_quality: SourceTimestampQuality::Valid,
+            native_source_sequence: Some(9001),
             source_id: "worker:ahu-01".to_owned(),
             generation: 7,
             point_sequence: 42,
@@ -309,7 +344,10 @@ mod tests {
             effective_quality: EffectiveQuality::Good,
             source_status: None,
             source_timestamp_ns: Some(100),
+            source_timestamp_basis: SourceTimestampBasis::UtcUnixEpochNanoseconds,
+            source_timestamp_precision_ns: Some(1_000_000),
             source_timestamp_quality: SourceTimestampQuality::Valid,
+            native_source_sequence: Some(9001),
             receive_timestamp_ns: 110,
             server_timestamp_ns: 111,
             last_valid_receive_timestamp_ns: Some(110),
@@ -368,6 +406,20 @@ mod tests {
         assert_eq!(
             value.validate(),
             Err(WorkerSampleV2Error::TimestampQualityMismatch)
+        );
+        value.source_timestamp_basis = SourceTimestampBasis::NotProvided;
+        value.source_timestamp_precision_ns = None;
+        value.source_timestamp_quality = SourceTimestampQuality::Missing;
+        assert_eq!(value.validate(), Ok(()));
+    }
+
+    #[test]
+    fn worker_sample_rejects_zero_native_source_sequence() {
+        let mut value = sample();
+        value.native_source_sequence = Some(0);
+        assert_eq!(
+            value.validate(),
+            Err(WorkerSampleV2Error::InvalidNativeSourceSequence)
         );
     }
 
