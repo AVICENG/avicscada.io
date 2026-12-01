@@ -81,3 +81,18 @@ Added `avic_snmp_request_id_pool`, a fixed-capacity (256 active IDs) allocator o
 ## DEV365 — bounded retry planner
 
 Added a pure retry planner with `max_attempts` (1–10), base delay, capped exponential delay, bounded caller-supplied jitter and an absolute monotonic deadline. It does not sleep, create timers, generate randomness, or retry errors by itself: the future single-owner transport task must classify a failure as retryable, obtain jitter from the approved RNG, schedule the returned delay and enforce the same overall request deadline. If the computed delay would reach or cross the deadline, the planner refuses the retry. The planner is deliberately not connected to the current synchronous UDP primitive or Worker control loop. A generic UDP `IO_ERROR` must not automatically be considered retryable until platform error classification is made explicit.
+
+
+## DEV366 — bounded poll admission queue (не transport task)
+
+Добавлен отдельный C11 модуль `avic_snmp_poll_queue`:
+- фиксированная очередь на 64 запроса; никаких динамических аллокаций, диска, WAL или spool;
+- FIFO, явные FULL / EMPTY / duplicate operation ID и строгая проверка host/profile, порта, timeout и OID;
+- запрос хранит только `credential_profile` reference. Community/auth/privacy secret bytes, ключи и connection strings в структуре отсутствуют;
+- каждый элемент привязан к Generation + Epoch. Устаревшая пара отвергается;
+- STOP/revoke закрывает admission и очищает только ещё не начатые элементы; повторное открытие требует строго возрастающих Generation и Epoch;
+- API single-owner; физический transport task, in-flight cancellation и STOP/ACK ещё не подключены.
+
+Текущий Python SecretStore не предоставляет native credential broker. Поэтому DEV366 не реализует получение community/v3 secrets, не помещает секреты в обычный IPC/configuration и не подключает очередь к `main.c` или UDP polling. До запуска polling требуется отдельный аутентифицированный, scoped, short-lived credential broker/session contract, согласованный с Rust Supervisor; Worker не получает доступ к SecretStore-файлам или Core DB.
+
+**Проверки:** добавлен CTest `snmp-bounded-poll-queue` для FIFO, duplicate IDs, capacity, cancellation, reactivation, stale generation/epoch и timeout validation. CI/Architecture Gate должны подтвердить компиляцию на Windows/Linux; до этого статус IMPLEMENTED / CI-PENDING, не TESTED / ACCEPTED.
