@@ -849,6 +849,25 @@ mod tests {
     }
 
     #[test]
+    fn issued_ingress_binding_is_rechecked_for_lease_expiry_and_revoke() {
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+        let binding = runtime
+            .active_worker_ingress_binding("bacnet", 101)
+            .expect("active binding required");
+
+        assert!(runtime.validate_worker_ingress_binding(&binding, 101));
+        assert!(!runtime.validate_worker_ingress_binding(&binding, 1_100));
+
+        runtime.control_bindings_mut().revoke("session-7").unwrap();
+        assert!(
+            !runtime.validate_worker_ingress_binding(&binding, 1_101),
+            "a token issued before revoke must not authorize later frames"
+        );
+    }
+
+    #[test]
     fn bound_telemetry_is_published_only_for_active_matching_session() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         hub.register_worker(approval("bacnet"), "bacnet").unwrap();
