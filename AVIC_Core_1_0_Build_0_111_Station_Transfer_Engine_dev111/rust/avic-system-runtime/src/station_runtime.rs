@@ -336,6 +336,42 @@ impl StationRuntime {
         TrustedWorkerIngressBinding::from_active_snapshot(&binding, now_monotonic_ms)
     }
 
+    /// Revalidate an opaque ingress binding at the transport admission point.
+    /// This checks the current Runtime registry, exact process identity, Station
+    /// Generation and live lease; a previously issued token is never sufficient
+    /// authority on its own.
+    pub fn validate_worker_ingress_binding(
+        &mut self,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+    ) -> bool {
+        if self.state != StationRuntimeState::Running
+            || binding.generation() != self.generation
+        {
+            return false;
+        }
+        let Some(snapshot) = self.control_bindings.snapshot(binding.session_id()) else {
+            return false;
+        };
+        if snapshot.state != crate::control_sync::BindingState::Active
+            || snapshot.descriptor.station_id != self.station_id
+            || snapshot.descriptor.worker_id != binding.worker_id()
+            || snapshot.descriptor.generation != binding.generation()
+            || snapshot.descriptor.epoch != binding.epoch()
+            || snapshot.process_identity.as_ref() != Some(binding.process_identity())
+            || snapshot.authenticated_key_id.is_none()
+        {
+            return false;
+        }
+        self.control_bindings.admits(
+            binding.session_id(),
+            binding.worker_id(),
+            binding.generation(),
+            binding.epoch(),
+            now_monotonic_ms,
+        )
+    }
+
     /// Mutable access is intended only for the single Station Runtime control
     /// owner. It is not exposed through telemetry IPC or Python Core.
     pub fn control_bindings_mut(&mut self) -> &mut ControlBindingRegistry {
