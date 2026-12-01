@@ -546,7 +546,7 @@ impl ManagedWorker {
     ) -> Result<Self, SpawnFailure> {
         validate_spec(&spec).map_err(SpawnFailure::plain)?;
         let startup_enabled = spec.initial_config.is_some();
-        let mut io = spawn_child_io(&spec)?;
+        let io = spawn_child_io(&spec)?;
         let process_identity = match io.child.process_identity() {
             Ok(identity) => identity,
             Err(error) => {
