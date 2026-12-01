@@ -664,7 +664,9 @@ pub fn decode_ingress_journal_file_header(
     }
     let header_size = read_u16(bytes, 12);
     if usize::from(header_size) != INGRESS_JOURNAL_FILE_HEADER_SIZE {
-        return Err(IngressJournalFileHeaderError::InvalidHeaderSize(header_size));
+        return Err(IngressJournalFileHeaderError::InvalidHeaderSize(
+            header_size,
+        ));
     }
     let flags = read_u16(bytes, 14);
     if flags != 0 {
