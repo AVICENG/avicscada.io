@@ -359,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn rejected_runtime_publish_keeps_message_queued_for_inspection() {
+    fn unbound_ingress_is_rejected_and_kept_for_inspection() {
         let mut ingress = PointIngress::new(PointIngressLimits {
             max_items: 2,
             max_bytes: 4096,
@@ -371,10 +371,7 @@ mod tests {
         assert_eq!(
             ingress.publish_next(&mut runtime),
             Err(PointIngressError::PublishRejected(
-                PointPublishError::StaleGeneration {
-                    expected: 2,
-                    received: 1
-                }
+                PointPublishError::SessionNotAdmitted
             ))
         );
         assert_eq!(ingress.stats().queued_items, 1);
