@@ -27,6 +27,7 @@ pub enum WorkerStopOutcome {
 impl StopAckExpectation {
     pub fn validate(&self, scope: &WorkerScope, envelope: &IpcEnvelope) -> Result<(), String> {
         scope.validate()?;
+        envelope.validate_scope(scope)?;
         if self.worker_id != scope.worker_id || envelope.worker_id != self.worker_id {
             return Err("STOP_ACK worker identity mismatch".to_owned());
         }
@@ -39,8 +40,8 @@ impl StopAckExpectation {
         if envelope.correlation_id.as_deref() != Some(self.correlation_id.as_str()) {
             return Err("STOP_ACK correlation mismatch, stale ACK or replay".to_owned());
         }
-        if self.lifecycle_attempt_id.is_empty() || self.lifecycle_attempt_id.len() > 128 {
-            return Err("invalid STOP lifecycle attempt identity".to_owned());
+        if !is_uuid(&self.lifecycle_attempt_id) {
+            return Err("STOP lifecycle attempt identity must be a UUID".to_owned());
         }
         let payload = envelope.payload.as_object()
             .ok_or_else(|| "STOP_ACK payload must be an object".to_owned())?;
@@ -54,6 +55,16 @@ impl StopAckExpectation {
         }
         Ok(())
     }
+}
+ 
+fn is_uuid(value: &str) -> bool {
+    value.len() == 36 && value.bytes().enumerate().all(|(index, byte)| {
+        if matches!(index, 8 | 13 | 18 | 23) {
+            byte == b'-'
+        } else {
+            byte.is_ascii_hexdigit()
+        }
+    })
 }
 
 #[cfg(test)]
