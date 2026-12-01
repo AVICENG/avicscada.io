@@ -31,6 +31,7 @@ static void test_tunneling_control_codec(void)
     uint8_t packet[64]; size_t written = 0;
     avic_knx_connect_response response;
     avic_knx_tunneling_view tunnel;
+    avic_knx_tunneling_ack ack;
     assert(avic_knx_connect_request_encode(local_ip, 3671, packet, sizeof(packet), &written)==AVIC_KNX_OK);
     assert(written==18 && packet[2]==0x02 && packet[3]==0x05);
     assert(packet[6]==8 && packet[7]==1 && packet[8]==192 && packet[11]==100);
@@ -57,6 +58,8 @@ static void test_tunneling_control_codec(void)
         assert(avic_knx_tunneling_ack_encode(7,0,0,packet,sizeof(packet),&written)==AVIC_KNX_OK);
         assert(written==10 && packet[2]==0x04 && packet[3]==0x21);
         assert(packet[6]==7 && packet[7]==0 && packet[8]==0 && packet[9]==0);
+        assert(avic_knx_tunneling_ack_decode(packet,written,&ack)==AVIC_KNX_OK);
+        assert(ack.channel_id==7 && ack.sequence==0 && ack.status==0);
     }
     assert(avic_knx_connection_state_request_encode(local_ip,3671,7,packet,sizeof(packet),&written)==AVIC_KNX_OK);
     assert(written==16 && packet[2]==0x02 && packet[3]==0x07 && packet[14]==7);
