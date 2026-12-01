@@ -395,6 +395,27 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> { Ok(()) }
     }
 
+    struct CorrelatedErrorConnector;
+
+    impl SupervisorEpochRpcConnector for CorrelatedErrorConnector {
+        fn connect_authenticated(
+            &self,
+            _deadline: Instant,
+            request_id: &str,
+        ) -> io::Result<Box<dyn EpochRpcStream>> {
+            let response = serde_json::to_vec(&json!({
+                "contract": HOST_CONTROL_CONTRACT,
+                "version": HOST_CONTROL_VERSION,
+                "request_id": request_id,
+                "ok": false,
+                "error": {"code": "supervisor_epoch_unavailable"}
+            })).unwrap();
+            let mut framed = Vec::new();
+            write_host_control_frame(&mut framed, &response)?;
+            Ok(Box::new(ResponseStream(Cursor::new(framed))))
+        }
+    }
+
     struct FixedConnector(Vec<u8>);
 
     impl SupervisorEpochRpcConnector for FixedConnector {
@@ -479,17 +500,8 @@ mod tests {
 
     #[test]
     fn epoch_rpc_rejects_owner_error_and_unexpected_eof() {
-        let denied = serde_json::to_vec(&json!({
-            "contract": HOST_CONTROL_CONTRACT,
-            "version": HOST_CONTROL_VERSION,
-            "request_id": "ignored-by-this-fault-fixture",
-            "ok": false,
-            "error": {"code": "supervisor_epoch_unavailable"}
-        })).unwrap();
-        let mut framed = Vec::new();
-        write_host_control_frame(&mut framed, &denied).unwrap();
         let source = SupervisorEpochRpcSource::new(
-            FixedConnector(framed),
+            CorrelatedErrorConnector,
             Duration::from_secs(1),
         ).unwrap();
         assert_eq!(
