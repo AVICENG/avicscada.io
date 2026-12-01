@@ -681,3 +681,15 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Earlier attempts exposed and corrected: rustfmt layout; missing native-sequence validation; Clippy's `unnecessary_map_or`; and a Windows Host Control named-pipe test client that did not explicitly request impersonation QoS. The last fix is test-helper-only; production Host Control implementation was not changed by DEV348D.
 - Generic AVIC validation accepts native protocol sequence zero (zero-based native counters are valid). Invalid/untrusted source timestamp can be retained with no normalized timestamp value and explicit unknown basis.
 - No production v2 codec, Point Class runtime, freshness engine, migration, WAL/replay or driver hardware acceptance is claimed.
+
+
+## DEV348E — Point Class / monotonic Freshness Evaluator (01.12.2026)
+
+- Добавлен additive Rust module `point_freshness.rs` и экспортирован через `lib.rs`.
+- Реализованы PointClassDescriptor, пять delivery modes, sequence semantics, partial-window policy и fail-closed descriptor validation.
+- Реализована чистая `evaluate_point_freshness` по injected monotonic tick: PERIODIC, ON_CHANGE with/without reaffirmation, EVENT_DRIVEN subscription lease, ON_DEMAND idle, AGGREGATED.
+- Freshness evaluator не мутирует PointValue/EffectiveQuality, не синтезирует CommLost, не использует source timestamp как monotonic tick и не создаёт background timer.
+- Deadline arithmetic checked; clock regression и invalid policy отвергаются.
+- Добавлены unit tests для Fresh/AtRisk/Expired, no first sample, event silence vs lease, on-change reaffirmation, on-demand idle, aggregated deadline, sequence guarantee, zero intervals, overflow, clock regression и class identity.
+- Partial-window policy пока только descriptor metadata; обработка partial windows не реализована.
+- Exact-head Rust Linux/Windows, Clippy, C SDK Linux/Windows/ASan+UBSan and AVIC Core CI pending after PR creation.
