@@ -160,6 +160,14 @@ static int valid_uuid(const char *s) {
         else if(!((s[i]>='0'&&s[i]<='9')||(s[i]>='a'&&s[i]<='f')||(s[i]>='A'&&s[i]<='F'))) return 0;
     } return 1;
 }
+static int valid_stop_payload(json_t *payload,const char **attempt) {
+    json_t *version=json_object_get(payload,"stop_version");
+    json_t *id=json_object_get(payload,"lifecycle_attempt_id");
+    if(!json_is_object(payload)||json_object_size(payload)!=2||
+       !json_is_integer(version)||json_integer_value(version)!=1||
+       !json_is_string(id)||!valid_uuid(json_string_value(id)))return 0;
+    *attempt=json_string_value(id);return 1;
+}
 static int contains_secret_key(json_t *v) {
     if (json_is_object(v)) {
         const char *k; json_t *child;
@@ -209,6 +217,10 @@ static int enqueue_event(worker_t *w,const char *kind,json_t *payload) {
     snprintf(node->kind, sizeof(node->kind), "%s", kind);
     node->payload=payload; node->bytes=bytes;
     pthread_mutex_lock(&w->queue_lock);
+    if(w->stopping) {
+        pthread_mutex_unlock(&w->queue_lock);
+        json_decref(payload); free(node); return 0;
+    }
     if(w->queue_count>=EVENT_CAP||bytes>MAX_FRAME||w->queue_bytes+bytes>QUEUE_BYTES_CAP) {
         w->fatal=1; pthread_cond_signal(&w->queue_cond); pthread_mutex_unlock(&w->queue_lock);
         json_decref(payload); free(node); return 0;
@@ -386,6 +398,34 @@ static void close_client(worker_t *w) {
     }
     set_connected(w,0);
 }
+static int stop_event_writer(worker_t *w) {
+    pthread_mutex_lock(&w->queue_lock);
+    w->stopping=1;
+    event_node_t *pending=w->queue_head;
+    w->queue_head=NULL; w->queue_tail=NULL;
+    w->queue_count=0; w->queue_bytes=0;
+    pthread_cond_broadcast(&w->queue_cond);
+    pthread_mutex_unlock(&w->queue_lock);
+
+    while(pending) {
+        event_node_t *next=pending->next;
+        json_decref(pending->payload);
+        free(pending);
+        pending=next;
+    }
+    close_client(w);
+#ifdef _WIN32
+    if(w->writer_started) {
+        if(WaitForSingleObject(w->writer_thread,INFINITE)!=WAIT_OBJECT_0) return 0;
+        CloseHandle(w->writer_thread);
+        w->writer_thread=NULL;
+    }
+#else
+    if(w->writer_started && pthread_join(w->writer_thread,NULL)!=0) return 0;
+#endif
+    w->writer_started=0;
+    return 1;
+}
 static int configure(worker_t *w,json_t *p) {
     const char *host=js(p,"host"),*cid=js(p,"client_id"),*version=js(p,"mqtt_version");
     const char *ca_file=js(p,"tls_ca_file");
@@ -509,7 +549,13 @@ static int process(worker_t *w,json_t *r,int *quit) {
             }
         }
     } else if(!strcmp(kind,"stop")) {
-        w->started=0;close_client(w);reply="status";out=json_pack("{s:s,s:b}","state","STOPPED","write_supported",0);
+        const char *attempt=NULL;
+        if(!valid_stop_payload(p,&attempt))return 0;
+        w->started=0;
+        if(!stop_event_writer(w))return 0;
+        reply="stop_ack";
+        out=json_pack("{s:i,s:s}","stop_version",1,"lifecycle_attempt_id",attempt);
+        *quit=1;
     } else if(!strcmp(kind,"get_status")) {
         reply="status";out=json_pack("{s:s,s:b,s:b,s:b}","state",w->started?"RUNNING":"STOPPED","configured",w->configured,"connected",get_connected(w),"write_supported",0);
     } else if(!strcmp(kind,"shutdown")) {
