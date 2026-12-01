@@ -193,3 +193,6 @@ DEV369J refinement: a resolver callback that arrives after its absolute deadline
 
 
 DEV370A resolved-address UDP socket path: added avic_snmp_udp_open_resolved(), which accepts only AF_INET/AF_INET6 sockaddr values, validates address length, applies port and bounded timeouts, marks POSIX descriptors close-on-exec, and connects without getaddrinfo(). Added loopback SNMP GET regression using the resolved-address API. Existing hostname open() still uses synchronous getaddrinfo(); c-ares is not yet wired into polling. Architecture Gate checks the DNS-free API and test.
+
+
+DEV370D resolver-to-UDP endpoint integration test: added a cross-platform CTest that resolves a numeric IPv4 endpoint through the pinned c-ares adapter, drains the callback, then passes the copied sockaddr to avic_snmp_udp_open_resolved() and verifies the connected UDP socket/local port. The test deliberately does not perform SNMP polling, credential access, or protocol retries. It proves the DNS-free handoff between resolver and transport only. Poll scheduler and Worker IPC remain unimplemented.
