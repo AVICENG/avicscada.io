@@ -654,3 +654,30 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Worker не может назначить Point Class, EffectiveQuality, Runtime deadline или command ownership.
 - Определены Quality domains, reason codes, sequence/generation, clocks, acceptance matrix, v1 compatibility/migration and explicit non-claims.
 - Это design-only contract; Rust types/codecs, migration, Point Class registry, Freshness Engine, WAL/replay, driver maps and production acceptance are not implemented.
+
+
+## DEV348D — typed PointValue v2 schema foundation (01.12.2026)
+
+- Добавлен additive Rust module `point_value_v2.rs`, экспортирован через `lib.rs`.
+- Существующий `PointValue v1` и его production path не изменялись.
+- Добавлены отдельные типы `WorkerSampleV2` (только source-observed fields) и `CanonicalPointValueV2` (Runtime-owned source/effective quality and freshness metadata).
+- Добавлены закрытые enum-типы SourceQuality, EffectiveQuality, SourceTimestampQuality, FreshnessState, FreshnessBasis, QualityReason.
+- Добавлены bounded identity/status validation, Generation/PointSequence/native sequence/schema checks, timestamp basis/precision/provenance validation, freshness basis consistency, запрет Effective GOOD при source UNKNOWN/UNCERTAIN/BAD или invalid/untrusted timestamp, и требование явной причины для Effective COMM_LOST.
+- Добавлены unit tests для schema invariants and fail-closed cases.
+- Не добавлены serde wire codec, IPC payload integration, Point Class lookup, freshness scheduler, persistence, history migration или v1 adapter.
+- DEV348D is additive type foundation only; it is not production PointValue v2 and does not change current v1 runtime behavior.
+- Exact-head Rust Linux/Windows, Clippy/rustfmt and AVIC Core CI pending after branch/PR creation.
+
+- Follow-up added optional native source sequence and explicit source timestamp basis/precision; canonical and Worker envelopes validate these independently from Worker frame and Point sequence.
+- Canonical validation also checks that freshness-expiry reason codes are paired with an Expired freshness state; v2 contract now records timestamp basis/precision and native source sequence semantics.
+- A static source audit caught and corrected a stale helper name in the Canonical validator before final CI acceptance.
+
+
+### DEV348D exact-head verification — 01.12.2026
+- Code/test HEAD `47f0c60557aaa991ab086f938e1f34db7975eefc`.
+- Rust Supervisor CI: Linux PASS (rustfmt, 164 unit tests, Clippy); Windows PASS (Windows Named Pipe helper build, 150 unit tests, Clippy).
+- Worker Data Plane C SDK CI: Linux PASS, Windows PASS, ASan/UBSan PASS.
+- AVIC Core CI run `46600381353` is still pending with no jobs published; no Core PASS is claimed for this Rust-only increment.
+- Earlier attempts exposed and corrected: rustfmt layout; missing native-sequence validation; Clippy's `unnecessary_map_or`; and a Windows Host Control named-pipe test client that did not explicitly request impersonation QoS. The last fix is test-helper-only; production Host Control implementation was not changed by DEV348D.
+- Generic AVIC validation accepts native protocol sequence zero (zero-based native counters are valid). Invalid/untrusted source timestamp can be retained with no normalized timestamp value and explicit unknown basis.
+- No production v2 codec, Point Class runtime, freshness engine, migration, WAL/replay or driver hardware acceptance is claimed.

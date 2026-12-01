@@ -27,7 +27,10 @@
 - `value` — typed value;
 - `source_quality` — качество, декодированное из протокольного статуса по версионированной mapping table;
 - `source_status` — optional bounded protocol status (namespace + code), только если драйвер имеет документированный native status;
-- `source_timestamp` — optional timestamp источника, с объявленной time basis/precision;
+- `source_timestamp_ns` — optional normalized UTC Unix-epoch nanoseconds;
+- `source_timestamp_basis` — `UTC_UNIX_EPOCH_NANOSECONDS`, `UNKNOWN` или `NOT_PROVIDED`;
+- `source_timestamp_precision_ns` — optional declared source precision; for a trusted valid timestamp it is required and greater than zero;
+- `native_source_sequence` — optional protocol sequence/event counter, independent of both Worker frame and Point sequence;
 - `point_sequence` — per-point monotonic sequence;
 - `generation` — active fencing generation;
 - `source_id` — registered source identity;
@@ -120,7 +123,7 @@ The effective reason identifies the dominant effective state. Additional simulta
 Canonical PointValue v2 may expose:
 - `last_valid_receive_timestamp_ns` — wall-clock audit timestamp of last accepted valid sample;
 - `source_timestamp_ns` — source wall-clock timestamp, optional;
-- `source_timestamp_quality` — `VALID`, `MISSING`, `INVALID`, `UNTRUSTED`;
+- `source_timestamp_quality` — `VALID`, `MISSING`, `INVALID`, `UNTRUSTED`; an unparseable/invalid source timestamp may have no normalized numeric value while retaining `INVALID` plus `UNKNOWN` basis;
 - `freshness_state` — `NOT_APPLICABLE`, `FRESH`, `AT_RISK`, `EXPIRED`;
 - `freshness_basis` — `SOURCE_TIMESTAMP`, `RECEIVE_TIME`, `SUBSCRIPTION_LEASE`, `NONE`;
 - `age_at_snapshot_ns` — derived age for this snapshot, not an absolute clock value.
@@ -196,6 +199,8 @@ PointValueV2 is the canonical state model, but this document does not choose WAL
 | v1 CommLost migrated to v2 | LEGACY_V1_AMBIGUOUS | COMM_LOST (if preserved as effective) | source quality remains unknown/ambiguous |
 
 ## 10. Versioning and security constraints
+
+The additive DEV348D Rust type foundation currently models these fields with closed enums and bounded identity/status validation. Native source sequence remains protocol-opaque (including zero-based values); invalid/untrusted timestamp provenance can be retained without fabricating a normalized timestamp. It deliberately does not yet provide serde serialization, wire codec, IPC integration or runtime transitions. The Rust types are not a production schema acceptance by themselves.
 
 - v2 schema has a new major version; field additions that alter semantics require explicit versioning.
 - Closed enums reject unknown critical values; optional diagnostic extensions are namespaced and bounded.
