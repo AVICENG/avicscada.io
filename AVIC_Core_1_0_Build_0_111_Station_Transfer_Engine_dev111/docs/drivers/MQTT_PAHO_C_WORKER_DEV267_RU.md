@@ -2,7 +2,7 @@
 
 ## Назначение
 
-Отдельный C-процесс на Eclipse Paho MQTT C 1.3.16. Он принимает MQTT-телеметрию по подпискам и передаёт события в AVIC через Driver SDK v1 IPC. Python остаётся Supervisor и владельцем Point Runtime.
+Отдельный C-процесс на Eclipse Paho MQTT C 1.3.16. Целевая архитектура: Rust Supervisor единолично владеет OS lifecycle Worker; Rust Station Runtime владеет Point/Signal Runtime, WAL и admission; C Worker выполняет только MQTT protocol I/O и bounded volatile buffering. Python AVIC Core остаётся Engineering/Configuration/Deployment plane. Текущий DEV267 Driver SDK v1 IPC adapter — временный LEGACY integration path, не production process ownership и не production Data Plane.
 
 ## Реализовано в DEV267
 
@@ -46,7 +46,7 @@ Windows CI теперь устанавливает закреплённый Mosq
 
 ## CI gates
 
-Linux job строит Worker и запускает Mosquitto round-trip до Point Runtime. Windows job строит MSVC executable и проверяет IPC handshake/shutdown. Полные результаты фиксируются в DEV267 build test log после завершения workflow.
+Linux и Windows jobs собирают C Worker с OpenSSL и выполняют локальную TLS 1.2 Mosquitto acceptance: trusted CA, server identity verification, reconnect/resubscribe и telemetry round-trip. Отдельный negative test проверяет fail-closed hostname/IP mismatch. Эти проверки не заменяют mTLS/SecretStore, authenticated Supervisor ownership, direct Station Runtime Data Plane и WAL Outbox acceptance.
 
 
 ## DEV268p — CI broker lifecycle correction
