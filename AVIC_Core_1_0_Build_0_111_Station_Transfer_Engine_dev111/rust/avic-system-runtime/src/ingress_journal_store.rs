@@ -390,11 +390,11 @@ impl IngressJournalFileStore {
             return Ok(self.recovery(false));
         }
         if file_len < INGRESS_JOURNAL_FILE_HEADER_SIZE as u64 {
-            // Incomplete initial file-creation header has no committed record.
-            self.file.set_len(0)?;
-            self.file.sync_all()?;
-            self.initialize_new_file()?;
-            return Ok(self.recovery(true));
+            // An existing short header cannot be distinguished from tampering or
+            // storage corruption after restart. Never silently reset it.
+            return Err(IngressJournalStoreError::InvalidHeader(
+                IngressJournalFileHeaderError::TruncatedHeader,
+            ));
         }
         self.file.seek(SeekFrom::Start(0))?;
         let mut header_bytes = [0u8; INGRESS_JOURNAL_FILE_HEADER_SIZE];
@@ -951,29 +951,35 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
-    #[cfg(unix)]
     #[test]
-    fn incomplete_initial_header_is_reinitialized_but_complete_invalid_header_is_not() {
+    fn truncated_initial_header_fails_closed_without_modifying_file() {
         let d = dir();
         let p = d.join("partial.wal");
         {
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut o = OpenOptions::new();
-            o.write(true).create_new(true).mode(0o600);
-            let mut f = o.open(&p).unwrap();
+            let mut f = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&p)
+                .unwrap();
             f.write_all(b"AVICJNL1-partial").unwrap();
             f.sync_all().unwrap();
         }
-        let (_s, r) = open_store(&p, "station-a", limits()).unwrap();
-        assert!(r.truncated_incomplete_tail);
-        assert_eq!(r.valid_bytes, INGRESS_JOURNAL_FILE_HEADER_SIZE as u64);
-        drop(_s);
+        let before = std::fs::read(&p).unwrap();
+        assert!(matches!(
+            open_store(&p, "station-a", limits()),
+            Err(IngressJournalStoreError::InvalidHeader(
+                IngressJournalFileHeaderError::TruncatedHeader
+            ))
+        ));
+        assert_eq!(std::fs::read(&p).unwrap(), before);
+
         let bad = d.join("bad.wal");
         {
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut o = OpenOptions::new();
-            o.write(true).create_new(true).mode(0o600);
-            let mut f = o.open(&bad).unwrap();
+            let mut f = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&bad)
+                .unwrap();
             f.write_all(&[0u8; INGRESS_JOURNAL_FILE_HEADER_SIZE])
                 .unwrap();
             f.sync_all().unwrap();
