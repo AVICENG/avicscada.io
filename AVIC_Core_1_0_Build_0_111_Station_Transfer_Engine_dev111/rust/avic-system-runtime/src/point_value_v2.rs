@@ -224,6 +224,12 @@ impl WorkerSampleV2 {
             return Err(WorkerSampleV2Error::InvalidPointSequence);
         }
         if self
+            .native_source_sequence
+            .is_some_and(|sequence| sequence == 0)
+        {
+            return Err(WorkerSampleV2Error::InvalidNativeSourceSequence);
+        }
+        if self
             .source_status
             .as_ref()
             .is_some_and(|status| !valid_status(status))
