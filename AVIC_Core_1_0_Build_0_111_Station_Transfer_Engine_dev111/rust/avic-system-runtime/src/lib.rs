@@ -1440,39 +1440,60 @@ fn utc_rfc3339_now() -> String {
 /// Spawn a worker and immediately service both output pipes. stdout is parsed
 /// as framed IPC and delivered through a bounded queue; stderr is drained so
 /// diagnostics can never deadlock the protocol stream.
-fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError> {
+fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
     let verified = VerifiedExecutable::verify(&spec.executable, &spec.expected_executable_sha256)
-        .map_err(|_| SupervisorError::InvalidExecutable)?;
-    let (mut child, containment) =
-        WorkerProcess::spawn(verified.path(), &spec.args).map_err(SupervisorError::Spawn)?;
+        .map_err(|_| SpawnFailure::plain(SupervisorError::InvalidExecutable))?;
+    let (mut child, containment) = WorkerProcess::spawn(verified.path(), &spec.args)
+        .map_err(|error| SpawnFailure::plain(SupervisorError::Spawn(error)))?;
     let containment = Arc::new(containment);
     let mut stdin = match child.take_stdin() {
         Some(pipe) => pipe,
         None => {
-            return Err(abort_spawned_child(
-                child,
-                containment,
-                "worker stdin pipe was not created",
+            return Err(SpawnFailure::owned(
+                SupervisorError::Ipc("worker stdin pipe was not created".to_owned()),
+                StartupQuarantine {
+                    worker_id: spec.id.clone(),
+                    child,
+                    containment: Some(containment),
+                    writer: None,
+                    stdout_reader: None,
+                    stderr_drainer: None,
+                    observed_exit: None,
+                },
             ))
         }
     };
     let mut stdout = match child.take_stdout() {
         Some(pipe) => pipe,
         None => {
-            return Err(abort_spawned_child(
-                child,
-                containment,
-                "worker stdout pipe was not created",
+            return Err(SpawnFailure::owned(
+                SupervisorError::Ipc("worker stdout pipe was not created".to_owned()),
+                StartupQuarantine {
+                    worker_id: spec.id.clone(),
+                    child,
+                    containment: Some(containment),
+                    writer: None,
+                    stdout_reader: None,
+                    stderr_drainer: None,
+                    observed_exit: None,
+                },
             ))
         }
     };
     let mut stderr = match child.take_stderr() {
         Some(pipe) => pipe,
         None => {
-            return Err(abort_spawned_child(
-                child,
-                containment,
-                "worker stderr pipe was not created",
+            return Err(SpawnFailure::owned(
+                SupervisorError::Ipc("worker stderr pipe was not created".to_owned()),
+                StartupQuarantine {
+                    worker_id: spec.id.clone(),
+                    child,
+                    containment: Some(containment),
+                    writer: None,
+                    stdout_reader: None,
+                    stderr_drainer: None,
+                    observed_exit: None,
+                },
             ))
         }
     };
@@ -1506,10 +1527,9 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         }) {
         Ok(handle) => handle,
         Err(error) => {
-            return Err(abort_spawned_child(
-                child,
-                containment,
-                &format!("stdin writer spawn failed: {error}"),
+            return Err(SpawnFailure::owned(
+                SupervisorError::Ipc(format!("stdin writer spawn failed: {error}")),
+                StartupQuarantine { worker_id: spec.id.clone(), child, containment: Some(containment), writer: None, stdout_reader: None, stderr_drainer: None, observed_exit: None },
             ))
         }
     };
@@ -1547,14 +1567,10 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Ok(handle) => handle,
         Err(error) => {
             drop(outbound_sender);
-            let mut child = child;
-            let _ = containment.terminate(&mut child);
-            drop(containment);
-            let _ = child.wait();
-            let _ = writer.join();
-            return Err(SupervisorError::Ipc(format!(
-                "stdout reader spawn failed: {error}"
-            )));
+            return Err(SpawnFailure::owned(
+                SupervisorError::Ipc(format!("stdout reader spawn failed: {error}")),
+                StartupQuarantine { worker_id: spec.id.clone(), child, containment: Some(containment), writer: Some(writer), stdout_reader: None, stderr_drainer: None, observed_exit: None },
+            ));
         }
     };
 
@@ -1586,15 +1602,10 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Err(error) => {
             drop(outbound_sender);
             drop(receiver);
-            let mut child = child;
-            let _ = containment.terminate(&mut child);
-            drop(containment);
-            let _ = child.wait();
-            let _ = writer.join();
-            let _ = stdout_reader.join();
-            return Err(SupervisorError::Ipc(format!(
-                "stderr drainer spawn failed: {error}"
-            )));
+            return Err(SpawnFailure::owned(
+                SupervisorError::Ipc(format!("stderr drainer spawn failed: {error}")),
+                StartupQuarantine { worker_id: spec.id.clone(), child, containment: Some(containment), writer: Some(writer), stdout_reader: Some(stdout_reader), stderr_drainer: None, observed_exit: None },
+            ));
         }
     };
     Ok(SpawnedWorkerIo {
@@ -1661,20 +1672,6 @@ fn try_deliver_inbound_frame(
         }
         Err(mpsc::TrySendError::Disconnected(_)) => false,
     }
-}
-
-/// A child must never be orphaned when its pipe setup is only partially
-/// successful. Killing it closes the pipes and lets any already-started
-/// reader thread observe EOF; wait reaps the process before returning.
-fn abort_spawned_child(
-    mut child: WorkerProcess,
-    containment: Arc<ProcessContainment>,
-    detail: &str,
-) -> SupervisorError {
-    let _ = containment.terminate(&mut child);
-    drop(containment);
-    let _ = child.wait();
-    SupervisorError::Ipc(detail.to_owned())
 }
 
 fn validate_spec(spec: &WorkerSpec) -> Result<(), SupervisorError> {
