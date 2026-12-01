@@ -281,6 +281,49 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
     if(read_state==-5)return error_payload("BACNET_TSM_TIMEOUT","BACnet transaction timed out in TSM");
     return error_payload("BACNET_TIMEOUT_OR_MALFORMED_ACK","No valid ReadProperty ACK before deadline");
 }
+static int valid_utc_timestamp(const char *value) {
+    size_t length;
+    if (!value) return 0;
+    length = strlen(value);
+    if ((length != 20 && length != 24) || value[length - 1] != 'Z' ||
+        value[4] != '-' || value[7] != '-' || value[10] != 'T' ||
+        value[13] != ':' || value[16] != ':' ||
+        (length == 24 && value[19] != '.')) return 0;
+    for (size_t i = 0; i < length - 1; ++i) {
+        if (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 ||
+            (i == 19 && length == 24)) continue;
+        if (value[i] < '0' || value[i] > '9') return 0;
+    }
+    return 1;
+}
+static int validate_v1_request(json_t *request, json_int_t *sequence) {
+    static const char *fields[14] = {
+        "contract", "version", "message_id", "kind", "installation_id",
+        "project_id", "station_id", "driver_instance_id", "worker_id",
+        "generation", "sequence", "sent_at", "correlation_id", "payload"
+    };
+    if (!json_is_object(request) || json_object_size(request) != 14) return 0;
+    for (size_t i = 0; i < 14; ++i)
+        if (!json_object_get(request, fields[i])) return 0;
+    json_int_t version, generation;
+    if (!intval(request, "version", &version) || version != 1 ||
+        !intval(request, "generation", &generation) || generation <= 0 ||
+        !intval(request, "sequence", sequence) || *sequence <= 0 ||
+        !uuid_ok(strval(request, "message_id")) ||
+        !valid_utc_timestamp(strval(request, "sent_at")) ||
+        !json_is_null(json_object_get(request, "correlation_id")) ||
+        !json_is_object(json_object_get(request, "payload"))) return 0;
+    return 1;
+}
+static int valid_stop_payload(json_t *payload, const char **attempt) {
+    if (!json_is_object(payload) || json_object_size(payload) != 2) return 0;
+    json_t *version = json_object_get(payload, "stop_version");
+    json_t *id = json_object_get(payload, "lifecycle_attempt_id");
+    if (!json_is_integer(version) || json_integer_value(version) != 1 ||
+        !json_is_string(id) || !uuid_ok(json_string_value(id))) return 0;
+    *attempt = json_string_value(id);
+    return 1;
+}
 static int valid_heartbeat_nonce(json_t *nonce) {
     if (!json_is_string(nonce)) return 0;
     const char *value=json_string_value(nonce);
@@ -294,9 +337,9 @@ static int valid_heartbeat_nonce(json_t *nonce) {
 }
 static int process(worker_t *w,json_t *r,int *exit_after) {
     const char *kind=strval(r,"kind"),*contract=strval(r,"contract");
-    json_int_t version,seq;json_t *p=json_object_get(r,"payload");
-    if(!kind||!contract||strcmp(contract,"avic.driver.ipc")||!intval(r,"version",&version)||version!=1||
-       !intval(r,"sequence",&seq)||seq<=0||!json_is_object(p)||!uuid_ok(strval(r,"message_id")))return 0;
+    json_int_t seq;json_t *p=json_object_get(r,"payload");
+    if(!kind||!contract||strcmp(contract,"avic.driver.ipc")||
+       !validate_v1_request(r,&seq)||!json_is_object(p))return 0;
     if(!w->initialized){if(strcmp(kind,"initialize")||!same_scope(w,r))return 0;w->initialized=1;}
     else if(!scope_ok(w,r))return 0;
     if ((uint64_t)seq <= w->incoming_sequence) return 0;
@@ -349,9 +392,16 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read(w,p,&out_kind);
-    } else if(!strcmp(kind,"stop")){if(w->started)stop_stack(w);w->started=0;out_kind="status";out=json_pack("{s:s,s:b}","state","STOPPED","write_supported",0);}
+    } else if(!strcmp(kind,"stop")){
+        const char *attempt = NULL;
+        if (!valid_stop_payload(p, &attempt)) return 0;
+        if (w->started) stop_stack(w);
+        w->started = 0; out_kind = "stop_ack";
+        out = json_pack("{s:i,s:s}", "stop_version", 1, "lifecycle_attempt_id", attempt);
+        *exit_after = 1;
+    }
     else if(!strcmp(kind,"get_status")){out_kind="status";out=json_pack("{s:s,s:b,s:b}","state",w->started?"RUNNING":"STOPPED","configured",w->configured,"write_supported",0);}
-    else if(!strcmp(kind,"shutdown")){if(w->started)stop_stack(w);w->started=0;*exit_after=1;out_kind="status";out=json_pack("{s:s,s:b}","state","STOPPED","shutdown",1);}
+    else if(!strcmp(kind,"shutdown")){out=error_payload("STOP_ACK_REQUIRED","Use correlated STOP v1; shutdown is not a supported lifecycle command");}
     else if(!strcmp(kind,"write")||!strcmp(kind,"write_point"))out=error_payload("WRITE_DISABLED","BACnet C Worker v1 is read-only");
     else out=error_payload("UNKNOWN_COMMAND","Unsupported IPC command");
     if (!out) return 0;

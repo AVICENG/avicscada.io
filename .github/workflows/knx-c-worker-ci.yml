@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker/**"
+      - "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/worker_stop_ack_smoke.py"
       - ".github/workflows/knx-c-worker-ci.yml"
   workflow_dispatch:
 
@@ -60,6 +61,9 @@ jobs:
       - name: Run KNX Worker routing multicast smoke test (Linux)
         if: runner.os == 'Linux'
         run: python tools/knx_c_worker_smoke.py build/knx-c-worker/avic-knx-c-worker
+      - name: Run shared correlated STOP v1 acceptance (Linux)
+        if: runner.os == 'Linux'
+        run: python tools/worker_stop_ack_smoke.py build/knx-c-worker/avic-knx-c-worker knx
       - name: Run KNX Worker tunneling simulator acceptance (Linux)
         if: runner.os == 'Linux'
         run: python tools/knx_c_worker_tunnel_smoke.py build/knx-c-worker/avic-knx-c-worker
@@ -83,6 +87,7 @@ jobs:
           $env:PATH = "$ucrtBin;$env:PATH"
           python tools/knx_c_worker_smoke.py build/knx-c-worker/avic-knx-c-worker.exe
           python tools/knx_c_worker_tunnel_smoke.py build/knx-c-worker/avic-knx-c-worker.exe
+          python tools/worker_stop_ack_smoke.py build/knx-c-worker/avic-knx-c-worker.exe knx
 
   sanitizers:
     name: KNX codec / ASan + UBSan

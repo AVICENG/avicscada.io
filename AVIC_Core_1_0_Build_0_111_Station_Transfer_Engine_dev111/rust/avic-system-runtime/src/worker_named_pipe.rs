@@ -183,6 +183,26 @@ impl WorkerNamedPipeEndpoint {
                 "Named Pipe client PID does not match Supervisor binding",
             ));
         }
+        // For the authenticated production path, pin the kernel process
+        // object while admission is evaluated. Comparing PID alone is unsafe:
+        // Windows may reuse a PID after the original Worker exits.
+        let _verified_client_process = if let Some((_, binding, _)) = admission.as_ref() {
+            if binding.process_identity().pid != actual_pid {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Named Pipe PID does not match the trusted process identity",
+                ));
+            }
+            crate::process_host::open_verified_worker_process(binding.process_identity())?
+                .ok_or_else(|| io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Named Pipe client process creation token or executable digest mismatch",
+                ))?
+                .into()
+        } else {
+            None
+        };
+
         let actual_sid = impersonated_client_sid(pipe)?;
         if !actual_sid.eq_ignore_ascii_case(&self.config.worker_sid) {
             return Err(io::Error::new(
@@ -217,8 +237,6 @@ impl WorkerNamedPipeEndpoint {
             if binding.worker_id() != self.config.worker_id
                 || binding.generation() != parsed.station_generation
                 || binding.process_identity().pid != actual_pid
-                || !crate::process_host::verify_process_identity(binding.process_identity())
-                    .unwrap_or(false)
                 || !runtime.validate_worker_ingress_binding(binding, *now_monotonic_ms)
             {
                 write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;

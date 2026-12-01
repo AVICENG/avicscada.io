@@ -273,6 +273,7 @@ pub fn transition_allowed(from: WorkerLifecycleState, to: WorkerLifecycleState) 
             | (Recovering, Quarantined)
             | (Stopping, Stopped)
             | (Stopping, Exited)
+            | (Stopping, Quarantined)
             | (Exited, Stopping)
             | (Backoff, Stopping)
             | (FailedLockout, Stopping)
@@ -323,6 +324,7 @@ mod tests {
         assert!(transition_allowed(Recovering, Ready));
         assert!(transition_allowed(Ready, Stopping));
         assert!(transition_allowed(Stopping, Stopped));
+        assert!(transition_allowed(Stopping, Quarantined));
     }
 
     #[test]

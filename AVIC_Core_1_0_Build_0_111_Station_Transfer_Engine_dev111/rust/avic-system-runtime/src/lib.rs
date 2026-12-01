@@ -67,6 +67,7 @@ const MAX_OUTSTANDING_REQUESTS: usize = 128;
 const DEFAULT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 const IPC_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_SEND_TIMEOUT: Duration = Duration::from_secs(2);
+const STOP_GRACE_TIMEOUT: Duration = if cfg!(test) { Duration::from_millis(100) } else { Duration::from_secs(5) };
 const STDERR_TAIL_CAPACITY: usize = 16 * 1024;
 const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
@@ -280,6 +281,25 @@ pub enum WorkerState {
     RestartLimitReached,
 }
 
+/// Observable outcome of the most recent operator-requested Worker stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerStopOutcome {
+    /// Correlated STOPPED/shutdown ACK received and the original process exited.
+    GracefulAckAndExit,
+    /// No valid ACK or no exit before the monotonic grace deadline; containment was terminated.
+    ForcedAfterDeadline,
+    /// Worker violated IPC validation while stopping and was isolated immediately.
+    ForcedOnProtocolViolation,
+    /// Worker had not completed READY, so no protocol shutdown request was trusted.
+    ForcedBeforeReady,
+    /// Process had already exited before the stop request was issued.
+    AlreadyExited,
+    /// Process exited without returning the required correlated STOP acknowledgement.
+    ExitedWithoutAck,
+    /// Worker acknowledged STOP but exited only after the grace deadline.
+    ExitedAfterDeadline,
+}
+
 #[derive(Debug)]
 pub struct WorkerStatus {
     pub id: String,
@@ -298,6 +318,72 @@ pub struct WorkerRuntimeBinding {
     pub pid: Option<u32>,
     pub generation: u64,
     pub lifecycle_state: WorkerLifecycleState,
+}
+
+/// Immutable stop authority captured by the Supervisor before sending STOP.
+#[derive(Clone, Debug)]
+struct WorkerStopRequest {
+    worker_id: String,
+    generation: u64,
+    stop_correlation_id: String,
+    lifecycle_attempt_id: String,
+    process_identity: ProcessIdentity,
+    stop_grace_deadline: Instant,
+}
+
+/// Parsed acknowledgement data. Process identity is never accepted from Worker
+/// payload; validation receives the identity measured by the Supervisor.
+#[derive(Clone, Debug)]
+struct WorkerStopAck {
+    kind: String,
+    worker_id: String,
+    generation: u64,
+    stop_correlation_id: Option<String>,
+    stop_version: Option<u64>,
+    lifecycle_attempt_id: Option<String>,
+    stop_payload_exact: bool,
+}
+
+fn is_unrelated_stop_ack(envelope: &IpcEnvelope, expected_correlation_id: &str) -> bool {
+    envelope.kind == "stop_ack"
+        && envelope.correlation_id.as_deref() != Some(expected_correlation_id)
+}
+
+impl WorkerStopAck {
+    fn from_envelope(envelope: &IpcEnvelope) -> Self {
+        Self {
+            kind: envelope.kind.clone(),
+            worker_id: envelope.worker_id.clone(),
+            generation: envelope.generation,
+            stop_correlation_id: envelope.correlation_id.clone(),
+            stop_version: envelope.payload.get("stop_version").and_then(serde_json::Value::as_u64),
+            lifecycle_attempt_id: envelope.payload.get("lifecycle_attempt_id").and_then(serde_json::Value::as_str).map(str::to_owned),
+            stop_payload_exact: envelope.payload.as_object().is_some_and(|payload| {
+                payload.len() == 2
+                    && payload.contains_key("stop_version")
+                    && payload.contains_key("lifecycle_attempt_id")
+            }),
+        }
+    }
+
+    fn validate_stop_ack_identity(
+        &self,
+        request: &WorkerStopRequest,
+        observed_process_identity: &ProcessIdentity,
+    ) -> bool {
+        self.kind == "stop_ack"
+            && self.worker_id == request.worker_id
+            && self.generation == request.generation
+            && self.stop_correlation_id.as_deref() == Some(request.stop_correlation_id.as_str())
+            && self.stop_version == Some(1)
+            && self.lifecycle_attempt_id.as_deref() == Some(request.lifecycle_attempt_id.as_str())
+            && self.stop_payload_exact
+            && observed_process_identity == &request.process_identity
+    }
+}
+
+fn force_terminate_after_deadline(now: Instant, deadline: Instant, process_exited: bool) -> bool {
+    now >= deadline && !process_exited
 }
 
 struct OutboundFrame {
@@ -369,6 +455,7 @@ struct ManagedWorker {
     heartbeat_nonce: Option<String>,
     next_heartbeat_at: Option<Instant>,
     last_heartbeat_ack_at: Option<Instant>,
+    last_stop_outcome: Option<WorkerStopOutcome>,
 }
 
 impl ManagedWorker {
@@ -415,6 +502,7 @@ impl ManagedWorker {
             heartbeat_nonce: None,
             next_heartbeat_at: None,
             last_heartbeat_ack_at: None,
+            last_stop_outcome: None,
         };
         worker.transition_to(WorkerLifecycleState::Starting)?;
         Ok(worker)
@@ -877,8 +965,88 @@ impl ManagedWorker {
         Ok(())
     }
 
-    fn stop(&mut self) -> Result<(), SupervisorError> {
+    fn restore_deferred_inbound(&mut self, mut deferred: VecDeque<Vec<u8>>) {
+        deferred.append(&mut self.inbound_mailbox);
+        self.inbound_mailbox_bytes = deferred.iter().map(Vec::len).sum();
+        self.inbound_mailbox = deferred;
+    }
+
+    fn await_stop_ack(
+        &mut self,
+        request: &WorkerStopRequest,
+    ) -> Result<Option<WorkerStopAck>, SupervisorError> {
+        let mut deferred = VecDeque::new();
+        let mut deferred_bytes = 0usize;
+        loop {
+            while let Some(frame) = self.take_dispatched_frame() {
+                let envelope = IpcEnvelope::parse(&frame).map_err(SupervisorError::Ipc)?;
+                if envelope.kind == "stop_ack" {
+                    if is_unrelated_stop_ack(&envelope, &request.stop_correlation_id) {
+                        self.restore_deferred_inbound(deferred);
+                        return Err(SupervisorError::Ipc(
+                            "uncorrelated or stale STOP_ACK received during active STOP attempt".to_owned()
+                        ));
+                    }
+                    let ack = WorkerStopAck::from_envelope(&envelope);
+                    self.restore_deferred_inbound(deferred);
+                    return Ok(Some(ack));
+                }
+                if envelope.correlation_id.as_deref() == Some(request.stop_correlation_id.as_str()) {
+                    self.restore_deferred_inbound(deferred);
+                    return Err(SupervisorError::Ipc(
+                        "STOP response correlation matched but message kind was not stop_ack".to_owned()
+                    ));
+                }
+                deferred_bytes = deferred_bytes.saturating_add(frame.len());
+                deferred.push_back(frame);
+                if deferred.len() > INBOUND_MAILBOX_CAPACITY || deferred_bytes > INBOUND_MAILBOX_MAX_BYTES {
+                    self.restore_deferred_inbound(deferred);
+                    return Err(SupervisorError::QueueFull);
+                }
+            }
+            let now = Instant::now();
+            if now >= request.stop_grace_deadline {
+                self.restore_deferred_inbound(deferred);
+                return Ok(None);
+            }
+            // The shared dispatcher remains the only reader of the raw IPC
+            // stream. Drain the mailbox into deferred so it can wait for the
+            // correlated STOP response without starving earlier events.
+            if let Err(error) = self.dispatch_inbound(Some(request.stop_grace_deadline.saturating_duration_since(now))) {
+                self.restore_deferred_inbound(deferred);
+                return Err(error);
+            }
+            // A closed Worker pipe with no ACK is an exited-without-ACK outcome,
+            // not a reason to spin until the grace deadline.
+            if self.child.try_wait().map_err(SupervisorError::Wait)?.is_some() {
+                self.restore_deferred_inbound(deferred);
+                return Ok(None);
+            }
+        }
+    }
+
+    fn wait_for_process_exit_until(&mut self, deadline: Instant) -> Result<bool, SupervisorError> {
+        loop {
+            if self.child.try_wait().map_err(SupervisorError::Wait)?.is_some() {
+                return Ok(true);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Ok(false);
+            }
+            thread::sleep(deadline.saturating_duration_since(now).min(Duration::from_millis(10)));
+        }
+    }
+
+    fn confirm_process_reaped(&mut self) -> Result<ProcessExit, SupervisorError> {
+        let exit = self.child.wait().map_err(SupervisorError::Wait)?;
+        self.last_exit = Some(exit);
+        Ok(exit)
+    }
+
+    fn force_stop(&mut self, outcome: WorkerStopOutcome) -> Result<(), SupervisorError> {
         if self.stopped {
+            self.last_stop_outcome = Some(outcome);
             return Ok(());
         }
         if self.lifecycle_state != WorkerLifecycleState::Stopping
@@ -886,23 +1054,27 @@ impl ManagedWorker {
         {
             self.transition_to(WorkerLifecycleState::Stopping)?;
         }
-        if let Some(containment) = self.containment.as_ref() {
-            containment
-                .terminate(&mut self.child)
-                .map_err(SupervisorError::Stop)?;
-        } else if self
-            .child
-            .try_wait()
-            .map_err(SupervisorError::Wait)?
-            .is_none()
-        {
-            self.child.kill().map_err(SupervisorError::Stop)?;
+        if self.child.try_wait().map_err(SupervisorError::Wait)?.is_none() {
+            if let Some(containment) = self.containment.as_ref() {
+                containment.terminate(&mut self.child).map_err(SupervisorError::Stop)?;
+            } else {
+                self.child.kill().map_err(SupervisorError::Stop)?;
+            }
         }
         self.containment.take();
-        self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
+        self.confirm_process_reaped()?;
+        self.outstanding_requests.clear();
+        self.initialize_correlation_id = None;
+        self.startup_correlation_id = None;
         self.close_io_threads()?;
         self.stopped = true;
-        self.transition_to(WorkerLifecycleState::Stopped)?;
+        self.last_stop_outcome = Some(outcome);
+        let terminal_state = if outcome == WorkerStopOutcome::ForcedOnProtocolViolation {
+            WorkerLifecycleState::Quarantined
+        } else {
+            WorkerLifecycleState::Stopped
+        };
+        self.transition_to(terminal_state)?;
         Ok(())
     }
 
@@ -1043,6 +1215,7 @@ impl ManagedWorker {
                 self.started = false;
                 self.stderr_tail = io.stderr_tail;
                 self.last_exit = None;
+                self.last_stop_outcome = None;
                 self.next_restart_at = None;
                 self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
                 Ok(Some(WatchdogAction::ProcessSpawned))
@@ -1126,6 +1299,21 @@ impl ManagedWorker {
             self.last_exit,
         ))
     }
+}
+
+fn random_uuid() -> Result<String, SupervisorError> {
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes).map_err(|error| {
+        SupervisorError::Ipc(format!("CSPRNG UUID generation failed: {error}"))
+    })?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Ok(format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5],
+        bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11],
+        bytes[12], bytes[13], bytes[14], bytes[15]
+    ))
 }
 
 fn deterministic_uuid(seed: &str) -> String {
@@ -1574,7 +1762,7 @@ impl WorkerSupervisor {
         if startup_enabled {
             if let Err(error) = self.advance_worker_startup(&id) {
                 if let Some(mut worker) = self.workers.remove(&id) {
-                    let _ = worker.stop();
+                    let _ = worker.force_stop(WorkerStopOutcome::ForcedBeforeReady);
                 }
                 return Err(error);
             }
@@ -1664,24 +1852,213 @@ impl WorkerSupervisor {
     }
 
     pub fn stop(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        let (ready, scope, generation, sequence, process_identity) = {
+            let worker = self
+                .workers
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            if worker.stopped {
+                let state = if worker.lifecycle_state == WorkerLifecycleState::Quarantined {
+                    WorkerState::Quarantined
+                } else {
+                    WorkerState::Stopped
+                };
+                return Ok(status_from(
+                    id, state, None, worker.restart_count, worker.last_exit,
+                ));
+            }
+            let exit = worker.child.try_wait().map_err(SupervisorError::Wait)?;
+            if exit.is_some() {
+                worker.last_exit = exit;
+                worker.force_stop(WorkerStopOutcome::AlreadyExited)?;
+                return Ok(status_from(
+                    id, WorkerState::Stopped, None, worker.restart_count, worker.last_exit,
+                ));
+            }
+            let ready = worker.started
+                && worker.lifecycle_state == WorkerLifecycleState::Ready
+                && worker.startup_phase == StartupPhase::Complete;
+            // A failed identity read is carried into the fail-closed path below;
+            // it must not return early and leave a live child in Stopping.
+            let identity = if ready {
+                worker.child.process_identity().ok()
+            } else {
+                None
+            };
+            let sequence = worker.outbound_sequence.checked_add(1);
+            if worker.lifecycle_state != WorkerLifecycleState::Stopping
+                && worker.lifecycle_state != WorkerLifecycleState::Stopped
+            {
+                worker.transition_to(WorkerLifecycleState::Stopping)?;
+            }
+            (
+                ready,
+                worker.spec.expected_scope.clone(),
+                worker.generation.value(),
+                sequence,
+                identity,
+            )
+        };
+
+        let deadline = Instant::now() + STOP_GRACE_TIMEOUT;
+        let mut ack_valid = false;
+        // Missing process identity or exhausted IPC sequence is a local
+        // integrity failure: isolate immediately rather than send an unbound STOP.
+        let mut protocol_violation = ready && (process_identity.is_none() || sequence.is_none());
+
+        if ready {
+            if let (Some(identity), Some(sequence)) = (process_identity.clone(), sequence) {
+                match (random_uuid(), random_uuid()) {
+                    (Ok(stop_correlation_id), Ok(lifecycle_attempt_id)) => {
+                        let stop_request = WorkerStopRequest {
+                            worker_id: scope.worker_id.clone(),
+                            generation,
+                            stop_correlation_id: stop_correlation_id.clone(),
+                            lifecycle_attempt_id: lifecycle_attempt_id.clone(),
+                            process_identity: identity.clone(),
+                            stop_grace_deadline: deadline,
+                        };
+                        let envelope = serde_json::json!({
+                            "contract":"avic.driver.ipc", "version":1,
+                            "message_id":stop_correlation_id, "kind":"stop",
+                            "installation_id":scope.installation_id,
+                            "project_id":scope.project_id, "station_id":scope.station_id,
+                            "driver_instance_id":scope.driver_instance_id,
+                            "worker_id":scope.worker_id, "generation":generation,
+                            "sequence":sequence, "sent_at":utc_rfc3339_now(),
+                            "correlation_id":null,
+                            "payload":{
+                                "stop_version":1,
+                                "lifecycle_attempt_id":lifecycle_attempt_id
+                            }
+                        });
+                        match serde_json::to_vec(&envelope) {
+                            Ok(body) => match self.enqueue_frame(id, &body, STOP_GRACE_TIMEOUT) {
+                                Ok(receipt) => match receipt.result.recv_timeout(
+                                    deadline.saturating_duration_since(Instant::now())
+                                ) {
+                                    Ok(Ok(())) => {
+                                        if let Some(worker) = self.workers.get_mut(id) {
+                                            match worker.await_stop_ack(&stop_request) {
+                                                Ok(Some(ack)) => {
+                                                    // If the child exited, its private stdout
+                                                    // pipe and retained process handle still bind
+                                                    // this ACK to the original launch.
+                                                    let observed_identity = match worker.child.try_wait() {
+                                                        Ok(Some(_)) => Some(identity.clone()),
+                                                        Ok(None) => worker.child.process_identity().ok(),
+                                                        Err(_) => {
+                                                            protocol_violation = true;
+                                                            None
+                                                        }
+                                                    };
+                                                    ack_valid = observed_identity.as_ref().is_some_and(|observed| {
+                                                        ack.validate_stop_ack_identity(&stop_request, observed)
+                                                    });
+                                                    if !ack_valid {
+                                                        // A present but stale, malformed or
+                                                        // wrong-process ACK is a security fault.
+                                                        protocol_violation = true;
+                                                    }
+                                                }
+                                                Ok(None) => {}
+                                                Err(SupervisorError::DeadlineExceeded) => {}
+                                                Err(_) => protocol_violation = true,
+                                            }
+                                        } else {
+                                            protocol_violation = true;
+                                        }
+                                    }
+                                    Ok(Err(_)) | Err(_) => {}
+                                },
+                                Err(_) => {}
+                            },
+                            Err(_) => protocol_violation = true,
+                        }
+                    }
+                    _ => protocol_violation = true,
+                }
+            } else {
+                protocol_violation = true;
+            }
+        }
+
         let worker = self
             .workers
             .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
-        worker.stop()?;
+        let exited_within_grace = if !protocol_violation {
+            match worker.wait_for_process_exit_until(deadline) {
+                Ok(exited) => exited,
+                Err(_) => {
+                    protocol_violation = true;
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        let exit_status = match worker.child.try_wait() {
+            Ok(status) => status,
+            Err(_) => {
+                protocol_violation = true;
+                None
+            }
+        };
+        let process_exited = exit_status.is_some();
+        if let Some(status) = exit_status {
+            worker.last_exit = Some(status);
+        }
+        let deadline_forced = force_terminate_after_deadline(
+            Instant::now(), deadline, process_exited,
+        );
+        if ack_valid && exited_within_grace && !protocol_violation {
+            worker.force_stop(WorkerStopOutcome::GracefulAckAndExit)?;
+        } else {
+            let outcome = if protocol_violation {
+                WorkerStopOutcome::ForcedOnProtocolViolation
+            } else if process_exited {
+                if ack_valid {
+                    WorkerStopOutcome::ExitedAfterDeadline
+                } else if ready {
+                    WorkerStopOutcome::ExitedWithoutAck
+                } else {
+                    WorkerStopOutcome::AlreadyExited
+                }
+            } else if !ready {
+                WorkerStopOutcome::ForcedBeforeReady
+            } else if deadline_forced {
+                WorkerStopOutcome::ForcedAfterDeadline
+            } else {
+                WorkerStopOutcome::ForcedAfterDeadline
+            };
+            worker.force_stop(outcome)?;
+        }
+        let final_state = if worker.lifecycle_state == WorkerLifecycleState::Quarantined {
+            WorkerState::Quarantined
+        } else {
+            WorkerState::Stopped
+        };
         Ok(status_from(
             id,
-            WorkerState::Stopped,
+            final_state,
             None,
             worker.restart_count,
             worker.last_exit,
         ))
     }
 
-    pub fn stop_all(&mut self) -> Vec<(String, Result<(), SupervisorError>)> {
+    pub fn stop_outcome(&self, id: &str) -> Result<Option<WorkerStopOutcome>, SupervisorError> {
         self.workers
-            .iter_mut()
-            .map(|(id, worker)| (id.clone(), worker.stop()))
+            .get(id)
+            .map(|worker| worker.last_stop_outcome)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))
+    }
+
+    pub fn stop_all(&mut self) -> Vec<(String, Result<(), SupervisorError>)> {
+        let ids: Vec<String> = self.workers.keys().cloned().collect();
+        ids.into_iter()
+            .map(|id| (id.clone(), self.stop(&id).map(|_| ())))
             .collect()
     }
 
@@ -2235,7 +2612,7 @@ impl Default for WorkerSupervisor {
 impl Drop for WorkerSupervisor {
     fn drop(&mut self) {
         for worker in self.workers.values_mut() {
-            let _ = worker.stop();
+            let _ = worker.force_stop(WorkerStopOutcome::ForcedBeforeReady);
         }
     }
 }
@@ -3482,4 +3859,212 @@ mod tests {
         );
         supervisor.stop("staged-startup").unwrap();
     }
+    #[test]
+    fn stale_stop_ack_is_a_protocol_violation_during_active_stop() {
+        let expected = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6";
+        let stale = IpcEnvelope::parse(serde_json::to_vec(&serde_json::json!({
+            "contract": "avic.driver.ipc", "version": 1,
+            "message_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5",
+            "kind": "stop_ack", "installation_id": "installation",
+            "project_id": "project", "station_id": "station",
+            "driver_instance_id": "driver",
+            "worker_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4",
+            "generation": 9, "sequence": 4,
+            "sent_at": "2026-12-01T20:00:00Z",
+            "correlation_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d8",
+            "payload": {"stop_version": 1, "lifecycle_attempt_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7"}
+        })).unwrap().as_slice()).unwrap();
+        assert!(is_unrelated_stop_ack(&stale, expected));
+
+        let matching = IpcEnvelope::parse(serde_json::to_vec(&serde_json::json!({
+            "contract": "avic.driver.ipc", "version": 1,
+            "message_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5",
+            "kind": "stop_ack", "installation_id": "installation",
+            "project_id": "project", "station_id": "station",
+            "driver_instance_id": "driver",
+            "worker_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4",
+            "generation": 9, "sequence": 4,
+            "sent_at": "2026-12-01T20:00:00Z",
+            "correlation_id": expected,
+            "payload": {"stop_version": 1, "lifecycle_attempt_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7"}
+        })).unwrap().as_slice()).unwrap();
+        assert!(!is_unrelated_stop_ack(&matching, expected));
+    }
+
+    #[test]
+    fn rejects_stop_ack_wrong_correlation() {
+        let identity = ProcessIdentity { pid: 42, start_token: 7, executable_sha256: "a".repeat(64) };
+        let request = WorkerStopRequest {
+            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+            generation: 9,
+            stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+            lifecycle_attempt_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7".into(),
+            process_identity: identity.clone(),
+            stop_grace_deadline: Instant::now() + Duration::from_secs(1),
+        };
+        let ack = WorkerStopAck {
+            kind: "stop_ack".into(),
+            worker_id: request.worker_id.clone(),
+            generation: request.generation,
+            stop_correlation_id: Some("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d8".into()),
+            stop_version: Some(1),
+            lifecycle_attempt_id: Some(request.lifecycle_attempt_id.clone()),
+            stop_payload_exact: true,
+        };
+        assert!(!ack.validate_stop_ack_identity(&request, &identity));
+    }
+
+    #[test]
+    fn rejects_stop_ack_wrong_worker() {
+        let identity = ProcessIdentity { pid: 42, start_token: 7, executable_sha256: "a".repeat(64) };
+        let request = WorkerStopRequest {
+            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+            generation: 9,
+            stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+            lifecycle_attempt_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7".into(),
+            process_identity: identity.clone(),
+            stop_grace_deadline: Instant::now() + Duration::from_secs(1),
+        };
+        let ack = WorkerStopAck {
+            kind: "stop_ack".into(),
+            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d8".into(),
+            generation: request.generation,
+            stop_correlation_id: Some(request.stop_correlation_id.clone()),
+            stop_version: Some(1),
+            lifecycle_attempt_id: Some(request.lifecycle_attempt_id.clone()),
+            stop_payload_exact: true,
+        };
+        assert!(!ack.validate_stop_ack_identity(&request, &identity));
+    }
+
+    #[test]
+    fn rejects_stop_ack_wrong_process_identity() {
+        let identity = ProcessIdentity { pid: 42, start_token: 7, executable_sha256: "a".repeat(64) };
+        let request = WorkerStopRequest {
+            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+            generation: 9,
+            stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+            lifecycle_attempt_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7".into(),
+            process_identity: identity.clone(),
+            stop_grace_deadline: Instant::now() + Duration::from_secs(1),
+        };
+        let ack = WorkerStopAck {
+            kind: "stop_ack".into(),
+            worker_id: request.worker_id.clone(),
+            generation: request.generation,
+            stop_correlation_id: Some(request.stop_correlation_id.clone()),
+            stop_version: Some(1),
+            lifecycle_attempt_id: Some(request.lifecycle_attempt_id.clone()),
+            stop_payload_exact: true,
+        };
+        let replaced = ProcessIdentity { pid: 42, start_token: 8, executable_sha256: "a".repeat(64) };
+        assert!(!ack.validate_stop_ack_identity(&request, &replaced));
+    }
+
+    #[test]
+    fn rejects_stale_stop_ack_after_restart() {
+        let identity = ProcessIdentity { pid: 42, start_token: 7, executable_sha256: "a".repeat(64) };
+        let request = WorkerStopRequest {
+            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+            generation: 9,
+            stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+            lifecycle_attempt_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7".into(),
+            process_identity: identity.clone(),
+            stop_grace_deadline: Instant::now() + Duration::from_secs(1),
+        };
+        let ack = WorkerStopAck {
+            kind: "stop_ack".into(),
+            worker_id: request.worker_id.clone(),
+            generation: request.generation + 1,
+            stop_correlation_id: Some(request.stop_correlation_id.clone()),
+            stop_version: Some(1),
+            lifecycle_attempt_id: Some(request.lifecycle_attempt_id.clone()),
+            stop_payload_exact: true,
+        };
+        assert!(!ack.validate_stop_ack_identity(&request, &identity));
+    }
+
+    #[test]
+    fn rejects_stop_ack_wrong_kind_version_and_replayed_lifecycle_attempt() {
+        let identity = ProcessIdentity { pid: 42, start_token: 7, executable_sha256: "a".repeat(64) };
+        let request = WorkerStopRequest {
+            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+            generation: 9,
+            stop_correlation_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6".into(),
+            lifecycle_attempt_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7".into(),
+            process_identity: identity.clone(),
+            stop_grace_deadline: Instant::now() + Duration::from_secs(1),
+        };
+        let base = WorkerStopAck {
+            kind: "stop_ack".into(),
+            worker_id: request.worker_id.clone(),
+            generation: request.generation,
+            stop_correlation_id: Some(request.stop_correlation_id.clone()),
+            stop_version: Some(1),
+            lifecycle_attempt_id: Some(request.lifecycle_attempt_id.clone()),
+            stop_payload_exact: true,
+        };
+        let mut wrong_kind = base.clone();
+        wrong_kind.kind = "status".into();
+        assert!(!wrong_kind.validate_stop_ack_identity(&request, &identity));
+        let mut wrong_version = base.clone();
+        wrong_version.stop_version = Some(2);
+        assert!(!wrong_version.validate_stop_ack_identity(&request, &identity));
+        let mut replayed_attempt = base.clone();
+        replayed_attempt.lifecycle_attempt_id = Some("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d9".into());
+        assert!(!replayed_attempt.validate_stop_ack_identity(&request, &identity));
+        let mut extra_payload_field = base;
+        extra_payload_field.stop_payload_exact = false;
+        assert!(!extra_payload_field.validate_stop_ack_identity(&request, &identity));
+    }
+
+    #[test]
+    fn forces_termination_after_stop_deadline() {
+        let now = Instant::now();
+        assert!(force_terminate_after_deadline(now + Duration::from_millis(1), now, false));
+    }
+
+    #[test]
+    fn does_not_force_terminate_before_stop_deadline() {
+        let now = Instant::now();
+        assert!(!force_terminate_after_deadline(now, now + Duration::from_secs(1), false));
+    }
+
+    #[test]
+    fn reaps_original_process_identity_before_release() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec("stop-reap", true)).unwrap();
+        let worker = supervisor.workers.get_mut("stop-reap").unwrap();
+        worker.started = true;
+        worker.startup_phase = StartupPhase::Complete;
+        worker.outbound_sequence = 1;
+        worker.transition_to(WorkerLifecycleState::Ready).unwrap();
+        let original = worker.child.process_identity().unwrap();
+        let status = supervisor.stop("stop-reap").unwrap();
+        assert_eq!(status.state, WorkerState::Stopped);
+        let worker = supervisor.workers.get("stop-reap").unwrap();
+        assert!(worker.last_exit.is_some());
+        assert_eq!(worker.last_stop_outcome, Some(WorkerStopOutcome::ForcedAfterDeadline));
+        assert_eq!(original.pid, worker.child.id());
+        assert!(worker.child.try_wait().unwrap().is_some());
+    }
+
+    #[test]
+    fn stop_ack_lost_uses_bounded_termination() {
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(fixture_spec("stop-ack-lost", true)).unwrap();
+        let worker = supervisor.workers.get_mut("stop-ack-lost").unwrap();
+        worker.started = true;
+        worker.startup_phase = StartupPhase::Complete;
+        worker.outbound_sequence = 1;
+        worker.transition_to(WorkerLifecycleState::Ready).unwrap();
+        let started = Instant::now();
+        supervisor.stop("stop-ack-lost").unwrap();
+        assert!(started.elapsed() < STOP_GRACE_TIMEOUT + Duration::from_secs(2));
+        assert_eq!(
+            supervisor.stop_outcome("stop-ack-lost").unwrap(),
+            Some(WorkerStopOutcome::ForcedAfterDeadline)
+        );
+    }
+
 }

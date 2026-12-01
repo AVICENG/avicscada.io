@@ -494,8 +494,16 @@ class NativeDriverWorker:
                 self._closing = True
             if process.poll() is None:
                 try:
-                    self._request("stop", {})
-                    self._request("shutdown", {})
+                    lifecycle_attempt_id = str(uuid4())
+                    ack = self._request("stop", {
+                        "stop_version": 1,
+                        "lifecycle_attempt_id": lifecycle_attempt_id,
+                    })
+                    if ack.kind != "stop_ack" or ack.payload != {
+                        "stop_version": 1,
+                        "lifecycle_attempt_id": lifecycle_attempt_id,
+                    }:
+                        raise NativeWorkerError("Native worker STOP_ACK identity/payload mismatch")
                     process.wait(timeout=2)
                 except Exception:
                     self._terminate()

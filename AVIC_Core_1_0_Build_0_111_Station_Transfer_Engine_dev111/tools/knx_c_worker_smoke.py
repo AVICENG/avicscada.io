@@ -3,11 +3,25 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 import socket
 import struct
 import subprocess
 import sys
 import uuid
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def trusted_binding() -> dict:
+    return {
+        "artifact_id": "ci-artifact-generation-1",
+        "session_id": str(uuid.uuid4()),
+        "epoch": 1,
+        "control_revision": 1,
+    }
 
 
 def read_exact(stream, length: int) -> bytes:
@@ -26,9 +40,11 @@ def exchange(process: subprocess.Popen[bytes], sequence: int, kind: str,
         "contract": "avic.driver.ipc",
         "version": 1,
         "message_id": str(uuid.uuid4()),
-        "sequence": sequence,
-        **scope,
         "kind": kind,
+        **scope,
+        "sequence": sequence,
+        "sent_at": utc_now(),
+        "correlation_id": None,
         "payload": payload,
     }
     encoded = json.dumps(request, separators=(",", ":")).encode("utf-8")
@@ -48,8 +64,9 @@ def require(response: dict, expected_kind: str) -> dict:
 
 def verify_scope_fencing(executable: str) -> None:
     fields = {
-        "generation": 2, "epoch": 2, "control_revision": 2,
-        "artifact_id": "stale-artifact", "session_id": str(uuid.uuid4()),
+        "generation": 2, "worker_id": str(uuid.uuid4()),
+        "driver_instance_id": "stale-driver", "station_id": "stale-station",
+        "project_id": "stale-project", "installation_id": "stale-installation",
     }
     for field, stale_value in fields.items():
         process = subprocess.Popen([executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -57,21 +74,22 @@ def verify_scope_fencing(executable: str) -> None:
         assert process.stdin is not None and process.stdout is not None
         scope = {
             "installation_id": "ci-installation", "project_id": "ci-project",
-            "station_id": "ci-station", "artifact_id": "ci-artifact-generation-1",
-            "session_id": str(uuid.uuid4()), "epoch": 1, "control_revision": 1,
+            "station_id": "ci-station",
             "driver_instance_id": "ci-knx-driver", "worker_id": str(uuid.uuid4()),
             "generation": 1,
         }
         ready = exchange(process, 1, "initialize",
-                         {"handshake_version": 1, "driver_id": "knxnet-ip"}, scope)
+                         {"handshake_version": 1, "driver_id": "knxnet-ip",
+                          "trusted_binding": trusted_binding()}, scope)
         if ready.get("kind") != "ready":
             raise RuntimeError(f"scope-fencing setup failed: {ready!r}")
         stale_scope = dict(scope)
         stale_scope[field] = stale_value
         request = {
             "contract": "avic.driver.ipc", "version": 1,
-            "message_id": str(uuid.uuid4()), "sequence": 2,
-            **stale_scope, "kind": "heartbeat",
+            "message_id": str(uuid.uuid4()), "kind": "heartbeat",
+            **stale_scope, "sequence": 2, "sent_at": utc_now(),
+            "correlation_id": None,
             "payload": {"heartbeat_version": 1, "nonce": "stale-scope"},
         }
         body = json.dumps(request, separators=(",", ":")).encode("utf-8")
@@ -99,17 +117,14 @@ def main() -> int:
         "installation_id": "ci-installation",
         "project_id": "ci-project",
         "station_id": "ci-station",
-        "artifact_id": "ci-artifact-generation-1",
-        "session_id": str(uuid.uuid4()),
-        "epoch": 1,
-        "control_revision": 1,
         "driver_instance_id": "ci-knx-driver",
         "worker_id": str(uuid.uuid4()),
         "generation": 1,
     }
     try:
         ready = exchange(process, 1, "initialize",
-            {"handshake_version": 1, "driver_id": "knxnet-ip"}, scope)
+            {"handshake_version": 1, "driver_id": "knxnet-ip",
+             "trusted_binding": trusted_binding()}, scope)
         payload = require(ready, "ready")
         if payload.get("driver_id") != "knxnet-ip":
             raise RuntimeError("KNX Worker READY did not bind driver_id")
@@ -149,10 +164,14 @@ def main() -> int:
                 or event_payload.get("value") is not True):
             raise RuntimeError(f"KNX multicast telegram/typed point was not decoded as expected: {event_payload!r}")
 
-        stopped = exchange(process, 6, "stop", {}, scope)
-        if require(stopped, "status").get("state") != "STOPPED":
-            raise RuntimeError("KNX Worker did not stop cleanly")
-        exchange(process, 7, "shutdown", {}, scope)
+        attempt = str(uuid.uuid4())
+        stopped = exchange(process, 6, "stop", {
+            "stop_version": 1, "lifecycle_attempt_id": attempt
+        }, scope)
+        if stopped.get("kind") != "stop_ack" or stopped.get("payload") != {
+            "stop_version": 1, "lifecycle_attempt_id": attempt
+        }:
+            raise RuntimeError(f"KNX STOP_ACK did not echo the lifecycle attempt: {stopped!r}")
         process.stdin.close()
         code = process.wait(timeout=5)
         if code != 0:
