@@ -173,11 +173,16 @@ static int valid_stop_payload(json_t *payload, const char **attempt)
 
 static int valid_utc_timestamp(const char *value)
 {
-    if (value == NULL || strlen(value) != 20 || value[4] != '-' ||
-        value[7] != '-' || value[10] != 'T' || value[13] != ':' ||
-        value[16] != ':' || value[19] != 'Z') return 0;
-    for (size_t i = 0; i < 19; ++i) {
-        if (i == 4 || i == 7 || i == 10 || i == 13 || i == 16) continue;
+    size_t length;
+    if (value == NULL) return 0;
+    length = strlen(value);
+    if ((length != 20 && length != 24) || value[length - 1] != 'Z' ||
+        value[4] != '-' || value[7] != '-' || value[10] != 'T' ||
+        value[13] != ':' || value[16] != ':' ||
+        (length == 24 && value[19] != '.')) return 0;
+    for (size_t i = 0; i < length - 1; ++i) {
+        if (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 ||
+            (i == 19 && length == 24)) continue;
         if (value[i] < '0' || value[i] > '9') return 0;
     }
     return 1;
