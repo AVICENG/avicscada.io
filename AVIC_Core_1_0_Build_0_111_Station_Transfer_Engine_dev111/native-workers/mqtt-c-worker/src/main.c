@@ -402,9 +402,15 @@ static int is_absolute_ca_path(const char *path) {
 }
 
 static int is_regular_ca_file(const char *path) {
+    if (!is_absolute_ca_path(path)) return 0;
+#ifdef _WIN32
+    struct _stat info;
+    return _stat(path, &info) == 0
+        && (info.st_mode & _S_IFMT) == _S_IFREG;
+#else
     struct stat info;
-    return is_absolute_ca_path(path) && stat(path, &info) == 0
-        && (info.st_mode & S_IFMT) == S_IFREG;
+    return stat(path, &info) == 0 && S_ISREG(info.st_mode);
+#endif
 }
 
 static int configure(worker_t *w,json_t *p) {
