@@ -426,6 +426,7 @@ mod tests {
           assert_eq!(r.next_commit_index,1); s.append(&record(1)).unwrap(); s.append(&record(2)).unwrap(); }
         let (_s,r)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap();
         assert_eq!(r.record_count,2); assert_eq!(r.next_commit_index,3); assert!(!r.truncated_incomplete_tail);
+        drop(_s);
         std::fs::remove_dir_all(d).unwrap();
     }
     #[test]
@@ -449,6 +450,7 @@ mod tests {
         let (_s,r)=IngressJournalFileStore::open(&p,"station-a",limits()).unwrap();
         assert!(r.truncated_incomplete_tail); assert_eq!(r.valid_bytes,valid);
         assert_eq!(std::fs::metadata(&p).unwrap().len(),valid);
+        drop(_s);
         std::fs::remove_dir_all(d).unwrap();
     }
     #[test]
