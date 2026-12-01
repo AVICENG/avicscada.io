@@ -125,21 +125,21 @@ Freshness оценивается по контракту агрегата и tim
 
 ## 7. Source Quality и Effective Quality
 
-Текущий PointValue v1 содержит одно поле quality; оно недостаточно для безопасного сочетания source status и Runtime freshness. До версионированного изменения schema v2:
+Текущий PointValue v1 содержит одно поле quality (Good/Uncertain/Bad/CommLost), поэтому оно не позволяет во всех случаях восстановить, что сообщил источник, а что вычислил Runtime. Нельзя считать v1 quality исключительно source quality. До schema v2:
 
-- поле v1 трактуется как canonical quality, выставленное Worker по явной protocol mapping table; допустимые значения wire v1 сейчас включают GOOD/UNCERTAIN/BAD/COMM_LOST;
+- v1 quality сохраняется как legacy combined quality с provenance, если она известна; неизвестное происхождение не угадывается;
 - COMM_LOST в v1 допускается только при явно подтверждённой adapter/device communication failure, но не как вывод из тишины, frame gap или общего freshness timeout;
-- Runtime не должен молча переопределять это поле freshness timeout-ом;
+- Runtime не должен молча переопределять v1 quality freshness timeout-ом;
 - полная автоматическая freshness-to-quality обработка не включается в production.
 
-Для следующей версии PointValue требуется явное разделение:
-- source_quality — canonical quality, полученное из документированного статуса измерения (Good/Uncertain/Bad); CommLost не является качеством измерения и не входит в этот домен;
+Для следующей версии PointValue требуется явное разделение (подробный контракт — DEV348C):
+- source_quality — canonical quality, полученное из документированного статуса измерения (Good/Uncertain/Bad/Unknown); CommLost не является качеством измерения и не входит в этот домен;
 - effective_quality — результат применения Runtime freshness / communication policy (Good/Uncertain/Bad/CommLost);
 - quality_reason — стабильный diagnostic reason code;
 - quality_since / transition metadata — время изменения состояния;
 - freshness basis / last-valid-sample metadata, если требуется для диагностики и восстановления.
 
-Эти поля не добавляются ad hoc в v1; schema major/version и backward compatibility должны быть утверждены отдельно.
+Эти поля не добавляются ad hoc в v1; schema major/version и backward compatibility должны быть утверждены отдельно. v1 migration is not always lossless: ambiguous legacy quality must retain explicit legacy provenance and must not be reverse-engineered into source/effective values.
 
 ### Effective Quality rules (target contract)
 
