@@ -86,7 +86,7 @@ ACK подтверждает только атомарное помещение 
 
 ## 8. Обязательная изоляция каналов и проверка каждого драйвера
 
-Общее PointValue schema и общий протокол framing — это общий контракт, а не одна общая очередь или один общий исполнительный канал для всех драйверов.
+Общее PointValue schema и общий IPC/Data Plane envelope — это общий контракт, а не одна общая очередь или один общий исполнительный канал для всех драйверов. C Workers используют C SDK; KNX Python Adapter Host использует прямой binary bounded authenticated ingress в Station Runtime, отдельно от C SDK; Python DriverManager не владеет его процессом.
 
 Обязательные правила для каждого Driver Instance / Worker:
 - отдельная аутентифицированная IPC session/channel, привязанная к trusted Worker Registry и OS process identity;
@@ -100,7 +100,7 @@ ACK подтверждает только атомарное помещение 
 
 ### Обязательный Driver Admission Gate — без исключений
 
-Ни один драйвер (BACnet/IP, Modbus TCP, MQTT, OPC UA, S7, KNX/XKNX или будущий протокол) не допускается к интеграции/production enablement, пока для его конкретного Worker не пройдены все проверки:
+Ни один протокольный драйвер (BACnet/IP, Modbus TCP/RTU, MQTT, SNMP, OPC UA, Siemens S7 и любой будущий C-протокол) не допускается к production enablement, пока для его конкретного C Worker не пройдены все проверки. KNX/xknx — единственное исключение по языку: отдельный Python Adapter Host profile под lifecycle Rust Supervisor; не часть C SDK и не Native C Worker Host. Для него действует отдельная Python runner acceptance matrix с эквивалентными quality/fault-isolation требованиями:
 
 1. Registry binding: уникальные Worker ID, Station/Driver Instance binding и source_id; frame identity не считается аутентификацией.
 2. OS isolation: отдельная transport session и проверка OS peer identity / Named Pipe token+ACL.

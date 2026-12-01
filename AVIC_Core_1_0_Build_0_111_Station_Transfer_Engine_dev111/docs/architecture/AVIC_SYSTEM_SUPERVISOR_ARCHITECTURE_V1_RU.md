@@ -1,9 +1,9 @@
 # AVIC System Supervisor — единая нормативная архитектура V1
 
 Дата: 29.11.2026  
-Статус: **архитектурное решение (нормативное)**. Документ задаёт целевую архитектуру и критерии реализации. Он не означает, что все перечисленные механизмы уже существуют в коде.
+Статус: **историческое нормативное решение от 29.11.2026, частично superseded**. Детальные требования к Windows/Linux process containment, lifecycle, watchdog и fencing сохраняются как техническая база Supervisor. Целевая архитектура владения Point/Signal Runtime, FBD, Command Engine, telemetry Data Plane, WAL, Deployment и HA задаётся ADR от 30.11.2026.
 
-Этот документ является единой точкой архитектурной истины для Rust Supervisor. При расхождении старых DEV-описаний с этим документом приоритет имеет этот документ; старые журналы сохраняют историческую достоверность фактически выполненных работ.
+**Актуальный источник архитектурной истины:** `docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md`. Этот документ использовать только для Supervisor-specific process/lifecycle requirements, если они не конфликтуют с ADR 30.11.2026. Его прежняя схема с Python Core как владельцем Point Runtime и telemetry destination больше не является целевой.
 
 ## 1. Архитектурная цель
 
@@ -81,7 +81,7 @@ Worker не получает прямого доступа к Point Runtime, к�
 
 ### 2.4 KNX
 
-KNX остаётся согласованным исключением: его протокольный движок остаётся Python. Это не разрешает Python fallback для BACnet, Modbus или других C Worker.
+KNX остаётся согласованным Python/xknx protocol exception, но исполняется в отдельном Python Adapter Host/runner profile, lifecycle которого управляет Rust Supervisor отдельно от Native C Worker Host. Python DriverManager отвечает только за catalog/configuration/inventory, не владеет процессом. Это не разрешает Python fallback для BACnet, Modbus или других C Workers. KNX Adapter Host передаёт telemetry напрямую в Rust Station Runtime по binary bounded authenticated Data Plane; текущий in-process доступ к Python Core Point Runtime является transitional legacy path.
 
 ## 3. Граница доверия и запуск Worker
 
