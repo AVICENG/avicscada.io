@@ -73,8 +73,9 @@ impl From<SessionAuthError> for HandshakeError {
 struct SecretBytes(Vec<u8>);
 
 impl SecretBytes {
-    fn new(bytes: Vec<u8>) -> Result<Self, HandshakeError> {
+    fn new(mut bytes: Vec<u8>) -> Result<Self, HandshakeError> {
         if bytes.len() < 32 || bytes.len() > 4096 {
+            bytes.zeroize();
             return Err(HandshakeError::InvalidField);
         }
         Ok(Self(bytes))
