@@ -3545,7 +3545,15 @@ sys.stdout.buffer.flush()
         assert!(!supervisor.quarantined_spawns.contains_key(id));
 
         supervisor.start(fixture_spec(id, false)).unwrap();
-        supervisor.force_stop_for_test(id).unwrap();
+        supervisor
+            .workers
+            .get_mut(id)
+            .unwrap()
+            .force_terminate_and_reap(
+                Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                WorkerStopOutcome::GracefulTimeoutForced,
+            )
+            .unwrap();
     }
 
     #[cfg(any(target_os = "linux", windows))]
