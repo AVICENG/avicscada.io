@@ -38,6 +38,7 @@ typedef struct {
     void *result_user;
     int initialized;
     int callback_pending;
+    int callback_dispatching;
     int library_owned;
     int socket_overflow;
 } avic_snmp_cares_resolver;

@@ -14,6 +14,9 @@
 #include <sys/time.h>
 #endif
 
+/* c-ares library init/cleanup is process-global; this Worker permits one owner. */
+static int g_library_claimed;
+
 static uint64_t monotonic_ms(void) {
 #ifdef _WIN32
     return (uint64_t)GetTickCount64();
@@ -82,6 +85,7 @@ static void resolved(void *arg, int status, int timeouts,
         ? AVIC_SNMP_RESOLVER_INVALID_ARGUMENT
         : avic_snmp_resolver_complete(&r->guard, &r->active_token, now);
     r->callback_pending = 1;
+    r->callback_dispatching = 1;
     if (r->result) {
         if (guard_status == AVIC_SNMP_RESOLVER_OK) {
             r->result(r->result_user, status,
@@ -90,6 +94,7 @@ static void resolved(void *arg, int status, int timeouts,
             r->result(r->result_user, ARES_ECANCELLED, NULL, 0);
         }
     }
+    r->callback_dispatching = 0;
     if (info) ares_freeaddrinfo(info);
 }
 
@@ -100,9 +105,11 @@ avic_snmp_cares_status avic_snmp_cares_resolver_init(
     int rc;
     if (!r || generation == 0u || epoch == 0u)
         return AVIC_SNMP_CARES_INVALID_ARGUMENT;
+    if (g_library_claimed) return AVIC_SNMP_CARES_BUSY;
+    g_library_claimed = 1;
     memset(r, 0, sizeof(*r));
     rc = ares_library_init(ARES_LIB_INIT_ALL);
-    if (rc != ARES_SUCCESS) return AVIC_SNMP_CARES_LIBRARY_FAILED;
+    if (rc != ARES_SUCCESS) { g_library_claimed = 0; return AVIC_SNMP_CARES_LIBRARY_FAILED; }
     r->library_owned = 1;
     memset(&options, 0, sizeof(options));
     options.timeout = 2000;
@@ -113,6 +120,7 @@ avic_snmp_cares_status avic_snmp_cares_resolver_init(
     rc = ares_init_options(&r->channel, &options, mask);
     if (rc != ARES_SUCCESS) {
         ares_library_cleanup();
+        g_library_claimed = 0;
         memset(r, 0, sizeof(*r));
         return AVIC_SNMP_CARES_CHANNEL_FAILED;
     }
@@ -129,7 +137,7 @@ avic_snmp_cares_status avic_snmp_cares_resolver_submit(
     if (!r || !r->initialized || !hostname || !*hostname ||
         strlen(hostname) > 253u || !token || !callback)
         return AVIC_SNMP_CARES_INVALID_ARGUMENT;
-    if (r->callback_pending) return AVIC_SNMP_CARES_BUSY;
+    if (r->callback_pending || r->callback_dispatching) return AVIC_SNMP_CARES_BUSY;
     if (avic_snmp_resolver_begin(&r->guard, token) != AVIC_SNMP_RESOLVER_OK)
         return AVIC_SNMP_CARES_BUSY;
     r->active_token = *token;
@@ -157,6 +165,7 @@ avic_snmp_cares_status avic_snmp_cares_resolver_step(
     int rc;
     uint32_t wait_ms = max_wait_ms > 1000u ? 1000u : max_wait_ms;
     if (!r || !r->initialized) return AVIC_SNMP_CARES_INVALID_ARGUMENT;
+    if (r->callback_dispatching) return AVIC_SNMP_CARES_BUSY;
     if (r->socket_overflow) return AVIC_SNMP_CARES_CAPACITY;
     FD_ZERO(&read_set);
     FD_ZERO(&write_set);
@@ -207,6 +216,7 @@ avic_snmp_cares_status avic_snmp_cares_resolver_fence(
     avic_snmp_resolver_status status;
     if (!r || !r->initialized || generation == 0u || epoch == 0u)
         return AVIC_SNMP_CARES_INVALID_ARGUMENT;
+    if (r->callback_dispatching) return AVIC_SNMP_CARES_BUSY;
     status = avic_snmp_resolver_fence(&r->guard, generation, epoch);
     if (status == AVIC_SNMP_RESOLVER_INVALID_ARGUMENT)
         return AVIC_SNMP_CARES_INVALID_ARGUMENT;
@@ -221,6 +231,7 @@ avic_snmp_cares_status avic_snmp_cares_resolver_cancel(
     avic_snmp_cares_resolver *r, uint64_t request_id) {
     avic_snmp_resolver_status status;
     if (!r || !r->initialized) return AVIC_SNMP_CARES_INVALID_ARGUMENT;
+    if (r->callback_dispatching) return AVIC_SNMP_CARES_BUSY;
     status = avic_snmp_resolver_cancel(&r->guard, request_id);
     if (status != AVIC_SNMP_RESOLVER_CANCEL_PENDING)
         return AVIC_SNMP_CARES_BUSY;
@@ -231,6 +242,7 @@ avic_snmp_cares_status avic_snmp_cares_resolver_cancel(
 avic_snmp_cares_status avic_snmp_cares_resolver_retire(
     avic_snmp_cares_resolver *r) {
     if (!r || !r->initialized) return AVIC_SNMP_CARES_INVALID_ARGUMENT;
+    if (r->callback_dispatching) return AVIC_SNMP_CARES_BUSY;
     if (!r->callback_pending ||
         avic_snmp_resolver_retire(&r->guard) != AVIC_SNMP_RESOLVER_OK)
         return AVIC_SNMP_CARES_BUSY;
@@ -244,11 +256,12 @@ avic_snmp_cares_status avic_snmp_cares_resolver_retire(
 avic_snmp_cares_status avic_snmp_cares_resolver_destroy(
     avic_snmp_cares_resolver *r) {
     if (!r || !r->initialized) return AVIC_SNMP_CARES_INVALID_ARGUMENT;
-    if (r->guard.state != AVIC_SNMP_RESOLVER_IDLE || r->callback_pending)
+    if (r->callback_dispatching || r->guard.state != AVIC_SNMP_RESOLVER_IDLE || r->callback_pending)
         return AVIC_SNMP_CARES_BUSY;
     ares_destroy(r->channel);
     r->channel = NULL;
     if (r->library_owned) ares_library_cleanup();
+    g_library_claimed = 0;
     memset(r, 0, sizeof(*r));
     return AVIC_SNMP_CARES_OK;
 }

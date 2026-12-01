@@ -178,3 +178,6 @@ DEV369E расширяет adapter fencing: смена Generation/Epoch вызы
 
 
 DEV369F hardening note: resolver socket registry now fails closed if a POSIX descriptor cannot safely be represented in select()'s FD_SET range; no out-of-range FD_SET operation is attempted. c-ares timeout calculation uses separate maximum/output timeval objects to avoid aliasing. Windows select() retains Winsock's descriptor-set semantics.
+
+
+DEV369H callback reentrancy hardening: resolver API calls made from inside the c-ares result callback are rejected until callback dispatch returns; callback context cannot be retired or destroyed reentrantly. The process-global c-ares library lifecycle is guarded so a second resolver instance cannot independently call library init/cleanup while the first owns it. The API remains single-owner-thread by contract. Sanitizer CMake targets are now split so BUILD_TESTING=OFF does not reference test executables that were not created.
