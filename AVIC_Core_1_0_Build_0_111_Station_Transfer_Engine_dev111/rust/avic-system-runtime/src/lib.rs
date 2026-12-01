@@ -1028,7 +1028,7 @@ impl ManagedWorker {
             return Err(SupervisorError::Stop(error));
         }
         if let Some(exit) = self.wait_for_exit_until(deadline)? {
-            self.complete_stop(exit, outcome_on_success)?;
+            self.complete_stop(exit, outcome_on_success, deadline)?;
             return Ok(outcome_on_success);
         }
         self.last_stop_outcome = Some(WorkerStopOutcome::ReapTimeout);
@@ -1899,7 +1899,11 @@ impl WorkerSupervisor {
                 let outcome = if let Some(exit) =
                     worker.child.try_wait().map_err(SupervisorError::Wait)?
                 {
-                    worker.complete_stop(exit, WorkerStopOutcome::ProcessExitedBeforeAck)?;
+                    worker.complete_stop(
+                        exit,
+                        WorkerStopOutcome::ProcessExitedBeforeAck,
+                        Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+                    )?;
                     WorkerStopOutcome::ProcessExitedBeforeAck
                 } else {
                     worker.force_terminate_and_reap(
@@ -2013,7 +2017,7 @@ impl WorkerSupervisor {
         let process_exit = worker.wait_for_exit_until(grace_deadline)?;
         let outcome = match (acknowledged, process_exit) {
             (true, Some(exit)) => {
-                worker.complete_stop(exit, WorkerStopOutcome::StopAcknowledged)?;
+                worker.complete_stop(exit, WorkerStopOutcome::StopAcknowledged, reap_deadline)?;
                 WorkerStopOutcome::StopAcknowledged
             }
             (true, None) => worker.force_terminate_and_reap(
@@ -2023,7 +2027,7 @@ impl WorkerSupervisor {
             (false, Some(exit)) => {
                 let outcome =
                     forced_outcome.unwrap_or(WorkerStopOutcome::ProcessExitedBeforeAck);
-                worker.complete_stop(exit, outcome)?;
+                worker.complete_stop(exit, outcome, reap_deadline)?;
                 outcome
             }
             (false, None) => worker.force_terminate_and_reap(
