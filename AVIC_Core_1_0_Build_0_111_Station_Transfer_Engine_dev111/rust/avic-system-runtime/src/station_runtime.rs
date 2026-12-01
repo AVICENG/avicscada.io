@@ -126,6 +126,16 @@ pub enum RuntimeControlOutcome {
     Duplicate,
 }
 
+const REVOKED_CONTROL_TOMBSTONE_CAPACITY: usize = 256;
+
+#[derive(Debug)]
+struct RevokedControlTombstone {
+    key: SessionKeyMaterial,
+    sequence: u64,
+    message_id: [u8; 16],
+    canonical_digest: [u8; 32],
+}
+
 fn decode_process_identity(payload: &[u8]) -> Result<ProcessIdentity, RuntimeControlError> {
     if payload.len() != 44 {
         return Err(RuntimeControlError::InvalidPayload);
@@ -186,6 +196,10 @@ pub struct StationRuntime {
     control_capability_digests: BTreeMap<String, [u8; 32]>,
     /// Per-session idempotency and strict in-order control message admission.
     control_replay_guards: BTreeMap<String, ControlMessageReplayGuard>,
+    /// Terminal revocation receipts allow exact retry after a lost final ACK,
+    /// without permitting any further lifecycle mutation under the old session.
+    revoked_control_tombstones: BTreeMap<String, RevokedControlTombstone>,
+    revoked_control_order: std::collections::VecDeque<String>,
 }
 
 impl StationRuntime {
@@ -210,6 +224,8 @@ impl StationRuntime {
             control_session_keys: BTreeMap::new(),
             control_capability_digests: BTreeMap::new(),
             control_replay_guards: BTreeMap::new(),
+            revoked_control_tombstones: BTreeMap::new(),
+            revoked_control_order: std::collections::VecDeque::new(),
         })
     }
 
@@ -351,6 +367,19 @@ impl StationRuntime {
         let now_monotonic_ns = now_monotonic_ms
             .checked_mul(1_000_000)
             .ok_or(RuntimeControlError::MonotonicOverflow)?;
+        if let Some(tombstone) = self.revoked_control_tombstones.get(session_id) {
+            let envelope =
+                ControlEnvelope::decode_authenticated(frame, &tombstone.key, now_monotonic_ns)?;
+            let canonical_digest: [u8; 32] = Sha256::digest(frame).into();
+            if envelope.message_type == ControlMessageType::BindingRevoked
+                && envelope.sequence == tombstone.sequence
+                && envelope.message_id == tombstone.message_id
+                && canonical_digest == tombstone.canonical_digest
+            {
+                return Ok(RuntimeControlOutcome::Duplicate);
+            }
+            return Err(RuntimeControlError::UnknownSession(session_id.to_owned()));
+        }
         let envelope = {
             let key = self
                 .control_session_keys
@@ -470,9 +499,27 @@ impl StationRuntime {
             .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?
             .record(envelope.sequence, envelope.message_id, canonical_digest)?;
         if remove_session {
-            self.control_session_keys.remove(session_id);
+            let key = self
+                .control_session_keys
+                .remove(session_id)
+                .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
             self.control_capability_digests.remove(session_id);
             self.control_replay_guards.remove(session_id);
+            if self.revoked_control_order.len() == REVOKED_CONTROL_TOMBSTONE_CAPACITY {
+                if let Some(expired_session) = self.revoked_control_order.pop_front() {
+                    self.revoked_control_tombstones.remove(&expired_session);
+                }
+            }
+            self.revoked_control_order.push_back(session_id.to_owned());
+            self.revoked_control_tombstones.insert(
+                session_id.to_owned(),
+                RevokedControlTombstone {
+                    key,
+                    sequence: envelope.sequence,
+                    message_id: envelope.message_id,
+                    canonical_digest,
+                },
+            );
         }
         Ok(outcome)
     }
@@ -1402,6 +1449,96 @@ mod tests {
                 .apply_supervisor_control_frame(session_id, &first, 100)
                 .unwrap(),
             RuntimeControlOutcome::BindingPrepared
+        );
+    }
+
+    #[test]
+    fn revoked_control_frame_can_be_retried_but_old_session_cannot_mutate() {
+        let session_id = "control-revoked-tombstone";
+        let context = control_session_context(session_id);
+        let key = control_session_key(&context);
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime
+            .register_control_session_key(key, &context, [0x33; 32])
+            .unwrap();
+        runtime.start().unwrap();
+
+        let prepare = control_frame(
+            &context,
+            ControlMessageType::PrepareBinding,
+            1,
+            1_000u64.to_be_bytes().to_vec(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        runtime
+            .apply_supervisor_control_frame(session_id, &prepare, 100)
+            .unwrap();
+        let ready = control_frame(
+            &context,
+            ControlMessageType::WorkerReady,
+            2,
+            process_identity_payload(1234, 88, [0xbb; 32]),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        runtime
+            .apply_supervisor_control_frame(session_id, &ready, 101)
+            .unwrap();
+        let activate = control_frame(
+            &context,
+            ControlMessageType::ActivateBinding,
+            3,
+            Vec::new(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        runtime
+            .apply_supervisor_control_frame(session_id, &activate, 102)
+            .unwrap();
+        let revoke = control_frame(
+            &context,
+            ControlMessageType::RevokeBinding,
+            4,
+            Vec::new(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        runtime
+            .apply_supervisor_control_frame(session_id, &revoke, 103)
+            .unwrap();
+        let final_receipt = control_frame(
+            &context,
+            ControlMessageType::BindingRevoked,
+            5,
+            process_identity_payload(1234, 88, [0xbb; 32]),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &final_receipt, 104)
+                .unwrap(),
+            RuntimeControlOutcome::BindingRevoked
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &final_receipt, 104)
+                .unwrap(),
+            RuntimeControlOutcome::Duplicate
+        );
+
+        let stale_revoke = control_frame(
+            &context,
+            ControlMessageType::RevokeBinding,
+            4,
+            Vec::new(),
+            [0x33; 32],
+            &runtime.revoked_control_tombstones.get(session_id).unwrap().key,
+        );
+        assert_eq!(
+            runtime.apply_supervisor_control_frame(session_id, &stale_revoke, 104),
+            Err(RuntimeControlError::UnknownSession(session_id.to_owned()))
         );
     }
 
