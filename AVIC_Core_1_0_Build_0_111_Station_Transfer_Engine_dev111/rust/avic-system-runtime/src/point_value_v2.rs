@@ -420,6 +420,16 @@ mod tests {
     }
 
     #[test]
+    fn native_source_sequence_zero_is_valid_protocol_value() {
+        let mut sample = sample();
+        sample.native_source_sequence = Some(0);
+        assert_eq!(sample.validate(), Ok(()));
+        let mut canonical = canonical();
+        canonical.native_source_sequence = Some(0);
+        assert_eq!(canonical.validate(), Ok(()));
+    }
+
+    #[test]
     fn worker_sample_rejects_invalid_generation_sequence_and_schema() {
         let mut value = sample();
         value.generation = 0;
