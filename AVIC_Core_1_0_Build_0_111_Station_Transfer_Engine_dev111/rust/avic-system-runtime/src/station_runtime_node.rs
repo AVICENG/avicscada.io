@@ -44,6 +44,26 @@ pub struct StationRuntimeNode {
 }
 
 impl StationRuntimeNode {
+    /// Production-oriented startup path: the caller must obtain provisions
+    /// through the protected OS bootstrap and supply a live Supervisor epoch
+    /// source. Empty/invalid provisions fail before the endpoint is bound.
+    #[cfg(target_os = "linux")]
+    pub fn start_uds_with_provisioned_credentials(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: crate::station_control_uds::StationControlUdsConfig,
+        provisions: Vec<crate::station_control_handshake::ProvisionedStationControlCredential>,
+        epoch_source: Arc<dyn crate::station_control_handshake::SupervisorEpochSource>,
+        replay_capacity: usize,
+    ) -> io::Result<Self> {
+        let admission = Arc::new(StationControlAdmission::from_provisioned(
+            provisions,
+            epoch_source,
+            replay_capacity,
+        )?);
+        Self::start_uds(runtime, clock, config, admission)
+    }
+
     #[cfg(target_os = "linux")]
     pub fn start_uds(
         runtime: StationRuntime,
@@ -55,6 +75,25 @@ impl StationRuntimeNode {
         Self::start_endpoint(runtime, clock, move |client, shutdown| {
             server.run(client, admission, shutdown)
         })
+    }
+
+    /// Windows counterpart of the provisioned startup path. The caller
+    /// must obtain provisions through a protected OS bootstrap.
+    #[cfg(windows)]
+    pub fn start_named_pipe_with_provisioned_credentials(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: crate::station_control_named_pipe::StationControlNamedPipeConfig,
+        provisions: Vec<crate::station_control_handshake::ProvisionedStationControlCredential>,
+        epoch_source: Arc<dyn crate::station_control_handshake::SupervisorEpochSource>,
+        replay_capacity: usize,
+    ) -> io::Result<Self> {
+        let admission = Arc::new(StationControlAdmission::from_provisioned(
+            provisions,
+            epoch_source,
+            replay_capacity,
+        )?);
+        Self::start_named_pipe(runtime, clock, config, admission)
     }
 
     #[cfg(windows)]
