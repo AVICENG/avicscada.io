@@ -715,3 +715,16 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Добавлены unit tests: exact resolution, duplicate class/binding, unknown version/point, source mismatch, Generation fencing, invalid descriptor/sample.
 - Manifest parser/signature verification, atomic activation/rollback, Worker ingress integration, persistence and production PointValue v2 path не реализованы.
 - Exact-head Rust Linux/Windows, C SDK Linux/Windows + ASan/UBSan and full AVIC Core CI pending after PR creation.
+
+
+## DEV348G — Point Quality decision policy (01.12.2026)
+
+- Добавлен additive Rust module point_quality_policy.rs, экспортирован через lib.rs.
+- Добавлен QualityReason::FreshnessAtRisk.
+- decide_effective_quality — pure mapping source quality + source timestamp quality + freshness state/basis → EffectiveQuality/QualityReason.
+- Зафиксирован приоритет: EXPIRED → COMM_LOST; source BAD → BAD; source UNCERTAIN/UNKNOWN → UNCERTAIN; invalid/untrusted source timestamp → UNCERTAIN; AT_RISK → UNCERTAIN; GOOD допускается только при source GOOD и отсутствии degrading evidence.
+- Missing source timestamp сам по себе не ухудшает качество; UNKNOWN не повышается до GOOD.
+- evaluate_sample_quality связывает WorkerSampleV2 с точным Manifest-resolved Point Class через Registry, проверяет Generation и вызывает monotonic Freshness Evaluator.
+- Добавлены unit tests по таблице решений, приоритетам, timestamp quality, state/basis consistency, registry resolution и Generation fencing.
+- Модуль не мутирует CanonicalPointValueV2 и не реализует stateful transitions, source timestamp age, protocol status maps, loss engine, diagnostics persistence/WAL, timers, alarms, OWN interlock или driver hardware acceptance.
+- Exact-head Rust Linux/Windows, C SDK Linux/Windows + ASan/UBSan and full AVIC Core CI pending after PR creation.
