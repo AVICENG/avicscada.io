@@ -406,8 +406,26 @@ impl StationRuntime {
             return Err(RuntimeControlError::CapabilityDigestMismatch);
         }
         let session_id = expected_context.session_id.clone();
-        if self.control_session_keys.contains_key(&session_id) {
+        if self.revoked_control_tombstones.contains_key(&session_id) {
             return Err(RuntimeControlError::InvalidSessionContext);
+        }
+        if let Some(existing_key) = self.control_session_keys.get(&session_id) {
+            // A reconnect must prove the same provisioned identity and scope.
+            // The new mutual handshake derives a fresh transport-bound key;
+            // rotate only that key while preserving lifecycle replay state and
+            // independent outbound sequence. Otherwise reconnecting between
+            // Prepare/READY/Activate/Renew would reset sequence fencing.
+            let existing_digest = self
+                .control_capability_digests
+                .get(&session_id)
+                .ok_or(RuntimeControlError::InvalidSessionContext)?;
+            if existing_key.context() != expected_context
+                || existing_digest != &expected_capability_digest
+            {
+                return Err(RuntimeControlError::InvalidSessionContext);
+            }
+            self.control_session_keys.insert(session_id, key);
+            return Ok(());
         }
         let guard = ControlMessageReplayGuard::new(4096)?;
         self.control_session_keys.insert(session_id.clone(), key);
