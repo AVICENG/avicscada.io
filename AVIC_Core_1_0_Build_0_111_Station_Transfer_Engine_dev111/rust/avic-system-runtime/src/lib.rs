@@ -326,6 +326,89 @@ struct SpawnedWorkerIo {
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
 }
 
+/// Partially bootstrapped process ownership. This object remains registered
+/// until leader exit, containment quiescence and all started I/O threads are
+/// confirmed under a bounded monotonic deadline.
+struct StartupQuarantine {
+    worker_id: String,
+    child: WorkerProcess,
+    containment: Option<Arc<ProcessContainment>>,
+    writer: Option<thread::JoinHandle<()>>,
+    stdout_reader: Option<thread::JoinHandle<()>>,
+    stderr_drainer: Option<thread::JoinHandle<()>>,
+    observed_exit: Option<ProcessExit>,
+}
+
+struct SpawnFailure {
+    error: SupervisorError,
+    quarantine: Option<StartupQuarantine>,
+}
+
+impl SpawnFailure {
+    fn plain(error: SupervisorError) -> Self {
+        Self { error, quarantine: None }
+    }
+
+    fn owned(error: SupervisorError, quarantine: StartupQuarantine) -> Self {
+        Self { error, quarantine: Some(quarantine) }
+    }
+}
+
+impl SpawnedWorkerIo {
+    fn into_quarantine(self, worker_id: String) -> StartupQuarantine {
+        StartupQuarantine {
+            worker_id,
+            child: self.child,
+            containment: Some(self.containment),
+            writer: Some(self.writer),
+            stdout_reader: Some(self.stdout_reader),
+            stderr_drainer: Some(self.stderr_drainer),
+            observed_exit: None,
+        }
+    }
+}
+
+impl StartupQuarantine {
+    fn try_cleanup(&mut self, timeout: Duration) -> Result<bool, SupervisorError> {
+        let deadline = Instant::now() + timeout;
+        let containment = Arc::clone(self.containment.as_ref().ok_or_else(|| {
+            SupervisorError::Stop(io::Error::other("startup quarantine lost containment ownership"))
+        })?);
+
+        if self.observed_exit.is_none() {
+            containment.terminate(&mut self.child).map_err(SupervisorError::Stop)?;
+            self.observed_exit = match self.child.wait_until(deadline).map_err(SupervisorError::Wait)? {
+                Some(exit) => Some(exit),
+                None => return Ok(false),
+            };
+            self.child.release_process_handle_after_exit();
+        }
+
+        if !containment.wait_for_tree_exit_until(deadline).map_err(SupervisorError::Stop)? {
+            return Ok(false);
+        }
+        for handle in [&self.writer, &self.stdout_reader, &self.stderr_drainer]
+            .into_iter()
+            .flatten()
+        {
+            if !handle.is_finished() {
+                return Ok(false);
+            }
+        }
+        if let Some(handle) = self.writer.take() {
+            handle.join().map_err(|_| SupervisorError::Ipc("startup writer thread panicked".to_owned()))?;
+        }
+        if let Some(handle) = self.stdout_reader.take() {
+            handle.join().map_err(|_| SupervisorError::Ipc("startup stdout thread panicked".to_owned()))?;
+        }
+        if let Some(handle) = self.stderr_drainer.take() {
+            handle.join().map_err(|_| SupervisorError::Ipc("startup stderr thread panicked".to_owned()))?;
+        }
+        self.containment.take();
+        Ok(true)
+    }
+}
+
 struct QueuedFrameReceipt {
     result: Receiver<Result<(), String>>,
     state: Arc<AtomicU8>,
