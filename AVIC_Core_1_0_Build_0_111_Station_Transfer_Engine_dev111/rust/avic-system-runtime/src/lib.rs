@@ -470,22 +470,24 @@ struct ManagedWorker {
     next_heartbeat_at: Option<Instant>,
     last_heartbeat_ack_at: Option<Instant>,
     last_stop_outcome: Option<WorkerStopOutcome>,
+    pending_spawn_quarantine: Option<StartupQuarantine>,
 }
 
 impl ManagedWorker {
     fn spawn(
         spec: WorkerSpec,
         initial_generation: WorkerGeneration,
-    ) -> Result<Self, SupervisorError> {
-        validate_spec(&spec)?;
+    ) -> Result<Self, SpawnFailure> {
+        validate_spec(&spec).map_err(SpawnFailure::plain)?;
         let startup_enabled = spec.initial_config.is_some();
         let mut io = spawn_child_io(&spec)?;
         let process_identity = match io.child.process_identity() {
             Ok(identity) => identity,
             Err(error) => {
-                let _ = io.containment.terminate(&mut io.child);
-                let _ = io.child.wait();
-                return Err(SupervisorError::Spawn(error));
+                return Err(SpawnFailure::owned(
+                    SupervisorError::Spawn(error),
+                    io.into_quarantine(spec.id.clone()),
+                ));
             }
         };
         let mut worker = Self {
@@ -526,6 +528,7 @@ impl ManagedWorker {
             next_heartbeat_at: None,
             last_heartbeat_ack_at: None,
             last_stop_outcome: None,
+            pending_spawn_quarantine: None,
         };
         worker.transition_to(WorkerLifecycleState::Starting)?;
         Ok(worker)
@@ -1309,11 +1312,19 @@ impl ManagedWorker {
                 self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
                 Ok(Some(WatchdogAction::ProcessSpawned))
             }
-            Err(error) => {
-                self.transition_to(WorkerLifecycleState::Exited)?;
-                self.next_restart_at = None;
-                let _ = self.schedule_watchdog_restart(Instant::now())?;
-                Err(error)
+            Err(mut failure) => {
+                if let Some(quarantine) = failure.quarantine.take() {
+                    self.pending_spawn_quarantine = Some(quarantine);
+                    if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                        self.transition_to(WorkerLifecycleState::Quarantined)?;
+                    }
+                    self.next_restart_at = None;
+                } else {
+                    self.transition_to(WorkerLifecycleState::Exited)?;
+                    self.next_restart_at = None;
+                    let _ = self.schedule_watchdog_restart(Instant::now())?;
+                }
+                Err(failure.error)
             }
         }
     }
@@ -1446,7 +1457,7 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
         Some(pipe) => pipe,
         None => {
             return Err(SpawnFailure::owned(
-                SupervisorError::Ipc("worker stdin pipe was not created"),
+                SupervisorError::Ipc("worker stdin pipe was not created".to_owned()),
                 StartupQuarantine {
                     worker_id: spec.id.clone(),
                     child,
@@ -1463,7 +1474,7 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
         Some(pipe) => pipe,
         None => {
             return Err(SpawnFailure::owned(
-                SupervisorError::Ipc("worker stdout pipe was not created"),
+                SupervisorError::Ipc("worker stdout pipe was not created".to_owned()),
                 StartupQuarantine {
                     worker_id: spec.id.clone(),
                     child,
@@ -1480,7 +1491,7 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnFailure> {
         Some(pipe) => pipe,
         None => {
             return Err(SpawnFailure::owned(
-                SupervisorError::Ipc("worker stderr pipe was not created"),
+                SupervisorError::Ipc("worker stderr pipe was not created".to_owned()),
                 StartupQuarantine {
                     worker_id: spec.id.clone(),
                     child,
@@ -1847,7 +1858,18 @@ impl WorkerSupervisor {
                 .ok_or_else(|| {
                     SupervisorError::Ipc("invalid initial worker generation".to_owned())
                 })?;
-        let worker = ManagedWorker::spawn(spec, initial_generation)?;
+        if self.startup_quarantines.contains_key(&id) {
+            return Err(SupervisorError::DuplicateWorker(id));
+        }
+        let worker = match ManagedWorker::spawn(spec, initial_generation) {
+            Ok(worker) => worker,
+            Err(mut failure) => {
+                if let Some(quarantine) = failure.quarantine.take() {
+                    self.startup_quarantines.insert(id.clone(), quarantine);
+                }
+                return Err(failure.error);
+            }
+        };
         if previous_generation > 0 {
             // Replace the prior record only after the new process has spawned
             // successfully; a failed spawn leaves the final STOPPED status queryable.
