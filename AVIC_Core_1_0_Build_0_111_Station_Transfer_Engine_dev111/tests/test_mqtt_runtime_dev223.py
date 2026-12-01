@@ -15,65 +15,28 @@ class FakePointRuntime:
     pass
 
 
-def test_driver_manager_rejects_mqtt_tls_until_native_credential_handoff(tmp_path):
-    ca_file = tmp_path / "broker-ca.pem"
-    ca_file.write_text("test CA placeholder", encoding="utf-8")
+def test_driver_manager_fails_closed_for_dev267_until_rust_supervisor_and_wal_acceptance():
     instance = DriverInstance(
-        name="MQTT test", station_id=str(uuid4()), driver_id="mqtt",
+        name="MQTT prototype", station_id=str(uuid4()), driver_id="mqtt",
         protocol="MQTT 3.1.1", config={
-            "host": "broker.example", "tls_ca_certs": str(ca_file),
+            "engine": "c", "host": "broker.example",
             "bindings": [{"point_id": "point-1", "topic": "site/ahu/temp"}],
         },
     )
-    with pytest.raises(ValueError, match="MQTT C Worker TLS is not enabled"):
+    with pytest.raises(RuntimeError, match="PROTOTYPE / LEGACY INTEGRATION PATH"):
         DriverManagerService._build_mqtt_adapter(
             object(), SimpleNamespace(point_runtime=FakePointRuntime()), instance,
         )
 
 
-def test_driver_manager_selects_native_c_worker_without_importing_paho(monkeypatch):
-    called = {}
-
-    def build(self, core, instance, cfg, bindings):
-        called["engine"] = cfg["engine"]
-        called["host"] = cfg["host"]
-        called["bindings"] = bindings
-        return "native-mqtt-adapter"
-
-    monkeypatch.setattr(DriverManagerService, "_build_mqtt_c_worker_adapter", build)
+def test_driver_manager_does_not_fallback_to_python_mqtt_engine():
     instance = DriverInstance(
-        name="MQTT native", station_id=str(uuid4()), driver_id="mqtt",
-        protocol="MQTT 3.1.1", config={
-            "engine": "c", "host": "broker.local", "protocol": "3.1.1",
-            "bindings": [{"point_id": "p1", "topic": "plant/temp", "qos": 2}],
-        },
+        name="MQTT legacy", station_id=str(uuid4()), driver_id="mqtt",
+        protocol="MQTT 3.1.1", config={"engine": "python"},
     )
-    service = object.__new__(DriverManagerService)
-    result = DriverManagerService._build_mqtt_adapter(
-        service, SimpleNamespace(point_runtime=FakePointRuntime()), instance,
-    )
-    assert result == "native-mqtt-adapter"
-    assert called["engine"] == "c"
-    assert called["host"] == "broker.local"
-    assert called["bindings"][0].qos == 2
-
-
-def test_driver_manager_rejects_mqtt5_for_native_c_worker(monkeypatch):
-    def unexpected_build(*args, **kwargs):
-        pytest.fail("MQTT 5.0 must be rejected before constructing the C Worker")
-
-    monkeypatch.setattr(DriverManagerService, "_build_mqtt_c_worker_adapter", unexpected_build)
-    instance = DriverInstance(
-        name="MQTT native", station_id=str(uuid4()), driver_id="mqtt",
-        protocol="MQTT 5.0", config={
-            "engine": "c", "host": "broker.local", "protocol": "5.0",
-            "bindings": [{"point_id": "p1", "topic": "plant/temp", "qos": 2}],
-        },
-    )
-    service = object.__new__(DriverManagerService)
-    with pytest.raises(ValueError, match="MQTT 3.1.1 only"):
+    with pytest.raises(RuntimeError, match="runtime activation is disabled"):
         DriverManagerService._build_mqtt_adapter(
-            service, SimpleNamespace(point_runtime=FakePointRuntime()), instance,
+            object(), SimpleNamespace(point_runtime=FakePointRuntime()), instance,
         )
 
 
