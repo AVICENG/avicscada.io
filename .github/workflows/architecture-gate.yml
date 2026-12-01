@@ -319,7 +319,7 @@ jobs:
                   print(f"KNX tunneling reconnect acceptance is missing: {marker}")
                   sys.exit(1)
           snmp_worker_root = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker")
-          snmp_required_files = [snmp_worker_root / "CMakeLists.txt", snmp_worker_root / "src/snmp_request_ids.c", snmp_worker_root / "src/snmp_request_ids.h", snmp_worker_root / "tests/test_snmp_request_ids.c", snmp_worker_root / "src/snmp_ber.c", snmp_worker_root / "src/snmp_ber.h", snmp_worker_root / "src/snmp_udp.c", snmp_worker_root / "src/snmp_udp.h", snmp_worker_root / "src/main.c", snmp_worker_root / "tests/test_snmp_ber.c", snmp_worker_root / "tests/test_snmp_udp.c", Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/drivers/SNMP_C_WORKER_DEV352_RU.md"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py"), Path(".github/workflows/snmp-c-worker-ci.yml"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/DRIVER_LANGUAGE_AND_SNMP_POLICY_RU.md")]
+          snmp_required_files = [snmp_worker_root / "CMakeLists.txt", snmp_worker_root / "src/snmp_request_ids.c", snmp_worker_root / "src/snmp_request_ids.h", snmp_worker_root / "tests/test_snmp_request_ids.c", snmp_worker_root / "src/snmp_retry_policy.c", snmp_worker_root / "src/snmp_retry_policy.h", snmp_worker_root / "tests/test_snmp_retry_policy.c", snmp_worker_root / "src/snmp_ber.c", snmp_worker_root / "src/snmp_ber.h", snmp_worker_root / "src/snmp_udp.c", snmp_worker_root / "src/snmp_udp.h", snmp_worker_root / "src/main.c", snmp_worker_root / "tests/test_snmp_ber.c", snmp_worker_root / "tests/test_snmp_udp.c", Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/drivers/SNMP_C_WORKER_DEV352_RU.md"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py"), Path(".github/workflows/snmp-c-worker-ci.yml"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/DRIVER_LANGUAGE_AND_SNMP_POLICY_RU.md")]
           missing_snmp_files = [str(path) for path in snmp_required_files if not path.is_file()]
           if missing_snmp_files:
               print("SNMP C Worker foundation/gate files are missing:")
@@ -366,6 +366,19 @@ jobs:
                   sys.exit(1)
           if "snmp-request-id-pool" not in snmp_udp_cmake or "avic-snmp-request-ids" not in snmp_udp_cmake:
               print("SNMP request-id pool must be a separate compiled and tested C module")
+              sys.exit(1)
+          snmp_retry_source = (snmp_worker_root / "src/snmp_retry_policy.c").read_text(encoding="utf-8")
+          snmp_retry_test = (snmp_worker_root / "tests/test_snmp_retry_policy.c").read_text(encoding="utf-8")
+          for marker in ["max_attempts", "base_delay_ms", "max_delay_ms", "absolute_deadline_ms", "failure_is_retryable"]:
+              if marker not in snmp_retry_source and marker not in (snmp_worker_root / "src/snmp_retry_policy.h").read_text(encoding="utf-8"):
+                  print(f"SNMP retry policy is missing bounded retry/deadline marker: {marker}")
+                  sys.exit(1)
+          for marker in ["max_attempts", "absolute_deadline", "AVIC_SNMP_RETRY_NO"]:
+              if marker not in snmp_retry_test and marker not in snmp_retry_source:
+                  print(f"SNMP retry tests are missing coverage marker: {marker}")
+                  sys.exit(1)
+          if "snmp-retry-policy" not in snmp_udp_cmake or "avic-snmp-retry-policy" not in snmp_udp_cmake:
+              print("SNMP retry planner must be a separate compiled and tested C module")
               sys.exit(1)
           if "SNMP C Worker READY v1" not in snmp_main or "control_revision" not in snmp_main:
               print("SNMP C Worker is missing READY v1 or fenced IPC identity")
