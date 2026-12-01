@@ -8,7 +8,7 @@
 
 - Paho MQTT Async C client, отдельный executable.
 - AVIC IPC handshake, scope identity, generation fencing, входная sequence validation и correlated responses.
-- MQTT 3.1.1 anonymous TCP connect, подписки по настроенным topic filters, QoS 0/1/2.
+- MQTT 3.1.1 TLS 1.2+ connect with trusted CA and hostname verification, подписки по настроенным topic filters, QoS 0/1/2.
 - Automatic reconnect и повторные подписки после успешного соединения.
 - Callback копирует topic/payload в JSON event и освобождает память Paho.
 - Callback не пишет в IPC stdout: события идут через bounded queue (256 событий, 8 MiB) и отдельный writer thread.
@@ -57,7 +57,7 @@ The workflow now keeps broker startup, readiness checks, native Worker tests, lo
 
 ## Архитектурная фиксация C-only / DEV352+
 
-MQTT остаётся отдельным C Worker на Eclipse Paho MQTTAsync. DEV267 не является завершённым промышленным Edge-to-Cloud Worker: сейчас код использует MQTT 3.1.1 anonymous TCP, `MQTTCLIENT_PERSISTENCE_NONE`, без TLS/SecretStore, MQTT 5.0, Sparkplug B и durable offline spool. Python adapter/launcher integration не соответствует целевой границе Rust Supervisor + direct Station Runtime Data Plane и является временным prototype path.
+MQTT остаётся отдельным C Worker на Eclipse Paho MQTTAsync. DEV267 не является завершённым промышленным Edge-to-Cloud Worker: сейчас код использует MQTT 3.1.1 over TLS 1.2+ with CA-chain and hostname verification, `MQTTCLIENT_PERSISTENCE_NONE`, без mTLS/SecretStore, MQTT 5.0, Sparkplug B и durable offline spool. Plain TCP не поддерживается. Python adapter/launcher integration не соответствует целевой границе Rust Supervisor + direct Station Runtime Data Plane и является временным prototype path.
 
 ### Обязательные production gates
 
@@ -71,4 +71,12 @@ MQTT остаётся отдельным C Worker на Eclipse Paho MQTTAsync. D
 8. Sparkplug B (Eclipse Tahu/protobuf) is a separate capability: NBIRTH/NDEATH, DBIRTH/DDEATH, metric type/timestamp/alias and conformance vectors. Not implemented in DEV267.
 9. MQTT publish/commands stay disabled until Station Runtime Command Engine, fencing, idempotency, ACK/readback and authorization gates pass.
 
-**Readiness:** DEV267 is `PROTOTYPE / LEGACY INTEGRATION PATH`. Its current anonymous TCP read-only behavior is suitable only for controlled test broker acceptance; it must not be presented as secure Edge-to-Cloud or durable Store-and-Forward.
+**Readiness:** DEV267 is `PROTOTYPE / LEGACY INTEGRATION PATH`. Its TLS server-auth read-only behavior is still not production Edge-to-Cloud or durable Store-and-Forward until mTLS/SecretStore, authenticated Supervisor ownership, direct Data Plane and WAL outbox acceptance are complete.
+
+
+## DEV353 — TLS 1.2 server-auth implementation
+
+- Paho MQTTAsync is built with OpenSSL enabled on Linux and Windows.
+- C Worker requires an absolute CA PEM path and uses TLS 1.2 minimum, server certificate-chain verification and hostname verification. Plain TCP is rejected.
+- Integration tests generate a short-lived local CA/server certificate, verify broker reconnect/resubscribe over TLS, verify telemetry delivery over TLS and assert hostname mismatch fails closed.
+- mTLS/client certificate and private-key handoff via SecretStore remain blocked; this change does not promote MQTT to production.
