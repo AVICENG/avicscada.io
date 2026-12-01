@@ -16,6 +16,7 @@ pub const MAX_HOST_CONTROL_WORKERS_PER_RESPONSE: usize = 128;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostControlOperation {
     Ping,
+    SupervisorEpoch,
     ListWorkers,
     WorkerStatus { worker_id: String },
     StartWorker { worker_id: String },
@@ -88,15 +89,15 @@ impl HostControlRequest {
             .ok_or(HostControlError::InvalidPayload)?;
 
         let operation = match operation {
-            "ping" | "list_workers"
+            "ping" | "supervisor_epoch" | "list_workers"
                 if payload.is_empty()
                     && (version == HOST_CONTROL_VERSION
                         || version == HOST_CONTROL_MUTATION_VERSION) =>
             {
-                if operation == "ping" {
-                    HostControlOperation::Ping
-                } else {
-                    HostControlOperation::ListWorkers
+                match operation {
+                    "ping" => HostControlOperation::Ping,
+                    "supervisor_epoch" => HostControlOperation::SupervisorEpoch,
+                    _ => HostControlOperation::ListWorkers,
                 }
             }
             "worker_status"
@@ -280,6 +281,14 @@ impl HostControlRequest {
                 "service": HOST_CONTROL_CONTRACT,
                 "api_version": version
             })),
+            HostControlOperation::SupervisorEpoch => {
+                let epoch = supervisor.supervisor_epoch_u64();
+                if epoch == 0 {
+                    Err("supervisor_epoch_unavailable")
+                } else {
+                    Ok(serde_json::json!({ "epoch": epoch }))
+                }
+            }
             HostControlOperation::ListWorkers => {
                 if supervisor.worker_count() > MAX_HOST_CONTROL_WORKERS_PER_RESPONSE {
                     Err("inventory_limit_exceeded")
