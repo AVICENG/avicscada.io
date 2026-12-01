@@ -27,9 +27,13 @@ Rust System Supervisor
 
 ## 2. Библиотека протокола и Windows
 
-Кандидат для протокольного C API — upstream Net-SNMP 5.9.4 (snmplib). У проекта есть официальный Windows build path для MSVC и MinGW; Windows-сборка с OpenSSL требует отдельной настройки include/lib и должна быть подтверждена нашим CI. Это не считается доказательством готовности AVIC Worker: необходимо зафиксировать точный source commit, лицензии, зависимости, сборочные флаги и воспроизводимый Windows/Linux build.
+Базовая зависимость — upstream Net-SNMP **5.9.5.2**, annotated tag `v5.9.5.2`, source commit `319bbd0bb36547992c0e1302fef278c6f49d0c80` (репозиторий `https://github.com/net-snmp/net-snmp`). Не использовать 5.9.4: upstream 5.9.5 содержит security fixes, включая исправление критической обработки специально сформированного TRAP (CVE-2025-68615), а 5.9.5.2 содержит дополнительные build fixes.
 
-**Gate до реализации:** проверить воспроизводимую сборку выбранного Net-SNMP commit на Linux и Windows 2025, включая SNMPv3 USM authPriv с OpenSSL. Не подменять эту проверку установленными на машине случайными бинарниками.
+Upstream предоставляет Windows build path для MSVC и MinGW; для AVIC целевой Windows toolchain — UCRT64/MinGW, согласованный с существующими C Worker CI jobs. SNMPv3 USM authPriv должен быть включён и подтверждён реальным compile/link + capability test с OpenSSL. Случайные preinstalled binaries запрещены.
+
+**Dependency verification gate:** GitHub API возвращает для annotated tag `v5.9.5.2` подпись с `verification.reason=unknown_key`; это не является подтверждением доверия ключу. До production pin CI/maintainer должны проверить upstream PGP signature по доверенному fingerprint из независимого upstream канала. Commit SHA фиксируется независимо от mutable branch/tag. Лицензии, NOTICE/SBOM, build flags и версии OpenSSL также должны быть зафиксированы.
+
+**Gate до реализации Worker:** воспроизводимо собрать именно этот source commit на Linux и Windows 2025, проверить наличие USM authPriv и прогнать одинаковый dependency smoke test на обеих платформах. До зелёной матрицы Worker implementation не получает статус IMPLEMENTED/TESTED.
 
 ## 3. Протоколы и функции
 
