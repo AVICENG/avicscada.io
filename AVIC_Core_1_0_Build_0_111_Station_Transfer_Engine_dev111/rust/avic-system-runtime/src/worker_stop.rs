@@ -146,7 +146,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn stop_request_builder_binds_request_correlation_and_lifecycle_attempt_separately() {
         let (scope, _, _) = fixture();
         let request_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6";
@@ -176,6 +175,7 @@ mod tests {
         assert!(build_stop_request(&scope, 1, 1, valid, valid, "2026-12-01T12:00:00Z").is_err());
     }
 
+    #[test]
     fn stop_ack_accepts_only_exact_worker_generation_correlation_and_attempt() {
         let (scope, expectation, envelope) = fixture();
         assert!(expectation.validate(&scope, &envelope).is_ok());
