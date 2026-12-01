@@ -2008,6 +2008,18 @@ impl WorkerSupervisor {
     }
 
     pub fn status(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        if let Some(quarantine) = self.quarantined_spawns.get(id) {
+            if quarantine.worker_id != id {
+                return Err(SupervisorError::Ipc("startup quarantine Worker ID mismatch".to_owned()));
+            }
+            return Ok(status_from(
+                id,
+                WorkerState::Quarantined,
+                None,
+                0,
+                quarantine.observed_exit,
+            ));
+        }
         let worker = self
             .workers
             .get_mut(id)
