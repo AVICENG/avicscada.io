@@ -573,7 +573,7 @@ configure_done:
     } else if (strcmp(kind, "stop") == 0) {
         const char *attempt = get_string(payload, "lifecycle_attempt_id");
         json_int_t stop_version = 0;
-        if (!get_int(payload, "stop_version", &stop_version) || stop_version != 1
+        if (!json_is_object(payload) || json_object_size(payload) != 2 || !get_int(payload, "stop_version", &stop_version) || stop_version != 1
             || !valid_uuid(attempt)) {
             response_payload = error_payload("INVALID_STOP", "STOP v1 lifecycle attempt is invalid");
         } else {
