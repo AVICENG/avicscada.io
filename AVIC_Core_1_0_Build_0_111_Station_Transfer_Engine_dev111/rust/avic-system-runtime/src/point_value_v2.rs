@@ -83,6 +83,7 @@ pub struct SourceStatus {
 /// This type intentionally has no EffectiveQuality, Point Class, or deadline.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkerSampleV2 {
+    pub point_id: String,
     pub value: Value,
     pub source_quality: SourceQuality,
     pub source_status: Option<SourceStatus>,
@@ -97,6 +98,7 @@ pub struct WorkerSampleV2 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkerSampleV2Error {
     UnsupportedSchemaVersion(u16),
+    InvalidPointId,
     InvalidSourceId,
     InvalidGeneration,
     InvalidPointSequence,
@@ -108,6 +110,7 @@ pub enum WorkerSampleV2Error {
 /// active trusted Station Manifest; it is never accepted from Worker payload.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CanonicalPointValueV2 {
+    pub point_id: String,
     pub value: Value,
     pub source_quality: SourceQuality,
     pub effective_quality: EffectiveQuality,
@@ -136,6 +139,7 @@ pub struct CanonicalPointValueV2 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CanonicalPointValueV2Error {
     UnsupportedSchemaVersion(u16),
+    InvalidPointId,
     InvalidSourceId,
     InvalidGeneration,
     InvalidPointSequence,
@@ -181,6 +185,9 @@ impl WorkerSampleV2 {
                 self.schema_version,
             ));
         }
+        if !valid_identifier(&self.point_id, MAX_POINT_ID_BYTES) {
+            return Err(WorkerSampleV2Error::InvalidPointId);
+        }
         if !valid_identifier(&self.source_id, MAX_SOURCE_ID_BYTES) {
             return Err(WorkerSampleV2Error::InvalidSourceId);
         }
@@ -209,6 +216,9 @@ impl CanonicalPointValueV2 {
             return Err(CanonicalPointValueV2Error::UnsupportedSchemaVersion(
                 self.schema_version,
             ));
+        }
+        if !valid_identifier(&self.point_id, MAX_POINT_ID_BYTES) {
+            return Err(CanonicalPointValueV2Error::InvalidPointId);
         }
         if !valid_identifier(&self.source_id, MAX_SOURCE_ID_BYTES) {
             return Err(CanonicalPointValueV2Error::InvalidSourceId);
@@ -278,6 +288,7 @@ mod tests {
 
     fn sample() -> WorkerSampleV2 {
         WorkerSampleV2 {
+            point_id: "ahu.supply.temp".to_owned(),
             value: Value::from(21.5),
             source_quality: SourceQuality::Good,
             source_status: None,
@@ -292,6 +303,7 @@ mod tests {
 
     fn canonical() -> CanonicalPointValueV2 {
         CanonicalPointValueV2 {
+            point_id: "ahu.supply.temp".to_owned(),
             value: Value::from(21.5),
             source_quality: SourceQuality::Good,
             effective_quality: EffectiveQuality::Good,
@@ -321,6 +333,13 @@ mod tests {
         assert_eq!(value.validate(), Ok(()));
         // Compile-time shape intentionally exposes only source-observed fields.
         assert_eq!(value.source_quality, SourceQuality::Good);
+    }
+
+    #[test]
+    fn worker_sample_rejects_invalid_point_identity() {
+        let mut value = sample();
+        value.point_id = " ".to_owned();
+        assert_eq!(value.validate(), Err(WorkerSampleV2Error::InvalidPointId));
     }
 
     #[test]
@@ -363,6 +382,13 @@ mod tests {
             value.validate(),
             Err(WorkerSampleV2Error::InvalidSourceStatus)
         );
+    }
+
+    #[test]
+    fn canonical_rejects_invalid_point_identity() {
+        let mut value = canonical();
+        value.point_id = " ".to_owned();
+        assert_eq!(value.validate(), Err(CanonicalPointValueV2Error::InvalidPointId));
     }
 
     #[test]
