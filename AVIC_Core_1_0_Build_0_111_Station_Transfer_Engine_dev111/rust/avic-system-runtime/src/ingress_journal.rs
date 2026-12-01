@@ -13,6 +13,7 @@ pub const INGRESS_JOURNAL_HEADER_SIZE: usize = 100;
 pub const INGRESS_JOURNAL_DIGEST_SIZE: usize = 32;
 pub const INGRESS_JOURNAL_MAX_PAYLOAD_BYTES: usize = 1024 * 1024;
 pub const INGRESS_JOURNAL_MAX_RECORD_BYTES: usize = 2 * 1024 * 1024;
+pub const INGRESS_JOURNAL_MAX_SCAN_RECORDS: usize = 65_536;
 const RECORD_KIND_TELEMETRY_BATCH_COMMIT: u16 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -232,12 +233,15 @@ pub fn decode_ingress_record(
         return Err(IngressJournalCodecError::UnknownRecordKind(kind));
     }
     let total_len = read_u32(bytes, 16);
+    if (total_len as usize)
+        < INGRESS_JOURNAL_HEADER_SIZE + INGRESS_JOURNAL_DIGEST_SIZE
+    {
+        return Err(IngressJournalCodecError::InvalidTotalLength(total_len));
+    }
     if total_len as usize > INGRESS_JOURNAL_MAX_RECORD_BYTES {
         return Err(IngressJournalCodecError::RecordTooLarge(total_len));
     }
-    if total_len as usize
-        != bytes.len()
-    {
+    if total_len as usize != bytes.len() {
         return Err(IngressJournalCodecError::RecordLengthMismatch {
             expected: total_len as usize,
             actual: bytes.len(),
@@ -354,6 +358,7 @@ pub struct JournalScan {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IngressJournalScanError {
     InvalidFirstCommitIndex,
+    InvalidScanLimit,
     CommitIndexMismatch {
         offset: usize,
         expected: u64,
@@ -380,6 +385,9 @@ pub fn scan_ingress_journal(
     if first_commit_index == 0 {
         return Err(IngressJournalScanError::InvalidFirstCommitIndex);
     }
+    if max_records == 0 || max_records > INGRESS_JOURNAL_MAX_SCAN_RECORDS {
+        return Err(IngressJournalScanError::InvalidScanLimit);
+    }
 
     let mut records = Vec::new();
     let mut offset = 0usize;
@@ -399,12 +407,25 @@ pub fn scan_ingress_journal(
         }
 
         let header = &bytes[offset..offset + INGRESS_JOURNAL_HEADER_SIZE];
-        if header[0..8] != INGRESS_JOURNAL_MAGIC {
-            return Err(IngressJournalScanError::CorruptRecord {
-                offset,
-                reason: IngressJournalCodecError::BadMagic,
-            });
+        let header_error = if header[0..8] != INGRESS_JOURNAL_MAGIC {
+            Some(IngressJournalCodecError::BadMagic)
+        } else if read_u16(header, 8) != INGRESS_JOURNAL_FORMAT_MAJOR {
+            Some(IngressJournalCodecError::UnsupportedMajor(read_u16(header, 8)))
+        } else if read_u16(header, 10) > INGRESS_JOURNAL_FORMAT_MINOR {
+            Some(IngressJournalCodecError::UnsupportedMinor(read_u16(header, 10)))
+        } else if usize::from(read_u16(header, 12)) != INGRESS_JOURNAL_HEADER_SIZE {
+            Some(IngressJournalCodecError::InvalidHeaderSize(read_u16(header, 12)))
+        } else if read_u16(header, 14) != RECORD_KIND_TELEMETRY_BATCH_COMMIT {
+            Some(IngressJournalCodecError::UnknownRecordKind(read_u16(header, 14)))
+        } else if read_u32(header, 64) != 0 {
+            Some(IngressJournalCodecError::UnsupportedFlags(read_u32(header, 64)))
+        } else {
+            None
+        };
+        if let Some(reason) = header_error {
+            return Err(IngressJournalScanError::CorruptRecord { offset, reason });
         }
+
         let total_len = read_u32(header, 16);
         if (total_len as usize)
             < INGRESS_JOURNAL_HEADER_SIZE + INGRESS_JOURNAL_DIGEST_SIZE
@@ -420,6 +441,57 @@ pub fn scan_ingress_journal(
                 reason: IngressJournalCodecError::RecordTooLarge(total_len),
             });
         }
+
+        let station_len = usize::from(read_u16(header, 52));
+        let artifact_len = usize::from(read_u16(header, 54));
+        let worker_len = usize::from(read_u16(header, 56));
+        let session_len = usize::from(read_u16(header, 58));
+        let payload_len = read_u32(header, 60) as usize;
+        if station_len == 0
+            || station_len > 128
+            || artifact_len == 0
+            || artifact_len > 128
+            || worker_len == 0
+            || worker_len > 64
+            || session_len == 0
+            || session_len > 64
+        {
+            return Err(IngressJournalScanError::CorruptRecord {
+                offset,
+                reason: IngressJournalCodecError::InvalidIdentity("record header"),
+            });
+        }
+        if payload_len == 0 || payload_len > INGRESS_JOURNAL_MAX_PAYLOAD_BYTES {
+            return Err(IngressJournalScanError::CorruptRecord {
+                offset,
+                reason: if payload_len == 0 {
+                    IngressJournalCodecError::EmptyPayload
+                } else {
+                    IngressJournalCodecError::PayloadTooLarge(payload_len as u32)
+                },
+            });
+        }
+        let expected_len = INGRESS_JOURNAL_HEADER_SIZE
+            .checked_add(station_len)
+            .and_then(|value| value.checked_add(artifact_len))
+            .and_then(|value| value.checked_add(worker_len))
+            .and_then(|value| value.checked_add(session_len))
+            .and_then(|value| value.checked_add(payload_len))
+            .and_then(|value| value.checked_add(INGRESS_JOURNAL_DIGEST_SIZE))
+            .ok_or_else(|| IngressJournalScanError::CorruptRecord {
+                offset,
+                reason: IngressJournalCodecError::LengthOverflow,
+            })?;
+        if expected_len != total_len as usize {
+            return Err(IngressJournalScanError::CorruptRecord {
+                offset,
+                reason: IngressJournalCodecError::RecordLengthMismatch {
+                    expected: expected_len,
+                    actual: total_len as usize,
+                },
+            });
+        }
+
         if remaining < total_len as usize {
             incomplete_tail = true;
             break;
