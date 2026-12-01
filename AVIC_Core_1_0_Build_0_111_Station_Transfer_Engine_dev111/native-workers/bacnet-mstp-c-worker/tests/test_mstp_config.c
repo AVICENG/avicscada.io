@@ -1,0 +1,86 @@
+#include "mstp_config.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static unsigned checks;
+
+static int expect_status(const char *name, const avic_mstp_config *config,
+                         avic_mstp_config_status expected)
+{
+    avic_mstp_config_status actual = avic_mstp_config_validate(config);
+    ++checks;
+    if (actual != expected) {
+        fprintf(stderr, "%s: expected %s, got %s\n", name,
+                avic_mstp_config_status_string(expected),
+                avic_mstp_config_status_string(actual));
+        return 0;
+    }
+    return 1;
+}
+
+static avic_mstp_config valid_config(void)
+{
+    avic_mstp_config config;
+    memset(&config, 0, sizeof(config));
+    memcpy(config.serial_port, "/dev/ttyUSB0", sizeof("/dev/ttyUSB0"));
+    config.baud_rate = 38400u;
+    config.station_mac = 10u;
+    config.max_master = 127u;
+    config.max_info_frames = 1u;
+    config.data_bits = 8u;
+    config.stop_bits = 1u;
+    config.parity = 'N';
+    config.direction_control = AVIC_MSTP_DIRECTION_KERNEL_RS485;
+    return config;
+}
+
+int main(void)
+{
+    avic_mstp_config config = valid_config();
+    if (!expect_status("valid_linux_path", &config, AVIC_MSTP_CONFIG_OK)) return 1;
+
+    memcpy(config.serial_port, "COM12", sizeof("COM12"));
+    if (!expect_status("valid_windows_com", &config, AVIC_MSTP_CONFIG_OK)) return 1;
+    if (!expect_status("null_config", NULL, AVIC_MSTP_CONFIG_NULL)) return 1;
+
+    config = valid_config(); config.serial_port[0] = '\0';
+    if (!expect_status("empty_path", &config, AVIC_MSTP_CONFIG_EMPTY_SERIAL_PATH)) return 1;
+    config = valid_config(); memset(config.serial_port, 'A', sizeof(config.serial_port));
+    if (!expect_status("unterminated_path", &config, AVIC_MSTP_CONFIG_SERIAL_PATH_TOO_LONG)) return 1;
+    config = valid_config(); config.serial_port[2] = '\n';
+    if (!expect_status("control_character_path", &config, AVIC_MSTP_CONFIG_SERIAL_PATH_INVALID)) return 1;
+
+    config = valid_config(); config.baud_rate = 230400u;
+    if (!expect_status("unsupported_baud", &config, AVIC_MSTP_CONFIG_UNSUPPORTED_BAUD)) return 1;
+    config = valid_config(); config.station_mac = 128u;
+    if (!expect_status("master_mac_range", &config, AVIC_MSTP_CONFIG_INVALID_STATION_MAC)) return 1;
+    config = valid_config(); config.max_master = 0u;
+    if (!expect_status("zero_max_master", &config, AVIC_MSTP_CONFIG_INVALID_MAX_MASTER)) return 1;
+    config = valid_config(); config.max_master = 128u;
+    if (!expect_status("max_master_range", &config, AVIC_MSTP_CONFIG_INVALID_MAX_MASTER)) return 1;
+    config = valid_config(); config.station_mac = 20u; config.max_master = 19u;
+    if (!expect_status("station_above_max_master", &config, AVIC_MSTP_CONFIG_STATION_ABOVE_MAX_MASTER)) return 1;
+    config = valid_config(); config.max_info_frames = 0u;
+    if (!expect_status("zero_max_info_frames", &config, AVIC_MSTP_CONFIG_INVALID_MAX_INFO_FRAMES)) return 1;
+    config = valid_config(); config.data_bits = 7u;
+    if (!expect_status("data_bits", &config, AVIC_MSTP_CONFIG_INVALID_DATA_BITS)) return 1;
+    config = valid_config(); config.stop_bits = 3u;
+    if (!expect_status("stop_bits", &config, AVIC_MSTP_CONFIG_INVALID_STOP_BITS)) return 1;
+    config = valid_config(); config.parity = 'X';
+    if (!expect_status("parity", &config, AVIC_MSTP_CONFIG_INVALID_PARITY)) return 1;
+    config = valid_config(); config.direction_control = (avic_mstp_direction_control)99;
+    if (!expect_status("direction_control", &config, AVIC_MSTP_CONFIG_INVALID_DIRECTION_CONTROL)) return 1;
+
+    config = valid_config(); config.baud_rate = 9600u;
+    if (!expect_status("baud_9600", &config, AVIC_MSTP_CONFIG_OK)) return 1;
+    config.baud_rate = 19200u;
+    if (!expect_status("baud_19200", &config, AVIC_MSTP_CONFIG_OK)) return 1;
+    config.baud_rate = 57600u;
+    if (!expect_status("baud_57600", &config, AVIC_MSTP_CONFIG_OK)) return 1;
+    config.baud_rate = 115200u;
+    if (!expect_status("baud_115200", &config, AVIC_MSTP_CONFIG_OK)) return 1;
+
+    printf("bacnet_mstp_config_tests=passed checks=%u\n", checks);
+    return 0;
+}
