@@ -654,3 +654,16 @@ The retry wrapper depends on the Host's in-memory last-frame SHA-256 receipt to 
 - Worker не может назначить Point Class, EffectiveQuality, Runtime deadline или command ownership.
 - Определены Quality domains, reason codes, sequence/generation, clocks, acceptance matrix, v1 compatibility/migration and explicit non-claims.
 - Это design-only contract; Rust types/codecs, migration, Point Class registry, Freshness Engine, WAL/replay, driver maps and production acceptance are not implemented.
+
+
+## DEV348D — typed PointValue v2 schema foundation (01.12.2026)
+
+- Добавлен additive Rust module `point_value_v2.rs`, экспортирован через `lib.rs`.
+- Существующий `PointValue v1` и его production path не изменялись.
+- Добавлены отдельные типы `WorkerSampleV2` (только source-observed fields) и `CanonicalPointValueV2` (Runtime-owned source/effective quality and freshness metadata).
+- Добавлены закрытые enum-типы SourceQuality, EffectiveQuality, SourceTimestampQuality, FreshnessState, FreshnessBasis, QualityReason.
+- Добавлены bounded identity/status validation, Generation/PointSequence/schema checks, timestamp quality consistency, freshness basis consistency, запрет Effective GOOD при source UNKNOWN/UNCERTAIN/BAD или invalid/untrusted timestamp, и требование явной причины для Effective COMM_LOST.
+- Добавлены unit tests для schema invariants and fail-closed cases.
+- Не добавлены serde wire codec, IPC payload integration, Point Class lookup, freshness scheduler, persistence, history migration или v1 adapter.
+- DEV348D is additive type foundation only; it is not production PointValue v2 and does not change current v1 runtime behavior.
+- Exact-head Rust Linux/Windows, Clippy/rustfmt and AVIC Core CI pending after branch/PR creation.
