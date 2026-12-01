@@ -836,7 +836,8 @@ jobs:
           force_stop_body = rust_fn_body(supervisor_text, "fn force_stop(")
           if "ForcedOnProtocolViolation" not in force_stop_body or "WorkerLifecycleState::Quarantined" not in force_stop_body:
               missing_runtime_source.append("lib.rs: STOP protocol violations must terminate, reap and transition Worker to Quarantined")
-          lifecycle_text = (runtime_root / "src/lifecycle.rs").read_text(encoding="utf-8", errors="replace")
+          lifecycle_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/lifecycle.rs")
+          lifecycle_text = lifecycle_path.read_text(encoding="utf-8", errors="replace")
           if "(Stopping, Quarantined)" not in lifecycle_text:
               missing_runtime_source.append("lifecycle.rs: STOPPING -> QUARANTINED transition is required for protocol violations")
           linux_stop_body = rust_fn_body(supervisor_text, "pub fn stop_with_worker_data_plane(")
