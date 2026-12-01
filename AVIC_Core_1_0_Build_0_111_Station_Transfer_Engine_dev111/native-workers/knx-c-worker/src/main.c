@@ -537,6 +537,17 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
         else if (strcmp(worker->mode, "tunneling") == 0)
             reply_payload = poll_tunneling(worker, (unsigned)timeout, &reply_kind);
         else reply_payload = poll_routing(worker, (unsigned)timeout, &reply_kind);
+    } else if (strcmp(kind, "keepalive") == 0) {
+        json_int_t timeout;
+        if (!worker->started || strcmp(worker->mode, "tunneling") != 0 ||
+            !intval(payload, "timeout_ms", &timeout) || timeout < 100 || timeout > 5000) {
+            reply_payload = error_payload("INVALID_KEEPALIVE", "Tunneling keepalive requires a running tunnel and timeout_ms 100..5000");
+        } else if (!avic_knx_tunnel_keepalive(&worker->tunnel, (unsigned)timeout)) {
+            reply_payload = error_payload("TUNNEL_KEEPALIVE_FAILED", "KNX connection-state response missing or invalid");
+        } else {
+            reply_kind = "keepalive_ack";
+            reply_payload = json_pack("{s:b,s:i}", "connected", 1, "channel_id", (int)worker->tunnel.channel_id);
+        }
     } else if (strcmp(kind, "get_status") == 0) {
         reply_kind = "status"; reply_payload = json_pack("{s:s,s:b,s:b,s:s}",
             "state", worker->started ? "RUNNING" : "STOPPED",
