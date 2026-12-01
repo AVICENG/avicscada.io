@@ -349,7 +349,10 @@ impl std::fmt::Debug for QuarantinedSpawn {
         f.debug_struct("QuarantinedSpawn")
             .field("worker_id", &self.worker_id)
             .field("leader_reaped", &self.leader_reaped)
-            .field("retained_io_threads", &self.io_threads.iter().filter(|h| h.is_some()).count())
+            .field(
+                "retained_io_threads",
+                &self.io_threads.iter().filter(|handle| handle.is_some()).count(),
+            )
             .field("reason", &self.reason)
             .finish()
     }
@@ -361,17 +364,30 @@ impl QuarantinedSpawn {
             self.containment
                 .terminate(&mut self.child)
                 .map_err(SupervisorError::Stop)?;
-            if self.child.wait_until(deadline).map_err(SupervisorError::Wait)?.is_none() {
+            if self
+                .child
+                .wait_until(deadline)
+                .map_err(SupervisorError::Wait)?
+                .is_none()
+            {
                 return Ok(false);
             }
             self.child.release_process_handle_after_exit();
             self.leader_reaped = true;
         }
-        if !self.containment.wait_for_tree_exit_until(deadline).map_err(SupervisorError::Stop)? {
+        if !self
+            .containment
+            .wait_for_tree_exit_until(deadline)
+            .map_err(SupervisorError::Stop)?
+        {
             return Ok(false);
         }
         for (index, handle) in self.io_threads.iter_mut().enumerate() {
-            join_finished_thread(handle, &format!("{} partial-spawn I/O thread {index}", self.worker_id), deadline)?;
+            join_finished_thread(
+                handle,
+                &format!("{} partial-spawn I/O thread {index}", self.worker_id),
+                deadline,
+            )?;
         }
         Ok(self.io_threads.iter().all(Option::is_none))
     }
@@ -447,7 +463,11 @@ impl ManagedWorker {
                     worker_id: spec.id.clone(),
                     child: io.child,
                     containment: io.containment,
-                    io_threads: vec![Some(io.writer), Some(io.stdout_reader), Some(io.stderr_drainer)],
+                    io_threads: vec![
+                        Some(io.writer),
+                        Some(io.stdout_reader),
+                        Some(io.stderr_drainer),
+                    ],
                     leader_reaped: false,
                     reason: format!("process identity capture failed: {error}"),
                 };
@@ -1239,7 +1259,11 @@ impl ManagedWorker {
                             worker_id: self.spec.id.clone(),
                             child: io.child,
                             containment: io.containment,
-                            io_threads: vec![Some(io.writer), Some(io.stdout_reader), Some(io.stderr_drainer)],
+                            io_threads: vec![
+                        Some(io.writer),
+                        Some(io.stdout_reader),
+                        Some(io.stderr_drainer),
+                    ],
                             leader_reaped: false,
                             reason: format!("restart process identity capture failed: {error}"),
                         });
@@ -1647,9 +1671,9 @@ fn try_deliver_inbound_frame(
     }
 }
 
-/// A child must never be orphaned when its pipe setup is only partially
-/// successful. Killing it closes the pipes and lets any already-started
-/// reader thread observe EOF; wait reaps the process before returning.
+/// A partial pipe/thread setup transfers the complete process and containment
+/// ownership to the Supervisor. No unbounded wait or best-effort handle drop is
+/// permitted here; the quarantine owner performs bounded cleanup and retry.
 fn abort_spawned_child(
     worker_id: &str,
     child: WorkerProcess,
@@ -2762,7 +2786,11 @@ impl WorkerSupervisor {
 
     pub fn quarantined_spawn_count(&self) -> usize {
         self.quarantined_spawns.len()
-            + self.workers.values().filter(|worker| worker.quarantined_spawn.is_some()).count()
+            + self
+                .workers
+                .values()
+                .filter(|worker| worker.quarantined_spawn.is_some())
+                .count()
     }
 
     pub fn worker_count(&self) -> usize {
@@ -2783,7 +2811,10 @@ impl Drop for WorkerSupervisor {
         for worker in self.workers.values_mut() {
             let _ = worker.stop();
             if let Some(mut spawn) = worker.quarantined_spawn.take() {
-                if !matches!(spawn.retry_cleanup_until(Instant::now() + DEFAULT_STOP_REAP_TIMEOUT), Ok(true)) {
+                if !matches!(
+                    spawn.retry_cleanup_until(Instant::now() + DEFAULT_STOP_REAP_TIMEOUT),
+                    Ok(true)
+                ) {
                     // Do not close the only retained process/containment handles
                     // when cleanup cannot be confirmed during Supervisor shutdown.
                     let _ = Box::leak(Box::new(spawn));
@@ -2791,7 +2822,10 @@ impl Drop for WorkerSupervisor {
             }
         }
         for (_, mut spawn) in std::mem::take(&mut self.quarantined_spawns) {
-            if !matches!(spawn.retry_cleanup_until(Instant::now() + DEFAULT_STOP_REAP_TIMEOUT), Ok(true)) {
+            if !matches!(
+                spawn.retry_cleanup_until(Instant::now() + DEFAULT_STOP_REAP_TIMEOUT),
+                Ok(true)
+            ) {
                 // Deliberate fail-safe retention: a failed reap must not turn
                 // Supervisor destruction into an untracked live child.
                 let _ = Box::leak(Box::new(spawn));
@@ -4570,10 +4604,14 @@ sys.stdout.buffer.flush()
 
         containment.set_termination_failure_for_test(false);
         let successful_retry = supervisor.retry_quarantined_spawns(Duration::from_secs(3));
-        assert!(matches!(successful_retry.as_slice(), [(id, Ok(true))] if id == "quarantined-reuse"));
+        assert!(matches!(
+            successful_retry.as_slice(),
+            [(id, Ok(true))] if id == "quarantined-reuse"
+        ));
         assert_eq!(supervisor.quarantined_spawn_count(), 0);
 
-        let status = supervisor.start(fixture_spec("quarantined-reuse", true))
+        let status = supervisor
+            .start(fixture_spec("quarantined-reuse", true))
             .expect("Worker ID is reusable only after quarantine cleanup");
         assert_eq!(status.id, "quarantined-reuse");
         supervisor.force_stop_for_test("quarantined-reuse").unwrap();
