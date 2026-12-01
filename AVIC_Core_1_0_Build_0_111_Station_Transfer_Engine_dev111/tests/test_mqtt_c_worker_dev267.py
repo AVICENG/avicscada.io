@@ -86,8 +86,9 @@ def test_mqtt_paho_c_worker_negotiates_supervisor_ready_and_keeps_legacy_client(
     }
 
     def exchange(kind, sequence, payload):
+        message_id = str(uuid4())
         envelope = DriverEnvelope(
-            contract="avic.driver.ipc", version=1, message_id=str(uuid4()),
+            contract="avic.driver.ipc", version=1, message_id=message_id,
             kind=kind, **scope, sequence=sequence,
             sent_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             correlation_id=None, payload=payload,
@@ -96,6 +97,7 @@ def test_mqtt_paho_c_worker_negotiates_supervisor_ready_and_keeps_legacy_client(
         process.stdin.flush()
         response = read_frame(process.stdout)
         assert response is not None, f"MQTT Worker closed IPC during {kind}"
+        assert response.correlation_id == message_id
         return response
 
     try:
@@ -129,22 +131,17 @@ def test_mqtt_paho_c_worker_negotiates_supervisor_ready_and_keeps_legacy_client(
         assert invalid_heartbeat.kind == "error"
         assert invalid_heartbeat.payload["code"] == "INVALID_HEARTBEAT"
 
-        invalid_stop = exchange("stop", 4, {
-            "stop_version": 1,
-            "lifecycle_attempt_id": str(uuid4()),
-            "unexpected": True,
-        })
-        assert invalid_stop.kind == "error"
-        assert invalid_stop.payload["code"] == "INVALID_STOP"
-        lifecycle_attempt_id = str(uuid4())
+        legacy_shutdown = exchange("shutdown", 4, {})
+        assert legacy_shutdown.kind == "error"
+        assert legacy_shutdown.payload["code"] == "STOP_ACK_REQUIRED"
+
+        attempt = str(uuid4())
         stopped = exchange("stop", 5, {
-            "stop_version": 1,
-            "lifecycle_attempt_id": lifecycle_attempt_id,
+            "stop_version": 1, "lifecycle_attempt_id": attempt,
         })
         assert stopped.kind == "stop_ack"
         assert stopped.payload == {
-            "stop_version": 1,
-            "lifecycle_attempt_id": lifecycle_attempt_id,
+            "stop_version": 1, "lifecycle_attempt_id": attempt,
         }
         process.stdin.close()
         assert process.wait(timeout=5) == 0
