@@ -2,7 +2,7 @@
 
 Дата утверждения: 30.11.2026  
 Статус: **обязательное архитектурное решение (ADR, normative)**  
-Область: AVIC Core 1.0, Rust Supervisor, Rust Station Runtime, C/Python Workers, Worker Data Plane, Command Engine, deployment и HA.
+Область: AVIC Core 1.0, Rust Supervisor, Rust Station Runtime, C Workers, Worker Data Plane, Command Engine, deployment и HA.
 
 Этот документ фиксирует утверждённую 30 ноября архитектуру. Он имеет приоритет над более ранними DEV-описаниями, диаграммами и реализациями, если они противоречат ему. Старые документы сохраняются как исторические свидетельства, но противоречащие целевые решения считаются superseded/legacy и не могут использоваться как основание для нового production пути.
 
@@ -30,7 +30,7 @@
 - Deployment Manager: подготовкой, проверкой совместимости, staging и запросом активации;
 - инженерными операциями и наблюдаемостью через публичные Runtime API.
 
-Core не является владельцем OS process handles C/Python Workers, не запускает и не завершает Worker напрямую через Popen/CreateProcess и не является production WAL writer. После завершения миграции управление процессами выполняется через Rust Supervisor API.
+Core не является владельцем OS process handles C Workers, не запускает и не завершает Worker напрямую через Popen/CreateProcess и не является production WAL writer. После завершения миграции управление процессами выполняется через Rust Supervisor API.
 
 ### 2.2 Rust Supervisor — Process Control Plane
 
@@ -63,7 +63,7 @@ Rust Station Runtime — авторитетный владелец исполн�
 - согласование Generation, Artifact ID, Worker session и Point Sequence;
 - локальная автономность станции при недоступности Engineering/Core plane в пределах явно разрешённой политики.
 
-Station Runtime не запускает и не завершает OS процессы Worker самостоятельно. Для этого он использует Rust Supervisor control plane. Он не должен передавать telemetry payload через Supervisor: C/Python Worker Data Plane подключается непосредственно к Station Runtime по аутентифицированному локальному транспорту.
+Station Runtime не запускает и не завершает OS процессы Worker самостоятельно. Для этого он использует Rust Supervisor control plane. Он не должен передавать telemetry payload через Supervisor: C Worker Data Plane подключается непосредственно к Station Runtime по аутентифицированному локальному транспорту.
 
 Station Runtime — единственный авторитетный владелец текущих значений точек и telemetry WAL. Транспортные очереди/кэши не являются вторым PointStore.
 
@@ -71,30 +71,31 @@ Station Runtime — единственный авторитетный владе
 
 C Worker владеет только конкретным протокольным обменом, сетевыми/serial соединениями, преобразованием протокольных сообщений и ограниченными локальными буферами/диагностикой. Rust Supervisor единолично управляет OS lifecycle этих C Workers. C Worker не владеет Point Runtime, RBAC, лицензированием, командной арбитрацией, WAL или Station Artifact activation.
 
-### 2.5 KNX — отдельное Python-исключение
+### 2.5 KNX — C Worker, только KNXnet/IP
 
-KNX остаётся Python/xknx protocol implementation, но исполняется в отдельном изолированном Python Adapter Host/runner profile с выделенным/pinned venv и явным набором зависимостей. Rust Supervisor владеет его process lifecycle, watchdog, resource limits, graceful shutdown, restart и recovery, однако KNX не смешивается с Native C Worker Host, C SDK или C Worker restart/fencing policy. Python DriverManager отвечает только за catalog/configuration/inventory и не запускает, не перезапускает и не владеет production driver processes. Python Adapter Host передаёт telemetry напрямую в Rust Station Runtime по asynchronous binary bounded authenticated Data Plane contract; Supervisor не проксирует payload. GIL/GC pause, asyncio stall, reconnect/flood или зависание KNX не должны блокировать FBD Scheduler либо соседние C Worker lanes. In-process KNX adapter внутри Python Core — transitional legacy path, не целевая production архитектура.
+KNX реализуется как отдельный C Worker под единым Native C Worker profile Rust Supervisor. Поддерживается только KNXnet/IP: Tunneling и Routing/Multicast. Python Adapter Host, xknx runtime, USB/UART/TPUART/serial и knxd исключены из целевой архитектуры. KNX IP Secure и Data Secure не входят в первую реализацию и не заявляются поддерживаемыми без отдельного ADR, key management и security acceptance.
 
-## 3. Обязательная языковая политика драйверов
+## 3. Обязательная языковая политика драйверов — C Workers only
 
-**Все протокольные драйверы реализуются на C, единственное исключение — KNX на Python/xknx в отдельном Python Adapter Host под lifecycle Rust Supervisor. Python AVIC Core DriverManager отвечает только за catalog/configuration/inventory.**
+**Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы. Исключений по языку исполнения нет, включая KNX.** Rust Supervisor является единственным владельцем их OS lifecycle; Rust Station Runtime — владельцем Point/Signal, FBD и Command Engine. Python Core/Engineering остаётся control/configuration/compilation/deployment plane и не исполняет протоколы.
 
 - BACnet/IP и будущий BACnet MS/TP — C Worker.
 - Modbus TCP и Modbus RTU — C Worker.
 - MQTT — C Worker (Eclipse Paho C).
-- SNMP — будущий C Worker.
+- SNMP — C Worker.
 - OPC UA Client/Server — C Worker.
 - Siemens S7 — C Worker.
-- Любые новые протокольные драйверы — C Worker, если отдельным решением не изменена политика.
-- **KNX — единственное исключение:** Python/xknx implementation в отдельном Python Adapter Host profile; lifecycle управляется Rust Supervisor отдельно от Native C Worker Host.
+- KNX — C Worker, только KNXnet/IP Tunneling и Routing/Multicast.
+- Любой новый протокол — C Worker, если отдельное принятое ADR не изменит это решение.
 
 Запрещено:
-- Python fallback для BACnet, Modbus, MQTT, OPC UA, S7, SNMP и других C-драйверов;
+- Python protocol adapters, Python Adapter Host и Python subprocess runner в production;
 - Rust как реализация полевого протокольного движка;
 - загрузка native protocol libraries внутрь Python Core;
-- автоматическое переключение на legacy adapter при отказе нового Worker.
+- Python fallback при отказе C Worker;
+- одновременное владение одним Driver Instance со стороны legacy adapter и C Worker.
 
-KNX Python Adapter Host остаётся отдельным runner profile под lifecycle control Rust Supervisor; его lifecycle policy отделена от Native C Worker Host. KNX не включается в C SDK и не использует C Worker process profile. Для передачи данных в Station Runtime Python Adapter Host использует прямой binary bounded authenticated Data Plane ingress; Supervisor не принимает и не пересылает telemetry payload. Python DriverManager остаётся catalog/configuration/inventory facade, без process ownership. Текущая in-process интеграция с Python Core Point Runtime является transitional legacy path.
+Старые Python adapters и прежние исключения KNX маркируются LEGACY / NON-EXECUTING. Они сохраняются только до завершения миграции и consumer audit; удаляются после подтверждения, что production paths используют C Workers, и после прохождения соответствующих тестов.
 
 ## 4. Worker IPC и Data Plane
 
@@ -120,11 +121,11 @@ Worker Data Plane v1.0:
 - ACK семантика остаётся **VOLATILE_ACCEPTED**: подтверждается admission полного кадра в bounded ingress lane/sequence acceptance, но не durable storage и не публикация Point Runtime;
 - ACK не означает запись в Historian, выполнение команды или физический readback;
 - ACK v1.0 нельзя переименовать в durable ACK без отдельной версии wire contract;
-- C SDK применяется только к C Workers. KNX Python Adapter Host реализует совместимый binary Data Plane transport отдельно от C SDK и имеет отдельный Supervisor runner profile; Python DriverManager не владеет его process lifecycle.
+- Все C Workers, включая KNX, используют единый versioned Worker Data/Control IPC contract и общий conformance suite.
 
 ### 4.3 Обязательная проверка каждого драйвера
 
-Ни один C Worker или KNX Python driver не допускается в production только на основании общего теста библиотеки. Для каждого протокола и каждого профиля отдельно обязательны:
+Ни один C Worker не допускается в production только на основании общего теста библиотеки. Для каждого протокола и каждого профиля отдельно обязательны:
 1. Registry binding, scope и source identity;
 2. OS peer authentication / ACL / process identity;
 3. bounded per-Worker queues и общий Station ceiling;
@@ -429,19 +430,16 @@ Rate/deadband настройки типизированы, версиониро�
 
 Acceptance: 1 kHz noisy point, burst/flood, slow WAL, disk full, scheduler overrun, simultaneous multi-worker load, event storm, deadband boundary, coalescing accounting, backpressure, sequence gap and recovery. Измерять throughput, p50/p95/p99 latency, queue depth, CPU/RAM and fairness на Windows/Linux и целевом hardware.
 
-## 21. KNX Python Adapter Host resource containment
+## 21. KNX C Worker containment и протокольная область
 
-KNX остаётся единственным Python protocol exception, но не получает доверия к общей памяти или жизненному циклу станции.
+KNX — обычный изолированный C Worker под теми же lifecycle, identity, IPC, resource, restart и fencing правилами, что BACnet/Modbus/SNMP.
 
-- Supervisor запускает KNX Adapter Host в отдельном OS containment boundary: Windows Job Object с лимитами процессов/памяти/CPU и запретом breakaway, Linux cgroup v2 с memory.max/cpu.max/pids.max и ограниченным file-descriptor budget через runner limits.
-- Лимиты задаются отдельным versioned runner profile, проверяются до запуска и наблюдаются в процессе работы; отсутствующий/неподдерживаемый обязательный containment означает отказ production admission, а не запуск без лимитов.
-- Station Runtime, Native C Workers и KNX Host имеют независимые resource budgets. KNX OOM/GC/asyncio stall не должен убивать или блокировать Station Runtime.
-- Watchdog различает process liveness, control heartbeat, protocol progress и telemetry freshness. Краткая GC pause сама по себе не является основанием для бесконечного restart loop; используются bounded grace/deadline, progress probes и restart backoff/quarantine.
-- При memory/CPU/fd ceiling Supervisor изолирует и завершает только KNX process tree, фиксирует причину и переводит связанные точки в stale/uncertain/bad по правилам freshness.
-- Никакой числовой лимит не считается универсальным без измерений на поддерживаемом target hardware; обязательны профили для Windows workstation и Linux controller.
-- KNX receive loop не блокируется записью в Point Runtime/FBD. Backpressure и overflow отражаются диагностикой; не допускается GOOD quality при скрытой потере телеграмм.
-
-Acceptance: GC pause, asyncio stall, memory leak, fd leak, CPU saturation, queue flood, cgroup/Job Object enforcement, OOM containment, repeated restart/quarantine, independent FBD/C-worker progress и Windows/Linux parity.
+- Протокол: только KNXnet/IP Tunneling и Routing/Multicast.
+- USB/UART/TPUART/serial и knxd не входят в поддерживаемый scope.
+- Supervisor применяет стандартные Windows Job Object и Linux cgroup v2 containment profiles, resource ceilings и restart-loop quarantine.
+- KNX receive loop не блокируется Point Runtime/FBD; используются bounded queues, fairness, backpressure и quality/freshness diagnostics.
+- KNX IP Secure и Data Secure не заявляются поддерживаемыми до отдельного решения, реализации key management и security acceptance.
+- Acceptance включает malformed cEMI/KNXnet/IP frames, tunnel reconnect, routing multicast loss/duplication, sequence handling, group address/DPT codec, flood/fairness, crash/restart, command ACK/readback distinction и Windows/Linux containment.
 
 ## 22. Generation Warm-up, Startup Grace и безопасное восстановление
 
