@@ -1,0 +1,184 @@
+# DEV358 — формат отдельного Critical Event Journal
+
+Статус: **FORMAT DECISION / IMPLEMENTATION NOT STARTED**  
+Дата: 2026-12-01  
+Основание: DEV356, DEV357.
+
+## 1. Решение
+
+Critical events хранятся в отдельном Station-owned journal file. Существующий telemetry IngressJournal v1 не изменяется и остаётся telemetry-only. Не вводить смешанный event/telemetry WAL, не менять golden vector telemetry и не переиспользовать его record kind 1.
+
+Причины:
+- разные retention, quotas, priority и receipt semantics;
+- событие не должно быть вытеснено telemetry backlog;
+- не требуется миграция или переписывание существующего telemetry WAL;
+- отдельное восстановление и dedup critical events;
+- отсутствует ложное обещание общего commit order между telemetry и event stream.
+
+Оба журнала принадлежат одному Rust Station Runtime. Rust Supervisor не принимает event payload и не пишет WAL. C Workers не имеют disk persistence.
+
+## 2. File identity и format v1
+
+Зарезервировать namespace:
+- file magic: ASCII AVICEVT1 (8 bytes);
+- record magic: ASCII AVICEVR1 (8 bytes);
+- format major 1, minor 0;
+- byte order: big-endian;
+- fixed-size header fields; no native C structs, compiler packing or host-endian integers;
+- all variable lengths are explicit and checked before allocation;
+- unknown major/minor, kind, flags, non-zero reserved bytes, malformed UTF-8 identity, invalid lengths and digest mismatch fail closed.
+
+Event journal has its own file header, commit index, file limits and recovery state. No cross-file commit index is implied.
+
+## 3. File header v1
+
+Fixed 180-byte header:
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 8 | AVICEVT1 |
+| 8 | 2 | format major = 1 |
+| 10 | 2 | format minor = 0 |
+| 12 | 2 | header size = 180 |
+| 14 | 2 | flags = 0 |
+| 16 | 2 | station_id byte length (1..128) |
+| 18 | 2 | reserved = 0 |
+| 20 | 128 | UTF-8 station_id, zero padded |
+| 148 | 32 | SHA-256 of bytes [0..148) |
+
+Station ID is immutable for the life of the file. Artifact ID and Generation are record-scoped. File creation must use trusted Host configuration, absolute path, secure parent directory, restrictive owner-only permissions/DACL, exclusive process lock and no-follow/reparse-point protections appropriate to the OS.
+
+## 4. Record v1
+
+Record kind 1 = CRITICAL_EVENT_BATCH_COMMIT. Header is fixed 160 bytes; trailer is 32-byte SHA-256 record digest.
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 8 | AVICEVR1 |
+| 8 | 2 | major = 1 |
+| 10 | 2 | minor = 0 |
+| 12 | 2 | header size = 160 |
+| 14 | 2 | kind = 1 |
+| 16 | 4 | total record length |
+| 20 | 8 | event journal commit index (starts at 1) |
+| 28 | 8 | Station Artifact Generation |
+| 36 | 8 | Worker event-batch sequence |
+| 44 | 8 | transport correlation ID (not an idempotency key) |
+| 52 | 2 | station_id length |
+| 54 | 2 | artifact_id length |
+| 56 | 2 | worker_id length |
+| 58 | 2 | session_id length |
+| 60 | 2 | source_id length |
+| 62 | 2 | source profile ID length |
+| 64 | 4 | canonical event batch payload length |
+| 68 | 4 | event count |
+| 72 | 4 | flags = 0 |
+| 76 | 16 | stable batch ID |
+| 92 | 32 | SHA-256 of canonical event batch payload |
+| 124 | 36 | reserved zero bytes |
+
+Variable section order:
+1. station_id
+2. artifact_id
+3. worker_id
+4. session_id
+5. source_id
+6. source profile ID
+7. canonical event batch payload
+8. SHA-256 trailer over the entire record except the trailer
+
+Maximums must be compile-time constants and separately checked for each identity, payload, event count and total record size. Recommended initial hard ceilings: payload 1 MiB, record 2 MiB, event count 256, identity strings 128 bytes except worker/session 64 bytes. Runtime configuration may lower, never raise, these hard ceilings.
+
+The canonical event batch payload has its own schema version and contains each event's stable source_event_id (when provided), source sequence, event class, event timestamp/time-quality, 32-byte idempotency key, per-event payload digest, payload length and exact normalized payload bytes. Encoding is deterministic and length-prefixed; no JSON key-order dependency and no native struct serialization.
+
+## 5. Batch atomicity and commit index
+
+One record is one atomic durable batch. The event receipt is returned for all events in the record only after the complete record append and durability barrier succeed. Partial event acceptance within a batch is forbidden.
+
+Commit index is strictly contiguous within the event journal. It is allocated by the single Station Runtime writer, not supplied by C Worker. A failed or ambiguous append poisons the current store handle. The caller must reopen and recover before deciding whether the record committed; it must not blindly allocate a new commit index and append a duplicate.
+
+Recovery:
+- validates file header and every complete record;
+- verifies record kind/version/flags/lengths/identities/payload digest/trailer digest;
+- requires contiguous commit indexes;
+- accepts only an incomplete final tail as a torn append candidate;
+- fails closed on any complete corrupt record or corruption in the middle;
+- truncates only a verified incomplete final tail, then applies the required durability barrier before accepting new writes;
+- rebuilds idempotency index from committed event records before opening event admission.
+
+## 6. Idempotency and dedup retention
+
+Per-event idempotency key is SHA-256 over a canonical tuple:
+- trusted stable source identity;
+- protocol/source profile identifier;
+- stable protocol source_event_id, or documented protocol-specific stable event identity.
+
+Do not include session ID, transport correlation ID, reconnect counter or ephemeral Worker PID. Generation is a fencing/admission check, not a key component. The event payload digest is stored separately.
+
+Duplicate rules:
+- same key + same payload digest: return existing commit receipt; do not append a second event;
+- same key + different payload digest: integrity conflict; quarantine/diagnostic and fail closed;
+- no stable source identity: no durable duplicate guarantee; protocol profile must declare this limitation.
+
+Dedup index is rebuilt from committed journal records on recovery. Compaction may remove an event record only after its dedup evidence is retained for the full configured source replay/retention horizon. If the system cannot prove a safe horizon, it must retain the evidence or reject compaction. Memory index size is bounded; oversized recovery must fail closed or use a bounded on-disk index, never silently skip older keys.
+
+## 7. Durability and platform acceptance
+
+Receipt DURABLE_COMMITTED is emitted only after:
+1. complete record write;
+2. OS-specific durability barrier for file contents and required metadata;
+3. successful update of in-memory commit/dedup state.
+
+A plain successful write, transport ACK, volatile enqueue, or sync_data() call by itself is not enough to make a cross-platform power-loss claim.
+
+Implementation must define and test:
+- Linux supported filesystems and use of file sync plus parent-directory sync for creation/atomic replacement;
+- Windows NTFS behavior using appropriate flush semantics and restrictive DACL;
+- storage device write-cache assumptions and deployment requirements;
+- disk full, permission loss, short/partial write, flush failure, process termination and restart;
+- poisoned handle behavior and recovery before accepting further writes.
+
+If the durability barrier fails, no DURABLE_COMMITTED receipt is sent. A response lost after successful commit is resolved by retrying the exact batch ID/idempotency keys; recovery must return the prior receipt.
+
+## 8. Rotation and compaction
+
+Initial implementation should use one bounded append-only event journal file and fail closed at configured maximum size. Do not add rotation/compaction until record format, recovery and idempotency behavior are accepted.
+
+Future rotation requires a separate manifest/segment protocol with:
+- crash-safe segment creation and ordering;
+- stable lock ownership across replacement;
+- durable manifest update and directory durability;
+- contiguous commit-index recovery across segments;
+- dedup retention across segment deletion;
+- recovery tests at every rename/manifest/flush crash point.
+
+Do not rename an actively locked journal and assume the lock follows the pathname; POSIX locks attach to an inode and Windows semantics differ. The stable lock primitive must be designed before multi-segment rotation.
+
+## 9. Required tests before event lane integration
+
+Codec:
+- golden file header and record vectors;
+- deterministic encode/decode;
+- every offset/length boundary and integer overflow;
+- unknown major/minor/kind/flags and non-zero reserved bytes;
+- payload digest and whole-record digest tampering;
+- malformed UTF-8 and invalid identity;
+- event count and payload ceiling.
+
+Store/recovery:
+- empty/new file, sequential records, commit-index gap;
+- partial header/body only at EOF, corrupt complete record, corrupt middle record;
+- append failure before write, after partial write, after full write before durability barrier;
+- reopen/recover after ambiguous failure and duplicate retry;
+- file size/record count limits, disk full, permissions, lock contention;
+- Linux and Windows security/durability tests.
+
+Compatibility:
+- existing telemetry IngressJournal golden vector unchanged;
+- existing telemetry file header vector unchanged;
+- existing telemetry recovery tests unchanged;
+- telemetry scanner continues to reject unknown record kinds;
+- event journal code does not modify or import telemetry record layout as an event schema.
+
+## 10. Explicit non-goals
+
+This format does not implement the event lane, Worker Data Plane v2, C event SDK, receipt service, Alarm Engine publication, replay orchestration, or field protocol ACK behavior. No durable event delivery claim is permitted until those layers and all DEV357 gates are implemented and tested.
