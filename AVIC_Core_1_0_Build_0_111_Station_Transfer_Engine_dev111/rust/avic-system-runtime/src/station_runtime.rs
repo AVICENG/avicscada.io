@@ -15,6 +15,11 @@ pub mod ingress_journal;
 pub mod ingress_journal_store;
 
 use crate::control_sync::ControlBindingRegistry;
+use crate::point_value_v2::EffectiveQuality;
+use crate::startup_grace::{
+    CommandAdmission, DependencyReadiness, StartupDependencyPolicy, StartupGraceCoordinator,
+    StartupGraceError,
+};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -65,6 +70,14 @@ pub enum PointPublishError {
     StaleGeneration { expected: u64, received: u64 },
     StaleSequence { current: u64, received: u64 },
     SessionNotAdmitted,
+    StartupReadinessRejected,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartupReadinessError {
+    NotConfigured,
+    InvalidRuntimeState(StationRuntimeState),
+    Policy(StartupGraceError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +105,8 @@ pub struct StationRuntime {
     points: BTreeMap<String, PointValue>,
     /// Runtime-owned binding admission state; Supervisor owns process lifecycle.
     control_bindings: ControlBindingRegistry,
+    /// Per-dependency warm-up policy compiled from the active Artifact manifest.
+    startup_readiness: Option<StartupGraceCoordinator>,
 }
 
 impl StationRuntime {
@@ -112,6 +127,7 @@ impl StationRuntime {
             state: StationRuntimeState::Prepared,
             points: BTreeMap::new(),
             control_bindings: ControlBindingRegistry::new(),
+            startup_readiness: None,
         })
     }
 
@@ -185,6 +201,8 @@ impl StationRuntime {
         }
         self.generation = generation;
         self.points.clear();
+        // A new Artifact Generation must load its own signed dependency policy.
+        self.startup_readiness = None;
         self.state = StationRuntimeState::Prepared;
         Ok(())
     }
@@ -216,7 +234,33 @@ impl StationRuntime {
         ) {
             return Err(PointPublishError::SessionNotAdmitted);
         }
-        self.publish_point(point_id, point)
+        let point_id = point_id.into();
+        self.validate_point(&point_id, &point)?;
+        let now_monotonic_ns = now_monotonic_ms
+            .checked_mul(1_000_000)
+            .ok_or(PointPublishError::StartupReadinessRejected)?;
+        if let Some(readiness) = self.startup_readiness.as_mut() {
+            // Only dependencies explicitly declared by this Artifact participate.
+            if readiness.dependency_readiness(&point_id).is_ok() {
+                let quality = match point.quality {
+                    PointQuality::Good => EffectiveQuality::Good,
+                    PointQuality::Uncertain => EffectiveQuality::Uncertain,
+                    PointQuality::Bad => EffectiveQuality::Bad,
+                    PointQuality::CommLost => EffectiveQuality::CommLost,
+                };
+                readiness
+                    .observe_sample(
+                        &point_id,
+                        point.generation,
+                        quality,
+                        now_monotonic_ns,
+                        now_monotonic_ns,
+                    )
+                    .map_err(|_| PointPublishError::StartupReadinessRejected)?;
+            }
+        }
+        self.points.insert(point_id, point);
+        Ok(())
     }
 
     /// Accept a value only from the active generation and only if its sequence
@@ -226,10 +270,16 @@ impl StationRuntime {
         point_id: impl Into<String>,
         point: PointValue,
     ) -> Result<(), PointPublishError> {
+        let point_id = point_id.into();
+        self.validate_point(&point_id, &point)?;
+        self.points.insert(point_id, point);
+        Ok(())
+    }
+
+    fn validate_point(&self, point_id: &str, point: &PointValue) -> Result<(), PointPublishError> {
         if self.state != StationRuntimeState::Running {
             return Err(PointPublishError::RuntimeNotRunning);
         }
-        let point_id = point_id.into();
         if point_id.trim().is_empty() {
             return Err(PointPublishError::InvalidPointId);
         }
@@ -245,7 +295,7 @@ impl StationRuntime {
                 received: point.generation,
             });
         }
-        if let Some(current) = self.points.get(&point_id) {
+        if let Some(current) = self.points.get(point_id) {
             if point.sequence <= current.sequence {
                 return Err(PointPublishError::StaleSequence {
                     current: current.sequence,
@@ -253,8 +303,59 @@ impl StationRuntime {
                 });
             }
         }
-        self.points.insert(point_id, point);
         Ok(())
+    }
+
+    /// Load the signed Artifact's dependency policies before Runtime start.
+    /// Policy is Generation-scoped and is discarded on every Generation change.
+    pub fn configure_startup_readiness(
+        &mut self,
+        policies: impl IntoIterator<Item = StartupDependencyPolicy>,
+        now_monotonic_ns: u64,
+    ) -> Result<(), StartupReadinessError> {
+        if self.state != StationRuntimeState::Prepared {
+            return Err(StartupReadinessError::InvalidRuntimeState(self.state));
+        }
+        let coordinator = StartupGraceCoordinator::new(self.generation, now_monotonic_ns, policies)
+            .map_err(StartupReadinessError::Policy)?;
+        self.startup_readiness = Some(coordinator);
+        Ok(())
+    }
+
+    /// Advance per-dependency startup/freshness deadlines using monotonic time.
+    pub fn tick_startup_readiness(
+        &mut self,
+        now_monotonic_ns: u64,
+    ) -> Result<(), StartupReadinessError> {
+        self.startup_readiness
+            .as_mut()
+            .ok_or(StartupReadinessError::NotConfigured)?
+            .tick(now_monotonic_ns)
+            .map_err(StartupReadinessError::Policy)
+    }
+
+    pub fn dependency_readiness(
+        &self,
+        dependency_id: &str,
+    ) -> Result<DependencyReadiness, StartupReadinessError> {
+        self.startup_readiness
+            .as_ref()
+            .ok_or(StartupReadinessError::NotConfigured)?
+            .dependency_readiness(dependency_id)
+            .map_err(StartupReadinessError::Policy)
+    }
+
+    /// Command Engine integration point: every command must supply its exact
+    /// dependency set; no deferred command queue is created by Startup Grace.
+    pub fn command_dependency_admission(
+        &self,
+        dependency_ids: &[String],
+    ) -> Result<CommandAdmission, StartupReadinessError> {
+        self.startup_readiness
+            .as_ref()
+            .ok_or(StartupReadinessError::NotConfigured)?
+            .command_admission(dependency_ids)
+            .map_err(StartupReadinessError::Policy)
     }
 
     pub fn point_snapshot(&self, point_id: &str) -> Option<PointValue> {
