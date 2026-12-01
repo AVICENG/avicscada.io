@@ -35,13 +35,34 @@ def _config(port: int):
     return {
         "protocol": "mqtt", "host": "127.0.0.1", "port": port,
         "keepalive": 30, "client_id": f"avic-ci-{suffix}",
-        "mqtt_version": "3.1.1", "tls_ca_file": None,
+        "mqtt_version": "3.1.1", "transport_security": "plaintext-test", "tls_ca_file": None,
         "bindings": [{
             "point_id": "point-ci", "topic": "avic/ci/telemetry",
             "qos": 1, "payload_format": "json", "value_path": "value",
             "scale": 1.0, "offset": 0.0,
         }],
     }
+
+
+@pytest.mark.parametrize(
+    ("host", "security", "ca_file"),
+    [
+        ("broker.example", "plaintext-test", None),
+        ("127.0.0.1", "tls", None),
+        ("127.0.0.1", "unknown", None),
+    ],
+)
+def test_mqtt_paho_c_worker_fails_closed_on_unsafe_transport_profile(host, security, ca_file):
+    worker = NativeDriverWorker(
+        [str(_worker())], installation_id="install-ci",
+        project_id="project-ci", station_id="station-ci",
+        driver_instance_id="driver-security-negative", generation=1, timeout_seconds=5,
+    )
+    config = _config(18884)
+    config.update({"host": host, "transport_security": security, "tls_ca_file": ca_file})
+    with pytest.raises(NativeWorkerError, match="MQTT C Worker accepts"):
+        worker.start(config)
+    assert worker.diagnostics()["process_alive"] is False
 
 
 def test_mqtt_paho_c_worker_ipc_handshake_and_shutdown():
