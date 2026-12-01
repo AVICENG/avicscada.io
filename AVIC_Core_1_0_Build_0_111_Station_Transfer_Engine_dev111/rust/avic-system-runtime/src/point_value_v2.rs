@@ -170,9 +170,9 @@ pub enum CanonicalPointValueV2Error {
 fn valid_identifier(value: &str, max_bytes: usize) -> bool {
     !value.is_empty()
         && value.len() <= max_bytes
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || b"._:-/".contains(&byte)
-        })
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._:-/".contains(&byte))
 }
 
 fn valid_status(status: &SourceStatus) -> bool {
@@ -199,12 +199,7 @@ fn timestamp_metadata_matches(
             precision,
             SourceTimestampQuality::Invalid | SourceTimestampQuality::Untrusted,
         ) => precision.map_or(true, |value| value > 0),
-        (
-            None,
-            SourceTimestampBasis::NotProvided,
-            None,
-            SourceTimestampQuality::Missing,
-        ) => true,
+        (None, SourceTimestampBasis::NotProvided, None, SourceTimestampQuality::Missing) => true,
         _ => false,
     }
 }
@@ -228,7 +223,11 @@ impl WorkerSampleV2 {
         if self.point_sequence == 0 {
             return Err(WorkerSampleV2Error::InvalidPointSequence);
         }
-        if self.source_status.as_ref().is_some_and(|status| !valid_status(status)) {
+        if self
+            .source_status
+            .as_ref()
+            .is_some_and(|status| !valid_status(status))
+        {
             return Err(WorkerSampleV2Error::InvalidSourceStatus);
         }
         if !timestamp_metadata_matches(
@@ -262,7 +261,10 @@ impl CanonicalPointValueV2 {
         if self.point_sequence == 0 {
             return Err(CanonicalPointValueV2Error::InvalidPointSequence);
         }
-        if self.native_source_sequence.is_some_and(|sequence| sequence == 0) {
+        if self
+            .native_source_sequence
+            .is_some_and(|sequence| sequence == 0)
+        {
             return Err(CanonicalPointValueV2Error::InvalidNativeSourceSequence);
         }
         if !valid_identifier(&self.point_class_id, MAX_POINT_CLASS_ID_BYTES) {
@@ -287,7 +289,9 @@ impl CanonicalPointValueV2 {
         {
             return Err(CanonicalPointValueV2Error::FreshnessBasisMismatch);
         }
-        if self.source_timestamp_ns.is_some_and(|source| source > self.server_timestamp_ns)
+        if self
+            .source_timestamp_ns
+            .is_some_and(|source| source > self.server_timestamp_ns)
             && self.source_timestamp_quality == SourceTimestampQuality::Valid
         {
             return Err(CanonicalPointValueV2Error::InvalidTimestampOrder);
@@ -412,7 +416,10 @@ mod tests {
     fn worker_sample_rejects_invalid_generation_sequence_and_schema() {
         let mut value = sample();
         value.generation = 0;
-        assert_eq!(value.validate(), Err(WorkerSampleV2Error::InvalidGeneration));
+        assert_eq!(
+            value.validate(),
+            Err(WorkerSampleV2Error::InvalidGeneration)
+        );
         value.generation = 7;
         value.point_sequence = 0;
         assert_eq!(
@@ -468,7 +475,10 @@ mod tests {
     fn canonical_rejects_invalid_point_identity() {
         let mut value = canonical();
         value.point_id = " ".to_owned();
-        assert_eq!(value.validate(), Err(CanonicalPointValueV2Error::InvalidPointId));
+        assert_eq!(
+            value.validate(),
+            Err(CanonicalPointValueV2Error::InvalidPointId)
+        );
     }
 
     #[test]
