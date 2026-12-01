@@ -959,28 +959,46 @@ impl ManagedWorker {
         }
     }
 
-    fn complete_stop(
+    /// Terminate and confirm the complete OS containment boundary under one
+    /// monotonic deadline. No lifecycle transition or containment release is
+    /// allowed until both the leader and every tracked boundary member exit.
+    fn terminate_and_confirm_tree_until(
         &mut self,
-        exit: ProcessExit,
-        outcome: WorkerStopOutcome,
-        reap_deadline: Instant,
-    ) -> Result<(), SupervisorError> {
-        // The leader may have exited while descendants remain in its
-        // containment boundary. Do not release the Job Object/process-group
-        // handle until the entire Worker tree has received termination.
-        if let Some(containment) = self.containment.as_ref() {
-            if let Err(error) = containment.terminate_tree() {
-                self.last_stop_outcome = Some(WorkerStopOutcome::ForceTerminationFailed);
-                if self.lifecycle_state != WorkerLifecycleState::Quarantined {
-                    self.transition_to(WorkerLifecycleState::Quarantined)?;
-                }
-                return Err(SupervisorError::Stop(error));
+        known_exit: Option<ProcessExit>,
+        deadline: Instant,
+    ) -> Result<ProcessExit, SupervisorError> {
+        let termination = match self.containment.as_ref() {
+            Some(containment) => containment.terminate_tree(),
+            None => Err(io::Error::other("Worker containment handle is missing")),
+        };
+        if let Err(error) = termination {
+            self.last_stop_outcome = Some(WorkerStopOutcome::ForceTerminationFailed);
+            if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                self.transition_to(WorkerLifecycleState::Quarantined)?;
             }
-            // The leader is already signaled (complete_stop receives its
-            // observed exit). Release its retained Windows process handle so
-            // Job ActiveProcesses accounting can reach zero.
-            self.child.release_process_handle_after_exit();
-            match containment.wait_for_tree_exit_until(reap_deadline) {
+            return Err(SupervisorError::Stop(error));
+        }
+
+        let exit = match known_exit {
+            Some(exit) => exit,
+            None => match self.wait_for_exit_until(deadline)? {
+                Some(exit) => exit,
+                None => {
+                    self.last_stop_outcome = Some(WorkerStopOutcome::ReapTimeout);
+                    if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+                        self.transition_to(WorkerLifecycleState::Quarantined)?;
+                    }
+                    return Err(SupervisorError::DeadlineExceeded);
+                }
+            },
+        };
+
+        // Windows Job accounting reaches zero only after references to exited
+        // process objects are released. The leader's signaled state was
+        // observed above, so its retained handle can now be closed.
+        self.child.release_process_handle_after_exit();
+        if let Some(containment) = self.containment.as_ref() {
+            match containment.wait_for_tree_exit_until(deadline) {
                 Ok(true) => {}
                 Ok(false) => {
                     self.last_stop_outcome = Some(WorkerStopOutcome::ReapTimeout);
@@ -999,6 +1017,16 @@ impl ManagedWorker {
             }
         }
         self.containment.take();
+        Ok(exit)
+    }
+
+    fn complete_stop(
+        &mut self,
+        exit: ProcessExit,
+        outcome: WorkerStopOutcome,
+        reap_deadline: Instant,
+    ) -> Result<(), SupervisorError> {
+        let exit = self.terminate_and_confirm_tree_until(Some(exit), reap_deadline)?;
         self.last_exit = Some(exit);
         self.stopped = true;
         self.last_stop_outcome = Some(outcome);
@@ -1015,31 +1043,16 @@ impl ManagedWorker {
         deadline: Instant,
         outcome_on_success: WorkerStopOutcome,
     ) -> Result<WorkerStopOutcome, SupervisorError> {
-        if let Some(exit) = self.child.try_wait().map_err(SupervisorError::Wait)? {
-            self.complete_stop(exit, outcome_on_success, deadline)?;
-            return Ok(outcome_on_success);
+        let exit = self.terminate_and_confirm_tree_until(None, deadline)?;
+        self.last_exit = Some(exit);
+        self.stopped = true;
+        self.last_stop_outcome = Some(outcome_on_success);
+        self.outstanding_requests.clear();
+        if self.lifecycle_state != WorkerLifecycleState::Stopped {
+            self.transition_to(WorkerLifecycleState::Stopped)?;
         }
-        let termination = if let Some(containment) = self.containment.as_ref() {
-            containment.terminate(&mut self.child)
-        } else {
-            self.child.kill()
-        };
-        if let Err(error) = termination {
-            self.last_stop_outcome = Some(WorkerStopOutcome::ForceTerminationFailed);
-            if self.lifecycle_state != WorkerLifecycleState::Quarantined {
-                self.transition_to(WorkerLifecycleState::Quarantined)?;
-            }
-            return Err(SupervisorError::Stop(error));
-        }
-        if let Some(exit) = self.wait_for_exit_until(deadline)? {
-            self.complete_stop(exit, outcome_on_success, deadline)?;
-            return Ok(outcome_on_success);
-        }
-        self.last_stop_outcome = Some(WorkerStopOutcome::ReapTimeout);
-        if self.lifecycle_state != WorkerLifecycleState::Quarantined {
-            self.transition_to(WorkerLifecycleState::Quarantined)?;
-        }
-        Ok(WorkerStopOutcome::ReapTimeout)
+        self.close_io_threads()?;
+        Ok(outcome_on_success)
     }
 
     fn stop(&mut self) -> Result<(), SupervisorError> {
