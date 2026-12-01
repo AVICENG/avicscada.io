@@ -123,7 +123,7 @@ The effective reason identifies the dominant effective state. Additional simulta
 Canonical PointValue v2 may expose:
 - `last_valid_receive_timestamp_ns` — wall-clock audit timestamp of last accepted valid sample;
 - `source_timestamp_ns` — source wall-clock timestamp, optional;
-- `source_timestamp_quality` — `VALID`, `MISSING`, `INVALID`, `UNTRUSTED`;
+- `source_timestamp_quality` — `VALID`, `MISSING`, `INVALID`, `UNTRUSTED`; an unparseable/invalid source timestamp may have no normalized numeric value while retaining `INVALID` plus `UNKNOWN` basis;
 - `freshness_state` — `NOT_APPLICABLE`, `FRESH`, `AT_RISK`, `EXPIRED`;
 - `freshness_basis` — `SOURCE_TIMESTAMP`, `RECEIVE_TIME`, `SUBSCRIPTION_LEASE`, `NONE`;
 - `age_at_snapshot_ns` — derived age for this snapshot, not an absolute clock value.
@@ -200,7 +200,7 @@ PointValueV2 is the canonical state model, but this document does not choose WAL
 
 ## 10. Versioning and security constraints
 
-The additive DEV348D Rust type foundation currently models these fields with closed enums and bounded identity/status validation. It deliberately does not yet provide serde serialization, wire codec, IPC integration or runtime transitions. The Rust types are not a production schema acceptance by themselves.
+The additive DEV348D Rust type foundation currently models these fields with closed enums and bounded identity/status validation. Native source sequence remains protocol-opaque (including zero-based values); invalid/untrusted timestamp provenance can be retained without fabricating a normalized timestamp. It deliberately does not yet provide serde serialization, wire codec, IPC integration or runtime transitions. The Rust types are not a production schema acceptance by themselves.
 
 - v2 schema has a new major version; field additions that alter semantics require explicit versioning.
 - Closed enums reject unknown critical values; optional diagnostic extensions are namespaced and bounded.
