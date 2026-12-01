@@ -601,7 +601,7 @@ mod tests {
     fn activate_test_binding(runtime: &mut StationRuntime) {
         use crate::control_sync::{BindingDescriptor, ProcessIdentity};
         use crate::session_auth::{
-            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+            create_supervisor_proof, verify_supervisor_proof, SessionContext, SessionTransport,
         };
 
         let descriptor = BindingDescriptor {
@@ -642,6 +642,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         let verified = verify_supervisor_proof(
