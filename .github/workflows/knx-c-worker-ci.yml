@@ -60,6 +60,9 @@ jobs:
       - name: Run KNX Worker routing multicast smoke test (Linux)
         if: runner.os == 'Linux'
         run: python tools/knx_c_worker_smoke.py build/knx-c-worker/avic-knx-c-worker
+      - name: Run KNX Worker tunneling simulator acceptance (Linux)
+        if: runner.os == 'Linux'
+        run: python tools/knx_c_worker_tunnel_smoke.py build/knx-c-worker/avic-knx-c-worker
       - name: Configure, build and test Windows KNX Worker
         if: runner.os == 'Windows'
         shell: msys2 {0}
@@ -79,6 +82,7 @@ jobs:
           $ucrtBin = Join-Path $env:RUNNER_TEMP 'msys64\\ucrt64\\bin'
           $env:PATH = "$ucrtBin;$env:PATH"
           python tools/knx_c_worker_smoke.py build/knx-c-worker/avic-knx-c-worker.exe
+          python tools/knx_c_worker_tunnel_smoke.py build/knx-c-worker/avic-knx-c-worker.exe
 
   sanitizers:
     name: KNX codec / ASan + UBSan
