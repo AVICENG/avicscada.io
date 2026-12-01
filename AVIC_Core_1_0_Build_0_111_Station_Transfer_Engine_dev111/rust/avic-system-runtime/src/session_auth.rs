@@ -484,6 +484,11 @@ mod tests {
             verify_supervisor_proof("key-1", &secret, &context(), &supervisor_nonce, &runtime_nonce, SessionTransport::WindowsNamedPipe, &uds),
             Err(SessionAuthError::TranscriptMismatch)
         );
+        let runtime_uds = create_runtime_proof("key-1", &secret, &context(), &supervisor_nonce, &runtime_nonce, SessionTransport::LinuxUds).unwrap();
+        assert_eq!(
+            verify_runtime_proof("key-1", &secret, &context(), &supervisor_nonce, &runtime_nonce, SessionTransport::WindowsNamedPipe, &runtime_uds),
+            Err(SessionAuthError::TranscriptMismatch)
+        );
         let uds_key = derive_session_key("key-1", &secret, &context(), &supervisor_nonce, &runtime_nonce, SessionTransport::LinuxUds).unwrap();
         let pipe_key = derive_session_key("key-1", &secret, &context(), &supervisor_nonce, &runtime_nonce, SessionTransport::WindowsNamedPipe).unwrap();
         assert_ne!(uds_key.with_key(|key| *key), pipe_key.with_key(|key| *key));
