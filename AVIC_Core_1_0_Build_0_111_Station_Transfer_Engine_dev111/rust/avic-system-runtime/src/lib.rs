@@ -51,6 +51,7 @@ use lifecycle::{
 };
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
 use crate::control_sync::ProcessIdentity;
+use crate::worker_stop::{build_stop_request, StopAckExpectation, WorkerStopOutcome};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
@@ -370,6 +371,7 @@ struct ManagedWorker {
     heartbeat_nonce: Option<String>,
     next_heartbeat_at: Option<Instant>,
     last_heartbeat_ack_at: Option<Instant>,
+    last_stop_outcome: Option<WorkerStopOutcome>,
 }
 
 impl ManagedWorker {
@@ -416,6 +418,7 @@ impl ManagedWorker {
             heartbeat_nonce: None,
             next_heartbeat_at: None,
             last_heartbeat_ack_at: None,
+            last_stop_outcome: None,
         };
         worker.transition_to(WorkerLifecycleState::Starting)?;
         Ok(worker)
@@ -1127,6 +1130,20 @@ impl ManagedWorker {
             self.last_exit,
         ))
     }
+}
+
+fn random_uuid() -> Result<String, SupervisorError> {
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes).map_err(|error| {
+        SupervisorError::Ipc(format!("cryptographic random UUID generation failed: {error}"))
+    })?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Ok(format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    ))
 }
 
 fn deterministic_uuid(seed: &str) -> String {
