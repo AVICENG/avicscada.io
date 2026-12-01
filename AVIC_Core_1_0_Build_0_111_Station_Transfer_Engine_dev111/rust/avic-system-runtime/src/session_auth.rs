@@ -2,7 +2,7 @@
 //!
 //! This module deliberately does not generate entropy, access SecretStore, open IPC,
 //! or activate bindings. Callers must supply CSPRNG nonces and a scoped secret obtained
-//! through the platform secret provider. Transport integration is a separate gate.
+//! through the platform secret provider. Transport identity and both protocol directions are included in the V2 transcript.
 
 use getrandom::getrandom;
 use hmac::{Hmac, Mac};
@@ -13,10 +13,10 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
 const DOMAIN_TRANSCRIPT: &[u8] = b"AVIC/CONTROL-SESSION/V2/TRANSPORT-BOUND-TRANSCRIPT";
-const DOMAIN_KEY: &[u8] = b"AVIC/CONTROL-SESSION/V1/KEY";
-const DOMAIN_SUPERVISOR_PROOF: &[u8] = b"AVIC/CONTROL-SESSION/V1/PROOF/SUPERVISOR";
-const DOMAIN_RUNTIME_PROOF: &[u8] = b"AVIC/CONTROL-SESSION/V1/PROOF/RUNTIME";
-const DOMAIN_FRAME_MAC: &[u8] = b"AVIC/CONTROL-SESSION/V1/FRAME-MAC";
+const DOMAIN_KEY: &[u8] = b"AVIC/CONTROL-SESSION/V2/KEY";
+const DOMAIN_SUPERVISOR_PROOF: &[u8] = b"AVIC/CONTROL-SESSION/V2/PROOF/SUPERVISOR-TO-RUNTIME";
+const DOMAIN_RUNTIME_PROOF: &[u8] = b"AVIC/CONTROL-SESSION/V2/PROOF/RUNTIME-TO-SUPERVISOR";
+const DOMAIN_FRAME_MAC: &[u8] = b"AVIC/CONTROL-SESSION/V2/FRAME-MAC";
 pub const MAX_AUTHENTICATED_FRAME_BYTES: usize = 1024 * 1024;
 
 /// Authenticated local IPC transport; included in every session proof and key.
@@ -56,7 +56,6 @@ pub enum SessionAuthError {
     Replay,
     ReplayGuardFull,
     FrameTooLarge,
-    TransportMismatch,
 }
 
 impl SessionContext {
