@@ -28,6 +28,9 @@ static void socket_state(void *data, ares_socket_t fd, int rd, int wr) {
     avic_snmp_cares_resolver *r = (avic_snmp_cares_resolver *)data;
     size_t i;
     if (!r) return;
+#ifndef _WIN32
+    if (fd < 0 || fd >= FD_SETSIZE) { r->socket_overflow = 1; return; }
+#endif
     for (i = 0; i < r->socket_count; i++) {
         if (r->sockets[i] == fd) break;
     }
@@ -145,6 +148,7 @@ avic_snmp_cares_status avic_snmp_cares_resolver_step(
     fd_set read_set;
     fd_set write_set;
     struct timeval timeout;
+    struct timeval max_timeout;
     struct timeval *ares_timeout_value;
     ares_fd_events_t events[AVIC_SNMP_CARES_MAX_SOCKETS];
     size_t i;
@@ -164,9 +168,10 @@ avic_snmp_cares_status avic_snmp_cares_resolver_step(
         if (fd > max_fd) max_fd = (int)fd;
 #endif
     }
-    timeout.tv_sec = (long)(wait_ms / 1000u);
-    timeout.tv_usec = (long)((wait_ms % 1000u) * 1000u);
-    ares_timeout_value = ares_timeout(r->channel, &timeout, &timeout);
+    max_timeout.tv_sec = (long)(wait_ms / 1000u);
+    max_timeout.tv_usec = (long)((wait_ms % 1000u) * 1000u);
+    timeout = max_timeout;
+    ares_timeout_value = ares_timeout(r->channel, &max_timeout, &timeout);
     if (ares_timeout_value) timeout = *ares_timeout_value;
     rc = select(
 #ifdef _WIN32

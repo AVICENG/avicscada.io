@@ -175,3 +175,6 @@ Code review DEV369B выявил опасную возможность: публ
 
 
 DEV369E расширяет adapter fencing: смена Generation/Epoch вызывает guard fence и c-ares cancellation на том же owner thread; новый запрос не допускается до callback drain и retire. Добавлены тесты немедленной отмены и fencing старого поколения. Эти проверки моделируют API callback lifecycle; сетевые задержки и фактический Windows/Linux runtime остаются задачей CI и последующих fault-injection испытаний.
+
+
+DEV369F hardening note: resolver socket registry now fails closed if a POSIX descriptor cannot safely be represented in select()'s FD_SET range; no out-of-range FD_SET operation is attempted. c-ares timeout calculation uses separate maximum/output timeval objects to avoid aliasing. Windows select() retains Winsock's descriptor-set semantics.
