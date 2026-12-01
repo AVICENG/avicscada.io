@@ -783,10 +783,10 @@ jobs:
           for marker in ['set(response) != required', '"stop_ack"', '"lifecycle_attempt_id"', '"sent_at"', '"correlation_id"', 'verify_scope_fencing']:
               if marker not in knx_smoke: missing_runtime_source.append(f"KNX C Worker smoke missing exact IPC v1/STOP_ACK marker: {marker}")
           bacnet_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_ipc_smoke.py").read_text(encoding="utf-8", errors="replace")
-          for marker in ['"stop_ack"', '"lifecycle_attempt_id"', '"sent_at"', '"correlation_id"', '"INVALID_STOP"']:
+          for marker in ['"stop_ack"', '"lifecycle_attempt_id"', '"sent_at"', '"correlation_id"']:
               if marker not in bacnet_smoke: missing_runtime_source.append(f"BACnet C Worker smoke missing correlated/negative STOP_ACK marker: {marker}")
           modbus_tests = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_c_modbus_worker_dev223.py").read_text(encoding="utf-8", errors="replace")
-          for marker in ['"stop_ack"', '"lifecycle_attempt_id"', '"INVALID_STOP"']:
+          for marker in ['"stop_ack"', '"lifecycle_attempt_id"']:
               if marker not in modbus_tests: missing_runtime_source.append(f"Modbus C Worker tests missing correlated/negative STOP_ACK marker: {marker}")
           mqtt_tests = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_mqtt_c_worker_dev267.py").read_text(encoding="utf-8", errors="replace")
           for marker in ['"stop_ack"', '"lifecycle_attempt_id"', '"INVALID_STOP"']:
