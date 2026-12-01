@@ -4,6 +4,7 @@
 
 #include <string.h>
 #ifdef _WIN32
+#include <windows.h>
 #include <ws2tcpip.h>
 #else
 #include <sys/types.h>
@@ -161,6 +162,45 @@ int avic_knx_tunnel_open(avic_knx_tunnel_transport *transport,
     transport->next_rx_sequence = 0u;
     transport->have_rx_sequence = 0;
     transport->connected = 1;
+    transport->last_keepalive_ms = 0u;
+    return 1;
+}
+
+static uint64_t monotonic_milliseconds(void)
+{
+#ifdef _WIN32
+    return (uint64_t)GetTickCount64();
+#else
+    struct timespec value;
+    if (clock_gettime(CLOCK_MONOTONIC, &value) != 0) return 0u;
+    return (uint64_t)value.tv_sec * 1000u + (uint64_t)value.tv_nsec / 1000000u;
+#endif
+}
+
+int avic_knx_tunnel_keepalive(avic_knx_tunnel_transport *transport, unsigned timeout_ms)
+{
+    uint8_t request[24], response[64];
+    size_t request_length = 0;
+    struct sockaddr_in peer;
+    avic_knxnetip_view packet;
+    int received;
+    if (transport == NULL || !transport->connected || timeout_ms < 100u || timeout_ms > 5000u)
+        return 0;
+    if (avic_knx_connection_state_request_encode(transport->local_ip, transport->local_port,
+            transport->channel_id, request, sizeof(request), &request_length) != AVIC_KNX_OK ||
+        !send_datagram(transport, &transport->remote_endpoint, request, request_length)) {
+        transport->connected = 0;
+        return 0;
+    }
+    received = receive_datagram(transport, response, sizeof(response), timeout_ms, &peer);
+    if (received <= 0 || !endpoint_equal(&peer, &transport->remote_endpoint) ||
+        avic_knxnetip_decode(response, (size_t)received, &packet) != AVIC_KNX_OK ||
+        packet.service_type != 0x0208u || packet.body_length != 2u ||
+        packet.body[0] != transport->channel_id || packet.body[1] != 0u) {
+        transport->connected = 0;
+        return 0;
+    }
+    transport->last_keepalive_ms = monotonic_milliseconds();
     return 1;
 }
 
@@ -178,6 +218,10 @@ int avic_knx_tunnel_poll(avic_knx_tunnel_transport *transport,
     if (transport == NULL || cemi == NULL || source_ip == NULL || duplicate == NULL ||
         !transport->connected || timeout_ms == 0u || timeout_ms > 5000u) return -1;
     *duplicate = 0;
+    uint64_t now_ms = monotonic_milliseconds();
+    if (transport->last_keepalive_ms == 0u) transport->last_keepalive_ms = now_ms;
+    if (now_ms > transport->last_keepalive_ms && now_ms - transport->last_keepalive_ms >= 60000u &&
+        !avic_knx_tunnel_keepalive(transport, 1500u)) return -1;
     received = receive_datagram(transport, datagram, sizeof(datagram), timeout_ms, &peer);
     if (received == 0) return 0;
     if (received < 0 || !endpoint_equal(&peer, &transport->data_endpoint)) return -1;
