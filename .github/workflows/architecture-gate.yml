@@ -260,14 +260,35 @@ jobs:
                   print(f"{transport_name} production ingress must not call unbound enqueue_batch()")
                   sys.exit(1)
               binding_check = source_text.index("validate_active_control_binding(")
-              duplicate_branch = source_text.find("if sequence.duplicate")
-              if duplicate_branch >= 0 and binding_check > duplicate_branch:
-                  print(f"{transport_name} duplicate ACK path does not revalidate active binding first")
+              duplicate_branch_positions = [
+                  position for token in ("if sequence.duplicate", "if acceptance.duplicate")
+                  if (position := source_text.find(token)) >= 0
+              ]
+              ack_call_positions = [
+                  position for position, line in enumerate(source_text.splitlines())
+                  if "WorkerFrameKind::Ack" in line and "write_delivery_reply" in line
+              ]
+              if not ack_call_positions:
+                  print(f"{transport_name} has no explicit delivery ACK call site")
                   sys.exit(1)
+              first_ack = min(ack_call_positions)
+              last_ack = max(ack_call_positions)
+              # The duplicate ACK is legal only after active ControlBinding validation.
+              if duplicate_branch_positions:
+                  duplicate_branch = min(duplicate_branch_positions)
+                  if not (binding_check < duplicate_branch < first_ack):
+                      print(f"{transport_name} duplicate ACK path does not revalidate active binding first")
+                      sys.exit(1)
               bound_admission = source_text.index("enqueue_bound_batch(")
-              sequence_commit = source_text.index("commit_with_payload(")
-              positive_ack = source_text.index("WorkerFrameKind::Ack")
-              if not (binding_check < bound_admission < sequence_commit < positive_ack):
+              sequence_commit_candidates = [
+                  position for token in ("commit_sequence(", "commit_with_payload(")
+                  if (position := source_text.find(token)) >= 0
+              ]
+              if not sequence_commit_candidates:
+                  print(f"{transport_name} has no sequence commit call")
+                  sys.exit(1)
+              sequence_commit = min(sequence_commit_candidates)
+              if not (binding_check < bound_admission < sequence_commit < last_ack):
                   print(f"{transport_name} must order trusted binding → bound admission → sequence commit → ACK")
                   sys.exit(1)
 
