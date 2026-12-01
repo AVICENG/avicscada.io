@@ -2431,12 +2431,43 @@ impl WorkerSupervisor {
 
     pub fn stop_all(&mut self) -> Vec<(String, Result<(), SupervisorError>)> {
         let ids: Vec<String> = self.workers.keys().cloned().collect();
-        ids.into_iter()
+        let mut results: Vec<(String, Result<(), SupervisorError>)> = ids
+            .into_iter()
             .map(|id| {
                 let result = self.stop(&id).map(|_| ());
                 (id, result)
             })
-            .collect()
+            .collect();
+
+        let mut quarantined_ids: Vec<String> = self.quarantined_spawns.keys().cloned().collect();
+        quarantined_ids.extend(self.workers.iter().filter_map(|(id, worker)| {
+            worker.pending_spawn_quarantine.as_ref().map(|_| id.clone())
+        }));
+        quarantined_ids.sort();
+        quarantined_ids.dedup();
+
+        for id in quarantined_ids {
+            let cleanup = match self.retry_quarantined_spawn(&id) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(SupervisorError::DeadlineExceeded),
+                Err(error) => Err(error),
+            };
+            if let Some((_, existing)) = results.iter_mut().find(|(worker_id, _)| worker_id == &id)
+            {
+                if let Err(cleanup_error) = cleanup {
+                    let detail = match existing {
+                        Ok(()) => cleanup_error.to_string(),
+                        Err(previous_error) => {
+                            format!("{previous_error}; quarantine cleanup failed: {cleanup_error}")
+                        }
+                    };
+                    *existing = Err(SupervisorError::Ipc(detail));
+                }
+            } else {
+                results.push((id, cleanup));
+            }
+        }
+        results
     }
 
     /// Enqueue one IPC frame and return immediately after bounded admission.
