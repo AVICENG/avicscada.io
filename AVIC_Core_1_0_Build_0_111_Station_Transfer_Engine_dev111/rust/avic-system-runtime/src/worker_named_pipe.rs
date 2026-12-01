@@ -12,7 +12,10 @@ use crate::worker_contract::{
     validate_worker_frame, WorkerFrameHeader, WorkerFrameKind, WORKER_HEADER_SIZE,
     WORKER_MAX_PAYLOAD_BYTES,
 };
-use crate::worker_ingress::{WorkerIngressError, WorkerIngressHub, WorkerPoint};
+use crate::worker_ingress::{
+    TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerPoint,
+};
+use crate::station_runtime::StationRuntime;
 use crate::worker_payload::decode_telemetry_batch;
 use crate::worker_session::{SequenceAcceptance, WorkerSequenceDiagnostics, WorkerSessionGuard};
 use crate::{WorkerRuntimeBinding, WorkerSupervisor};
@@ -97,8 +100,33 @@ impl WorkerNamedPipeEndpoint {
         })
     }
 
-    /// Accept exactly one authenticated telemetry frame and return its
-    /// admission result. ACK means lane admission, never device readback.
+    /// Production receive path. A Station-issued binding is checked against
+    /// the current Runtime registry before duplicate ACK or bounded enqueue.
+    pub fn receive_and_enqueue_trusted(
+        &self,
+        hub: &mut WorkerIngressHub,
+        runtime: &mut StationRuntime,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+        receive_timestamp_ns: u64,
+        server_timestamp_ns: u64,
+    ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
+        let _serial = self
+            .receive_lock
+            .lock()
+            .map_err(|_| io::Error::other("Worker Named Pipe receive lock poisoned"))?;
+        let result = self.receive_inner(
+            hub,
+            receive_timestamp_ns,
+            server_timestamp_ns,
+            Some((runtime, binding, now_monotonic_ms)),
+        );
+        unsafe { DisconnectNamedPipe(self.pipe.as_raw_handle() as HANDLE) };
+        result
+    }
+
+    /// Legacy unbound receive is retained for isolated transport tests only.
+    #[cfg(test)]
     pub fn receive_and_enqueue(
         &self,
         hub: &mut WorkerIngressHub,
@@ -109,7 +137,7 @@ impl WorkerNamedPipeEndpoint {
             .receive_lock
             .lock()
             .map_err(|_| io::Error::other("Worker Named Pipe receive lock poisoned"))?;
-        let result = self.receive_inner(hub, receive_timestamp_ns, server_timestamp_ns);
+        let result = self.receive_inner(hub, receive_timestamp_ns, server_timestamp_ns, None);
         unsafe { DisconnectNamedPipe(self.pipe.as_raw_handle() as HANDLE) };
         result
     }
@@ -119,6 +147,7 @@ impl WorkerNamedPipeEndpoint {
         hub: &mut WorkerIngressHub,
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
+        mut admission: Option<(&mut StationRuntime, &TrustedWorkerIngressBinding, u64)>,
     ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
         let pipe = self.pipe.as_raw_handle() as HANDLE;
         let deadline = Instant::now() + self.config.io_timeout;
@@ -182,7 +211,31 @@ impl WorkerNamedPipeEndpoint {
             .preview_with_payload(&parsed, payload)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
 
+        if let Some((runtime, binding, now_monotonic_ms)) = admission.as_mut() {
+            if binding.worker_id() != self.config.worker_id
+                || binding.generation() != parsed.station_generation
+                || binding.process_identity().pid != actual_pid
+                || !runtime.validate_worker_ingress_binding(binding, *now_monotonic_ms)
+            {
+                write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station Runtime rejected Worker binding, Generation, process identity or lease",
+                ));
+            }
+        } else {
+            #[cfg(not(test))]
+            {
+                write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "unbound Worker telemetry is disabled",
+                ));
+            }
+        }
+
         if acceptance.duplicate {
+            // Revalidate ACTIVE binding/lease above before acknowledging a retry.
             write_delivery_reply(pipe, &parsed, WorkerFrameKind::Ack, 0, deadline)?;
             return Ok((actual_pid, parsed, acceptance, 0));
         }
@@ -208,7 +261,15 @@ impl WorkerNamedPipeEndpoint {
             .into_iter()
             .map(|(point_id, point)| WorkerPoint { point_id, point })
             .collect();
-        if let Err(error) = hub.enqueue_batch(&self.config.worker_id, items) {
+        let enqueue_result = if let Some((_, binding, _)) = admission.as_ref() {
+            hub.enqueue_trusted_batch(binding, items)
+        } else {
+            #[cfg(test)]
+            { hub.enqueue_batch(&self.config.worker_id, items) }
+            #[cfg(not(test))]
+            { Err(WorkerIngressError::InvalidSessionBinding) }
+        };
+        if let Err(error) = enqueue_result {
             write_delivery_reply(
                 pipe,
                 &parsed,
