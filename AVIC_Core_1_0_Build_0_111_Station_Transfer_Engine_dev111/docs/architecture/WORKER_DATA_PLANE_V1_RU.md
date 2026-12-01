@@ -43,7 +43,7 @@
 
 Process heartbeat не передаётся по Worker Data Plane: единственный владелец process heartbeat/watchdog — Rust Supervisor через свой Worker lifecycle control stream (не Python Core ↔ Supervisor Host Control IPC и не Worker Data Plane). Data Plane health наблюдается по аутентифицированным соединениям, telemetry admission и freshness конкретных точек; эти сигналы не заменяют процессный watchdog. Kind 4 зарезервирован и отклоняется одинаково в Rust и C SDK.
 
-ACK означает только подтверждение конкретной стадии протокола, которую определит payload/status contract. Он не означает, что физическое устройство выполнило команду, что точка прочитана обратно или что процессное состояние достигнуто. Команды и ACK/Readback для физического управления будут определены отдельно через Command Engine / OWN.
+ACK подтверждает только атомарное помещение полного TELEMETRY_BATCH в bounded Worker ingress lane и commit frame sequence. NACK сообщает об отказе payload decode/admission. ACK не подтверждает публикацию в Point Runtime, запись в Historian, выполнение команды или физический readback. Команды и их ACK/Readback будут определены отдельно через Command Engine / OWN.
 
 ## 4. Generation, sequence, identity
 
