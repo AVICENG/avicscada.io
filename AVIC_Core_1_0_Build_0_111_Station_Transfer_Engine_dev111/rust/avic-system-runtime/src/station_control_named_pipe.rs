@@ -8,6 +8,7 @@
 #![cfg(windows)]
 
 use crate::control_protocol::write_control_stream_frame;
+use crate::session_auth::SessionTransport;
 use crate::station_control_handshake::StationControlAdmission;
 #[cfg(test)]
 use crate::control_protocol::read_control_stream_frame;
@@ -521,7 +522,7 @@ fn serve_authenticated_one_request(
     }
 
     let mut io = PipeDeadlineIo { pipe, shutdown_event, deadline };
-    admission.serve(&mut io, client, timeout)
+    admission.serve(&mut io, client, timeout, SessionTransport::WindowsNamedPipe)
 }
 
 #[cfg(test)]
