@@ -273,7 +273,7 @@ jobs:
               "deadline_monotonic",
               "auth_proof",
               "тот же ID с иным digest",
-              "WORKER_READY не означает `BINDING_ACTIVE`",
+              "`WORKER_READY` не означает `BINDING_ACTIVE`",
               "Runtime потерял durable/authoritative binding state",
               "forged peer credentials",
               "### 22.2 Binding ↔ Readiness integration contract",
