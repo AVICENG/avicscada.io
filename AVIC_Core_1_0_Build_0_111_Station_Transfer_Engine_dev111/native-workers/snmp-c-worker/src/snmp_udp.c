@@ -99,12 +99,17 @@ avic_snmp_udp_status avic_snmp_udp_open(avic_snmp_udp *t, const char *host,
         return AVIC_SNMP_UDP_RESOLVE_FAILED;
     }
     for (it = list; it; it = it->ai_next) {
+#ifdef _WIN32
+        avic_socket s = WSASocket(it->ai_family, it->ai_socktype,
+                                  it->ai_protocol, NULL, 0,
+                                  WSA_FLAG_NO_HANDLE_INHERIT);
+#else
         avic_socket s = socket(it->ai_family, it->ai_socktype, it->ai_protocol);
+#endif
         if (s == AVIC_INVALID_SOCKET) continue;
 #ifdef _WIN32
         {
             DWORD ms = (DWORD)timeout_ms;
-            (void)SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0);
             if (setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&ms,
                            (int)sizeof(ms)) != 0 ||
                 setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&ms,
