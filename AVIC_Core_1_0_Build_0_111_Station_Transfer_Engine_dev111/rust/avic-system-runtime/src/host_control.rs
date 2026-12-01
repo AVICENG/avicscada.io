@@ -146,7 +146,7 @@ impl HostControlRequest {
             "start_worker" | "stop_worker" if version == HOST_CONTROL_MUTATION_VERSION => {
                 return Err(HostControlError::InvalidPayload)
             }
-            "ping" | "list_workers" | "worker_status" => {
+            "ping" | "supervisor_epoch" | "list_workers" | "worker_status" => {
                 return Err(HostControlError::InvalidPayload)
             }
             _ => return Err(HostControlError::UnknownOperation),
@@ -423,6 +423,12 @@ mod dispatch_tests {
         assert_eq!(ping["request_id"], "dispatch-01");
         assert_eq!(ping["ok"], true);
         assert_eq!(ping["result"]["service"], HOST_CONTROL_CONTRACT);
+
+        let epoch_bytes =
+            request("supervisor_epoch", serde_json::json!({})).dispatch(&mut supervisor);
+        let epoch: Value = serde_json::from_slice(&epoch_bytes).unwrap();
+        assert_eq!(epoch["ok"], false);
+        assert_eq!(epoch["error"]["code"], "supervisor_epoch_unavailable");
 
         let inventory_bytes =
             request("list_workers", serde_json::json!({})).dispatch(&mut supervisor);
