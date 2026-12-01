@@ -1111,13 +1111,9 @@ impl ManagedWorker {
             return Ok(None);
         }
 
-        if let Some(containment) = self.containment.as_ref() {
-            containment
-                .terminate(&mut self.child)
-                .map_err(SupervisorError::Stop)?;
-        }
-        self.containment.take();
-        self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
+        let reap_deadline = Instant::now() + DEFAULT_STOP_REAP_TIMEOUT;
+        let confirmed_exit = self.terminate_and_confirm_tree_until(exit, reap_deadline)?;
+        self.last_exit = Some(confirmed_exit);
         self.close_io_threads()?;
         self.outstanding_requests.clear();
         self.heartbeat_correlation_id = None;
@@ -1268,21 +1264,14 @@ impl ManagedWorker {
                 self.last_exit,
             ));
         }
-        if self
-            .child
-            .try_wait()
-            .map_err(SupervisorError::Wait)?
-            .is_none()
-        {
+        let Some(observed_exit) = self.child.try_wait().map_err(SupervisorError::Wait)? else {
             return self.status();
-        }
-        self.last_exit = self.child.try_wait().map_err(SupervisorError::Wait)?;
-        if let Some(containment) = self.containment.as_ref() {
-            containment
-                .terminate(&mut self.child)
-                .map_err(SupervisorError::Stop)?;
-        }
-        self.containment.take();
+        };
+        let confirmed_exit = self.terminate_and_confirm_tree_until(
+            Some(observed_exit),
+            Instant::now() + DEFAULT_STOP_REAP_TIMEOUT,
+        )?;
+        self.last_exit = Some(confirmed_exit);
         self.close_io_threads()?;
         if self.lifecycle_state != WorkerLifecycleState::Exited {
             self.transition_to(WorkerLifecycleState::Exited)?;
