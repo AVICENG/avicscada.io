@@ -3,8 +3,9 @@
 //! This module defines framing and validation only. It does not open sockets,
 //! pipes, shared memory, spawn workers, or route physical commands. Host Control
 //! remains a separate protocol. Version 1 carries worker hello/ready, telemetry
-//! batches and delivery acknowledgements; process heartbeat is owned by the Supervisor's Worker lifecycle control stream.
-//! is intentionally excluded and will be specified with Command Engine / OWN.
+//! batches and delivery acknowledgements. Process heartbeat is owned by the
+//! Supervisor's Worker lifecycle control stream. Physical command ownership and
+//! dispatch are intentionally excluded and will be specified with Command Engine / OWN.
 
 pub const WORKER_FRAME_MAGIC: u32 = 0x4156_574B; // "AVWK"
 pub const WORKER_PROTOCOL_MAJOR: u16 = 1;
