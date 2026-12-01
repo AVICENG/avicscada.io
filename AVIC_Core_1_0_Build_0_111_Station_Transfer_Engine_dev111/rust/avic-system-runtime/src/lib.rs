@@ -1284,6 +1284,14 @@ impl ManagedWorker {
                 self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
                 Ok(Some(WatchdogAction::ProcessSpawned))
             }
+            Err(SupervisorError::QuarantinedSpawn(spawn)) => {
+                self.quarantined_spawn = Some(*spawn);
+                self.transition_to(WorkerLifecycleState::FailedLockout)?;
+                self.next_restart_at = None;
+                Err(SupervisorError::Ipc(
+                    "restart partial spawn retained in quarantine; restart is fenced".to_owned(),
+                ))
+            }
             Err(error) => {
                 self.transition_to(WorkerLifecycleState::Exited)?;
                 self.next_restart_at = None;
