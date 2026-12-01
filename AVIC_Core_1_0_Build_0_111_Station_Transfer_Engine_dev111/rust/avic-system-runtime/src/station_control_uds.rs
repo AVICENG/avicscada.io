@@ -180,7 +180,22 @@ impl StationControlUdsServer {
         }
         fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o660))?;
         let metadata = fs::symlink_metadata(&config.socket_path)?;
+        if metadata.file_type().is_socket()
+            && metadata.dev() == created.dev()
+            && metadata.ino() == created.ino()
+        {
+            // Refresh only the identity of the socket we just created; never
+            // adopt a replacement path into the cleanup guard.
+            guard.identity = SocketIdentity {
+                device: metadata.dev(),
+                inode: metadata.ino(),
+                uid: metadata.uid(),
+                gid: metadata.gid(),
+            };
+        }
         if !metadata.file_type().is_socket()
+            || metadata.dev() != created.dev()
+            || metadata.ino() != created.ino()
             || metadata.uid() != config.host_uid
             || metadata.gid() != allowed_gid
             || metadata.mode() & 0o777 != 0o660
@@ -190,12 +205,6 @@ impl StationControlUdsServer {
                 "Station UDS socket identity or permissions failed verification",
             ));
         }
-        guard.identity = SocketIdentity {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-            uid: metadata.uid(),
-            gid: metadata.gid(),
-        };
         listener.set_nonblocking(true)?;
         Ok(Self {
             listener,
@@ -419,8 +428,129 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
+    fn separate_uds_endpoint_uses_peer_credentials_and_signed_station_reply() {
+        use crate::control_protocol::{
+            read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
+            ControlMessageType,
+        };
+        use crate::session_auth::{derive_session_key, SessionContext};
+        use crate::station_control_service::{
+            StationMonotonicClock, StationRuntimeControlService,
+        };
+        use crate::station_runtime::{RuntimeControlOutcome, StationRuntime};
+        use std::os::unix::net::UnixStream;
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "avic-station-control-uds-e2e-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&base).unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let gid = unsafe { libc::getegid() };
+        let socket_path = base.join("station-control.sock");
+        let config = StationControlUdsConfig {
+            socket_path: socket_path.clone(),
+            host_uid: uid,
+            allowed_peers: vec![StationUdsPeerCredentials { uid, gid }],
+            connection_workers: 2,
+            request_timeout: Duration::from_secs(3),
+        };
+        let server = StationControlUdsServer::bind(config).unwrap();
+
+        let context = SessionContext {
+            station_id: "station-uds-test".into(),
+            worker_id: "worker-uds-test".into(),
+            driver_instance_id: "modbus-uds-segment".into(),
+            artifact_id: "artifact-uds-test".into(),
+            generation: 4,
+            epoch: 2,
+            session_id: "session-uds-test".into(),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        let key = derive_session_key(
+            "uds-test-key-v1",
+            &[0x4a; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+        )
+        .unwrap();
+        let verification_key = derive_session_key(
+            "uds-test-key-v1",
+            &[0x4a; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+        )
+        .unwrap();
+        let mut runtime = StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        runtime
+            .register_control_session_key(key, &context, [0x66; 32])
+            .unwrap();
+        runtime.start().unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let client = service.client();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let server_shutdown = Arc::clone(&shutdown);
+        let join = thread::spawn(move || server.run(client, server_shutdown).unwrap());
+
+        let mut stream = UnixStream::connect(&socket_path).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let frame = ControlEnvelope {
+            message_type: ControlMessageType::PrepareBinding,
+            message_id: [0x11; 16],
+            correlation_id: [0x12; 16],
+            control_revision: context.control_revision,
+            sequence: 1,
+            deadline_monotonic_ns: u64::MAX,
+            station_id: context.station_id.clone(),
+            worker_id: context.worker_id.clone(),
+            driver_instance_id: context.driver_instance_id.clone(),
+            artifact_id: context.artifact_id.clone(),
+            generation: context.generation,
+            epoch: context.epoch,
+            session_id: context.session_id.clone(),
+            key_id: verification_key.key_id().to_owned(),
+            capability_digest: [0x66; 32],
+            payload: 1_000u64.to_be_bytes().to_vec(),
+        }
+        .encode_authenticated(&verification_key)
+        .unwrap();
+        write_control_stream_frame(&mut stream, &frame).unwrap();
+        let reply = read_control_stream_frame(&mut stream).unwrap().unwrap();
+        let decoded = ControlEnvelope::decode_authenticated(&reply, &verification_key, 0).unwrap();
+        assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
+        assert_eq!(decoded.correlation_id, [0x11; 16]);
+        assert_eq!(decoded.sequence, 1);
+        assert_eq!(
+            crate::station_runtime::RuntimeControlOutcome::BindingPrepared,
+            RuntimeControlOutcome::BindingPrepared
+        );
+
+        shutdown.store(true, Ordering::Release);
+        join.join().unwrap();
+        service.shutdown().unwrap();
+        drop(stream);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn uds_config_rejects_bad_path_worker_count_and_timeout() {
-        let base = std::env::temp_dir().join(format!("avic-station-control-uds-test-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!(
+            "avic-station-control-uds-test-{}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
