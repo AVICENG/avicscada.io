@@ -22,5 +22,6 @@ avic_snmp_udp_status avic_snmp_udp_exchange(avic_snmp_udp *transport,
                                              uint8_t *response,
                                              size_t response_capacity,
                                              size_t *response_length);
+uint16_t avic_snmp_udp_local_port(const avic_snmp_udp *transport);
 void avic_snmp_udp_close(avic_snmp_udp *transport);
 #endif
