@@ -64,6 +64,41 @@ pub trait StationControlCredentialProvider: Send + Sync {
     ) -> io::Result<StationControlCredential>;
 }
 
+/// One Station-wide admission authority shared by every local control transport.
+/// Construct once from the trusted credential source and pass the same Arc to
+/// both UDS and Named Pipe endpoint lifecycles.
+pub struct StationControlAdmission {
+    credentials: Arc<dyn StationControlCredentialProvider>,
+    replay_guard: Arc<Mutex<SessionReplayGuard>>,
+}
+
+impl StationControlAdmission {
+    pub fn new(
+        credentials: Arc<dyn StationControlCredentialProvider>,
+        replay_guard: SessionReplayGuard,
+    ) -> Self {
+        Self {
+            credentials,
+            replay_guard: Arc::new(Mutex::new(replay_guard)),
+        }
+    }
+
+    pub fn serve<S: Read + Write>(
+        &self,
+        stream: &mut S,
+        client: &StationRuntimeControlClient,
+        timeout: Duration,
+    ) -> io::Result<()> {
+        serve_authenticated_control_stream(
+            stream,
+            client,
+            self.credentials.as_ref(),
+            &self.replay_guard,
+            timeout,
+        )
+    }
+}
+
 /// Perform the mutual handshake and then process exactly one control frame.
 /// The stream must already be OS-peer-authenticated and protected by an
 /// absolute I/O deadline. ReplayGuard must be shared by all endpoint workers
