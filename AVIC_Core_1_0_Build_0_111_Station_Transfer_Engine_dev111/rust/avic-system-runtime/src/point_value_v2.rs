@@ -112,7 +112,6 @@ pub enum WorkerSampleV2Error {
     InvalidSourceId,
     InvalidGeneration,
     InvalidPointSequence,
-    InvalidNativeSourceSequence,
     InvalidSourceStatus,
     TimestampQualityMismatch,
 }
@@ -157,7 +156,6 @@ pub enum CanonicalPointValueV2Error {
     InvalidSourceId,
     InvalidGeneration,
     InvalidPointSequence,
-    InvalidNativeSourceSequence,
     InvalidPointClassId,
     InvalidPointClassVersion,
     InvalidSourceStatus,
@@ -224,12 +222,6 @@ impl WorkerSampleV2 {
             return Err(WorkerSampleV2Error::InvalidPointSequence);
         }
         if self
-            .native_source_sequence
-            .is_some_and(|sequence| sequence == 0)
-        {
-            return Err(WorkerSampleV2Error::InvalidNativeSourceSequence);
-        }
-        if self
             .source_status
             .as_ref()
             .is_some_and(|status| !valid_status(status))
@@ -266,12 +258,6 @@ impl CanonicalPointValueV2 {
         }
         if self.point_sequence == 0 {
             return Err(CanonicalPointValueV2Error::InvalidPointSequence);
-        }
-        if self
-            .native_source_sequence
-            .is_some_and(|sequence| sequence == 0)
-        {
-            return Err(CanonicalPointValueV2Error::InvalidNativeSourceSequence);
         }
         if !valid_identifier(&self.point_class_id, MAX_POINT_CLASS_ID_BYTES) {
             return Err(CanonicalPointValueV2Error::InvalidPointClassId);
@@ -343,7 +329,18 @@ impl CanonicalPointValueV2 {
         if matches!(
             self.quality_reason,
             QualityReason::FreshnessExpired | QualityReason::SubscriptionLeaseExpired
-        ) && self.freshness_state != FreshnessState::Expired
+        ) && (self.effective_quality != EffectiveQuality::CommLost
+            || self.freshness_state != FreshnessState::Expired)
+        {
+            return Err(CanonicalPointValueV2Error::InvalidEffectiveQualityCombination);
+        }
+        if self.quality_reason == QualityReason::SubscriptionLeaseExpired
+            && self.freshness_basis != FreshnessBasis::SubscriptionLease
+        {
+            return Err(CanonicalPointValueV2Error::InvalidEffectiveQualityCombination);
+        }
+        if self.quality_reason == QualityReason::SourceCommunicationLost
+            && self.effective_quality != EffectiveQuality::CommLost
         {
             return Err(CanonicalPointValueV2Error::InvalidEffectiveQualityCombination);
         }
@@ -456,16 +453,9 @@ mod tests {
         value.source_timestamp_precision_ns = None;
         value.source_timestamp_quality = SourceTimestampQuality::Missing;
         assert_eq!(value.validate(), Ok(()));
-    }
-
-    #[test]
-    fn worker_sample_rejects_zero_native_source_sequence() {
-        let mut value = sample();
-        value.native_source_sequence = Some(0);
-        assert_eq!(
-            value.validate(),
-            Err(WorkerSampleV2Error::InvalidNativeSourceSequence)
-        );
+        value.source_timestamp_basis = SourceTimestampBasis::Unknown;
+        value.source_timestamp_quality = SourceTimestampQuality::Invalid;
+        assert_eq!(value.validate(), Ok(()));
     }
 
     #[test]
@@ -513,20 +503,11 @@ mod tests {
         );
         value.freshness_state = FreshnessState::Expired;
         assert_eq!(value.validate(), Ok(()));
+        value.freshness_state = FreshnessState::Fresh;
         value.quality_reason = QualityReason::SourceBad;
         assert_eq!(
             value.validate(),
             Err(CanonicalPointValueV2Error::InvalidEffectiveQualityCombination)
-        );
-    }
-
-    #[test]
-    fn canonical_rejects_zero_native_source_sequence() {
-        let mut value = canonical();
-        value.native_source_sequence = Some(0);
-        assert_eq!(
-            value.validate(),
-            Err(CanonicalPointValueV2Error::InvalidNativeSourceSequence)
         );
     }
 
@@ -563,7 +544,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_source_timestamp_cannot_be_effective_good() {
+    fn invalid_source_timestamp_cannot_be_effective_good_but_is_preserved() {
         let mut value = canonical();
         value.source_timestamp_quality = SourceTimestampQuality::Untrusted;
         assert_eq!(
@@ -572,6 +553,11 @@ mod tests {
         );
         value.effective_quality = EffectiveQuality::Uncertain;
         value.quality_reason = QualityReason::SourceTimestampInvalid;
+        assert_eq!(value.validate(), Ok(()));
+        value.source_timestamp_ns = None;
+        value.source_timestamp_basis = SourceTimestampBasis::Unknown;
+        value.source_timestamp_precision_ns = None;
+        value.source_timestamp_quality = SourceTimestampQuality::Invalid;
         assert_eq!(value.validate(), Ok(()));
     }
 }
