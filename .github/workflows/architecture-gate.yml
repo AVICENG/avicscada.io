@@ -444,7 +444,7 @@ jobs:
                   "pub fn register_control_session_key(",
                   "expected_context: &SessionContext",
                   "pub fn apply_supervisor_control_frame(",
-                  "pub fn encode_supervisor_control_reply(",
+                  "fn encode_supervisor_control_reply(",
                   "pub fn apply_supervisor_control_frame_with_reply(",
                   "control_outbound_sequences: BTreeMap<String, u64>",
                   "outbound_sequence: u64",
