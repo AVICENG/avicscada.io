@@ -202,8 +202,22 @@ static void stop_socket(worker_t *worker)
         CLOSE_SOCKET(worker->socket_fd);
         worker->socket_fd = INVALID_SOCKET;
     }
+    avic_knx_tunnel_close(&worker->tunnel);
     worker->started = 0;
+    worker->tunnel_connected = 0;
+    worker->channel_id = 0;
 }
+static int start_tunneling(worker_t *worker)
+{
+    if (!avic_knx_tunnel_open(&worker->tunnel, worker->remote_host,
+            (uint16_t)worker->remote_port, worker->connect_timeout_ms)) return 0;
+    worker->local_port = worker->tunnel.local_port;
+    worker->started = 1;
+    worker->tunnel_connected = 1;
+    worker->channel_id = worker->tunnel.channel_id;
+    return 1;
+}
+
 static int start_routing(worker_t *worker)
 {
     struct sockaddr_in local_address;
@@ -288,6 +302,42 @@ static json_t *poll_routing(worker_t *worker, unsigned timeout_ms, const char **
         "message_code", (int)cemi.message_code, "tpdu_hex", tpdu_hex,
         "tpdu_length", (int)cemi.tpdu_length);
 }
+static json_t *poll_tunneling(worker_t *worker, unsigned timeout_ms, const char **kind)
+{
+    avic_knx_cemi_view cemi;
+    char source_ip[16] = {0};
+    int duplicate = 0;
+    int result = avic_knx_tunnel_poll(&worker->tunnel, timeout_ms, &cemi, source_ip, &duplicate);
+    if (result == 0) {
+        if (duplicate) {
+            *kind = "duplicate_frame";
+            return json_pack("{s:s}", "disposition", "ACKED_NOT_REPUBLISHED");
+        }
+        *kind = "poll_timeout";
+        return json_pack("{s:i}", "timeout_ms", (int)timeout_ms);
+    }
+    if (result < 0) {
+        *kind = "poll_error";
+        return error_payload("TUNNEL_FRAME_REJECTED",
+            "KNX tunneling frame failed peer, channel, sequence or cEMI validation");
+    }
+    char tpdu_hex[AVIC_KNX_CEMI_MAX_TPDU * 2u + 1u];
+    for (size_t i = 0; i < cemi.tpdu_length; ++i) {
+        static const char hex[] = "0123456789abcdef";
+        tpdu_hex[i * 2u] = hex[cemi.tpdu[i] >> 4];
+        tpdu_hex[i * 2u + 1u] = hex[cemi.tpdu[i] & 0x0fu];
+    }
+    tpdu_hex[cemi.tpdu_length * 2u] = 0;
+    *kind = "telegram";
+    return json_pack("{s:s,s:i,s:i,s:i,s:i,s:b,s:i,s:s,s:i}",
+        "source_ip", source_ip, "source_address", (int)cemi.source_address,
+        "destination_address", (int)cemi.destination_address,
+        "destination_is_group", (int)cemi.destination_is_group,
+        "hop_count", (int)cemi.hop_count, "is_group", cemi.destination_is_group != 0,
+        "message_code", (int)cemi.message_code, "tpdu_hex", tpdu_hex,
+        "tpdu_length", (int)cemi.tpdu_length);
+}
+
 static int process(worker_t *worker, json_t *request, int *exit_after)
 {
     const char *kind = strval(request, "kind");
