@@ -615,7 +615,9 @@ mod tests {
         .unwrap();
         let bindings = runtime.control_bindings_mut();
         bindings.prepare(descriptor).unwrap();
-        bindings.authenticate_session("session-7", verified).unwrap();
+        bindings
+            .authenticate_session("session-7", verified)
+            .unwrap();
         bindings
             .process_started("session-7", identity.clone())
             .unwrap();
