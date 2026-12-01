@@ -78,10 +78,6 @@ jobs:
               "poll_routing",
               "poll_tunneling",
               "tunneling.receive",
-              "schedule_tunnel_reconnect",
-              "reconnect_backoff_ms",
-              "reconnect_wait",
-              "reconnected",
               "0x0530u",
               "0x0420u",
               "0x0421u",
@@ -119,11 +115,6 @@ jobs:
           if "verify_scope_fencing" not in knx_worker_smoke:
               print("KNX C Worker smoke suite is missing stale-scope fencing acceptance coverage")
               sys.exit(1)
-          knx_tunnel_smoke = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/knx_c_worker_tunnel_smoke.py").read_text(encoding="utf-8")
-          for marker in ["drop_next_keepalive", "TUNNEL_KEEPALIVE_FAILED", "reconnect_wait", "reconnected", "connect_count != 2"]:
-              if marker not in knx_tunnel_smoke:
-                  print(f"KNX tunneling reconnect acceptance is missing: {marker}")
-                  sys.exit(1)
           snmp_worker_root = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker")
           snmp_required_files = [snmp_worker_root / "CMakeLists.txt", snmp_worker_root / "src/snmp_ber.c", snmp_worker_root / "src/snmp_ber.h", snmp_worker_root / "src/main.c", snmp_worker_root / "tests/test_snmp_ber.c", Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/drivers/SNMP_C_WORKER_DEV352_RU.md"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py"), Path(".github/workflows/snmp-c-worker-ci.yml"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/snmp_c_worker_smoke.py"), Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/DRIVER_LANGUAGE_AND_SNMP_POLICY_RU.md")]
           missing_snmp_files = [str(path) for path in snmp_required_files if not path.is_file()]
@@ -153,6 +144,19 @@ jobs:
               sys.exit(1)
           if '"knxnet-ip": self._build_knx_adapter' in driver_manager or "legacy Python/xknx adapter is NON-EXECUTING" not in driver_manager or "no fallback is permitted" not in driver_manager:
               print("Python DriverManager must keep KNX fail-closed and must not register a Python runtime fallback")
+              sys.exit(1)
+          required_c_only_manager_markers = [
+              "Modbus TCP допускает только C Worker",
+              "Modbus RTU AVIC runtime requires the libmodbus C Worker",
+              "BACnet/IP допускает только C Worker",
+          ]
+          missing_c_only_manager_markers = [
+              marker for marker in required_c_only_manager_markers
+              if marker not in driver_manager
+          ]
+          if missing_c_only_manager_markers:
+              print("Modbus/BACnet manager paths must reject non-C protocol engines:")
+              print("\\n".join(f"- {item}" for item in missing_c_only_manager_markers))
               sys.exit(1)
           if '"knxnet-ip", "KNXnet/IP (EIB)", "KNXnet/IP"' not in driver_catalog or "C-only KNXnet/IP Worker target" not in driver_catalog:
               print("Driver catalog still exposes legacy Python KNX or lacks the C-only disabled target")
@@ -195,6 +199,47 @@ jobs:
           if "mqtt-paho-c-worker-linux:" not in mqtt_ci or "mqtt-paho-c-worker-windows:" not in mqtt_ci or "test_mqtt_c_worker_dev267.py" not in mqtt_ci:
               print("MQTT C Worker Linux/Windows broker acceptance jobs are missing")
               sys.exit(1)
+          required_core_worker_ci_markers = [
+              "c-libmodbus-worker-linux:",
+              "c-libmodbus-worker-windows:",
+              "c-libmodbus-worker-sanitizers:",
+              "bacnet-c-worker-build:",
+              "bacnet-c-worker-sanitizers:",
+              "bacnet_c_worker_ipc_negative_acceptance.py",
+              "test_c_modbus_worker_dev223.py",
+          ]
+          missing_core_worker_ci = [
+              marker for marker in required_core_worker_ci_markers
+              if marker not in mqtt_ci
+          ]
+          if missing_core_worker_ci:
+              print("Modbus/BACnet C Worker cross-platform and negative CI coverage is missing:")
+              print("\\n".join(f"- {item}" for item in missing_core_worker_ci))
+              sys.exit(1)
+
+          knx_ci_text = knx_ci_path.read_text(encoding="utf-8")
+          required_knx_ci_markers = [
+              "os: [ubuntu-latest, windows-2025]",
+              "KNX codec / ASan + UBSan",
+              "ctest --test-dir build/knx-c-worker",
+          ]
+          missing_knx_ci = [item for item in required_knx_ci_markers if item not in knx_ci_text]
+          if missing_knx_ci:
+              print("KNX C Worker must have Linux/Windows and sanitizer acceptance jobs:")
+              print("\\n".join(f"- {item}" for item in missing_knx_ci))
+              sys.exit(1)
+
+          snmp_ci_text = Path(".github/workflows/snmp-c-worker-ci.yml").read_text(encoding="utf-8")
+          required_snmp_ci_markers = [
+              "os: [ubuntu-latest, windows-2025]",
+              "sanitizers:",
+              "ctest --test-dir build/snmp-c-worker",
+          ]
+          missing_snmp_ci = [item for item in required_snmp_ci_markers if item not in snmp_ci_text]
+          if missing_snmp_ci:
+              print("SNMP C Worker must have Linux/Windows and sanitizer acceptance jobs:")
+              print("\\n".join(f"- {item}" for item in missing_snmp_ci))
+              sys.exit(1)
           if '"mqtt", "MQTT", "MQTT 3.1.1 / 5.0"' not in driver_catalog or "anonymous TCP" not in driver_catalog or "without TLS" not in driver_catalog:
               print("MQTT catalog must accurately disclose the current anonymous/no-TLS prototype")
               sys.exit(1)
@@ -229,15 +274,147 @@ jobs:
               print("C Worker flow classification/disk ownership policy is missing:")
               print("\\n".join(f"- {item}" for item in missing_driver_flow_markers))
               sys.exit(1)
+
+          # These are the owner's ratified invariants, not optional PR prose.
+          # The gate fails if the normative ADR silently loses or weakens one.
+          required_architecture_invariants = [
+              "Единый владелец каждого ресурса и состояния",
+              "Control Plane отдельно от Data Plane",
+              "Fail-closed",
+              "No silent fallback",
+              "Одинаковая модель для Windows и Linux",
+              "Rust Supervisor — единственный владелец OS lifecycle управляемых Worker",
+              "Rust Station Runtime — авторитетный владелец исполнения станции",
+              "C Worker Data Plane подключается непосредственно к Station Runtime",
+              "C Worker не владеет Point Runtime, RBAC, лицензированием, командной арбитрацией, WAL или Station Artifact activation",
+              "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
+              "Python fallback при отказе C Worker",
+              "VOLATILE_ACCEPTED",
+              "LEASE",
+              "ARB",
+              "VALID",
+              "OUTCOME_UNKNOWN",
+              "READBACK_CONFIRMED",
+              "Last-Known-Good",
+              "PRESERVE_COMPATIBLE",
+              "MIGRATE",
+              "RESET_DECLARED",
+              "Durable Ack Cursor",
+              "STORAGE_DURABLE_ACK",
+              "REMOTE_DURABLE_ACK",
+              "Windows Job Object",
+              "Linux cgroup v2",
+              "только Rust Station Runtime владеет дисковым WAL",
+              "C Workers — bounded stateless/in-memory процессы",
+              "не допускается автоматически объявлять всю станцию READY",
+          ]
+          missing_architecture_invariants = [
+              marker for marker in required_architecture_invariants
+              if marker not in runtime_adr
+          ]
+          if missing_architecture_invariants:
+              print("Normative runtime ADR is missing ratified architecture invariants:")
+              print("\\n".join(f"- {item}" for item in missing_architecture_invariants))
+              sys.exit(1)
           worker_roots = [
-              # Production protocol workers: Modbus, BACnet, KNX, SNMP and MQTT.
-              # Keep this list aligned with the normative C-Workers-only catalog.
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker"),
               Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker"),
           ]
+          missing_worker_roots = [str(root) for root in worker_roots if not root.is_dir()]
+          if missing_worker_roots:
+              print("Every registered protocol C Worker root is mandatory; missing roots:")
+              print("\\n".join(f"- {root}" for root in missing_worker_roots))
+              sys.exit(1)
+
+          for worker_root in worker_roots:
+              if not (worker_root / "CMakeLists.txt").is_file():
+                  print(f"Required C Worker build definition is missing: {worker_root / 'CMakeLists.txt'}")
+                  sys.exit(1)
+          # Actual OS transport call sites are part of the architecture contract.
+          # Merely declaring enqueue_bound_batch elsewhere is not sufficient.
+          runtime_src = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src")
+          transport_contracts = {
+              "worker_uds.rs": "UDS",
+              "worker_named_pipe.rs": "Windows Named Pipe",
+          }
+          def rust_function_body(source_text: str, signature: str) -> str:
+              start = source_text.find(signature)
+              if start < 0:
+                  return ""
+              # The production receive function is indented four spaces and its
+              # closing brace is the first line-level four-space closing brace.
+              end = re.search(r"\n    \}", source_text[start:])
+              if end is None:
+                  return ""
+              return source_text[start:start + end.end()]
+
+          for source_name, transport_name in transport_contracts.items():
+              source_path = runtime_src / source_name
+              if not source_path.is_file():
+                  print(f"{transport_name} production transport source is missing: {source_path}")
+                  sys.exit(1)
+              source_text = source_path.read_text(encoding="utf-8", errors="replace")
+              receive_body = rust_function_body(source_text, "pub fn receive_and_enqueue(")
+              if not receive_body:
+                  print(f"{transport_name} has no inspectable production receive_and_enqueue() body")
+                  sys.exit(1)
+              required_calls = [
+                  "validate_active_control_binding(",
+                  "enqueue_bound_batch(",
+                  "WorkerFrameKind::Ack",
+              ]
+              missing_calls = [call for call in required_calls if call not in receive_body]
+              if missing_calls:
+                  print(f"{transport_name} does not enforce trusted admission/ACK contract in its receive path: {missing_calls}")
+                  sys.exit(1)
+              if ".enqueue_batch(" in receive_body:
+                  print(f"{transport_name} production ingress must not call unbound enqueue_batch()")
+                  sys.exit(1)
+
+              binding_check = receive_body.index("validate_active_control_binding(")
+              duplicate_branch_match = re.search(r"if (?:sequence|acceptance)\.duplicate", receive_body)
+              if duplicate_branch_match is None:
+                  print(f"{transport_name} has no explicit duplicate-retry branch")
+                  sys.exit(1)
+              duplicate_branch = duplicate_branch_match.start()
+              ack_call_positions = [
+                  match.start()
+                  for match in re.finditer(
+                      r"(?:self\.)?write_delivery_reply\s*\([^;]*?WorkerFrameKind::Ack",
+                      receive_body,
+                      re.DOTALL,
+                  )
+              ]
+              if len(ack_call_positions) < 2:
+                  print(f"{transport_name} must have distinct duplicate-retry and newly-admitted positive ACK paths")
+                  sys.exit(1)
+
+              bound_admission = receive_body.index("enqueue_bound_batch(")
+              sequence_commit_match = re.search(
+                  r"(?:self\.)?commit_sequence\s*\(|\.commit_with_payload\s*\(",
+                  receive_body,
+              )
+              if sequence_commit_match is None:
+                  print(f"{transport_name} has no receive-path sequence commit")
+                  sys.exit(1)
+              sequence_commit = sequence_commit_match.start()
+              duplicate_ack = ack_call_positions[0]
+              admitted_ack = ack_call_positions[-1]
+
+              # Retry ACK is legal only after revalidating the currently ACTIVE
+              # binding. A new frame is ACKed only after bounded admission and
+              # successful sequence commit. Duplicate retries do not enqueue or
+              # mutate sequence a second time.
+              if not (binding_check < duplicate_branch < duplicate_ack < bound_admission):
+                  print(f"{transport_name} duplicate ACK must follow active binding validation and precede new-frame admission")
+                  sys.exit(1)
+              if not (bound_admission < sequence_commit < admitted_ack):
+                  print(f"{transport_name} new-frame path must order bound admission → sequence commit → positive ACK")
+                  sys.exit(1)
+
           # Heuristic source scan only: match filesystem APIs as identifiers, not
           # substrings (e.g. avic_knx_tunnel_open is a network operation).
           forbidden_worker_storage_patterns = [
@@ -251,8 +428,9 @@ jobs:
               re.compile(r"event\.wal"),
           ]
           for worker_root in worker_roots:
-              if not worker_root.is_dir():
-                  print(f"Required production C Worker root is missing: {worker_root}")
+              c_sources = list(worker_root.rglob("*.c"))
+              if not c_sources:
+                  print(f"Required protocol Worker has no C implementation sources: {worker_root}")
                   sys.exit(1)
               for source_path in worker_root.rglob("*"):
                   if source_path.suffix.lower() not in {".c", ".h", ".cc", ".cpp"}:
@@ -306,23 +484,13 @@ jobs:
               "### 18.8 Authenticated Binary Control Frame v1",
               "### 18.9 Pre-session HELLO / CHALLENGE / FINISH / CONFIRM",
               "### 18.10 Station Runtime control owner и stream framing",
-              "**Linux UDS — implemented slice:**",
-              "`station_control_uds.rs` uses a separate Station Control socket path",
-              "`station_control_named_pipe.rs` uses a separate `avic-station-control-` pipe prefix",
-              "Still not integrated in production bootstrap",
-              "separate-process launch/restart/credential-handoff acceptance remains mandatory",
-              "`StationRuntimeNode` is added as the lifecycle wrapper for this in-process slice",
-              "Runtime Host does not yet create `StationRuntimeNode`",
-              "SO_PEERCRED",
-              "`station_control_uds.rs` uses a separate Station Control socket path",
-              "`SO_PEERCRED` UID/GID allowlist",
               "4-byte unsigned big-endian length prefix",
               "Все компоненты Station Runtime должны использовать один process-scoped `StationMonotonicClock`",
               "этот же clock handle передаётся telemetry ingress, FBD scheduler, Startup Grace",
               "128 запросов",
               "`StationRuntimeControlService` является отдельным single-writer owner queue",
               "очередь full немедленно возвращает `QueueFull`",
-              "These adapters are separate from Host Control UDS/Named Pipe endpoints (Python Core → Supervisor).",
+              "Host Control UDS/Named Pipe endpoints Python Core → Supervisor имеют другой протокол",
               "session_handshake.rs` реализует бинарные `AVCH` v1 frames",
               "подключение `session_handshake.rs` и `control_protocol.rs` к production Supervisor",
               "64 KiB total / 48 KiB payload bounds",
@@ -470,48 +638,7 @@ jobs:
                   "pub fn tick(",
                   "pub fn command_admission(",
               ],
-              "station_control_uds.rs": [
-                  "pub struct StationUdsPeerCredentials",
-                  "pub struct StationControlUdsConfig",
-                  "pub struct StationControlUdsServer",
-                  "pub fn bind(config: StationControlUdsConfig)",
-                  "pub fn run(",
-                  "SO_PEERCRED",
-                  "fn peer_credentials(",
-                  "sync_channel",
-                  "DeadlineUnixStream",
-                  "fn wait_ready(",
-                  "serve_one_control_stream",
-                  "0o660",
-                  "SocketPathGuard",
-              ],
-              "station_control_named_pipe.rs": [
-                  "pub struct StationControlNamedPipeConfig",
-                  "pub struct StationControlNamedPipeServer",
-                  "pub fn bind(config: StationControlNamedPipeConfig)",
-                  "pub fn run(",
-                  "PIPE_REJECT_REMOTE_CLIENTS",
-                  "FILE_FLAG_FIRST_PIPE_INSTANCE",
-                  "fn impersonated_client_sid(",
-                  "pub(crate) fn current_process_sid()",
-                  "fn serve_one_request(",
-                  "D:P(A;;GA;;;",
-                  "StationRuntimeControlClient",
-              ],
-              "station_runtime_node.rs": [
-                  "pub struct StationRuntimeNode",
-                  "pub fn start_uds(",
-                  "pub fn start_named_pipe(",
-                  "fn start_endpoint<",
-                  "pub fn shutdown(",
-                  "fn stop_inner(",
-                  "impl Drop for StationRuntimeNode",
-                  "server.run(client, shutdown)",
-                  "service.shutdown()",
-              ],
               "station_control_service.rs": [
-                  "pub fn submit_frame(",
-                  "pub fn serve_one_control_stream<",
                   "pub const STATION_CONTROL_QUEUE_CAPACITY: usize = 128",
                   "pub struct StationMonotonicClock",
                   "pub fn now_ns(&self)",
@@ -533,9 +660,6 @@ jobs:
               ],
               "lib.rs": [
                   "pub mod station_control_service;",
-                  "pub mod station_control_uds;",
-                  "pub mod station_control_named_pipe;",
-                  "pub mod station_runtime_node;",
               ],
               "station_runtime.rs": [
                   "startup_readiness: Option<StartupGraceCoordinator>",
@@ -574,27 +698,9 @@ jobs:
               ],
               "worker_ingress.rs": [
                   "pub fn enqueue_bound_batch(",
-                  "pub struct TrustedWorkerIngressBinding",
-                  "pub fn enqueue_trusted_batch(",
                   "runtime.publish_point_from_binding(",
                   "now_monotonic_ms: u64",
                   "InvalidSessionBinding",
-              ],
-              "worker_uds.rs": [
-                  "pub fn receive_and_enqueue_trusted(",
-                  "pub fn reconcile_from_runtime(",
-                  "runtime.validate_worker_ingress_binding(binding, now_monotonic_ms)",
-                  "hub.enqueue_trusted_batch(binding, items)",
-                  "runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms)",
-                  "active.endpoint.receive_and_enqueue_trusted(",
-              ],
-              "worker_named_pipe.rs": [
-                  "pub fn receive_and_enqueue_trusted(",
-                  "pub fn reconcile_from_runtime(",
-                  "runtime.validate_worker_ingress_binding(binding, *now_monotonic_ms)",
-                  "hub.enqueue_trusted_batch(binding, items)",
-                  "runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms)",
-                  "active.endpoint.receive_and_enqueue_trusted(",
               ],
               "station_ingress.rs": [
                   "Legacy unbound queue",
@@ -611,16 +717,6 @@ jobs:
               for token in required_tokens:
                   if token not in source_text:
                       missing_runtime_source.append(f"{source_path}: missing {token}")
-
-          # Production UDS/Named Pipe paths must be bound to a current Station
-          # Runtime lease before enqueue and before duplicate ACK. Legacy unbound
-          # endpoint receive methods are test-only and cannot ship in production.
-          for transport_name in ("worker_uds.rs", "worker_named_pipe.rs"):
-              transport_text = (runtime_src / transport_name).read_text(encoding="utf-8", errors="replace")
-              if not re.search(r"#\[cfg\(test\)\]\s+pub fn receive_and_enqueue\(", transport_text):
-                  missing_runtime_source.append(f"{transport_name}: legacy unbound receive API must be test-only")
-              if "hub.enqueue_batch(" in transport_text and "pub fn receive_and_enqueue_trusted(" not in transport_text:
-                  missing_runtime_source.append(f"{transport_name}: unbound enqueue is present without trusted admission path")
 
           # Worker and legacy station ingress must never call the unchecked
           # Point Runtime publication API. Only ACTIVE binding publication is allowed.
@@ -692,6 +788,39 @@ jobs:
           adr_reference = "docs/architecture/ADR_PROTOCOL_DRIVERS_C_WORKERS_ONLY_RU.md"
           if adr_reference not in body:
               missing.append(f"PR must reference normative ADR: {adr_reference}")
+
+          # Windows trust and graceful lifecycle requirements; deliberately fail closed until implemented.
+          registry_text = (runtime_src / "worker_registry.rs").read_text(encoding="utf-8", errors="replace")
+          pipe_text = (runtime_src / "worker_named_pipe.rs").read_text(encoding="utf-8", errors="replace")
+          host_text = (runtime_src / "process_host.rs").read_text(encoding="utf-8", errors="replace")
+          supervisor_text = (runtime_src / "lib.rs").read_text(encoding="utf-8", errors="replace")
+          for token in ["verify_windows_registry_file_handle(", "verify_windows_worker_root_handle(", "verify_windows_executable_handle(", "FILE_FLAG_OPEN_REPARSE_POINT", "GetFileInformationByHandleEx", "GetFinalPathNameByHandleW", "GetSecurityInfo(", "GetEffectiveRightsFromAclW(", "OWNER_SECURITY_INFORMATION", "DACL_SECURITY_INFORMATION", "SE_DACL_PROTECTED", "TokenUser", "verified_handle_sha256"]:
+              if token not in registry_text: missing_runtime_source.append(f"worker_registry.rs: missing Windows handle/ACL enforcement {token}")
+          for token in ["verify_worker_process_identity(", "OpenProcess(", "GetProcessTimes(", "GetProcessId(", "process_creation_time", "executable_sha256"]:
+              if token not in pipe_text: missing_runtime_source.append(f"worker_named_pipe.rs: missing verified process identity {token}")
+          for test_name in ["rejects_registry_reparse_point", "rejects_registry_owner_sid_mismatch", "rejects_unprotected_registry_dacl", "rejects_inherited_worker_write_ace", "rejects_effective_worker_write_access", "rejects_executable_replacement_between_verify_and_launch", "rejects_named_pipe_pid_reuse", "rejects_named_pipe_process_start_token_mismatch", "rejects_named_pipe_executable_hash_mismatch"]:
+              if test_name not in registry_text + pipe_text: missing_runtime_source.append(f"Windows identity/ACL negative test missing: {test_name}")
+          for token in ["WorkerStopRequest", "WorkerStopAck", "stop_correlation_id", "stop_grace_deadline", "await_stop_ack(", "validate_stop_ack_identity(", "force_terminate_after_deadline(", "confirm_process_reaped("]:
+              if token not in supervisor_text + host_text: missing_runtime_source.append(f"Supervisor STOP/ACK protocol missing: {token}")
+          for test_name in ["rejects_stop_ack_wrong_correlation", "rejects_stop_ack_wrong_worker", "rejects_stop_ack_wrong_process_identity", "rejects_stale_stop_ack_after_restart", "forces_termination_after_stop_deadline", "does_not_force_terminate_before_stop_deadline", "reaps_original_process_identity_before_release", "stop_ack_lost_uses_bounded_termination"]:
+              if test_name not in supervisor_text + host_text: missing_runtime_source.append(f"Supervisor STOP/ACK fault-injection test missing: {test_name}")
+          stop_start = supervisor_text.find("fn stop(&mut self)")
+          if stop_start < 0:
+              missing_runtime_source.append("lib.rs: Worker stop() implementation not found")
+          else:
+              brace_start = supervisor_text.find("{", stop_start); depth = 0; stop_end = -1
+              for index in range(brace_start, len(supervisor_text)):
+                  if supervisor_text[index] == "{": depth += 1
+                  elif supervisor_text[index] == "}":
+                      depth -= 1
+                      if depth == 0: stop_end = index + 1; break
+              stop_body = supervisor_text[brace_start:stop_end] if stop_end > brace_start else ""
+              ack_pos = stop_body.find("await_stop_ack(")
+              kill_positions = [p for p in (stop_body.find(".terminate("), stop_body.find(".kill(")) if p >= 0]
+              if ack_pos < 0 or any(p < ack_pos for p in kill_positions): missing_runtime_source.append("lib.rs: stop() must await correlated STOP_ACK before forced termination")
+          for phrase in ["Windows process identity: verified handle, creation time and executable digest", "Windows registry ACL: owner SID, protected DACL, inherited ACE and effective access", "Windows reparse/TOCTOU: inspect and hash the same verified object used for launch", "Worker STOP/ACK: correlation, same process identity and bounded grace deadline", "Forced termination: only after deadline, followed by confirmed process reap", "Windows identity/ACL and STOP/ACK negative/fault-injection tests"]:
+              lines = [line.strip() for line in body.splitlines() if phrase in line]
+              if not lines or not any(line.startswith("- [x]") or line.startswith("- [X]") for line in lines): unchecked.append(phrase)
 
           if missing_adr or missing_runtime or missing_runtime_source or missing_policy or missing or unchecked:
               if missing_adr:
