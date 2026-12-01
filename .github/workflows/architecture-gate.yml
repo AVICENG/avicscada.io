@@ -641,6 +641,7 @@ jobs:
                   "pub mod worker_stop;",
                   "pub fn stop_with_outcome(",
                   "pub fn last_stop_outcome(",
+                  "pub stop_outcome: Option<WorkerStopOutcome>",
                   "DEFAULT_STOP_GRACE",
                   "DEFAULT_STOP_REAP_TIMEOUT",
                   "fn build_stop_request(&self)",
