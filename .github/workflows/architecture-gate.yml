@@ -650,6 +650,8 @@ jobs:
                   "if is_correlated_response",
                   "supervisor_stop_waits_for_exact_correlated_ack_and_process_reap",
                   "supervisor_stop_rejects_mismatched_lifecycle_attempt_and_records_forced_outcome",
+                  "does_not_force_terminate_before_stop_deadline",
+                  "stop_ack_lost_uses_bounded_termination",
               ],
               "worker_stop.rs": [
                   "pub struct StopAckExpectation",
@@ -749,6 +751,20 @@ jobs:
               for token in required_tokens:
                   if token not in source_text:
                       missing_runtime_source.append(f"{source_path}: missing {token}")
+
+          # Forced termination must be dominated by the monotonic STOP grace wait,
+          # including send failures, malformed ACKs and receive-channel errors.
+          supervisor_text = (runtime_src / "lib.rs").read_text(encoding="utf-8", errors="replace")
+          stop_start = supervisor_text.find("pub fn stop_with_outcome(")
+          stop_end = supervisor_text.find("pub fn last_stop_outcome(", stop_start)
+          stop_body = supervisor_text[stop_start:stop_end] if stop_start >= 0 and stop_end > stop_start else ""
+          grace_wait = stop_body.find("worker.wait_for_exit_until(grace_deadline)?")
+          force_call = stop_body.find("worker.force_terminate_and_reap(")
+          if grace_wait < 0 or force_call < grace_wait:
+              missing_runtime_source.append("Supervisor STOP must wait until the grace deadline/process exit before any forced termination")
+          for failure_marker in ["StopSendFailedForced", "InvalidAckForced", "StopRejectedForced"]:
+              if failure_marker not in stop_body:
+                  missing_runtime_source.append(f"Supervisor STOP must retain distinct failure outcome {failure_marker}")
 
           # Production UDS/Named Pipe paths must be bound to a current Station
           # Runtime lease before enqueue and before duplicate ACK. Legacy unbound
