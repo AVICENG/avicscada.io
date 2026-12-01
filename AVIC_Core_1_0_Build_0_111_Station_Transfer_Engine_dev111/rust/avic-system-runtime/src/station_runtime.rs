@@ -1473,6 +1473,18 @@ mod tests {
         // A fresh mutual handshake produces a different key for the same
         // provisioned identity. Reconnect may rotate that key but must retain
         // the existing binding, inbound replay guard and outbound sequence.
+        let wrong_key_id = crate::session_auth::derive_session_key(
+            "different-provisioned-key",
+            &[0x5a; 32],
+            &context,
+            &[0x51; 32],
+            &[0x62; 32],
+        ).unwrap();
+        assert_eq!(
+            runtime.register_control_session_key(wrong_key_id, &context, [0x33; 32]),
+            Err(RuntimeControlError::InvalidSessionContext)
+        );
+
         let replacement_key = crate::session_auth::derive_session_key(
             "runtime-control-key-v1",
             &[0x5a; 32],
