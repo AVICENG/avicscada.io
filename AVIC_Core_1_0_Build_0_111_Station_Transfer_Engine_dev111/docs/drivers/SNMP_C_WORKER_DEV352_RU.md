@@ -119,7 +119,7 @@ POSIX EINTR больше не маскируется под timeout: exchange в
 Добавлен отдельный C-модуль `avic_snmp_retry_gate`. Его API принимает исходный `int32_t native_error` и сам вызывает `avic_snmp_udp_classify_error()`, а не доверяет переданному вызывающим слоем boolean или enum. Только после классификации он вызывает чистый retry planner:
 - `RETRYABLE` — допускает планирование повтора, но только если не исчерпан лимит попыток и delay вместе с jitter строго помещается до абсолютного monotonic deadline;
 - `NONE`, `TERMINAL`, `UNKNOWN` — всегда возвращают `AVIC_SNMP_RETRY_NO` и нулевую задержку;
-- неизвестное значение enum и некорректные аргументы — `AVIC_SNMP_RETRY_INVALID_ARGUMENT`, задержка предварительно обнуляется;
+- неизвестный native error и некорректные аргументы — `AVIC_SNMP_RETRY_INVALID_ARGUMENT`, задержка предварительно обнуляется;
 - шлюз не выполняет sleep, таймеры, RNG, UDP I/O или сам retry. Он не переносит retry в Worker control/protocol loop.
 
 Добавлен отдельный CTest `snmp-error-retry-gate`: проверяются платформенные retryable/terminal/unknown native codes (WSA* на Windows, errno на POSIX), нулевой код NONE, неизвестный INT32_MAX, запрет повтора для NONE/TERMINAL/UNKNOWN, разрешение только RETRYABLE, NULL policy, exhausted attempts и deadline. Architecture Gate требует исходники, тест и регистрацию отдельной CMake/CTest цели.
