@@ -5,9 +5,7 @@
 //! Point Class catalog and bindings; it does not verify signatures or parse
 //! deployment packages itself.
 
-use crate::point_freshness::{
-    PointClassDescriptor, PointClassValidationError,
-};
+use crate::point_freshness::{PointClassDescriptor, PointClassValidationError};
 use crate::point_value_v2::{WorkerSampleV2, WorkerSampleV2Error};
 use std::collections::BTreeMap;
 
@@ -185,12 +183,9 @@ impl PointClassRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::point_freshness::{
-        PointSamplingPolicy, SequenceSemantics,
-    };
+    use crate::point_freshness::{PointSamplingPolicy, SequenceSemantics};
     use crate::point_value_v2::{
-        SourceQuality, SourceTimestampBasis, SourceTimestampQuality,
-        POINT_VALUE_V2_SCHEMA_VERSION,
+        SourceQuality, SourceTimestampBasis, SourceTimestampQuality, POINT_VALUE_V2_SCHEMA_VERSION,
     };
     use serde_json::Value;
 
@@ -247,8 +242,7 @@ mod tests {
 
     #[test]
     fn resolves_point_class_from_manifest_binding() {
-        let registry =
-            PointClassRegistry::load_after_manifest_verification(catalog()).unwrap();
+        let registry = PointClassRegistry::load_after_manifest_verification(catalog()).unwrap();
         let resolved = registry.resolve_sample(&sample()).unwrap();
         assert_eq!(resolved.class_id, "avic:periodic-analog");
         assert_eq!(resolved.class_version, "1.0.0");
@@ -296,7 +290,10 @@ mod tests {
         value.bindings[0].class_version = "2.0.0".to_owned();
         let registry = PointClassRegistry::load_after_manifest_verification(value).unwrap();
         assert_eq!(registry.class_count(), 2);
-        assert_eq!(registry.resolve_sample(&sample()).unwrap().class_version, "2.0.0");
+        assert_eq!(
+            registry.resolve_sample(&sample()).unwrap().class_version,
+            "2.0.0"
+        );
     }
 
     #[test]
