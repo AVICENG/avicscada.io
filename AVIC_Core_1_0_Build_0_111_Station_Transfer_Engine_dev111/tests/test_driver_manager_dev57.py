@@ -20,6 +20,10 @@ def test_driver_catalog_is_read_only_and_explicit_about_capabilities(tmp_path):
     knx = next(x for x in catalog if x['driver_id'] == 'knxnet-ip')
     assert knx['read_supported'] is False and knx['runtime_start_supported'] is False
     assert knx['write_supported'] is False
+    snmp = next(x for x in catalog if x['driver_id'] == 'snmp')
+    assert snmp['supported_engines'] == ['c']
+    assert snmp['runtime_start_supported'] is False and snmp['read_supported'] is False
+    assert snmp['c_engine_available'] is False
     assert all(x['write_supported'] is False for x in catalog)
 
 
