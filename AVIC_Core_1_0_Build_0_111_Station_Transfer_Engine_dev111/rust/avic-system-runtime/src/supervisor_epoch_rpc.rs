@@ -338,7 +338,7 @@ mod tests {
         let error = connector.connect_authenticated(
             Instant::now() + Duration::from_secs(2),
             "epoch-rpc-negative",
-        ).unwrap_err();
+        ).err().unwrap();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(accepted.join().unwrap(), 0);
         std::fs::remove_dir_all(dir).unwrap();
