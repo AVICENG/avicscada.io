@@ -254,7 +254,7 @@ jobs:
               "dependency-scoped command admission без deferred queue",
               "suppression только явно разрешённых transient startup diagnostics",
               "`session_auth.rs` использует audited `hmac` crate для HMAC-SHA256 mutual proof",
-              "`SessionKeyMaterial` теперь вычисляет и проверяет session-scoped HMAC-SHA256 MAC",
+              "SessionKeyMaterial вычисляет и проверяет session-scoped HMAC-SHA256 MAC",
               "generic primitive ограничивает входной frame 1 MiB",
               "transcript binding к Station/Worker/Driver/Artifact/Generation/Epoch/Session/Control Revision",
               "bounded in-memory replay guard",
@@ -280,6 +280,9 @@ jobs:
               "### 18.6 Канонический envelope Control-to-Data",
               "### 18.7 Двухсторонняя активация, fencing и failure matrix",
               "### 18.8 Authenticated Binary Control Frame v1",
+              "### 18.9 Pre-session HELLO / CHALLENGE / FINISH / CONFIRM",
+              "session_handshake.rs` реализует бинарные `AVCH` v1 frames",
+              "Подключение `session_handshake.rs` и `control_protocol.rs` к production Supervisor",
               "64 KiB total / 48 KiB payload bounds",
               "pre-session HELLO/CHALLENGE/FINISH/CONFIRM handshake wire state machine",
               "Codec transport-agnostic",
@@ -361,6 +364,22 @@ jobs:
           missing_runtime = [marker for marker in required_runtime_markers if marker not in runtime_adr]
           runtime_src = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src")
           runtime_source_requirements = {
+              "session_handshake.rs": [
+                  "pub struct HandshakeHello",
+                  "pub struct HandshakeChallenge",
+                  "pub struct HandshakeFinish",
+                  "pub struct HandshakeConfirm",
+                  "pub struct SupervisorHandshake",
+                  "pub struct RuntimeHandshake",
+                  "pub struct PendingSupervisorSession",
+                  "pub fn begin_with_nonce(",
+                  "pub fn accept_challenge(",
+                  "pub fn accept_finish(",
+                  "pub fn accept_confirm(",
+                  "MAX_HANDSHAKE_FRAME_BYTES",
+                  "replay_guard",
+                  "self.0.zeroize()",
+              ],
               "control_protocol.rs": [
                   "pub struct ControlEnvelope",
                   "pub fn encode_authenticated(",
