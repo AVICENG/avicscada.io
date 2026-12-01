@@ -12,7 +12,7 @@
 use crate::control_protocol::{
     write_control_stream_frame, ControlEnvelope, CONTROL_STREAM_LENGTH_PREFIX_BYTES,
 };
-use crate::session_auth::{SessionContext, SessionReplayGuard};
+use crate::session_auth::{SessionContext, SessionReplayGuard, SessionTransport};
 use crate::session_handshake::{
     HandshakeFinish, HandshakeHello, RuntimeHandshake,
     MAX_HANDSHAKE_FRAME_BYTES,
@@ -88,6 +88,7 @@ impl StationControlAdmission {
         stream: &mut S,
         client: &StationRuntimeControlClient,
         timeout: Duration,
+        transport: SessionTransport,
     ) -> io::Result<()> {
         serve_authenticated_control_stream(
             stream,
@@ -95,6 +96,7 @@ impl StationControlAdmission {
             self.credentials.as_ref(),
             &self.replay_guard,
             timeout,
+            transport,
         )
     }
 }
@@ -109,6 +111,7 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
     credentials: &dyn StationControlCredentialProvider,
     replay_guard: &Arc<Mutex<SessionReplayGuard>>,
     timeout: Duration,
+    transport: SessionTransport,
 ) -> io::Result<()> {
     if timeout.is_zero() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "handshake timeout is zero"));
@@ -135,6 +138,7 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
         hello,
         &credential.expected_context,
         credential.take_secret(),
+        transport,
     )
     .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Supervisor authentication failed"))?;
     write_handshake_frame(stream, &challenge.encode()
