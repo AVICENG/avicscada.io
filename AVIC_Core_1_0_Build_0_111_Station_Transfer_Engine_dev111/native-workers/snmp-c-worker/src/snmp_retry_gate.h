@@ -9,8 +9,8 @@
  * planning. Callers pass the classifier result, never a caller-selected
  * retryable boolean. Only AVIC_SNMP_ERROR_RETRYABLE can schedule a retry.
  */
-avic_snmp_retry_decision avic_snmp_retry_plan_for_error(
-    avic_snmp_error_class error_class,
+avic_snmp_retry_decision avic_snmp_retry_plan_for_native_error(
+    int32_t native_error,
     const avic_snmp_retry_policy *policy,
     uint32_t attempts_completed,
     uint64_t now_monotonic_ms,
