@@ -1,6 +1,6 @@
 # SNMP C Worker — DEV352 foundation
 
-**Статус:** SPECIFIED / PARTIALLY IMPLEMENTED. Это не production-ready SNMP Worker.
+**Статус:** SPECIFIED / PARTIALLY IMPLEMENTED (DEV361 UDP transport foundation). Это не production-ready SNMP Worker.
 
 ## Нормативное размещение
 
@@ -13,10 +13,11 @@ SNMP реализуется отдельным C Worker под Rust Supervisor. 
 - OID encode/decode with arc-count and integer-overflow bounds.
 - Worker executable `avic-snmp-c-worker` with framed `avic.driver.ipc` READY v1/heartbeat/configure/stop control harness; scope binds Installation/Project/Station/Artifact/Session/Driver/Worker/Generation/Epoch/Control Revision.
 - CMake/CTest codec suite и CI pipeline для Linux, Windows и ASan/UBSan.
+- DEV361: отдельный cross-platform UDP transport module (IPv4/IPv6 resolver, connected UDP peer filtering, bounded send/receive timeout, CLOEXEC/non-inheritable socket, datagram ceiling, explicit oversized/truncated response rejection); transport API unit tests and Windows `ws2_32` linkage.
 
 ## Что НЕ реализовано
 
-- Нет SNMP UDP transport или Station Runtime Data Plane client. Framed stdin/stdout is a development control harness only; it is not authenticated production IPC and is not registered with Rust Supervisor.
+- DEV361 UDP socket primitive exists, but it is not wired into `poll`, no live agent exchange/timeout/oversized-datagram integration test exists, and there is no Station Runtime Data Plane client. DNS resolution can block and socket exchange is blocking up to configured timeout; both must run only in a dedicated bounded transport task, never the protocol/control loop. Framed stdin/stdout is a development control harness only; it is not authenticated production IPC and is not registered with Rust Supervisor.
 - Нет UDP GET polling, GETNEXT/GETBULK, retry/rate policy, walk engine или point bindings. The codec request-id/response correlation is a unit-tested primitive only.
 - Нет SNMPv3 USM authPriv; community credentials не подключены к SecretStore.
 - Нет Trap/Inform receiver, deduplication или durable event acknowledgement.
@@ -26,7 +27,7 @@ SNMP реализуется отдельным C Worker под Rust Supervisor. 
 ## Следующие обязательные срезы
 
 1. Завершить BER parser negative/fuzz tests и VarBind decoder.
-2. Реализовать UDP read-only SNMPv1/v2c GET/GETNEXT/GETBULK с request-id correlation, bounds, rate limits и timeout semantics.
+2. Wire UDP transport into a dedicated bounded SNMP transport task; add loopback-agent tests for timeout, peer filtering, truncation, request-id correlation, retry and rate limits; then implement read-only SNMPv1/v2c GET/GETNEXT/GETBULK.
 3. Подключить общий IPC identity/fencing, Supervisor READY и direct Station Runtime Data Plane ingress.
 4. Реализовать SNMPv3 USM authPriv с secure secret delivery и replay protection.
 5. Добавить traps/informs с bounded queues и durable event semantics.
@@ -38,3 +39,18 @@ SNMP реализуется отдельным C Worker под Rust Supervisor. 
 - The tested smoke checks stale Installation/Project/Station/Driver/Worker/Artifact/Generation/Session/Epoch/Control Revision and graceful shutdown.
 - Later branch changes are Architecture Gate rule corrections only; exact latest branch HEAD still requires the final gate/CI rerun before merge.
 - UDP polling, SNMPv3, Trap/Inform, production Supervisor/Station Runtime integration and production acceptance remain NOT IMPLEMENTED.
+
+
+## DEV361 — UDP transport foundation (not protocol-ready)
+
+The transport API is deliberately separate from BER codec and Worker control IPC:
+- `avic_snmp_udp_open()` resolves a configured host and connects a UDP socket to the selected peer. Connected UDP applies kernel peer filtering; the caller cannot receive datagrams from a different source endpoint on that socket.
+- IPv4 and IPv6 are selected through `getaddrinfo(AF_UNSPEC)`.
+- Send and receive socket timeouts are bounded to 10–60000 ms. This API is blocking and MUST only be called from a dedicated bounded transport task, never the Worker control loop or a protocol timing loop.
+- POSIX sockets are marked `FD_CLOEXEC`; Windows sockets are marked non-inheritable and use Winsock lifecycle management.
+- Request and response datagrams are capped at 65507 bytes. Truncated/oversized datagrams are rejected explicitly; a truncated BER response must never be decoded as a valid response.
+- DNS resolution is not bounded by the socket timeout. Production configuration must resolve/validate endpoints off the protocol loop and define DNS refresh/reconnect behavior.
+- The API has no retry policy, no rate scheduler, no request multiplexing and no SecretStore integration. One outstanding exchange per transport handle is the current safe usage contract.
+- `poll` remains NOT_READY until UDP task lifecycle, SecretStore credential delivery, request-ID allocation/correlation, BER validation, rate limiting, timeout/retry policy and Station Runtime Data Plane integration are implemented and tested.
+
+DEV361 does not add protocol writes, disk persistence, a Python fallback, or any event durability claim.
