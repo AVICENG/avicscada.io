@@ -46,7 +46,10 @@ pub fn build_stop_request(
         return Err("STOP generation and sequence must be positive".to_owned());
     }
     if !is_uuid(message_id) || !is_uuid(lifecycle_attempt_id) {
-        return Err("STOP message and lifecycle attempt IDs must be UUIDs".to_owned());
+        return Err("STOP message and lifecycle attempt IDs must be RFC 4122 UUIDs".to_owned());
+    }
+    if message_id == lifecycle_attempt_id {
+        return Err("STOP message and lifecycle attempt IDs must be independent".to_owned());
     }
     let envelope = serde_json::json!({
         "contract": "avic.driver.ipc",
@@ -124,10 +127,14 @@ impl StopAckExpectation {
 }
  
 fn is_uuid(value: &str) -> bool {
+    let bytes = value.as_bytes();
     value.len() == 36
-        && value.bytes().enumerate().all(|(index, byte)| {
+        && bytes[14].is_ascii_hexdigit()
+        && matches!(bytes[14].to_ascii_lowercase(), b'1'..=b'8')
+        && matches!(bytes[19].to_ascii_lowercase(), b'8' | b'9' | b'a' | b'b')
+        && bytes.iter().enumerate().all(|(index, byte)| {
             if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
+                *byte == b'-'
             } else {
                 byte.is_ascii_hexdigit()
             }
@@ -210,6 +217,17 @@ mod tests {
         scope.worker_id = "not-a-uuid".into();
         assert!(
             build_stop_request(&scope, 1, 1, valid, valid, "2026-12-01T12:00:00Z").is_err()
+        );
+        assert!(
+            build_stop_request(
+                &scope,
+                1,
+                1,
+                valid,
+                "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7",
+                "2026-12-01T12:00:00Z",
+            )
+            .is_err()
         );
     }
 
