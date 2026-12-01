@@ -104,6 +104,27 @@ impl SessionContext {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct VerifiedSession {
+    key_id: String,
+    context: SessionContext,
+    transcript_sha256: [u8; 32],
+}
+
+impl VerifiedSession {
+    pub fn key_id(&self) -> &str {
+        &self.key_id
+    }
+
+    pub fn context(&self) -> &SessionContext {
+        &self.context
+    }
+
+    pub fn transcript_sha256(&self) -> &[u8; 32] {
+        &self.transcript_sha256
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionProof {
     pub key_id: String,
@@ -208,7 +229,7 @@ pub fn verify_supervisor_proof(
     supervisor_nonce: &[u8; 32],
     runtime_nonce: &[u8; 32],
     received: &SessionProof,
-) -> Result<(), SessionAuthError> {
+) -> Result<VerifiedSession, SessionAuthError> {
     if received.key_id != expected_key_id {
         return Err(SessionAuthError::KeyIdMismatch);
     }
@@ -225,7 +246,11 @@ pub fn verify_supervisor_proof(
     if !constant_time_eq(&expected.proof, &received.proof) {
         return Err(SessionAuthError::InvalidProof);
     }
-    Ok(())
+    Ok(VerifiedSession {
+        key_id: expected_key_id.to_owned(),
+        context: context.clone(),
+        transcript_sha256: expected.transcript_sha256,
+    })
 }
 
 pub fn create_runtime_proof(
@@ -268,7 +293,11 @@ pub fn verify_runtime_proof(
     if !constant_time_eq(&expected.proof, &received.proof) {
         return Err(SessionAuthError::InvalidProof);
     }
-    Ok(())
+    Ok(VerifiedSession {
+        key_id: expected_key_id.to_owned(),
+        context: context.clone(),
+        transcript_sha256: expected.transcript_sha256,
+    })
 }
 
 pub fn derive_session_key(
