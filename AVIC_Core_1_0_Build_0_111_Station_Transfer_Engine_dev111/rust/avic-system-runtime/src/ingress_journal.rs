@@ -475,9 +475,7 @@ pub fn scan_ingress_journal(
                 reason: IngressJournalCodecError::InvalidCorrelationId,
             });
         }
-        if (total_len as usize)
-            < INGRESS_JOURNAL_HEADER_SIZE + INGRESS_JOURNAL_DIGEST_SIZE
-        {
+        if (total_len as usize) < INGRESS_JOURNAL_HEADER_SIZE + INGRESS_JOURNAL_DIGEST_SIZE {
             return Err(IngressJournalScanError::CorruptRecord {
                 offset,
                 reason: IngressJournalCodecError::InvalidTotalLength(total_len),
@@ -546,9 +544,8 @@ pub fn scan_ingress_journal(
         }
 
         let record_bytes = &bytes[offset..offset + total_len as usize];
-        let record = decode_ingress_record(record_bytes).map_err(|reason| {
-            IngressJournalScanError::CorruptRecord { offset, reason }
-        })?;
+        let record = decode_ingress_record(record_bytes)
+            .map_err(|reason| IngressJournalScanError::CorruptRecord { offset, reason })?;
         if record.commit_index != expected_commit_index {
             return Err(IngressJournalScanError::CommitIndexMismatch {
                 offset,
@@ -708,7 +705,6 @@ mod tests {
             Err(IngressJournalCodecError::InvalidCommitIndex)
         );
     }
-
 
     #[test]
     fn scanner_indexes_contiguous_records_and_next_commit_index() {
