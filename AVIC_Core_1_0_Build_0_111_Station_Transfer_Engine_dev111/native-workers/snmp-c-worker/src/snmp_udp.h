@@ -12,7 +12,9 @@ typedef enum {
     AVIC_SNMP_UDP_IO_ERROR,
     AVIC_SNMP_UDP_LIMIT_EXCEEDED
 } avic_snmp_udp_status;
-typedef struct { intptr_t native_socket; int open; } avic_snmp_udp;
+typedef struct { intptr_t native_socket; uint32_t lifecycle_cookie; int open; } avic_snmp_udp;
+/* Call once before first open; open rejects uninitialized/already-open handles. */
+void avic_snmp_udp_init(avic_snmp_udp *transport);
 avic_snmp_udp_status avic_snmp_udp_open(avic_snmp_udp *transport,
                                         const char *host, uint16_t port,
                                         uint32_t timeout_ms);
