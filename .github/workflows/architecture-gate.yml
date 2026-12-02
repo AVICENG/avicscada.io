@@ -171,6 +171,10 @@ jobs:
               "durable_instance_state_unavailable",
               "v2_driver_instance_registration_requires_a_strict_descriptor",
               "owner_dispatch_rejects_untrusted_profile_without_starting_a_worker",
+              '"start_driver_instance"',
+              "StartDriverInstance { installation_id: String, project_id: String, station_id: String, driver_instance_id: String }",
+              "driver_instance_start_requires_verified_process_lifecycle",
+              "parses_driver_instance_start_scope_but_does_not_accept_caller_launch_data",
           ]:
               if marker not in host_control:
                   print(f"DEV408 Host Control registration contract is missing: {marker}")
@@ -279,6 +283,9 @@ jobs:
               "DEV406 — Host-owned Instance Table и защита Artifact Generation",
               "DEV407 — Durable Host Artifact-Generation Ledger и recovery fencing",
               "DEV408 — Host Control owner-thread durable DriverInstance registration",
+              "DEV411 — Fail-closed контракт запуска зарегистрированного DriverInstance",
+              "DYNAMIC START NOT IMPLEMENTED",
+              "driver_instance_start_requires_verified_process_lifecycle",
               "power-loss acceptance",
               "in-memory table",
               "EXACT-HEAD CI PENDING",
