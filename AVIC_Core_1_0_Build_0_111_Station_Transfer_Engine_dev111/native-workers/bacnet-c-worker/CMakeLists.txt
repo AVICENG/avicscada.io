@@ -50,7 +50,7 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
-add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/telemetry_batch.c)
+add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/telemetry_batch.c src/telemetry_publisher.c)
 target_link_libraries(avic-bacnet-c-worker PRIVATE
   bacnet-stack
   ${JANSSON_TARGET}
@@ -131,6 +131,26 @@ if(BUILD_TESTING)
       -fsanitize=address,undefined)
   endif()
   add_test(NAME bacnet-telemetry-batch COMMAND avic-bacnet-telemetry-batch-tests)
+
+  add_executable(avic-bacnet-telemetry-publisher-tests
+    tests/test_telemetry_publisher.c
+    src/telemetry_publisher.c
+    src/telemetry_batch.c)
+  target_include_directories(avic-bacnet-telemetry-publisher-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1/transport)
+  if(WIN32)
+    target_link_libraries(avic-bacnet-telemetry-publisher-tests PRIVATE
+      ${JANSSON_TARGET} avic_worker_named_pipe_client)
+    target_compile_options(avic-bacnet-telemetry-publisher-tests PRIVATE /W4 /WX)
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(avic-bacnet-telemetry-publisher-tests PRIVATE
+      ${JANSSON_TARGET} avic_worker_uds_client)
+    target_compile_options(avic-bacnet-telemetry-publisher-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-telemetry-publisher COMMAND avic-bacnet-telemetry-publisher-tests)
 endif()
 
 install(TARGETS avic-bacnet-c-worker RUNTIME DESTINATION bin)
