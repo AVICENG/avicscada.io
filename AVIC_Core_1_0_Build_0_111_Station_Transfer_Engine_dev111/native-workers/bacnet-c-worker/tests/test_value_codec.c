@@ -63,6 +63,46 @@ static int expect_text(const char *name, const uint8_t *bytes, size_t length,
     return ok;
 }
 
+static int expect_date(const uint8_t *bytes, size_t length)
+{
+    json_t *result = avic_bacnet_decode_application_value(bytes, length);
+    json_t *value = result ? json_object_get(result, "value") : NULL;
+    int ok = json_is_object(value) &&
+        json_integer_value(json_object_get(value, "year")) == 126 &&
+        json_integer_value(json_object_get(value, "month")) == 12 &&
+        json_integer_value(json_object_get(value, "day")) == 2 &&
+        json_integer_value(json_object_get(value, "weekday")) == 3;
+    if (!ok) fprintf(stderr, "date: decoded fields mismatch\\n");
+    if (result) json_decref(result);
+    return ok;
+}
+
+static int expect_time(const uint8_t *bytes, size_t length)
+{
+    json_t *result = avic_bacnet_decode_application_value(bytes, length);
+    json_t *value = result ? json_object_get(result, "value") : NULL;
+    int ok = json_is_object(value) &&
+        json_integer_value(json_object_get(value, "hour")) == 14 &&
+        json_integer_value(json_object_get(value, "minute")) == 35 &&
+        json_integer_value(json_object_get(value, "second")) == 48 &&
+        json_integer_value(json_object_get(value, "hundredths")) == 25;
+    if (!ok) fprintf(stderr, "time: decoded fields mismatch\\n");
+    if (result) json_decref(result);
+    return ok;
+}
+
+static int expect_object_id(const uint8_t *bytes, size_t length)
+{
+    json_t *result = avic_bacnet_decode_application_value(bytes, length);
+    json_t *value = result ? json_object_get(result, "value") : NULL;
+    int ok = json_is_object(value) &&
+        json_integer_value(json_object_get(value, "object_type")) == 0 &&
+        json_integer_value(json_object_get(value, "instance")) == 42;
+    if (!ok) fprintf(stderr, "object-id: decoded fields mismatch\\n");
+    if (result) json_decref(result);
+    return ok;
+}
+
 static int expect_invalid(const char *name, const uint8_t *bytes, size_t length)
 {
     json_t *result = avic_bacnet_decode_application_value(bytes, length);
@@ -114,7 +154,9 @@ int main(void)
     const uint8_t bit_string[] = { 0x82, 0x00, 0xa0 };
     const uint8_t truncated_real[] = { 0x44, 0x41, 0xbc };
     const uint8_t trailing_data[] = { 0x11, 0x21, 0x01 };
-    const uint8_t unsupported_date[] = { 0xa4, 0x7e, 0x01, 0x01, 0x00 };
+    const uint8_t date_value[] = { 0xa4, 0x7e, 0x0c, 0x02, 0x03 };
+    const uint8_t time_value[] = { 0xb4, 0x0e, 0x23, 0x30, 0x19 };
+    const uint8_t object_id[] = { 0xc4, 0x00, 0x00, 0x00, 0x2a };
 
     failures += !expect_type("null", null_value, sizeof(null_value), "null");
     failures += !expect_type("boolean", boolean_true, sizeof(boolean_true), "boolean");
@@ -131,12 +173,14 @@ int main(void)
     failures += !expect_type("bit-string", bit_string, sizeof(bit_string), "bit_string");
     failures += !expect_invalid("truncated-real", truncated_real, sizeof(truncated_real));
     failures += !expect_invalid("trailing-data", trailing_data, sizeof(trailing_data));
-    failures += !expect_invalid("unsupported-date", unsupported_date, sizeof(unsupported_date));
+    failures += !expect_date(date_value, sizeof(date_value));
+    failures += !expect_time(time_value, sizeof(time_value));
+    failures += !expect_object_id(object_id, sizeof(object_id));
 
     if (failures) {
         fprintf(stderr, "bacnet_value_codec_failures=%d\n", failures);
         return 1;
     }
-    puts("bacnet_value_codec=passed types=10 malformed_rejected=2 unsupported_rejected=1");
+    puts("bacnet_value_codec=passed types=13 malformed_rejected=2");
     return 0;
 }
