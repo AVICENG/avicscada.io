@@ -6,9 +6,7 @@
 
 #![cfg(target_os = "linux")]
 
-use crate::station_control_service::{
-    serve_one_control_stream, StationRuntimeControlClient,
-};
+use crate::station_control_service::{serve_one_control_stream, StationRuntimeControlClient};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
@@ -42,7 +40,10 @@ pub struct StationControlUdsConfig {
 impl StationControlUdsConfig {
     fn validate(&self) -> io::Result<()> {
         if !self.socket_path.is_absolute()
-            || self.socket_path.components().any(|part| matches!(part, Component::ParentDir))
+            || self
+                .socket_path
+                .components()
+                .any(|part| matches!(part, Component::ParentDir))
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -50,7 +51,10 @@ impl StationControlUdsConfig {
             ));
         }
         if self.allowed_peers.is_empty()
-            || self.allowed_peers.iter().any(|peer| peer.gid != self.allowed_peers[0].gid)
+            || self
+                .allowed_peers
+                .iter()
+                .any(|peer| peer.gid != self.allowed_peers[0].gid)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -115,7 +119,10 @@ impl StationControlUdsServer {
     pub fn bind(config: StationControlUdsConfig) -> io::Result<Self> {
         config.validate()?;
         let parent = config.socket_path.parent().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "Station UDS socket parent is missing")
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station UDS socket parent is missing",
+            )
         })?;
         let canonical_parent = fs::canonicalize(parent)?;
         if canonical_parent.as_path() != parent {
@@ -142,18 +149,13 @@ impl StationControlUdsServer {
             ));
         }
         if parent_metadata.mode() & 0o777 == 0o700 {
-            if unsafe {
-                libc::fchown(directory.as_raw_fd(), config.host_uid, allowed_gid)
-            } != 0
-            {
+            if unsafe { libc::fchown(directory.as_raw_fd(), config.host_uid, allowed_gid) } != 0 {
                 return Err(io::Error::last_os_error());
             }
             if unsafe { libc::fchmod(directory.as_raw_fd(), 0o710) } != 0 {
                 return Err(io::Error::last_os_error());
             }
-        } else if parent_metadata.mode() & 0o777 != 0o710
-            || parent_metadata.gid() != allowed_gid
-        {
+        } else if parent_metadata.mode() & 0o777 != 0o710 || parent_metadata.gid() != allowed_gid {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "Station UDS parent must be mode 0710 and grouped to the authorized Runtime GID",
@@ -453,9 +455,7 @@ mod tests {
             ControlMessageType,
         };
         use crate::session_auth::{derive_session_key, SessionContext};
-        use crate::station_control_service::{
-            StationMonotonicClock, StationRuntimeControlService,
-        };
+        use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
         use crate::station_runtime::StationRuntime;
         use std::os::unix::net::UnixStream;
 

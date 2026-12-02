@@ -5,8 +5,7 @@
 //! Workers, proxies telemetry, or accepts physical command payloads.
 
 use crate::control_protocol::{
-    read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
-    MAX_CONTROL_FRAME_BYTES,
+    read_control_stream_frame, write_control_stream_frame, ControlEnvelope, MAX_CONTROL_FRAME_BYTES,
 };
 use crate::session_auth::{SessionContext, SessionKeyMaterial};
 use crate::station_runtime::{
@@ -138,7 +137,9 @@ impl StationRuntimeControlClient {
             match self.sender.try_send(command) {
                 Ok(()) => {}
                 Err(TrySendError::Full(_)) => return Err(StationControlServiceError::QueueFull),
-                Err(TrySendError::Disconnected(_)) => return Err(StationControlServiceError::Stopped),
+                Err(TrySendError::Disconnected(_)) => {
+                    return Err(StationControlServiceError::Stopped)
+                }
             }
         }
         match response_rx.recv_timeout(timeout) {
@@ -208,10 +209,7 @@ pub struct StationRuntimeControlService {
 impl StationRuntimeControlService {
     /// Transfer exclusive mutable ownership of a started StationRuntime to its
     /// dedicated control thread. The queue is count- and frame-size-bounded.
-    pub fn start(
-        runtime: StationRuntime,
-        clock: StationMonotonicClock,
-    ) -> io::Result<Self> {
+    pub fn start(runtime: StationRuntime, clock: StationMonotonicClock) -> io::Result<Self> {
         if runtime.state() != StationRuntimeState::Running {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -283,21 +281,22 @@ pub fn serve_one_control_stream<S: Read + Write>(
             StationControlServiceError::InvalidFrame => {
                 io::Error::new(io::ErrorKind::InvalidData, "invalid AVCS control frame")
             }
-            StationControlServiceError::QueueFull => {
-                io::Error::new(io::ErrorKind::WouldBlock, "Station Runtime control queue is full")
-            }
-            StationControlServiceError::Stopped => {
-                io::Error::new(io::ErrorKind::BrokenPipe, "Station Runtime control owner stopped")
-            }
-            StationControlServiceError::Timeout => {
-                io::Error::new(io::ErrorKind::TimedOut, "Station Runtime control request timed out")
-            }
-            StationControlServiceError::Runtime(_) => {
-                io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "Station Runtime rejected control frame",
-                )
-            }
+            StationControlServiceError::QueueFull => io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "Station Runtime control queue is full",
+            ),
+            StationControlServiceError::Stopped => io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "Station Runtime control owner stopped",
+            ),
+            StationControlServiceError::Timeout => io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Station Runtime control request timed out",
+            ),
+            StationControlServiceError::Runtime(_) => io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Runtime rejected control frame",
+            ),
         })?;
     write_control_stream_frame(stream, &reply)?;
     stream.flush()
@@ -316,11 +315,8 @@ fn run_owner(
                 capability_digest,
                 response,
             } => {
-                let result = runtime.register_control_session_key(
-                    key,
-                    &expected_context,
-                    capability_digest,
-                );
+                let result =
+                    runtime.register_control_session_key(key, &expected_context, capability_digest);
                 let _ = response.send(result);
             }
             Command::Apply {
@@ -346,8 +342,7 @@ fn run_owner(
 mod tests {
     use super::*;
     use crate::control_protocol::{
-        read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
-        ControlMessageType,
+        read_control_stream_frame, write_control_stream_frame, ControlEnvelope, ControlMessageType,
     };
     use crate::session_auth::{derive_session_key, SessionContext};
     use crate::station_runtime::StationRuntime;
@@ -483,15 +478,10 @@ mod tests {
         let mut stream = std::io::Cursor::new(bytes);
         serve_one_control_stream(&mut stream, &client, Duration::from_secs(2)).unwrap();
         stream.set_position(request_end);
-        let reply = read_control_stream_frame(&mut stream)
-            .unwrap()
-            .unwrap();
-        let decoded = ControlEnvelope::decode_authenticated(
-            &reply,
-            &verification_key,
-            clock.now_ns(),
-        )
-        .unwrap();
+        let reply = read_control_stream_frame(&mut stream).unwrap().unwrap();
+        let decoded =
+            ControlEnvelope::decode_authenticated(&reply, &verification_key, clock.now_ns())
+                .unwrap();
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
         assert_eq!(decoded.correlation_id, [9; 16]);
         service.shutdown().unwrap();
@@ -514,11 +504,7 @@ mod tests {
         service.shutdown().unwrap();
 
         assert_eq!(
-            stale_client.submit(
-                context.session_id,
-                vec![1],
-                Duration::from_secs(1),
-            ),
+            stale_client.submit(context.session_id, vec![1], Duration::from_secs(1),),
             Err(StationControlServiceError::Stopped)
         );
     }
@@ -554,11 +540,7 @@ mod tests {
             Err(StationControlServiceError::InvalidFrame)
         );
         assert_eq!(
-            client.submit(
-                "s".repeat(129),
-                vec![1],
-                Duration::from_secs(1),
-            ),
+            client.submit("s".repeat(129), vec![1], Duration::from_secs(1),),
             Err(StationControlServiceError::InvalidFrame)
         );
         service.shutdown().unwrap();

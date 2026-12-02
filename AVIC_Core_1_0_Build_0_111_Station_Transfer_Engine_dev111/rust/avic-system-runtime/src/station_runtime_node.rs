@@ -36,7 +36,8 @@ impl StationRuntimeNode {
         clock: StationMonotonicClock,
         config: crate::station_control_named_pipe::StationControlNamedPipeConfig,
     ) -> io::Result<Self> {
-        let server = crate::station_control_named_pipe::StationControlNamedPipeServer::bind(config)?;
+        let server =
+            crate::station_control_named_pipe::StationControlNamedPipeServer::bind(config)?;
         Self::start_endpoint(runtime, clock, move |client, shutdown| {
             server.run(client, shutdown)
         })
@@ -88,7 +89,8 @@ impl StationRuntimeNode {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => first_error = Some(error),
                 Err(_) => {
-                    first_error = Some(io::Error::other("Station Runtime endpoint thread panicked"));
+                    first_error =
+                        Some(io::Error::other("Station Runtime endpoint thread panicked"));
                 }
             }
         }
@@ -112,9 +114,7 @@ impl Drop for StationRuntimeNode {
 #[cfg(all(test, target_os = "linux"))]
 mod linux_tests {
     use super::*;
-    use crate::station_control_uds::{
-        StationControlUdsConfig, StationUdsPeerCredentials,
-    };
+    use crate::station_control_uds::{StationControlUdsConfig, StationUdsPeerCredentials};
     use std::os::unix::fs::PermissionsExt;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -141,12 +141,8 @@ mod linux_tests {
         };
         let mut runtime = StationRuntime::new("station-node-test", 1).unwrap();
         runtime.start().unwrap();
-        let node = StationRuntimeNode::start_uds(
-            runtime,
-            StationMonotonicClock::new(),
-            config,
-        )
-        .unwrap();
+        let node =
+            StationRuntimeNode::start_uds(runtime, StationMonotonicClock::new(), config).unwrap();
         node.shutdown().unwrap();
         assert!(!directory.join("station-control.sock").exists());
         std::fs::remove_dir_all(directory).unwrap();
@@ -173,13 +169,9 @@ mod windows_tests {
         };
         let mut runtime = StationRuntime::new("station-node-test", 1).unwrap();
         runtime.start().unwrap();
-        let node = StationRuntimeNode::start_named_pipe(
-            runtime,
-            StationMonotonicClock::new(),
-            config,
-        )
-        .unwrap();
+        let node =
+            StationRuntimeNode::start_named_pipe(runtime, StationMonotonicClock::new(), config)
+                .unwrap();
         node.shutdown().unwrap();
     }
 }
-
