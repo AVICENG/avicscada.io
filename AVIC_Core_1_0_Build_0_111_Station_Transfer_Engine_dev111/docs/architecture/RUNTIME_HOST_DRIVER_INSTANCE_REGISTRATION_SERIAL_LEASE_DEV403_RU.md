@@ -290,6 +290,8 @@ PR #124 остаётся Draft. Для HEAD `bd7f8574a2ecc544ba5b0a49eb7ca2be2b5
 
 ### Точная граница готовности
 
+- Поддерживаемые целевые ОС и проверка переносимости: Windows и Linux; это требование к реализации и CI, а не утверждение о завершённой аппаратной приёмке.
+
 - Добавлены `HostInstanceTable::register_durable`, `transition_durable` и `unregister_durable`: сначала фиксируют изменение в ledger через `sync_all`, затем отражают его в in-memory таблице. После reopen exact replay может восстановить trusted prepared template в сохранённое ledger-состояние (после аварийного рестарта — Quarantined).
 - DEV408 подключил регистрацию к единственному Host Control dispatcher owner-thread: `register_driver_instance` в Host Control v2 принимает только строгий `DriverInstanceDescriptor`, разрешает профиль через trusted `WorkerRegistry` и вызывает `register_durable` с удерживаемым owner-thread ledger. Внешний caller не передаёт executable path, args, hash, capabilities или `WorkerSpec`.
 - Ответ регистрации возвращает disposition, Worker ID и Artifact Generation; Runtime Worker Generation явно остаётся за Supervisor и назначается только при последующем старте.
