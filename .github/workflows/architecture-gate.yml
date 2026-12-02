@@ -684,6 +684,23 @@ jobs:
                   "supervisor_stop_records_process_exit_before_ack",
                   "supervisor_stop_ignores_duplicate_correlated_ack_frames",
                   "supervisor_stop_rejects_mismatched_lifecycle_attempt_and_records_forced_outcome",
+                  "supervisor_stop_accepts_one_correlated_ack_and_ignores_duplicate_ack",
+                  "supervisor_containment_failure_quarantines_worker_and_retains_ownership",
+                  "supervisor_reap_timeout_quarantines_worker_until_reap_is_confirmed",
+                  "supervisor_tree_reap_timeout_quarantines_until_quiescence_is_confirmed",
+                  "supervisor_quiesces_worker_descendants_before_releasing_containment",
+                  "wait_until_returns_at_deadline_and_can_later_confirm_reap",
+                  "startup_cleanup_failure_keeps_handles_retryable_until_confirmation",
+                  "fn cleanup_until(",
+                  # Startup/bootstrap failure must retain ownership until bounded
+                  # leader reap AND containment quiescence are both confirmed.
+                  "struct QuarantinedSpawn",
+                  "quarantined_spawns",
+                  "fn retry_quarantined_spawns(",
+                  "fn cleanup_until(",
+                  "startup_cleanup_failure_retains_process_and_containment",
+                  "startup_quarantine_blocks_worker_id_reuse",
+                  "restart_identity_failure_retains_quarantined_spawn",
                   "started.elapsed() >= DEFAULT_STOP_GRACE",
               ],
               "worker_stop.rs": [
