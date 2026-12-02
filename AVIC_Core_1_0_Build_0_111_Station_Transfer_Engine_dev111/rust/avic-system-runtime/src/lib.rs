@@ -4640,7 +4640,7 @@ sys.stdout.buffer.flush()
     }
 
     #[test]
-    fn restart_identity_failure_retains_quarantined_spawn() {
+    fn restart_identity_capture_failure_retains_quarantined_spawn() {
         use std::time::Duration;
 
         let mut worker = ManagedWorker::spawn(
@@ -4648,30 +4648,42 @@ sys.stdout.buffer.flush()
             WorkerGeneration::new(1).unwrap(),
         )
         .expect("spawn managed Worker fixture");
-        worker.lifecycle_state = WorkerLifecycleState::FailedLockout;
-        worker.next_restart_at = None;
 
-        let fixture = fixture_spec("restart-quarantine-child", true);
-        let (child, containment) = WorkerProcess::spawn(&fixture.executable, &fixture.args)
-            .expect("spawn partial restart fixture");
-        worker.quarantined_spawn = Some(QuarantinedSpawn {
-            worker_id: "restart-quarantine".to_owned(),
-            child,
-            containment: Arc::new(containment),
-            io_threads: Vec::new(),
-            leader_reaped: false,
-            reason: "injected restart identity failure".to_owned(),
-        });
+        worker
+            .terminate_and_confirm_tree_until(
+                None,
+                Instant::now() + Duration::from_secs(3),
+            )
+            .expect("reap original Worker before restart");
+        worker.close_io_threads().expect("close original Worker I/O");
+        worker.lifecycle_state = WorkerLifecycleState::Exited;
+        worker
+            .schedule_watchdog_restart(Instant::now())
+            .expect("schedule restart");
+        worker.next_restart_at = Some(Instant::now());
+
+        crate::process_host::fail_next_process_identity_capture_for_test();
+        let restart = worker.watchdog_start_if_due(Instant::now());
+        assert!(restart.is_err(), "injected identity capture failure must reject restart");
+        assert!(worker.quarantined_spawn.is_some());
+        assert_eq!(worker.lifecycle_state, WorkerLifecycleState::FailedLockout);
+        assert_eq!(worker.generation.value(), 2);
 
         let mut supervisor = WorkerSupervisor::new();
         supervisor.workers.insert("restart-quarantine".to_owned(), worker);
         let results = supervisor.retry_quarantined_spawns(Duration::from_secs(3));
-        assert!(matches!(results.as_slice(), [(id, Ok(true))] if id == "restart-quarantine"));
-        let worker = supervisor.workers.get("restart-quarantine").unwrap();
+        assert!(matches!(
+            results.as_slice(),
+            [(id, Ok(true))] if id == "restart-quarantine"
+        ));
+        let worker = supervisor.workers.get_mut("restart-quarantine").unwrap();
         assert!(worker.quarantined_spawn.is_none());
         assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Backoff);
         assert!(worker.next_restart_at.is_some());
-        supervisor.force_stop_for_test("restart-quarantine").unwrap();
+        // The original process was reaped before the injected restart failure;
+        // mark its retained record stopped so Drop does not attempt a second reap.
+        worker.stopped = true;
+        worker.lifecycle_state = WorkerLifecycleState::Stopped;
     }
 
     #[test]
