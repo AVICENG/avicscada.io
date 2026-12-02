@@ -33,10 +33,6 @@ static bool no_reply_type(avic_mstp_fsm_frame_type t)
     return t == AVIC_MSTP_FSM_TEST_RESPONSE ||
            t == AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
 }
-static bool reply_type(avic_mstp_fsm_frame_type t)
-{
-    return no_reply_type(t) || t == AVIC_MSTP_FSM_REPLY_POSTPONED;
-}
 static bool request_type(avic_mstp_fsm_frame_type t)
 {
     return t == AVIC_MSTP_FSM_TEST_REQUEST ||
