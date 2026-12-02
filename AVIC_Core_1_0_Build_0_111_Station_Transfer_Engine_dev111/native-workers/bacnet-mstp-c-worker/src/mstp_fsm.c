@@ -85,11 +85,6 @@ bool avic_mstp_fsm_step(
     o->source_address = f->timing.station_address;
     o->destination_address = 255u;
     o->outbound_frame_type = AVIC_MSTP_FSM_UNKNOWN;
-    if (i->queued_frame_available &&
-        i->queued_destination_address > 127u &&
-        i->queued_destination_address != 255u)
-        return false;
-
     switch (f->state) {
     case AVIC_MSTP_MAC_INITIALIZE:
         f->next_station = f->timing.station_address;
