@@ -517,6 +517,7 @@ pub trait StationControlCredentialProvider: Send + Sync {
 /// both UDS and Named Pipe endpoint lifecycles.
 pub struct StationControlAdmission {
     credentials: Arc<dyn StationControlCredentialProvider>,
+    provisioned_credentials: Option<Arc<ProvisionedStationControlCredentialProvider>>,
     replay_guard: Arc<Mutex<SessionReplayGuard>>,
 }
 
@@ -527,6 +528,7 @@ impl StationControlAdmission {
     ) -> Self {
         Self {
             credentials,
+            provisioned_credentials: None,
             replay_guard: Arc::new(Mutex::new(replay_guard)),
         }
     }
@@ -539,15 +541,38 @@ impl StationControlAdmission {
         epoch_source: Arc<dyn SupervisorEpochSource>,
         replay_capacity: usize,
     ) -> io::Result<Self> {
-        let credentials =
-            ProvisionedStationControlCredentialProvider::new(provisions, epoch_source)?;
+        let credentials = Arc::new(ProvisionedStationControlCredentialProvider::new(
+            provisions,
+            epoch_source,
+        )?);
         let replay_guard = SessionReplayGuard::new(replay_capacity).map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid Station Control replay capacity",
             )
         })?;
-        Ok(Self::new(Arc::new(credentials), replay_guard))
+        Ok(Self {
+            credentials: credentials.clone(),
+            provisioned_credentials: Some(credentials),
+            replay_guard: Arc::new(Mutex::new(replay_guard)),
+        })
+    }
+
+    /// Atomically replace the complete provisioned credential set after a
+    /// trusted bootstrap challenge has been consumed. Generic test/custom
+    /// providers cannot be mutated through this production operation.
+    pub fn replace_provisioned_credentials(
+        &self,
+        provisions: Vec<ProvisionedStationControlCredential>,
+        expected_supervisor_epoch: u64,
+    ) -> io::Result<()> {
+        let provider = self.provisioned_credentials.as_ref().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Control Admission has no provisioned credential authority",
+            )
+        })?;
+        provider.replace_all(provisions, expected_supervisor_epoch)
     }
 
     pub fn serve<S: Read + Write>(
