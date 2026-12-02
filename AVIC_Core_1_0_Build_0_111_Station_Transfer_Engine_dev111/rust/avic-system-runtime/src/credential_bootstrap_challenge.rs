@@ -295,7 +295,7 @@ mod tests {
         let manager = BootstrapChallengeManager::new();
         let now = Instant::now();
         let ticket = manager
-            .issue(scope(), now, Duration::from_secs(5))
+            .issue_at(scope(), now, Duration::from_secs(5))
             .unwrap();
         let mut invalid_batch = batch(ticket);
         invalid_batch.challenge[0] ^= 0x80;
@@ -305,7 +305,7 @@ mod tests {
         );
         assert_eq!(manager.pending_count().unwrap(), 1);
         assert_eq!(
-            manager.consume(batch(ticket), now).unwrap().transaction_id,
+            manager.consume_at(batch(ticket), now).unwrap().transaction_id,
             ticket.transaction_id
         );
     }
@@ -315,7 +315,7 @@ mod tests {
         let manager = BootstrapChallengeManager::new();
         let now = Instant::now();
         let ticket = manager
-            .issue(scope(), now, Duration::from_secs(1))
+            .issue_at(scope(), now, Duration::from_secs(1))
             .unwrap();
         assert_eq!(
             manager
@@ -326,7 +326,7 @@ mod tests {
         );
         assert_eq!(manager.pending_count().unwrap(), 0);
         assert_eq!(
-            manager.consume(batch(ticket), now).unwrap_err().kind(),
+            manager.consume_at(batch(ticket), now).unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
         );
     }
