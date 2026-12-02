@@ -325,14 +325,15 @@ impl HostInstanceTable {
     /// instance is still Prepared. This is a Host-owned, single-threaded
     /// mutation: active or quarantined Workers can never have their endpoint,
     /// peer identity, or Station Generation rewritten in place.
-    pub fn attach_data_plane_descriptor(
+    pub fn attach_data_plane_provisioning(
         &mut self,
         installation_id: &str,
         project_id: &str,
         station_id: &str,
         driver_instance_id: &str,
         descriptor: serde_json::Value,
-    ) -> Result<(), InstanceTableError> {
+        point_bindings: serde_json::Value,
+    ) -> Result<Vec<String>, InstanceTableError> {
         let key = InstanceKey {
             installation_id: installation_id.to_owned(),
             project_id: project_id.to_owned(),
@@ -348,7 +349,7 @@ impl HostInstanceTable {
         }
         record
             .prepared
-            .inject_data_plane_descriptor(descriptor)
+            .inject_data_plane_provisioning(descriptor, point_bindings)
             .map_err(|_| InstanceTableError::DescriptorEncoding)
     }
 
@@ -632,12 +633,19 @@ mod tests {
             "worker_id": worker_id,
             "generation": 42,
         });
-        table
-            .attach_data_plane_descriptor(
+        let point_bindings = serde_json::json!([{
+            "object_type": 0,
+            "object_instance": 1,
+            "property_id": 85,
+            "point_id": "ahu.supply_temp"
+        }]);
+        let point_ids = table
+            .attach_data_plane_provisioning(
                 "install-a", "project-a", "station-a", "instance-a",
-                data_plane.clone(),
+                data_plane.clone(), point_bindings.clone(),
             )
             .unwrap();
+        assert_eq!(point_ids, vec!["ahu.supply_temp"]);
         let prepared = &table
             .get("install-a", "project-a", "station-a", "instance-a")
             .unwrap()
@@ -647,9 +655,9 @@ mod tests {
             42
         );
         assert_eq!(
-            table.attach_data_plane_descriptor(
+            table.attach_data_plane_provisioning(
                 "install-a", "project-a", "station-a", "instance-a",
-                data_plane.clone(),
+                data_plane.clone(), point_bindings.clone(),
             ),
             Err(InstanceTableError::DescriptorEncoding),
             "a descriptor cannot be replaced or attached twice"
@@ -658,9 +666,9 @@ mod tests {
             .mark_active("install-a", "project-a", "station-a", "instance-a")
             .unwrap();
         assert_eq!(
-            table.attach_data_plane_descriptor(
+            table.attach_data_plane_provisioning(
                 "install-a", "project-a", "station-a", "instance-a",
-                data_plane,
+                data_plane, point_bindings,
             ),
             Err(InstanceTableError::InvalidStateTransition),
             "an active Worker cannot have its Data Plane authority rewritten"
