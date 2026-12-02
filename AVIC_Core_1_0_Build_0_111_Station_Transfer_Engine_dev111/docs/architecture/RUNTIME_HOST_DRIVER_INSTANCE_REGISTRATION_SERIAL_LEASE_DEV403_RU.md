@@ -1,6 +1,6 @@
 # DEV403 — контракт регистрации DriverInstance и владения Serial Lease
 
-**Статус:** SPECIFIED / IMPLEMENTATION NOT STARTED  
+**Статус:** SPECIFIED / DESCRIPTOR PARSER IMPLEMENTED / HOST REGISTRATION NOT IMPLEMENTED  
 **Ветка:** `feature/c-native-workers-next-wave-dev353b`  
 **Базовый HEAD проверки:** `18986be101df34e3382ae2bda5753f461b361e8e`  
 **PR:** #124 (Draft)
@@ -135,7 +135,9 @@ Host самостоятельно формирует `WorkerSpec` из immutable
 
 ## 7. Статус и запреты на readiness claims
 
-На базовом HEAD DEV403 обнаружил архитектурный gap, но реализация регистрации, Rust serial lease, Core migration и Data Plane handoff не выполнена. Modbus TCP/RTU и BACnet/IP остаются NOT ACCEPTED. BACnet MS/TP остаётся NOT OPERATIONAL.
+После спецификации добавлен Rust-модуль `driver_instance.rs`: строгий parser instance descriptor с exact-key allowlist, проверкой идентификаторов, Generation/schema version, ограничениями размера/глубины/числа узлов и рекурсивным запретом secret fields. Модуль экспортирован из crate и защищён Architecture Gate marker checks. Это только валидация входного descriptor; он ещё не связан с Host Control dispatcher и не создаёт/не авторизует WorkerSpec. Компиляция и тесты на exact HEAD ожидают CI.
+
+Реализация immutable profile map, динамической регистрации в Host, Rust serial lease, Core migration и Data Plane handoff не выполнена. Modbus TCP/RTU и BACnet/IP остаются NOT ACCEPTED. BACnet MS/TP остаётся NOT OPERATIONAL.
 
 Нельзя:
 - удалять Python serial lease до готовности Rust lease и атомарного handoff;
@@ -144,4 +146,4 @@ Host самостоятельно формирует `WorkerSpec` из immutable
 - объявлять Modbus/BACnet production-ready по одним unit/simulator tests;
 - считать текущий документ реализацией или прохождением CI.
 
-**Exit criteria DEV403:** реализация всех шагов 1–5, exact-HEAD Windows/Linux CI, fault-injection matrix без незакрытых lease/process ownership состояний. Отдельные protocol/Data Plane/hardware gates остаются обязательными после DEV403.
+**Exit criteria DEV403:** immutable profile authorization + dynamic registration/start/stop/unregister в Host; Rust serial lease; реализация шагов 1–5; exact-HEAD Windows/Linux CI; fault-injection matrix без незакрытых lease/process ownership состояний. Descriptor parser сам по себе exit criteria не закрывает. Отдельные protocol/Data Plane/hardware gates остаются обязательными после DEV403.
