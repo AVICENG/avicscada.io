@@ -247,7 +247,7 @@ PR #124 остаётся Draft. Для HEAD `bd7f8574a2ecc544ba5b0a49eb7ca2be2b5
 
 ### Реализовано в исходниках
 
-- Добавлен отдельный `host_instance_table.rs`; таблица индексирует экземпляр по `(installation_id, station_id, driver_instance_id)`. Project ID остаётся частью descriptor digest и scope, поэтому его подмена не превращается в другой экземпляр с тем же ключом.
+- Добавлен отдельный `host_instance_table.rs`; таблица индексирует экземпляр по `(installation_id, project_id, station_id, driver_instance_id)`. Project ID является частью identity key, scope и descriptor digest; разные проекты не могут затронуть lifecycle друг друга.
 - Публичная операция регистрации принимает только `DriverInstanceDescriptor` и trusted `WorkerRegistry`; executable, args, digest, capabilities и restart policy от вызывающей стороны не принимаются.
 - Exact replay одного descriptor и Artifact Generation возвращает тот же Worker ID как `IdempotentReplay`.
 - Тот же Generation с изменённым содержимым descriptor отклоняется как `SameGenerationConflict`; меньший Generation — `StaleGeneration`.
@@ -275,7 +275,7 @@ PR #124 остаётся Draft. Для HEAD `bd7f8574a2ecc544ba5b0a49eb7ca2be2b5
 
 ### Реализовано в исходниках
 
-- Добавлен `host_generation_ledger.rs`: append-only журнал Artifact Generation и состояния DriverInstance.
+- Добавлен `host_generation_ledger.rs`: append-only журнал Artifact Generation и состояния DriverInstance. Ledger key также включает `installation_id + project_id + station_id + driver_instance_id`, согласованно с HostInstanceTable.
 - Эксклюзивная межпроцессная блокировка через `fs2`; второй writer получает `LockUnavailable`.
 - Ограничения размера журнала 16 MiB и записи 64 KiB.
 - Каждая запись имеет последовательный номер и SHA-256 checksum; recovery проверяет checksum, порядок sequence, Generation, digest и допустимость переходов состояния.
