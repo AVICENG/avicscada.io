@@ -1175,7 +1175,7 @@ mod registry_load_tests {
             "expected_server_gid": unsafe { libc::getegid() },
             "connect_timeout_ms": 1000,
             "io_timeout_ms": 2000,
-            "worker_id": prepared.spec.expected_scope.worker_id,
+            "worker_id": prepared.spec.expected_scope.worker_id.clone(),
             "generation": 12,
         });
         prepared
