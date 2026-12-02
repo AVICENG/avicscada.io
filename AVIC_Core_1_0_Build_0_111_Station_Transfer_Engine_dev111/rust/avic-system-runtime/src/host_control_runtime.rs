@@ -386,7 +386,17 @@ fn run_dispatcher_with_watchdog<F>(
                         instance_table,
                         generation_ledger.as_mut(),
                     ));
+                let ledger_poisoned = generation_ledger
+                    .as_ref()
+                    .is_some_and(HostGenerationLedger::is_poisoned);
                 let _ = response.send(result);
+                if ledger_poisoned {
+                    eprintln!("AVIC Runtime Host generation ledger is poisoned; entering fail-closed shutdown");
+                    if let Some(signal) = shutdown_signal.as_ref() {
+                        signal.store(true, Ordering::Release);
+                    }
+                    break 'dispatcher;
+                }
             }
             Ok(Command::Shutdown) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
