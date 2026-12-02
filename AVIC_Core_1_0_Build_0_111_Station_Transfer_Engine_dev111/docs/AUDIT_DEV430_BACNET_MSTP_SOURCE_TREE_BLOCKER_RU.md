@@ -102,3 +102,23 @@ DEV433 дополнительно включает новый MAC→TX regressio
 - physical RS-485 acceptance: NOT PERFORMED.
 
 Нельзя повышать статус до OPERATIONAL только по восстановлению исходников или успешной компиляции библиотек.
+
+## DEV434/DEV436 — корреляция подтверждённого ответа
+
+После восстановления исходного дерева выполнена дополнительная проверка FSM.
+
+Найдено: состояние WAIT_FOR_REPLY принимало любой reply-type кадр, адресованный локальному MAC, не проверяя адрес отправителя и тип ответа, ожидаемый для исходного запроса.
+
+Исправление:
+- сохраняется ожидаемый source MAC unicast destination;
+- DATA_EXPECTING_REPLY принимает DATA_NOT_EXPECTING_REPLY или REPLY_POSTPONED от ожидаемого MAC;
+- TEST_REQUEST принимает TEST_RESPONSE или REPLY_POSTPONED от ожидаемого MAC;
+- неверный source или неверный reply type не доставляется как подтверждённый ответ и переводит FSM в fail-safe DROP_TOKEN.
+
+Добавлены отрицательные regression cases на чужой source MAC и неверный reply type от правильного MAC. Положительный сценарий ответа от ожидаемого MAC сохранён.
+
+## DEV435 — сборочный gate
+
+Добавлен `.github/workflows/bacnet-mstp-c-worker.yml` с Linux/Windows CMake build + CTest и Linux ASan/UBSan. Для активации workflow он вынесен отдельным инфраструктурным PR #144, поскольку новый workflow из PR #143 не запускается GitHub до появления файла на base branch.
+
+На момент этой записи exact-head CMake/CTest для DEV434/DEV436 НЕ ЗАПУЩЕНЫ и НЕ ПОДТВЕРЖДЕНЫ. PR #143 остаётся Draft. UART/RS-485, Serial Lease, Supervisor lifecycle и Runtime ingress остаются отдельными незакрытыми этапами.
