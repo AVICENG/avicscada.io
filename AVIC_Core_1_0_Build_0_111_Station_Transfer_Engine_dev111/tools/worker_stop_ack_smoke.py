@@ -2,7 +2,7 @@
 """Cross-protocol acceptance for the shared C Worker STOP v1 contract."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import struct
 import subprocess
@@ -19,8 +19,12 @@ DRIVER_IDS = {
 }
 
 
-def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+def request_timestamp() -> str:
+    # Keep the request timestamp older than the response by a deterministic
+    # margin; millisecond clocks can legitimately return the same instant.
+    return (datetime.now(timezone.utc) - timedelta(seconds=2)).isoformat(
+        timespec="milliseconds"
+    ).replace("+00:00", "Z")
 
 
 def read_exact(stream, size: int) -> bytes:
@@ -52,7 +56,7 @@ def make_request(scope: dict, sequence: int, kind: str, payload: dict) -> dict:
         "kind": kind,
         **scope,
         "sequence": sequence,
-        "sent_at": "2000-01-01T00:00:00.000Z",
+        "sent_at": request_timestamp(),
         "correlation_id": None,
         "payload": payload,
     }
