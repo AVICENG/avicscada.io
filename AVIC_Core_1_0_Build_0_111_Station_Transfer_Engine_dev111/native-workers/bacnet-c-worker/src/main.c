@@ -16,12 +16,14 @@
 #endif
 
 #include "bacnet/bacdef.h"
+#include "bacnet/iam.h"
 #include "value_codec.h"
 #include "bacnet/rp.h"
 #include "bacnet/apdu.h"
 #include "bacnet/basic/binding/address.h"
 #include "bacnet/basic/object/device.h"
 #include "bacnet/basic/service/h_iam.h"
+#include "bacnet/basic/service/s_whois.h"
 #include "bacnet/basic/service/h_apdu.h"
 #include "bacnet/basic/service/s_rp.h"
 #include "bacnet/basic/tsm/tsm.h"
@@ -48,6 +50,62 @@ static int read_state;
 static uint8_t read_data[MAX_VALUE_BYTES];
 static unsigned read_data_length;
 static unsigned read_error_class, read_error_code, read_abort_reason, read_reject_reason;
+
+#define BACNET_DISCOVERY_MAX 128u
+typedef struct {
+    uint32_t device_instance;
+    unsigned max_apdu;
+    int segmentation;
+    uint16_t vendor_id;
+    BACNET_ADDRESS source;
+    int address_conflict;
+} discovery_entry_t;
+static discovery_entry_t discovery_entries[BACNET_DISCOVERY_MAX];
+static unsigned discovery_count;
+static unsigned discovery_limit;
+static int discovery_overflow;
+
+static int same_bacnet_source(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b) {
+    return a->net == b->net && a->len == b->len &&
+        a->mac_len == b->mac_len &&
+        memcmp(a->adr, b->adr, a->len) == 0 &&
+        memcmp(a->mac, b->mac, a->mac_len) == 0;
+}
+
+static void discovery_i_am_handler(uint8_t *service_request, uint16_t service_len,
+                                   BACNET_ADDRESS *src) {
+    uint32_t device_instance = 0;
+    unsigned max_apdu = 0;
+    int segmentation = 0;
+    uint16_t vendor_id = 0;
+    if (!src || bacnet_iam_request_decode(service_request, service_len,
+            &device_instance, &max_apdu, &segmentation, &vendor_id) <= 0 ||
+        device_instance > BACNET_MAX_INSTANCE) return;
+
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        discovery_entry_t *entry = &discovery_entries[i];
+        if (entry->device_instance != device_instance) continue;
+        if (same_bacnet_source(&entry->source, src)) return;
+        entry->address_conflict = 1;
+    }
+    if (discovery_count >= discovery_limit || discovery_count >= BACNET_DISCOVERY_MAX) {
+        discovery_overflow = 1;
+        return;
+    }
+    discovery_entry_t *entry = &discovery_entries[discovery_count++];
+    memset(entry, 0, sizeof(*entry));
+    entry->device_instance = device_instance;
+    entry->max_apdu = max_apdu;
+    entry->segmentation = segmentation;
+    entry->vendor_id = vendor_id;
+    entry->source = *src;
+    for (unsigned i = 0; i + 1 < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == device_instance) {
+            discovery_entries[i].address_conflict = 1;
+            entry->address_conflict = 1;
+        }
+    }
+}
 
 static int read_exact(FILE *stream, uint8_t *buffer, size_t length) {
     size_t done = 0;
@@ -238,7 +296,7 @@ static int start_stack(worker_t *w) {
     if(setenv("BACNET_IP_PORT",port,1)!=0)return 0;
 #endif
     Device_Set_Object_Instance_Number(BACNET_MAX_INSTANCE); Device_Init(NULL); address_init();
-    apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_AM,handler_i_am_bind);
+    apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_AM,discovery_i_am_handler);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROPERTY,ack_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY,error_handler);
     apdu_set_abort_handler(abort_handler); apdu_set_reject_handler(reject_handler);
@@ -254,6 +312,84 @@ static int start_stack(worker_t *w) {
 static void stop_stack(worker_t *w) {
     (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0;
 }
+static int valid_bacnet_discover_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "low_device_instance", "high_device_instance", "timeout_ms", "max_devices"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
+    json_int_t low, high, timeout, maximum;
+    if (!valid_bacnet_discover_keys(p) ||
+        !intval(p, "low_device_instance", &low) ||
+        !intval(p, "high_device_instance", &high) ||
+        !intval(p, "timeout_ms", &timeout) ||
+        !intval(p, "max_devices", &maximum) ||
+        low < 0 || high < low || high > BACNET_MAX_INSTANCE ||
+        timeout < 100 || timeout > 10000 ||
+        maximum < 1 || maximum > (json_int_t)BACNET_DISCOVERY_MAX) {
+        *kind = "discover_error";
+        return error_payload("INVALID_DISCOVERY",
+            "Expected bounded device-instance range, timeout_ms 100..10000 and max_devices 1..128");
+    }
+
+    memset(discovery_entries, 0, sizeof(discovery_entries));
+    discovery_count = 0;
+    discovery_limit = (unsigned)maximum;
+    discovery_overflow = 0;
+    Send_WhoIs((int32_t)low, (int32_t)high);
+
+    unsigned elapsed_ms = 0;
+    unsigned maintenance_ms = 0;
+    while (elapsed_ms < (unsigned)timeout && !discovery_overflow) {
+        BACNET_ADDRESS source = {0};
+        uint8_t rx[MAX_MPDU] = {0};
+        uint16_t n = datalink_receive(&source, rx, MAX_MPDU, 100u);
+        if (n > 0) npdu_handler(&source, rx, n);
+        tsm_timer_milliseconds(100u);
+        elapsed_ms += 100u;
+        maintenance_ms += 100u;
+        if (maintenance_ms >= 1000u) {
+            datalink_maintenance_timer((uint16_t)(maintenance_ms / 1000u));
+            maintenance_ms %= 1000u;
+        }
+    }
+
+    json_t *devices = json_array();
+    if (!devices) { *kind = "discover_error"; return error_payload("OUT_OF_MEMORY", "Unable to allocate discovery result"); }
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        const discovery_entry_t *entry = &discovery_entries[i];
+        char mac_hex[MAX_MAC_LEN * 2u + 1u] = {0};
+        char adr_hex[MAX_MAC_LEN * 2u + 1u] = {0};
+        for (unsigned j = 0; j < entry->source.mac_len && j < MAX_MAC_LEN; ++j)
+            snprintf(mac_hex + j * 2u, sizeof(mac_hex) - j * 2u, "%02X", entry->source.mac[j]);
+        for (unsigned j = 0; j < entry->source.len && j < MAX_MAC_LEN; ++j)
+            snprintf(adr_hex + j * 2u, sizeof(adr_hex) - j * 2u, "%02X", entry->source.adr[j]);
+        json_t *device = json_pack("{s:i,s:i,s:i,s:i,s:i,s:s,s:i,s:s,s:b}",
+            "device_instance", (int)entry->device_instance,
+            "max_apdu", (int)entry->max_apdu,
+            "segmentation", entry->segmentation,
+            "vendor_id", (int)entry->vendor_id,
+            "source_network", (int)entry->source.net,
+            "source_mac_hex", mac_hex,
+            "source_mac_length", (int)entry->source.mac_len,
+            "source_address_hex", adr_hex,
+            "address_conflict", entry->address_conflict != 0);
+        if (!device || json_array_append_new(devices, device) != 0) {
+            if (device) json_decref(device);
+            json_decref(devices);
+            *kind = "discover_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to build bounded discovery result");
+        }
+    }
+    *kind = "discover_result";
+    return json_pack("{s:o,s:i,s:i,s:b,s:b}",
+        "devices", devices, "elapsed_ms", (int)elapsed_ms,
+        "response_count", (int)discovery_count,
+        "complete", !discovery_overflow, "overflow", discovery_overflow != 0);
+}
+
 static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
     json_int_t dev,obj,inst,prop,timeout;
     BACNET_ADDRESS target={0};
@@ -379,6 +515,10 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
         if(!w->configured)out=error_payload("CONFIGURE_REQUIRED","Configure worker first");
         else if(!start_stack(w))out=error_payload("DATALINK_INIT_FAILED","BACnet/IP datalink initialization failed");
         else{w->started=1;out_kind="status";out=json_pack("{s:s,s:b}","state","RUNNING","write_supported",0);}
+    } else if(!strcmp(kind,"discover")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_discover(w,p,&out_kind);
     } else if(!strcmp(kind,"read")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
