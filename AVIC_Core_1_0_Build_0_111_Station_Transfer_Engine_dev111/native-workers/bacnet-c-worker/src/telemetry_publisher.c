@@ -14,7 +14,7 @@
 #else
 #define MAX_ENDPOINT 100u
 #endif
-#define MAX_POINT_ID 256u
+#define MAX_POINT_ID 128u
 #define RETRY_ATTEMPTS 3u
 #define RETRY_INITIAL_BACKOFF_MS 25u
 #define RETRY_MAX_BACKOFF_MS 100u
