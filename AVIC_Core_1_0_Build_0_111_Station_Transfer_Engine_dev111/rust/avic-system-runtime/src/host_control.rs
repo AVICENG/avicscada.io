@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(response["ok"], false);
         assert_eq!(
             response["error"]["code"],
-            "driver_instance_start_requires_verified_process_lifecycle"
+            "durable_instance_state_unavailable"
         );
         assert_eq!(
             supervisor.worker_count(),
