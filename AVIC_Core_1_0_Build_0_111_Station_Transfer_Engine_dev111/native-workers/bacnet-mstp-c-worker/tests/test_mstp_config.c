@@ -76,10 +76,12 @@ int main(void)
     if (!expect_status("zero_max_info_frames", &config, AVIC_MSTP_CONFIG_INVALID_MAX_INFO_FRAMES)) return 1;
     config = valid_config(); config.data_bits = 7u;
     if (!expect_status("data_bits", &config, AVIC_MSTP_CONFIG_INVALID_DATA_BITS)) return 1;
-    config = valid_config(); config.stop_bits = 3u;
-    if (!expect_status("stop_bits", &config, AVIC_MSTP_CONFIG_INVALID_STOP_BITS)) return 1;
-    config = valid_config(); config.parity = 'X';
-    if (!expect_status("parity", &config, AVIC_MSTP_CONFIG_INVALID_PARITY)) return 1;
+    config = valid_config(); config.stop_bits = 2u;
+    if (!expect_status("ms_tp_requires_one_stop_bit", &config, AVIC_MSTP_CONFIG_INVALID_STOP_BITS)) return 1;
+    config = valid_config(); config.parity = 'E';
+    if (!expect_status("ms_tp_requires_no_parity", &config, AVIC_MSTP_CONFIG_INVALID_PARITY)) return 1;
+    config = valid_config(); config.parity = 'O';
+    if (!expect_status("ms_tp_rejects_odd_parity", &config, AVIC_MSTP_CONFIG_INVALID_PARITY)) return 1;
     config = valid_config(); config.direction_control = (avic_mstp_direction_control)99;
     if (!expect_status("direction_control", &config, AVIC_MSTP_CONFIG_INVALID_DIRECTION_CONTROL)) return 1;
 
@@ -89,6 +91,8 @@ int main(void)
     if (!expect_status("baud_19200", &config, AVIC_MSTP_CONFIG_OK)) return 1;
     config.baud_rate = 57600u;
     if (!expect_status("baud_57600", &config, AVIC_MSTP_CONFIG_OK)) return 1;
+    config.baud_rate = 76800u;
+    if (!expect_status("baud_76800", &config, AVIC_MSTP_CONFIG_OK)) return 1;
     config.baud_rate = 115200u;
     if (!expect_status("baud_115200", &config, AVIC_MSTP_CONFIG_OK)) return 1;
 
