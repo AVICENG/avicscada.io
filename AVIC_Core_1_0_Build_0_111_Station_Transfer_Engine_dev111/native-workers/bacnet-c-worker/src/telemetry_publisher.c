@@ -239,7 +239,7 @@ int avic_bacnet_telemetry_publish_read(
     };
     avic_worker_uds_status status;
 
-    if (!publisher) return 0;
+    if (!publisher) return 2;
     if (!typed_value) return -1;
     for (size_t i = 0; i < publisher->binding_count; ++i) {
         const point_binding *candidate = &publisher->bindings[i];
