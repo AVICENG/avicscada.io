@@ -85,6 +85,20 @@ int main(void) {
     i=blank(); i.received_valid_frame=true; i.source_address=18u; i.destination_address=5u;
     i.frame_type=AVIC_MSTP_FSM_TEST_REQUEST;
     if (!ck("second_requester_captured",step(&f,&i,AVIC_MSTP_FSM_ACTION_DELIVER_FRAME,AVIC_MSTP_MAC_ANSWER_DATA_REQUEST))) return 1;
+    i=blank(); i.reply_available=true; i.request_elapsed_ms=100;
+    {
+        avic_mstp_fsm_output out;
+        if (!ck("test_request_uses_test_response",
+                avic_mstp_fsm_step(&f,&i,&out) &&
+                out.action==AVIC_MSTP_FSM_ACTION_SEND_REPLY &&
+                out.destination_address==18u &&
+                out.outbound_frame_type==AVIC_MSTP_FSM_TEST_RESPONSE &&
+                out.next_state==AVIC_MSTP_MAC_IDLE)) return 1;
+    }
+    f.state=AVIC_MSTP_MAC_IDLE;
+    i=blank(); i.received_valid_frame=true; i.source_address=18u; i.destination_address=5u;
+    i.frame_type=AVIC_MSTP_FSM_TEST_REQUEST;
+    if (!ck("deferred_test_requester_captured",step(&f,&i,AVIC_MSTP_FSM_ACTION_DELIVER_FRAME,AVIC_MSTP_MAC_ANSWER_DATA_REQUEST))) return 1;
     i=blank(); i.release_request=true;
     {
         avic_mstp_fsm_output out;
