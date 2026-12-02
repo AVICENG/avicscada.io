@@ -122,7 +122,28 @@ def main() -> int:
         r = exchange(worker_process, scope, 3, "start", {})
         assert r["kind"] == "status" and r["payload"]["state"] == "RUNNING", r
 
-        rejected = exchange(worker_process, scope, 4, "read", {
+        bad_discovery = exchange(worker_process, scope, 4, "discover", {
+            "low_device_instance": 0, "high_device_instance": 4194303,
+            "timeout_ms": 500, "max_devices": 16, "unreviewed_option": True,
+        })
+        assert bad_discovery["kind"] == "discover_error", bad_discovery
+        assert bad_discovery["payload"].get("code") == "INVALID_DISCOVERY", bad_discovery
+        print("discovery_unknown_field_rejected=passed")
+
+        discovered = exchange(worker_process, scope, 5, "discover", {
+            "low_device_instance": 123, "high_device_instance": 123,
+            "timeout_ms": 1500, "max_devices": 16,
+        })
+        assert discovered["kind"] == "discover_result", discovered
+        assert discovered["payload"]["complete"] is True, discovered
+        devices = discovered["payload"]["devices"]
+        assert any(item["device_instance"] == 123 for item in devices), discovered
+        assert all(0 <= item["device_instance"] <= 4194303 for item in devices)
+        assert all(item["vendor_id"] >= 0 and item["max_apdu"] > 0 for item in devices)
+        print("actual_c_worker_who_is_iam_discovery=passed")
+        print(f"discovered_device_count={len(devices)}")
+
+        rejected = exchange(worker_process, scope, 6, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 77, "timeout_ms": 3000,
             "unreviewed_option": True,
@@ -131,7 +152,7 @@ def main() -> int:
         assert rejected["payload"].get("code") == "INVALID_READ", rejected
         print("read_unknown_field_rejected=passed")
 
-        ack = exchange(worker_process, scope, 5, "read", {
+        ack = exchange(worker_process, scope, 7, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 77, "timeout_ms": 3000,
         })
@@ -143,7 +164,7 @@ def main() -> int:
         print("actual_c_worker_read_property_ack=passed")
         print(f"device_object_name={typed['value']}")
 
-        error = exchange(worker_process, scope, 6, "read", {
+        error = exchange(worker_process, scope, 8, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 511, "timeout_ms": 3000,
         })
@@ -153,7 +174,7 @@ def main() -> int:
 
         stop_id = str(uuid4())
         attempt_id = str(uuid4())
-        stopped = exchange(worker_process, scope, 7, "stop", {
+        stopped = exchange(worker_process, scope, 9, "stop", {
             "stop_version": 1,
             "lifecycle_attempt_id": attempt_id,
         }, message_id=stop_id)
