@@ -81,7 +81,7 @@ int main(void) {
     test_cancel_waits_for_callback();
     test_fence_rejects_late_old_epoch();
     test_deadline_and_duplicate_callback();
-    test_hung_query_requires_quiesced_shutdown();
+    test_hung_query_remains_pinned_until_process_teardown();
     test_stale_scope_and_bad_inputs();
     test_mismatched_callback_drains_but_is_rejected();
     puts("SNMP resolver lifecycle guard tests passed");
