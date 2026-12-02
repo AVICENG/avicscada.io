@@ -83,3 +83,16 @@ At the time of recording, jobs are queued/pending. No PASS is claimed. Local nat
 - BACnet MS/TP: configuration foundation only; operational protocol implementation blocked by approved FSM/license and AVIC HAL/lease design.
 
 PR #124 remains Draft. None of the four workers is marked production-ready by this DEV log.
+
+## DEV441 — Modbus TCP/RTU legacy shutdown bypass закрыт
+
+Дата: 2026-12-02
+
+Source audit четырёх приоритетных C Workers показал, что общий Modbus C executable (из которого собираются отдельные TCP и RTU профили) всё ещё принимал kind=shutdown, закрывал libmodbus transport и завершался без STOP v1 ACK. Это позволяло обойти обязательную correlated STOP/ACK семантику Rust Supervisor.
+
+Исправление:
+- legacy shutdown теперь отвечает error / STOP_ACK_REQUIRED и не закрывает transport, не устанавливает stopping fence и не завершает процесс;
+- отдельные Modbus TCP и Modbus RTU бинарники наследуют исправление из общего C source, сохраняя раздельные compile-time transport profiles;
+- compiled-worker cross-transport regression заменена проверкой legacy shutdown rejection, живого процесса после rejection, точного STOP v1 correlation + attempt ID, ожидания stdin EOF и только затем exit 0.
+
+Тестовый сценарий выполняется для обоих executable профилей. Exact-head Linux/Windows UCRT64 build, ASan/UBSan и pytest jobs после DEV441 ещё не подтверждены. Не заявлять PASS до завершения CI.
