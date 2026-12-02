@@ -550,12 +550,16 @@ mod tests {
         let (sender, receiver) = mpsc::sync_channel(HOST_CONTROL_QUEUE_CAPACITY);
         let client = HostControlClient { sender };
         let join = thread::spawn(move || {
+            let mut instance_table = HostInstanceTable::new();
+            let mut generation_ledger = None;
             run_dispatcher_with_watchdog(
                 WorkerSupervisor::new(),
                 receiver,
                 Arc::new(WorkerRegistry::empty()),
                 Some(journal),
                 Some(thread_signal),
+                &mut instance_table,
+                &mut generation_ledger,
                 |_| {
                     vec![crate::WatchdogEvent {
                         worker_id: "dispatcher-failure-test".to_owned(),
