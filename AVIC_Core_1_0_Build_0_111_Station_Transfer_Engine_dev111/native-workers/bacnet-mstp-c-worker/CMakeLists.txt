@@ -25,6 +25,10 @@ FetchContent_Declare(
   GIT_SHALLOW FALSE
 )
 FetchContent_MakeAvailable(bacnet_stack)
+if(UNIX AND NOT APPLE AND TARGET bacnet-stack)
+  # Upstream Linux MS/TP ports use POSIX.1-2008 and glibc misc APIs.
+  target_compile_definitions(bacnet-stack PRIVATE _DEFAULT_SOURCE)
+endif()
 
 add_library(avic_bacnet_mstp_config STATIC src/mstp_config.c)
 target_include_directories(avic_bacnet_mstp_config PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
