@@ -113,6 +113,9 @@ fn main() -> io::Result<()> {
         });
         write_frame(&mut output, &response)?;
         if operation == "stop" && kind == "stop_ack" && duplicate_stop_ack {
+            // Deliberately send the duplicate after the first ACK has already
+            // reached the Supervisor; its post-ACK drain must remain active.
+            std::thread::sleep(std::time::Duration::from_millis(20));
             let mut duplicate = response.clone();
             outbound_sequence += 1;
             duplicate["message_id"] = json!(format!("00000000-0000-4000-8000-{outbound_sequence:012x}"));
