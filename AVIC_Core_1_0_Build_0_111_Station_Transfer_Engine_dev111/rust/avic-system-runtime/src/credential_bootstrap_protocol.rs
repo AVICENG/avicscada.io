@@ -454,6 +454,190 @@ mod tests {
         }
     }
 
+
+    fn test_provision(
+        expected: &BootstrapExpectedScope,
+        key_id: &str,
+        session_id: &str,
+        secret: u8,
+    ) -> ProvisionedStationControlCredential {
+        let context = SessionContext {
+            station_id: expected.station_id.clone(),
+            worker_id: "worker-a".to_owned(),
+            driver_instance_id: "driver-a".to_owned(),
+            artifact_id: expected.artifact_id.clone(),
+            generation: expected.generation,
+            epoch: 0,
+            session_id: session_id.to_owned(),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        ProvisionedStationControlCredential::new(
+            key_id.to_owned(),
+            context,
+            [0x33; 32],
+            vec![secret; 32],
+        )
+        .unwrap()
+    }
+
+    fn test_batch(
+        expected: &BootstrapExpectedScope,
+        transaction_id: [u8; 16],
+        challenge: [u8; 32],
+        key_id: &str,
+        secret: u8,
+    ) -> DecodedCredentialBootstrapBatch {
+        DecodedCredentialBootstrapBatch {
+            station_id: expected.station_id.clone(),
+            artifact_id: expected.artifact_id.clone(),
+            transaction_id,
+            challenge,
+            supervisor_epoch: expected.supervisor_epoch,
+            artifact_generation: expected.generation,
+            credentials: vec![test_provision(expected, key_id, "session-a", secret)],
+        }
+    }
+
+    #[test]
+    fn one_time_challenge_atomically_applies_complete_credential_generation() {
+        let initial_scope = BootstrapExpectedScope {
+            station_id: "station-a".to_owned(),
+            artifact_id: "artifact-a".to_owned(),
+            generation: 18,
+            supervisor_epoch: 7,
+        };
+        let initial = test_provision(&initial_scope, "old-key", "old-session", 0x31);
+        let epoch_source: std::sync::Arc<dyn crate::station_control_handshake::SupervisorEpochSource> =
+            std::sync::Arc::new(|| Ok(7));
+        let provider = ProvisionedStationControlCredentialProvider::new(
+            vec![initial],
+            epoch_source,
+        )
+        .unwrap();
+        let target = expected();
+        let challenge = BootstrapChallenge::new(&target, Duration::from_secs(5)).unwrap();
+        let encoded = challenge.encode().unwrap();
+        assert_eq!(&encoded[..8], BOOTSTRAP_CHALLENGE_MAGIC);
+        let batch = test_batch(
+            &target,
+            challenge.transaction_id,
+            challenge.nonce,
+            "new-key",
+            0x42,
+        );
+        challenge.apply_batch(batch, &provider).unwrap();
+
+        let requested = SessionContext {
+            station_id: "station-a".to_owned(),
+            worker_id: "worker-a".to_owned(),
+            driver_instance_id: "driver-a".to_owned(),
+            artifact_id: "artifact-a".to_owned(),
+            generation: 19,
+            epoch: 7,
+            session_id: "session-a".to_owned(),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        let mut active = provider.resolve("new-key", &requested).unwrap();
+        assert_eq!(active.take_secret(), vec![0x42; 32]);
+        assert!(provider.resolve("old-key", &requested).is_err());
+    }
+
+    #[test]
+    fn challenge_is_burned_on_first_use_and_replay_is_rejected() {
+        let initial_scope = BootstrapExpectedScope {
+            station_id: "station-a".to_owned(),
+            artifact_id: "artifact-a".to_owned(),
+            generation: 18,
+            supervisor_epoch: 7,
+        };
+        let provider = ProvisionedStationControlCredentialProvider::new(
+            vec![test_provision(&initial_scope, "old-key", "old-session", 0x31)],
+            std::sync::Arc::new(|| Ok(7)),
+        )
+        .unwrap();
+        let target = expected();
+        let challenge = BootstrapChallenge::new(&target, Duration::from_secs(5)).unwrap();
+        let first = test_batch(
+            &target,
+            challenge.transaction_id,
+            challenge.nonce,
+            "new-key",
+            0x42,
+        );
+        challenge.apply_batch(first, &provider).unwrap();
+        let replay = test_batch(
+            &target,
+            challenge.transaction_id,
+            challenge.nonce,
+            "replayed-key",
+            0x43,
+        );
+        assert_eq!(
+            challenge.apply_batch(replay, &provider).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn challenge_mismatch_or_expiry_burns_challenge_without_provider_mutation() {
+        let initial_scope = BootstrapExpectedScope {
+            station_id: "station-a".to_owned(),
+            artifact_id: "artifact-a".to_owned(),
+            generation: 18,
+            supervisor_epoch: 7,
+        };
+        let provider = ProvisionedStationControlCredentialProvider::new(
+            vec![test_provision(&initial_scope, "old-key", "old-session", 0x31)],
+            std::sync::Arc::new(|| Ok(7)),
+        )
+        .unwrap();
+        let target = expected();
+        let mismatch = BootstrapChallenge::new(&target, Duration::from_secs(5)).unwrap();
+        let wrong = test_batch(
+            &target,
+            mismatch.transaction_id,
+            [0xA5; 32],
+            "wrong-key",
+            0x42,
+        );
+        assert_eq!(
+            mismatch.apply_batch(wrong, &provider).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        let expired = BootstrapChallenge::new(&target, Duration::from_secs(5)).unwrap();
+        let expired_batch = test_batch(
+            &target,
+            expired.transaction_id,
+            expired.nonce,
+            "expired-key",
+            0x43,
+        );
+        // Deterministic expiry fault injection; no sleep-based timing race.
+        let mut expired = expired;
+        expired.expires_at = Instant::now() - Duration::from_secs(1);
+        assert_eq!(
+            expired.apply_batch(expired_batch, &provider).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+        let old_request = SessionContext {
+            station_id: "station-a".to_owned(),
+            worker_id: "worker-a".to_owned(),
+            driver_instance_id: "driver-a".to_owned(),
+            artifact_id: "artifact-a".to_owned(),
+            generation: 18,
+            epoch: 7,
+            session_id: "old-session".to_owned(),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        assert!(provider.resolve("old-key", &old_request).is_ok());
+        assert!(provider.resolve("wrong-key", &old_request).is_err());
+        assert!(provider.resolve("expired-key", &old_request).is_err());
+    }
+
+
     #[test]
     fn decodes_valid_bounded_credential_batch() {
         let batch = decode_credential_bootstrap_batch(&mut valid_frame(), &expected()).unwrap();
