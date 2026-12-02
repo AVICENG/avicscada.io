@@ -124,6 +124,10 @@ jobs:
           generation_ledger = generation_ledger_path.read_text(encoding="utf-8")
           for marker in [
               "pub struct HostGenerationLedger",
+              "pub project_id: String",
+              '"project_id":key.project_id',
+              'project_id:get_str("project_id")?.to_owned()',
+              "project_id_is_part_of_durable_generation_and_replay_scope",
               "pub fn open(",
               "try_lock_exclusive",
               "MAX_LEDGER_BYTES",
@@ -148,13 +152,16 @@ jobs:
               print("Durable Host generation ledger module is not exported")
               sys.exit(1)
 
-                    instance_table_path = runtime_src / "host_instance_table.rs"
+          instance_table_path = runtime_src / "host_instance_table.rs"
           if not instance_table_path.is_file():
               print("DEV406 Host-owned DriverInstance table is missing")
               sys.exit(1)
           instance_table = instance_table_path.read_text(encoding="utf-8")
           for marker in [
               "pub struct HostInstanceTable",
+              "project_id: String",
+              "project_id: project_id.to_owned()",
+              "project_id_is_part_of_instance_identity_and_generation_scope",
               "pub fn register(",
               "RegistrationDisposition::IdempotentReplay",
               "SameGenerationConflict",
