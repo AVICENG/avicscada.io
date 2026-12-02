@@ -19,6 +19,20 @@
 #include <uuid/uuid.h>
 #endif
 
+#if defined(AVIC_MODBUS_TCP_ONLY) == defined(AVIC_MODBUS_RTU_ONLY)
+#error "Exactly one Modbus transport profile must be selected for each Worker executable"
+#endif
+
+#if defined(AVIC_MODBUS_TCP_ONLY)
+#define AVIC_MODBUS_WORKER_DRIVER_ID "modbus-tcp"
+#else
+#define AVIC_MODBUS_WORKER_DRIVER_ID "modbus-rtu"
+#endif
+
+static int transport_supported(const char *protocol) {
+    return protocol && strcmp(protocol, AVIC_MODBUS_WORKER_DRIVER_ID) == 0;
+}
+
 #define MAX_FRAME (1024u * 1024u)
 
 typedef struct {
@@ -318,9 +332,9 @@ static json_t *error_payload(const char *code, const char *message) {
 static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
     json_int_t port, unit, timeout, function, address, count;
     const char *protocol = get_string(payload, "protocol");
-    if (!protocol || strcmp(protocol, w->protocol) != 0
-        || (strcmp(w->protocol, "modbus-tcp") != 0 && strcmp(w->protocol, "modbus-rtu") != 0))
-        return error_payload("PROTOCOL_SCOPE_MISMATCH", "Read transport does not match configured Modbus worker");
+    if (!protocol || !transport_supported(protocol)
+        || strcmp(protocol, w->protocol) != 0)
+        return error_payload("PROTOCOL_SCOPE_MISMATCH", "Read transport does not match this dedicated Modbus Worker executable");
     if (strcmp(w->protocol, "modbus-tcp") == 0) {
         const char *host = get_string(payload, "host");
         if (!host || strcmp(host, w->host) != 0
@@ -480,10 +494,9 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
                                               "Unsupported Supervisor READY handshake version");
         } else {
             const char *driver_id = get_string(payload, "driver_id");
-            if (!driver_id || (strcmp(driver_id, "modbus-tcp") != 0
-                               && strcmp(driver_id, "modbus-rtu") != 0)) {
+            if (!transport_supported(driver_id)) {
                 response_payload = error_payload("DRIVER_ID_MISMATCH",
-                                                  "Modbus C Worker supports modbus-tcp or modbus-rtu");
+                    "Driver ID does not match this dedicated Modbus Worker executable");
             } else {
                 w->supervisor_handshake = 1;
                 response_kind = "ready";
@@ -525,13 +538,13 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
                 }
                 w->timeout_ms = (int)(timeout_seconds * 1000.0);
             }
-            if (protocol && strcmp(protocol, "modbus-tcp") == 0
+            if (transport_supported(protocol) && strcmp(protocol, "modbus-tcp") == 0
                 && copy_required(w->host, sizeof(w->host), payload, "host")
                 && get_int(payload, "port", &version) && version > 0 && version <= 65535
                 && get_int(payload, "unit_id", &sequence) && sequence >= 0 && sequence <= 247) {
                 w->port = (int)version; w->unit_id = (int)sequence;
                 w->unit_ids[0] = (int)sequence; w->unit_id_count = 1; valid = 1;
-            } else if (protocol && strcmp(protocol, "modbus-rtu") == 0
+            } else if (transport_supported(protocol) && strcmp(protocol, "modbus-rtu") == 0
                 && copy_required(w->serial_port, sizeof(w->serial_port), payload, "serial_port")
                 && get_int(payload, "baud_rate", &version)
                 && (version == 1200 || version == 2400 || version == 4800 || version == 9600
