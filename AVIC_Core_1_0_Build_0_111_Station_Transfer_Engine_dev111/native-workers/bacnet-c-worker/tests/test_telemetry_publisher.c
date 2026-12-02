@@ -77,6 +77,11 @@ static void test_absent_data_plane_is_disabled_not_authority(void)
     assert(avic_bacnet_telemetry_publisher_configure(
         &publisher, config, "12345678-1234-4234-8234-123456789abc", 9) == 0);
     assert(publisher == NULL);
+    json_t *typed = json_pack("{s:s,s:f}", "value_type", "real", "value", 20.0);
+    assert(typed != NULL);
+    assert(avic_bacnet_telemetry_publish_read(
+        publisher, 0, 1, 85, UINT32_MAX, typed, 0) == 2);
+    json_decref(typed);
     json_decref(config);
 }
 
