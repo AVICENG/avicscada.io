@@ -116,8 +116,7 @@ impl PreparedWorkerInstance {
             .and_then(serde_json::Value::as_str)
             .filter(|value| {
                 !value.is_empty()
-                    && value.len()
-                        <= if cfg!(windows) { 240 } else { 100 }
+                    && value.len() <= (if cfg!(windows) { 240 } else { 100 })
             })
             .ok_or_else(|| invalid("Data Plane endpoint is invalid"))?;
         let _ = endpoint;
@@ -157,7 +156,9 @@ impl PreparedWorkerInstance {
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| invalid("Data Plane Worker ID is missing"))?;
         if worker_id != self.spec.expected_scope.worker_id {
-            return Err(permission("Data Plane descriptor Worker ID does not match prepared instance"));
+            return Err(permission(
+                "Data Plane descriptor Worker ID does not match prepared instance",
+            ));
         }
         let generation = object
             .get("generation")
