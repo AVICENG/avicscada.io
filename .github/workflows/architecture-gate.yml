@@ -1182,6 +1182,21 @@ jobs:
                   if marker not in stop_test_text:
                       missing_runtime_source.append(f"Rust Supervisor STOP v1 integration test is missing: {marker}")
 
+          worker_sdk_contract = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/DRIVER_SDK_V1_IPC_CONTRACT_RU.md")
+          if not worker_sdk_contract.is_file():
+              missing_runtime_source.append("Normative Worker SDK IPC contract is missing")
+          else:
+              sdk_contract_text = worker_sdk_contract.read_text(encoding="utf-8", errors="replace")
+              for marker in (
+                  "STOP v1",
+                  "correlation_id = STOP request.message_id",
+                  "ожидает закрытия Supervisor stdin (EOF)",
+                  "drain stdout до EOF",
+                  "Quarantined + OS containment cleanup",
+              ):
+                  if marker not in sdk_contract_text:
+                      missing_runtime_source.append(f"Worker SDK contract is missing STOP v1 normative marker: {marker}")
+
           required_adr_markers = [
               "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
               "KNX реализуется как C Worker и поддерживает только KNXnet/IP",
