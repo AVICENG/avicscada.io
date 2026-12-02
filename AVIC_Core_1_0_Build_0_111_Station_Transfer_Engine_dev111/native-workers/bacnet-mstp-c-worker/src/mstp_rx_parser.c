@@ -79,7 +79,13 @@ size_t avic_mstp_rx_parser_feed(
             if (parser->bytes_used >= AVIC_MSTP_HEADER_LENGTH) {
                 ++parser->malformed_frames;
                 reset_candidate(parser);
-                --index;
+                if (byte == AVIC_MSTP_PREAMBLE_FIRST) {
+                    parser->frame_buffer[0] = byte;
+                    parser->bytes_used = 1u;
+                    parser->state = AVIC_MSTP_RX_SEEK_PREAMBLE_SECOND;
+                } else {
+                    ++parser->discarded_bytes;
+                }
                 break;
             }
             parser->frame_buffer[parser->bytes_used++] = byte;
@@ -91,8 +97,11 @@ size_t avic_mstp_rx_parser_feed(
                 if (status == AVIC_MSTP_FRAME_OK) {
                     accept_complete_frame(parser, callback, context, &accepted);
                 } else if (status == AVIC_MSTP_FRAME_TRUNCATED) {
+                    uint16_t data_length = (uint16_t)(
+                        ((uint16_t)parser->frame_buffer[5] << 8u) |
+                        parser->frame_buffer[6]);
                     parser->expected_length = AVIC_MSTP_HEADER_LENGTH +
-                        header.data_length + 2u;
+                        (size_t)data_length + 2u;
                     if (parser->expected_length > sizeof(parser->frame_buffer)) {
                         ++parser->malformed_frames;
                         reset_candidate(parser);
@@ -113,7 +122,13 @@ size_t avic_mstp_rx_parser_feed(
             if (parser->bytes_used >= sizeof(parser->frame_buffer)) {
                 ++parser->malformed_frames;
                 reset_candidate(parser);
-                --index;
+                if (byte == AVIC_MSTP_PREAMBLE_FIRST) {
+                    parser->frame_buffer[0] = byte;
+                    parser->bytes_used = 1u;
+                    parser->state = AVIC_MSTP_RX_SEEK_PREAMBLE_SECOND;
+                } else {
+                    ++parser->discarded_bytes;
+                }
                 break;
             }
             parser->frame_buffer[parser->bytes_used++] = byte;
@@ -124,7 +139,13 @@ size_t avic_mstp_rx_parser_feed(
         default:
             ++parser->malformed_frames;
             reset_candidate(parser);
-            --index;
+            if (byte == AVIC_MSTP_PREAMBLE_FIRST) {
+                parser->frame_buffer[0] = byte;
+                parser->bytes_used = 1u;
+                parser->state = AVIC_MSTP_RX_SEEK_PREAMBLE_SECOND;
+            } else {
+                ++parser->discarded_bytes;
+            }
             break;
         }
     }
