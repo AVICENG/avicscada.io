@@ -6,6 +6,7 @@
 //! contract frames only; it does not dispatch commands or OWN operations.
 
 use crate::driver_admission::DriverAdmissionApproval;
+use crate::station_runtime::StationRuntime;
 use crate::worker_contract::{
     validate_worker_frame, WorkerFrameError, WorkerFrameHeader, WorkerFrameKind,
     WORKER_HEADER_SIZE, WORKER_MAX_PAYLOAD_BYTES,
@@ -13,7 +14,6 @@ use crate::worker_contract::{
 use crate::worker_ingress::{
     TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerPoint,
 };
-use crate::station_runtime::StationRuntime;
 use crate::worker_payload::{decode_telemetry_batch, WorkerPayloadError};
 use crate::worker_session::{
     SequenceAcceptance, WorkerSequenceDiagnostics, WorkerSessionError, WorkerSessionGuard,
@@ -580,7 +580,9 @@ impl WorkerUdsEndpointManager {
         worker_ids
             .into_iter()
             .map(|worker_id| {
-                let result = match runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms) {
+                let result = match runtime
+                    .active_worker_ingress_binding(&worker_id, now_monotonic_ms)
+                {
                     Some(binding) => {
                         if !crate::process_host::verify_process_identity(binding.process_identity())
                             .unwrap_or(false)
@@ -640,7 +642,11 @@ impl WorkerUdsEndpointManager {
         )?;
         self.endpoints.insert(
             worker_id.to_owned(),
-            ActiveWorkerUdsEndpoint { endpoint, pid, generation },
+            ActiveWorkerUdsEndpoint {
+                endpoint,
+                pid,
+                generation,
+            },
         );
         Ok(if was_active {
             WorkerUdsReconcileOutcome::Rebound
@@ -665,8 +671,7 @@ impl WorkerUdsEndpointManager {
         let binding = runtime
             .active_worker_ingress_binding(worker_id, now_monotonic_ms)
             .ok_or(WorkerUdsError::BindingNotAdmitted)?;
-        if binding.process_identity().pid != active.pid
-            || binding.generation() != active.generation
+        if binding.process_identity().pid != active.pid || binding.generation() != active.generation
         {
             return Err(WorkerUdsError::BindingNotAdmitted);
         }

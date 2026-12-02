@@ -28,17 +28,30 @@ pub struct WorkerProfile {
 }
 
 impl WorkerProfile {
-    pub fn profile_id(&self) -> &str { &self.profile_id }
-    pub fn template_worker_id(&self) -> &str { &self.template_worker_id }
-    pub fn driver_id(&self) -> &str { &self.driver_id }
-    pub fn config_schema(&self) -> &DriverConfigSchema { &self.config_schema }
+    pub fn profile_id(&self) -> &str {
+        &self.profile_id
+    }
+    pub fn template_worker_id(&self) -> &str {
+        &self.template_worker_id
+    }
+    pub fn driver_id(&self) -> &str {
+        &self.driver_id
+    }
+    pub fn config_schema(&self) -> &DriverConfigSchema {
+        &self.config_schema
+    }
 
     pub fn validate_instance(&self, descriptor: &DriverInstanceDescriptor) -> io::Result<()> {
         if descriptor.profile_id != self.profile_id {
-            return Err(permission("DriverInstance profile_id does not match selected trusted profile"));
+            return Err(permission(
+                "DriverInstance profile_id does not match selected trusted profile",
+            ));
         }
-        self.config_schema.validate(descriptor)
-            .map_err(|error| invalid(format!("DriverInstance profile schema rejected config: {error:?}")))
+        self.config_schema.validate(descriptor).map_err(|error| {
+            invalid(format!(
+                "DriverInstance profile schema rejected config: {error:?}"
+            ))
+        })
     }
 }
 
@@ -74,10 +87,14 @@ impl WorkerRegistry {
         &self,
         descriptor: &DriverInstanceDescriptor,
     ) -> io::Result<PreparedWorkerInstance> {
-        let profile = self.profiles.get(&descriptor.profile_id)
+        let profile = self
+            .profiles
+            .get(&descriptor.profile_id)
             .ok_or_else(|| permission("DriverInstance references an unregistered WorkerProfile"))?;
         profile.validate_instance(descriptor)?;
-        let template = self.workers.get(&profile.template_worker_id)
+        let template = self
+            .workers
+            .get(&profile.template_worker_id)
             .ok_or_else(|| invalid("trusted WorkerProfile template disappeared"))?;
         if template.runtime_profile != WorkerRuntimeProfile::NativeC
             || template.spec.expected_identity.driver_id != profile.driver_id
@@ -103,7 +120,8 @@ impl WorkerRegistry {
         spec.initial_config = Some(descriptor.config.clone());
 
         spec.expected_scope.validate().map_err(invalid)?;
-        spec.expected_identity.validate()
+        spec.expected_identity
+            .validate()
             .map_err(|error| invalid(format!("derived WorkerIdentity is invalid: {error:?}")))?;
 
         Ok(PreparedWorkerInstance {
@@ -175,11 +193,16 @@ impl WorkerRegistry {
         if root.get("contract").and_then(|v| v.as_str()) != Some("avic.runtime.worker-registry") {
             return Err(invalid("unsupported Worker registry contract"));
         }
-        let registry_version = root.get("version").and_then(|v| v.as_u64())
+        let registry_version = root
+            .get("version")
+            .and_then(|v| v.as_u64())
             .ok_or_else(|| invalid("Worker registry version must be an unsigned integer"))?;
         match registry_version {
             1 => require_exact_keys(root, &["contract", "version", "worker_root", "workers"])?,
-            2 => require_exact_keys(root, &["contract", "version", "worker_root", "workers", "profiles"])?,
+            2 => require_exact_keys(
+                root,
+                &["contract", "version", "worker_root", "workers", "profiles"],
+            )?,
             _ => return Err(invalid("unsupported Worker registry version")),
         }
         let config_dir = canonical_config
@@ -252,9 +275,7 @@ impl WorkerRegistry {
             if id.trim().is_empty() || workers.contains_key(&id) {
                 return Err(invalid("worker IDs must be non-empty and unique"));
             }
-            let runtime_profile = parse_runtime_profile(
-                &string(item, "runtime_profile", 32)?,
-            )?;
+            let runtime_profile = parse_runtime_profile(&string(item, "runtime_profile", 32)?)?;
             let relative_executable = Path::new(
                 item.get("executable")
                     .and_then(|v| v.as_str())
@@ -450,38 +471,54 @@ impl WorkerRegistry {
 
         let mut profiles = BTreeMap::new();
         if registry_version == 2 {
-            let entries = root.get("profiles").and_then(|value| value.as_array())
+            let entries = root
+                .get("profiles")
+                .and_then(|value| value.as_array())
                 .filter(|items| items.len() <= 256)
                 .ok_or_else(|| invalid("profiles must be an array with at most 256 entries"))?;
             for entry in entries {
-                let item = entry.as_object()
+                let item = entry
+                    .as_object()
                     .ok_or_else(|| invalid("profile entry must be an object"))?;
-                require_exact_keys(item, &[
-                    "profile_id", "template_worker_id", "driver_id",
-                    "config_schema_version", "config_schema",
-                ])?;
+                require_exact_keys(
+                    item,
+                    &[
+                        "profile_id",
+                        "template_worker_id",
+                        "driver_id",
+                        "config_schema_version",
+                        "config_schema",
+                    ],
+                )?;
                 let profile_id = string(item, "profile_id", 128)?;
                 if profile_id.trim().is_empty()
                     || !profile_id.bytes().all(|byte| byte.is_ascii_graphic())
                     || profiles.contains_key(&profile_id)
                 {
-                    return Err(invalid("profile IDs must be non-empty, ASCII graphic and unique"));
+                    return Err(invalid(
+                        "profile IDs must be non-empty, ASCII graphic and unique",
+                    ));
                 }
                 let template_worker_id = string(item, "template_worker_id", 128)?;
-                let template = workers.get(&template_worker_id)
+                let template = workers
+                    .get(&template_worker_id)
                     .ok_or_else(|| invalid("profile references an unknown worker template"))?;
                 if template.runtime_profile != WorkerRuntimeProfile::NativeC {
                     return Err(permission("Worker profile template must be native_c"));
                 }
                 let driver_id = string(item, "driver_id", 128)?;
                 if driver_id != template.spec.expected_identity.driver_id {
-                    return Err(permission("profile driver_id does not match trusted template identity"));
+                    return Err(permission(
+                        "profile driver_id does not match trusted template identity",
+                    ));
                 }
                 let schema_version = number(item, "config_schema_version", u32::MAX as u64)? as u32;
                 if schema_version == 0 {
                     return Err(invalid("config_schema_version must be greater than zero"));
                 }
-                let schema_object = item.get("config_schema").and_then(|value| value.as_object())
+                let schema_object = item
+                    .get("config_schema")
+                    .and_then(|value| value.as_object())
                     .filter(|fields| !fields.is_empty() && fields.len() <= 128)
                     .ok_or_else(|| invalid("config_schema must contain 1..=128 fields"))?;
                 let mut fields = BTreeMap::new();
@@ -497,14 +534,19 @@ impl WorkerRegistry {
                     };
                     fields.insert(name.clone(), kind);
                 }
-                let config_schema = DriverConfigSchema::new(schema_version, fields)
-                    .map_err(|error| invalid(format!("invalid trusted profile schema: {error:?}")))?;
-                profiles.insert(profile_id.clone(), WorkerProfile {
-                    profile_id,
-                    template_worker_id,
-                    driver_id,
-                    config_schema,
-                });
+                let config_schema =
+                    DriverConfigSchema::new(schema_version, fields).map_err(|error| {
+                        invalid(format!("invalid trusted profile schema: {error:?}"))
+                    })?;
+                profiles.insert(
+                    profile_id.clone(),
+                    WorkerProfile {
+                        profile_id,
+                        template_worker_id,
+                        driver_id,
+                        config_schema,
+                    },
+                );
             }
         }
         Ok(Self { workers, profiles })
@@ -614,7 +656,6 @@ fn contains_secret_key(value: &serde_json::Value) -> bool {
         _ => false,
     }
 }
-
 
 fn parse_runtime_profile(value: &str) -> io::Result<WorkerRuntimeProfile> {
     match value {
@@ -928,7 +969,8 @@ mod registry_load_tests {
                 "baud_rate": 19200,
                 "parity": "even"
             }
-        })).unwrap();
+        }))
+        .unwrap();
         profile.validate_instance(&descriptor).unwrap();
         cleanup_fixture(&directory);
     }
@@ -996,7 +1038,8 @@ mod registry_load_tests {
                 "baud_rate": 19200,
                 "parity": "even"
             }
-        })).unwrap();
+        }))
+        .unwrap();
 
         let prepared = registry.prepare_instance(&descriptor).unwrap();
         let template = registry.get("logical-worker-1").unwrap();
@@ -1005,16 +1048,25 @@ mod registry_load_tests {
         assert_eq!(prepared.artifact_generation, 44);
         assert_ne!(prepared.spec.id, template.spec.id);
         assert_eq!(prepared.spec.executable, template.spec.executable);
-        assert_eq!(prepared.spec.expected_executable_sha256, template.spec.expected_executable_sha256);
+        assert_eq!(
+            prepared.spec.expected_executable_sha256,
+            template.spec.expected_executable_sha256
+        );
         assert_eq!(prepared.spec.args, template.spec.args);
         assert_eq!(prepared.spec.restart, template.spec.restart);
         assert_eq!(prepared.spec.expected_scope.installation_id, "install-2");
         assert_eq!(prepared.spec.expected_scope.project_id, "project-2");
         assert_eq!(prepared.spec.expected_scope.station_id, "station-2");
-        assert_eq!(prepared.spec.expected_scope.driver_instance_id, "dynamic-tcp-7");
+        assert_eq!(
+            prepared.spec.expected_scope.driver_instance_id,
+            "dynamic-tcp-7"
+        );
         assert_eq!(prepared.spec.expected_scope.worker_id, prepared.spec.id);
         assert_eq!(prepared.spec.expected_identity.worker_id, prepared.spec.id);
-        assert_eq!(prepared.spec.initial_config.as_ref().unwrap()["endpoint"], "10.10.10.2:502");
+        assert_eq!(
+            prepared.spec.initial_config.as_ref().unwrap()["endpoint"],
+            "10.10.10.2:502"
+        );
 
         let repeated = registry.prepare_instance(&descriptor).unwrap();
         assert_eq!(prepared.spec.id, repeated.spec.id);
@@ -1043,7 +1095,8 @@ mod registry_load_tests {
                 "baud_rate": 19200,
                 "parity": "even"
             }
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(
             registry.prepare_instance(&descriptor).unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
@@ -1054,9 +1107,13 @@ mod registry_load_tests {
     #[cfg(unix)]
     #[test]
     fn host_control_registration_is_durable_and_restart_recovery_quarantines_instance() {
-        use crate::host_control::{HostControlRequest, HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION};
-        use crate::host_generation_ledger::{HostGenerationLedger, LedgerInstanceKey, LedgerInstanceState};
-        use crate::host_instance_table::{HostInstanceTable, HostInstanceState};
+        use crate::host_control::{
+            HostControlRequest, HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION,
+        };
+        use crate::host_generation_ledger::{
+            HostGenerationLedger, LedgerInstanceKey, LedgerInstanceState,
+        };
+        use crate::host_instance_table::{HostInstanceState, HostInstanceTable};
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let (directory, digest, config_path) = fixture_with_profiles();
@@ -1081,45 +1138,79 @@ mod registry_load_tests {
             "request_id":"durable-register-9",
             "operation":"register_driver_instance",
             "payload":{"descriptor":descriptor}
-        })).unwrap();
-        let nonce=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let ledger_path=directory.join(format!("generation-ledger-{nonce}.jsonl"));
-        let key=LedgerInstanceKey {
-            installation_id:"install-1".into(),
-            project_id:"project-1".into(),
-            station_id:"station-1".into(),
-            driver_instance_id:"dynamic-tcp-9".into(),
+        }))
+        .unwrap();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let ledger_path = directory.join(format!("generation-ledger-{nonce}.jsonl"));
+        let key = LedgerInstanceKey {
+            installation_id: "install-1".into(),
+            project_id: "project-1".into(),
+            station_id: "station-1".into(),
+            driver_instance_id: "dynamic-tcp-9".into(),
         };
 
         {
-            let mut ledger=HostGenerationLedger::open(&ledger_path).unwrap();
-            let mut table=HostInstanceTable::new();
-            let mut supervisor=crate::WorkerSupervisor::new();
-            let request=HostControlRequest::parse(&request_bytes).unwrap();
-            let response:serde_json::Value=serde_json::from_slice(
-                &request.dispatch_with_instance_state(&mut supervisor,&registry,&mut table,Some(&mut ledger))
-            ).unwrap();
-            assert_eq!(response["ok"],true);
-            assert_eq!(response["result"]["disposition"],"registered");
-            assert_eq!(response["result"]["artifact_generation"],9);
-            assert_eq!(supervisor.worker_count(),0,"registration must not spawn a process");
-            assert_eq!(table.get("install-1","project-1","station-1","dynamic-tcp-9").unwrap().state,HostInstanceState::Prepared);
-            assert_eq!(ledger.state(&key),Some(LedgerInstanceState::Prepared));
+            let mut ledger = HostGenerationLedger::open(&ledger_path).unwrap();
+            let mut table = HostInstanceTable::new();
+            let mut supervisor = crate::WorkerSupervisor::new();
+            let request = HostControlRequest::parse(&request_bytes).unwrap();
+            let response: serde_json::Value =
+                serde_json::from_slice(&request.dispatch_with_instance_state(
+                    &mut supervisor,
+                    &registry,
+                    &mut table,
+                    Some(&mut ledger),
+                ))
+                .unwrap();
+            assert_eq!(response["ok"], true);
+            assert_eq!(response["result"]["disposition"], "registered");
+            assert_eq!(response["result"]["artifact_generation"], 9);
+            assert_eq!(
+                supervisor.worker_count(),
+                0,
+                "registration must not spawn a process"
+            );
+            assert_eq!(
+                table
+                    .get("install-1", "project-1", "station-1", "dynamic-tcp-9")
+                    .unwrap()
+                    .state,
+                HostInstanceState::Prepared
+            );
+            assert_eq!(ledger.state(&key), Some(LedgerInstanceState::Prepared));
         }
 
         {
-            let mut ledger=HostGenerationLedger::open(&ledger_path).unwrap();
-            let mut table=HostInstanceTable::new();
-            let mut supervisor=crate::WorkerSupervisor::new();
-            let request=HostControlRequest::parse(&request_bytes).unwrap();
-            let response:serde_json::Value=serde_json::from_slice(
-                &request.dispatch_with_instance_state(&mut supervisor,&registry,&mut table,Some(&mut ledger))
-            ).unwrap();
-            assert_eq!(response["ok"],true);
-            assert_eq!(response["result"]["disposition"],"idempotent_replay");
-            assert_eq!(table.get("install-1","project-1","station-1","dynamic-tcp-9").unwrap().state,HostInstanceState::Quarantined);
-            assert_eq!(ledger.state(&key),Some(LedgerInstanceState::Quarantined));
-            assert_eq!(supervisor.worker_count(),0,"recovery must not assume the old process is alive");
+            let mut ledger = HostGenerationLedger::open(&ledger_path).unwrap();
+            let mut table = HostInstanceTable::new();
+            let mut supervisor = crate::WorkerSupervisor::new();
+            let request = HostControlRequest::parse(&request_bytes).unwrap();
+            let response: serde_json::Value =
+                serde_json::from_slice(&request.dispatch_with_instance_state(
+                    &mut supervisor,
+                    &registry,
+                    &mut table,
+                    Some(&mut ledger),
+                ))
+                .unwrap();
+            assert_eq!(response["ok"], true);
+            assert_eq!(response["result"]["disposition"], "idempotent_replay");
+            assert_eq!(
+                table
+                    .get("install-1", "project-1", "station-1", "dynamic-tcp-9")
+                    .unwrap()
+                    .state,
+                HostInstanceState::Quarantined
+            );
+            assert_eq!(ledger.state(&key), Some(LedgerInstanceState::Quarantined));
+            assert_eq!(
+                supervisor.worker_count(),
+                0,
+                "recovery must not assume the old process is alive"
+            );
         }
         cleanup_fixture(&directory);
     }
@@ -1152,5 +1243,4 @@ mod registry_load_tests {
         assert!(profile.validate_instance(&descriptor).is_err());
         cleanup_fixture(&directory);
     }
-
 }
