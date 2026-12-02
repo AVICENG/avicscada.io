@@ -54,3 +54,24 @@
 - выполнить Linux + Windows exact-HEAD build/CTest, sanitizers и аппаратную RS-485 приёмку.
 
 До прохождения этих этапов тесты и Worker не имеют статуса ACCEPTED.
+
+
+## Дополнительная проверка CTest source list (DEV431)
+
+Повторно сверены все пути из секции `BUILD_TESTING` в фактическом `CMakeLists.txt` с содержимым `tests/`. В каталоге присутствуют только два файла:
+- `tests/test_mstp_mac_tx_cycle.c`
+- `tests/test_mstp_rx_fsm_bridge.c`
+
+При этом CMake дополнительно ссылается на отсутствующие тестовые исходники:
+- `tests/test_mstp_config.c`
+- `tests/test_mstp_frame.c`
+- `tests/test_mstp_rx_parser.c`
+- `tests/test_mstp_mac.c`
+- `tests/test_mstp_fsm.c`
+- `tests/test_mstp_tx_action.c`
+
+Таким образом, проблема шире отсутствующего `src/`: текущая конфигурация CMake также не может сформировать заявленные test targets. Наличие двух regression-файлов не компенсирует отсутствующие production headers, library sources и остальные тесты. Исполнение CMake/CTest в этой среде не заявляется; вывод основан на сверке путей CMake с фактическим деревом GitHub.
+
+## Уточнённый блокирующий критерий
+
+До снятия блокера должны существовать и быть проверены **все** source/header/test paths, перечисленные в CMake. Запрещено временно удалять targets из CMake только ради зелёной конфигурации: это скроет отсутствующую реализацию и уменьшит регрессионное покрытие. После восстановления дерева требуется clean configure/build/CTest на Linux и Windows exact HEAD, затем ASan/UBSan и аппаратная RS-485 приёмка.
