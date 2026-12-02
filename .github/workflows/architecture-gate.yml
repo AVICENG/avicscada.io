@@ -107,6 +107,12 @@ jobs:
               "rejects_profile_template_driver_mismatch_and_unknown_template",
               "rejects_duplicate_profile_ids_and_secret_schema_fields",
               "rejects_instance_descriptor_for_another_profile_or_wrong_schema",
+              "pub struct PreparedWorkerInstance",
+              "pub fn prepare_instance(",
+              "artifact_generation: descriptor.generation",
+              "fn instance_worker_uuid(",
+              "prepares_dynamic_worker_from_trusted_template_and_separates_generations",
+              "rejects_unregistered_profile_before_preparing_any_worker",
           ]:
               if marker not in worker_registry:
                   print(f"Trusted Worker Profile registry is missing required marker: {marker}")
@@ -114,6 +120,8 @@ jobs:
           for marker in [
               "SPECIFIED / DESCRIPTOR PARSER + TRUSTED PROFILE REGISTRY IMPLEMENTED / DYNAMIC HOST REGISTRATION NOT IMPLEMENTED",
               "DEV404 — Immutable Worker Profile в service-pinned registry",
+              "DEV405 — Host-side PreparedWorkerInstance и разделение Generation",
+              "Host-side trusted preparation + Generation separation",
               "Worker Registry version 2",
               "does not create a dynamic WorkerSpec",
               "Immutable Worker Profile",
