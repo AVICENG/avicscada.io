@@ -315,11 +315,15 @@ static void reject_handler(BACNET_ADDRESS *src,uint8_t invoke,uint8_t reason) {
     if(src && address_match(&read_target,src)&&invoke==read_invoke_id){read_reject_reason=reason;read_state=-4;}
 }
 static int start_stack(worker_t *w) {
-    char port[16]; snprintf(port,sizeof(port),"%u",w->local_port);
+    char local_port[16], broadcast_port[16];
+    snprintf(local_port, sizeof(local_port), "%u", w->local_port);
+    snprintf(broadcast_port, sizeof(broadcast_port), "%u", w->port);
 #ifdef _WIN32
-    if(_putenv_s("BACNET_IP_PORT",port)!=0)return 0;
+    if (_putenv_s("BACNET_IP_PORT", local_port) != 0 ||
+        _putenv_s("BACNET_IP_BROADCAST_PORT", broadcast_port) != 0) return 0;
 #else
-    if(setenv("BACNET_IP_PORT",port,1)!=0)return 0;
+    if (setenv("BACNET_IP_PORT", local_port, 1) != 0 ||
+        setenv("BACNET_IP_BROADCAST_PORT", broadcast_port, 1) != 0) return 0;
 #endif
     Device_Set_Object_Instance_Number(BACNET_MAX_INSTANCE); Device_Init(NULL); address_init();
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_AM,discovery_i_am_handler);
