@@ -44,7 +44,10 @@ fn wait_until_running(supervisor: &mut WorkerSupervisor) {
     let startup_deadline = Instant::now() + Duration::from_secs(5);
     loop {
         supervisor.watchdog_tick();
-        if supervisor.status("11111111-2222-4333-8444-555555555555").unwrap().state
+        if supervisor
+            .status("11111111-2222-4333-8444-555555555555")
+            .unwrap()
+            .state
             == WorkerState::Running
         {
             return;
@@ -87,19 +90,18 @@ fn production_worker_stop_v1_ack_is_correlated_identity_bound_and_reaped() {
         .unwrap();
 
     let stop_started = Instant::now();
-    let stopped = supervisor
-        .stop(&worker_id)
-        .unwrap();
-    assert!(stop_started.elapsed() >= Duration::from_millis(50),
-        "Supervisor must wait for delayed EOF-triggered process exit");
-    assert!(stop_started.elapsed() < Duration::from_secs(2),
-        "STOP v1 reap must remain bounded");
+    let stopped = supervisor.stop(&worker_id).unwrap();
+    assert!(
+        stop_started.elapsed() >= Duration::from_millis(50),
+        "Supervisor must wait for delayed EOF-triggered process exit"
+    );
+    assert!(
+        stop_started.elapsed() < Duration::from_secs(2),
+        "STOP v1 reap must remain bounded"
+    );
     assert_eq!(stopped.state, WorkerState::Stopped);
     assert_eq!(
-        supervisor
-            .status(&worker_id)
-            .unwrap()
-            .state,
+        supervisor.status(&worker_id).unwrap().state,
         WorkerState::Stopped
     );
 }

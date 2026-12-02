@@ -5,13 +5,11 @@
 //! Protocol IPC remains an explicit, separately versioned contract.
 
 pub mod control_protocol;
+pub mod control_sync;
 pub mod critical_event_journal;
 pub mod critical_event_store;
-pub mod control_sync;
 pub mod driver_admission;
 pub mod driver_instance;
-pub mod host_instance_table;
-pub mod host_generation_ledger;
 mod epoch;
 pub mod host_control;
 #[cfg(windows)]
@@ -20,6 +18,8 @@ pub mod host_control_runtime;
 pub mod host_control_transport;
 #[cfg(target_os = "linux")]
 pub mod host_control_uds;
+pub mod host_generation_ledger;
+pub mod host_instance_table;
 pub mod ipc;
 pub mod lifecycle;
 pub mod point_class_registry;
@@ -50,14 +50,14 @@ pub mod worker_session;
 pub mod worker_stop;
 #[cfg(target_os = "linux")]
 pub mod worker_uds;
+use crate::control_sync::ProcessIdentity;
+use crate::worker_stop::{validate_stop_ack, StopAckExpectation};
 use epoch::SupervisorEpochLock;
 use ipc::{IpcEnvelope, WorkerScope};
 use lifecycle::{
     transition_allowed, WorkerGeneration, WorkerIdentity, WorkerLifecycleState, WorkerReady,
 };
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
-use crate::control_sync::ProcessIdentity;
-use crate::worker_stop::{validate_stop_ack, StopAckExpectation};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
@@ -485,9 +485,10 @@ impl ManagedWorker {
 
         let is_stop_ack = envelope.kind == "stop_ack";
         if is_stop_ack {
-            let expected = self.pending_stop_ack.as_ref().ok_or_else(|| {
-                SupervisorError::Ipc("unsolicited STOP v1 ACK".to_owned())
-            })?;
+            let expected = self
+                .pending_stop_ack
+                .as_ref()
+                .ok_or_else(|| SupervisorError::Ipc("unsolicited STOP v1 ACK".to_owned()))?;
             validate_stop_ack(&envelope, expected)
                 .map_err(|error| SupervisorError::Ipc(error.to_string()))?;
         } else {
@@ -499,7 +500,8 @@ impl ManagedWorker {
 
             match self.startup_phase {
                 StartupPhase::AwaitInitialize => {
-                    if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref() {
+                    if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref()
+                    {
                         return Err(SupervisorError::HandshakeRejected(
                             "initialize response correlation mismatch".to_owned(),
                         ));
@@ -1773,9 +1775,10 @@ impl WorkerSupervisor {
                 .child
                 .process_identity()
                 .map_err(SupervisorError::Stop)?;
-            let sequence = worker.outbound_sequence.checked_add(1).ok_or_else(|| {
-                SupervisorError::Ipc("Worker STOP sequence exhausted".to_owned())
-            })?;
+            let sequence = worker
+                .outbound_sequence
+                .checked_add(1)
+                .ok_or_else(|| SupervisorError::Ipc("Worker STOP sequence exhausted".to_owned()))?;
             let message_id = deterministic_uuid(&format!(
                 "stop-request:{}:{}:{}",
                 worker.spec.id,
@@ -1836,7 +1839,9 @@ impl WorkerSupervisor {
                 if let Some(worker) = self.workers.get_mut(id) {
                     let _ = worker.quarantine();
                 }
-                return Err(SupervisorError::Ipc(format!("STOP v1 write failed: {error}")));
+                return Err(SupervisorError::Ipc(format!(
+                    "STOP v1 write failed: {error}"
+                )));
             }
             Err(RecvTimeoutError::Timeout) => {
                 let _ = receipt
@@ -1891,9 +1896,12 @@ impl WorkerSupervisor {
                     continue;
                 }
                 if envelope.kind != "stop_ack"
-                    && envelope.correlation_id.as_ref().is_some_and(|correlation_id| {
-                        pre_stop_correlations.contains(correlation_id)
-                    })
+                    && envelope
+                        .correlation_id
+                        .as_ref()
+                        .is_some_and(|correlation_id| {
+                            pre_stop_correlations.contains(correlation_id)
+                        })
                 {
                     // This is a response to an operation accepted before STOP.
                     // It was already scope/Generation/correlation validated by
@@ -1955,15 +1963,17 @@ impl WorkerSupervisor {
                 let _ = worker.quarantine();
                 return Err(SupervisorError::DeadlineExceeded);
             }
-            if let Err(error) = worker.dispatch_inbound(Some(
-                (drain_deadline - now).min(Duration::from_millis(25)),
-            )) {
+            if let Err(error) =
+                worker.dispatch_inbound(Some((drain_deadline - now).min(Duration::from_millis(25))))
+            {
                 let _ = worker.quarantine();
                 return Err(error);
             }
             if let Some(extra_frame) = worker.take_dispatched_frame() {
                 let extra = IpcEnvelope::parse(&extra_frame).map_err(|error| {
-                    SupervisorError::Ipc(format!("invalid trailing frame after STOP v1 ACK: {error}"))
+                    SupervisorError::Ipc(format!(
+                        "invalid trailing frame after STOP v1 ACK: {error}"
+                    ))
                 });
                 match extra {
                     Ok(envelope) if validate_stop_ack(&envelope, &expectation).is_ok() => {
@@ -2259,10 +2269,7 @@ impl WorkerSupervisor {
     /// Return the process identity measured from the retained OS process
     /// handle/kernel record. This value is the only permitted source for the
     /// authenticated Station Runtime WorkerReady control frame.
-    pub fn runtime_process_identity(
-        &self,
-        id: &str,
-    ) -> Result<ProcessIdentity, SupervisorError> {
+    pub fn runtime_process_identity(&self, id: &str) -> Result<ProcessIdentity, SupervisorError> {
         let worker = self
             .workers
             .get(id)
@@ -2272,7 +2279,10 @@ impl WorkerSupervisor {
                 "process identity is available only after Worker READY".to_owned(),
             ));
         }
-        let identity = worker.child.process_identity().map_err(SupervisorError::Wait)?;
+        let identity = worker
+            .child
+            .process_identity()
+            .map_err(SupervisorError::Wait)?;
         if identity.pid != worker.child.id()
             || !identity
                 .executable_sha256
@@ -3299,7 +3309,8 @@ mod tests {
         assert_eq!(observations, 3);
 
         let started = Instant::now();
-        let result = WorkerSupervisor::wait_for_process_exit(Duration::from_millis(25), || Ok(false));
+        let result =
+            WorkerSupervisor::wait_for_process_exit(Duration::from_millis(25), || Ok(false));
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(1));
     }
