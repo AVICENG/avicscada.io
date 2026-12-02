@@ -492,106 +492,106 @@ impl ManagedWorker {
             }
 
             match self.startup_phase {
-            StartupPhase::AwaitInitialize => {
-                if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref() {
-                    return Err(SupervisorError::HandshakeRejected(
-                        "initialize response correlation mismatch".to_owned(),
-                    ));
-                }
-                match envelope.kind.as_str() {
-                    // Legacy initialized is accepted only for unregistered
-                    // compatibility/test Workers. Production registry entries
-                    // must prove their catalog identity through READY v1.
-                    "initialized" if self.spec.initial_config.is_none() => {
-                        let protocol = envelope
-                            .payload
-                            .get("protocol")
-                            .and_then(serde_json::Value::as_str);
-                        let version = envelope
-                            .payload
-                            .get("version")
-                            .and_then(serde_json::Value::as_u64);
-                        if protocol != Some("avic.driver.ipc") || version != Some(1) {
-                            return Err(SupervisorError::HandshakeRejected(
-                                "initialized response contract/version mismatch".to_owned(),
-                            ));
-                        }
-                    }
-                    "initialized" => {
+                StartupPhase::AwaitInitialize => {
+                    if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref() {
                         return Err(SupervisorError::HandshakeRejected(
-                            "registered Worker attempted to downgrade from READY handshake"
-                                .to_owned(),
+                            "initialize response correlation mismatch".to_owned(),
                         ));
                     }
-                    // New workers may additionally attest their complete runtime identity.
-                    "ready" => {
-                        let ready = WorkerReady::parse(&envelope.payload).map_err(|error| {
-                            SupervisorError::HandshakeRejected(format!("{error:?}"))
-                        })?;
-                        self.spec
-                            .expected_identity
-                            .verify_ready(&envelope.worker_id, &ready)
-                            .map_err(|error| {
+                    match envelope.kind.as_str() {
+                        // Legacy initialized is accepted only for unregistered
+                        // compatibility/test Workers. Production registry entries
+                        // must prove their catalog identity through READY v1.
+                        "initialized" if self.spec.initial_config.is_none() => {
+                            let protocol = envelope
+                                .payload
+                                .get("protocol")
+                                .and_then(serde_json::Value::as_str);
+                            let version = envelope
+                                .payload
+                                .get("version")
+                                .and_then(serde_json::Value::as_u64);
+                            if protocol != Some("avic.driver.ipc") || version != Some(1) {
+                                return Err(SupervisorError::HandshakeRejected(
+                                    "initialized response contract/version mismatch".to_owned(),
+                                ));
+                            }
+                        }
+                        "initialized" => {
+                            return Err(SupervisorError::HandshakeRejected(
+                                "registered Worker attempted to downgrade from READY handshake"
+                                    .to_owned(),
+                            ));
+                        }
+                        // New workers may additionally attest their complete runtime identity.
+                        "ready" => {
+                            let ready = WorkerReady::parse(&envelope.payload).map_err(|error| {
                                 SupervisorError::HandshakeRejected(format!("{error:?}"))
                             })?;
+                            self.spec
+                                .expected_identity
+                                .verify_ready(&envelope.worker_id, &ready)
+                                .map_err(|error| {
+                                    SupervisorError::HandshakeRejected(format!("{error:?}"))
+                                })?;
+                        }
+                        _ => {
+                            return Err(SupervisorError::HandshakeRejected(
+                                "Worker did not acknowledge initialize".to_owned(),
+                            ))
+                        }
                     }
-                    _ => {
+                    if self.lifecycle_state == WorkerLifecycleState::Starting
+                        || self.lifecycle_state == WorkerLifecycleState::Recovering
+                    {
+                        self.transition_to(WorkerLifecycleState::Ready)?;
+                    }
+                    self.startup_phase = StartupPhase::NeedConfigure;
+                    self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
+                }
+                StartupPhase::AwaitConfigure => {
+                    if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref()
+                        || envelope.kind != "configured"
+                    {
                         return Err(SupervisorError::HandshakeRejected(
-                            "Worker did not acknowledge initialize".to_owned(),
-                        ))
+                            "Worker did not acknowledge configure".to_owned(),
+                        ));
+                    }
+                    self.startup_phase = StartupPhase::NeedStart;
+                    self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
+                }
+                StartupPhase::AwaitStart => {
+                    if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref()
+                        || envelope.kind != "status"
+                        || envelope
+                            .payload
+                            .get("state")
+                            .and_then(serde_json::Value::as_str)
+                            != Some("RUNNING")
+                    {
+                        return Err(SupervisorError::HandshakeRejected(
+                            "Worker did not confirm RUNNING after start".to_owned(),
+                        ));
+                    }
+                    self.started = true;
+                    self.startup_phase = StartupPhase::Complete;
+                    self.startup_deadline = None;
+                    self.next_heartbeat_at = Some(Instant::now() + DEFAULT_HEARTBEAT_INTERVAL);
+                }
+                StartupPhase::NeedInitialize
+                | StartupPhase::NeedConfigure
+                | StartupPhase::NeedStart => {
+                    return Err(SupervisorError::HandshakeRejected(
+                        "Worker sent an unsolicited message during startup transition".to_owned(),
+                    ));
+                }
+                StartupPhase::Complete => {
+                    if envelope.kind == "ready" {
+                        return Err(SupervisorError::HandshakeRejected(
+                            "duplicate or unsolicited READY message".to_owned(),
+                        ));
                     }
                 }
-                if self.lifecycle_state == WorkerLifecycleState::Starting
-                    || self.lifecycle_state == WorkerLifecycleState::Recovering
-                {
-                    self.transition_to(WorkerLifecycleState::Ready)?;
-                }
-                self.startup_phase = StartupPhase::NeedConfigure;
-                self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
-            }
-            StartupPhase::AwaitConfigure => {
-                if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref()
-                    || envelope.kind != "configured"
-                {
-                    return Err(SupervisorError::HandshakeRejected(
-                        "Worker did not acknowledge configure".to_owned(),
-                    ));
-                }
-                self.startup_phase = StartupPhase::NeedStart;
-                self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
-            }
-            StartupPhase::AwaitStart => {
-                if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref()
-                    || envelope.kind != "status"
-                    || envelope
-                        .payload
-                        .get("state")
-                        .and_then(serde_json::Value::as_str)
-                        != Some("RUNNING")
-                {
-                    return Err(SupervisorError::HandshakeRejected(
-                        "Worker did not confirm RUNNING after start".to_owned(),
-                    ));
-                }
-                self.started = true;
-                self.startup_phase = StartupPhase::Complete;
-                self.startup_deadline = None;
-                self.next_heartbeat_at = Some(Instant::now() + DEFAULT_HEARTBEAT_INTERVAL);
-            }
-            StartupPhase::NeedInitialize
-            | StartupPhase::NeedConfigure
-            | StartupPhase::NeedStart => {
-                return Err(SupervisorError::HandshakeRejected(
-                    "Worker sent an unsolicited message during startup transition".to_owned(),
-                ));
-            }
-            StartupPhase::Complete => {
-                if envelope.kind == "ready" {
-                    return Err(SupervisorError::HandshakeRejected(
-                        "duplicate or unsolicited READY message".to_owned(),
-                    ));
-                }
-            }
             }
         }
 
