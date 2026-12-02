@@ -701,7 +701,7 @@ jobs:
                   "fn cleanup_until(",
                   "startup_cleanup_failure_retains_process_and_containment",
                   "startup_quarantine_blocks_worker_id_reuse",
-                  "restart_identity_failure_retains_quarantined_spawn",
+                  "restart_identity_capture_failure_retains_quarantined_spawn",
                   "started.elapsed() >= DEFAULT_STOP_GRACE",
               ],
               "worker_stop.rs": [
