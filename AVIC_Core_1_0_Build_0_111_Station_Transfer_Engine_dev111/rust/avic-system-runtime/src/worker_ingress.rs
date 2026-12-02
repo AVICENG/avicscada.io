@@ -263,7 +263,7 @@ impl WorkerIngressHub {
             if !valid_point_id(&point_id) || !allowlist.insert(point_id) {
                 return Err(WorkerIngressError::InvalidPointAllowlist);
             }
-            if allowlist.len() > 65_536 {
+            if allowlist.len() > 4_096 {
                 return Err(WorkerIngressError::InvalidPointAllowlist);
             }
         }
