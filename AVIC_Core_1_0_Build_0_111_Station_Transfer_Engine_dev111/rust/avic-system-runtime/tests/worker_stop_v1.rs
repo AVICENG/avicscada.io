@@ -128,7 +128,9 @@ fn production_worker_duplicate_stop_ack_is_quarantined() {
     let result = supervisor.stop("11111111-2222-4333-8444-555555555555");
     assert!(result.is_err(), "duplicate STOP ACK must not be accepted");
     assert_eq!(
-        supervisor.lifecycle_state("11111111-2222-4333-8444-555555555555").unwrap(),
+        supervisor
+            .lifecycle_state("11111111-2222-4333-8444-555555555555")
+            .unwrap(),
         avic_system_runtime::lifecycle::WorkerLifecycleState::Quarantined
     );
 }
