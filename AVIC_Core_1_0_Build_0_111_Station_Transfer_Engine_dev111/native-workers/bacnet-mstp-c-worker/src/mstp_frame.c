@@ -43,11 +43,14 @@ static int frame_type_has_no_data(uint8_t type)
         type == (uint8_t)AVIC_MSTP_FRAME_REPLY_POSTPONED;
 }
 
-static avic_mstp_frame_status validate_fields(uint8_t type, uint8_t source,
-                                               uint16_t length, const uint8_t *data)
+static avic_mstp_frame_status validate_fields(uint8_t type, uint8_t destination,
+                                               uint8_t source, uint16_t length,
+                                               const uint8_t *data)
 {
     if (!frame_type_valid(type)) return AVIC_MSTP_FRAME_INVALID_TYPE;
-    if (source == 0xFFu) return AVIC_MSTP_FRAME_INVALID_SOURCE;
+    if (source > 127u) return AVIC_MSTP_FRAME_INVALID_SOURCE;
+    if (destination > 127u && destination != 0xFFu)
+        return AVIC_MSTP_FRAME_INVALID_DESTINATION;
     if (length > AVIC_MSTP_MAX_DATA_LENGTH || (length > 0u && !data) ||
         (frame_type_has_no_data(type) && length != 0u) ||
         ((type == (uint8_t)AVIC_MSTP_FRAME_DATA_EXPECTING_REPLY ||
@@ -66,7 +69,8 @@ avic_mstp_frame_status avic_mstp_frame_encode(
     if (!frame || !output || !output_length) return AVIC_MSTP_FRAME_NULL_ARGUMENT;
     *output_length = 0u;
     avic_mstp_frame_status status = validate_fields(
-        (uint8_t)frame->type, frame->source, frame->data_length, frame->data);
+        (uint8_t)frame->type, frame->destination, frame->source,
+        frame->data_length, frame->data);
     if (status != AVIC_MSTP_FRAME_OK) return status;
 
     size_t required = AVIC_MSTP_HEADER_LENGTH + frame->data_length;
@@ -103,7 +107,9 @@ avic_mstp_frame_status avic_mstp_frame_decode(
     if (input[0] != AVIC_MSTP_PREAMBLE_FIRST ||
         input[1] != AVIC_MSTP_PREAMBLE_SECOND) return AVIC_MSTP_FRAME_BAD_PREAMBLE;
     if (!frame_type_valid(input[2])) return AVIC_MSTP_FRAME_INVALID_TYPE;
-    if (input[4] == 0xFFu) return AVIC_MSTP_FRAME_INVALID_SOURCE;
+    if (input[4] > 127u) return AVIC_MSTP_FRAME_INVALID_SOURCE;
+    if (input[3] > 127u && input[3] != 0xFFu)
+        return AVIC_MSTP_FRAME_INVALID_DESTINATION;
     if (header_crc(input + 2u, 5u) != input[7]) return AVIC_MSTP_FRAME_BAD_HEADER_CRC;
 
     uint16_t length = (uint16_t)(((uint16_t)input[5] << 8u) | input[6]);
@@ -145,6 +151,7 @@ const char *avic_mstp_frame_status_string(avic_mstp_frame_status status)
     case AVIC_MSTP_FRAME_NULL_ARGUMENT: return "null_argument";
     case AVIC_MSTP_FRAME_INVALID_TYPE: return "invalid_type";
     case AVIC_MSTP_FRAME_INVALID_SOURCE: return "invalid_source";
+    case AVIC_MSTP_FRAME_INVALID_DESTINATION: return "invalid_destination";
     case AVIC_MSTP_FRAME_INVALID_LENGTH: return "invalid_length";
     case AVIC_MSTP_FRAME_BUFFER_TOO_SMALL: return "buffer_too_small";
     case AVIC_MSTP_FRAME_TRUNCATED: return "truncated";
