@@ -652,7 +652,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
-            SessionTransport::LinuxUds,
+            crate::session_auth::SessionTransport::LinuxUds,
         )
         .unwrap();
         let verified = verify_supervisor_proof(
@@ -661,7 +661,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
-            SessionTransport::LinuxUds,
+            crate::session_auth::SessionTransport::LinuxUds,
             &proof,
         )
         .unwrap();
