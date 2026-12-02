@@ -627,6 +627,35 @@ mod tests {
     }
 
     #[test]
+    fn production_host_opens_driver_instance_ledger_before_ready() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let state_dir = std::env::temp_dir().join(format!(
+            "avic-runtime-host-ledger-{}-{nonce}",
+            std::process::id()
+        ));
+        let signal = Arc::new(AtomicBool::new(false));
+        let runtime = HostControlRuntime::start_production(
+            &state_dir,
+            WorkerRegistry::empty(),
+            signal,
+        )
+        .unwrap();
+
+        assert!(
+            state_dir.join("driver-instance-generations.jsonl").is_file(),
+            "Host must durably initialize the DriverInstance generation ledger before readiness"
+        );
+
+        runtime.shutdown().unwrap();
+        fs::remove_dir_all(state_dir).unwrap();
+    }
+
+    #[test]
     fn supervisor_initialization_failure_is_returned_to_caller() {
         let result =
             HostControlRuntime::start(|| Err(std::io::Error::other("test initialization failure")));
