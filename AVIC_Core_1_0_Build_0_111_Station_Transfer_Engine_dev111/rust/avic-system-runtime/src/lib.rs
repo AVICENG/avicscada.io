@@ -2371,9 +2371,9 @@ impl WorkerSupervisor {
         id: &str,
         manager: &mut crate::worker_uds::WorkerUdsEndpointManager,
     ) -> Result<WorkerStatus, SupervisorError> {
-        let status = self.stop(id)?;
+        // Fence the telemetry endpoint before requesting process shutdown.
         manager.deactivate(id);
-        Ok(status)
+        self.stop(id)
     }
 
     /// Restart an exited Worker only after removing the previous process endpoint.
@@ -2393,9 +2393,9 @@ impl WorkerSupervisor {
         &mut self,
         manager: &mut crate::worker_uds::WorkerUdsEndpointManager,
     ) -> Vec<(String, Result<(), SupervisorError>)> {
-        let results = self.stop_all();
+        // Close admission for every Worker before beginning any STOP handshake.
         manager.deactivate_all();
-        results
+        self.stop_all()
     }
 
     /// Run the normal watchdog cycle and reconcile Windows Named Pipe
