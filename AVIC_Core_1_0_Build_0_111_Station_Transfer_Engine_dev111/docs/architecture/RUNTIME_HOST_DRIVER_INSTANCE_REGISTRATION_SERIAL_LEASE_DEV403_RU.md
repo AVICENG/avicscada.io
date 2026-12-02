@@ -238,3 +238,30 @@ PR #124 остаётся Draft. Для HEAD `bd7f8574a2ecc544ba5b0a49eb7ca2be2b5
 ### Следующая реализация
 
 Следующий кодовый этап — Host-owned Dynamic Instance Table внутри существующего dispatcher owner-thread. До включения Host Control mutations должны быть реализованы durable generation/idempotency semantics и восстановление состояния после epoch change. Не добавлять динамические start/stop команды поверх одной лишь in-memory map. После этого — platform-specific Rust Serial Lease и транзакционный lifecycle.
+
+---
+
+## DEV406 — Host-owned Instance Table и защита Artifact Generation
+
+**Изменения кода:** `ce4f13f3485e34a9146a011d7f7b1c670d3968f5`, `9884792ba7693f583c69fcef29e3c7e396e75a23`, `0af6b2d3a73fc5e2779a1707ae6b896452027dfd`.
+
+### Реализовано в исходниках
+
+- Добавлен отдельный `host_instance_table.rs`; таблица индексирует экземпляр по `(installation_id, station_id, driver_instance_id)`. Project ID остаётся частью descriptor digest и scope, поэтому его подмена не превращается в другой экземпляр с тем же ключом.
+- Публичная операция регистрации принимает только `DriverInstanceDescriptor` и trusted `WorkerRegistry`; executable, args, digest, capabilities и restart policy от вызывающей стороны не принимаются.
+- Exact replay одного descriptor и Artifact Generation возвращает тот же Worker ID как `IdempotentReplay`.
+- Тот же Generation с изменённым содержимым descriptor отклоняется как `SameGenerationConflict`; меньший Generation — `StaleGeneration`.
+- Более высокий Generation не заменяет текущую запись, пока предыдущая не переведена в `Stopped`.
+- `Quarantined` нельзя unregister; unregister разрешён только после `Stopped`. После unregister сохраняется high-water Generation tombstone, поэтому старый descriptor не может воскресить экземпляр.
+- Мутации таблицы требуют `&mut self`; нормативный контракт — вызовы только из единственного Host Control owner-thread. Отдельная shared mutable ссылка между клиентскими потоками не предоставляется.
+- Добавлены unit tests для exact replay, same-generation conflict, stale Generation, блокировки следующего Generation до STOPPED, quarantine/unregister и tombstone.
+
+### Ограничения и запреты
+
+- Это **in-memory table**, не durable ledger. После аварийного перезапуска Host таблица сама по себе не восстанавливается и не доказывает отсутствие replay. До durable journal/snapshot + fsync/atomic replace + recovery validation нельзя включать production registration.
+- Таблица пока не подключена к `HostControlRuntime` dispatcher и не добавляет Host Control register/start/stop/unregister API. DEV406 — изолированный Host-side state machine, не live process registration.
+- Переход в `Stopped` пока является внутренним состоянием таблицы; его нельзя вызывать на основании одного STOP ACK. Интеграция обязана подтверждать EOF, OS process identity и bounded reap прежде, чем освобождать instance/serial ownership.
+- Нет Serial Lease, durable idempotency request journal, crash recovery, generation CAS через рестарт, Windows/Linux exact-HEAD CI и аппаратной приёмки.
+- Unit tests в исходнике добавлены, но до выполнения exact-HEAD CI их статус — **NOT RUN / NOT VERIFIED**.
+
+**Статус DEV406:** IMPLEMENTED (in-memory Host instance state machine + replay/generation guards) / EXACT-HEAD CI PENDING / NOT ACCEPTED. PR #124 остаётся Draft.
