@@ -121,11 +121,19 @@ fn read_u16(bytes: &[u8], offset: usize) -> u16 {
 }
 
 fn read_u32(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_be_bytes(bytes[offset..offset + 4].try_into().expect("fixed u32 field"))
+    u32::from_be_bytes(
+        bytes[offset..offset + 4]
+            .try_into()
+            .expect("fixed u32 field"),
+    )
 }
 
 fn read_u64(bytes: &[u8], offset: usize) -> u64 {
-    u64::from_be_bytes(bytes[offset..offset + 8].try_into().expect("fixed u64 field"))
+    u64::from_be_bytes(
+        bytes[offset..offset + 8]
+            .try_into()
+            .expect("fixed u64 field"),
+    )
 }
 
 fn digest(bytes: &[u8]) -> [u8; CRITICAL_EVENT_DIGEST_SIZE] {
@@ -165,12 +173,42 @@ fn validate_record(record: &CriticalEventBatchRecord) -> Result<(), CriticalEven
         return Err(CriticalEventCodecError::InvalidBatchId);
     }
     for (name, value, max, worker_style) in [
-        ("station_id", record.station_id.as_str(), CRITICAL_EVENT_MAX_ID_BYTES, false),
-        ("artifact_id", record.artifact_id.as_str(), CRITICAL_EVENT_MAX_ID_BYTES, false),
-        ("worker_id", record.worker_id.as_str(), CRITICAL_EVENT_MAX_WORKER_ID_BYTES, true),
-        ("session_id", record.session_id.as_str(), CRITICAL_EVENT_MAX_SESSION_ID_BYTES, true),
-        ("source_id", record.source_id.as_str(), CRITICAL_EVENT_MAX_ID_BYTES, false),
-        ("source_profile_id", record.source_profile_id.as_str(), CRITICAL_EVENT_MAX_ID_BYTES, false),
+        (
+            "station_id",
+            record.station_id.as_str(),
+            CRITICAL_EVENT_MAX_ID_BYTES,
+            false,
+        ),
+        (
+            "artifact_id",
+            record.artifact_id.as_str(),
+            CRITICAL_EVENT_MAX_ID_BYTES,
+            false,
+        ),
+        (
+            "worker_id",
+            record.worker_id.as_str(),
+            CRITICAL_EVENT_MAX_WORKER_ID_BYTES,
+            true,
+        ),
+        (
+            "session_id",
+            record.session_id.as_str(),
+            CRITICAL_EVENT_MAX_SESSION_ID_BYTES,
+            true,
+        ),
+        (
+            "source_id",
+            record.source_id.as_str(),
+            CRITICAL_EVENT_MAX_ID_BYTES,
+            false,
+        ),
+        (
+            "source_profile_id",
+            record.source_profile_id.as_str(),
+            CRITICAL_EVENT_MAX_ID_BYTES,
+            false,
+        ),
     ] {
         let valid = if worker_style {
             valid_worker_id(value, max)
@@ -194,7 +232,9 @@ fn validate_record(record: &CriticalEventBatchRecord) -> Result<(), CriticalEven
             return Err(CriticalEventCodecError::InvalidEventSequence);
         }
         if event.source_event_id.len() > CRITICAL_EVENT_MAX_ID_BYTES {
-            return Err(CriticalEventCodecError::InvalidEventItem(event.source_event_id.len()));
+            return Err(CriticalEventCodecError::InvalidEventItem(
+                event.source_event_id.len(),
+            ));
         }
         if event.idempotency_key.iter().all(|byte| *byte == 0) {
             return Err(CriticalEventCodecError::InvalidIdempotencyKey);
@@ -276,7 +316,10 @@ fn decode_event_batch(
         let source_sequence = read_u64(bytes, offset + 4);
         let timestamp = read_u64(bytes, offset + 12);
         let time_quality = EventTimeQuality::try_from(bytes[offset + 20])?;
-        if bytes[offset + 21..offset + 24].iter().any(|byte| *byte != 0) {
+        if bytes[offset + 21..offset + 24]
+            .iter()
+            .any(|byte| *byte != 0)
+        {
             return Err(CriticalEventCodecError::NonZeroReserved);
         }
         let mut idempotency_key = [0u8; CRITICAL_EVENT_DIGEST_SIZE];
@@ -307,7 +350,11 @@ fn decode_event_batch(
         if digest(&payload) != payload_digest {
             return Err(CriticalEventCodecError::PayloadDigestMismatch);
         }
-        let timestamp_ns = if timestamp == 0 { None } else { Some(timestamp) };
+        let timestamp_ns = if timestamp == 0 {
+            None
+        } else {
+            Some(timestamp)
+        };
         match (timestamp_ns, time_quality) {
             (None, EventTimeQuality::Unknown) => {}
             (Some(value), quality) if value > 0 && quality != EventTimeQuality::Unknown => {}
@@ -417,7 +464,9 @@ pub fn encode_record(
         record.source_profile_id.as_bytes(),
     ];
     let variable_len = identities.iter().try_fold(0usize, |total, value| {
-        total.checked_add(value.len()).ok_or(CriticalEventCodecError::LengthOverflow)
+        total
+            .checked_add(value.len())
+            .ok_or(CriticalEventCodecError::LengthOverflow)
     })?;
     let total_len = CRITICAL_EVENT_RECORD_HEADER_SIZE
         .checked_add(variable_len)
@@ -459,9 +508,7 @@ pub fn encode_record(
     Ok(bytes)
 }
 
-pub fn decode_record(
-    bytes: &[u8],
-) -> Result<CriticalEventBatchRecord, CriticalEventCodecError> {
+pub fn decode_record(bytes: &[u8]) -> Result<CriticalEventBatchRecord, CriticalEventCodecError> {
     if bytes.len() < CRITICAL_EVENT_RECORD_HEADER_SIZE + CRITICAL_EVENT_DIGEST_SIZE {
         return Err(CriticalEventCodecError::Truncated);
     }
@@ -524,21 +571,29 @@ pub fn decode_record(
         return Err(CriticalEventCodecError::InvalidCorrelationId);
     }
     if event_count == 0 || event_count > CRITICAL_EVENT_MAX_BATCH_ITEMS {
-        return Err(CriticalEventCodecError::InvalidEventCount(event_count as u32));
+        return Err(CriticalEventCodecError::InvalidEventCount(
+            event_count as u32,
+        ));
     }
     if payload_len == 0 || payload_len > CRITICAL_EVENT_MAX_PAYLOAD_BYTES {
         return Err(CriticalEventCodecError::PayloadTooLarge(payload_len as u32));
     }
     for (index, length) in lengths.iter().enumerate() {
-        let max = if index == 2 { CRITICAL_EVENT_MAX_WORKER_ID_BYTES }
-            else if index == 3 { CRITICAL_EVENT_MAX_SESSION_ID_BYTES }
-            else { CRITICAL_EVENT_MAX_ID_BYTES };
+        let max = if index == 2 {
+            CRITICAL_EVENT_MAX_WORKER_ID_BYTES
+        } else if index == 3 {
+            CRITICAL_EVENT_MAX_SESSION_ID_BYTES
+        } else {
+            CRITICAL_EVENT_MAX_ID_BYTES
+        };
         if *length == 0 || *length > max {
             return Err(CriticalEventCodecError::InvalidIdentity("record identity"));
         }
     }
     let variable_len = lengths.iter().try_fold(0usize, |total, value| {
-        total.checked_add(*value).ok_or(CriticalEventCodecError::LengthOverflow)
+        total
+            .checked_add(*value)
+            .ok_or(CriticalEventCodecError::LengthOverflow)
     })?;
     let expected_len = CRITICAL_EVENT_RECORD_HEADER_SIZE
         .checked_add(variable_len)
@@ -561,13 +616,19 @@ pub fn decode_record(
     let mut offset = CRITICAL_EVENT_RECORD_HEADER_SIZE;
     let mut identity_values = Vec::with_capacity(6);
     for (index, length) in lengths.iter().enumerate() {
-        let end = offset.checked_add(*length).ok_or(CriticalEventCodecError::LengthOverflow)?;
+        let end = offset
+            .checked_add(*length)
+            .ok_or(CriticalEventCodecError::LengthOverflow)?;
         let value = std::str::from_utf8(&bytes[offset..end])
             .map_err(|_| CriticalEventCodecError::InvalidIdentity("record identity"))?
             .to_owned();
-        let max = if index == 2 { CRITICAL_EVENT_MAX_WORKER_ID_BYTES }
-            else if index == 3 { CRITICAL_EVENT_MAX_SESSION_ID_BYTES }
-            else { CRITICAL_EVENT_MAX_ID_BYTES };
+        let max = if index == 2 {
+            CRITICAL_EVENT_MAX_WORKER_ID_BYTES
+        } else if index == 3 {
+            CRITICAL_EVENT_MAX_SESSION_ID_BYTES
+        } else {
+            CRITICAL_EVENT_MAX_ID_BYTES
+        };
         let valid = if index == 2 || index == 3 {
             valid_worker_id(&value, max)
         } else {
@@ -579,12 +640,16 @@ pub fn decode_record(
         identity_values.push(value);
         offset = end;
     }
-    let payload_end = offset.checked_add(payload_len).ok_or(CriticalEventCodecError::LengthOverflow)?;
+    let payload_end = offset
+        .checked_add(payload_len)
+        .ok_or(CriticalEventCodecError::LengthOverflow)?;
     let payload = &bytes[offset..payload_end];
     if digest(payload) != payload_digest {
         return Err(CriticalEventCodecError::PayloadDigestMismatch);
     }
-    if digest(&bytes[..payload_end]).as_slice() != &bytes[payload_end..payload_end + CRITICAL_EVENT_DIGEST_SIZE] {
+    if digest(&bytes[..payload_end]).as_slice()
+        != &bytes[payload_end..payload_end + CRITICAL_EVENT_DIGEST_SIZE]
+    {
         return Err(CriticalEventCodecError::RecordDigestMismatch);
     }
     let events = decode_event_batch(payload, event_count)?;
@@ -606,7 +671,6 @@ pub fn decode_record(
     Ok(record)
 }
 
-
 /// Hard upper bound for a single journal file in the first implementation.
 /// Rotation/segmentation is deliberately not part of DEV358 scanner v1.
 pub const CRITICAL_EVENT_MAX_JOURNAL_BYTES: usize = 64 * 1024 * 1024;
@@ -614,10 +678,22 @@ pub const CRITICAL_EVENT_MAX_JOURNAL_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CriticalEventScanError {
     Codec(CriticalEventCodecError),
-    FileTooLarge { actual: usize, maximum: usize },
-    StationIdentityMismatch { expected: String, actual: String },
-    CommitIndexGap { expected: u64, actual: u64 },
-    CorruptRecordAt { offset: usize, reason: CriticalEventCodecError },
+    FileTooLarge {
+        actual: usize,
+        maximum: usize,
+    },
+    StationIdentityMismatch {
+        expected: String,
+        actual: String,
+    },
+    CommitIndexGap {
+        expected: u64,
+        actual: u64,
+    },
+    CorruptRecordAt {
+        offset: usize,
+        reason: CriticalEventCodecError,
+    },
     InvalidPartialMagicAtEof,
 }
 
@@ -657,7 +733,9 @@ pub fn scan_journal_bytes(
         });
     }
     if bytes.len() < CRITICAL_EVENT_FILE_HEADER_SIZE {
-        return Err(CriticalEventScanError::Codec(CriticalEventCodecError::Truncated));
+        return Err(CriticalEventScanError::Codec(
+            CriticalEventCodecError::Truncated,
+        ));
     }
 
     let header = decode_file_header(&bytes[..CRITICAL_EVENT_FILE_HEADER_SIZE])?;
@@ -679,9 +757,7 @@ pub fn scan_journal_bytes(
         // a prefix of the expected record magic. Random garbage is corruption.
         if remaining < CRITICAL_EVENT_RECORD_HEADER_SIZE {
             let prefix_len = remaining.min(CRITICAL_EVENT_RECORD_MAGIC.len());
-            if bytes[offset..offset + prefix_len]
-                != CRITICAL_EVENT_RECORD_MAGIC[..prefix_len]
-            {
+            if bytes[offset..offset + prefix_len] != CRITICAL_EVENT_RECORD_MAGIC[..prefix_len] {
                 return Err(CriticalEventScanError::InvalidPartialMagicAtEof);
             }
             return Ok(CriticalEventScanResult {
@@ -693,8 +769,7 @@ pub fn scan_journal_bytes(
             });
         }
 
-        if bytes[offset..offset + CRITICAL_EVENT_RECORD_MAGIC.len()]
-            != CRITICAL_EVENT_RECORD_MAGIC
+        if bytes[offset..offset + CRITICAL_EVENT_RECORD_MAGIC.len()] != CRITICAL_EVENT_RECORD_MAGIC
         {
             return Err(CriticalEventScanError::CorruptRecordAt {
                 offset,
@@ -759,12 +834,13 @@ pub fn scan_journal_bytes(
             });
         }
         let header_commit_index = read_u64(bytes, offset + 20);
-        let expected_header_index = last_commit_index.checked_add(1).ok_or(
-            CriticalEventScanError::CorruptRecordAt {
-                offset,
-                reason: CriticalEventCodecError::InvalidCommitIndex,
-            },
-        )?;
+        let expected_header_index =
+            last_commit_index
+                .checked_add(1)
+                .ok_or(CriticalEventScanError::CorruptRecordAt {
+                    offset,
+                    reason: CriticalEventCodecError::InvalidCommitIndex,
+                })?;
         if header_commit_index != expected_header_index {
             return Err(CriticalEventScanError::CommitIndexGap {
                 expected: expected_header_index,
@@ -808,18 +884,22 @@ pub fn scan_journal_bytes(
                 reason: CriticalEventCodecError::InvalidEventCount(event_count as u32),
             });
         }
-        if bytes[offset + 76..offset + 92].iter().all(|byte| *byte == 0) {
+        if bytes[offset + 76..offset + 92]
+            .iter()
+            .all(|byte| *byte == 0)
+        {
             return Err(CriticalEventScanError::CorruptRecordAt {
                 offset,
                 reason: CriticalEventCodecError::InvalidBatchId,
             });
         }
-        let identity_bytes = identity_lengths.iter().try_fold(0usize, |total, length| {
-            total.checked_add(*length)
-        }).ok_or(CriticalEventScanError::CorruptRecordAt {
-            offset,
-            reason: CriticalEventCodecError::LengthOverflow,
-        })?;
+        let identity_bytes = identity_lengths
+            .iter()
+            .try_fold(0usize, |total, length| total.checked_add(*length))
+            .ok_or(CriticalEventScanError::CorruptRecordAt {
+                offset,
+                reason: CriticalEventCodecError::LengthOverflow,
+            })?;
         let expected_declared_len = CRITICAL_EVENT_RECORD_HEADER_SIZE
             .checked_add(identity_bytes)
             .and_then(|value| value.checked_add(payload_len))
@@ -844,27 +924,27 @@ pub fn scan_journal_bytes(
             });
         }
 
-        let end = offset
-            .checked_add(declared_len_usize)
-            .ok_or(CriticalEventScanError::CorruptRecordAt {
+        let end = offset.checked_add(declared_len_usize).ok_or(
+            CriticalEventScanError::CorruptRecordAt {
                 offset,
                 reason: CriticalEventCodecError::LengthOverflow,
-            })?;
-        let record = decode_record(&bytes[offset..end]).map_err(|reason| {
-            CriticalEventScanError::CorruptRecordAt { offset, reason }
-        })?;
+            },
+        )?;
+        let record = decode_record(&bytes[offset..end])
+            .map_err(|reason| CriticalEventScanError::CorruptRecordAt { offset, reason })?;
         if record.station_id != expected_station_id {
             return Err(CriticalEventScanError::StationIdentityMismatch {
                 expected: expected_station_id.to_owned(),
                 actual: record.station_id,
             });
         }
-        let expected_index = last_commit_index.checked_add(1).ok_or(
-            CriticalEventScanError::CorruptRecordAt {
-                offset,
-                reason: CriticalEventCodecError::InvalidCommitIndex,
-            },
-        )?;
+        let expected_index =
+            last_commit_index
+                .checked_add(1)
+                .ok_or(CriticalEventScanError::CorruptRecordAt {
+                    offset,
+                    reason: CriticalEventCodecError::InvalidCommitIndex,
+                })?;
         if record.commit_index != expected_index {
             return Err(CriticalEventScanError::CommitIndexGap {
                 expected: expected_index,
@@ -913,7 +993,6 @@ mod tests {
             }],
         }
     }
-
 
     #[test]
     fn scanner_accepts_empty_journal_and_sequential_commits() {
@@ -994,7 +1073,6 @@ mod tests {
         ));
     }
 
-
     #[test]
     fn scanner_rejects_malformed_header_even_when_body_is_truncated() {
         let mut bytes = encode_file_header("station-a").unwrap().to_vec();
@@ -1041,7 +1119,9 @@ mod tests {
         assert_eq!(encoded.len(), CRITICAL_EVENT_FILE_HEADER_SIZE);
         assert_eq!(
             decode_file_header(&encoded).unwrap(),
-            CriticalEventFileHeader { station_id: "station-a".to_owned() }
+            CriticalEventFileHeader {
+                station_id: "station-a".to_owned()
+            }
         );
         let mut tampered = encoded;
         tampered[20] ^= 1;
