@@ -1510,7 +1510,6 @@ mod tests {
         assert!(runtime.control_replay_guards.contains_key(session_id));
         assert_eq!(runtime.control_outbound_sequences.get(session_id), Some(&0));
 
-        let replacement = runtime.control_session_keys.get(session_id).unwrap();
         let stale_frame = control_frame(
             &context,
             ControlMessageType::ActivateBinding,
@@ -1525,14 +1524,17 @@ mod tests {
                 crate::control_protocol::ControlProtocolError::InvalidMac
             ))
         );
-        let fresh_frame = control_frame(
-            &context,
-            ControlMessageType::ActivateBinding,
-            2,
-            Vec::new(),
-            [0x33; 32],
-            replacement,
-        );
+        let fresh_frame = {
+            let replacement = runtime.control_session_keys.get(session_id).unwrap();
+            control_frame(
+                &context,
+                ControlMessageType::ActivateBinding,
+                2,
+                Vec::new(),
+                [0x33; 32],
+                replacement,
+            )
+        };
         assert_eq!(
             runtime
                 .apply_supervisor_control_frame(session_id, &fresh_frame, 101)
