@@ -3,6 +3,7 @@
 //! The registry is loaded once at Host startup. IPC callers can name a registered
 //! worker, but can never supply an executable path, arguments, hashes or scope.
 
+use crate::driver_instance::{DriverConfigSchema, DriverConfigValueKind, DriverInstanceDescriptor};
 use crate::ipc::WorkerScope;
 use crate::lifecycle::WorkerIdentity;
 use crate::{RestartPolicy, WorkerSpec};
@@ -19,6 +20,27 @@ pub enum WorkerRuntimeProfile {
 }
 
 #[derive(Clone, Debug)]
+pub struct WorkerProfile {
+    template_worker_id: String,
+    driver_id: String,
+    config_schema: DriverConfigSchema,
+}
+
+impl WorkerProfile {
+    pub fn template_worker_id(&self) -> &str { &self.template_worker_id }
+    pub fn driver_id(&self) -> &str { &self.driver_id }
+    pub fn config_schema(&self) -> &DriverConfigSchema { &self.config_schema }
+
+    pub fn validate_instance(&self, descriptor: &DriverInstanceDescriptor) -> io::Result<()> {
+        if descriptor.profile_id.trim().is_empty() {
+            return Err(invalid("profile_id must be non-empty"));
+        }
+        self.config_schema.validate(descriptor)
+            .map_err(|error| invalid(format!("DriverInstance profile schema rejected config: {error:?}")))
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct RegisteredWorker {
     pub spec: WorkerSpec,
     pub runtime_profile: WorkerRuntimeProfile,
@@ -29,6 +51,7 @@ pub struct RegisteredWorker {
 #[derive(Clone, Debug, Default)]
 pub struct WorkerRegistry {
     workers: BTreeMap<String, RegisteredWorker>,
+    profiles: BTreeMap<String, WorkerProfile>,
 }
 
 impl WorkerRegistry {
@@ -90,11 +113,15 @@ impl WorkerRegistry {
         let root = document
             .as_object()
             .ok_or_else(|| invalid("registry root must be an object"))?;
-        require_exact_keys(root, &["contract", "version", "worker_root", "workers"])?;
-        if root.get("contract").and_then(|v| v.as_str()) != Some("avic.runtime.worker-registry")
-            || root.get("version").and_then(|v| v.as_u64()) != Some(1)
-        {
-            return Err(invalid("unsupported Worker registry contract/version"));
+        if root.get("contract").and_then(|v| v.as_str()) != Some("avic.runtime.worker-registry") {
+            return Err(invalid("unsupported Worker registry contract"));
+        }
+        let registry_version = root.get("version").and_then(|v| v.as_u64())
+            .ok_or_else(|| invalid("Worker registry version must be an unsigned integer"))?;
+        match registry_version {
+            1 => require_exact_keys(root, &["contract", "version", "worker_root", "workers"])?,
+            2 => require_exact_keys(root, &["contract", "version", "worker_root", "workers", "profiles"])?,
+            _ => return Err(invalid("unsupported Worker registry version")),
         }
         let config_dir = canonical_config
             .parent()
@@ -361,7 +388,74 @@ impl WorkerRegistry {
                 },
             );
         }
-        Ok(Self { workers })
+
+        let mut profiles = BTreeMap::new();
+        if registry_version == 2 {
+            let entries = root.get("profiles").and_then(|value| value.as_array())
+                .filter(|items| items.len() <= 256)
+                .ok_or_else(|| invalid("profiles must be an array with at most 256 entries"))?;
+            for entry in entries {
+                let item = entry.as_object()
+                    .ok_or_else(|| invalid("profile entry must be an object"))?;
+                require_exact_keys(item, &[
+                    "profile_id", "template_worker_id", "driver_id",
+                    "config_schema_version", "config_schema",
+                ])?;
+                let profile_id = string(item, "profile_id", 128)?;
+                if profile_id.trim().is_empty()
+                    || !profile_id.bytes().all(|byte| byte.is_ascii_graphic())
+                    || profiles.contains_key(&profile_id)
+                {
+                    return Err(invalid("profile IDs must be non-empty, ASCII graphic and unique"));
+                }
+                let template_worker_id = string(item, "template_worker_id", 128)?;
+                let template = workers.get(&template_worker_id)
+                    .ok_or_else(|| invalid("profile references an unknown worker template"))?;
+                if template.runtime_profile != WorkerRuntimeProfile::NativeC {
+                    return Err(permission("Worker profile template must be native_c"));
+                }
+                let driver_id = string(item, "driver_id", 128)?;
+                if driver_id != template.spec.expected_identity.driver_id {
+                    return Err(permission("profile driver_id does not match trusted template identity"));
+                }
+                let schema_version = number(item, "config_schema_version", u32::MAX as u64)? as u32;
+                if schema_version == 0 {
+                    return Err(invalid("config_schema_version must be greater than zero"));
+                }
+                let schema_object = item.get("config_schema").and_then(|value| value.as_object())
+                    .filter(|fields| !fields.is_empty() && fields.len() <= 128)
+                    .ok_or_else(|| invalid("config_schema must contain 1..=128 fields"))?;
+                let mut fields = BTreeMap::new();
+                for (name, value) in schema_object {
+                    let kind = match value.as_str() {
+                        Some("string") => DriverConfigValueKind::String,
+                        Some("boolean") => DriverConfigValueKind::Boolean,
+                        Some("unsigned_integer") => DriverConfigValueKind::UnsignedInteger,
+                        Some("number") => DriverConfigValueKind::Number,
+                        Some("object") => DriverConfigValueKind::Object,
+                        Some("array") => DriverConfigValueKind::Array,
+                        _ => return Err(invalid("config_schema field type is unsupported")),
+                    };
+                    fields.insert(name.clone(), kind);
+                }
+                let config_schema = DriverConfigSchema::new(schema_version, fields)
+                    .map_err(|error| invalid(format!("invalid trusted profile schema: {error:?}")))?;
+                profiles.insert(profile_id, WorkerProfile {
+                    template_worker_id,
+                    driver_id,
+                    config_schema,
+                });
+            }
+        }
+        Ok(Self { workers, profiles })
+    }
+
+    pub fn profile(&self, profile_id: &str) -> Option<&WorkerProfile> {
+        self.profiles.get(profile_id)
+    }
+
+    pub fn profile_ids(&self) -> impl Iterator<Item = &str> {
+        self.profiles.keys().map(String::as_str)
     }
 
     pub fn get(&self, id: &str) -> Option<&RegisteredWorker> {
