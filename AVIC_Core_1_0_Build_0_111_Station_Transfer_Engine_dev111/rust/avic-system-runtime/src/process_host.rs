@@ -163,26 +163,22 @@ impl WorkerProcess {
                 tree_active_for_test: AtomicBool::new(false),
             };
 
-            let stdin = child
-                .stdin
-                .take()
-                .ok_or_else(|| io::Error::other("worker stdin pipe missing"))?;
-            let stdout = child
-                .stdout
-                .take()
-                .ok_or_else(|| io::Error::other("worker stdout pipe missing"))?;
-            let stderr = child
-                .stderr
-                .take()
-                .ok_or_else(|| io::Error::other("worker stderr pipe missing"))?;
+            // Do not return an error after spawn merely because a pipe is
+            // unexpectedly absent: that would drop Child and containment
+            // before the Supervisor can attempt bounded cleanup. Preserve
+            // the process owner and let spawn_child_io() detect the missing
+            // pipe and take the explicit cleanup/quarantine path.
+            let stdin = child.stdin.take();
+            let stdout = child.stdout.take();
+            let stderr = child.stderr.take();
 
             Ok((
                 Self {
                     child,
                     pid,
-                    stdin: Some(Box::new(stdin)),
-                    stdout: Some(Box::new(stdout)),
-                    stderr: Some(Box::new(stderr)),
+                    stdin: stdin.map(|pipe| Box::new(pipe) as Box<dyn Write + Send>),
+                    stdout: stdout.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+                    stderr: stderr.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
                     #[cfg(test)]
                     reap_unconfirmed_for_test: false,
                 },
