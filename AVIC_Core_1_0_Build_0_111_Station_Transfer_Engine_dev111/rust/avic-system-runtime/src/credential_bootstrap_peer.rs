@@ -24,6 +24,8 @@ use zeroize::Zeroizing;
 
 const MAX_BOOTSTRAP_CONNECTIONS: usize = 4;
 const MAX_REJECTED_BOOTSTRAP_PEERS: usize = 64;
+const MAX_PEER_EXECUTABLE_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_REJECTED_BOOTSTRAP_PEERS: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LinuxPeerIdentity {
@@ -114,10 +116,14 @@ fn executable_sha256(pid: u32) -> io::Result<[u8; 32]> {
     // Open the kernel-provided procfs executable link once, then hash that
     // opened object. Do not resolve a caller-supplied executable pathname.
     let mut executable = File::open(format!("/proc/{pid}/exe"))?;
-    if !executable.metadata()?.is_file() {
+    let metadata = executable.metadata()?;
+    if !metadata.is_file()
+        || metadata.len() == 0
+        || metadata.len() > MAX_PEER_EXECUTABLE_BYTES
+    {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "bootstrap peer executable is not a regular file",
+            "bootstrap peer executable type or size is outside bounds",
         ));
     }
     let mut digest = Sha256::new();
@@ -178,6 +184,16 @@ impl AttestedBootstrapPeer {
     }
 
     fn ensure_alive(&self) -> io::Result<()> {
+        ensure_pidfd_alive(self.pidfd.0)?;
+        let pid = self.identity.pid;
+        if process_start_ticks(pid)? != self.identity.process_start_ticks
+            || executable_sha256(pid)? != self.identity.executable_sha256
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "bootstrap peer process image changed during the exchange",
+            ));
+        }
         ensure_pidfd_alive(self.pidfd.0)
     }
 }
@@ -443,6 +459,12 @@ impl LinuxCredentialBootstrapListener {
         allowlist: LinuxPeerAllowlist,
     ) -> io::Result<Self> {
         allowlist.validate()?;
+        if unsafe { libc::geteuid() } != host_uid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "bootstrap socket owner UID must match the current Host process",
+            ));
+        }
         if !socket_path.is_absolute()
             || socket_path.components().any(|part| matches!(part, Component::ParentDir))
         {
