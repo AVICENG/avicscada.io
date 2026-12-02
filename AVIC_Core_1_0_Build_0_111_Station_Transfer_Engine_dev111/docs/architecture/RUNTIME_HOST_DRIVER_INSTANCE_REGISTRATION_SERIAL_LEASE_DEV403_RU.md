@@ -203,3 +203,38 @@ Host самостоятельно формирует `WorkerSpec` из immutable
 - Нельзя считать подготовленный WorkerSpec подтверждением запуска, READY, lease ownership или Data Plane admission.
 
 **Статус DEV405:** IMPLEMENTED (Host-side trusted preparation + Generation separation) / EXACT-HEAD CI PENDING / NOT ACCEPTED. PR #124 остаётся Draft.
+
+
+---
+
+## DEV407 — поправка фактического состояния на HEAD bd7f8574a2ecc544ba5b0a49eb7ca2be2b51d207
+
+Этот раздел supersedes устаревшие утверждения о том, что WorkerProfile и trusted profile mapping ещё не реализованы.
+
+### Уже реализовано в Rust
+
+- `WorkerProfile` — immutable профиль с `profile_id`, `template_worker_id`, `driver_id` и `DriverConfigSchema`.
+- Version 2 trusted registry загружает до 256 профилей из service-pinned файла, проверяет exact keys, уникальность ID, ссылку на существующий Native C template, совпадение `driver_id` с подписанной identity template и schema version.
+- Schema имеет точный набор полей и типы `string/boolean/unsigned_integer/number/object/array`; secret-like schema keys отвергаются.
+- `WorkerProfile::validate_instance` связывает descriptor с выбранным профилем и валидирует schema.
+- `WorkerRegistry::prepare_instance` строит `WorkerSpec` из trusted template, локально выводит Worker ID и scope, копирует только проверенную instance config; executable, digest, args, identity, capabilities и restart policy остаются от trusted template.
+- Artifact generation отделена от process generation Supervisor. Новый generation выводит новый deterministic Worker ID.
+- Unit tests проверяют trusted template binding, точную schema, повторяемость ID для одного descriptor, новый ID для следующего generation, unknown profile и schema mismatch.
+
+### Что всё ещё НЕ реализовано
+
+- Host Control остаётся v2: только статические `start_worker(worker_id)` / `stop_worker(worker_id)`. Dynamic `register_instance/start_instance/stop_instance/unregister_instance` отсутствуют.
+- `prepare_instance` пока является подготовкой доверенного `WorkerSpec`, а не регистрацией/запуском живого DriverInstance.
+- Нет Host-owned instance table с durable idempotency, duplicate/replay rejection и generation ledger, переживающего restart.
+- Нет интеграции dynamic instance table с единственным Supervisor owner-thread и recovery/epoch fencing.
+- Нет Rust-owned Serial Lease backend для Linux и Windows. Python SerialPortLease не считается допустимым production authority.
+- Нет lifecycle transaction lease → spawn → READY/configure/RUNNING → STOP/ACK → EOF → bounded reap → lease release.
+- Нет подтверждённой миграции Modbus RTU и BACnet MS/TP на Supervisor-owned COM/TTY handles.
+
+### Приёмка на текущем HEAD
+
+PR #124 остаётся Draft. Для HEAD `bd7f8574a2ecc544ba5b0a49eb7ca2be2b51d207` запущены Architecture Gate, Rust Supervisor CI, BACnet/IP CI, BACnet MS/TP foundation CI, Worker Data Plane CI и AVIC Core CI. На момент записи jobs queued/pending; это не pass и не основание объявлять интеграцию принятой.
+
+### Следующая реализация
+
+Следующий кодовый этап — Host-owned Dynamic Instance Table внутри существующего dispatcher owner-thread. До включения Host Control mutations должны быть реализованы durable generation/idempotency semantics и восстановление состояния после epoch change. Не добавлять динамические start/stop команды поверх одной лишь in-memory map. После этого — platform-specific Rust Serial Lease и транзакционный lifecycle.
