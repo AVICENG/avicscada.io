@@ -154,6 +154,35 @@ jobs:
           if "pub mod host_generation_ledger;" not in driver_instance_lib:
               print("Durable Host generation ledger module is not exported")
               sys.exit(1)
+          host_control_path = runtime_src / "host_control.rs"
+          host_control_runtime_path = runtime_src / "host_control_runtime.rs"
+          if not host_control_path.is_file() or not host_control_runtime_path.is_file():
+              print("DEV408 Host Control owner integration sources are missing")
+              sys.exit(1)
+          host_control = host_control_path.read_text(encoding="utf-8")
+          host_control_runtime = host_control_runtime_path.read_text(encoding="utf-8")
+          for marker in [
+              "RegisterDriverInstance { descriptor: DriverInstanceDescriptor }",
+              '"register_driver_instance"',
+              "DriverInstanceDescriptor::parse(",
+              "dispatch_with_instance_state(",
+              "table.register_durable(catalog, &descriptor, ledger)",
+              "durable_instance_state_unavailable",
+              "v2_driver_instance_registration_requires_a_strict_descriptor",
+          ]:
+              if marker not in host_control:
+                  print(f"DEV408 Host Control registration contract is missing: {marker}")
+                  sys.exit(1)
+          for marker in [
+              "mut instance_table: HostInstanceTable",
+              "mut generation_ledger: Option<HostGenerationLedger>",
+              "instance_table: &mut HostInstanceTable",
+              "generation_ledger: &mut Option<HostGenerationLedger>",
+              "request.dispatch_with_instance_state(",
+          ]:
+              if marker not in host_control_runtime:
+                  print(f"DEV408 owner-thread durable registration path is missing: {marker}")
+                  sys.exit(1)
 
           instance_table_path = runtime_src / "host_instance_table.rs"
           if not instance_table_path.is_file():
@@ -245,7 +274,7 @@ jobs:
               "DEV405 — Host-side PreparedWorkerInstance и разделение Generation",
               "DEV406 — Host-owned Instance Table и защита Artifact Generation",
               "DEV407 — Durable Host Artifact-Generation Ledger и recovery fencing",
-              "NOT CONNECTED TO HOST CONTROL OWNER-THREAD",
+              "DEV408 — Host Control owner-thread durable DriverInstance registration",
               "power-loss acceptance",
               "in-memory table",
               "EXACT-HEAD CI PENDING",
