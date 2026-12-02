@@ -1,0 +1,146 @@
+# DEV442 — BACnet/IP: gap-аудит интеграции с Rust Runtime
+
+Дата: 2026-12-02  
+Статус: AUDIT / IMPLEMENTATION NOT YET ACCEPTED  
+Базовый commit: `5005c905b827ef13ba264e58df1246486cdc6be2` (PR #124 head)  
+Назначение: зафиксировать обязательную миграцию BACnet/IP C Worker на нормативный Rust lifecycle и Station Data Plane без создания второго BACnet runtime.
+
+## 1. Вывод аудита
+
+BACnet/IP имеет полезную C-only основу, но пока не интегрирован в нормативный Rust runtime end-to-end.
+
+Текущая цепочка реализации:
+`Python BacnetCWorkerPointAdapter → Python NativeDriverWorker → JSON length-prefixed stdio → BACnet/IP C Worker → Steve Karg BACnet Stack`.
+
+Целевая цепочка:
+`Python Engineering/Core → Rust Host Control → Rust WorkerSupervisor → BACnet/IP C Worker`  
+и отдельно:
+`BACnet/IP C Worker → authenticated per-Worker Data Plane (UDS / Windows Named Pipe) → Rust Station Runtime ingress → Point Runtime / FBD / Alarm / Historian`.
+
+Supervisor остаётся единственным владельцем process lifecycle. Он не становится telemetry proxy. C Worker не получает доступ к Core DB и не пишет в Historian/Alarm/FBD напрямую.
+
+## 2. Что уже реализовано в BACnet/IP C Worker
+
+Подтверждено по исходникам на базовом commit:
+
+- Отдельный C executable `avic-bacnet-c-worker`, закреплённый upstream Steve Karg BACnet Stack.
+- BACnet/IP transport build profile: BIP включён, MS/TP/BIP6/BACnet-SC отключены.
+- JSON stdio IPC с 4-byte big-endian length prefix, лимитом 1 MiB, проверкой duplicate JSON keys.
+- IPC scope: installation/project/station/driver_instance/worker/generation; входная sequence и UUID message/correlation.
+- Lifecycle команды initialize/configure/start/stop/get_status/shutdown.
+- Read-only ReadProperty; write/write_point fail closed.
+- Typed application value decoder и проверки malformed/truncated/trailing/context-specific/unsupported payload.
+- Who-Is/I-Am discovery с bounded deadline, ограничением результата, проверкой Device Instance range и фиксацией duplicate Device Instance conflicts.
+- ReadProperty ACK/Error/Abort/Reject/TSM timeout correlation.
+- Отдельные remote UDP port и local bind port.
+
+Эта база сохраняется. DEV442 не заменяет BACnet Stack и не создаёт новый protocol engine.
+
+## 3. Архитектурные блокеры до Rust-level acceptance
+
+### B1. Process ownership
+
+Сейчас `BacnetCWorkerPointAdapter` создаёт и закрывает `NativeDriverWorker`; тот запускает subprocess через Python `subprocess.Popen`. Это противоречит правилу «Rust Supervisor — единственный process owner».
+
+Требование:
+- BACnet/IP должен быть зарегистрирован как trusted Worker profile/spec в Rust Host.
+- Spawn, process identity, watchdog, restart, containment, generation fencing и reap выполняет только Rust `WorkerSupervisor`.
+- Python adapter больше не запускает, не перезапускает и не завершает BACnet executable.
+- Нельзя включать два lifecycle owner одновременно; миграция выполняется с fail-closed переключением.
+
+### B2. STOP v1
+
+Текущий BACnet C Worker принимает transitional `stop` / `shutdown` JSON-команды. Это не нормативный STOP v1.
+
+Требование:
+- реализовать строгий STOP v1 lifecycle control handshake согласно Driver SDK;
+- Worker прекращает admission новых BACnet operations, закрывает datalink и отправляет один correlated `stop_ack`;
+- ACK не считается доказательством завершения процесса;
+- Rust проверяет process identity, EOF, отсутствие trailing frames и фактический process reap;
+- timeout/неверный ACK/неподтверждённый reap → Quarantined; restart запрещён до fencing.
+
+### B3. Data Plane transport
+
+Текущие BACnet значения идут в ответах JSON stdio и затем публикуются Python Point Runtime. Это не Station Data Plane.
+
+В репозитории уже есть отдельные основы:
+- общий C Worker Data Plane v1 frame codec;
+- C Linux UDS client и Windows Named Pipe client;
+- Rust frame validator, telemetry payload decoder, UDS/Named Pipe endpoints и per-Worker ingress lane.
+
+Но эти основы не доказывают, что BACnet/IP подключён к ним через Supervisor-issued authenticated binding и Runtime admission. Само наличие SDK или endpoint не является интеграцией.
+
+Требование:
+- подключить C Worker к общему C SDK, не копируя и не форкая wire format;
+- endpoint path, expected Host PID/UID/GID или Host SID, Worker ID и generation выдаёт доверенный Rust Host; они не принимаются из произвольного BACnet payload;
+- телеметрия идёт напрямую в отдельный канал Station Runtime, не через Supervisor;
+- Rust проверяет OS peer identity, Worker ID, generation, sequence, source binding, schema, point allow-list и admission approval;
+- ACK Data Plane означает только admission/приём в bounded ingress, не подтверждение полевого BACnet ACK и не durable commit.
+
+### B4. Point binding и качество
+
+Нынешний Python adapter содержит BACnet binding map, typed conversion, Status_Flags mapping, scale/offset и alarm forwarding.
+
+Требование:
+- binding map становится частью доверенного Station Artifact/Worker profile и выдаётся при configure;
+- Worker сообщает только external point key и typed value; source_id, generation и receive/server timestamps назначает доверенный Runtime;
+- GOOD допускается только после успешного свежего poll и валидной BACnet response; timeout/TSM failure → COMM_LOST/STALE по Runtime policy;
+- Status_Flags не должны автоматически превращаться в универсальный communication failure: fault/out_of_service/overridden/in_alarm сохраняются как отдельные quality/status/alarm признаки;
+- Alarm/Historian/FBD получают данные только через Rust Station Runtime, без прямого вызова Python AlarmService из BACnet transport adapter.
+
+### B5. BACnet operation scheduler
+
+Сейчас C Worker обрабатывает ReadProperty/Who-Is синхронно в одном IPC command loop. Один долгий запрос блокирует последующие команды этого Worker.
+
+Требование:
+- bounded per-device/per-worker request scheduling;
+- ограниченный in-flight count и total deadline;
+- no catch-up burst; backoff/jitter только по утверждённой политике;
+- cancellation и STOP race имеют детерминированную семантику;
+- malformed/protocol error одного устройства не блокирует другие устройства;
+- C Worker остаётся bounded и не создаёт disk spool/WAL/retry files.
+
+## 4. Нормативные ограничения
+
+- C Worker выполняет BACnet protocol I/O; Python не содержит BACnet transport/discovery/poll fallback.
+- Rust Supervisor — единственный владелец процессов.
+- Rust Station Runtime — владелец Point/Signal Runtime, FBD, Command Engine и durable WAL.
+- Control Plane и Data Plane разделены.
+- Worker Data Plane telemetry не является command channel. Физические команды будут идти только через отдельный Command Engine/Gateway с LEASE → ARB → VALID, fencing, generation, quality и interlock.
+- BACnet/IP v1 остаётся read-only до отдельной безопасной реализации команд и readback semantics.
+- C Worker не хранит durable telemetry/event spool; durable storage принадлежит Station Runtime.
+- BACnet/IP и BACnet MS/TP остаются разными C Worker и разными datalink profiles.
+
+## 5. План реализации DEV443+
+
+1. **DEV443 — Rust Worker profile/admission:** trusted BACnet/IP profile, manifest/capabilities, immutable config contract, mapping DriverInstance → WorkerSpec; запрет Python process launch после переключения.
+2. **DEV444 — lifecycle bridge:** Supervisor-owned spawn/READY, watchdog, STOP v1, process identity/reap, quarantine/restart fencing; fault-injection tests.
+3. **DEV445 — C Data Plane client:** линковка общего C SDK в BACnet/IP target; authenticated UDS/Named Pipe binding; Linux/Windows C golden-vector и transport tests.
+4. **DEV446 — telemetry payload:** bounded polling batches, typed BACnet values, point allow-list, quality/freshness/source timestamp semantics; no Supervisor telemetry proxy.
+5. **DEV447 — discovery events:** bounded `device_discovered` events через отдельный approved event path; evidence provenance и duplicate/conflict handling; overflow diagnostic, no silent drop.
+6. **DEV448 — Runtime end-to-end:** реальные Rust Station Runtime ingress + BACnet simulator, generation/reconnect/crash/overflow tests.
+7. **DEV449 — migration cleanup:** удалить BACnet process ownership и Point Runtime publication из Python adapter только после доказанного переключения и regression tests.
+
+## 6. Приёмочные ворота
+
+Нельзя считать BACnet/IP Rust-integrated/production-ready, пока одновременно не выполнены:
+
+- Linux и Windows exact-HEAD build для BACnet C Worker и общего C SDK;
+- Rust tests для Host registration/start/stop/restart/quarantine и process reap;
+- Linux UDS и Windows Named Pipe tests с реальной BACnet C Worker identity;
+- cross-language C/Rust golden vectors;
+- negative tests: wrong PID/SID/UID, wrong Worker ID, stale generation, replay/duplicate/gap, malformed/oversized payload, queue overflow, disconnect, timeout, STOP race;
+- BACnet simulator ReadProperty ACK/Error/Abort/Reject/TSM timeout + discovery duplicate/conflict/range/overflow;
+- Station Runtime подтверждает admission и публикует values с trusted source/generation/quality;
+- Python protocol I/O и subprocess lifecycle BACnet paths удалены/заблокированы;
+- hardware acceptance и soak отдельно отмечены как pending до выполнения.
+
+## 7. Статус DEV442
+
+- SPECIFIED: целевая цепочка, ownership, lifecycle/data-plane границы и acceptance gates.
+- IMPLEMENTED: существующая BACnet/IP C protocol foundation и отдельные общие Rust/C Data Plane foundations.
+- NOT IMPLEMENTED: BACnet/IP → Rust Supervisor registration/lifecycle, STOP v1 в BACnet Worker, BACnet C SDK transport integration, trusted Station Runtime ingress и end-to-end Runtime acceptance.
+- TESTED: этот документ является статическим аудитом исходников; сборка и тесты этим изменением не запускались.
+- ACCEPTED: нет.
+
+Не повышать readiness процент по факту написания аудита. Следующие проценты меняются только после реализации и exact-HEAD проверок соответствующих ворот.
