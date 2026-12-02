@@ -6,7 +6,6 @@
 
 pub mod control_protocol;
 pub mod credential_bootstrap_protocol;
-pub mod credential_bootstrap_challenge;
 #[cfg(target_os = "linux")]
 pub mod credential_bootstrap_peer;
 pub mod control_sync;
