@@ -10,7 +10,7 @@
 BACnet/IP имеет полезную C-only основу, но пока не интегрирован в нормативный Rust runtime end-to-end.
 
 Текущая цепочка реализации:
-`Legacy Python adapter path REMOVED in DEV445. Current target path: Python Engineering/Core → Rust Host Control → Rust WorkerSupervisor → BACnet/IP C Worker → Steve Karg BACnet Stack`. No Python protocol process or point publisher is active.
+`Python Engineering/Core (configuration and compilation only) → Rust Host Control → Rust WorkerSupervisor → BACnet/IP C Worker → Steve Karg BACnet Stack`. Legacy Python adapter path was removed in DEV445; no Python protocol process or point publisher is active.
 
 Целевая цепочка:
 `Python Engineering/Core → Rust Host Control → Rust WorkerSupervisor → BACnet/IP C Worker`  
@@ -40,7 +40,7 @@ Supervisor остаётся единственным владельцем proces
 
 ### B1. Process ownership
 
-Сейчас `BacnetCWorkerPointAdapter` создаёт и закрывает `NativeDriverWorker`; тот запускает subprocess через Python `subprocess.Popen`. Это противоречит правилу «Rust Supervisor — единственный process owner».
+Исторически `BacnetCWorkerPointAdapter` создавал `NativeDriverWorker` и запускал subprocess через Python `subprocess.Popen`. Этот путь удалён в DEV445. До DEV445 он противоречил правилу «Rust Supervisor — единственный process owner».
 
 Требование:
 - BACnet/IP должен быть зарегистрирован как trusted Worker profile/spec в Rust Host.
@@ -60,7 +60,7 @@ C BACnet/IP Worker уже реализует Supervisor READY handshake, heartbe
 
 ### B3. Data Plane transport
 
-Старый путь публикации BACnet значений в Python Point Runtime удалён в DEV445. C Worker lifecycle/read replies пока использует JSON stdio, но production telemetry route в Rust Station Runtime ещё не подключён; до DEV446–448 BACnet values не считаются опубликованными в AVIC Point Runtime.
+Старый путь публикации BACnet значений в Python Point Runtime удалён в DEV445. C Worker lifecycle/read replies пока использует JSON stdio, но production telemetry route в Rust Station Runtime ещё не подключён; до DEV447–449 BACnet values не считаются опубликованными в AVIC Point Runtime.
 
 В репозитории уже есть отдельные основы:
 - общий C Worker Data Plane v1 frame codec;
@@ -113,11 +113,12 @@ C BACnet/IP Worker уже реализует Supervisor READY handshake, heartbe
 ## 5. План реализации DEV443+
 
 1. **DEV443/444 — Rust Host Control lifecycle:** trusted BACnet/IP profile, immutable config contract, durable DriverInstance registration, Supervisor-owned spawn/READY/STOP v1/reap and quarantine; exact-process integration test added, exact-head CI pending.
-2. **DEV445 — C Data Plane client:** линковка общего C SDK в BACnet/IP target; authenticated UDS/Named Pipe binding; Linux/Windows C golden-vector и transport tests.
-4. **DEV446 — telemetry payload:** bounded polling batches, typed BACnet values, point allow-list, quality/freshness/source timestamp semantics; no Supervisor telemetry proxy.
-5. **DEV447 — discovery events:** bounded `device_discovered` events через отдельный approved event path; evidence provenance и duplicate/conflict handling; overflow diagnostic, no silent drop.
-6. **DEV448 — Runtime end-to-end:** реальные Rust Station Runtime ingress + BACnet simulator, generation/reconnect/crash/overflow tests.
-7. **DEV449 — migration cleanup:** проверить отсутствие всех оставшихся Python BACnet runtime imports/factories/launch paths; adapter удалён на DEV445, дальнейшая задача — не возвращать Python fallback и удалить любые orphan references.
+2. **DEV445 — Python legacy removal:** удалены Python BACnet adapter, DriverManager factory/launch path и тесты удалённого адаптера; Python BACnet factory fail-closed.
+3. **DEV446 — C Data Plane client:** линковка общего C SDK в BACnet/IP target; authenticated UDS/Named Pipe binding; Linux/Windows C golden-vector и transport tests.
+4. **DEV447 — telemetry payload:** bounded polling batches, typed BACnet values, point allow-list, quality/freshness/source timestamp semantics; no Supervisor telemetry proxy.
+5. **DEV448 — discovery events:** bounded `device_discovered` events через отдельный approved event path; evidence provenance и duplicate/conflict handling; overflow diagnostic, no silent drop.
+6. **DEV449 — Runtime end-to-end:** реальные Rust Station Runtime ingress + BACnet simulator, generation/reconnect/crash/overflow tests.
+7. **DEV450 — migration audit:** проверить отсутствие оставшихся Python BACnet runtime imports/factories/launch paths; не возвращать Python fallback.
 
 ## 6. Приёмочные ворота
 
