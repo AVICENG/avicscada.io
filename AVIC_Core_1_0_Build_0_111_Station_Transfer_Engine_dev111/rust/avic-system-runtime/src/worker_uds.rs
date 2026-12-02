@@ -518,6 +518,53 @@ impl WorkerUdsEndpointManager {
         Ok(())
     }
 
+    /// Build the Host-owned client descriptor injected into the authenticated
+    /// Supervisor configure envelope. The descriptor is scoped to one Worker
+    /// and Generation; the C client independently verifies the Runtime peer PID
+    /// and UID/GID when it connects.
+    pub fn client_descriptor(
+        &self,
+        worker_id: &str,
+        generation: u64,
+        connect_timeout: Duration,
+    ) -> Result<serde_json::Value, WorkerUdsError> {
+        let registration = self
+            .registrations
+            .get(worker_id)
+            .ok_or_else(|| WorkerUdsError::UnknownWorker(worker_id.to_owned()))?;
+        if !valid_worker_id(worker_id) || generation == 0 {
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        if connect_timeout.is_zero()
+            || connect_timeout > Duration::from_secs(60)
+        {
+            return Err(WorkerUdsError::InvalidTimeout);
+        }
+        let endpoint = registration
+            .path
+            .to_str()
+            .filter(|value| !value.is_empty() && value.len() <= 100)
+            .ok_or(WorkerUdsError::InvalidSocketPath)?;
+        let connect_timeout_ms = u32::try_from(connect_timeout.as_millis())
+            .ok()
+            .filter(|value| *value > 0)
+            .ok_or(WorkerUdsError::InvalidTimeout)?;
+        let io_timeout_ms = u32::try_from(registration.io_timeout.as_millis())
+            .ok()
+            .filter(|value| *value > 0)
+            .ok_or(WorkerUdsError::InvalidTimeout)?;
+        Ok(serde_json::json!({
+            "endpoint": endpoint,
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": connect_timeout_ms,
+            "io_timeout_ms": io_timeout_ms,
+            "worker_id": worker_id,
+            "generation": generation,
+        }))
+    }
+
     /// Test-only reconciliation helper for synthetic Supervisor lifecycle fixtures.
     #[cfg(test)]
     fn reconcile(
