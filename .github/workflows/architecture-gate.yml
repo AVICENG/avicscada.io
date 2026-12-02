@@ -787,10 +787,18 @@ jobs:
               if marker not in bacnet_main_text:
                   print(f"BACnet/IP C Worker STOP v1 responder is missing: {marker}")
                   sys.exit(1)
+          for marker in ("valid_bacnet_ip_config_keys(", "object_has_only_keys(", "!valid_bacnet_ip_config_keys(p)"):
+              if marker not in bacnet_main_text:
+                  print(f"BACnet/IP C Worker strict configure schema is missing: {marker}")
+                  sys.exit(1)
           bacnet_test_text = bacnet_worker_tests.read_text(encoding="utf-8", errors="replace")
           for marker in ("def expect_stop_v1(", 'assert ack["kind"] == "stop_ack"', 'assert ack["correlation_id"] == stop_id', "assert process.poll() is None"):
               if marker not in bacnet_test_text:
                   print(f"BACnet/IP STOP v1 acceptance test is missing: {marker}")
+                  sys.exit(1)
+          for marker in ("def expect_strict_config_schema(", 'expect_strict_config_schema(executable)', '"timeout_wrong_type"'):
+              if marker not in bacnet_test_text:
+                  print(f"BACnet/IP strict configure negative acceptance is missing: {marker}")
                   sys.exit(1)
           bacnet_simulator_test = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_simulator_integration.py")
           if not bacnet_simulator_test.is_file():
