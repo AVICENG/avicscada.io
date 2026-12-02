@@ -1,6 +1,6 @@
 //! Versioned codec for the Station-owned Critical Event Journal.
 //!
-//! This module is codec-only: it performs no filesystem I/O, locking, WAL
+//! This module is codec-only and filesystem-free: it performs no filesystem I/O, locking, WAL
 //! append, receipt issuance, event publication, or protocol ACK. Those belong
 //! to later Station Runtime layers. The telemetry IngressJournal v1 is
 //! intentionally independent and unchanged.
