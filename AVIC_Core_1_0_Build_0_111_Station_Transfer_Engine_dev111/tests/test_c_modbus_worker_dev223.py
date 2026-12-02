@@ -949,3 +949,53 @@ def test_modbus_worker_executables_fail_closed_on_cross_transport_profile():
             for stream in (process.stdin, process.stdout, process.stderr):
                 if stream is not None:
                     stream.close()
+
+
+def test_compiled_modbus_workers_reject_unknown_config_fields_and_wrong_timeout_types():
+    import pytest
+    from pathlib import Path
+    from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
+
+    cases = [
+        (
+            os.environ.get("AVIC_C_MODBUS_WORKER"),
+            "modbus-tcp",
+            {
+                "protocol": "modbus-tcp", "host": "127.0.0.1",
+                "port": 502, "unit_id": 1, "timeout": 1.0,
+                "unreviewed_option": True,
+            },
+        ),
+        (
+            os.environ.get("AVIC_C_MODBUS_RTU_WORKER"),
+            "modbus-rtu",
+            {
+                "protocol": "modbus-rtu", "serial_port": "/dev/avic-test-serial",
+                "baud_rate": 9600, "parity": "N", "data_bits": 8,
+                "stop_bits": 1, "unit_id": 7, "timeout": 1.0,
+                "unreviewed_option": True,
+            },
+        ),
+        (
+            os.environ.get("AVIC_C_MODBUS_WORKER"),
+            "modbus-tcp",
+            {
+                "protocol": "modbus-tcp", "host": "127.0.0.1",
+                "port": 502, "unit_id": 1, "timeout": "1.0",
+            },
+        ),
+    ]
+    for worker_path, protocol, config in cases:
+        if not worker_path:
+            pytest.skip("Both dedicated Modbus Worker binaries are supplied only by the native C build jobs")
+        worker = NativeDriverWorker(
+            [str(Path(worker_path).resolve())],
+            installation_id="install-strict-config-test",
+            project_id="project-strict-config-test",
+            station_id="station-strict-config-test",
+            driver_instance_id=f"driver-{protocol}-strict-config",
+            generation=1, timeout_seconds=5.0,
+        )
+        with pytest.raises(NativeWorkerError, match="Configuration contains unknown fields or timeout has an invalid type"):
+            worker.start(config)
+        worker.close()
