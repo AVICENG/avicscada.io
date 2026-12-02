@@ -45,17 +45,14 @@ json_t *avic_bacnet_build_telemetry_batch(
             json_integer((json_int_t)source_timestamp_ns)) != 0
         || json_object_set_new(item, "status_flags",
             json_integer((json_int_t)status_flags)) != 0
-        || json_array_append_new(items, item) != 0) {
-        item = NULL;
+        || json_array_append(items, item) != 0
+        || json_object_set_new(root, "schema_version", json_integer(1)) != 0
+        || json_object_set(root, "items", items) != 0) {
         goto fail;
     }
-    item = NULL;
-    if (json_object_set_new(root, "schema_version", json_integer(1)) != 0
-        || json_object_set_new(root, "items", items) != 0) {
-        items = NULL;
-        goto fail;
-    }
-    items = NULL;
+
+    json_decref(item);
+    json_decref(items);
     return root;
 
 fail:
