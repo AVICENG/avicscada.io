@@ -133,7 +133,13 @@ int main(void)
             avic_mstp_frame_decode(wire, valid_wire_length, &decoded,
                                    decoded_data, 1u),
             AVIC_MSTP_FRAME_BUFFER_TOO_SMALL)) return 1;
-    if (!expect_status("reject_trailing_bytes",
+    wire[valid_wire_length] = 0xFFu;
+    if (!expect_status("accept_single_ff_padding",
+            avic_mstp_frame_decode(wire, valid_wire_length + 1u, &decoded,
+                                   decoded_data, sizeof(decoded_data)),
+            AVIC_MSTP_FRAME_OK)) return 1;
+    wire[valid_wire_length] = 0x00u;
+    if (!expect_status("reject_non_ff_trailing_byte",
             avic_mstp_frame_decode(wire, valid_wire_length + 1u, &decoded,
                                    decoded_data, sizeof(decoded_data)),
             AVIC_MSTP_FRAME_INVALID_LENGTH)) return 1;
