@@ -63,7 +63,7 @@ int main(void)
     if (!expect_status("remote_master_above_max_master", &config, AVIC_MSTP_CONFIG_REMOTE_ABOVE_MAX_MASTER)) return 1;
     config = valid_config(); config.remote_station_mac = 64u; config.max_master = 64u;
     if (!expect_status("remote_master_at_max_master", &config, AVIC_MSTP_CONFIG_OK)) return 1;
-    config = valid_config(); config.remote_station_mac = 0u; config.max_master = 1u;
+    config = valid_config(); config.station_mac = 1u; config.remote_station_mac = 0u; config.max_master = 1u;
     if (!expect_status("remote_master_zero_boundary", &config, AVIC_MSTP_CONFIG_OK)) return 1;
 
     config = valid_config(); config.node_role = AVIC_MSTP_NODE_SLAVE; config.station_mac = 128u;

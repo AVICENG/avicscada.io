@@ -31,7 +31,7 @@ int main(void) {
         if (!ck("send_confirmed_metadata", avic_mstp_fsm_step(&f,&i,&out) &&
                 out.action==AVIC_MSTP_FSM_ACTION_SEND_QUEUED_FRAME &&
                 out.destination_address==12u && out.source_address==5u &&
-                out.outbound_frame_type==AVIC_MSTP_FSM_UNKNOWN &&
+                out.outbound_frame_type==AVIC_MSTP_FSM_DATA_EXPECTING_REPLY &&
                 out.next_state==AVIC_MSTP_MAC_WAIT_FOR_REPLY)) return 1;
     }
     i=blank(); i.received_valid_frame=true; i.destination_address=5; i.frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;

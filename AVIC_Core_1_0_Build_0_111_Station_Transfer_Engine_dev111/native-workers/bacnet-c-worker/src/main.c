@@ -345,7 +345,7 @@ static int valid_bacnet_discover_keys(json_t *payload) {
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
 
-static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
+static json_t *do_discover(json_t *p, const char **kind) {
     json_int_t low, high, timeout, maximum;
     if (!valid_bacnet_discover_keys(p) ||
         !intval(p, "low_device_instance", &low) ||
@@ -593,7 +593,7 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
     } else if(!strcmp(kind,"discover")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
-        else out=do_discover(w,p,&out_kind);
+        else out=do_discover(p,&out_kind);
     } else if(!strcmp(kind,"read")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
