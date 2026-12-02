@@ -11,6 +11,7 @@ pub mod control_sync;
 pub mod driver_admission;
 pub mod driver_instance;
 pub mod host_instance_table;
+pub mod host_generation_ledger;
 mod epoch;
 pub mod host_control;
 #[cfg(windows)]
