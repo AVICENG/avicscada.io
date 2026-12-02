@@ -1053,6 +1053,79 @@ mod registry_load_tests {
 
     #[cfg(unix)]
     #[test]
+    fn host_control_registration_is_durable_and_restart_recovery_quarantines_instance() {
+        use crate::host_control::{HostControlRequest, HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION};
+        use crate::host_generation_ledger::{HostGenerationLedger, LedgerInstanceKey, LedgerInstanceState};
+        use crate::host_instance_table::{HostInstanceTable, HostInstanceState};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let (directory, digest, config_path) = fixture_with_profiles();
+        let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
+        let descriptor = serde_json::json!({
+            "profile_id":"modbus-tcp-v1",
+            "installation_id":"install-1",
+            "project_id":"project-1",
+            "station_id":"station-1",
+            "driver_instance_id":"dynamic-tcp-9",
+            "generation":9,
+            "config_schema_version":1,
+            "config":{
+                "endpoint":"10.10.10.2:502",
+                "baud_rate":19200,
+                "parity":"even"
+            }
+        });
+        let request_bytes = serde_json::to_vec(&serde_json::json!({
+            "contract":HOST_CONTROL_CONTRACT,
+            "version":HOST_CONTROL_MUTATION_VERSION,
+            "request_id":"durable-register-9",
+            "operation":"register_driver_instance",
+            "payload":{"descriptor":descriptor}
+        })).unwrap();
+        let nonce=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let ledger_path=directory.join(format!("generation-ledger-{nonce}.jsonl"));
+        let key=LedgerInstanceKey {
+            installation_id:"install-1".into(),
+            project_id:"project-1".into(),
+            station_id:"station-1".into(),
+            driver_instance_id:"dynamic-tcp-9".into(),
+        };
+
+        {
+            let mut ledger=HostGenerationLedger::open(&ledger_path).unwrap();
+            let mut table=HostInstanceTable::new();
+            let mut supervisor=crate::WorkerSupervisor::new();
+            let request=HostControlRequest::parse(&request_bytes).unwrap();
+            let response:serde_json::Value=serde_json::from_slice(
+                &request.dispatch_with_instance_state(&mut supervisor,&registry,&mut table,Some(&mut ledger))
+            ).unwrap();
+            assert_eq!(response["ok"],true);
+            assert_eq!(response["result"]["disposition"],"registered");
+            assert_eq!(response["result"]["artifact_generation"],9);
+            assert_eq!(supervisor.worker_count(),0,"registration must not spawn a process");
+            assert_eq!(table.get("install-1","project-1","station-1","dynamic-tcp-9").unwrap().state,HostInstanceState::Prepared);
+            assert_eq!(ledger.state(&key),Some(LedgerInstanceState::Prepared));
+        }
+
+        {
+            let mut ledger=HostGenerationLedger::open(&ledger_path).unwrap();
+            let mut table=HostInstanceTable::new();
+            let mut supervisor=crate::WorkerSupervisor::new();
+            let request=HostControlRequest::parse(&request_bytes).unwrap();
+            let response:serde_json::Value=serde_json::from_slice(
+                &request.dispatch_with_instance_state(&mut supervisor,&registry,&mut table,Some(&mut ledger))
+            ).unwrap();
+            assert_eq!(response["ok"],true);
+            assert_eq!(response["result"]["disposition"],"idempotent_replay");
+            assert_eq!(table.get("install-1","project-1","station-1","dynamic-tcp-9").unwrap().state,HostInstanceState::Quarantined);
+            assert_eq!(ledger.state(&key),Some(LedgerInstanceState::Quarantined));
+            assert_eq!(supervisor.worker_count(),0,"recovery must not assume the old process is alive");
+        }
+        cleanup_fixture(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn rejects_instance_descriptor_for_another_profile_or_wrong_schema() {
         let (directory, digest, config_path) = fixture_with_profiles();
         let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
