@@ -24,6 +24,7 @@ pub enum HostControlOperation {
     StartWorker { worker_id: String },
     StopWorker { worker_id: String },
     RegisterDriverInstance { descriptor: DriverInstanceDescriptor },
+    StartDriverInstance { installation_id: String, project_id: String, station_id: String, driver_instance_id: String },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -136,6 +137,32 @@ impl HostControlRequest {
                 return Err(HostControlError::UnknownOperation)
             }
             "register_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
+            "start_driver_instance"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 4
+                    && ["installation_id", "project_id", "station_id", "driver_instance_id"]
+                        .iter().all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload.get(key).and_then(Value::as_str).filter(|value| {
+                        !value.trim().is_empty()
+                            && value.len() <= 128
+                            && value.bytes().all(|byte| byte.is_ascii_graphic())
+                    }).map(str::to_owned).ok_or(HostControlError::InvalidPayload)
+                };
+                HostControlOperation::StartDriverInstance {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                }
+            }
+            "start_driver_instance" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "start_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
                 return Err(HostControlError::InvalidPayload)
             }
             "start_worker" | "stop_worker"
@@ -282,6 +309,47 @@ mod tests {
     }
 
     #[test]
+    fn parses_driver_instance_start_scope_but_does_not_accept_caller_launch_data() {
+        let request = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "start-instance-01",
+            "operation": "start_driver_instance",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-ip-main"
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&request).unwrap()).unwrap();
+        assert!(matches!(parsed.operation, HostControlOperation::StartDriverInstance { .. }));
+        let mut injected = request;
+        injected["payload"]["executable"] = Value::String("untrusted.exe".into());
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&injected).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+        let mut legacy = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_VERSION,
+            "request_id": "start-instance-v1",
+            "operation": "start_driver_instance",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-ip-main"
+            }
+        });
+        legacy["version"] = Value::from(HOST_CONTROL_VERSION);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&legacy).unwrap()),
+            Err(HostControlError::UnknownOperation)
+        );
+    }
+
+    #[test]
     fn rejects_unknown_operations_and_extra_payload_fields() {
         assert_eq!(
             HostControlRequest::parse(&envelope("start_worker", serde_json::json!({}))),
@@ -423,6 +491,15 @@ impl HostControlRequest {
                 } else {
                     Err("durable_instance_state_unavailable")
                 }
+            }
+            HostControlOperation::StartDriverInstance {
+                installation_id: _, project_id: _, station_id: _, driver_instance_id: _,
+            } => {
+                // Deliberately fail closed until Supervisor exposes one atomic,
+                // owner-thread lifecycle operation that proves READY + process
+                // identity on start and OS exit + bounded reap on stop. A raw
+                // spawn or STOP ACK is not sufficient evidence for Active/Stopped.
+                Err("driver_instance_start_requires_verified_process_lifecycle")
             }
             HostControlOperation::StopWorker { worker_id } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
