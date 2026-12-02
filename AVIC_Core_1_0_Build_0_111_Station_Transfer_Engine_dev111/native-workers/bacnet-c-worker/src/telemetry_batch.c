@@ -23,7 +23,6 @@ json_t *avic_bacnet_build_telemetry_batch(
 {
     if (!valid_point_id(point_id) || !json_is_object(typed_value)
         || sequence == 0 || sequence > (uint64_t)JSON_INTEGER_MAX
-        || source_timestamp_ns == 0
         || source_timestamp_ns > (uint64_t)JSON_INTEGER_MAX) {
         return NULL;
     }
@@ -41,8 +40,9 @@ json_t *avic_bacnet_build_telemetry_batch(
         || json_object_set(item, "value", value) != 0
         || json_object_set_new(item, "quality", json_string("GOOD")) != 0
         || json_object_set_new(item, "sequence", json_integer((json_int_t)sequence)) != 0
-        || json_object_set_new(item, "source_timestamp_ns",
-            json_integer((json_int_t)source_timestamp_ns)) != 0
+        || json_object_set(item, "source_timestamp_ns",
+            source_timestamp_ns == 0 ? json_null()
+                : json_integer((json_int_t)source_timestamp_ns)) != 0
         || json_object_set_new(item, "status_flags",
             json_integer((json_int_t)status_flags)) != 0
         || json_array_append(items, item) != 0
