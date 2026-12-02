@@ -510,10 +510,14 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
         })?;
     validate_credential_scope(&credential, &hello)?;
 
+    // Clone the immutable context before taking the secret: the latter mutably
+    // zeroizes the credential buffer and must not overlap an immutable borrow.
+    let expected_context = credential.expected_context.clone();
+    let secret = credential.take_secret();
     let (runtime_handshake, challenge) = RuntimeHandshake::accept_hello(
         hello,
-        &credential.expected_context,
-        credential.take_secret(),
+        &expected_context,
+        secret,
         transport,
     )
     .map_err(|_| {
