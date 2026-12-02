@@ -12,7 +12,8 @@ PR: #124 (Draft)
 - preamble validation: 0x55 0xFF;
 - frame types 0..7: Token, Poll For Master, Reply To Poll For Master, Test Request, Test Response, BACnet Data Expecting Reply, BACnet Data Not Expecting Reply, Reply Postponed;
 - source MAC 0xFF rejected; destination broadcast 0xFF permitted;
-- header CRC-8 and data CRC-16 validation;
+- header CRC-8 using polynomial X^8 + X^7 + 1 and data CRC-16-CCITT using polynomial X^16 + X^12 + X^5 + 1, with standard reflected implementation and least-significant data CRC octet first;
+- optional single trailing 0xFF pad octet accepted; arbitrary trailing data rejected;
 - exact frame-length validation, truncated/trailing bytes rejection;
 - bounded caller-provided output and decode storage; no heap allocation;
 - invalid frame type, invalid data lengths and control-frame payload rejected;
@@ -31,7 +32,7 @@ PR: #124 (Draft)
 - payload on Token;
 - empty/oversized data frame;
 - too-small output/decode buffers;
-- trailing bytes;
+- optional 0xFF pad acceptance and non-0xFF trailing byte rejection;
 - null argument.
 
 ## Архитектурные границы
