@@ -430,6 +430,13 @@ impl WorkerNamedPipeEndpointManager {
                 "invalid Worker Generation or Named Pipe connect timeout",
             ));
         }
+        let actual_host_sid = current_process_sid()?;
+        if !actual_host_sid.eq_ignore_ascii_case(&registration.host_sid) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Named Pipe descriptor host SID does not match current Runtime process",
+            ));
+        }
         let connect_timeout_ms = u32::try_from(connect_timeout.as_millis())
             .ok()
             .filter(|value| *value > 0)
@@ -441,7 +448,7 @@ impl WorkerNamedPipeEndpointManager {
         Ok(serde_json::json!({
             "endpoint": registration.pipe_name,
             "expected_server_pid": std::process::id(),
-            "expected_server_sid": registration.host_sid,
+            "expected_server_sid": actual_host_sid,
             "connect_timeout_ms": connect_timeout_ms,
             "io_timeout_ms": io_timeout_ms,
             "worker_id": worker_id,
