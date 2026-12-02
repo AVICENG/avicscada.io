@@ -576,6 +576,40 @@ mod tests {
         assert!(provider.resolve("old-key", &requested).is_err());
     }
 
+
+    #[test]
+    fn one_time_bootstrap_updates_the_shared_station_admission_provider() {
+        let initial_scope = BootstrapExpectedScope {
+            station_id: "station-a".to_owned(),
+            artifact_id: "artifact-a".to_owned(),
+            generation: 18,
+            supervisor_epoch: 7,
+        };
+        let epoch_source: std::sync::Arc<
+            dyn crate::station_control_handshake::SupervisorEpochSource,
+        > = std::sync::Arc::new(|| Ok(7));
+        let admission = StationControlAdmission::from_provisioned(
+            vec![test_provision(&initial_scope, "old-key", "old-session", 0x31)],
+            epoch_source,
+            32,
+        )
+        .unwrap();
+        let target = expected();
+        let challenge = BootstrapChallenge::new(&target, Duration::from_secs(5)).unwrap();
+        let batch = test_batch(
+            &target,
+            challenge.transaction_id,
+            challenge.nonce,
+            "new-key",
+            0x42,
+        );
+        challenge.apply_to_admission(batch, &admission).unwrap();
+        assert_eq!(
+            challenge.encode().unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
     #[test]
     fn challenge_is_burned_on_first_use_and_replay_is_rejected() {
         let initial_scope = BootstrapExpectedScope {
