@@ -166,7 +166,7 @@ jobs:
               '"register_driver_instance"',
               "DriverInstanceDescriptor::parse(",
               "dispatch_with_instance_state(",
-              "table.register_durable(catalog, &descriptor, ledger)",
+              ".register_durable(catalog, &descriptor, ledger)",
               "durable_instance_state_unavailable",
               "v2_driver_instance_registration_requires_a_strict_descriptor",
           ]:
