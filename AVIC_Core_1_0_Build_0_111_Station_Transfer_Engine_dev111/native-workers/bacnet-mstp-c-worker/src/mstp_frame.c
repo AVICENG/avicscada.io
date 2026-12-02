@@ -48,9 +48,8 @@ static avic_mstp_frame_status validate_fields(uint8_t type, uint8_t destination,
                                                const uint8_t *data)
 {
     if (!frame_type_valid(type)) return AVIC_MSTP_FRAME_INVALID_TYPE;
-    if (source > 127u) return AVIC_MSTP_FRAME_INVALID_SOURCE;
-    if (destination > 127u && destination != 0xFFu)
-        return AVIC_MSTP_FRAME_INVALID_DESTINATION;
+    /* MS/TP master and slave MACs occupy 0..254; 255 is broadcast only. */
+    if (source == 0xFFu) return AVIC_MSTP_FRAME_INVALID_SOURCE;
     if (length > AVIC_MSTP_MAX_DATA_LENGTH || (length > 0u && !data) ||
         (frame_type_has_no_data(type) && length != 0u) ||
         ((type == (uint8_t)AVIC_MSTP_FRAME_DATA_EXPECTING_REPLY ||
@@ -107,9 +106,8 @@ avic_mstp_frame_status avic_mstp_frame_decode(
     if (input[0] != AVIC_MSTP_PREAMBLE_FIRST ||
         input[1] != AVIC_MSTP_PREAMBLE_SECOND) return AVIC_MSTP_FRAME_BAD_PREAMBLE;
     if (!frame_type_valid(input[2])) return AVIC_MSTP_FRAME_INVALID_TYPE;
-    if (input[4] > 127u) return AVIC_MSTP_FRAME_INVALID_SOURCE;
-    if (input[3] > 127u && input[3] != 0xFFu)
-        return AVIC_MSTP_FRAME_INVALID_DESTINATION;
+    /* Source 255 is reserved for broadcast and is never a station. */
+    if (input[4] == 0xFFu) return AVIC_MSTP_FRAME_INVALID_SOURCE;
     if (header_crc(input + 2u, 5u) != input[7]) return AVIC_MSTP_FRAME_BAD_HEADER_CRC;
 
     uint16_t length = (uint16_t)(((uint16_t)input[5] << 8u) | input[6]);
