@@ -940,6 +940,15 @@ jobs:
               if marker not in mstp_dev426_text:
                   print(f"DEV426 BACnet MS/TP TX metadata log is missing: {marker}")
                   sys.exit(1)
+          mstp_dev429_log = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV429_MSTP_TEST_RESPONSE_SEMANTICS_RU.md")
+          if not mstp_dev429_log.is_file():
+              print("DEV429 BACnet MS/TP Test-Response semantics log is missing")
+              sys.exit(1)
+          mstp_dev429_text = mstp_dev429_log.read_text(encoding="utf-8", errors="replace")
+          for marker in ("TEST_REQUEST", "TEST_RESPONSE", "fail-closed", "exit 78"):
+              if marker not in mstp_dev429_text:
+                  print(f"DEV429 MS/TP protocol-semantics boundary log is missing: {marker}")
+                  sys.exit(1)
           for marker in ["AVIC_MSTP_FRAME_INVALID_DESTINATION", "destination > 127u && destination != 0xFFu", "source > 127u"]:
               if marker not in mstp_frame_header and marker == "AVIC_MSTP_FRAME_INVALID_DESTINATION":
                   print(f"BACnet MS/TP frame address status is missing: {marker}")
