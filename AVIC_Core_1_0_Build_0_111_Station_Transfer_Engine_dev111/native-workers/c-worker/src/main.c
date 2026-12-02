@@ -183,6 +183,39 @@ static int valid_uuid(const char *s) {
     return 1;
 }
 
+static int object_has_only_keys(json_t *object,
+                               const char *const *allowed, size_t allowed_count) {
+    if (!json_is_object(object)) return 0;
+    const char *key;
+    json_t *value;
+    json_object_foreach(object, key, value) {
+        (void)value;
+        int found = 0;
+        for (size_t i = 0; i < allowed_count; ++i) {
+            if (strcmp(key, allowed[i]) == 0) { found = 1; break; }
+        }
+        if (!found) return 0;
+    }
+    return 1;
+}
+
+static int valid_config_keys(json_t *payload, const char *protocol) {
+    static const char *const tcp_keys[] = {
+        "protocol", "host", "port", "unit_id", "timeout"
+    };
+    static const char *const rtu_keys[] = {
+        "protocol", "serial_port", "baud_rate", "unit_id", "timeout",
+        "parity", "data_bits", "stop_bits", "rts_mode", "unit_ids"
+    };
+    if (protocol && strcmp(protocol, "modbus-tcp") == 0)
+        return object_has_only_keys(payload, tcp_keys,
+                                    sizeof(tcp_keys) / sizeof(tcp_keys[0]));
+    if (protocol && strcmp(protocol, "modbus-rtu") == 0)
+        return object_has_only_keys(payload, rtu_keys,
+                                    sizeof(rtu_keys) / sizeof(rtu_keys[0]));
+    return 0;
+}
+
 static int contains_secret_key(json_t *value) {
     if (json_is_object(value)) {
         const char *key;
@@ -532,6 +565,12 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
             w->configured = 0;
             w->timeout_ms = 2000;
             json_t *timeout_value = json_object_get(payload, "timeout");
+            if (!valid_config_keys(payload, protocol)
+                || (timeout_value && !json_is_number(timeout_value))) {
+                response_payload = error_payload("INVALID_CONFIGURATION",
+                    "Configuration contains unknown fields or timeout has an invalid type");
+                goto configure_done;
+            }
             if (json_is_number(timeout_value)) {
                 double timeout_seconds = json_number_value(timeout_value);
                 if (timeout_seconds < 0.1 || timeout_seconds > 10.0) {
