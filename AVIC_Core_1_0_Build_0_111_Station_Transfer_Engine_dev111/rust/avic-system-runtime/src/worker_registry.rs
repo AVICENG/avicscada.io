@@ -1278,6 +1278,54 @@ mod registry_load_tests {
             .unwrap()
             .contains_key("data_plane"));
 
+        let mut provisioned = registry.prepare_instance(&descriptor).unwrap();
+        let descriptor_for_manifest = serde_json::json!({
+            "endpoint": "/run/avic/station/worker.sock",
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": provisioned.spec.expected_scope.worker_id.clone(),
+            "generation": 12,
+        });
+        let point_manifest = serde_json::json!([{
+            "object_type": 0,
+            "object_instance": 1234,
+            "property_id": 85,
+            "point_id": "ahu.supply_temp"
+        }]);
+        let runtime_allowlist = provisioned
+            .inject_data_plane_provisioning(descriptor_for_manifest, point_manifest.clone())
+            .unwrap();
+        assert_eq!(runtime_allowlist, vec!["ahu.supply_temp"]);
+        assert_eq!(
+            provisioned.spec.initial_config.as_ref().unwrap()["point_bindings"],
+            point_manifest
+        );
+
+        let mut duplicate_tuple = registry.prepare_instance(&descriptor).unwrap();
+        let duplicate_manifest = serde_json::json!([
+            {"object_type":0,"object_instance":1234,"property_id":85,"point_id":"ahu.supply_temp"},
+            {"object_type":0,"object_instance":1234,"property_id":85,"point_id":"ahu.return_temp","array_index":4294967295u64}
+        ]);
+        let duplicate_descriptor = serde_json::json!({
+            "endpoint": "/run/avic/station/worker.sock",
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": duplicate_tuple.spec.expected_scope.worker_id.clone(),
+            "generation": 12,
+        });
+        assert!(duplicate_tuple
+            .inject_data_plane_provisioning(duplicate_descriptor, duplicate_manifest)
+            .is_err());
+        assert!(!duplicate_tuple
+            .spec.initial_config.as_ref().unwrap()
+            .as_object().unwrap().contains_key("data_plane"));
+
         let repeated = registry.prepare_instance(&descriptor).unwrap();
         assert_eq!(prepared.spec.id, repeated.spec.id);
         let mut next = descriptor.clone();
