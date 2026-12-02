@@ -366,7 +366,12 @@ fn build_provisioned_credential_store(
 
     let mut entries = std::collections::BTreeMap::new();
     for mut provision in provisions {
-        if provision.context_template.station_id != station_id
+        if provision.key_id.trim().is_empty()
+            || provision.key_id.len() > 128
+            || provision.key_id.bytes().any(|byte| byte.is_ascii_control())
+            || provision.context_template.validate().is_err()
+            || provision.capability_digest.iter().all(|byte| *byte == 0)
+            || provision.context_template.station_id != station_id
             || provision.context_template.artifact_id != artifact_id
             || provision.context_template.generation != generation
             || provision.context_template.epoch != 0
@@ -764,11 +769,13 @@ mod tests {
         .unwrap();
 
         provider.replace_all(vec![make(4, "new-key", 0x42)], 9).unwrap();
-        let new = provider.resolve("new-key", &{
-            let mut value = context(9);
-            value.generation = 4;
-            value
-        }).unwrap();
+        let mut new = provider
+            .resolve("new-key", &{
+                let mut value = context(9);
+                value.generation = 4;
+                value
+            })
+            .unwrap();
         assert_eq!(new.take_secret(), vec![0x42; 32]);
         assert!(provider.resolve("old-key", &context(9)).is_err());
     }
@@ -807,6 +814,36 @@ mod tests {
         assert!(provider.resolve("stale-key", &context(9)).is_err());
         assert!(provider.resolve("rollback-key", &context(9)).is_err());
         assert!(provider.resolve("foreign-key", &context(9)).is_err());
+    }
+
+
+    #[test]
+    fn provider_replace_all_rejects_duplicate_or_invalid_candidate_without_partial_update() {
+        let epoch_source: Arc<dyn SupervisorEpochSource> = Arc::new(|| Ok(9));
+        let make = |generation: u64, key_id: &str| {
+            let mut scope = provisioned_context();
+            scope.generation = generation;
+            ProvisionedStationControlCredential::new(
+                key_id.into(),
+                scope,
+                [0x55; 32],
+                vec![0x5a; 32],
+            )
+            .unwrap()
+        };
+        let provider = ProvisionedStationControlCredentialProvider::new(
+            vec![make(3, "stable-key")],
+            epoch_source,
+        )
+        .unwrap();
+        assert!(provider
+            .replace_all(
+                vec![make(4, "duplicate-key"), make(4, "duplicate-key")],
+                9
+            )
+            .is_err());
+        assert!(provider.resolve("stable-key", &context(9)).is_ok());
+        assert!(provider.resolve("duplicate-key", &context(9)).is_err());
     }
 
     #[test]
