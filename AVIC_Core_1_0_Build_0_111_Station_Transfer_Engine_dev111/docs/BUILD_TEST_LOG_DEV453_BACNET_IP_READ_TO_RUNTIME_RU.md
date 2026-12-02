@@ -1,4 +1,4 @@
-# DEV451–453 — BACnet/IP ReadProperty → Worker Data Plane publisher
+# DEV451–455 — BACnet/IP ReadProperty → Worker Data Plane publisher и Runtime point allowlist
 
 Дата: 2026-12-02  
 Статус: C PATH IMPLEMENTED / HOST DESCRIPTOR HANDOFF NOT IMPLEMENTED / NOT TESTED
@@ -13,12 +13,16 @@
 - Используется общий Linux UDS / Windows Named Pipe sender с peer PID + UID/GID или SID validation и bounded retry. Повторяется тот же frame. ACK трактуется только как ingress admission, в ответе IPC теперь явно используется `ingress_admitted`.
 - Ошибка отправки/отказ ingress для mapped point возвращает `TELEMETRY_INGRESS_REJECTED`; значение не объявляется доставленным.
 - Добавлены C unit tests на disabled mode, valid descriptor parsing, отсутствие точного binding, partial descriptor и duplicate tuple rejection.
+- Rust WorkerIngressHub получил обязательный Artifact point allowlist для trusted enqueue: point IDs валидируются, пустой allowlist запрещён, повторные ID запрещены, неизвестный point_id отклоняется до ACK/enqueue.
+- UDS и Windows Named Pipe endpoint manager registration API теперь требует передать allowlist при регистрации Worker. Legacy/local unbound enqueue не может быть опубликован в Station Runtime.
+- Rust regression tests покрывают отсутствие allowlist и попытку публикации point_id вне allowlist.
+- C и Rust point_id length limits выровнены на 128 байт; управляющие символы отклоняются.
 - CMake подключает publisher к BACnet Worker и регистрирует publisher CTest.
 
 ## Архитектурные границы и незакрытые задачи
 
 1. **Runtime descriptor handoff пока не подключён.** Rust Station Runtime уже владеет UDS endpoint manager и trusted ACTIVE Worker binding, но сейчас нет завершённого пути, который выдаёт endpoint descriptor BACnet Worker и безопасно добавляет его в configure envelope. Поэтому новый publisher не включится в реальной установке, пока Host не передаст эти поля.
-2. **Point manifest authority пока не завершена.** C Worker проверяет форму и уникальность manifest, но Station Runtime ingress сейчас не сверяет каждый point_id с manifest, выпущенным из активного Station Artifact. Нельзя считать C-конфигурацию самостоятельным доказательством полномочий на публикацию произвольного point_id. Следующий этап — Rust-owned point allowlist, admission check до ACK и связь с Artifact ID/Generation.
+2. **Point allowlist gate реализован, но его загрузка из Artifact ещё не интегрирована.** WorkerIngressHub сверяет каждый point_id с allowlist, переданным Host при регистрации UDS/Named Pipe Worker, и отклоняет отсутствие allowlist. Однако Host orchestration пока не извлекает manifest из активного Station Artifact и не передаёт один и тот же compiled manifest одновременно C Worker и Rust ingress. До этого production registration path не должен открывать endpoint.
 3. C publisher пока публикует только после явного ReadProperty IPC вызова. Периодический poll scheduler, freshness timeout → COMM_LOST/STALE и автоматическая диагностика коммуникации ещё не подключены.
 4. BACnet Status_Flags пока не читаются отдельным ReadProperty запросом; текущий encoder передаёт 0. Это не доказательство, что device Status_Flags очищены. Отдельное чтение/кэширование status flags требуется до полного качества production.
 5. Discovery events не передаются через Data Plane. Write path остаётся disabled.
@@ -27,10 +31,11 @@
 
 - SPECIFIED: общий Worker Data Plane v1; Linux UDS / Windows Named Pipe; trusted Worker ID/Generation; ACK = ingress admission.
 - IMPLEMENTED: C publisher, exact BACnet tuple lookup, frame encode/send/retry, ReadProperty hook, CMake wiring и тестовые исходники.
-- NOT IMPLEMENTED: Rust Host descriptor injection; Rust Runtime point allowlist / Artifact binding; poll scheduler; Status_Flags acquisition; discovery event path.
-- TESTED: только проверка исходников и регистрации CMake/CTest по GitHub. Локальный CMake configure/build/CTest и Rust tests не запускались.
+- IMPLEMENTED: Rust ingress point allowlist gate and endpoint registration API requiring allowlist.
+- NOT IMPLEMENTED: Rust Host descriptor injection; Artifact compiler → C manifest + Runtime allowlist orchestration; poll scheduler; Status_Flags acquisition; discovery event path.
+- TESTED: только проверка исходников и регистрации CMake/CTest по GitHub. Локальный CMake configure/build/CTest и Rust tests не запускались. DEV451–455 tests только добавлены/обновлены в исходниках.
 - ACCEPTED: нет. End-to-end BACnet/IP telemetry не принимается как готовая или production-ready.
 
 ## Следующий этап
 
-Rust-owned handoff: Station Runtime должен выдавать ограниченный descriptor для конкретных ACTIVE Worker ID / Generation / process identity; Supervisor добавляет descriptor в configure без возможности подмены Python/Core; Runtime ingress проверяет point_id по allowlist активного Artifact до enqueue и до ACK. После этого — Linux и Windows exact-head build, CTest, Rust tests и fault/restart/lease tests.
+Rust-owned handoff: Station Runtime должен выдавать ограниченный descriptor для конкретных ACTIVE Worker ID / Generation / process identity; Supervisor добавляет descriptor в configure без возможности подмены Python/Core; Artifact compiler должен выпускать единый immutable point manifest, который Host передаёт C Worker и использует для register_worker_with_point_allowlist. Проверить, что endpoint не активируется до совпадения обоих manifest и Artifact ID/Generation. После этого — Linux и Windows exact-head build, CTest, Rust tests и fault/restart/lease tests.
