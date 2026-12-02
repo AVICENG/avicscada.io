@@ -78,6 +78,13 @@ bool avic_mstp_fsm_step(
     o->next_state = f->state;
     o->action = AVIC_MSTP_FSM_ACTION_NONE;
     o->state_changed = false;
+    o->source_address = f->timing.station_address;
+    o->destination_address = 255u;
+    o->outbound_frame_type = AVIC_MSTP_FSM_UNKNOWN;
+    if (i->queued_frame_available &&
+        i->queued_destination_address > 127u &&
+        i->queued_destination_address != 255u)
+        return false;
 
     switch (f->state) {
     case AVIC_MSTP_MAC_INITIALIZE:
@@ -292,5 +299,32 @@ bool avic_mstp_fsm_step(
     }
     o->next_state = f->state;
     o->state_changed = o->previous_state != o->next_state;
+    switch (o->action) {
+    case AVIC_MSTP_FSM_ACTION_SEND_TOKEN:
+        o->destination_address = f->next_station;
+        o->outbound_frame_type = AVIC_MSTP_FSM_TOKEN;
+        break;
+    case AVIC_MSTP_FSM_ACTION_SEND_POLL_FOR_MASTER:
+        o->destination_address = f->poll_station;
+        o->outbound_frame_type = AVIC_MSTP_FSM_POLL_FOR_MASTER;
+        break;
+    case AVIC_MSTP_FSM_ACTION_SEND_REPLY_TO_POLL:
+        o->destination_address = i->source_address;
+        o->outbound_frame_type = AVIC_MSTP_FSM_REPLY_TO_POLL;
+        break;
+    case AVIC_MSTP_FSM_ACTION_SEND_QUEUED_FRAME:
+        o->destination_address = i->queued_destination_address;
+        break;
+    case AVIC_MSTP_FSM_ACTION_SEND_REPLY:
+        o->destination_address = i->source_address;
+        o->outbound_frame_type = AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
+        break;
+    case AVIC_MSTP_FSM_ACTION_SEND_REPLY_POSTPONED:
+        o->destination_address = i->source_address;
+        o->outbound_frame_type = AVIC_MSTP_FSM_REPLY_POSTPONED;
+        break;
+    default:
+        break;
+    }
     return true;
 }
