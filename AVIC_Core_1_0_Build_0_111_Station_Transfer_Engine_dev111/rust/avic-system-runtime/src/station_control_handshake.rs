@@ -21,7 +21,7 @@ use crate::session_handshake::{
 use crate::station_control_service::StationRuntimeControlClient;
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zeroize::Zeroize;
 
 /// Supervisor-side mutual-authenticated client for the Station Runtime Control endpoint.
@@ -576,6 +576,21 @@ impl StationControlAdmission {
         provider.replace_all(provisions, expected_supervisor_epoch)
     }
 
+    /// Consume a one-shot bootstrap ticket, then atomically replace the complete
+    /// provision set. The caller must pass this only after the accepted stream
+    /// has passed platform OS peer attestation and the payload decoder has
+    /// zeroized its input frame. A failed apply consumes the ticket and requires
+    /// a fresh challenge; it never falls back to partial credential mutation.
+    pub fn apply_bootstrap_batch(
+        &self,
+        challenges: &crate::credential_bootstrap_challenge::BootstrapChallengeManager,
+        batch: crate::credential_bootstrap_protocol::DecodedCredentialBootstrapBatch,
+        now: Instant,
+    ) -> io::Result<()> {
+        let batch = challenges.consume(batch, now)?;
+        self.replace_provisioned_credentials(batch.credentials, batch.supervisor_epoch)
+    }
+
     pub fn serve<S: Read + Write>(
         &self,
         stream: &mut S,
@@ -1101,6 +1116,59 @@ mod tests {
         let mut new = admission.credentials.resolve("new-key", &requested).unwrap();
         assert_eq!(new.take_secret(), vec![0x42; 32]);
         assert!(admission.credentials.resolve("old-key", &requested).is_err());
+    }
+
+    #[test]
+    fn admission_consumes_bootstrap_ticket_before_atomic_generation_swap() {
+        let epoch_source: Arc<dyn SupervisorEpochSource> = Arc::new(|| Ok(9));
+        let make = |generation: u64, key_id: &str, secret: u8| {
+            let mut scope = provisioned_context();
+            scope.generation = generation;
+            ProvisionedStationControlCredential::new(
+                key_id.into(),
+                scope,
+                [0x55; 32],
+                vec![secret; 32],
+            )
+            .unwrap()
+        };
+        let admission = StationControlAdmission::from_provisioned(
+            vec![make(3, "old-key", 0x31)],
+            epoch_source,
+            16,
+        )
+        .unwrap();
+        let challenges = crate::credential_bootstrap_challenge::BootstrapChallengeManager::new();
+        let now = Instant::now();
+        let ticket = challenges
+            .issue(
+                crate::credential_bootstrap_protocol::BootstrapExpectedScope {
+                    station_id: "station-auth-test".into(),
+                    artifact_id: "artifact-auth-test".into(),
+                    generation: 4,
+                    supervisor_epoch: 9,
+                },
+                now,
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        let batch = crate::credential_bootstrap_protocol::DecodedCredentialBootstrapBatch {
+            transaction_id: ticket.transaction_id,
+            challenge: ticket.challenge,
+            supervisor_epoch: 9,
+            artifact_generation: 4,
+            credentials: vec![make(4, "new-key", 0x42)],
+        };
+
+        admission
+            .apply_bootstrap_batch(&challenges, batch, now)
+            .unwrap();
+        let mut requested = context(9);
+        requested.generation = 4;
+        let mut credential = admission.credentials.resolve("new-key", &requested).unwrap();
+        assert_eq!(credential.take_secret(), vec![0x42; 32]);
+        assert!(admission.credentials.resolve("old-key", &requested).is_err());
+        assert_eq!(challenges.consumed_count().unwrap(), 1);
     }
 
     #[test]
