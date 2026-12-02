@@ -25,12 +25,12 @@ DEV447 пока не вызывает encoder из do_read и не отправ�
 
 - SPECIFIED: Rust decoder ожидает schema v1 и injects source_id/generation/receive/server timestamps на Host side.
 - IMPLEMENTED: C payload encoder и unit tests; CMake build/test registration.
-- TESTED: source/CMake/CTest target проверены по GitHub tree; локальная CMake configure/build и CTest не запускались; DEV448 source changes также пока не собраны. На exact HEAD workflow runs/status пока не обнаружены.
+- TESTED: source/CMake/CTest target проверены по GitHub tree; локальная CMake configure/build и CTest не запускались; DEV448/449 source changes также пока не собраны. На exact HEAD workflow runs/status пока не обнаружены.
 - ACCEPTED: нет. End-to-end BACnet/IP telemetry ещё не работает и не должна считаться включённой.
 
-## DEV448 — корректная семантика source timestamp
+## DEV448/449 — корректная семантика и владение source timestamp JSON
 
-Исправлен C encoder: `source_timestamp_ns=0` теперь сериализуется как JSON null, а не отвергается и не подменяется временем приёма. Ненулевые значения по-прежнему проверяются на диапазон JSON integer. C unit test проверяет оба варианта. Это соответствует Rust decoder, который уже принимает отсутствующий/null source timestamp и независимо внедряет Host receive/server timestamps.
+Исправлен C encoder: `source_timestamp_ns=0` теперь сериализуется как JSON null, а не отвергается и не подменяется временем приёма. Ненулевые значения по-прежнему проверяются на диапазон JSON integer. C unit test проверяет оба варианта. DEV449 отдельно исправляет ownership JSON: для неизвестного времени используется borrowed JSON null, а ненулевое значение передаётся через `json_object_set_new`, чтобы не оставлять лишнюю ссылку. Это соответствует Rust decoder, который уже принимает отсутствующий/null source timestamp и независимо внедряет Host receive/server timestamps.
 
 ## Следующий шаг
 
