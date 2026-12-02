@@ -3029,16 +3029,16 @@ mod tests {
     }
 
     #[test]
-    fn every_partial_spawn_setup_failure_transfers_and_cleans_owned_process() {
+    fn every_partial_spawn_setup_failure_transfers_and_retries_owned_process() {
         let faults = [
-            SpawnIoFault::StdinPipe,
-            SpawnIoFault::StdoutPipe,
-            SpawnIoFault::StderrPipe,
-            SpawnIoFault::WriterThread,
-            SpawnIoFault::StdoutThread,
-            SpawnIoFault::StderrThread,
+            (SpawnIoFault::StdinPipe, 0usize),
+            (SpawnIoFault::StdoutPipe, 0),
+            (SpawnIoFault::StderrPipe, 0),
+            (SpawnIoFault::WriterThread, 0),
+            (SpawnIoFault::StdoutThread, 1),
+            (SpawnIoFault::StderrThread, 2),
         ];
-        for (index, fault) in faults.into_iter().enumerate() {
+        for (index, (fault, expected_threads)) in faults.into_iter().enumerate() {
             let spec = fixture_spec(&format!("partial-spawn-fault-{index}"), true);
             let failure = match spawn_child_io_with_fault(&spec, Some(fault)) {
                 Err(failure) => failure,
@@ -3051,8 +3051,29 @@ mod tests {
                 !quarantined.reason.is_empty(),
                 "quarantine reason must preserve the failing setup stage"
             );
+            assert_eq!(
+                quarantined.io_threads.len(),
+                expected_threads,
+                "every already-started I/O thread must remain owned for {fault:?}"
+            );
+
+            let containment = Arc::clone(&quarantined.containment);
+            containment.set_termination_failure_for_test(true);
+            let mut quarantined = cleanup_quarantined_spawn(quarantined)
+                .expect_err("injected termination failure must return the complete owner");
+            assert_eq!(
+                quarantined.io_threads.len(),
+                expected_threads,
+                "failed cleanup must not discard started I/O thread handles"
+            );
+            assert!(
+                quarantined.child.try_wait().expect("leader remains observable").is_none(),
+                "failed containment termination must not be reported as a reaped process"
+            );
+
+            containment.set_termination_failure_for_test(false);
             cleanup_quarantined_spawn(quarantined)
-                .unwrap_or_else(|_| panic!("bounded cleanup failed for {fault:?}"));
+                .unwrap_or_else(|_| panic!("bounded cleanup retry failed for {fault:?}"));
         }
     }
 
