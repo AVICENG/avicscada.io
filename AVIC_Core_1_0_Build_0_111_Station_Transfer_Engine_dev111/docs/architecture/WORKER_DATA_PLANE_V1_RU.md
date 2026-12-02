@@ -1,6 +1,8 @@
 # AVIC Worker Data Plane v1.0 — framing contract
 
-Статус: **реализованы framing/validation foundation и локальная модель изолированных per-Worker telemetry lanes; межпроцессный transport и payload codec не реализованы**. Версия major 1, minor 0. Область: C Native Worker ↔ Rust Station Runtime. Не относится к Rust Supervisor Host Control IPC и Station-to-Station Protocol.
+Статус DEV352: **C/Rust framing, бинарный AVTP payload codec, Linux UDS и Windows Named Pipe transport slices, OS peer checks, endpoint lifecycle, ACK/NACK и bounded retry реализованы; authenticated session binding и публикация в StationRuntime намеренно fail-closed и ещё не завершены. Ни один драйвер не допущен к production.** Frame protocol major/minor 1.0; payload schema AVTP v1. Область: C Native Worker ↔ Rust Station Runtime. Не относится к Rust Supervisor Host Control IPC и Station-to-Station Protocol.
+
+Исторические заметки ниже сохраняют последовательность реализации. Если старый раздел говорит, что функция отсутствует, а DEV352 current status ниже подтверждает её реализацию, приоритет имеет DEV352.
 
 ## 1. Владение и границы
 
@@ -71,22 +73,21 @@ ACK подтверждает только атомарное помещение 
 
 ## 7. Что ещё НЕ реализовано
 
-- Windows Named Pipe Worker Data Plane endpoint with TokenUser/ACL identity binding and Windows acceptance; Linux-only UDS endpoint is implemented as a bounded one-frame slice but is not yet integrated with Supervisor Registry;
-- C SDK encode/decode helpers and compile-time cross-language golden-vector test;
-- typed telemetry payload schema/codec and mapping into PointValue;
-- runtime-issued session generation and registry capability binding;
-- per-session sequence/gap/duplicate state and replay protection;
-- end-to-end transport backpressure, authenticated concurrent frame buffers, quarantine/dead-letter; fairness exists only in the in-process per-Worker lane scheduler and is not yet proven end-to-end;
-- ACK/NACK payload/status semantics and delivery durability;
+- authenticated Worker session: session_id, epoch, key_id и HMAC-SHA256 verification/generation на каждой Data Plane frame;
+- безопасная выдача per-Worker session key через OS-protected one-time handoff (Linux sealed memfd/inherited FD; Windows restricted inherited handle или ACL-protected one-time pipe);
+- binding authenticated session context к WorkerUdsEndpoint / WorkerNamedPipeEndpoint и WorkerIngressHub::enqueue_bound_batch;
+- прямой admission в StationRuntime после проверки session_id/epoch/key_id/MAC; сейчас unbound enqueue намеренно заканчивается SessionNotAdmitted quarantine при публикации;
+- единая trusted session registry между Rust Supervisor, Host Control/session handshake и Rust Station Runtime;
+- интеграция production BACnet/Modbus/MQTT/SNMP/OPC UA/KNX C Workers с бинарным Data Plane SDK; их текущие JSON/stdout/Python adapter пути — legacy transition, не production path;
+- durable ACK receipt/checkpoint across Host restart, automatic reconnect/session re-establishment и field-device soak;
 - command channel, OWN, leases, fencing, physical ACK/readback;
-- integration tests with real C Worker, crash/reconnect and hostile frames;
-- production evidence collection and Supervisor-to-admission approval flow (the admission API currently fails closed but has no automatic evidence provider).
+- production evidence collection и точный acceptance каждого Worker profile.
 
-Не подключать production C Workers к этому framing foundation, пока не реализованы payload codec, OS-authenticated transport, generation/session binding и acceptance tests.
+Не подключать production C Workers к StationRuntime, пока не реализованы authenticated session, protected key handoff, bound ingress и Linux/Windows acceptance. OS PID/UID/SID checks сами по себе не заменяют обязательную session authentication.
 
 ## 8. Обязательная изоляция каналов и проверка каждого драйвера
 
-Общее PointValue schema и общий IPC/Data Plane envelope — это общий контракт, а не одна общая очередь или один общий исполнительный канал для всех драйверов. C Workers используют C SDK; KNX Python Adapter Host использует прямой binary bounded authenticated ingress в Station Runtime, отдельно от C SDK; Python DriverManager не владеет его процессом.
+Общее PointValue schema и общий IPC/Data Plane envelope — это общий контракт, а не одна общая очередь или один общий исполнительный канал для всех драйверов. По более позднему нормативному ADR C Workers Only от 01.12.2026 все протокольные драйверы, включая KNX, должны быть C Workers. Ранее упомянутое исключение KNX Python Adapter Host superseded и не допускается в production. Python DriverManager не владеет процессами и не является telemetry hot path.
 
 Обязательные правила для каждого Driver Instance / Worker:
 - отдельная аутентифицированная IPC session/channel, привязанная к trusted Worker Registry и OS process identity;
@@ -166,23 +167,49 @@ Windows Named Pipe transport с проверкой TokenUser/ACL остаётс�
 - Linux UDS принимает в этом срезе только TELEMETRY_BATCH, не handshake/control kinds и не зарезервированный kind 4.
 
 Тесты worker_session проверяют монотонность, gap, replay, identity, stale generation и reset. UDS integration test проверяет replay rejection между разными соединениями. Это защищает один Worker session; durable session journal, replay persistence после Host restart и sequence reconciliation с Worker registry ещё не реализованы.
-## 12. Typed telemetry payload codec and canonical quality mapping
+## 12. Binary AVTP telemetry payload codec and canonical quality mapping
 
-Добавлен `worker_payload.rs` с strict JSON codec для TELEMETRY_BATCH v1:
-- payload schema_version обязателен и должен быть ровно 1;
-- каждый item содержит point_id, value, explicit quality и per-point sequence;
-- допустимые quality mapping только GOOD → Good, UNCERTAIN → Uncertain, BAD → Bad, COMM_LOST → CommLost; неизвестная строка отклоняется;
-- source_id, generation, receive_timestamp_ns и server_timestamp_ns инжектируются доверенным ingress; Worker не может передать или подменить эти поля;
-- source_timestamp_ns сохраняется только если передан корректным положительным числом; отсутствие остаётся None;
-- неизвестные поля отклоняются, batch ограничен 4096 items и общей frame payload ceiling 1 MiB;
-- status_flags проверяется на u32 range.
+DEV352 заменяет JSON payload на строгий бинарный AVTP v1 codec. JSON/text serialization запрещены на Worker Data Plane hot path.
 
-Это codec и canonical mapping foundation. Он пока не подключён к WorkerIngressHub/PointStore end-to-end; источник времени и source_id должен передаваться только от доверенного Host/Registry. Команды и OWN не представлены этим codec.
-## 13. Связка Linux UDS → strict codec
+Payload layout (все integer — unsigned big-endian):
 
-`WorkerUdsEndpoint` теперь принимает `source_id` из доверенной конфигурации Host при bind и предоставляет `receive_telemetry_batch(receive_ns, server_ns)`: после kernel PID/UID/GID authentication, Worker ID check, generation/sequence guard и frame validation он декодирует TELEMETRY_BATCH через strict codec. Декодер получает source_id из endpoint, generation из проверенного frame и timestamps от Host caller; Worker payload не может подменить эти значения.
+| Offset | Size | Поле |
+|---:|---:|---|
+| 0 | 4 | magic = AVTP (0x41565450) |
+| 4 | 2 | schema_version = 1 |
+| 6 | 2 | item_count (1..4096) |
 
-Добавлен Linux integration test на реальный UDS socket: frame проходит kernel peer validation, затем payload decoding и получает Host-bound source_id/generation. Это завершает локальный one-frame receive/decode slice, но не полный Worker loop: ещё нет Supervisor Registry/PID lifecycle integration, постоянной session loop, enqueue/publish автоматизации, reconnect/backpressure и Windows transport.
+Каждый item содержит фиксированный 30-byte header, затем point_id и value bytes:
+- point_id_len u16;
+- value_type u8;
+- quality u8;
+- reserved u16 (обязан быть 0);
+- point_sequence u64 (обязан быть ненулевым);
+- source_timestamp_ns u64 (0 означает отсутствие source timestamp);
+- status_flags u32;
+- value_length u32;
+- point_id UTF-8/ASCII identifier bytes;
+- value bytes.
+
+Value types: NULL=0 (0 bytes), BOOL=1 (1 byte 0/1), I64=2 (8 bytes two's complement), U64=3 (8 bytes), F64=4 (8-byte IEEE-754, finite only), UTF8=5 (0..4096 bytes, valid UTF-8, no embedded NUL). Point ID ограничен 256 ASCII bytes из [A-Za-z0-9._:-]. Duplicate point IDs within one batch reject the entire batch. Trailing bytes, unknown types, bad lengths, invalid quality and non-finite floats fail closed.
+
+Quality mapping: GOOD → Good, UNCERTAIN → Uncertain, BAD → Bad, COMM_LOST → CommLost. Неизвестная quality отклоняется. source_id, generation, receive_timestamp_ns и server_timestamp_ns инжектируются доверенным ingress; Worker не может передать или подменить эти поля.
+
+Implementation:
+- C SDK: include/avic_worker_payload_v1.h, src/avic_worker_payload_v1.c;
+- Rust decoder: rust/avic-system-runtime/src/worker_payload.rs;
+- shared C/Rust fixture: native-workers/worker-data-plane-v1/tests/golden_vector.hex;
+- C conformance tests cover all scalar types, UTF-8, malformed values, size limits and fail-before-write behaviour.
+
+Payload codec is implemented and tested as a codec boundary; it does not itself authenticate a Worker or authorize StationRuntime publication.
+
+## 13. OS transport → binary codec → bounded Worker lane
+
+Linux UDS and Windows Named Pipe endpoints authenticate local process identity (Linux SO_PEERCRED PID/UID/GID; Windows pipe ACL, PID and TokenUser SID), validate the fixed frame, decode AVTP binary payload and atomically enqueue the complete batch into an isolated bounded Worker lane.
+
+Critical admission boundary: current endpoint implementations call the legacy unbound WorkerIngressHub::enqueue_batch. The queue accepts the decoded batch, but publish_next() rejects it with PointPublishError::SessionNotAdmitted; StationRuntime point state remains unchanged. This is intentional fail-closed behaviour until trusted session_id/epoch/key_id and HMAC context are bound to the endpoint and enqueue_bound_batch is used. ACK currently confirms only local lane admission, not StationRuntime publication.
+
+C/Rust UDS and Windows Named Pipe E2E clients now send binary AVTP payloads, not JSON. The tests assert successful OS peer authentication, frame/payload decode, ACK/correlation and bounded queue admission, followed by explicit quarantine at the unbound session boundary.
 
 ## Атомарный приём телеметрических batch в Worker lane
 
@@ -409,3 +436,23 @@ Added common transport retry API for Linux UDS and Windows Named Pipe:
 The exact-frame retry is safe with the Host session receipt: a repeated accepted frame with identical Worker ID, generation, sequence, correlation ID and SHA-256 payload fingerprint receives a duplicate ACK without a second ingress enqueue. The receipt remains in-memory and covers only the last telemetry receipt; this is not durable exactly-once across Host restart.
 
 **C tests:** Linux and Windows include a dedicated retry-policy test covering transient retry, backpressure NACK retry, non-retryable NACK, peer identity failure, max-attempt limit and byte-for-byte frame preservation.
+
+
+## DEV352 — current implementation truth and mandatory next gate
+
+Implemented on the DEV352 branch:
+- C11 AVWK frame codec and AVTP binary telemetry encoder;
+- Rust AVWK frame validator and AVTP strict decoder;
+- shared binary golden vector used by C and Rust;
+- Linux UDS client/server and Windows Named Pipe client/server with OS peer identity checks;
+- per-Worker bounded ingress lanes, generation/sequence guard, endpoint lifecycle tied to Rust WorkerSupervisor, ACK/NACK and bounded exact-frame retry;
+- C↔Rust UDS and C↔Rust Named Pipe tests updated to binary payload format.
+
+Still blocked:
+1. Worker Data Plane frames do not yet carry authenticated session_id/epoch/key_id/HMAC context.
+2. Rust endpoints do not yet receive a verified Worker session object from Host Control/session handshake.
+3. Endpoints still enqueue as unbound; StationRuntime publication returns SessionNotAdmitted. No point value is published.
+4. OS-protected one-time key handoff from Supervisor to C Worker is not implemented.
+5. Protocol C Workers have not migrated from their legacy JSON/stdout adapters to the binary SDK.
+
+**Production status: NOT ACCEPTED for every driver.** Passing frame/codec/transport tests is necessary but insufficient. Next implementation gate is authenticated Worker session + protected key handoff + enqueue_bound_batch + StationRuntime publish on Linux and Windows, followed by migration of each protocol C Worker and per-driver acceptance.

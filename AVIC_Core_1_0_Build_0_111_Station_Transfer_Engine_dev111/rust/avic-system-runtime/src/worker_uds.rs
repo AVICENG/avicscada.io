@@ -784,6 +784,26 @@ mod tests {
         bytes
     }
 
+    fn test_telemetry_payload(items: &[(&str, u8, u64, &[u8])]) -> Vec<u8> {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(b"AVTP");
+        payload.extend_from_slice(&1u16.to_be_bytes());
+        payload.extend_from_slice(&(items.len() as u16).to_be_bytes());
+        for (point_id, value_type, sequence, value) in items {
+            payload.extend_from_slice(&(point_id.len() as u16).to_be_bytes());
+            payload.push(*value_type);
+            payload.push(0); // GOOD
+            payload.extend_from_slice(&0u16.to_be_bytes());
+            payload.extend_from_slice(&sequence.to_be_bytes());
+            payload.extend_from_slice(&0u64.to_be_bytes()); // source timestamp unavailable
+            payload.extend_from_slice(&0u32.to_be_bytes()); // status flags
+            payload.extend_from_slice(&(value.len() as u32).to_be_bytes());
+            payload.extend_from_slice(point_id.as_bytes());
+            payload.extend_from_slice(value);
+        }
+        payload
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn dedicated_endpoint_authenticates_current_process_and_worker_frame() {
@@ -866,7 +886,8 @@ mod tests {
             .unwrap();
         let send_path = path.clone();
         let sender = thread::spawn(move || {
-            let payload = br#"{"schema_version":1,"items":[{"point_id":"ahu.supply_temp","value":22.25,"quality":"GOOD","sequence":9}]}"#;
+            let value = 22.25f64.to_bits().to_be_bytes();
+            let payload = test_telemetry_payload(&[("ahu.supply_temp", 4, 9, &value)]);
             let mut bytes = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
             bytes[0..4].copy_from_slice(&WORKER_FRAME_MAGIC.to_be_bytes());
             bytes[4..6].copy_from_slice(&WORKER_PROTOCOL_MAJOR.to_be_bytes());
@@ -935,7 +956,12 @@ mod tests {
             Duration::from_secs(2),
         )
         .unwrap();
-        let payload = br#"{"schema_version":1,"items":[{"point_id":"p1","value":1,"quality":"GOOD","sequence":1},{"point_id":"p2","value":2,"quality":"GOOD","sequence":1}]}"#;
+        let value_one = 1i64.to_be_bytes();
+        let value_two = 2i64.to_be_bytes();
+        let payload = test_telemetry_payload(&[
+            ("p1", 2, 1, &value_one),
+            ("p2", 2, 1, &value_two),
+        ]);
         let mut frame_bytes = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
         frame_bytes[0..4].copy_from_slice(&WORKER_FRAME_MAGIC.to_be_bytes());
         frame_bytes[4..6].copy_from_slice(&WORKER_PROTOCOL_MAJOR.to_be_bytes());
@@ -1380,6 +1406,7 @@ mod tests {
             .arg(&executable)
             .arg(sdk.join("tests/rust_uds_e2e_client.c"))
             .arg(sdk.join("src/avic_worker_data_v1.c"))
+            .arg(sdk.join("src/avic_worker_payload_v1.c"))
             .arg(sdk.join("transport/avic_worker_uds_client.c"))
             .arg(sdk.join("transport/avic_worker_retry.c"))
             .output()

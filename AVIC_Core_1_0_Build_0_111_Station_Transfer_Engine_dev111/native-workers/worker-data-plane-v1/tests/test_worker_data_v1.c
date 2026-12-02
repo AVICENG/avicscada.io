@@ -1,4 +1,5 @@
 #include "avic_worker_data_v1.h"
+#include "avic_worker_payload_v1.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,33 +36,45 @@ static size_t read_hex_fixture(uint8_t *out, size_t capacity) {
 }
 
 static void test_shared_golden_vector(void) {
-    uint8_t expected[AVIC_WORKER_HEADER_SIZE + 2];
+    uint8_t expected[512];
     size_t expected_length = read_hex_fixture(expected, sizeof(expected));
-    CHECK(expected_length == sizeof(expected));
+    CHECK(expected_length > AVIC_WORKER_HEADER_SIZE);
 
-    const uint8_t payload[] = { 0x7b, 0x7d };
+    const avic_worker_telemetry_item item = {
+        .point_id = "ahu.supply_temp",
+        .value_type = AVIC_WORKER_VALUE_F64,
+        .quality = AVIC_WORKER_QUALITY_GOOD,
+        .sequence = 1,
+        .source_timestamp_ns = UINT64_C(1700000000000000000),
+        .status_flags = 0,
+        .value.real_value = 21.5
+    };
+    uint8_t payload[512];
+    size_t payload_length = 0;
+    CHECK(avic_worker_telemetry_batch_encode(&item, 1, payload, sizeof(payload),
+        &payload_length) == AVIC_WORKER_PAYLOAD_OK);
+
     avic_worker_frame_fields fields = {
         AVIC_WORKER_TELEMETRY_BATCH, 0, "bacnet01", 7, 42, 99
     };
-    uint8_t encoded[sizeof(expected)];
+    uint8_t encoded[512];
     size_t written = 0;
     CHECK(avic_worker_frame_encode(encoded, sizeof(encoded), &fields,
-                                   payload, sizeof(payload), &written)
-          == AVIC_WORKER_FRAME_OK);
-    CHECK(written == sizeof(expected));
-    CHECK(memcmp(encoded, expected, sizeof(expected)) == 0);
+        payload, payload_length, &written) == AVIC_WORKER_FRAME_OK);
+    CHECK(written == expected_length);
+    CHECK(memcmp(encoded, expected, expected_length) == 0);
 
     avic_worker_frame_view view;
     CHECK(avic_worker_frame_decode(expected, expected_length, &view)
-          == AVIC_WORKER_FRAME_OK);
+        == AVIC_WORKER_FRAME_OK);
     CHECK(view.message_kind == AVIC_WORKER_TELEMETRY_BATCH);
     CHECK(view.flags == 0);
     CHECK(strcmp(view.worker_id, "bacnet01") == 0);
     CHECK(view.station_generation == 7);
     CHECK(view.sequence == 42);
     CHECK(view.correlation_id == 99);
-    CHECK(view.payload_length == 2);
-    CHECK(memcmp(view.payload, payload, sizeof(payload)) == 0);
+    CHECK(view.payload_length == payload_length);
+    CHECK(memcmp(view.payload, payload, payload_length) == 0);
 }
 
 static void test_encode_rejects_invalid_inputs(void) {
@@ -108,7 +121,7 @@ static void test_encode_rejects_invalid_inputs(void) {
 }
 
 static void test_decode_rejects_malformed_frames(void) {
-    uint8_t frame[AVIC_WORKER_HEADER_SIZE + 2];
+    uint8_t frame[512];
     size_t length = read_hex_fixture(frame, sizeof(frame));
     avic_worker_frame_view view;
     CHECK(length == sizeof(frame));
