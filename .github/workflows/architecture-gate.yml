@@ -118,6 +118,7 @@ jobs:
               if marker not in worker_registry:
                   print(f"Trusted Worker Profile registry is missing required marker: {marker}")
                   sys.exit(1)
+          runtime_src = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src")
           generation_ledger_path = runtime_src / "host_generation_ledger.rs"
           if not generation_ledger_path.is_file():
               print("DEV407 durable Host generation ledger is missing")
@@ -1291,7 +1292,6 @@ jobs:
               "SPECIFIED / IMPLEMENTED / TESTED / ACCEPTED",
           ]
           missing_runtime = [marker for marker in required_runtime_markers if marker not in runtime_adr]
-          runtime_src = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src")
           runtime_source_requirements = {
               "session_handshake.rs": [
                   "pub struct HandshakeHello",
