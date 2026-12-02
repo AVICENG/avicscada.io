@@ -477,7 +477,7 @@ def test_compiled_c_worker_rejects_oversized_modbus_read_when_enabled():
 
 
 def test_compiled_c_worker_accepts_modbus_rtu_configuration_and_rejects_read_scope_mismatch():
-    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
     if not worker_path:
         import pytest
         pytest.skip("C Worker binary is supplied only by the native C build job")
@@ -522,7 +522,7 @@ def test_compiled_c_worker_accepts_modbus_rtu_configuration_and_rejects_read_sco
 
 
 def test_compiled_c_worker_rejects_invalid_modbus_rtu_configuration_when_enabled():
-    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
     if not worker_path:
         import pytest
         pytest.skip("C Worker binary is supplied only by the native C build job")
@@ -554,7 +554,7 @@ def test_compiled_c_worker_modbus_rtu_read_roundtrip_over_linux_pty_when_enabled
     import pytest
     if os.name == "nt":
         pytest.skip("Linux PTY round-trip is exercised by the Linux native C job")
-    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
     if not worker_path:
         pytest.skip("C Worker binary is supplied only by the native C build job")
 
@@ -650,7 +650,7 @@ def test_compiled_c_worker_modbus_rtu_read_roundtrip_over_linux_pty_when_enabled
 
 
 def test_compiled_c_worker_enforces_rtu_unit_id_allowlist_when_enabled():
-    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
     if not worker_path:
         import pytest
         pytest.skip("C Worker binary is supplied only by the native C build job")
@@ -688,7 +688,7 @@ def test_compiled_c_worker_reads_two_rtu_unit_ids_on_one_serial_session_when_ena
     import pytest
     if os.name == "nt":
         pytest.skip("Linux PTY multi-slave round-trip is exercised by the Linux native C job")
-    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
     if not worker_path:
         pytest.skip("C Worker binary is supplied only by the native C build job")
 
@@ -774,7 +774,7 @@ def test_compiled_c_worker_reads_two_rtu_unit_ids_on_one_serial_session_when_ena
 
 
 def test_compiled_c_worker_rejects_duplicate_rtu_unit_ids_when_enabled():
-    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
     if not worker_path:
         import pytest
         pytest.skip("C Worker binary is supplied only by the native C build job")
@@ -798,3 +798,52 @@ def test_compiled_c_worker_rejects_duplicate_rtu_unit_ids_when_enabled():
             "unit_id": 7, "unit_ids": [7, 7], "timeout": 1.0,
         })
     worker.close()
+
+
+def test_driver_manager_selects_dedicated_modbus_rtu_c_worker(tmp_path, monkeypatch):
+    tcp_worker = tmp_path / ("avic-modbus-tcp-c-worker.exe" if os.name == "nt" else "avic-modbus-tcp-c-worker")
+    rtu_worker = tmp_path / ("avic-modbus-rtu-c-worker.exe" if os.name == "nt" else "avic-modbus-rtu-c-worker")
+    for executable in (tcp_worker, rtu_worker):
+        executable.write_bytes(b"test placeholder")
+        if os.name != "nt":
+            executable.chmod(0o755)
+
+    captured = {}
+
+    class FakeCAdapter:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(manager_module, "NativeWorkerPointAdapter", FakeCAdapter)
+    with CoreApplication(
+        tmp_path / "data",
+        c_modbus_tcp_worker_command=tcp_worker,
+        c_modbus_rtu_worker_command=rtu_worker,
+    ) as core:
+        platform = Platform(name="AVIC Platform")
+        project = Project(name="C Worker Project", platform_id=platform.id)
+        station = Station(name="C Worker Station", project_id=project.id)
+        core.repository.save(platform)
+        core.repository.save(project)
+        core.repository.save(station)
+        instance = DriverInstance(
+            name="Modbus RTU", station_id=station.id,
+            driver_id="modbus-rtu", protocol="Modbus RTU",
+            config={
+                "engine": "c", "serial_port": "/dev/ttyUSB0",
+                "baud_rate": 9600, "parity": "N", "data_bits": 8,
+                "stop_bits": 1, "unit_id": 7, "timeout": 2.0,
+                "bindings": [{
+                    "point_id": "rtu-point-1", "function": 3,
+                    "address": 0, "count": 1, "data_type": "uint16",
+                }],
+            },
+        )
+        core.repository.save(instance)
+        core.driver_manager._build_modbus_rtu_adapter(core, instance)
+        assert captured["worker_command"] == [str(rtu_worker.resolve())]
+        assert captured["protocol"] == "modbus-rtu"
+        assert captured["worker_mode"] == "C_LIBMODBUS_READ_ONLY"
+        catalog = {item["driver_id"]: item for item in core.driver_manager.catalog()}
+        assert catalog["modbus-rtu"]["c_engine_available"] is True
+        assert catalog["modbus-tcp"]["c_engine_available"] is True
