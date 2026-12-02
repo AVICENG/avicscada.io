@@ -526,6 +526,44 @@ mod dispatch_tests {
     }
 
     #[test]
+    fn owner_dispatch_rejects_untrusted_profile_without_starting_a_worker() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nonce=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path=std::env::temp_dir().join(format!("avic-host-control-register-{nonce}.log"));
+        let mut ledger=HostGenerationLedger::open(&path).unwrap();
+        let mut table=HostInstanceTable::new();
+        let registry=WorkerRegistry::empty();
+        let mut supervisor=crate::WorkerSupervisor::new();
+        let descriptor=serde_json::json!({
+            "profile_id":"not-installed",
+            "installation_id":"install-1",
+            "project_id":"project-1",
+            "station_id":"station-1",
+            "driver_instance_id":"driver-1",
+            "generation":1,
+            "config_schema_version":1,
+            "config":{"endpoint":"127.0.0.1:502"}
+        });
+        let bytes=serde_json::to_vec(&serde_json::json!({
+            "contract":HOST_CONTROL_CONTRACT,
+            "version":HOST_CONTROL_MUTATION_VERSION,
+            "request_id":"register-owner-01",
+            "operation":"register_driver_instance",
+            "payload":{"descriptor":descriptor}
+        })).unwrap();
+        let request=HostControlRequest::parse(&bytes).unwrap();
+        let response:Value=serde_json::from_slice(&request.dispatch_with_instance_state(
+            &mut supervisor,&registry,&mut table,Some(&mut ledger)
+        )).unwrap();
+        assert_eq!(response["ok"],false);
+        assert_eq!(response["error"]["code"],"driver_instance_registration_rejected");
+        assert_eq!(supervisor.worker_count(),0);
+        assert!(table.is_empty());
+        drop(ledger);
+        let _=std::fs::remove_file(path);
+    }
+
+    #[test]
     fn worker_status_failure_is_structured_and_does_not_leak_host_details() {
         let mut supervisor = crate::WorkerSupervisor::new();
         let response_bytes = request(
