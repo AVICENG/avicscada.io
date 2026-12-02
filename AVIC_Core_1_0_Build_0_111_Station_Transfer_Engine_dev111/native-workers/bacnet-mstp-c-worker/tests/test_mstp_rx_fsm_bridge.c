@@ -42,6 +42,7 @@ static size_t encode(uint8_t *wire, avic_mstp_frame_type type,
 int main(void)
 {
     avic_mstp_rx_fsm_bridge bridge;
+    avic_mstp_rx_fsm_bridge fragmented_bridge;
     avic_mstp_fsm_input context;
     avic_mstp_fsm before;
     capture result;
@@ -64,6 +65,27 @@ int main(void)
         result.next_state == AVIC_MSTP_MAC_USE_TOKEN &&
         result.source == 9u && result.destination == 5u &&
         bridge.transitions_ok == 1u && bridge.transitions_rejected == 0u)) return 1;
+
+    if (!check("fragmented_bridge_init",
+        avic_mstp_rx_fsm_bridge_init(&fragmented_bridge, 5u, 127u, 4u, 35u) ==
+        AVIC_MSTP_MAC_OK)) return 1;
+    {
+        capture fragmented_result;
+        size_t split = length / 2u;
+        memset(&fragmented_result, 0, sizeof(fragmented_result));
+        if (!check("fragmented_frame_waits_for_completion",
+            avic_mstp_rx_fsm_bridge_feed(&fragmented_bridge, wire, split,
+                &context, on_transition, &fragmented_result) == 0u &&
+            fragmented_result.count == 0u &&
+            fragmented_bridge.fsm.state == AVIC_MSTP_MAC_IDLE)) return 1;
+        if (!check("fragmented_frame_completes_once",
+            avic_mstp_rx_fsm_bridge_feed(&fragmented_bridge, wire + split,
+                length - split, &context, on_transition,
+                &fragmented_result) == 1u &&
+            fragmented_result.count == 1u &&
+            fragmented_result.next_state == AVIC_MSTP_MAC_USE_TOKEN &&
+            fragmented_bridge.transitions_ok == 1u)) return 1;
+    }
 
     /* A CRC-invalid frame is counted by the parser and must not reach/mutate FSM. */
     before = bridge.fsm;
