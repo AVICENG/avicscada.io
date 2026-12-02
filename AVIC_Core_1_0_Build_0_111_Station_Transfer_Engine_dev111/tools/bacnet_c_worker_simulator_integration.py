@@ -147,9 +147,9 @@ def main() -> int:
         stopped = exchange(worker_process, scope, 6, "stop", {
             "stop_version": 1,
             "lifecycle_attempt_id": attempt_id,
-        })
+        }, message_id=stop_id)
         assert stopped["kind"] == "stop_ack", stopped
-        assert stopped["correlation_id"] == stop_id if False else True
+        assert stopped["correlation_id"] == stop_id, stopped
         assert stopped["payload"] == {
             "stop_version": 1,
             "lifecycle_attempt_id": attempt_id,
