@@ -2,7 +2,7 @@
 
 **Статус:** SPECIFIED / DESCRIPTOR PARSER IMPLEMENTED / HOST REGISTRATION NOT IMPLEMENTED  
 **Ветка:** `feature/c-native-workers-next-wave-dev353b`  
-**Базовый HEAD проверки:** `f4c69d194396079e32b513eec90e222b19bcfdb1`  
+**Базовый HEAD проверки:** `97e27d0cedeac58b6dba87e8f59dfe5485c59b24`  
 **PR:** #124 (Draft)
 
 Этот документ фиксирует безопасную границу между Python AVIC Core и Rust Runtime Host для динамически создаваемых экземпляров Modbus/BACnet. Он не объявляет интеграцию реализованной и не разрешает включать production-путь до выполнения перечисленных тестов.
@@ -13,7 +13,7 @@
 - Host Control v2 принимает только `start_worker(worker_id)` и `stop_worker(worker_id)`. Клиент не может передать executable, arguments, digest или произвольный scope.
 - `WorkerRegistry` индексирует статические записи по `id` (`get(id)`) и не содержит отдельного `profile_id`, immutable profile abstraction или операции динамической регистрации DriverInstance.
 - `HostControlRequest` v2 имеет только `start_worker(worker_id)` / `stop_worker(worker_id)`. Dispatcher выполняет их на единственном owner-thread; `start_worker` получает `WorkerSpec` из статического `WorkerRegistry`. Операций `register_instance`, `start_instance`, `stop_instance`, `unregister_instance` нет.
-- `DriverInstanceDescriptor::parse` реализован и экспортирован, но проверяет только общий bounded/secret-free JSON object. Он не валидирует поля по versioned schema конкретного профиля и пока не вызывается Host Control.
+- `DriverInstanceDescriptor::parse` реализован и экспортирован. Дополнительно реализован `DriverConfigSchema`: exact-key schema с version check и строгой проверкой JSON primitive/container types без coercion. Schema можно создать только из доверенной Host-side конфигурации; она пока не загружается из `WorkerRegistry` и не вызывается Host Control.
 - `WorkerRegistry` проверяет executable hash при загрузке реестра, но динамическое сопоставление `profile_id → trusted WorkerSpec template` не реализовано.
 - Python DriverManager динамически создаёт DriverInstance и пока содержит Python-owned `SerialPortLease`; production lifecycle ещё не передан полностью Rust Supervisor.
 - Следовательно, прямое преобразование Python DriverInstance в произвольный `WorkerSpec` или передача executable/configuration через IPC является недопустимым обходом текущей модели доверия.
@@ -139,9 +139,9 @@ Host самостоятельно формирует `WorkerSpec` из immutable
 
 ## 7. Статус и запреты на readiness claims
 
-После спецификации добавлен Rust-модуль `driver_instance.rs`: parser instance descriptor с exact-key allowlist, проверкой идентификаторов, Generation/schema version, ограничениями размера/глубины/числа узлов и рекурсивным запретом secret fields. Модуль экспортирован из crate и защищён Architecture Gate marker checks. На HEAD `f4c69d194396079e32b513eec90e222b19bcfdb1` проверены исходники `worker_registry.rs`, `host_control.rs` и `host_control_runtime.rs`: подтверждено, что текущий trusted registry — статический inventory, а Host Control v2 запускает/останавливает только заранее зарегистрированный `worker_id`. Parser не подключён к dispatcher, не применяет профильную schema и не создаёт/не авторизует `WorkerSpec` для dynamic instance. Компиляция и тесты на exact HEAD не подтверждены: в GitHub Actions для этого HEAD нет подтверждённого результата.
+В `driver_instance.rs` реализованы parser instance descriptor и отдельный `DriverConfigSchema`: schema задаёт точный набор ключей и тип каждого поля (`String`, `Boolean`, `UnsignedInteger`, `Number`, `Object`, `Array`), отвергает неизвестные/отсутствующие поля, неверные типы, несовпадение версии и secret-like schema keys. Добавлены unit tests для точного совпадения, type coercion, schema version и secret-key rejection. Это пока изолированный валидатор: `WorkerRegistry` ещё не хранит `WorkerProfile`, не загружает schemas, а Host Control не вызывает `DriverConfigSchema::validate`. На HEAD `97e27d0cedeac58b6dba87e8f59dfe5485c59b24` проверены исходники `worker_registry.rs`, `host_control.rs` и `host_control_runtime.rs`: текущий trusted registry — статический inventory, Host Control v2 запускает/останавливает только заранее зарегистрированный `worker_id`. Dynamic instance table и сборка `WorkerSpec` из профиля отсутствуют. Компиляция и тесты на exact HEAD не подтверждены.
 
-Реализация immutable profile map, dynamic instance table, Host registration API, Rust serial lease, Core migration и Data Plane handoff не выполнена. Modbus TCP/RTU и BACnet/IP остаются NOT ACCEPTED. BACnet MS/TP остаётся NOT OPERATIONAL.
+Реализация immutable profile map и его загрузки из trusted registry, dynamic instance table, Host registration API, Rust serial lease, Core migration и Data Plane handoff не выполнена. Modbus TCP/RTU и BACnet/IP остаются NOT ACCEPTED. BACnet MS/TP остаётся NOT OPERATIONAL.
 
 Нельзя:
 - удалять Python serial lease до готовности Rust lease и атомарного handoff;
