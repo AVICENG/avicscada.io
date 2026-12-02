@@ -331,6 +331,14 @@ struct QueuedFrameReceipt {
     state: Arc<AtomicU8>,
 }
 
+/// Retains every resource from a process whose post-spawn identity capture
+/// failed. The bundle is deliberately not dropped until bounded cleanup has
+/// confirmed leader reap and containment quiescence.
+struct QuarantinedSpawn {
+    io: SpawnedWorkerIo,
+    reason: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StartupPhase {
     NeedInitialize,
@@ -378,6 +386,9 @@ struct ManagedWorker {
     next_heartbeat_at: Option<Instant>,
     last_heartbeat_ack_at: Option<Instant>,
     last_stop_outcome: Option<WorkerStopOutcome>,
+    /// A replacement process that exists but has not passed identity capture.
+    /// Keeping this bundle prevents an unverified process from being orphaned.
+    quarantined_spawn: Option<QuarantinedSpawn>,
 }
 
 impl ManagedWorker {
@@ -434,6 +445,7 @@ impl ManagedWorker {
             next_heartbeat_at: None,
             last_heartbeat_ack_at: None,
             last_stop_outcome: None,
+            quarantined_spawn: None,
         };
         worker.transition_to(WorkerLifecycleState::Starting)?;
         Ok(worker)
@@ -1176,9 +1188,16 @@ impl ManagedWorker {
                 let process_identity = match io.child.process_identity() {
                     Ok(identity) => identity,
                     Err(error) => {
-                        let _ = io.containment.terminate(&mut io.child);
-                        let _ = io.child.wait();
-                        self.transition_to(WorkerLifecycleState::FailedLockout)?;
+                        // The replacement process already exists. Do not issue
+                        // best-effort termination and then drop its handles: a
+                        // failed terminate/reap would orphan a live process.
+                        // Retain the complete child/containment/pipe/thread bundle
+                        // and quarantine this Worker until bounded cleanup exists.
+                        self.quarantined_spawn = Some(QuarantinedSpawn {
+                            io,
+                            reason: format!("replacement process identity capture failed: {error}"),
+                        });
+                        self.transition_to(WorkerLifecycleState::Quarantined)?;
                         self.next_restart_at = None;
                         return Err(SupervisorError::Spawn(error));
                     }
