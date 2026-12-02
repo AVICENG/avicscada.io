@@ -146,6 +146,7 @@ jobs:
               "complete_record_corruption_fails_closed",
               "unterminated_final_record_is_truncated_then_recovered",
               "exclusive_lock_prevents_two_writers",
+              "project_identity_has_an_independent_generation_high_water",
           ]:
               if marker not in generation_ledger:
                   print(f"DEV407 durable generation ledger is missing required marker: {marker}")
