@@ -477,13 +477,21 @@ impl ManagedWorker {
             return Err(SupervisorError::Ipc(error));
         }
 
-        if envelope.kind == "error" && self.startup_phase != StartupPhase::Complete {
-            return Err(SupervisorError::HandshakeRejected(
-                "Worker rejected a startup lifecycle request".to_owned(),
-            ));
-        }
+        let is_stop_ack = envelope.kind == "stop_ack";
+        if is_stop_ack {
+            let expected = self.pending_stop_ack.as_ref().ok_or_else(|| {
+                SupervisorError::Ipc("unsolicited STOP v1 ACK".to_owned())
+            })?;
+            validate_stop_ack(&envelope, expected)
+                .map_err(|error| SupervisorError::Ipc(error.to_string()))?;
+        } else {
+            if envelope.kind == "error" && self.startup_phase != StartupPhase::Complete {
+                return Err(SupervisorError::HandshakeRejected(
+                    "Worker rejected a startup lifecycle request".to_owned(),
+                ));
+            }
 
-        match self.startup_phase {
+            match self.startup_phase {
             StartupPhase::AwaitInitialize => {
                 if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref() {
                     return Err(SupervisorError::HandshakeRejected(
@@ -583,6 +591,7 @@ impl ManagedWorker {
                         "duplicate or unsolicited READY message".to_owned(),
                     ));
                 }
+            }
             }
         }
 
@@ -1762,6 +1771,9 @@ impl WorkerSupervisor {
             (body, expectation, identity)
         };
 
+        if let Some(worker) = self.workers.get_mut(id) {
+            worker.pending_stop_ack = Some(expectation.clone());
+        }
         let receipt = match self.enqueue_frame(id, &body, DEFAULT_SEND_TIMEOUT) {
             Ok(receipt) => receipt,
             Err(error) => {
@@ -1814,16 +1826,23 @@ impl WorkerSupervisor {
                 let _ = worker.quarantine();
                 return Err(error);
             }
-            if let Some(frame) = worker.take_dispatched_frame() {
+            let mut ack_received = false;
+            while let Some(frame) = worker.take_dispatched_frame() {
                 let envelope = match IpcEnvelope::parse(&frame) {
                     Ok(envelope) => envelope,
                     Err(error) => {
                         let _ = worker.quarantine();
                         return Err(SupervisorError::Ipc(format!(
-                            "invalid STOP v1 ACK envelope: {error}"
+                            "invalid STOP v1 response envelope: {error}"
                         )));
                     }
                 };
+                let is_pending_startup_ack = envelope.correlation_id.as_deref()
+                    == worker.startup_correlation_id.as_deref()
+                    && matches!(envelope.kind.as_str(), "ready" | "configured" | "status");
+                if is_pending_startup_ack {
+                    continue;
+                }
                 if let Err(error) = validate_stop_ack(&envelope, &expectation) {
                     let _ = worker.quarantine();
                     return Err(SupervisorError::Ipc(error.to_string()));
@@ -1841,6 +1860,10 @@ impl WorkerSupervisor {
                         "Worker OS process identity changed across STOP v1 ACK".to_owned(),
                     ));
                 }
+                ack_received = true;
+                break;
+            }
+            if ack_received {
                 break;
             }
             match worker.child.try_wait() {
