@@ -92,7 +92,7 @@ pub fn decode_telemetry_batch(
         let point_id = fields
             .get("point_id")
             .and_then(Value::as_str)
-            .filter(|value| !value.trim().is_empty() && value.len() <= 256)
+            .filter(|value| !value.trim().is_empty() && value.len() <= 128)
             .ok_or(WorkerPayloadError::InvalidPointId(index))?;
         if !seen_point_ids.insert(point_id) {
             return Err(WorkerPayloadError::DuplicatePointId(index));
