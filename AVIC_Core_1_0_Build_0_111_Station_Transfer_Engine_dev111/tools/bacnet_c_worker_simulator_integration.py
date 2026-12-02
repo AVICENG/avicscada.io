@@ -40,9 +40,9 @@ def local_interface() -> tuple[str, str]:
 
 
 def exchange(process: subprocess.Popen[bytes], scope: dict, sequence: int,
-             kind: str, payload: dict) -> dict:
+             kind: str, payload: dict, *, message_id: str | None = None) -> dict:
     assert process.stdin is not None and process.stdout is not None
-    message_id = str(uuid4())
+    message_id = message_id or str(uuid4())
     request = {
         "contract": "avic.driver.ipc", "version": 1, "message_id": message_id,
         "kind": kind, "sequence": sequence, "correlation_id": None,
