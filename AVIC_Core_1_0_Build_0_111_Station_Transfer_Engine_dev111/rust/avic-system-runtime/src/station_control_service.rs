@@ -457,7 +457,7 @@ mod tests {
             .unwrap();
         runtime.start().unwrap();
         let clock = StationMonotonicClock::new();
-        let service = StationRuntimeControlService::start(runtime, clock).unwrap();
+        let service = StationRuntimeControlService::start(runtime, clock.clone()).unwrap();
         let client = service.client();
 
         let request = ControlEnvelope {
