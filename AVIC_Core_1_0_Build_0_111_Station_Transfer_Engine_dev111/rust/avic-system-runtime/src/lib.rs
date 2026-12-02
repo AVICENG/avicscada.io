@@ -55,7 +55,7 @@ use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerPr
 use crate::control_sync::ProcessIdentity;
 use crate::worker_stop::{validate_stop_ack, StopAckExpectation};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -1742,7 +1742,7 @@ impl WorkerSupervisor {
         if self.workers.get(id).is_some_and(|worker| worker.stopped) {
             return self.status(id);
         }
-        let (body, expectation, identity_before) = {
+        let (body, expectation, identity_before, pre_stop_correlations) = {
             let worker = self
                 .workers
                 .get_mut(id)
@@ -1750,8 +1750,21 @@ impl WorkerSupervisor {
             if worker.lifecycle_state != WorkerLifecycleState::Stopping {
                 worker.transition_to(WorkerLifecycleState::Stopping)?;
             }
-            worker.inbound_mailbox.clear();
-            worker.inbound_mailbox_bytes = 0;
+            // Preserve responses already admitted before STOP. They must be
+            // drained/validated before the single STOP ACK, not silently lost.
+            let mut pre_stop_correlations = worker
+                .outstanding_requests
+                .keys()
+                .cloned()
+                .collect::<BTreeSet<_>>();
+            for frame in &worker.inbound_mailbox {
+                let envelope = IpcEnvelope::parse(frame).map_err(|error| {
+                    SupervisorError::Ipc(format!("invalid queued frame before STOP v1: {error}"))
+                })?;
+                if let Some(correlation_id) = envelope.correlation_id {
+                    pre_stop_correlations.insert(correlation_id);
+                }
+            }
             let identity = worker
                 .child
                 .process_identity()
@@ -1798,7 +1811,7 @@ impl WorkerSupervisor {
                 correlation_id: message_id,
                 lifecycle_attempt_id: attempt_id,
             };
-            (body, expectation, identity)
+            (body, expectation, identity, pre_stop_correlations)
         };
 
         if let Some(worker) = self.workers.get_mut(id) {
@@ -1871,6 +1884,16 @@ impl WorkerSupervisor {
                     == worker.startup_correlation_id.as_deref()
                     && matches!(envelope.kind.as_str(), "ready" | "configured" | "status");
                 if is_pending_startup_ack {
+                    continue;
+                }
+                if envelope.kind != "stop_ack"
+                    && envelope.correlation_id.as_ref().is_some_and(|correlation_id| {
+                        pre_stop_correlations.contains(correlation_id)
+                    })
+                {
+                    // This is a response to an operation accepted before STOP.
+                    // It was already scope/Generation/correlation validated by
+                    // dispatch_inbound; drain it before accepting STOP ACK.
                     continue;
                 }
                 if let Err(error) = validate_stop_ack(&envelope, &expectation) {
