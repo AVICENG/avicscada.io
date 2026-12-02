@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 const MAX_LEDGER_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_RECORD_BYTES: usize = 64 * 1024;
 const LEDGER_MAGIC: &str = "AVIC-HOST-GENERATION-LEDGER";
-const LEDGER_VERSION: u64 = 1;
+const LEDGER_VERSION: u64 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LedgerInstanceKey {
@@ -480,6 +480,17 @@ mod tests {
         assert_eq!(ledger.high_water_generation(&key()),Some(5));
         assert_eq!(ledger.register(key(),5,digest()),Err(GenerationLedgerError::StaleGeneration));
         drop(ledger); let _=fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_legacy_unscoped_ledger_version_one() {
+        let path=temp_path("legacy-v1");
+        fs::write(&path, br#"{"kind":"header","magic":"AVIC-HOST-GENERATION-LEDGER","version":1}"#).unwrap();
+        assert!(matches!(
+            HostGenerationLedger::open(&path),
+            Err(GenerationLedgerError::UnsupportedVersion)
+        ));
+        let _=fs::remove_file(path);
     }
 
     #[test]
