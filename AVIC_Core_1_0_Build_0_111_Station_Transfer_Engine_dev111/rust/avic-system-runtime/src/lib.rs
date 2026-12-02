@@ -1486,14 +1486,12 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Ok(handle) => handle,
         Err(error) => {
             drop(outbound_sender);
-            let mut child = child;
-            let _ = containment.terminate(&mut child);
-            drop(containment);
-            let _ = child.wait();
-            let _ = writer.join();
-            return Err(SupervisorError::Ipc(format!(
-                "stdout reader spawn failed: {error}"
-            )));
+            return Err(abort_spawned_child_with_threads(
+                child,
+                containment,
+                vec![writer],
+                &format!("stdout reader spawn failed: {error}"),
+            ));
         }
     };
 
@@ -1525,15 +1523,12 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Err(error) => {
             drop(outbound_sender);
             drop(receiver);
-            let mut child = child;
-            let _ = containment.terminate(&mut child);
-            drop(containment);
-            let _ = child.wait();
-            let _ = writer.join();
-            let _ = stdout_reader.join();
-            return Err(SupervisorError::Ipc(format!(
-                "stderr drainer spawn failed: {error}"
-            )));
+            return Err(abort_spawned_child_with_threads(
+                child,
+                containment,
+                vec![writer, stdout_reader],
+                &format!("stderr drainer spawn failed: {error}"),
+            ));
         }
     };
     Ok(SpawnedWorkerIo {
@@ -1657,6 +1652,35 @@ fn abort_spawned_child(
             // rather than dropping a possibly-live process/Job handle.
             std::mem::forget(child);
             std::mem::forget(containment);
+        }
+    }
+    SupervisorError::Ipc(detail.to_owned())
+}
+
+fn abort_spawned_child_with_threads(
+    mut child: WorkerProcess,
+    containment: Arc<ProcessContainment>,
+    threads: Vec<thread::JoinHandle<()>>,
+    detail: &str,
+) -> SupervisorError {
+    let deadline = Instant::now() + DEFAULT_STOP_REAP_TIMEOUT;
+    match cleanup_until(&mut child, &containment, deadline) {
+        Ok(true) => {
+            drop(child);
+            drop(containment);
+            for handle in threads {
+                let _ = handle.join();
+            }
+        }
+        Ok(false) | Err(_) => {
+            // Keep the process boundary and every started I/O thread owned.
+            // A typed transfer into Supervisor quarantine is the next step;
+            // this fallback deliberately prefers a bounded leak over orphaning.
+            std::mem::forget(child);
+            std::mem::forget(containment);
+            for handle in threads {
+                std::mem::forget(handle);
+            }
         }
     }
     SupervisorError::Ipc(detail.to_owned())
