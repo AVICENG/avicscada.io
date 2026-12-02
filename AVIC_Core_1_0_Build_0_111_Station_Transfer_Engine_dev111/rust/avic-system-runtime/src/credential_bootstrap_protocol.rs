@@ -5,7 +5,10 @@
 //! This module does not perform I/O, replay admission, or provider mutation.
 
 use crate::session_auth::SessionContext;
-use crate::station_control_handshake::ProvisionedStationControlCredential;
+use crate::station_control_handshake::{
+    ProvisionedStationControlCredential, ProvisionedStationControlCredentialProvider,
+    StationControlAdmission,
+};
 use std::collections::BTreeSet;
 use std::io;
 use std::time::{Duration, Instant};
@@ -205,6 +208,16 @@ impl BootstrapChallenge {
     /// Fixed, bounded challenge frame sent only over the already OS-authenticated
     /// bootstrap stream. It contains no credential material.
     pub fn encode(&self) -> io::Result<Vec<u8>> {
+        if Instant::now() >= self.expires_at
+            || *self.consumed.lock().map_err(|_| {
+                io::Error::other("bootstrap challenge state is poisoned")
+            })?
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "bootstrap challenge is expired or already consumed",
+            ));
+        }
         let mut frame = Vec::with_capacity(256);
         frame.extend_from_slice(BOOTSTRAP_CHALLENGE_MAGIC);
         frame.extend_from_slice(&BOOTSTRAP_VERSION.to_be_bytes());
@@ -220,15 +233,12 @@ impl BootstrapChallenge {
         Ok(frame)
     }
 
-    /// Consume the challenge and atomically replace the complete credential
-    /// set. The challenge is burned before validation/application so every
-    /// attempted use is one-shot. The provider performs the Generation/Epoch
-    /// fence and swaps its entire credential map under one lock.
-    pub fn apply_batch(
+    /// Consume and validate one batch. The challenge is burned before
+    /// validation/application so every attempted use is one-shot.
+    fn authorize_batch(
         &self,
         batch: DecodedCredentialBootstrapBatch,
-        provider: &ProvisionedStationControlCredentialProvider,
-    ) -> io::Result<()> {
+    ) -> io::Result<(Vec<ProvisionedStationControlCredential>, u64)> {
         {
             let mut consumed = self.consumed.lock().map_err(|_| {
                 io::Error::other("bootstrap challenge state is poisoned")
@@ -260,7 +270,29 @@ impl BootstrapChallenge {
                 "credential bootstrap challenge, transaction or scope mismatch",
             ));
         }
-        provider.replace_all(batch.credentials, self.supervisor_epoch)
+        Ok((batch.credentials, self.supervisor_epoch))
+    }
+
+    /// Apply to a concrete provider. Its map swap is atomic and Generation /
+    /// live Supervisor Epoch fenced.
+    pub fn apply_batch(
+        &self,
+        batch: DecodedCredentialBootstrapBatch,
+        provider: &ProvisionedStationControlCredentialProvider,
+    ) -> io::Result<()> {
+        let (credentials, epoch) = self.authorize_batch(batch)?;
+        provider.replace_all(credentials, epoch)
+    }
+
+    /// Apply through the exact provider shared by StationControlAdmission's
+    /// UDS and Named Pipe endpoints.
+    pub fn apply_to_admission(
+        &self,
+        batch: DecodedCredentialBootstrapBatch,
+        admission: &StationControlAdmission,
+    ) -> io::Result<()> {
+        let (credentials, epoch) = self.authorize_batch(batch)?;
+        admission.replace_provisioned_credentials(credentials, epoch)
     }
 }
 
