@@ -52,3 +52,40 @@ PR #143 body updated with the mandatory architecture review sections and explici
 Добавлен отрицательный regression case: запрос DATA_EXPECTING_REPLY к MAC 9, ответ TEST_RESPONSE от MAC 9 — отклоняется. Положительный сценарий DATA_NOT_EXPECTING_REPLY от MAC 9 остаётся.
 
 Дополнительная статическая сверка DEV436: после замены общей функции проверки reply-type удалён ставший неиспользуемым static helper, чтобы не получить `-Wunused-function` при включённом `-Werror`. Это исправление выполнено по анализу исходника; компиляцией пока не подтверждено.
+
+
+## DEV437 — исправлена адресация slave MAC 128..254
+
+Дата: 2026-12-02
+
+### Найденный дефект
+
+В frame codec и MAC FSM диапазон source/destination был ошибочно ограничен 0..127 (кроме broadcast destination 255). Это корректно только для адресов master stations и параметра Max_Master, но не для полного диапазона MS/TP MAC: slave station MAC могут занимать 0..254. Из-за этого корректные кадры от slave station и unicast-запросы к slave MAC 128..254 отвергались до уровня протокола.
+
+### Исправление
+
+- Frame encoder/decoder теперь допускает source 0..254 и destination 0..254; destination 255 остаётся broadcast.
+- Source 255 отвергается как недопустимый broadcast source.
+- FSM принимает валидные кадры от slave MAC и пропускает кадры к другим destination без ложного malformed-frame rejection.
+- TX queue допускает unicast destination 0..254; broadcast 255 по-прежнему требует явного broadcast flag и DATA_NOT_EXPECTING_REPLY без ожидания ответа.
+- Сохранены master-only ограничения для station_address, Max_Master, token passing и Poll For Master.
+
+### Regression coverage
+
+Добавлены/обновлены проверки:
+- frame decode принимает destination 254 и source 128;
+- frame decode/encode отвергают source 255;
+- frame encode принимает unicast slave-to-slave адресацию;
+- FSM принимает кадр от source MAC 200 к локальному master;
+- FSM разрешает отправку DATA_NOT_EXPECTING_REPLY на destination MAC 254;
+- broadcast flag mismatch остаётся fail-closed.
+
+### Валидация и статус
+
+- GitHub source verification: обновлённые C source и regression test files прочитаны обратно с ветки PR #143; прежних проверок `>127` для frame source/destination и FSM input/queue больше нет.
+- CMake configure/build/CTest и ASan/UBSan на exact HEAD: **не запускались / не подтверждены**.
+- Linux/Windows CI: workflow PR #144 ещё не активирован в base branch; результатов для DEV437 нет.
+- Физическая MS/TP slave-device / RS-485 проверка: не выполнялась.
+- Worker entrypoint остаётся fail-closed; operational readiness не заявляется.
+
+DEV437 закрывает адресный диапазон codec/FSM, но не закрывает UART/RS-485 HAL, MAC timer loop, license gate, Rust Serial Lease, Supervisor ownership и Station Runtime Data Plane admission.
