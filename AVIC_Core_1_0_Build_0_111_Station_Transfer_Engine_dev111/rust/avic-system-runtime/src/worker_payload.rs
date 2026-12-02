@@ -175,6 +175,15 @@ mod tests {
     }
 
     #[test]
+    fn explicit_null_source_timestamp_is_preserved_as_unknown() {
+        let payload = br#"{"schema_version":1,"items":[{"point_id":"p","value":21.5,"quality":"GOOD","sequence":3,"source_timestamp_ns":null}]}"#;
+        let values = decode_telemetry_batch(payload, "worker:bacnet-a", 9, 100, 101).unwrap();
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].1.source_timestamp_ns, None);
+        assert_eq!(values[0].1.quality, PointQuality::Good);
+    }
+
+    #[test]
     fn unknown_quality_and_fields_fail_closed() {
         let quality = br#"{"schema_version":1,"items":[{"point_id":"p","value":1,"quality":"UNKNOWN","sequence":1}]}"#;
         assert_eq!(
