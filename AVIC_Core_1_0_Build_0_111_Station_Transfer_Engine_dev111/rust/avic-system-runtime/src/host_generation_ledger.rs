@@ -55,7 +55,10 @@ impl LedgerInstanceState {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GenerationLedgerError {
-    Io { operation: &'static str, kind: io::ErrorKind },
+    Io {
+        operation: &'static str,
+        kind: io::ErrorKind,
+    },
     LockUnavailable,
     NotRegularFile,
     LedgerTooLarge,
@@ -80,7 +83,10 @@ impl std::fmt::Display for GenerationLedgerError {
 impl std::error::Error for GenerationLedgerError {}
 
 fn ioerr(operation: &'static str, error: io::Error) -> GenerationLedgerError {
-    GenerationLedgerError::Io { operation, kind: error.kind() }
+    GenerationLedgerError::Io {
+        operation,
+        kind: error.kind(),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -116,7 +122,9 @@ impl HostGenerationLedger {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+            options
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
         }
         #[cfg(windows)]
         {
@@ -143,7 +151,11 @@ impl HostGenerationLedger {
             current: BTreeMap::new(),
             poisoned: false,
         };
-        let len = ledger.file.metadata().map_err(|e| ioerr("metadata_locked", e))?.len();
+        let len = ledger
+            .file
+            .metadata()
+            .map_err(|e| ioerr("metadata_locked", e))?
+            .len();
         if len > MAX_LEDGER_BYTES {
             return Err(GenerationLedgerError::LedgerTooLarge);
         }
@@ -157,28 +169,50 @@ impl HostGenerationLedger {
         }
 
         let mut bytes = Vec::with_capacity(len as usize);
-        ledger.file.seek(SeekFrom::Start(0)).map_err(|e| ioerr("seek_recovery", e))?;
-        ledger.file.read_to_end(&mut bytes).map_err(|e| ioerr("read_recovery", e))?;
+        ledger
+            .file
+            .seek(SeekFrom::Start(0))
+            .map_err(|e| ioerr("seek_recovery", e))?;
+        ledger
+            .file
+            .read_to_end(&mut bytes)
+            .map_err(|e| ioerr("read_recovery", e))?;
         if !bytes.ends_with(b"\n") {
-            let last = bytes.iter().rposition(|b| *b == b'\n').map(|i| i + 1).unwrap_or(0);
-            ledger.file.set_len(last as u64).map_err(|e| ioerr("truncate_torn_tail", e))?;
-            ledger.file.sync_all().map_err(|e| ioerr("sync_torn_tail_repair", e))?;
+            let last = bytes
+                .iter()
+                .rposition(|b| *b == b'\n')
+                .map(|i| i + 1)
+                .unwrap_or(0);
+            ledger
+                .file
+                .set_len(last as u64)
+                .map_err(|e| ioerr("truncate_torn_tail", e))?;
+            ledger
+                .file
+                .sync_all()
+                .map_err(|e| ioerr("sync_torn_tail_repair", e))?;
             bytes.truncate(last);
         }
         let mut lines = bytes.split_terminator(|b| *b == b'\n');
         let header = lines.next().ok_or(GenerationLedgerError::CorruptRecord)?;
-        let header_value: serde_json::Value = serde_json::from_slice(header)
-            .map_err(|_| GenerationLedgerError::CorruptRecord)?;
-        let header_checksum = header_value.get("checksum").and_then(|v| v.as_str())
-            .ok_or(GenerationLedgerError::CorruptRecord)?.to_owned();
+        let header_value: serde_json::Value =
+            serde_json::from_slice(header).map_err(|_| GenerationLedgerError::CorruptRecord)?;
+        let header_checksum = header_value
+            .get("checksum")
+            .and_then(|v| v.as_str())
+            .ok_or(GenerationLedgerError::CorruptRecord)?
+            .to_owned();
         let mut header_payload = header_value.clone();
-        header_payload.as_object_mut().ok_or(GenerationLedgerError::CorruptRecord)?
+        header_payload
+            .as_object_mut()
+            .ok_or(GenerationLedgerError::CorruptRecord)?
             .remove("checksum");
         let header_bytes = serde_json::to_vec(&header_payload)
             .map_err(|_| GenerationLedgerError::CorruptRecord)?;
         if hex_digest(&Sha256::digest(&header_bytes)) != header_checksum
             || header_value.get("kind").and_then(|v| v.as_str()) != Some("header")
-            || header_value.get("magic").and_then(|v| v.as_str()) != Some(LEDGER_MAGIC) {
+            || header_value.get("magic").and_then(|v| v.as_str()) != Some(LEDGER_MAGIC)
+        {
             return Err(GenerationLedgerError::CorruptRecord);
         }
         if header_value.get("version").and_then(|v| v.as_u64()) != Some(LEDGER_VERSION) {
@@ -188,13 +222,19 @@ impl HostGenerationLedger {
             if line.len() > MAX_RECORD_BYTES {
                 return Err(GenerationLedgerError::RecordTooLarge);
             }
-            let mut value: serde_json::Value = serde_json::from_slice(line)
-                .map_err(|_| GenerationLedgerError::CorruptRecord)?;
-            let checksum = value.get("checksum").and_then(|v| v.as_str())
-                .ok_or(GenerationLedgerError::CorruptRecord)?.to_owned();
-            let object = value.as_object_mut().ok_or(GenerationLedgerError::CorruptRecord)?;
+            let mut value: serde_json::Value =
+                serde_json::from_slice(line).map_err(|_| GenerationLedgerError::CorruptRecord)?;
+            let checksum = value
+                .get("checksum")
+                .and_then(|v| v.as_str())
+                .ok_or(GenerationLedgerError::CorruptRecord)?
+                .to_owned();
+            let object = value
+                .as_object_mut()
+                .ok_or(GenerationLedgerError::CorruptRecord)?;
             object.remove("checksum");
-            let canonical = serde_json::to_vec(&value).map_err(|_| GenerationLedgerError::CorruptRecord)?;
+            let canonical =
+                serde_json::to_vec(&value).map_err(|_| GenerationLedgerError::CorruptRecord)?;
             if hex_digest(&Sha256::digest(&canonical)) != checksum {
                 return Err(GenerationLedgerError::CorruptRecord);
             }
@@ -203,39 +243,83 @@ impl HostGenerationLedger {
 
         // A process from a previous Host epoch is never assumed to remain
         // live. Fence any nonterminal registration as Quarantined durably.
-        let uncertain: Vec<_> = ledger.current.iter()
-            .filter(|(_, entry)| matches!(entry.state, LedgerInstanceState::Prepared | LedgerInstanceState::Active))
-            .map(|(key, entry)| (key.clone(), entry.generation, entry.descriptor_digest.clone()))
+        let uncertain: Vec<_> = ledger
+            .current
+            .iter()
+            .filter(|(_, entry)| {
+                matches!(
+                    entry.state,
+                    LedgerInstanceState::Prepared | LedgerInstanceState::Active
+                )
+            })
+            .map(|(key, entry)| {
+                (
+                    key.clone(),
+                    entry.generation,
+                    entry.descriptor_digest.clone(),
+                )
+            })
             .collect();
         for (key, generation, digest) in uncertain {
-            ledger.append_event("state", &key, generation, &digest, Some(LedgerInstanceState::Quarantined))?;
+            ledger.append_event(
+                "state",
+                &key,
+                generation,
+                &digest,
+                Some(LedgerInstanceState::Quarantined),
+            )?;
         }
-        ledger.file.seek(SeekFrom::End(0)).map_err(|e| ioerr("seek_append", e))?;
+        ledger
+            .file
+            .seek(SeekFrom::End(0))
+            .map_err(|e| ioerr("seek_append", e))?;
         Ok(ledger)
     }
 
     fn sync_parent(path: &Path) -> Result<(), GenerationLedgerError> {
-        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-        File::open(parent).and_then(|f| f.sync_all()).map_err(|e| ioerr("sync_parent", e))
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        File::open(parent)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| ioerr("sync_parent", e))
     }
 
     fn append_record(&mut self, mut value: serde_json::Value) -> Result<(), GenerationLedgerError> {
-        if self.poisoned { return Err(GenerationLedgerError::Poisoned); }
-        let canonical = serde_json::to_vec(&value).map_err(|_| GenerationLedgerError::CorruptRecord)?;
-        if canonical.len() > MAX_RECORD_BYTES { return Err(GenerationLedgerError::RecordTooLarge); }
+        if self.poisoned {
+            return Err(GenerationLedgerError::Poisoned);
+        }
+        let canonical =
+            serde_json::to_vec(&value).map_err(|_| GenerationLedgerError::CorruptRecord)?;
+        if canonical.len() > MAX_RECORD_BYTES {
+            return Err(GenerationLedgerError::RecordTooLarge);
+        }
         if let Some(object) = value.as_object_mut() {
-            object.insert("checksum".into(), serde_json::Value::String(hex_digest(&Sha256::digest(&canonical))));
+            object.insert(
+                "checksum".into(),
+                serde_json::Value::String(hex_digest(&Sha256::digest(&canonical))),
+            );
         } else {
             return Err(GenerationLedgerError::CorruptRecord);
         }
-        let mut line = serde_json::to_vec(&value).map_err(|_| GenerationLedgerError::CorruptRecord)?;
-        if line.len() > MAX_RECORD_BYTES { return Err(GenerationLedgerError::RecordTooLarge); }
+        let mut line =
+            serde_json::to_vec(&value).map_err(|_| GenerationLedgerError::CorruptRecord)?;
+        if line.len() > MAX_RECORD_BYTES {
+            return Err(GenerationLedgerError::RecordTooLarge);
+        }
         line.push(b'\n');
-        let current_len = self.file.metadata().map_err(|e| ioerr("metadata_before_append", e))?.len();
+        let current_len = self
+            .file
+            .metadata()
+            .map_err(|e| ioerr("metadata_before_append", e))?
+            .len();
         if current_len.saturating_add(line.len() as u64) > MAX_LEDGER_BYTES {
             return Err(GenerationLedgerError::LedgerTooLarge);
         }
-        let result = self.file.seek(SeekFrom::End(0))
+        let result = self
+            .file
+            .seek(SeekFrom::End(0))
             .and_then(|_| self.file.write_all(&line))
             .and_then(|_| self.file.sync_all());
         if let Err(error) = result {
@@ -253,7 +337,10 @@ impl HostGenerationLedger {
         digest: &str,
         state: Option<LedgerInstanceState>,
     ) -> Result<(), GenerationLedgerError> {
-        let sequence = self.sequence.checked_add(1).ok_or(GenerationLedgerError::SequenceExhausted)?;
+        let sequence = self
+            .sequence
+            .checked_add(1)
+            .ok_or(GenerationLedgerError::SequenceExhausted)?;
         let mut value = serde_json::json!({
             "kind":kind, "sequence":sequence,
             "installation_id":key.installation_id,
@@ -263,7 +350,10 @@ impl HostGenerationLedger {
             "generation":generation, "descriptor_digest":digest
         });
         if let Some(state) = state {
-            value.as_object_mut().unwrap().insert("state".into(), serde_json::Value::String(state.as_str().into()));
+            value.as_object_mut().unwrap().insert(
+                "state".into(),
+                serde_json::Value::String(state.as_str().into()),
+            );
         }
         self.append_record(value)?;
         self.sequence = sequence;
@@ -281,69 +371,117 @@ impl HostGenerationLedger {
         match kind {
             "register" => {
                 self.high_water.insert(key.clone(), generation);
-                self.current.insert(key.clone(), LedgerEntry {
-                    generation, descriptor_digest: digest.to_owned(),
-                    state: state.ok_or(GenerationLedgerError::CorruptRecord)?,
-                });
+                self.current.insert(
+                    key.clone(),
+                    LedgerEntry {
+                        generation,
+                        descriptor_digest: digest.to_owned(),
+                        state: state.ok_or(GenerationLedgerError::CorruptRecord)?,
+                    },
+                );
             }
             "state" => {
-                let entry = self.current.get_mut(key).ok_or(GenerationLedgerError::CorruptRecord)?;
+                let entry = self
+                    .current
+                    .get_mut(key)
+                    .ok_or(GenerationLedgerError::CorruptRecord)?;
                 if entry.generation != generation || entry.descriptor_digest != digest {
                     return Err(GenerationLedgerError::CorruptRecord);
                 }
                 entry.state = state.ok_or(GenerationLedgerError::CorruptRecord)?;
             }
-            "unregister" => { self.current.remove(key); }
+            "unregister" => {
+                self.current.remove(key);
+            }
             _ => return Err(GenerationLedgerError::CorruptRecord),
         }
         Ok(())
     }
 
     fn apply_recovered(&mut self, value: &serde_json::Value) -> Result<(), GenerationLedgerError> {
-        let get_str = |name: &str| value.get(name).and_then(|v| v.as_str()).ok_or(GenerationLedgerError::CorruptRecord);
-        let seq = value.get("sequence").and_then(|v| v.as_u64()).ok_or(GenerationLedgerError::CorruptRecord)?;
-        if self.sequence.checked_add(1) != Some(seq) { return Err(GenerationLedgerError::CorruptRecord); }
+        let get_str = |name: &str| {
+            value
+                .get(name)
+                .and_then(|v| v.as_str())
+                .ok_or(GenerationLedgerError::CorruptRecord)
+        };
+        let seq = value
+            .get("sequence")
+            .and_then(|v| v.as_u64())
+            .ok_or(GenerationLedgerError::CorruptRecord)?;
+        if self.sequence.checked_add(1) != Some(seq) {
+            return Err(GenerationLedgerError::CorruptRecord);
+        }
         let kind = get_str("kind")?;
         let key = LedgerInstanceKey {
-            installation_id:get_str("installation_id")?.to_owned(),
-            project_id:get_str("project_id")?.to_owned(),
-            station_id:get_str("station_id")?.to_owned(),
-            driver_instance_id:get_str("driver_instance_id")?.to_owned(),
+            installation_id: get_str("installation_id")?.to_owned(),
+            project_id: get_str("project_id")?.to_owned(),
+            station_id: get_str("station_id")?.to_owned(),
+            driver_instance_id: get_str("driver_instance_id")?.to_owned(),
         };
-        let generation = value.get("generation").and_then(|v| v.as_u64()).filter(|v| *v > 0)
+        let generation = value
+            .get("generation")
+            .and_then(|v| v.as_u64())
+            .filter(|v| *v > 0)
             .ok_or(GenerationLedgerError::CorruptRecord)?;
         let digest = get_str("descriptor_digest")?;
         if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(GenerationLedgerError::CorruptRecord);
         }
-        let state = value.get("state").and_then(|v| v.as_str()).and_then(LedgerInstanceState::parse);
+        let state = value
+            .get("state")
+            .and_then(|v| v.as_str())
+            .and_then(LedgerInstanceState::parse);
         match kind {
             "register" => {
                 if state != Some(LedgerInstanceState::Prepared)
                     || self.current.contains_key(&key)
-                    || self.high_water.get(&key).is_some_and(|last| generation <= *last) {
+                    || self
+                        .high_water
+                        .get(&key)
+                        .is_some_and(|last| generation <= *last)
+                {
                     return Err(GenerationLedgerError::CorruptRecord);
                 }
                 self.high_water.insert(key.clone(), generation);
             }
             "state" => {
-                let old = self.current.get(&key).ok_or(GenerationLedgerError::CorruptRecord)?;
+                let old = self
+                    .current
+                    .get(&key)
+                    .ok_or(GenerationLedgerError::CorruptRecord)?;
                 let next = state.ok_or(GenerationLedgerError::CorruptRecord)?;
-                let allowed = matches!((old.state, next),
+                let allowed = matches!(
+                    (old.state, next),
                     (LedgerInstanceState::Prepared, LedgerInstanceState::Active)
-                    | (LedgerInstanceState::Prepared, LedgerInstanceState::Stopped)
-                    | (LedgerInstanceState::Active, LedgerInstanceState::Stopped)
-                    | (LedgerInstanceState::Prepared, LedgerInstanceState::Quarantined)
-                    | (LedgerInstanceState::Active, LedgerInstanceState::Quarantined)
-                    | (LedgerInstanceState::Quarantined, LedgerInstanceState::Stopped));
+                        | (LedgerInstanceState::Prepared, LedgerInstanceState::Stopped)
+                        | (LedgerInstanceState::Active, LedgerInstanceState::Stopped)
+                        | (
+                            LedgerInstanceState::Prepared,
+                            LedgerInstanceState::Quarantined
+                        )
+                        | (
+                            LedgerInstanceState::Active,
+                            LedgerInstanceState::Quarantined
+                        )
+                        | (
+                            LedgerInstanceState::Quarantined,
+                            LedgerInstanceState::Stopped
+                        )
+                );
                 if old.generation != generation || old.descriptor_digest != digest || !allowed {
                     return Err(GenerationLedgerError::CorruptRecord);
                 }
             }
             "unregister" => {
-                let old = self.current.get(&key).ok_or(GenerationLedgerError::CorruptRecord)?;
-                if old.generation != generation || old.descriptor_digest != digest
-                    || old.state != LedgerInstanceState::Stopped {
+                let old = self
+                    .current
+                    .get(&key)
+                    .ok_or(GenerationLedgerError::CorruptRecord)?;
+                if old.generation != generation
+                    || old.descriptor_digest != digest
+                    || old.state != LedgerInstanceState::Stopped
+                {
                     return Err(GenerationLedgerError::CorruptRecord);
                 }
             }
@@ -360,22 +498,41 @@ impl HostGenerationLedger {
         generation: u64,
         descriptor_digest: [u8; 32],
     ) -> Result<bool, GenerationLedgerError> {
-        if self.poisoned { return Err(GenerationLedgerError::Poisoned); }
-        if generation == 0 { return Err(GenerationLedgerError::StaleGeneration); }
+        if self.poisoned {
+            return Err(GenerationLedgerError::Poisoned);
+        }
+        if generation == 0 {
+            return Err(GenerationLedgerError::StaleGeneration);
+        }
         let digest = hex_digest(&descriptor_digest);
         if let Some(existing) = self.current.get(&key) {
-            if generation < existing.generation { return Err(GenerationLedgerError::StaleGeneration); }
+            if generation < existing.generation {
+                return Err(GenerationLedgerError::StaleGeneration);
+            }
             if generation == existing.generation {
-                return if digest == existing.descriptor_digest { Ok(false) }
-                    else { Err(GenerationLedgerError::SameGenerationConflict) };
+                return if digest == existing.descriptor_digest {
+                    Ok(false)
+                } else {
+                    Err(GenerationLedgerError::SameGenerationConflict)
+                };
             }
             if existing.state != LedgerInstanceState::Stopped {
                 return Err(GenerationLedgerError::PreviousGenerationNotStopped);
             }
-        } else if self.high_water.get(&key).is_some_and(|last| generation <= *last) {
+        } else if self
+            .high_water
+            .get(&key)
+            .is_some_and(|last| generation <= *last)
+        {
             return Err(GenerationLedgerError::StaleGeneration);
         }
-        self.append_event("register", &key, generation, &digest, Some(LedgerInstanceState::Prepared))?;
+        self.append_event(
+            "register",
+            &key,
+            generation,
+            &digest,
+            Some(LedgerInstanceState::Prepared),
+        )?;
         Ok(true)
     }
 
@@ -384,24 +541,47 @@ impl HostGenerationLedger {
         key: &LedgerInstanceKey,
         next: LedgerInstanceState,
     ) -> Result<(), GenerationLedgerError> {
-        if self.poisoned { return Err(GenerationLedgerError::Poisoned); }
-        let entry = self.current.get(key).ok_or(GenerationLedgerError::UnknownInstance)?;
-        let allowed = matches!((entry.state, next),
+        if self.poisoned {
+            return Err(GenerationLedgerError::Poisoned);
+        }
+        let entry = self
+            .current
+            .get(key)
+            .ok_or(GenerationLedgerError::UnknownInstance)?;
+        let allowed = matches!(
+            (entry.state, next),
             (LedgerInstanceState::Prepared, LedgerInstanceState::Active)
-            | (LedgerInstanceState::Prepared, LedgerInstanceState::Stopped)
-            | (LedgerInstanceState::Active, LedgerInstanceState::Stopped)
-            | (LedgerInstanceState::Prepared, LedgerInstanceState::Quarantined)
-            | (LedgerInstanceState::Active, LedgerInstanceState::Quarantined)
-            | (LedgerInstanceState::Quarantined, LedgerInstanceState::Stopped));
-        if !allowed { return Err(GenerationLedgerError::InvalidTransition); }
+                | (LedgerInstanceState::Prepared, LedgerInstanceState::Stopped)
+                | (LedgerInstanceState::Active, LedgerInstanceState::Stopped)
+                | (
+                    LedgerInstanceState::Prepared,
+                    LedgerInstanceState::Quarantined
+                )
+                | (
+                    LedgerInstanceState::Active,
+                    LedgerInstanceState::Quarantined
+                )
+                | (
+                    LedgerInstanceState::Quarantined,
+                    LedgerInstanceState::Stopped
+                )
+        );
+        if !allowed {
+            return Err(GenerationLedgerError::InvalidTransition);
+        }
         let generation = entry.generation;
         let digest = entry.descriptor_digest.clone();
         self.append_event("state", key, generation, &digest, Some(next))
     }
 
     pub fn unregister(&mut self, key: &LedgerInstanceKey) -> Result<(), GenerationLedgerError> {
-        if self.poisoned { return Err(GenerationLedgerError::Poisoned); }
-        let entry = self.current.get(key).ok_or(GenerationLedgerError::UnknownInstance)?;
+        if self.poisoned {
+            return Err(GenerationLedgerError::Poisoned);
+        }
+        let entry = self
+            .current
+            .get(key)
+            .ok_or(GenerationLedgerError::UnknownInstance)?;
         if entry.state != LedgerInstanceState::Stopped {
             return Err(GenerationLedgerError::CannotUnregisterUnlessStopped);
         }
@@ -416,14 +596,21 @@ impl HostGenerationLedger {
     pub fn state(&self, key: &LedgerInstanceKey) -> Option<LedgerInstanceState> {
         self.current.get(key).map(|entry| entry.state)
     }
-    pub fn sequence(&self) -> u64 { self.sequence }
-    pub fn is_poisoned(&self) -> bool { self.poisoned }
+    pub fn sequence(&self) -> u64 {
+        self.sequence
+    }
+    pub fn is_poisoned(&self) -> bool {
+        self.poisoned
+    }
 }
 
 fn hex_digest(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes { out.push(HEX[(byte >> 4) as usize] as char); out.push(HEX[(byte & 0x0f) as usize] as char); }
+    for byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
     out
 }
 
@@ -433,144 +620,196 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_path(label: &str) -> PathBuf {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        std::env::temp_dir().join(format!("avic-ledger-{label}-{}-{nonce}.log", std::process::id()))
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "avic-ledger-{label}-{}-{nonce}.log",
+            std::process::id()
+        ))
     }
     fn key() -> LedgerInstanceKey {
-        LedgerInstanceKey { installation_id:"install".into(), project_id:"project".into(), station_id:"station".into(), driver_instance_id:"driver".into() }
+        LedgerInstanceKey {
+            installation_id: "install".into(),
+            project_id: "project".into(),
+            station_id: "station".into(),
+            driver_instance_id: "driver".into(),
+        }
     }
-    fn digest() -> [u8;32] { Sha256::digest(b"descriptor").into() }
+    fn digest() -> [u8; 32] {
+        Sha256::digest(b"descriptor").into()
+    }
 
     #[test]
     fn durable_register_and_generation_survive_reopen() {
-        let path=temp_path("reopen");
+        let path = temp_path("reopen");
         {
-            let mut ledger=HostGenerationLedger::open(&path).unwrap();
+            let mut ledger = HostGenerationLedger::open(&path).unwrap();
             assert!(ledger.register(key(), 11, digest()).unwrap());
-            assert_eq!(ledger.high_water_generation(&key()),Some(11));
+            assert_eq!(ledger.high_water_generation(&key()), Some(11));
         }
-        let ledger=HostGenerationLedger::open(&path).unwrap();
-        assert_eq!(ledger.high_water_generation(&key()),Some(11));
-        assert_eq!(ledger.state(&key()),Some(LedgerInstanceState::Quarantined));
+        let ledger = HostGenerationLedger::open(&path).unwrap();
+        assert_eq!(ledger.high_water_generation(&key()), Some(11));
+        assert_eq!(ledger.state(&key()), Some(LedgerInstanceState::Quarantined));
         drop(ledger);
-        let _=fs::remove_file(path);
+        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn exact_replay_is_idempotent_but_conflicting_or_stale_is_rejected() {
-        let path=temp_path("replay");
-        let mut ledger=HostGenerationLedger::open(&path).unwrap();
+        let path = temp_path("replay");
+        let mut ledger = HostGenerationLedger::open(&path).unwrap();
         assert!(ledger.register(key(), 4, digest()).unwrap());
         assert!(!ledger.register(key(), 4, digest()).unwrap());
-        assert_eq!(ledger.register(key(),4,Sha256::digest(b"other").into()),Err(GenerationLedgerError::SameGenerationConflict));
-        assert_eq!(ledger.register(key(),3,digest()),Err(GenerationLedgerError::StaleGeneration));
-        drop(ledger); let _=fs::remove_file(path);
+        assert_eq!(
+            ledger.register(key(), 4, Sha256::digest(b"other").into()),
+            Err(GenerationLedgerError::SameGenerationConflict)
+        );
+        assert_eq!(
+            ledger.register(key(), 3, digest()),
+            Err(GenerationLedgerError::StaleGeneration)
+        );
+        drop(ledger);
+        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn higher_generation_requires_stopped_and_unregister_keeps_tombstone() {
-        let path=temp_path("transition");
-        let mut ledger=HostGenerationLedger::open(&path).unwrap();
+        let path = temp_path("transition");
+        let mut ledger = HostGenerationLedger::open(&path).unwrap();
         assert!(ledger.register(key(), 4, digest()).unwrap());
-        assert_eq!(ledger.register(key(),5,digest()),Err(GenerationLedgerError::PreviousGenerationNotStopped));
-        ledger.transition(&key(),LedgerInstanceState::Stopped).unwrap();
-        assert!(ledger.register(key(),5,digest()).unwrap());
-        ledger.transition(&key(),LedgerInstanceState::Stopped).unwrap();
+        assert_eq!(
+            ledger.register(key(), 5, digest()),
+            Err(GenerationLedgerError::PreviousGenerationNotStopped)
+        );
+        ledger
+            .transition(&key(), LedgerInstanceState::Stopped)
+            .unwrap();
+        assert!(ledger.register(key(), 5, digest()).unwrap());
+        ledger
+            .transition(&key(), LedgerInstanceState::Stopped)
+            .unwrap();
         ledger.unregister(&key()).unwrap();
-        assert_eq!(ledger.high_water_generation(&key()),Some(5));
-        assert_eq!(ledger.register(key(),5,digest()),Err(GenerationLedgerError::StaleGeneration));
-        drop(ledger); let _=fs::remove_file(path);
+        assert_eq!(ledger.high_water_generation(&key()), Some(5));
+        assert_eq!(
+            ledger.register(key(), 5, digest()),
+            Err(GenerationLedgerError::StaleGeneration)
+        );
+        drop(ledger);
+        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn rejects_legacy_unscoped_ledger_version_one() {
-        let path=temp_path("legacy-v1");
-        fs::write(&path, b"{\"kind\":\"header\",\"magic\":\"AVIC-HOST-GENERATION-LEDGER\",\"version\":1}\n").unwrap();
+        let path = temp_path("legacy-v1");
+        fs::write(
+            &path,
+            b"{\"kind\":\"header\",\"magic\":\"AVIC-HOST-GENERATION-LEDGER\",\"version\":1}\n",
+        )
+        .unwrap();
         assert!(matches!(
             HostGenerationLedger::open(&path),
             Err(GenerationLedgerError::UnsupportedVersion)
         ));
-        let _=fs::remove_file(path);
+        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn project_id_is_part_of_durable_generation_and_replay_scope() {
-        let path=temp_path("project-scope");
-        let project_a=key();
-        let mut project_b=key();
-        project_b.project_id="another-project".into();
+        let path = temp_path("project-scope");
+        let project_a = key();
+        let mut project_b = key();
+        project_b.project_id = "another-project".into();
         {
-            let mut ledger=HostGenerationLedger::open(&path).unwrap();
-            assert!(ledger.register(project_a.clone(),7,digest()).unwrap());
-            assert!(ledger.register(project_b.clone(),7,digest()).unwrap());
-            assert_eq!(ledger.high_water_generation(&project_a),Some(7));
-            assert_eq!(ledger.high_water_generation(&project_b),Some(7));
-            ledger.transition(&project_a,LedgerInstanceState::Stopped).unwrap();
-            assert_eq!(ledger.state(&project_b),Some(LedgerInstanceState::Prepared));
+            let mut ledger = HostGenerationLedger::open(&path).unwrap();
+            assert!(ledger.register(project_a.clone(), 7, digest()).unwrap());
+            assert!(ledger.register(project_b.clone(), 7, digest()).unwrap());
+            assert_eq!(ledger.high_water_generation(&project_a), Some(7));
+            assert_eq!(ledger.high_water_generation(&project_b), Some(7));
+            ledger
+                .transition(&project_a, LedgerInstanceState::Stopped)
+                .unwrap();
+            assert_eq!(
+                ledger.state(&project_b),
+                Some(LedgerInstanceState::Prepared)
+            );
         }
         {
-            let ledger=HostGenerationLedger::open(&path).unwrap();
-            assert_eq!(ledger.high_water_generation(&project_a),Some(7));
-            assert_eq!(ledger.high_water_generation(&project_b),Some(7));
-            assert_eq!(ledger.state(&project_a),Some(LedgerInstanceState::Stopped));
-            assert_eq!(ledger.state(&project_b),Some(LedgerInstanceState::Quarantined));
+            let ledger = HostGenerationLedger::open(&path).unwrap();
+            assert_eq!(ledger.high_water_generation(&project_a), Some(7));
+            assert_eq!(ledger.high_water_generation(&project_b), Some(7));
+            assert_eq!(ledger.state(&project_a), Some(LedgerInstanceState::Stopped));
+            assert_eq!(
+                ledger.state(&project_b),
+                Some(LedgerInstanceState::Quarantined)
+            );
         }
-        let _=fs::remove_file(path);
+        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn project_identity_has_an_independent_generation_high_water() {
-        let path=temp_path("project-scope");
-        let mut ledger=HostGenerationLedger::open(&path).unwrap();
-        let project_a=key();
-        let mut project_b=key();
-        project_b.project_id="project-b".into();
-        assert!(ledger.register(project_a.clone(),9,digest()).unwrap());
-        assert!(ledger.register(project_b.clone(),2,digest()).unwrap());
-        assert_eq!(ledger.high_water_generation(&project_a),Some(9));
-        assert_eq!(ledger.high_water_generation(&project_b),Some(2));
+        let path = temp_path("project-scope");
+        let mut ledger = HostGenerationLedger::open(&path).unwrap();
+        let project_a = key();
+        let mut project_b = key();
+        project_b.project_id = "project-b".into();
+        assert!(ledger.register(project_a.clone(), 9, digest()).unwrap());
+        assert!(ledger.register(project_b.clone(), 2, digest()).unwrap());
+        assert_eq!(ledger.high_water_generation(&project_a), Some(9));
+        assert_eq!(ledger.high_water_generation(&project_b), Some(2));
         drop(ledger);
-        let ledger=HostGenerationLedger::open(&path).unwrap();
-        assert_eq!(ledger.high_water_generation(&project_a),Some(9));
-        assert_eq!(ledger.high_water_generation(&project_b),Some(2));
-        drop(ledger); let _=fs::remove_file(path);
+        let ledger = HostGenerationLedger::open(&path).unwrap();
+        assert_eq!(ledger.high_water_generation(&project_a), Some(9));
+        assert_eq!(ledger.high_water_generation(&project_b), Some(2));
+        drop(ledger);
+        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn complete_record_corruption_fails_closed() {
-        let path=temp_path("corrupt");
+        let path = temp_path("corrupt");
         {
-            let mut ledger=HostGenerationLedger::open(&path).unwrap();
-            ledger.register(key(),1,digest()).unwrap();
+            let mut ledger = HostGenerationLedger::open(&path).unwrap();
+            ledger.register(key(), 1, digest()).unwrap();
         }
-        let mut bytes=fs::read(&path).unwrap();
-        let index=bytes.iter().position(|b| *b==b'\n').unwrap()+1;
-        bytes[index]=if bytes[index]==b'{' { b'[' } else { b'{' };
-        fs::write(&path,bytes).unwrap();
-        assert!(matches!(HostGenerationLedger::open(&path),Err(GenerationLedgerError::CorruptRecord)));
-        let _=fs::remove_file(path);
+        let mut bytes = fs::read(&path).unwrap();
+        let index = bytes.iter().position(|b| *b == b'\n').unwrap() + 1;
+        bytes[index] = if bytes[index] == b'{' { b'[' } else { b'{' };
+        fs::write(&path, bytes).unwrap();
+        assert!(matches!(
+            HostGenerationLedger::open(&path),
+            Err(GenerationLedgerError::CorruptRecord)
+        ));
+        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn unterminated_final_record_is_truncated_then_recovered() {
-        let path=temp_path("torn");
+        let path = temp_path("torn");
         {
-            let mut ledger=HostGenerationLedger::open(&path).unwrap();
-            ledger.register(key(),1,digest()).unwrap();
+            let mut ledger = HostGenerationLedger::open(&path).unwrap();
+            ledger.register(key(), 1, digest()).unwrap();
         }
-        let mut bytes=fs::read(&path).unwrap();
+        let mut bytes = fs::read(&path).unwrap();
         bytes.extend_from_slice(b"{partial");
-        fs::write(&path,&bytes).unwrap();
-        let ledger=HostGenerationLedger::open(&path).unwrap();
-        assert_eq!(ledger.high_water_generation(&key()),Some(1));
-        drop(ledger); let _=fs::remove_file(path);
+        fs::write(&path, &bytes).unwrap();
+        let ledger = HostGenerationLedger::open(&path).unwrap();
+        assert_eq!(ledger.high_water_generation(&key()), Some(1));
+        drop(ledger);
+        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn exclusive_lock_prevents_two_writers() {
-        let path=temp_path("lock");
-        let first=HostGenerationLedger::open(&path).unwrap();
-        assert!(matches!(HostGenerationLedger::open(&path),Err(GenerationLedgerError::LockUnavailable)));
-        drop(first); let _=fs::remove_file(path);
+        let path = temp_path("lock");
+        let first = HostGenerationLedger::open(&path).unwrap();
+        assert!(matches!(
+            HostGenerationLedger::open(&path),
+            Err(GenerationLedgerError::LockUnavailable)
+        ));
+        drop(first);
+        let _ = fs::remove_file(path);
     }
 }

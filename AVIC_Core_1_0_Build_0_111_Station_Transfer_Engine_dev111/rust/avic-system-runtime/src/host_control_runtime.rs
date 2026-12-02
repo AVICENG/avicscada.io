@@ -379,13 +379,14 @@ fn run_dispatcher_with_watchdog<F>(
 
         match receiver.recv_timeout(SUPERVISOR_WATCHDOG_INTERVAL) {
             Ok(Command::Request { body, response }) => {
-                let result = HostControlRequest::parse(&body)
-                    .map(|request| request.dispatch_with_instance_state(
+                let result = HostControlRequest::parse(&body).map(|request| {
+                    request.dispatch_with_instance_state(
                         &mut supervisor,
                         &registry,
                         instance_table,
                         generation_ledger.as_mut(),
-                    ));
+                    )
+                });
                 let ledger_poisoned = generation_ledger
                     .as_ref()
                     .is_some_and(HostGenerationLedger::is_poisoned);
@@ -662,15 +663,14 @@ mod tests {
             std::process::id()
         ));
         let signal = Arc::new(AtomicBool::new(false));
-        let runtime = HostControlRuntime::start_production(
-            &state_dir,
-            WorkerRegistry::empty(),
-            signal,
-        )
-        .unwrap();
+        let runtime =
+            HostControlRuntime::start_production(&state_dir, WorkerRegistry::empty(), signal)
+                .unwrap();
 
         assert!(
-            state_dir.join("driver-instance-generations.jsonl").is_file(),
+            state_dir
+                .join("driver-instance-generations.jsonl")
+                .is_file(),
             "Host must durably initialize the DriverInstance generation ledger before readiness"
         );
 
