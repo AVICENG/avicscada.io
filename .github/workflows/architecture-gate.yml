@@ -1160,6 +1160,14 @@ jobs:
           ):
               if marker not in supervisor_lib_text:
                   missing_runtime_source.append(f"Rust Supervisor STOP v1 integration is missing: {marker}")
+          test_worker_path = runtime_src / "bin" / "avic-host-test-worker.rs"
+          if not test_worker_path.is_file():
+              missing_runtime_source.append("STOP v1 test Worker fixture is missing")
+          else:
+              test_worker_text = test_worker_path.read_text(encoding="utf-8", errors="replace")
+              for marker in ("--delay-exit-75ms", "--duplicate-stop-ack", "from_millis(20)"):
+                  if marker not in test_worker_text:
+                      missing_runtime_source.append(f"STOP v1 fault fixture is missing: {marker}")
           stop_integration_test = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/tests/worker_stop_v1.rs")
           if not stop_integration_test.is_file():
               missing_runtime_source.append("Rust Supervisor STOP v1 end-to-end integration test is missing")
