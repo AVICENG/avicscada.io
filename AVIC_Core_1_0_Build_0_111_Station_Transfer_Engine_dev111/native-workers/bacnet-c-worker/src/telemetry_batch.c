@@ -1,0 +1,66 @@
+#include "telemetry_batch.h"
+
+#include <string.h>
+
+#define AVIC_BACNET_POINT_ID_MAX 256u
+
+static int valid_point_id(const char *point_id)
+{
+    if (!point_id || !*point_id || strlen(point_id) > AVIC_BACNET_POINT_ID_MAX)
+        return 0;
+    for (const unsigned char *p = (const unsigned char *)point_id; *p; ++p) {
+        if (*p < 0x20u || *p == 0x7fu) return 0;
+    }
+    return 1;
+}
+
+json_t *avic_bacnet_build_telemetry_batch(
+    const char *point_id,
+    const json_t *typed_value,
+    uint64_t sequence,
+    uint64_t source_timestamp_ns,
+    uint32_t status_flags)
+{
+    if (!valid_point_id(point_id) || !json_is_object(typed_value)
+        || sequence == 0 || sequence > (uint64_t)JSON_INTEGER_MAX
+        || source_timestamp_ns == 0
+        || source_timestamp_ns > (uint64_t)JSON_INTEGER_MAX) {
+        return NULL;
+    }
+
+    json_t *value = json_object_get((json_t *)typed_value, "value");
+    json_t *type = json_object_get((json_t *)typed_value, "value_type");
+    if (!value || !json_is_string(type)) return NULL;
+
+    json_t *item = json_object();
+    json_t *items = json_array();
+    json_t *root = json_object();
+    if (!item || !items || !root) goto fail;
+
+    if (json_object_set_new(item, "point_id", json_string(point_id)) != 0
+        || json_object_set(item, "value", value) != 0
+        || json_object_set_new(item, "quality", json_string("GOOD")) != 0
+        || json_object_set_new(item, "sequence", json_integer((json_int_t)sequence)) != 0
+        || json_object_set_new(item, "source_timestamp_ns",
+            json_integer((json_int_t)source_timestamp_ns)) != 0
+        || json_object_set_new(item, "status_flags",
+            json_integer((json_int_t)status_flags)) != 0
+        || json_array_append_new(items, item) != 0) {
+        item = NULL;
+        goto fail;
+    }
+    item = NULL;
+    if (json_object_set_new(root, "schema_version", json_integer(1)) != 0
+        || json_object_set_new(root, "items", items) != 0) {
+        items = NULL;
+        goto fail;
+    }
+    items = NULL;
+    return root;
+
+fail:
+    if (item) json_decref(item);
+    if (items) json_decref(items);
+    if (root) json_decref(root);
+    return NULL;
+}
