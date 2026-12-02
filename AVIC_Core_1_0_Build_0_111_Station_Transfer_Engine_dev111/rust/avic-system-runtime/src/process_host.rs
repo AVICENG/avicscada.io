@@ -471,6 +471,8 @@ pub(crate) struct ProcessContainment {
     process_group_id: i32,
     #[cfg(windows)]
     job: windows_sys::Win32::Foundation::HANDLE,
+    #[cfg(windows)]
+    leader_may_be_outside_job: bool,
     #[cfg(test)]
     fail_termination_for_test: AtomicBool,
     #[cfg(test)]
@@ -635,14 +637,17 @@ impl ProcessContainment {
 
         #[cfg(windows)]
         {
-            // Job termination covers descendants. Also terminate the retained
-            // leader handle: on a failed Job-membership verification the
-            // suspended process may not actually belong to this Job.
+            // Job termination covers all verified members. Only the failed
+            // membership-verification path needs a direct leader fallback.
             let tree_result = self.terminate_tree();
-            let leader_result = match child.try_wait() {
-                Ok(Some(_)) => Ok(()),
-                Ok(None) => child.kill(),
-                Err(error) => Err(error),
+            let leader_result = if self.leader_may_be_outside_job {
+                match child.try_wait() {
+                    Ok(Some(_)) => Ok(()),
+                    Ok(None) => child.kill(),
+                    Err(error) => Err(error),
+                }
+            } else {
+                Ok(())
             };
             match (tree_result, leader_result) {
                 (Ok(()), Ok(())) => Ok(()),
@@ -932,6 +937,7 @@ fn windows_spawn_with_fault(
         process: Owned,
         primary_thread: Owned,
         job: Owned,
+        leader_may_be_outside_job: bool,
         parent_stdin: Owned,
         parent_stdout: Owned,
         parent_stderr: Owned,
@@ -941,6 +947,7 @@ fn windows_spawn_with_fault(
         let primary_thread_handle = primary_thread.into_raw();
         let containment = ProcessContainment {
             job: job.into_raw(),
+            leader_may_be_outside_job,
             #[cfg(test)]
             fail_termination_for_test: AtomicBool::new(false),
             #[cfg(test)]
@@ -995,6 +1002,7 @@ fn windows_spawn_with_fault(
             process,
             primary_thread,
             job,
+            true,
             parent_stdin,
             parent_stdout,
             parent_stderr,
@@ -1021,6 +1029,7 @@ fn windows_spawn_with_fault(
             process,
             primary_thread,
             job,
+            false,
             parent_stdin,
             parent_stdout,
             parent_stderr,
@@ -1034,6 +1043,7 @@ fn windows_spawn_with_fault(
     let process_handle = process.into_raw();
     let containment = ProcessContainment {
         job: job.into_raw(),
+        leader_may_be_outside_job: false,
         #[cfg(test)]
         fail_termination_for_test: AtomicBool::new(false),
         #[cfg(test)]
