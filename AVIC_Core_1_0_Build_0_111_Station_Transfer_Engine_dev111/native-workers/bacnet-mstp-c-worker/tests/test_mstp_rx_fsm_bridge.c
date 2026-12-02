@@ -1,4 +1,5 @@
 #include "mstp_rx_fsm_bridge.h"
+#include "mstp_tx_action.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -9,6 +10,9 @@ typedef struct capture {
     avic_mstp_mac_state next_state;
     uint8_t source;
     uint8_t destination;
+    uint8_t tx_source;
+    uint8_t tx_destination;
+    avic_mstp_fsm_frame_type tx_type;
 } capture;
 
 static void on_transition(const avic_mstp_frame *frame,
@@ -21,6 +25,9 @@ static void on_transition(const avic_mstp_frame *frame,
     result->next_state = output->next_state;
     result->source = frame->source;
     result->destination = frame->destination;
+    result->tx_source = output->source_address;
+    result->tx_destination = output->destination_address;
+    result->tx_type = output->outbound_frame_type;
 }
 
 static int check(const char *name, int condition)
@@ -43,6 +50,7 @@ int main(void)
 {
     avic_mstp_rx_fsm_bridge bridge;
     avic_mstp_rx_fsm_bridge fragmented_bridge;
+    avic_mstp_rx_fsm_bridge poll_bridge;
     avic_mstp_fsm_input context;
     avic_mstp_fsm before;
     capture result;
