@@ -70,12 +70,15 @@ pub fn validate_stop_ack(
         .payload
         .as_object()
         .ok_or(WorkerStopAckError::InvalidPayload)?;
-    if payload.len() != 2 || !payload.contains_key("stop_version")
+    if payload.len() != 2
+        || !payload.contains_key("stop_version")
         || !payload.contains_key("lifecycle_attempt_id")
     {
         return Err(WorkerStopAckError::InvalidPayload);
     }
-    if payload.get("stop_version").and_then(serde_json::Value::as_u64)
+    if payload
+        .get("stop_version")
+        .and_then(serde_json::Value::as_u64)
         != Some(WORKER_STOP_VERSION)
     {
         return Err(WorkerStopAckError::UnsupportedVersion);
@@ -193,8 +196,7 @@ mod tests {
     #[test]
     fn rejects_wrong_attempt_and_duplicate_or_unknown_payload_fields() {
         let mut frame = envelope();
-        frame.payload["lifecycle_attempt_id"] =
-            json!("55555555-5555-4555-8555-555555555555");
+        frame.payload["lifecycle_attempt_id"] = json!("55555555-5555-4555-8555-555555555555");
         assert_eq!(
             validate_stop_ack(&frame, &expectation()),
             Err(WorkerStopAckError::LifecycleAttemptMismatch)
