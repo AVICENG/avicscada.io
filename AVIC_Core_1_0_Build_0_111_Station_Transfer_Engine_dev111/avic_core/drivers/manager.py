@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import ipaddress
 from threading import RLock
 from typing import Callable, Any
 from uuid import UUID, uuid4
