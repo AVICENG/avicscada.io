@@ -11,12 +11,7 @@ from uuid import UUID, uuid4
 from avic_core.drivers.catalog import list_builtin_drivers
 from avic_core.drivers.polling import PollingSession, EventDrivenSession
 from avic_core.runtime.point_scheduler import PointRuntimeScheduler
-from avic_core.drivers.binding_contracts import (
-    BacnetIpPointBinding,
-    ModbusTcpPointBinding,
-    MqttPointBinding,
-)
-from avic_core.drivers.bacnet_c_worker_adapter import BacnetCWorkerPointAdapter
+from avic_core.drivers.binding_contracts import ModbusTcpPointBinding, MqttPointBinding
 from avic_core.drivers.mqtt_c_worker_adapter import MqttCWorkerPointAdapter
 from avic_core.drivers.native_worker_point_adapter import NativeWorkerPointAdapter
 from avic_core.drivers.serial_port_lease import SerialPortLease
@@ -79,12 +74,10 @@ class DriverManagerService:
         self._lock = RLock()
         self._modbus_tcp_c_worker_command: str | None = None
         self._modbus_rtu_c_worker_command: str | None = None
-        self._bacnet_c_worker_command: str | None = None
         self._mqtt_c_worker_command: str | None = None
         self._factories: dict[str, Callable[[Any, DriverInstance], Any]] = {
             "modbus-tcp": self._build_modbus_adapter,
             "modbus-rtu": self._build_modbus_rtu_adapter,
-            "bacnet-ip": self._build_bacnet_adapter,
         }
         self._sessions: dict[str, PollingSession] = {}
         self._adapters: dict[str, Any] = {}
@@ -135,23 +128,6 @@ class DriverManagerService:
     def register_c_worker_command(self, executable: str) -> str:
         """Compatibility alias for the dedicated Modbus TCP Worker only."""
         return self.register_modbus_tcp_c_worker_command(executable)
-
-    def register_bacnet_c_worker_command(self, executable: str) -> str:
-        """Register the administrator-selected Steve Karg BACnet/IP C Worker."""
-        from pathlib import Path
-        import os
-        path = Path(executable).expanduser()
-        if not path.is_absolute() or not path.is_file():
-            raise ValueError("BACnet C Worker must be an existing absolute executable path")
-        resolved_path = path.resolve(strict=True)
-        if os.name != "nt" and not os.access(resolved_path, os.X_OK):
-            raise ValueError("BACnet C Worker file is not executable")
-        resolved = str(resolved_path)
-        with self._lock:
-            if self._sessions:
-                raise RuntimeError("BACnet C Worker executable cannot change while drivers are active")
-            self._bacnet_c_worker_command = resolved
-        return resolved
 
     def register_mqtt_c_worker_command(self, executable: str) -> str:
         """Register the administrator-selected Paho MQTT C Worker binary."""
@@ -319,53 +295,6 @@ class DriverManagerService:
             protocol="modbus-rtu",
         )
 
-    def _build_bacnet_c_adapter(self, core, instance: DriverInstance, cfg: dict,
-                                bindings: list[BacnetIpPointBinding]):
-        if not self._bacnet_c_worker_command:
-            raise RuntimeError("BACnet/IP C Worker is not registered by the AVIC administrator")
-        station = core.repository.get_record(instance.station_id)
-        project_id = station["payload"].get("project_id")
-        if not project_id:
-            raise ValueError("Station has no owning Project; BACnet C Worker scope cannot be established")
-        project = core.repository.get_record(project_id)
-        platform_id = project["payload"].get("platform_id")
-        installation_id = None
-        if platform_id:
-            platform = core.repository.get_record(platform_id)
-            installation_id = platform["payload"].get("installation_id")
-        if not installation_id:
-            installation_id = str(core.paths.root.resolve())
-        return BacnetCWorkerPointAdapter(
-            worker_command=[self._bacnet_c_worker_command], core=core,
-            driver_instance_id=instance.id,
-            bindings=[asdict(item) for item in bindings],
-            installation_id=str(installation_id), project_id=str(project_id),
-            station_id=instance.station_id,
-            generation=max(1, int(instance.runtime_generation)),
-            timeout_seconds=float(cfg.get("timeout", 3.0)),
-        )
-
-    def _build_bacnet_adapter(self, core, instance: DriverInstance):
-        cfg = dict(instance.config)
-        allowed = {"network_id", "interface_name", "local_address", "subnet_cidr",
-                   "udp_port", "device_instance", "timeout", "poll_interval_seconds", "bindings", "engine"}
-        unknown = set(cfg) - allowed
-        if unknown:
-            raise ValueError(f"Неизвестные параметры BACnet/IP: {sorted(unknown)}")
-        engine = cfg.get("engine", "c")
-        if engine != "c":
-            raise ValueError("BACnet/IP допускает только C Worker; Python/Rust protocol engines запрещены")
-        required = ("network_id", "interface_name", "local_address", "subnet_cidr")
-        if any(not cfg.get(key) for key in required) or not isinstance(cfg.get("bindings"), list) or not cfg["bindings"]:
-            raise ValueError("Для BACnet/IP требуются параметры сети и непустой bindings")
-        bindings = []
-        for raw in cfg["bindings"]:
-            item = dict(raw)
-            if "address" in item:
-                item["address"] = tuple(item["address"])
-            bindings.append(BacnetIpPointBinding(**item))
-        return self._build_bacnet_c_adapter(core, instance, cfg, bindings)
-
     def _build_knx_adapter(self, core, instance: DriverInstance):
         """Fail closed: Python KNX runtime is legacy; C KNXnet/IP Worker is not integrated yet."""
         raise RuntimeError(
@@ -388,7 +317,7 @@ class DriverManagerService:
                  "runtime_start_supported": x.driver_id in self._factories,
                  "supported_engines": (["c"] if x.driver_id in {"modbus-tcp", "modbus-rtu", "bacnet-ip", "mqtt", "knxnet-ip", "snmp"} else []),
                  "rust_engine_available": False,
-                 "c_engine_available": ((self._modbus_tcp_c_worker_command is not None and x.driver_id == "modbus-tcp") or (self._modbus_rtu_c_worker_command is not None and x.driver_id == "modbus-rtu") or (self._bacnet_c_worker_command is not None and x.driver_id == "bacnet-ip")),
+                 "c_engine_available": ((self._modbus_tcp_c_worker_command is not None and x.driver_id == "modbus-tcp") or (self._modbus_rtu_c_worker_command is not None and x.driver_id == "modbus-rtu")),
                  "license_feature": x.license_feature, "notes": x.notes} for x in list_builtin_drivers()]
 
     def list_instances(self, station_id: str):
