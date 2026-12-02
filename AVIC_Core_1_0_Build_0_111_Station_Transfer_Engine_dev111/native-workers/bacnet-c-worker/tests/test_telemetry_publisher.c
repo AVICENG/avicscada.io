@@ -27,6 +27,15 @@ static void test_configure_and_unmapped_read(void)
         publisher, 0, 2, 85, UINT32_MAX, typed, 0) == 0);
     json_decref(typed);
     avic_bacnet_telemetry_publisher_destroy(publisher);
+
+    json_t *stale = json_loads(VALID_CONFIG, 0, &error);
+    assert(stale != NULL);
+    json_t *data_plane = json_object_get(stale, "data_plane");
+    assert(json_object_set_new(data_plane, "generation", json_integer(10)) == 0);
+    assert(avic_bacnet_telemetry_publisher_configure(
+        &publisher, stale, "12345678-1234-4234-8234-123456789abc", 9) == -1);
+    assert(publisher == NULL);
+    json_decref(stale);
     json_decref(config);
 }
 
