@@ -14,16 +14,20 @@ Legacy Python BACnet/IP adapter удалён из production source. BACnet/IP �
 ## Удалено
 
 - `avic_core/drivers/bacnet_c_worker_adapter.py` — adapter, который создавал NativeDriverWorker, запускал C Worker через Python subprocess, выполнял polling, typed conversion, Status_Flags, quality/alarm mapping и публикацию в Python Point Runtime.
-- `tests/test_bacnet_c_worker_adapter_dev281.py` — тесты удалённой реализации.
-- `tests/test_bacnet_c_worker_manager_dev281.py` — тесты регистрации/создания удалённой Python фабрики.
+- `avic_core/network/bacnet_ip.py`, `bacnet_properties.py`, `trend_iq3.py` — прежний Python BACnet/IP socket client, ReadProperty/Object_List reader и Trend IQ3 orchestration.
+- Прямые Python BACnet UI routes: `/api/network/bacnet/discover`, `/api/network/bacnet/inspect`, `/api/engineering/devices/{device_id}/read-values`, `/api/projects/stations/devices/import` переведены в явный HTTP 503 fail-closed до готовности Rust discovery/Runtime.
+- `tests/test_bacnet_c_worker_adapter_dev281.py`, `test_bacnet_c_worker_manager_dev281.py` — тесты удалённой фабрики/адаптера.
+- `tests/test_bacnet_ip_client.py`, `test_bacnet_property_reader.py`, `test_bacnet_device_inspector_dev33.py`, `test_bacnet_rpm_dev224.py` — тесты удалённого Python BACnet protocol stack.
+- `tests/test_dev196_bacnet_fbd_fan_publish.py` — прежний FBD demo, который публиковал значения через удалённый Python adapter.
 - Import, BACnet command registration, BACnet factory и builder methods из `avic_core/drivers/manager.py`.
-- Удаление generated `build/lib` копии не потребовалось: такой adapter file в текущем дереве не найден.
+- Удалены соответствующие generated `build/lib/avic_core/network` копии; `build/lib/avic_core/network/__init__.py` и `build/lib/avic_core/ui/app.py` синхронизированы с source без Python BACnet runtime.
 
 ## Fail-closed запреты
 
 - `DriverManagerService._factories` больше не содержит `bacnet-ip`.
 - `register_adapter_factory("bacnet-ip", ...)` отклоняется с ошибкой: BACnet/IP runtime owned by Rust Host Control.
 - `catalog()` показывает `runtime_start_supported=false` и `c_engine_available=false` в Python DriverManager.
+- UI discovery, inspection, point refresh и direct re-inspection/import routes возвращают HTTP 503 с объяснением, что BACnet field I/O доступен только после Rust Host Control / C Worker / Station Runtime integration. Они не создают UDP socket и не меняют Point Runtime.
 - Попытка `start_instance()` для BACnet/IP завершается отсутствующей Python factory до создания Worker/process.
 - Общие DriverManager regression tests проверяют запрет регистрации BACnet factory и отсутствие Python start path.
 - BACnet/IP inventory/configuration остаётся доступен для инженерной части; это не разрешает Python field I/O.
@@ -34,6 +38,7 @@ Legacy Python BACnet/IP adapter удалён из production source. BACnet/IP �
 - Rust Worker Registry, Host Control Register/Start/Stop и Rust Supervisor lifecycle integration test.
 - `tools/bacnet_c_worker_*.py` остаются только CI acceptance harness для negative IPC/simulator tests. Workflow помечает Python как CI-only; эти скрипты не являются production BACnet runtime и не вызываются DriverManager.
 - Общий Python DriverManager остаётся для других legacy/migration drivers; BACnet/IP из него исключён.
+- Конфигурационные BACnet DTO в `network/contracts.py` оставлены как side-effect-free schema/data validation; они не открывают сокеты и не исполняют протокол.
 
 ## Архитектурная сверка
 
@@ -46,8 +51,8 @@ Legacy Python BACnet/IP adapter удалён из production source. BACnet/IP �
 
 ## Проверки
 
-- Статически проверено дерево GitHub: удалённые adapter и два legacy test module отсутствуют.
-- Проверены исходники DriverManager: отсутствуют BACnet adapter import, registration command и builder/factory; BACnet factory registration fail-closed.
+- Статически проверено дерево GitHub: удалённые adapter, Python BACnet client/property reader/Trend integration и legacy test modules отсутствуют.
+- Проверены исходники DriverManager и UI: отсутствуют BACnet adapter import, registration command, builder/factory и direct Python BACnet socket paths; BACnet factory registration fail-closed; discovery/inspect/read-values/import endpoints fail-closed.
 - Добавлен regression test: Python DriverManager не может стартовать BACnet/IP и сообщает runtime_start_supported=false.
 - Workflow BACnet CI теперь запускается при изменении DriverManager и соответствующих tests; Python step назван CI-only acceptance harness.
 - Exact-head Linux/Windows GitHub Actions для последнего commit пока не подтверждён.
