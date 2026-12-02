@@ -177,13 +177,22 @@ impl BootstrapChallenge {
         }
         let mut transaction_id = [0u8; 16];
         let mut nonce = [0u8; 32];
-        getrandom::getrandom(&mut transaction_id).map_err(|_| {
-            io::Error::new(io::ErrorKind::Other, "bootstrap transaction CSPRNG unavailable")
-        })?;
-        getrandom::getrandom(&mut nonce).map_err(|_| {
+        if getrandom::getrandom(&mut transaction_id).is_err() {
             transaction_id.zeroize();
-            io::Error::new(io::ErrorKind::Other, "bootstrap challenge CSPRNG unavailable")
-        })?;
+            nonce.zeroize();
+            return Err(io::Error::new(
+                io::ErrorKind::Other,
+                "bootstrap transaction CSPRNG unavailable",
+            ));
+        }
+        if getrandom::getrandom(&mut nonce).is_err() {
+            transaction_id.zeroize();
+            nonce.zeroize();
+            return Err(io::Error::new(
+                io::ErrorKind::Other,
+                "bootstrap challenge CSPRNG unavailable",
+            ));
+        }
         if !nonzero(&transaction_id) || !nonzero(&nonce) {
             transaction_id.zeroize();
             nonce.zeroize();
