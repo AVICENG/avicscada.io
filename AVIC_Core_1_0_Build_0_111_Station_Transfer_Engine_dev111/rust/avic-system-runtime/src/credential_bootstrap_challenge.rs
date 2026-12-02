@@ -74,6 +74,14 @@ impl BootstrapChallengeManager {
     pub fn issue(
         &self,
         expected_scope: BootstrapExpectedScope,
+        ttl: Duration,
+    ) -> io::Result<BootstrapChallengeTicket> {
+        self.issue_at(expected_scope, Instant::now(), ttl)
+    }
+
+    fn issue_at(
+        &self,
+        expected_scope: BootstrapExpectedScope,
         now: Instant,
         ttl: Duration,
     ) -> io::Result<BootstrapChallengeTicket> {
@@ -142,6 +150,13 @@ impl BootstrapChallengeManager {
     /// checks happen before the transaction is marked consumed. On success,
     /// the caller may proceed to the separately synchronized atomic apply.
     pub fn consume(
+        &self,
+        batch: DecodedCredentialBootstrapBatch,
+    ) -> io::Result<DecodedCredentialBootstrapBatch> {
+        self.consume_at(batch, Instant::now())
+    }
+
+    fn consume_at(
         &self,
         batch: DecodedCredentialBootstrapBatch,
         now: Instant,
@@ -263,14 +278,14 @@ mod tests {
         let manager = BootstrapChallengeManager::new();
         let now = Instant::now();
         let ticket = manager
-            .issue(scope(), now, Duration::from_secs(5))
+            .issue_at(scope(), now, Duration::from_secs(5))
             .unwrap();
-        let accepted = manager.consume(batch(ticket), now).unwrap();
+        let accepted = manager.consume_at(batch(ticket), now).unwrap();
         assert_eq!(accepted.transaction_id, ticket.transaction_id);
         assert_eq!(manager.pending_count().unwrap(), 0);
         assert_eq!(manager.consumed_count().unwrap(), 1);
         assert_eq!(
-            manager.consume(batch(ticket), now).unwrap_err().kind(),
+            manager.consume_at(batch(ticket), now).unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
         );
     }
@@ -285,7 +300,7 @@ mod tests {
         let mut invalid_batch = batch(ticket);
         invalid_batch.challenge[0] ^= 0x80;
         assert_eq!(
-            manager.consume(invalid_batch, now).unwrap_err().kind(),
+            manager.consume_at(invalid_batch, now).unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
         );
         assert_eq!(manager.pending_count().unwrap(), 1);
@@ -304,7 +319,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             manager
-                .consume(batch(ticket), now + Duration::from_secs(1))
+                .consume_at(batch(ticket), now + Duration::from_secs(1))
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::TimedOut
@@ -321,15 +336,15 @@ mod tests {
         let manager = BootstrapChallengeManager::new();
         let now = Instant::now();
         assert!(manager
-            .issue(scope(), now, Duration::ZERO)
+            .issue(scope(), Duration::ZERO)
             .is_err());
         assert!(manager
-            .issue(scope(), now, Duration::from_secs(31))
+            .issue(scope(), Duration::from_secs(31))
             .is_err());
         let mut invalid_scope = scope();
         invalid_scope.supervisor_epoch = 0;
         assert!(manager
-            .issue(invalid_scope, now, Duration::from_secs(1))
+            .issue(invalid_scope, Duration::from_secs(1))
             .is_err());
     }
 }
