@@ -81,6 +81,46 @@ int main(void)
         output.next_state == AVIC_MSTP_MAC_DONE_WITH_TOKEN))
         return 1;
 
+    /* A valid-looking response from a different station must not complete
+       the outstanding request addressed to station 9. */
+    if (!check("spoof_fsm_init",
+        avic_mstp_fsm_init(&fsm, 5u, 127u, 4u, 35u) == AVIC_MSTP_MAC_OK))
+        return 1;
+    memset(&input, 0, sizeof(input));
+    input.frame_type = AVIC_MSTP_FSM_UNKNOWN;
+    if (!check("spoof_initialize_to_idle",
+        avic_mstp_fsm_step(&fsm, &input, &output) &&
+        output.next_state == AVIC_MSTP_MAC_IDLE))
+        return 1;
+    input.received_valid_frame = true;
+    input.source_address = 9u;
+    input.destination_address = 5u;
+    input.frame_type = AVIC_MSTP_FSM_TOKEN;
+    if (!check("spoof_receive_token",
+        avic_mstp_fsm_step(&fsm, &input, &output) &&
+        output.next_state == AVIC_MSTP_MAC_USE_TOKEN))
+        return 1;
+    memset(&input, 0, sizeof(input));
+    input.frame_type = AVIC_MSTP_FSM_UNKNOWN;
+    input.queued_frame_available = true;
+    input.queued_frame_expects_reply = true;
+    input.queued_frame_type = AVIC_MSTP_FSM_DATA_EXPECTING_REPLY;
+    input.queued_destination_address = 9u;
+    if (!check("spoof_schedule_request",
+        avic_mstp_fsm_step(&fsm, &input, &output) &&
+        output.next_state == AVIC_MSTP_MAC_WAIT_FOR_REPLY))
+        return 1;
+    memset(&input, 0, sizeof(input));
+    input.received_valid_frame = true;
+    input.source_address = 10u;
+    input.destination_address = 5u;
+    input.frame_type = AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
+    if (!check("reply_from_wrong_station_rejected",
+        avic_mstp_fsm_step(&fsm, &input, &output) &&
+        output.action == AVIC_MSTP_FSM_ACTION_DROP_TOKEN &&
+        output.next_state == AVIC_MSTP_MAC_IDLE))
+        return 1;
+
     puts("bacnet_mstp_mac_tx_cycle_tests=passed");
     return 0;
 }
