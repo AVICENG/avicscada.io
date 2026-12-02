@@ -539,7 +539,7 @@ static int valid_heartbeat_nonce(json_t *nonce) {
     }
     return 1;
 }
-static int process(worker_t *w,json_t *r,int *exit_after) {
+static int process(worker_t *w,json_t *r) {
     const char *kind=strval(r,"kind"),*contract=strval(r,"contract");
     json_int_t version,seq;json_t *p=json_object_get(r,"payload");
     if(!kind||!contract||strcmp(contract,"avic.driver.ipc")||!intval(r,"version",&version)||version!=1||
@@ -632,7 +632,7 @@ int main(int argc,char **argv) {
 #endif
     worker_t w;memset(&w,0,sizeof(w));
     for(;;){json_t *r=NULL;int rc=read_frame(&r);if(rc==0)break;if(rc<0){if(w.started)stop_stack(&w);return 2;}
-        int quit=0;int ok=process(&w,r,&quit);json_decref(r);if(!ok){if(w.started)stop_stack(&w);return 3;}if(quit)break;}
+        int ok=process(&w,r);json_decref(r);if(!ok){if(w.started)stop_stack(&w);return 3;}}
     if (w.started) stop_stack(&w);
     return 0;
 }
