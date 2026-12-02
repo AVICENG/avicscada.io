@@ -133,6 +133,9 @@ bool avic_mstp_fsm_step(
                 o->action = AVIC_MSTP_FSM_ACTION_DELIVER_FRAME;
             } else if (addressed_here(f, i) && request_type(i->frame_type)) {
                 f->pending_reply_address = i->source_address;
+                f->pending_reply_type = i->frame_type == AVIC_MSTP_FSM_TEST_REQUEST
+                    ? AVIC_MSTP_FSM_TEST_RESPONSE
+                    : AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
                 move(f, o, AVIC_MSTP_MAC_ANSWER_DATA_REQUEST,
                      AVIC_MSTP_FSM_ACTION_DELIVER_FRAME);
             }
@@ -335,7 +338,7 @@ bool avic_mstp_fsm_step(
         break;
     case AVIC_MSTP_FSM_ACTION_SEND_REPLY:
         o->destination_address = f->pending_reply_address;
-        o->outbound_frame_type = AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
+        o->outbound_frame_type = f->pending_reply_type;
         break;
     case AVIC_MSTP_FSM_ACTION_SEND_REPLY_POSTPONED:
         o->destination_address = f->pending_reply_address;
