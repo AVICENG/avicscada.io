@@ -11,10 +11,12 @@ from avic_core.drivers.manager import DriverInstance
 
 
 def _core_with_project(tmp_path, monkeypatch):
-    executable = tmp_path / ("avic-modbus-c-worker.exe" if os.name == "nt" else "avic-modbus-c-worker")
-    executable.write_bytes(b"test placeholder")
-    if os.name != "nt":
-        executable.chmod(0o755)
+    tcp_executable = tmp_path / ("avic-modbus-tcp-c-worker.exe" if os.name == "nt" else "avic-modbus-tcp-c-worker")
+    rtu_executable = tmp_path / ("avic-modbus-rtu-c-worker.exe" if os.name == "nt" else "avic-modbus-rtu-c-worker")
+    for executable in (tcp_executable, rtu_executable):
+        executable.write_bytes(b"test placeholder")
+        if os.name != "nt":
+            executable.chmod(0o755)
 
     captured = {}
 
@@ -24,7 +26,10 @@ def _core_with_project(tmp_path, monkeypatch):
 
     if monkeypatch is not None:
         monkeypatch.setattr(manager_module, "NativeWorkerPointAdapter", FakeCAdapter)
-    core = CoreApplication(tmp_path / "data", c_worker_command=executable)
+    core = CoreApplication(
+        tmp_path / "data", c_modbus_tcp_worker_command=tcp_executable,
+        c_modbus_rtu_worker_command=rtu_executable,
+    )
     platform = Platform(name="AVIC Platform")
     project = Project(name="RTU Project", platform_id=platform.id)
     station = Station(name="RTU Station", project_id=project.id)
@@ -71,7 +76,7 @@ def test_modbus_rtu_catalog_and_driver_manager_use_c_worker(tmp_path, monkeypatc
         assert captured["bindings"][0]["point_id"] == "point-rtu-1"
         assert captured["bindings"][1]["unit_id"] == 8
         assert captured["config"]["unit_ids"] == [7, 8]
-        assert captured["worker_command"][0].endswith("avic-modbus-c-worker" + (".exe" if os.name == "nt" else ""))
+        assert captured["worker_command"] == [str(rtu_executable.resolve())]
     finally:
         core.close()
 
