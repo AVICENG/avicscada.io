@@ -72,6 +72,10 @@ avic_mstp_config_status avic_mstp_config_validate(const avic_mstp_config *config
         config->station_mac > config->max_master) {
         return AVIC_MSTP_CONFIG_STATION_ABOVE_MAX_MASTER;
     }
+    if (config->node_role == AVIC_MSTP_NODE_MASTER &&
+        config->remote_station_mac > config->max_master) {
+        return AVIC_MSTP_CONFIG_REMOTE_ABOVE_MAX_MASTER;
+    }
     if (config->max_info_frames == 0u) {
         return AVIC_MSTP_CONFIG_INVALID_MAX_INFO_FRAMES;
     }
@@ -105,6 +109,7 @@ const char *avic_mstp_config_status_string(avic_mstp_config_status status)
     case AVIC_MSTP_CONFIG_INVALID_NODE_ROLE: return "invalid_node_role";
     case AVIC_MSTP_CONFIG_INVALID_MAX_MASTER: return "invalid_max_master";
     case AVIC_MSTP_CONFIG_STATION_ABOVE_MAX_MASTER: return "station_above_max_master";
+    case AVIC_MSTP_CONFIG_REMOTE_ABOVE_MAX_MASTER: return "remote_station_above_max_master";
     case AVIC_MSTP_CONFIG_INVALID_MAX_INFO_FRAMES: return "invalid_max_info_frames";
     case AVIC_MSTP_CONFIG_INVALID_DATA_BITS: return "invalid_data_bits";
     case AVIC_MSTP_CONFIG_INVALID_STOP_BITS: return "invalid_stop_bits";
