@@ -274,7 +274,7 @@ mod tests {
 impl HostControlRequest {
     /// Compatibility dispatch for read-only v1 callers and unit tests.
     pub fn dispatch(self, supervisor: &mut crate::WorkerSupervisor) -> Vec<u8> {
-        self.dispatch_inner(supervisor, None)
+        self.dispatch_inner(supervisor, None, None)
     }
 
     /// Dispatch authenticated Host Control requests. Mutating v2 operations
