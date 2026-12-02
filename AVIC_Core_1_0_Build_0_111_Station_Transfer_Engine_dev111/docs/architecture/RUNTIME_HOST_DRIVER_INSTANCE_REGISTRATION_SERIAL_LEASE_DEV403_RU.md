@@ -2,7 +2,7 @@
 
 **Статус:** SPECIFIED / DESCRIPTOR PARSER IMPLEMENTED / HOST REGISTRATION NOT IMPLEMENTED  
 **Ветка:** `feature/c-native-workers-next-wave-dev353b`  
-**Базовый HEAD проверки:** `18986be101df34e3382ae2bda5753f461b361e8e`  
+**Базовый HEAD проверки:** `f4c69d194396079e32b513eec90e222b19bcfdb1`  
 **PR:** #124 (Draft)
 
 Этот документ фиксирует безопасную границу между Python AVIC Core и Rust Runtime Host для динамически создаваемых экземпляров Modbus/BACnet. Он не объявляет интеграцию реализованной и не разрешает включать production-путь до выполнения перечисленных тестов.
@@ -11,7 +11,10 @@
 
 - `WorkerRegistry::load` загружает защищённый реестр при старте Runtime Host; файл привязан к SHA-256, executable разрешается внутри `worker_root`, проверяются digest, scope, identity, capabilities, конфигурация и политика restart.
 - Host Control v2 принимает только `start_worker(worker_id)` и `stop_worker(worker_id)`. Клиент не может передать executable, arguments, digest или произвольный scope.
-- `WorkerRegistry` не предоставляет мутацию/регистрацию DriverInstance во время работы Host.
+- `WorkerRegistry` индексирует статические записи по `id` (`get(id)`) и не содержит отдельного `profile_id`, immutable profile abstraction или операции динамической регистрации DriverInstance.
+- `HostControlRequest` v2 имеет только `start_worker(worker_id)` / `stop_worker(worker_id)`. Dispatcher выполняет их на единственном owner-thread; `start_worker` получает `WorkerSpec` из статического `WorkerRegistry`. Операций `register_instance`, `start_instance`, `stop_instance`, `unregister_instance` нет.
+- `DriverInstanceDescriptor::parse` реализован и экспортирован, но проверяет только общий bounded/secret-free JSON object. Он не валидирует поля по versioned schema конкретного профиля и пока не вызывается Host Control.
+- `WorkerRegistry` проверяет executable hash при загрузке реестра, но динамическое сопоставление `profile_id → trusted WorkerSpec template` не реализовано.
 - Python DriverManager динамически создаёт DriverInstance и пока содержит Python-owned `SerialPortLease`; production lifecycle ещё не передан полностью Rust Supervisor.
 - Следовательно, прямое преобразование Python DriverInstance в произвольный `WorkerSpec` или передача executable/configuration через IPC является недопустимым обходом текущей модели доверия.
 
@@ -125,19 +128,20 @@ Host самостоятельно формирует `WorkerSpec` из immutable
 
 ## 6. Порядок реализации
 
-1. Host-side immutable profile map и строгая instance descriptor schema.
-2. Host Control v3 или явно согласованный version bump с register/start/stop/unregister и idempotency.
-3. Rust Supervisor-owned serial lease abstraction с отдельными Windows/Linux backend и crash/recovery semantics.
-4. Lifecycle transaction: lease acquire → spawn → READY/configure/RUNNING; STOP v1 → EOF drain → bounded reap → lease release.
-5. Python UDS и Windows named-pipe clients; Core получает только профиль/instance API и больше не владеет процессами или serial handles.
-6. Миграция Modbus TCP, Modbus RTU, BACnet/IP; BACnet MS/TP остаётся отдельным Worker и отдельным hardware gate.
-7. Direct Worker Data Plane v1 integration, fault injection, Windows/Linux CI и physical bus acceptance.
+1. Выделить в существующем `WorkerRegistry` immutable `WorkerProfile` слой, не создавая второй независимый источник executable trust; ввести `profile_id`, schema version и точную profile-specific config validation. Существующий static worker inventory сохранить как отдельный режим совместимости до миграции.
+2. Host-side instance table с ключом `(installation_id, station_id, driver_instance_id)`, монотонным generation и уникальным внутренним Worker ID; определить durable/idempotent semantics и restart recovery до включения мутаций.
+3. Host Control v3 или явно согласованный version bump с register/start/stop/unregister и idempotency.
+4. Rust Supervisor-owned serial lease abstraction с отдельными Windows/Linux backend и crash/recovery semantics.
+5. Lifecycle transaction: lease acquire → spawn → READY/configure/RUNNING; STOP v1 → EOF drain → bounded reap → lease release.
+6. Python UDS и Windows named-pipe clients; Core получает только профиль/instance API и больше не владеет процессами или serial handles.
+7. Миграция Modbus TCP, Modbus RTU, BACnet/IP; BACnet MS/TP остаётся отдельным Worker и отдельным hardware gate.
+8. Direct Worker Data Plane v1 integration, fault injection, Windows/Linux CI и physical bus acceptance.
 
 ## 7. Статус и запреты на readiness claims
 
-После спецификации добавлен Rust-модуль `driver_instance.rs`: строгий parser instance descriptor с exact-key allowlist, проверкой идентификаторов, Generation/schema version, ограничениями размера/глубины/числа узлов и рекурсивным запретом secret fields. Модуль экспортирован из crate и защищён Architecture Gate marker checks. Это только валидация входного descriptor; он ещё не связан с Host Control dispatcher и не создаёт/не авторизует WorkerSpec. Компиляция и тесты на exact HEAD ожидают CI.
+После спецификации добавлен Rust-модуль `driver_instance.rs`: parser instance descriptor с exact-key allowlist, проверкой идентификаторов, Generation/schema version, ограничениями размера/глубины/числа узлов и рекурсивным запретом secret fields. Модуль экспортирован из crate и защищён Architecture Gate marker checks. На HEAD `f4c69d194396079e32b513eec90e222b19bcfdb1` проверены исходники `worker_registry.rs`, `host_control.rs` и `host_control_runtime.rs`: подтверждено, что текущий trusted registry — статический inventory, а Host Control v2 запускает/останавливает только заранее зарегистрированный `worker_id`. Parser не подключён к dispatcher, не применяет профильную schema и не создаёт/не авторизует `WorkerSpec` для dynamic instance. Компиляция и тесты на exact HEAD не подтверждены: в GitHub Actions для этого HEAD нет подтверждённого результата.
 
-Реализация immutable profile map, динамической регистрации в Host, Rust serial lease, Core migration и Data Plane handoff не выполнена. Modbus TCP/RTU и BACnet/IP остаются NOT ACCEPTED. BACnet MS/TP остаётся NOT OPERATIONAL.
+Реализация immutable profile map, dynamic instance table, Host registration API, Rust serial lease, Core migration и Data Plane handoff не выполнена. Modbus TCP/RTU и BACnet/IP остаются NOT ACCEPTED. BACnet MS/TP остаётся NOT OPERATIONAL.
 
 Нельзя:
 - удалять Python serial lease до готовности Rust lease и атомарного handoff;
