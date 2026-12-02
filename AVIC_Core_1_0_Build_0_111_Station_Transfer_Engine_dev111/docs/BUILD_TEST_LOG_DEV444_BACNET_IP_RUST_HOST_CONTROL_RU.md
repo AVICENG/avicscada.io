@@ -51,7 +51,7 @@ PR: #145 (Draft)
 
 - Изменены Rust Host Control parser/dispatcher и BACnet integration test.
 - Источник изменён в ветке `work/bacnet-ip-rust-runtime-dev442`.
-- Exact-head Linux/Windows CI для commit, содержащего DEV444, пока не подтверждён.
+- Exact-head commit после DEV444: `344e52ab24b067391651fff79afbc13aa6d39514`. GitHub Actions run для этого SHA пока не найден; Linux/Windows CI не подтверждён.
 - Локальные cargo test / fmt / clippy в этой сессии не запускались.
 - Python `BacnetCWorkerPointAdapter` ещё существует как legacy telemetry adapter; его subprocess/poll/publish path нельзя объявлять удалённым до подключения BACnet C Worker к authenticated Data Plane и Rust Station Runtime.
 - Не заявляется полное удаление Python из BACnet эксплуатационного data path на этом промежуточном commit.
