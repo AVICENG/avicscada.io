@@ -40,9 +40,9 @@ def local_interface() -> tuple[str, str]:
 
 
 def exchange(process: subprocess.Popen[bytes], scope: dict, sequence: int,
-             kind: str, payload: dict) -> dict:
+             kind: str, payload: dict, *, message_id: str | None = None) -> dict:
     assert process.stdin is not None and process.stdout is not None
-    message_id = str(uuid4())
+    message_id = message_id or str(uuid4())
     request = {
         "contract": "avic.driver.ipc", "version": 1, "message_id": message_id,
         "kind": kind, "sequence": sequence, "correlation_id": None,
@@ -122,7 +122,64 @@ def main() -> int:
         r = exchange(worker_process, scope, 3, "start", {})
         assert r["kind"] == "status" and r["payload"]["state"] == "RUNNING", r
 
-        ack = exchange(worker_process, scope, 4, "read", {
+        bad_discovery = exchange(worker_process, scope, 4, "discover", {
+            "low_device_instance": 0, "high_device_instance": 4194303,
+            "timeout_ms": 500, "max_devices": 16, "unreviewed_option": True,
+        })
+        assert bad_discovery["kind"] == "discover_error", bad_discovery
+        assert bad_discovery["payload"].get("code") == "INVALID_DISCOVERY", bad_discovery
+        print("discovery_unknown_field_rejected=passed")
+
+        invalid_discovery_cases = [
+            ({"low_device_instance": -1, "high_device_instance": 1,
+              "timeout_ms": 500, "max_devices": 16}, "negative_low_bound"),
+            ({"low_device_instance": 10, "high_device_instance": 9,
+              "timeout_ms": 500, "max_devices": 16}, "reversed_instance_range"),
+            ({"low_device_instance": 0, "high_device_instance": 1,
+              "timeout_ms": 99, "max_devices": 16}, "timeout_below_minimum"),
+            ({"low_device_instance": 0, "high_device_instance": 1,
+              "timeout_ms": 500, "max_devices": 129}, "result_limit_above_maximum"),
+            ({"low_device_instance": 0, "high_device_instance": 4194304,
+              "timeout_ms": 500, "max_devices": 16}, "high_bound_above_protocol_limit"),
+        ]
+        for sequence, (payload, marker) in enumerate(invalid_discovery_cases, start=5):
+            invalid = exchange(worker_process, scope, sequence, "discover", payload)
+            assert invalid["kind"] == "discover_error", (marker, invalid)
+            assert invalid["payload"].get("code") == "INVALID_DISCOVERY", (marker, invalid)
+            print(f"discovery_{marker}_rejected=passed")
+
+        discovery_started = time.monotonic_ns()
+        discovered = exchange(worker_process, scope, 10, "discover", {
+            "low_device_instance": 123, "high_device_instance": 123,
+            "timeout_ms": 1500, "max_devices": 16,
+        })
+        discovery_wall_ms = (time.monotonic_ns() - discovery_started) // 1_000_000
+        assert discovered["kind"] == "discover_result", discovered
+        worker_elapsed_ms = discovered["payload"]["elapsed_ms"]
+        assert 1300 <= worker_elapsed_ms <= 2200, discovered
+        assert abs(worker_elapsed_ms - discovery_wall_ms) <= 250, {
+            "worker_elapsed_ms": worker_elapsed_ms,
+            "discovery_wall_ms": discovery_wall_ms,
+        }
+        assert discovered["payload"]["complete"] is True, discovered
+        devices = discovered["payload"]["devices"]
+        assert any(item["device_instance"] == 123 for item in devices), discovered
+        assert all(0 <= item["device_instance"] <= 4194303 for item in devices)
+        assert all(item["vendor_id"] >= 0 and item["max_apdu"] > 0 for item in devices)
+        print("actual_c_worker_who_is_iam_discovery=passed")
+        print(f"discovered_device_count={len(devices)}")
+        print(f"discovery_elapsed_ms={worker_elapsed_ms} wall_elapsed_ms={discovery_wall_ms}")
+
+        rejected = exchange(worker_process, scope, 11, "read", {
+            "host": local_ipv4, "device_instance": 123, "object_type": 8,
+            "object_instance": 123, "property_id": 77, "timeout_ms": 3000,
+            "unreviewed_option": True,
+        })
+        assert rejected["kind"] == "read_error", rejected
+        assert rejected["payload"].get("code") == "INVALID_READ", rejected
+        print("read_unknown_field_rejected=passed")
+
+        ack = exchange(worker_process, scope, 12, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 77, "timeout_ms": 3000,
         })
@@ -134,7 +191,7 @@ def main() -> int:
         print("actual_c_worker_read_property_ack=passed")
         print(f"device_object_name={typed['value']}")
 
-        error = exchange(worker_process, scope, 5, "read", {
+        error = exchange(worker_process, scope, 13, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 511, "timeout_ms": 3000,
         })
@@ -142,8 +199,19 @@ def main() -> int:
             raise RuntimeError(f"actual C Worker did not preserve BACnet Error: {error}")
         print("actual_c_worker_read_property_error=passed")
 
-        stopped = exchange(worker_process, scope, 6, "shutdown", {})
-        assert stopped["payload"]["shutdown"] is True, stopped
+        stop_id = str(uuid4())
+        attempt_id = str(uuid4())
+        stopped = exchange(worker_process, scope, 14, "stop", {
+            "stop_version": 1,
+            "lifecycle_attempt_id": attempt_id,
+        }, message_id=stop_id)
+        assert stopped["kind"] == "stop_ack", stopped
+        assert stopped["correlation_id"] == stop_id, stopped
+        assert stopped["payload"] == {
+            "stop_version": 1,
+            "lifecycle_attempt_id": attempt_id,
+        }, stopped
+        assert worker_process.poll() is None, "Worker must wait for Supervisor stdin EOF after STOP ACK"
         worker_process.stdin.close()
         exit_code = worker_process.wait(timeout=5)
         if exit_code:

@@ -3,6 +3,9 @@
 //! DEV340-B starts with read-only operations. Mutations are gated until the
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
+use crate::driver_instance::DriverInstanceDescriptor;
+use crate::host_generation_ledger::HostGenerationLedger;
+use crate::host_instance_table::HostInstanceTable;
 use crate::worker_registry::WorkerRegistry;
 use serde_json::Value;
 
@@ -13,16 +16,31 @@ pub const MAX_HOST_CONTROL_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_HOST_CONTROL_RESPONSE_BYTES: usize = 64 * 1024;
 pub const MAX_HOST_CONTROL_WORKERS_PER_RESPONSE: usize = 128;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum HostControlOperation {
     Ping,
     ListWorkers,
-    WorkerStatus { worker_id: String },
-    StartWorker { worker_id: String },
-    StopWorker { worker_id: String },
+    WorkerStatus {
+        worker_id: String,
+    },
+    StartWorker {
+        worker_id: String,
+    },
+    StopWorker {
+        worker_id: String,
+    },
+    RegisterDriverInstance {
+        descriptor: DriverInstanceDescriptor,
+    },
+    StartDriverInstance {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+    },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct HostControlRequest {
     pub version: u64,
     pub request_id: String,
@@ -117,6 +135,62 @@ impl HostControlRequest {
                 HostControlOperation::WorkerStatus {
                     worker_id: worker_id.to_owned(),
                 }
+            }
+            "register_driver_instance"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 1
+                    && payload.contains_key("descriptor") =>
+            {
+                let descriptor = DriverInstanceDescriptor::parse(
+                    payload
+                        .get("descriptor")
+                        .ok_or(HostControlError::InvalidPayload)?,
+                )
+                .map_err(|_| HostControlError::InvalidPayload)?;
+                HostControlOperation::RegisterDriverInstance { descriptor }
+            }
+            "register_driver_instance" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "register_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
+            "start_driver_instance"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 4
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                HostControlOperation::StartDriverInstance {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                }
+            }
+            "start_driver_instance" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "start_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
             }
             "start_worker" | "stop_worker"
                 if version == HOST_CONTROL_MUTATION_VERSION
@@ -221,6 +295,103 @@ mod tests {
     }
 
     #[test]
+    fn v2_driver_instance_registration_requires_a_strict_descriptor() {
+        let descriptor = serde_json::json!({
+            "profile_id":"bacnet-ip",
+            "installation_id":"install-1",
+            "project_id":"project-1",
+            "station_id":"station-1",
+            "driver_instance_id":"bacnet-main",
+            "generation":7,
+            "config_schema_version":1,
+            "config":{"device_instance":1001}
+        });
+        let request = serde_json::json!({
+            "contract":HOST_CONTROL_CONTRACT,
+            "version":HOST_CONTROL_MUTATION_VERSION,
+            "request_id":"register-01",
+            "operation":"register_driver_instance",
+            "payload":{"descriptor":descriptor}
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&request).unwrap()).unwrap();
+        match parsed.operation {
+            HostControlOperation::RegisterDriverInstance { descriptor } => {
+                assert_eq!(descriptor.driver_instance_id, "bacnet-main");
+                assert_eq!(descriptor.generation, 7);
+            }
+            _ => panic!("wrong Host Control operation"),
+        }
+        let mut legacy = request.clone();
+        legacy["version"] = Value::from(HOST_CONTROL_VERSION);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&legacy).unwrap()),
+            Err(HostControlError::UnknownOperation)
+        );
+        let mut injected = request;
+        injected["payload"]["descriptor"]["executable"] = Value::String("untrusted.exe".into());
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&injected).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+    }
+
+    #[test]
+    fn parses_driver_instance_start_scope_but_does_not_accept_caller_launch_data() {
+        let request = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "start-instance-01",
+            "operation": "start_driver_instance",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-ip-main"
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&request).unwrap()).unwrap();
+        assert!(matches!(
+            &parsed.operation,
+            HostControlOperation::StartDriverInstance { .. }
+        ));
+        let mut supervisor = crate::WorkerSupervisor::new();
+        let response: Value = serde_json::from_slice(&parsed.dispatch(&mut supervisor)).unwrap();
+        assert_eq!(response["ok"], false);
+        assert_eq!(
+            response["error"]["code"],
+            "driver_instance_start_requires_verified_process_lifecycle"
+        );
+        assert_eq!(
+            supervisor.worker_count(),
+            0,
+            "unverified dynamic start must not spawn"
+        );
+        let mut injected = request;
+        injected["payload"]["executable"] = Value::String("untrusted.exe".into());
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&injected).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+        let mut legacy = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_VERSION,
+            "request_id": "start-instance-v1",
+            "operation": "start_driver_instance",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-ip-main"
+            }
+        });
+        legacy["version"] = Value::from(HOST_CONTROL_VERSION);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&legacy).unwrap()),
+            Err(HostControlError::UnknownOperation)
+        );
+    }
+
+    #[test]
     fn rejects_unknown_operations_and_extra_payload_fields() {
         assert_eq!(
             HostControlRequest::parse(&envelope("start_worker", serde_json::json!({}))),
@@ -254,7 +425,7 @@ mod tests {
 impl HostControlRequest {
     /// Compatibility dispatch for read-only v1 callers and unit tests.
     pub fn dispatch(self, supervisor: &mut crate::WorkerSupervisor) -> Vec<u8> {
-        self.dispatch_inner(supervisor, None)
+        self.dispatch_inner(supervisor, None, None)
     }
 
     /// Dispatch authenticated Host Control requests. Mutating v2 operations
@@ -265,13 +436,31 @@ impl HostControlRequest {
         supervisor: &mut crate::WorkerSupervisor,
         registry: &WorkerRegistry,
     ) -> Vec<u8> {
-        self.dispatch_inner(supervisor, Some(registry))
+        self.dispatch_inner(supervisor, Some(registry), None)
+    }
+
+    /// Dispatch through the single Runtime Host owner, including durable
+    /// DriverInstance registration. No caller receives mutable table/ledger
+    /// access; both references exist only for this owner-thread call.
+    pub fn dispatch_with_instance_state(
+        self,
+        supervisor: &mut crate::WorkerSupervisor,
+        registry: &WorkerRegistry,
+        instance_table: &mut HostInstanceTable,
+        generation_ledger: Option<&mut HostGenerationLedger>,
+    ) -> Vec<u8> {
+        self.dispatch_inner(
+            supervisor,
+            Some(registry),
+            Some((instance_table, generation_ledger)),
+        )
     }
 
     fn dispatch_inner(
         self,
         supervisor: &mut crate::WorkerSupervisor,
         registry: Option<&WorkerRegistry>,
+        instance_state: Option<(&mut HostInstanceTable, Option<&mut HostGenerationLedger>)>,
     ) -> Vec<u8> {
         let request_id = self.request_id;
         let version = self.version;
@@ -320,6 +509,42 @@ impl HostControlRequest {
                             }),
                     }
                 }
+            }
+            HostControlOperation::RegisterDriverInstance { descriptor } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, Some(ledger))) = instance_state {
+                    match registry {
+                        None => Err("worker_registry_unavailable"),
+                        Some(catalog) => table
+                            .register_durable(catalog, &descriptor, ledger)
+                            .map(|registration| serde_json::json!({
+                                "disposition": match registration.disposition {
+                                    crate::host_instance_table::RegistrationDisposition::Registered => "registered",
+                                    crate::host_instance_table::RegistrationDisposition::IdempotentReplay => "idempotent_replay",
+                                },
+                                "worker_id": registration.worker_id,
+                                "artifact_generation": registration.artifact_generation,
+                                "runtime_generation": null,
+                                "runtime_generation_authority": "rust_supervisor_on_start"
+                            }))
+                            .map_err(|_| "driver_instance_registration_rejected"),
+                    }
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::StartDriverInstance {
+                installation_id: _,
+                project_id: _,
+                station_id: _,
+                driver_instance_id: _,
+            } => {
+                // Deliberately fail closed until Supervisor exposes one atomic,
+                // owner-thread lifecycle operation that proves READY + process
+                // identity on start and OS exit + bounded reap on stop. A raw
+                // spawn or STOP ACK is not sufficient evidence for Active/Stopped.
+                Err("driver_instance_start_requires_verified_process_lifecycle")
             }
             HostControlOperation::StopWorker { worker_id } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
@@ -421,6 +646,55 @@ mod dispatch_tests {
         let inventory: Value = serde_json::from_slice(&inventory_bytes).unwrap();
         assert_eq!(inventory["ok"], true);
         assert_eq!(inventory["result"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn owner_dispatch_rejects_untrusted_profile_without_starting_a_worker() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("avic-host-control-register-{nonce}.log"));
+        let mut ledger = HostGenerationLedger::open(&path).unwrap();
+        let mut table = HostInstanceTable::new();
+        let registry = WorkerRegistry::empty();
+        let mut supervisor = crate::WorkerSupervisor::new();
+        let descriptor = serde_json::json!({
+            "profile_id":"not-installed",
+            "installation_id":"install-1",
+            "project_id":"project-1",
+            "station_id":"station-1",
+            "driver_instance_id":"driver-1",
+            "generation":1,
+            "config_schema_version":1,
+            "config":{"endpoint":"127.0.0.1:502"}
+        });
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "contract":HOST_CONTROL_CONTRACT,
+            "version":HOST_CONTROL_MUTATION_VERSION,
+            "request_id":"register-owner-01",
+            "operation":"register_driver_instance",
+            "payload":{"descriptor":descriptor}
+        }))
+        .unwrap();
+        let request = HostControlRequest::parse(&bytes).unwrap();
+        let response: Value = serde_json::from_slice(&request.dispatch_with_instance_state(
+            &mut supervisor,
+            &registry,
+            &mut table,
+            Some(&mut ledger),
+        ))
+        .unwrap();
+        assert_eq!(response["ok"], false);
+        assert_eq!(
+            response["error"]["code"],
+            "driver_instance_registration_rejected"
+        );
+        assert_eq!(supervisor.worker_count(), 0);
+        assert!(table.is_empty());
+        drop(ledger);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

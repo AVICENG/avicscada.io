@@ -19,6 +19,20 @@
 #include <uuid/uuid.h>
 #endif
 
+#if defined(AVIC_MODBUS_TCP_ONLY) == defined(AVIC_MODBUS_RTU_ONLY)
+#error "Exactly one Modbus transport profile must be selected for each Worker executable"
+#endif
+
+#if defined(AVIC_MODBUS_TCP_ONLY)
+#define AVIC_MODBUS_WORKER_DRIVER_ID "modbus-tcp"
+#else
+#define AVIC_MODBUS_WORKER_DRIVER_ID "modbus-rtu"
+#endif
+
+static int transport_supported(const char *protocol) {
+    return protocol && strcmp(protocol, AVIC_MODBUS_WORKER_DRIVER_ID) == 0;
+}
+
 #define MAX_FRAME (1024u * 1024u)
 
 typedef struct {
@@ -27,7 +41,7 @@ typedef struct {
     uint64_t generation;
     uint64_t incoming_sequence;
     uint64_t outgoing_sequence;
-    int initialized, supervisor_handshake, configured, started;
+    int initialized, supervisor_handshake, configured, started, stopping;
     char protocol[32];
     char host[256];
     char serial_port[256];
@@ -167,6 +181,39 @@ static int valid_uuid(const char *s) {
                 || (s[i] >= 'A' && s[i] <= 'F'))) return 0;
     }
     return 1;
+}
+
+static int object_has_only_keys(json_t *object,
+                               const char *const *allowed, size_t allowed_count) {
+    if (!json_is_object(object)) return 0;
+    const char *key;
+    json_t *value;
+    json_object_foreach(object, key, value) {
+        (void)value;
+        int found = 0;
+        for (size_t i = 0; i < allowed_count; ++i) {
+            if (strcmp(key, allowed[i]) == 0) { found = 1; break; }
+        }
+        if (!found) return 0;
+    }
+    return 1;
+}
+
+static int valid_config_keys(json_t *payload, const char *protocol) {
+    static const char *const tcp_keys[] = {
+        "protocol", "host", "port", "unit_id", "timeout"
+    };
+    static const char *const rtu_keys[] = {
+        "protocol", "serial_port", "baud_rate", "unit_id", "timeout",
+        "parity", "data_bits", "stop_bits", "rts_mode", "unit_ids"
+    };
+    if (protocol && strcmp(protocol, "modbus-tcp") == 0)
+        return object_has_only_keys(payload, tcp_keys,
+                                    sizeof(tcp_keys) / sizeof(tcp_keys[0]));
+    if (protocol && strcmp(protocol, "modbus-rtu") == 0)
+        return object_has_only_keys(payload, rtu_keys,
+                                    sizeof(rtu_keys) / sizeof(rtu_keys[0]));
+    return 0;
 }
 
 static int contains_secret_key(json_t *value) {
@@ -318,9 +365,9 @@ static json_t *error_payload(const char *code, const char *message) {
 static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
     json_int_t port, unit, timeout, function, address, count;
     const char *protocol = get_string(payload, "protocol");
-    if (!protocol || strcmp(protocol, w->protocol) != 0
-        || (strcmp(w->protocol, "modbus-tcp") != 0 && strcmp(w->protocol, "modbus-rtu") != 0))
-        return error_payload("PROTOCOL_SCOPE_MISMATCH", "Read transport does not match configured Modbus worker");
+    if (!protocol || !transport_supported(protocol)
+        || strcmp(protocol, w->protocol) != 0)
+        return error_payload("PROTOCOL_SCOPE_MISMATCH", "Read transport does not match this dedicated Modbus Worker executable");
     if (strcmp(w->protocol, "modbus-tcp") == 0) {
         const char *host = get_string(payload, "host");
         if (!host || strcmp(host, w->host) != 0
@@ -461,6 +508,8 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
         if (strcmp(kind, "initialize") != 0 || !same_scope(w, request)) return 0;
         w->initialized = 1;
     } else if (!check_scope(w, request)) return 0;
+    /* STOP is a terminal admission fence: no command may run after its ACK. */
+    if (w->stopping) return 0;
     /* Reject replayed/out-of-order commands before touching the protocol stack. */
     if ((uint64_t)sequence <= w->incoming_sequence) return 0;
     w->incoming_sequence = (uint64_t)sequence;
@@ -480,10 +529,9 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
                                               "Unsupported Supervisor READY handshake version");
         } else {
             const char *driver_id = get_string(payload, "driver_id");
-            if (!driver_id || (strcmp(driver_id, "modbus-tcp") != 0
-                               && strcmp(driver_id, "modbus-rtu") != 0)) {
+            if (!transport_supported(driver_id)) {
                 response_payload = error_payload("DRIVER_ID_MISMATCH",
-                                                  "Modbus C Worker supports modbus-tcp or modbus-rtu");
+                    "Driver ID does not match this dedicated Modbus Worker executable");
             } else {
                 w->supervisor_handshake = 1;
                 response_kind = "ready";
@@ -517,6 +565,12 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
             w->configured = 0;
             w->timeout_ms = 2000;
             json_t *timeout_value = json_object_get(payload, "timeout");
+            if (!valid_config_keys(payload, protocol)
+                || (timeout_value && !json_is_number(timeout_value))) {
+                response_payload = error_payload("INVALID_CONFIGURATION",
+                    "Configuration contains unknown fields or timeout has an invalid type");
+                goto configure_done;
+            }
             if (json_is_number(timeout_value)) {
                 double timeout_seconds = json_number_value(timeout_value);
                 if (timeout_seconds < 0.1 || timeout_seconds > 10.0) {
@@ -525,13 +579,13 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
                 }
                 w->timeout_ms = (int)(timeout_seconds * 1000.0);
             }
-            if (protocol && strcmp(protocol, "modbus-tcp") == 0
+            if (transport_supported(protocol) && strcmp(protocol, "modbus-tcp") == 0
                 && copy_required(w->host, sizeof(w->host), payload, "host")
                 && get_int(payload, "port", &version) && version > 0 && version <= 65535
                 && get_int(payload, "unit_id", &sequence) && sequence >= 0 && sequence <= 247) {
                 w->port = (int)version; w->unit_id = (int)sequence;
                 w->unit_ids[0] = (int)sequence; w->unit_id_count = 1; valid = 1;
-            } else if (protocol && strcmp(protocol, "modbus-rtu") == 0
+            } else if (transport_supported(protocol) && strcmp(protocol, "modbus-rtu") == 0
                 && copy_required(w->serial_port, sizeof(w->serial_port), payload, "serial_port")
                 && get_int(payload, "baud_rate", &version)
                 && (version == 1200 || version == 2400 || version == 4800 || version == 9600
@@ -571,8 +625,21 @@ configure_done:
         else if (contains_secret_key(payload)) response_payload = error_payload("SECRET_IN_REQUEST", "Secret field rejected");
         else response_payload = handle_read(w, payload, &response_kind);
     } else if (strcmp(kind, "stop") == 0) {
-        w->started = 0; close_modbus(w); response_kind = "status";
-        response_payload = json_pack("{s:s,s:b}", "state", "STOPPED", "write_supported", 0);
+        json_t *stop_version = json_object_get(payload, "stop_version");
+        const char *attempt_id = get_string(payload, "lifecycle_attempt_id");
+        if (json_object_size(payload) != 2 || !json_is_integer(stop_version)
+            || json_integer_value(stop_version) != 1 || !attempt_id || !valid_uuid(attempt_id)) {
+            response_payload = error_payload("INVALID_STOP", "STOP v1 requires exactly stop_version=1 and a UUID lifecycle_attempt_id");
+        } else {
+            w->started = 0;
+            close_modbus(w);
+            w->stopping = 1;
+            response_kind = "stop_ack";
+            response_payload = json_pack("{s:i,s:s}", "stop_version", 1,
+                                          "lifecycle_attempt_id", attempt_id);
+            /* Keep the process alive until Supervisor closes stdin after
+             * validating ACK and OS process identity. EOF completes the stop. */
+        }
     } else if (strcmp(kind, "get_status") == 0) {
         response_kind = "status";
         response_payload = json_pack("{s:s,s:b,s:b}", "state", w->started ? "RUNNING" : "STOPPED",

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(avic_modbus_c_worker VERSION 0.1.0 LANGUAGES C)
+project(avic_modbus_c_workers VERSION 0.2.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -35,36 +35,44 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
-add_executable(avic-modbus-c-worker src/main.c)
-target_link_libraries(avic-modbus-c-worker PRIVATE ${LIBMODBUS_TARGET} ${JANSSON_TARGET})
-if(WIN32)
-  target_link_libraries(avic-modbus-c-worker PRIVATE Rpcrt4)
-  # Ship a self-contained worker: DriverManager intentionally launches workers
-  # with a restricted environment, so do not depend on MSYS2/UCRT DLL search paths.
-  if(MINGW)
-    target_link_options(avic-modbus-c-worker PRIVATE -static -static-libgcc)
+function(avic_add_modbus_worker target_name transport_definition)
+  add_executable(${target_name} src/main.c)
+  target_compile_definitions(${target_name} PRIVATE ${transport_definition}=1)
+  target_link_libraries(${target_name} PRIVATE ${LIBMODBUS_TARGET} ${JANSSON_TARGET})
+  if(WIN32)
+    target_link_libraries(${target_name} PRIVATE Rpcrt4 ws2_32)
+    if(MINGW)
+      target_link_options(${target_name} PRIVATE -static -static-libgcc)
+    endif()
+  else()
+    find_library(UUID_LIBRARY NAMES uuid REQUIRED)
+    target_link_libraries(${target_name} PRIVATE ${UUID_LIBRARY})
   endif()
-else()
-  find_library(UUID_LIBRARY NAMES uuid REQUIRED)
-  target_link_libraries(avic-modbus-c-worker PRIVATE ${UUID_LIBRARY})
-endif()
 
-if(MSVC)
-  target_compile_options(avic-modbus-c-worker PRIVATE /W4 /WX)
-else()
-  target_compile_options(avic-modbus-c-worker PRIVATE -Wall -Wextra -Wpedantic -Werror)
-endif()
+  if(MSVC)
+    target_compile_options(${target_name} PRIVATE /W4 /WX)
+  else()
+    target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+
+  if(AVIC_ENABLE_SANITIZERS)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+      target_compile_options(${target_name} PRIVATE
+        -fsanitize=address,undefined -fno-omit-frame-pointer)
+      target_link_options(${target_name} PRIVATE
+        -fsanitize=address,undefined)
+    else()
+      message(FATAL_ERROR "AVIC_ENABLE_SANITIZERS requires GCC or Clang")
+    endif()
+  endif()
+endfunction()
 
 option(AVIC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
-if(AVIC_ENABLE_SANITIZERS)
-  if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(avic-modbus-c-worker PRIVATE
-      -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(avic-modbus-c-worker PRIVATE
-      -fsanitize=address,undefined)
-  else()
-    message(FATAL_ERROR "AVIC_ENABLE_SANITIZERS requires GCC or Clang")
-  endif()
-endif()
 
-install(TARGETS avic-modbus-c-worker RUNTIME DESTINATION bin)
+# Each transport is a separate process with a compile-time protocol boundary.
+# Shared C source does not imply a shared executable or runtime profile.
+avic_add_modbus_worker(avic-modbus-tcp-c-worker AVIC_MODBUS_TCP_ONLY)
+avic_add_modbus_worker(avic-modbus-rtu-c-worker AVIC_MODBUS_RTU_ONLY)
+
+install(TARGETS avic-modbus-tcp-c-worker avic-modbus-rtu-c-worker
+  RUNTIME DESTINATION bin)

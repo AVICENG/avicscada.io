@@ -1,0 +1,85 @@
+# DEV409 — C Workers: Modbus TCP/RTU + BACnet/IP/MS/TP
+
+Дата: 2026-12-02  
+PR: #124 (Draft)
+
+## Архитектурные границы
+
+- Четыре отдельных protocol worker executable: Modbus TCP, Modbus RTU, BACnet/IP, BACnet MS/TP.
+- Rust Supervisor остаётся единственным владельцем worker process lifecycle, watchdog, restart, containment и fencing.
+- C Worker не запускает и не перезапускает себя.
+- STOP ACK не является подтверждением OS process exit. Supervisor обязан дождаться EOF/reap и только после этого освобождать serial lease.
+- Modbus RTU и BACnet MS/TP не допускаются в production lifecycle до Rust-owned Serial Lease.
+- Worker telemetry должна идти в Station Runtime по отдельному Data Plane, не через Supervisor hot path.
+- Write/command capabilities остаются выключенными: только read-only protocol slice, пока Command Engine и ownership/arbitration не допускают запись.
+
+## Modbus TCP и Modbus RTU
+
+**IMPLEMENTED FOUNDATION**
+- CMake создаёт отдельные executable targets `avic-modbus-tcp-c-worker` и `avic-modbus-rtu-c-worker`.
+- Compile-time fence запрещает собрать один бинарник с нулём или двумя transport profile defines.
+- Shared C implementation использует libmodbus, но протокол жёстко ограничен compile-time profile; cross-transport config/read отклоняется.
+- Strict config schema, bounded IPC frames, scope/generation/sequence validation, READY/heartbeat, STOP v1 terminal admission fence.
+- Read-only Modbus function support; writes отвечают WRITE_DISABLED.
+- RTU имеет конфигурационную валидацию baud/parity/data/stop bits, COM canonicalization на Windows и тесты Linux PTY; несколько unit IDs ограничены allowlist.
+- C Worker сам не выполняет restart. Process lifecycle и serial ownership должны перейти под Rust Supervisor.
+
+**DEV409 CI**
+- Добавлен отдельный workflow `.github/workflows/modbus-c-workers-ci.yml`.
+- Он собирает оба бинарника на Ubuntu и Windows UCRT64, экспортирует два отдельных executable paths и запускает `tests/test_c_modbus_worker_dev223.py`.
+- Architecture Gate теперь требует этот workflow и проверяет наличие обоих бинарников в CI contract.
+
+**BLOCKED**
+- Rust-owned serial lease transaction для RTU ещё не подключён к Host Control lifecycle.
+- Direct Worker Data Plane для Modbus ещё не принят на exact-head end-to-end acceptance.
+- Hardware soak, unplug/reconnect, Windows physical COM port и Linux PTY fault injection требуют отдельной верификации.
+- До завершения этих gates Modbus RTU не объявляется production-ready.
+
+## BACnet/IP
+
+**IMPLEMENTED FOUNDATION**
+- Отдельный C executable `avic-bacnet-c-worker`, pinned BACnet Stack dependency, BACnet/IP datalink only.
+- Who-Is/I-Am discovery с bounded range/timeout/result count, I-Am source address length checks и detection of duplicate device-instance address conflicts.
+- ReadProperty ACK/Error/Abort/Reject/TSM timeout slice с typed application value decoding.
+- Strict configure/discovery/read schemas; scope/generation/sequence fencing; READY/heartbeat; STOP v1 terminal fence.
+- Writes остаются disabled.
+- DEV409 усиливает ReadProperty ACK correlation: теперь ACK принимается только при совпадении source + invoke ID + object type + object instance + property ID + array index. Несовпадающий tuple переводит ответ в malformed/rejected path, значение не публикуется.
+- Added C unit cases: exact tuple, wrong object type, wrong object instance, wrong property, wrong array index.
+- Callback source pointers are null-guarded; discovery address lengths are bounded before copying/comparing.
+
+**BLOCKED**
+- RPM, COV, confirmed subscription lifecycle, segmentation and BBMD/Foreign Device remain outside the implemented slice.
+- BACnet/IP worker lifecycle is not yet dynamically owned through Rust Host Control and is not yet admitted to Station Runtime direct Data Plane.
+- Hardware/network interoperability and soak remain pending.
+
+## BACnet MS/TP
+
+**FOUNDATION ONLY — NOT OPERATIONAL**
+- Separate executable target exists but operational start returns fail-closed exit 78.
+- C11 config validator checks serial path, supported baud, master/slave MAC ranges, Max_Master, Max_Info_Frames, fixed 8N1 and RS-485 direction-control enum.
+- Config tests cover valid boundaries and malformed values.
+- No upstream MS/TP FSM or platform port is bundled until file-level GPL license review is approved.
+- No operational token/FSM/APDU service loop, AVIC RS-485 HAL, inherited serial handle contract or Rust serial lease exists yet.
+- Do not describe this target as a functioning BACnet MS/TP protocol worker.
+
+## Exact-HEAD validation
+
+Code HEAD after DEV409 source/gate changes: `fd2c6ad6f040350d63f0ef7691bb1b92a80f5b88`. This log commit follows that code HEAD.
+
+Exact-head workflows were triggered:
+- Modbus TCP/RTU C Workers CI — Ubuntu + Windows UCRT64;
+- BACnet/IP C Worker CI — Ubuntu + Windows;
+- BACnet MS/TP foundation CI — Ubuntu + Windows;
+- Architecture Gate;
+- Rust Supervisor CI and Worker Data Plane SDK CI.
+
+At the time of recording, jobs are queued/pending. No PASS is claimed. Local native compilation was not run in this session. CI results must be checked against the final PR HEAD after this document commit.
+
+## Readiness statement
+
+- Modbus TCP: C protocol slice implemented; exact-head CI and Rust lifecycle/Data Plane/hardware gates pending.
+- Modbus RTU: C protocol slice implemented; Rust-owned serial lease and physical transport gates pending.
+- BACnet/IP: discovery + ReadProperty read-only slice implemented; exact-head CI and Rust lifecycle/Data Plane/hardware gates pending.
+- BACnet MS/TP: configuration foundation only; operational protocol implementation blocked by approved FSM/license and AVIC HAL/lease design.
+
+PR #124 remains Draft. None of the four workers is marked production-ready by this DEV log.

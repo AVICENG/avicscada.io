@@ -77,7 +77,8 @@ class DriverManagerService:
     def __init__(self, core):
         self.core = core
         self._lock = RLock()
-        self._c_worker_command: str | None = None
+        self._modbus_tcp_c_worker_command: str | None = None
+        self._modbus_rtu_c_worker_command: str | None = None
         self._bacnet_c_worker_command: str | None = None
         self._mqtt_c_worker_command: str | None = None
         self._factories: dict[str, Callable[[Any, DriverInstance], Any]] = {
@@ -103,22 +104,37 @@ class DriverManagerService:
             for index, item in enumerate(value):
                 cls._reject_secrets(item, f"{path}[{index}]")
 
-    def register_c_worker_command(self, executable: str) -> str:
-        """Register an administrator-selected, absolute C Worker executable path."""
+    @staticmethod
+    def _validate_worker_executable(executable: str, label: str) -> str:
         from pathlib import Path
+        import os
         path = Path(executable).expanduser()
         if not path.is_absolute() or not path.is_file():
-            raise ValueError("C Worker must be an existing absolute executable path")
+            raise ValueError(f"{label} must be an existing absolute executable path")
         resolved_path = path.resolve(strict=True)
-        import os
         if os.name != "nt" and not os.access(resolved_path, os.X_OK):
-            raise ValueError("C Worker file is not executable")
-        resolved = str(resolved_path)
+            raise ValueError(f"{label} file is not executable")
+        return str(resolved_path)
+
+    def register_modbus_tcp_c_worker_command(self, executable: str) -> str:
+        resolved = self._validate_worker_executable(executable, "Modbus TCP C Worker")
         with self._lock:
             if self._sessions:
-                raise RuntimeError("C Worker executable cannot change while drivers are active")
-            self._c_worker_command = resolved
+                raise RuntimeError("Modbus TCP Worker executable cannot change while drivers are active")
+            self._modbus_tcp_c_worker_command = resolved
         return resolved
+
+    def register_modbus_rtu_c_worker_command(self, executable: str) -> str:
+        resolved = self._validate_worker_executable(executable, "Modbus RTU C Worker")
+        with self._lock:
+            if self._sessions:
+                raise RuntimeError("Modbus RTU Worker executable cannot change while drivers are active")
+            self._modbus_rtu_c_worker_command = resolved
+        return resolved
+
+    def register_c_worker_command(self, executable: str) -> str:
+        """Compatibility alias for the dedicated Modbus TCP Worker only."""
+        return self.register_modbus_tcp_c_worker_command(executable)
 
     def register_bacnet_c_worker_command(self, executable: str) -> str:
         """Register the administrator-selected Steve Karg BACnet/IP C Worker."""
@@ -180,8 +196,13 @@ class DriverManagerService:
 
     def _build_c_modbus_adapter(self, core, instance: DriverInstance, cfg: dict, bindings,
                                 protocol: str = "modbus-tcp"):
-        if not self._c_worker_command:
-            raise RuntimeError("C libmodbus Worker is not registered by the AVIC administrator")
+        worker_command = (
+            self._modbus_tcp_c_worker_command if protocol == "modbus-tcp"
+            else self._modbus_rtu_c_worker_command if protocol == "modbus-rtu"
+            else None
+        )
+        if not worker_command:
+            raise RuntimeError(f"Dedicated {protocol} C Worker is not registered by the AVIC administrator")
         station = core.repository.get_record(instance.station_id)
         project_id = station["payload"].get("project_id")
         if not project_id:
@@ -198,7 +219,7 @@ class DriverManagerService:
         worker_config["project_id"] = project_id
         worker_config["station_id"] = instance.station_id
         return NativeWorkerPointAdapter(
-            worker_command=[self._c_worker_command], core=core,
+            worker_command=[worker_command], core=core,
             driver_instance_id=instance.id, protocol=protocol,
             config=worker_config, bindings=bindings,
             installation_id=str(installation_id), project_id=str(project_id),
@@ -367,7 +388,7 @@ class DriverManagerService:
                  "runtime_start_supported": x.driver_id in self._factories,
                  "supported_engines": (["c"] if x.driver_id in {"modbus-tcp", "modbus-rtu", "bacnet-ip", "mqtt", "knxnet-ip", "snmp"} else []),
                  "rust_engine_available": False,
-                 "c_engine_available": ((self._c_worker_command is not None and x.driver_id in {"modbus-tcp", "modbus-rtu"}) or (self._bacnet_c_worker_command is not None and x.driver_id == "bacnet-ip")),
+                 "c_engine_available": ((self._modbus_tcp_c_worker_command is not None and x.driver_id == "modbus-tcp") or (self._modbus_rtu_c_worker_command is not None and x.driver_id == "modbus-rtu") or (self._bacnet_c_worker_command is not None and x.driver_id == "bacnet-ip")),
                  "license_feature": x.license_feature, "notes": x.notes} for x in list_builtin_drivers()]
 
     def list_instances(self, station_id: str):

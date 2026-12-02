@@ -74,9 +74,32 @@ static int expect_invalid(const char *name, const uint8_t *bytes, size_t length)
     return 1;
 }
 
+static int expect_ack_match(const char *name, uint32_t expected_object_type,
+                            uint32_t expected_object_instance, uint32_t expected_property_id,
+                            uint32_t expected_array_index, uint32_t actual_object_type,
+                            uint32_t actual_object_instance, uint32_t actual_property_id,
+                            uint32_t actual_array_index, int expected)
+{
+    int actual = avic_bacnet_read_ack_matches(expected_object_type, expected_object_instance,
+        expected_property_id, expected_array_index, actual_object_type,
+        actual_object_instance, actual_property_id, actual_array_index);
+    if (actual != expected) fprintf(stderr, "%s: ReadProperty ACK correlation mismatch\n", name);
+    return actual == expected;
+}
+
 int main(void)
 {
     int failures = 0;
+    failures += !expect_ack_match("ack_exact_tuple", 0u, 42u, 85u, UINT32_MAX,
+        0u, 42u, 85u, UINT32_MAX, 1);
+    failures += !expect_ack_match("ack_wrong_object_type", 0u, 42u, 85u, UINT32_MAX,
+        1u, 42u, 85u, UINT32_MAX, 0);
+    failures += !expect_ack_match("ack_wrong_object_instance", 0u, 42u, 85u, UINT32_MAX,
+        0u, 43u, 85u, UINT32_MAX, 0);
+    failures += !expect_ack_match("ack_wrong_property", 0u, 42u, 85u, UINT32_MAX,
+        0u, 42u, 111u, UINT32_MAX, 0);
+    failures += !expect_ack_match("ack_wrong_array_index", 0u, 42u, 85u, UINT32_MAX,
+        0u, 42u, 85u, 0u, 0);
     const uint8_t null_value[] = { 0x00 };
     const uint8_t boolean_true[] = { 0x11 };
     const uint8_t unsigned_42[] = { 0x21, 0x2a };

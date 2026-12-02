@@ -62,6 +62,8 @@ def test_driver_manager_selects_c_libmodbus_worker_for_modbus(tmp_path, monkeypa
         catalog = {item["driver_id"]: item for item in core.driver_manager.catalog()}
         assert "c" in catalog["modbus-tcp"]["supported_engines"]
         assert catalog["modbus-tcp"]["c_engine_available"] is True
+        # A registered TCP executable must never advertise RTU executable availability.
+        assert catalog["modbus-rtu"]["c_engine_available"] is False
 
 
 def test_c_worker_registration_requires_absolute_existing_executable(tmp_path):
@@ -166,10 +168,43 @@ def test_compiled_c_worker_negotiates_supervisor_ready_without_breaking_legacy_i
         assert invalid_heartbeat.kind == "error"
         assert invalid_heartbeat.payload["code"] == "INVALID_HEARTBEAT"
 
-        stopped = exchange("shutdown", 4, {})
-        assert stopped.kind == "status" and stopped.payload["shutdown"] is True
+        invalid_stop = exchange("stop", 4, {"stop_version": 1})
+        assert invalid_stop.kind == "error"
+        assert invalid_stop.payload["code"] == "INVALID_STOP"
+
+        stop_id = str(uuid4())
+        stop_request = DriverEnvelope(
+            contract="avic.driver.ipc", version=1, message_id=stop_id,
+            kind="stop", **scope, sequence=5,
+            sent_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            correlation_id=None,
+            payload={
+                "stop_version": 1,
+                "lifecycle_attempt_id": "33333333-3333-4333-8333-333333333333",
+            },
+        )
+        process.stdin.write(encode_frame(stop_request))
+        process.stdin.flush()
+        stopped = read_frame(process.stdout)
+        assert stopped is not None
+        assert stopped.kind == "stop_ack"
+        assert stopped.correlation_id == stop_id
+        assert stopped.payload == {
+            "stop_version": 1,
+            "lifecycle_attempt_id": "33333333-3333-4333-8333-333333333333",
+        }
+        # STOP ACK is terminal: a queued post-STOP command must never be serviced.
+        post_stop = DriverEnvelope(
+            contract="avic.driver.ipc", version=1, message_id=str(uuid4()),
+            kind="get_status", **scope, sequence=6,
+            sent_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            correlation_id=None, payload={},
+        )
+        process.stdin.write(encode_frame(post_stop))
+        process.stdin.flush()
         process.stdin.close()
-        assert process.wait(timeout=3) == 0
+        assert read_frame(process.stdout) is None
+        assert process.wait(timeout=3) == 3
     finally:
         if process.poll() is None:
             process.kill()
@@ -477,7 +512,7 @@ def test_compiled_c_worker_rejects_oversized_modbus_read_when_enabled():
 
 
 def test_compiled_c_worker_accepts_modbus_rtu_configuration_and_rejects_read_scope_mismatch():
-    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
     if not worker_path:
         import pytest
         pytest.skip("C Worker binary is supplied only by the native C build job")
@@ -522,7 +557,7 @@ def test_compiled_c_worker_accepts_modbus_rtu_configuration_and_rejects_read_sco
 
 
 def test_compiled_c_worker_rejects_invalid_modbus_rtu_configuration_when_enabled():
-    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
     if not worker_path:
         import pytest
         pytest.skip("C Worker binary is supplied only by the native C build job")
@@ -554,7 +589,7 @@ def test_compiled_c_worker_modbus_rtu_read_roundtrip_over_linux_pty_when_enabled
     import pytest
     if os.name == "nt":
         pytest.skip("Linux PTY round-trip is exercised by the Linux native C job")
-    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
     if not worker_path:
         pytest.skip("C Worker binary is supplied only by the native C build job")
 
@@ -650,7 +685,7 @@ def test_compiled_c_worker_modbus_rtu_read_roundtrip_over_linux_pty_when_enabled
 
 
 def test_compiled_c_worker_enforces_rtu_unit_id_allowlist_when_enabled():
-    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
     if not worker_path:
         import pytest
         pytest.skip("C Worker binary is supplied only by the native C build job")
@@ -688,7 +723,7 @@ def test_compiled_c_worker_reads_two_rtu_unit_ids_on_one_serial_session_when_ena
     import pytest
     if os.name == "nt":
         pytest.skip("Linux PTY multi-slave round-trip is exercised by the Linux native C job")
-    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
     if not worker_path:
         pytest.skip("C Worker binary is supplied only by the native C build job")
 
@@ -774,7 +809,7 @@ def test_compiled_c_worker_reads_two_rtu_unit_ids_on_one_serial_session_when_ena
 
 
 def test_compiled_c_worker_rejects_duplicate_rtu_unit_ids_when_enabled():
-    worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
+    worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
     if not worker_path:
         import pytest
         pytest.skip("C Worker binary is supplied only by the native C build job")
@@ -798,3 +833,169 @@ def test_compiled_c_worker_rejects_duplicate_rtu_unit_ids_when_enabled():
             "unit_id": 7, "unit_ids": [7, 7], "timeout": 1.0,
         })
     worker.close()
+
+
+def test_driver_manager_selects_dedicated_modbus_rtu_c_worker(tmp_path, monkeypatch):
+    tcp_worker = tmp_path / ("avic-modbus-tcp-c-worker.exe" if os.name == "nt" else "avic-modbus-tcp-c-worker")
+    rtu_worker = tmp_path / ("avic-modbus-rtu-c-worker.exe" if os.name == "nt" else "avic-modbus-rtu-c-worker")
+    for executable in (tcp_worker, rtu_worker):
+        executable.write_bytes(b"test placeholder")
+        if os.name != "nt":
+            executable.chmod(0o755)
+
+    captured = {}
+
+    class FakeCAdapter:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(manager_module, "NativeWorkerPointAdapter", FakeCAdapter)
+    with CoreApplication(
+        tmp_path / "data",
+        c_modbus_tcp_worker_command=tcp_worker,
+        c_modbus_rtu_worker_command=rtu_worker,
+    ) as core:
+        platform = Platform(name="AVIC Platform")
+        project = Project(name="C Worker Project", platform_id=platform.id)
+        station = Station(name="C Worker Station", project_id=project.id)
+        core.repository.save(platform)
+        core.repository.save(project)
+        core.repository.save(station)
+        instance = DriverInstance(
+            name="Modbus RTU", station_id=station.id,
+            driver_id="modbus-rtu", protocol="Modbus RTU",
+            config={
+                "engine": "c", "serial_port": "/dev/ttyUSB0",
+                "baud_rate": 9600, "parity": "N", "data_bits": 8,
+                "stop_bits": 1, "unit_id": 7, "timeout": 2.0,
+                "bindings": [{
+                    "point_id": "rtu-point-1", "function": 3,
+                    "address": 0, "count": 1, "data_type": "uint16",
+                }],
+            },
+        )
+        core.repository.save(instance)
+        core.driver_manager._build_modbus_rtu_adapter(core, instance)
+        assert captured["worker_command"] == [str(rtu_worker.resolve())]
+        assert captured["protocol"] == "modbus-rtu"
+        assert captured["worker_mode"] == "C_LIBMODBUS_READ_ONLY"
+        catalog = {item["driver_id"]: item for item in core.driver_manager.catalog()}
+        assert catalog["modbus-rtu"]["c_engine_available"] is True
+        assert catalog["modbus-tcp"]["c_engine_available"] is True
+
+
+def test_modbus_worker_executables_fail_closed_on_cross_transport_profile():
+    import pytest
+    from pathlib import Path
+    from avic_core.drivers.ipc import DriverEnvelope, encode_frame, read_frame
+
+    profiles = [
+        (os.environ.get("AVIC_C_MODBUS_WORKER"), "modbus-tcp", "modbus-rtu"),
+        (os.environ.get("AVIC_C_MODBUS_RTU_WORKER"), "modbus-rtu", "modbus-tcp"),
+    ]
+    if any(not item[0] for item in profiles):
+        pytest.skip("Both dedicated Modbus Worker binaries are supplied only by the native C build jobs")
+
+    for worker_path, own_driver, foreign_driver in profiles:
+        process = subprocess.Popen(
+            [str(Path(worker_path).resolve())],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            bufsize=0,
+        )
+        scope = {
+            "installation_id": "install-profile-test",
+            "project_id": "project-profile-test",
+            "station_id": "station-profile-test",
+            "driver_instance_id": "driver-profile-test",
+            "worker_id": str(uuid4()), "generation": 1,
+        }
+
+        def exchange(kind, sequence, payload):
+            envelope = DriverEnvelope(
+                contract="avic.driver.ipc", version=1, message_id=str(uuid4()),
+                kind=kind, **scope, sequence=sequence,
+                sent_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                correlation_id=None, payload=payload,
+            )
+            process.stdin.write(encode_frame(envelope))
+            process.stdin.flush()
+            response = read_frame(process.stdout)
+            assert response is not None, f"{own_driver} executable closed during {kind}"
+            return response
+
+        try:
+            wrong_ready = exchange("initialize", 1, {
+                "handshake_version": 1, "driver_id": foreign_driver,
+            })
+            assert wrong_ready.kind == "error"
+            assert wrong_ready.payload["code"] == "DRIVER_ID_MISMATCH"
+
+            ready = exchange("initialize", 2, {
+                "handshake_version": 1, "driver_id": own_driver,
+            })
+            assert ready.kind == "ready"
+            wrong_protocol = "modbus-rtu" if own_driver == "modbus-tcp" else "modbus-tcp"
+            invalid_config = exchange("configure", 3, {"protocol": wrong_protocol})
+            assert invalid_config.kind == "error"
+            assert invalid_config.payload["code"] == "INVALID_CONFIGURATION"
+
+            stopped = exchange("shutdown", 4, {})
+            assert stopped.kind == "status"
+            assert process.wait(timeout=3) == 0
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=3)
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
+
+
+def test_compiled_modbus_workers_reject_unknown_config_fields_and_wrong_timeout_types():
+    import pytest
+    from pathlib import Path
+    from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
+
+    cases = [
+        (
+            os.environ.get("AVIC_C_MODBUS_WORKER"),
+            "modbus-tcp",
+            {
+                "protocol": "modbus-tcp", "host": "127.0.0.1",
+                "port": 502, "unit_id": 1, "timeout": 1.0,
+                "unreviewed_option": True,
+            },
+        ),
+        (
+            os.environ.get("AVIC_C_MODBUS_RTU_WORKER"),
+            "modbus-rtu",
+            {
+                "protocol": "modbus-rtu", "serial_port": "/dev/avic-test-serial",
+                "baud_rate": 9600, "parity": "N", "data_bits": 8,
+                "stop_bits": 1, "unit_id": 7, "timeout": 1.0,
+                "unreviewed_option": True,
+            },
+        ),
+        (
+            os.environ.get("AVIC_C_MODBUS_WORKER"),
+            "modbus-tcp",
+            {
+                "protocol": "modbus-tcp", "host": "127.0.0.1",
+                "port": 502, "unit_id": 1, "timeout": "1.0",
+            },
+        ),
+    ]
+    for worker_path, protocol, config in cases:
+        if not worker_path:
+            pytest.skip("Both dedicated Modbus Worker binaries are supplied only by the native C build jobs")
+        worker = NativeDriverWorker(
+            [str(Path(worker_path).resolve())],
+            installation_id="install-strict-config-test",
+            project_id="project-strict-config-test",
+            station_id="station-strict-config-test",
+            driver_instance_id=f"driver-{protocol}-strict-config",
+            generation=1, timeout_seconds=5.0,
+        )
+        with pytest.raises(NativeWorkerError, match="Configuration contains unknown fields or timeout has an invalid type"):
+            worker.start(config)
+        worker.close()

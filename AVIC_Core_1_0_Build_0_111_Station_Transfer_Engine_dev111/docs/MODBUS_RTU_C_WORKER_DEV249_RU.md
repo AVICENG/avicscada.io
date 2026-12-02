@@ -76,3 +76,8 @@ DEV250 устранил функциональный разрыв: RTU боль�
 - `modbus_connect()`
 
 API и поведение проверены по документации libmodbus. Реальная совместимость с конкретной версией/сборкой libmodbus должна быть подтверждена целевыми CI jobs.
+
+## Архитектурное уточнение DEV386 — историческая реализация
+
+Описанная выше DEV249 реализация использовала общий бинарник для TCP и RTU. Это историческое состояние, не целевая архитектура. Начиная с DEV386 Modbus RTU запускается отдельным executable avic-modbus-rtu-c-worker; Modbus TCP запускается отдельным avic-modbus-tcp-c-worker. Driver Manager требует отдельную регистрацию RTU binary и не считает TCP executable достаточным для RTU. Общими остаются libmodbus/C source и Host Control IPC contract. Python SerialPortLease также остаётся legacy/transitional: окончательный serial authority должен принадлежать Rust Supervisor. DEV386 CI и hardware acceptance проверяются отдельно.
+

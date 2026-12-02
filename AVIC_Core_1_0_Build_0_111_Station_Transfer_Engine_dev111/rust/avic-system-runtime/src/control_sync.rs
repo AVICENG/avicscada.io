@@ -753,16 +753,22 @@ mod tests {
             .expect("active unexpired binding must be discoverable");
         assert_eq!(active.descriptor.session_id, "session-live");
         assert_eq!(active.process_identity, Some(identity));
-        assert!(registry
-            .active_binding_for_worker("bacnet-a", 1_100)
-            .is_none(), "expired leases must never be returned");
+        assert!(
+            registry
+                .active_binding_for_worker("bacnet-a", 1_100)
+                .is_none(),
+            "expired leases must never be returned"
+        );
         assert!(registry
             .active_binding_for_worker("unknown-worker", 101)
             .is_none());
         registry.revoke("session-live").unwrap();
-        assert!(registry
-            .active_binding_for_worker("bacnet-a", 101)
-            .is_none(), "revoking bindings must not be returned");
+        assert!(
+            registry
+                .active_binding_for_worker("bacnet-a", 101)
+                .is_none(),
+            "revoking bindings must not be returned"
+        );
     }
 
     #[test]
@@ -775,8 +781,12 @@ mod tests {
             .authenticate_session("session-one", verified_session(&first))
             .unwrap();
         let first_identity = process();
-        registry.process_started("session-one", first_identity.clone()).unwrap();
-        registry.worker_ready("session-one", &first_identity).unwrap();
+        registry
+            .process_started("session-one", first_identity.clone())
+            .unwrap();
+        registry
+            .worker_ready("session-one", &first_identity)
+            .unwrap();
         registry.activate("session-one", 100).unwrap();
 
         let mut second = descriptor("session-two", 2, 1);
@@ -785,14 +795,24 @@ mod tests {
         registry
             .authenticate_session("session-two", verified_session(&second))
             .unwrap();
-        let second_identity = ProcessIdentity { pid: 4321, ..process() };
-        registry.process_started("session-two", second_identity.clone()).unwrap();
-        registry.worker_ready("session-two", &second_identity).unwrap();
+        let second_identity = ProcessIdentity {
+            pid: 4321,
+            ..process()
+        };
+        registry
+            .process_started("session-two", second_identity.clone())
+            .unwrap();
+        registry
+            .worker_ready("session-two", &second_identity)
+            .unwrap();
         registry.activate("session-two", 100).unwrap();
 
-        assert!(registry
-            .active_binding_for_worker("bacnet-a", 101)
-            .is_none(), "ambiguous Worker IDs must not select an arbitrary session");
+        assert!(
+            registry
+                .active_binding_for_worker("bacnet-a", 101)
+                .is_none(),
+            "ambiguous Worker IDs must not select an arbitrary session"
+        );
     }
 
     #[test]

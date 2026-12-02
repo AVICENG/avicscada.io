@@ -42,6 +42,64 @@ def handshake(process: subprocess.Popen[bytes], scope: dict) -> None:
     assert response["sequence"] == 1
 
 
+def receive(process: subprocess.Popen[bytes]) -> dict:
+    assert process.stdout is not None
+    size = struct.unpack(">I", read_exact(process.stdout, 4))[0]
+    return json.loads(read_exact(process.stdout, size))
+
+
+def expect_stop_v1(executable: Path) -> None:
+    scope = {
+        "installation_id": "install-stop-test",
+        "project_id": "project-stop-test",
+        "station_id": "station-stop-test",
+        "driver_instance_id": "driver-stop-test",
+        "worker_id": str(uuid4()), "generation": 11,
+    }
+    process = subprocess.Popen(
+        [str(executable)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, bufsize=0, shell=False,
+    )
+    try:
+        handshake(process, scope)
+        invalid_id = str(uuid4())
+        send(process, {
+            "contract": "avic.driver.ipc", "version": 1,
+            "message_id": invalid_id, "kind": "stop", "sequence": 2,
+            **scope, "payload": {"stop_version": 1},
+        })
+        invalid = receive(process)
+        assert invalid["kind"] == "error"
+        assert invalid["payload"]["code"] == "INVALID_STOP"
+
+        stop_id = str(uuid4())
+        attempt_id = str(uuid4())
+        send(process, {
+            "contract": "avic.driver.ipc", "version": 1,
+            "message_id": stop_id, "kind": "stop", "sequence": 3,
+            **scope, "payload": {
+                "stop_version": 1,
+                "lifecycle_attempt_id": attempt_id,
+            },
+        })
+        ack = receive(process)
+        assert ack["kind"] == "stop_ack"
+        assert ack["correlation_id"] == stop_id
+        assert ack["payload"] == {
+            "stop_version": 1,
+            "lifecycle_attempt_id": attempt_id,
+        }
+        assert process.poll() is None, "Worker must wait for Supervisor stdin EOF after ACK"
+        assert process.stdin is not None
+        process.stdin.close()
+        assert process.wait(timeout=5) == 0
+        print("stop_v1=passed invalid_rejected exact_ack_correlated eof_exit=passed")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+
+
 def expect_rejected(executable: Path, attack: str) -> None:
     scope = {
         "installation_id": "install-negative-test",
@@ -103,6 +161,52 @@ def expect_rejected(executable: Path, attack: str) -> None:
             process.wait(timeout=5)
 
 
+
+def expect_config_schema_rejected(executable: Path, payload: dict, label: str) -> None:
+    scope = {
+        "installation_id": "install-config-test",
+        "project_id": "project-config-test",
+        "station_id": "station-config-test",
+        "driver_instance_id": "driver-config-test",
+        "worker_id": str(uuid4()), "generation": 13,
+    }
+    process = subprocess.Popen(
+        [str(executable)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, bufsize=0, shell=False,
+    )
+    try:
+        handshake(process, scope)
+        message_id = str(uuid4())
+        send(process, {
+            "contract": "avic.driver.ipc", "version": 1,
+            "message_id": message_id, "kind": "configure", "sequence": 2,
+            **scope, "payload": payload,
+        })
+        response = receive(process)
+        assert response["kind"] == "error", (label, response)
+        assert response["correlation_id"] == message_id
+        assert response["payload"]["code"] == "INVALID_CONFIGURATION"
+        process.stdin.close()
+        assert process.wait(timeout=5) == 0
+        print(f"config_rejected={label}")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+
+
+def expect_strict_config_schema(executable: Path) -> None:
+    base = {
+        "protocol": "bacnet-ip", "host": "127.0.0.1",
+        "port": 47808, "local_port": 47808,
+        "device_instance": 1234, "timeout_ms": 1000,
+    }
+    unknown = dict(base, unreviewed_option=True)
+    expect_config_schema_rejected(executable, unknown, "unknown_field")
+    wrong_type = dict(base, timeout_ms="1000")
+    expect_config_schema_rejected(executable, wrong_type, "timeout_wrong_type")
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         raise SystemExit("usage: bacnet_c_worker_ipc_negative_acceptance.py WORKER")
@@ -117,7 +221,9 @@ def main() -> int:
     )
     for attack in attacks:
         expect_rejected(executable, attack)
-    print(f"bacnet_c_worker_ipc_negative_acceptance=passed cases={len(attacks)}")
+    expect_strict_config_schema(executable)
+    expect_stop_v1(executable)
+    print(f"bacnet_c_worker_ipc_negative_acceptance=passed cases={len(attacks)} strict_config=passed stop_v1=passed")
     return 0
 
 

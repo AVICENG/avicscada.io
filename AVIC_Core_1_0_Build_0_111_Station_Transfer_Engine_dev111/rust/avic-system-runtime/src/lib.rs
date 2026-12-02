@@ -6,7 +6,10 @@
 
 pub mod control_protocol;
 pub mod control_sync;
+pub mod critical_event_journal;
+pub mod critical_event_store;
 pub mod driver_admission;
+pub mod driver_instance;
 mod epoch;
 pub mod host_control;
 #[cfg(windows)]
@@ -15,6 +18,8 @@ pub mod host_control_runtime;
 pub mod host_control_transport;
 #[cfg(target_os = "linux")]
 pub mod host_control_uds;
+pub mod host_generation_ledger;
+pub mod host_instance_table;
 pub mod ipc;
 pub mod lifecycle;
 pub mod point_class_registry;
@@ -23,16 +28,18 @@ pub mod point_quality_policy;
 pub mod point_sequence_tracker;
 pub mod point_value_v2;
 mod process_host;
+pub mod serial_lease;
 pub mod session_auth;
 pub mod session_handshake;
 pub mod startup_grace;
-pub mod station_ingress;
-pub mod station_runtime;
-pub mod station_runtime_node;
+pub mod station_control_handshake;
 pub mod station_control_service;
 pub mod station_control_handshake;
 #[cfg(target_os = "linux")]
 pub mod station_control_uds;
+pub mod station_ingress;
+pub mod station_runtime;
+pub mod station_runtime_node;
 #[cfg(windows)]
 pub mod station_control_named_pipe;
 pub mod worker_contract;
@@ -42,17 +49,19 @@ pub mod worker_named_pipe;
 pub mod worker_payload;
 pub mod worker_registry;
 pub mod worker_session;
+pub mod worker_stop;
 #[cfg(target_os = "linux")]
 pub mod worker_uds;
+use crate::control_sync::ProcessIdentity;
+use crate::worker_stop::{validate_stop_ack, StopAckExpectation};
 use epoch::SupervisorEpochLock;
 use ipc::{IpcEnvelope, WorkerScope};
 use lifecycle::{
     transition_allowed, WorkerGeneration, WorkerIdentity, WorkerLifecycleState, WorkerReady,
 };
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
-use crate::control_sync::ProcessIdentity;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -72,6 +81,7 @@ const STDERR_TAIL_CAPACITY: usize = 16 * 1024;
 const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const DEFAULT_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_STOP_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 const INBOUND_MAILBOX_CAPACITY: usize = 128;
 const INBOUND_MAILBOX_MAX_BYTES: usize = 4 * 1024 * 1024;
 const INBOUND_DISPATCH_BATCH: usize = 64;
@@ -350,6 +360,7 @@ struct ManagedWorker {
     stdout_reader: Option<thread::JoinHandle<()>>,
     stderr_drainer: Option<thread::JoinHandle<()>>,
     inbound: Option<Receiver<Result<Vec<u8>, String>>>,
+    inbound_eof: bool,
     /// Single-consumer validated mailbox shared by watchdog and receive_frame.
     inbound_mailbox: VecDeque<Vec<u8>>,
     inbound_mailbox_bytes: usize,
@@ -358,6 +369,7 @@ struct ManagedWorker {
     outbound_sequence: u64,
     outstanding_requests: BTreeMap<String, Instant>,
     initialize_correlation_id: Option<String>,
+    pending_stop_ack: Option<StopAckExpectation>,
     startup_phase: StartupPhase,
     startup_correlation_id: Option<String>,
     started: bool,
@@ -393,6 +405,7 @@ impl ManagedWorker {
             stdout_reader: Some(io.stdout_reader),
             stderr_drainer: Some(io.stderr_drainer),
             inbound: Some(io.inbound),
+            inbound_eof: false,
             inbound_mailbox: VecDeque::new(),
             inbound_mailbox_bytes: 0,
             inbound_overflow: io.inbound_overflow,
@@ -400,6 +413,7 @@ impl ManagedWorker {
             outbound_sequence: 0,
             outstanding_requests: BTreeMap::new(),
             initialize_correlation_id: None,
+            pending_stop_ack: None,
             startup_phase: if startup_enabled {
                 StartupPhase::NeedInitialize
             } else {
@@ -471,111 +485,122 @@ impl ManagedWorker {
             return Err(SupervisorError::Ipc(error));
         }
 
-        if envelope.kind == "error" && self.startup_phase != StartupPhase::Complete {
-            return Err(SupervisorError::HandshakeRejected(
-                "Worker rejected a startup lifecycle request".to_owned(),
-            ));
-        }
-
-        match self.startup_phase {
-            StartupPhase::AwaitInitialize => {
-                if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref() {
-                    return Err(SupervisorError::HandshakeRejected(
-                        "initialize response correlation mismatch".to_owned(),
-                    ));
-                }
-                match envelope.kind.as_str() {
-                    // Legacy initialized is accepted only for unregistered
-                    // compatibility/test Workers. Production registry entries
-                    // must prove their catalog identity through READY v1.
-                    "initialized" if self.spec.initial_config.is_none() => {
-                        let protocol = envelope
-                            .payload
-                            .get("protocol")
-                            .and_then(serde_json::Value::as_str);
-                        let version = envelope
-                            .payload
-                            .get("version")
-                            .and_then(serde_json::Value::as_u64);
-                        if protocol != Some("avic.driver.ipc") || version != Some(1) {
-                            return Err(SupervisorError::HandshakeRejected(
-                                "initialized response contract/version mismatch".to_owned(),
-                            ));
-                        }
-                    }
-                    "initialized" => {
-                        return Err(SupervisorError::HandshakeRejected(
-                            "registered Worker attempted to downgrade from READY handshake"
-                                .to_owned(),
-                        ));
-                    }
-                    // New workers may additionally attest their complete runtime identity.
-                    "ready" => {
-                        let ready = WorkerReady::parse(&envelope.payload).map_err(|error| {
-                            SupervisorError::HandshakeRejected(format!("{error:?}"))
-                        })?;
-                        self.spec
-                            .expected_identity
-                            .verify_ready(&envelope.worker_id, &ready)
-                            .map_err(|error| {
-                                SupervisorError::HandshakeRejected(format!("{error:?}"))
-                            })?;
-                    }
-                    _ => {
-                        return Err(SupervisorError::HandshakeRejected(
-                            "Worker did not acknowledge initialize".to_owned(),
-                        ))
-                    }
-                }
-                if self.lifecycle_state == WorkerLifecycleState::Starting
-                    || self.lifecycle_state == WorkerLifecycleState::Recovering
-                {
-                    self.transition_to(WorkerLifecycleState::Ready)?;
-                }
-                self.startup_phase = StartupPhase::NeedConfigure;
-                self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
-            }
-            StartupPhase::AwaitConfigure => {
-                if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref()
-                    || envelope.kind != "configured"
-                {
-                    return Err(SupervisorError::HandshakeRejected(
-                        "Worker did not acknowledge configure".to_owned(),
-                    ));
-                }
-                self.startup_phase = StartupPhase::NeedStart;
-                self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
-            }
-            StartupPhase::AwaitStart => {
-                if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref()
-                    || envelope.kind != "status"
-                    || envelope
-                        .payload
-                        .get("state")
-                        .and_then(serde_json::Value::as_str)
-                        != Some("RUNNING")
-                {
-                    return Err(SupervisorError::HandshakeRejected(
-                        "Worker did not confirm RUNNING after start".to_owned(),
-                    ));
-                }
-                self.started = true;
-                self.startup_phase = StartupPhase::Complete;
-                self.startup_deadline = None;
-                self.next_heartbeat_at = Some(Instant::now() + DEFAULT_HEARTBEAT_INTERVAL);
-            }
-            StartupPhase::NeedInitialize
-            | StartupPhase::NeedConfigure
-            | StartupPhase::NeedStart => {
+        let is_stop_ack = envelope.kind == "stop_ack";
+        if is_stop_ack {
+            let expected = self
+                .pending_stop_ack
+                .as_ref()
+                .ok_or_else(|| SupervisorError::Ipc("unsolicited STOP v1 ACK".to_owned()))?;
+            validate_stop_ack(&envelope, expected)
+                .map_err(|error| SupervisorError::Ipc(error.to_string()))?;
+        } else {
+            if envelope.kind == "error" && self.startup_phase != StartupPhase::Complete {
                 return Err(SupervisorError::HandshakeRejected(
-                    "Worker sent an unsolicited message during startup transition".to_owned(),
+                    "Worker rejected a startup lifecycle request".to_owned(),
                 ));
             }
-            StartupPhase::Complete => {
-                if envelope.kind == "ready" {
+
+            match self.startup_phase {
+                StartupPhase::AwaitInitialize => {
+                    if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref()
+                    {
+                        return Err(SupervisorError::HandshakeRejected(
+                            "initialize response correlation mismatch".to_owned(),
+                        ));
+                    }
+                    match envelope.kind.as_str() {
+                        // Legacy initialized is accepted only for unregistered
+                        // compatibility/test Workers. Production registry entries
+                        // must prove their catalog identity through READY v1.
+                        "initialized" if self.spec.initial_config.is_none() => {
+                            let protocol = envelope
+                                .payload
+                                .get("protocol")
+                                .and_then(serde_json::Value::as_str);
+                            let version = envelope
+                                .payload
+                                .get("version")
+                                .and_then(serde_json::Value::as_u64);
+                            if protocol != Some("avic.driver.ipc") || version != Some(1) {
+                                return Err(SupervisorError::HandshakeRejected(
+                                    "initialized response contract/version mismatch".to_owned(),
+                                ));
+                            }
+                        }
+                        "initialized" => {
+                            return Err(SupervisorError::HandshakeRejected(
+                                "registered Worker attempted to downgrade from READY handshake"
+                                    .to_owned(),
+                            ));
+                        }
+                        // New workers may additionally attest their complete runtime identity.
+                        "ready" => {
+                            let ready = WorkerReady::parse(&envelope.payload).map_err(|error| {
+                                SupervisorError::HandshakeRejected(format!("{error:?}"))
+                            })?;
+                            self.spec
+                                .expected_identity
+                                .verify_ready(&envelope.worker_id, &ready)
+                                .map_err(|error| {
+                                    SupervisorError::HandshakeRejected(format!("{error:?}"))
+                                })?;
+                        }
+                        _ => {
+                            return Err(SupervisorError::HandshakeRejected(
+                                "Worker did not acknowledge initialize".to_owned(),
+                            ))
+                        }
+                    }
+                    if self.lifecycle_state == WorkerLifecycleState::Starting
+                        || self.lifecycle_state == WorkerLifecycleState::Recovering
+                    {
+                        self.transition_to(WorkerLifecycleState::Ready)?;
+                    }
+                    self.startup_phase = StartupPhase::NeedConfigure;
+                    self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
+                }
+                StartupPhase::AwaitConfigure => {
+                    if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref()
+                        || envelope.kind != "configured"
+                    {
+                        return Err(SupervisorError::HandshakeRejected(
+                            "Worker did not acknowledge configure".to_owned(),
+                        ));
+                    }
+                    self.startup_phase = StartupPhase::NeedStart;
+                    self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
+                }
+                StartupPhase::AwaitStart => {
+                    if envelope.correlation_id.as_deref() != self.startup_correlation_id.as_deref()
+                        || envelope.kind != "status"
+                        || envelope
+                            .payload
+                            .get("state")
+                            .and_then(serde_json::Value::as_str)
+                            != Some("RUNNING")
+                    {
+                        return Err(SupervisorError::HandshakeRejected(
+                            "Worker did not confirm RUNNING after start".to_owned(),
+                        ));
+                    }
+                    self.started = true;
+                    self.startup_phase = StartupPhase::Complete;
+                    self.startup_deadline = None;
+                    self.next_heartbeat_at = Some(Instant::now() + DEFAULT_HEARTBEAT_INTERVAL);
+                }
+                StartupPhase::NeedInitialize
+                | StartupPhase::NeedConfigure
+                | StartupPhase::NeedStart => {
                     return Err(SupervisorError::HandshakeRejected(
-                        "duplicate or unsolicited READY message".to_owned(),
+                        "Worker sent an unsolicited message during startup transition".to_owned(),
                     ));
+                }
+                StartupPhase::Complete => {
+                    if envelope.kind == "ready" {
+                        return Err(SupervisorError::HandshakeRejected(
+                            "duplicate or unsolicited READY message".to_owned(),
+                        ));
+                    }
                 }
             }
         }
@@ -643,29 +668,50 @@ impl ManagedWorker {
             if received >= INBOUND_DISPATCH_BATCH {
                 break;
             }
+            // Preserve the distinction between an empty queue and stdout EOF.
+            // STOP v1 must drain all frames through EOF before accepting process exit.
             let next = {
                 let Some(inbound) = self.inbound.as_ref() else {
+                    self.inbound_eof = true;
                     return Ok(());
                 };
-                if received == 0 {
+                let result = if received == 0 {
                     if let Some(timeout) = wait {
-                        inbound.recv_timeout(timeout).ok()
+                        inbound.recv_timeout(timeout)
                     } else {
-                        inbound.try_recv().ok()
+                        inbound.try_recv().map_err(|error| match error {
+                            mpsc::TryRecvError::Empty => RecvTimeoutError::Timeout,
+                            mpsc::TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+                        })
                     }
                 } else {
-                    inbound.try_recv().ok()
+                    inbound.try_recv().map_err(|error| match error {
+                        mpsc::TryRecvError::Empty => RecvTimeoutError::Timeout,
+                        mpsc::TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+                    })
+                };
+                match result {
+                    Ok(item) => Some(Some(item)),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => Some(None),
                 }
             };
 
-            let Some(item) = next else {
-                if self.isolate_inbound_overflow()? {
-                    return Err(SupervisorError::Ipc(
-                        "worker inbound IPC queue overflow; worker process tree isolated"
-                            .to_owned(),
-                    ));
+            let item = match next {
+                None => {
+                    if self.isolate_inbound_overflow()? {
+                        return Err(SupervisorError::Ipc(
+                            "worker inbound IPC queue overflow; worker process tree isolated"
+                                .to_owned(),
+                        ));
+                    }
+                    break;
                 }
-                break;
+                Some(None) => {
+                    self.inbound_eof = true;
+                    break;
+                }
+                Some(Some(item)) => item,
             };
             received += 1;
             let frame = match item {
@@ -829,6 +875,15 @@ impl ManagedWorker {
         }
     }
 
+    fn close_control_input(&mut self) -> Result<(), SupervisorError> {
+        // Dropping the last outbound sender closes Worker stdin after queued
+        // bytes are written. Keep stdout receiver alive so trailing frames and
+        // EOF can still be validated by the Supervisor.
+        self.outbound.take();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        join_finished_thread(&mut self.writer, "stdin writer", deadline)
+    }
+
     fn close_io_threads(&mut self) -> Result<(), SupervisorError> {
         // Never expose buffered frames after stop, quarantine or generation teardown.
         self.inbound_mailbox.clear();
@@ -836,21 +891,26 @@ impl ManagedWorker {
         self.heartbeat_correlation_id = None;
         self.heartbeat_nonce = None;
         self.next_heartbeat_at = None;
-        // Release manager-owned channels before waiting for any I/O thread.
-        self.outbound.take();
+        self.pending_stop_ack = None;
+        self.close_control_input()?;
         self.inbound.take();
 
         // One shared deadline bounds the total wait, not each thread separately.
         let deadline = Instant::now() + Duration::from_secs(2);
-        join_finished_thread(&mut self.writer, "stdin writer", deadline)?;
         join_finished_thread(&mut self.stdout_reader, "stdout reader", deadline)?;
         join_finished_thread(&mut self.stderr_drainer, "stderr drainer", deadline)?;
         Ok(())
     }
 
     fn quarantine(&mut self) -> Result<(), SupervisorError> {
-        if self.lifecycle_state == WorkerLifecycleState::Quarantined {
-            return Ok(());
+        if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+            // Fence restart before attempting OS cleanup. A failed containment
+            // operation must never leave an untrusted process restart-eligible.
+            self.transition_to(WorkerLifecycleState::Quarantined)?;
+            self.stopped = true;
+            self.outstanding_requests.clear();
+            self.initialize_correlation_id = None;
+            self.pending_stop_ack = None;
         }
         if self
             .child
@@ -866,13 +926,7 @@ impl ManagedWorker {
                 self.child.kill().map_err(SupervisorError::Stop)?;
             }
         }
-        // Mark quarantine before joining I/O threads. Even if cleanup hits its
-        // bounded join deadline, the watchdog must never restart an untrusted Worker.
-        self.transition_to(WorkerLifecycleState::Quarantined)?;
-        self.stopped = true;
         self.containment.take();
-        self.outstanding_requests.clear();
-        self.initialize_correlation_id = None;
         self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
         self.close_io_threads()?;
         Ok(())
@@ -1035,6 +1089,7 @@ impl ManagedWorker {
                 self.next_heartbeat_at = None;
                 self.last_heartbeat_ack_at = None;
                 self.initialize_correlation_id = None;
+                self.pending_stop_ack = None;
                 self.startup_phase = if self.spec.initial_config.is_some() {
                     StartupPhase::NeedInitialize
                 } else {
@@ -1665,6 +1720,16 @@ impl WorkerSupervisor {
     }
 
     pub fn stop(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        let requires_stop_v1 = self
+            .workers
+            .get(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?
+            .spec
+            .initial_config
+            .is_some();
+        if requires_stop_v1 {
+            return self.stop_v1(id);
+        }
         let worker = self
             .workers
             .get_mut(id)
@@ -1679,11 +1744,313 @@ impl WorkerSupervisor {
         ))
     }
 
+    /// Production Workers must acknowledge one exact STOP v1 attempt before
+    /// the Supervisor closes the control pipe and performs bounded reap.
+    fn stop_v1(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        if self.workers.get(id).is_some_and(|worker| worker.stopped) {
+            return self.status(id);
+        }
+        let (body, expectation, identity_before, pre_stop_correlations) = {
+            let worker = self
+                .workers
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            if worker.lifecycle_state != WorkerLifecycleState::Stopping {
+                worker.transition_to(WorkerLifecycleState::Stopping)?;
+            }
+            // Preserve responses already admitted before STOP. They must be
+            // drained/validated before the single STOP ACK, not silently lost.
+            let mut pre_stop_correlations = worker
+                .outstanding_requests
+                .keys()
+                .cloned()
+                .collect::<BTreeSet<_>>();
+            for frame in &worker.inbound_mailbox {
+                let envelope = IpcEnvelope::parse(frame).map_err(|error| {
+                    SupervisorError::Ipc(format!("invalid queued frame before STOP v1: {error}"))
+                })?;
+                if let Some(correlation_id) = envelope.correlation_id {
+                    pre_stop_correlations.insert(correlation_id);
+                }
+            }
+            let identity = worker
+                .child
+                .process_identity()
+                .map_err(SupervisorError::Stop)?;
+            let sequence = worker
+                .outbound_sequence
+                .checked_add(1)
+                .ok_or_else(|| SupervisorError::Ipc("Worker STOP sequence exhausted".to_owned()))?;
+            let message_id = deterministic_uuid(&format!(
+                "stop-request:{}:{}:{}",
+                worker.spec.id,
+                worker.generation.value(),
+                sequence
+            ));
+            let attempt_id = deterministic_uuid(&format!(
+                "stop-attempt:{}:{}:{}",
+                worker.spec.id,
+                worker.generation.value(),
+                sequence
+            ));
+            let scope = worker.spec.expected_scope.clone();
+            let envelope = serde_json::json!({
+                "contract":"avic.driver.ipc", "version":1,
+                "message_id":message_id, "kind":"stop",
+                "installation_id":scope.installation_id,
+                "project_id":scope.project_id,
+                "station_id":scope.station_id,
+                "driver_instance_id":scope.driver_instance_id,
+                "worker_id":scope.worker_id,
+                "generation":worker.generation.value(),
+                "sequence":sequence,
+                "sent_at":utc_rfc3339_now(),
+                "correlation_id":null,
+                "payload":{
+                    "stop_version":1,
+                    "lifecycle_attempt_id":attempt_id
+                }
+            });
+            let body = serde_json::to_vec(&envelope).map_err(|error| {
+                SupervisorError::Ipc(format!("STOP v1 serialization failed: {error}"))
+            })?;
+            let expectation = StopAckExpectation {
+                scope,
+                generation: worker.generation.value(),
+                correlation_id: message_id,
+                lifecycle_attempt_id: attempt_id,
+            };
+            (body, expectation, identity, pre_stop_correlations)
+        };
+
+        if let Some(worker) = self.workers.get_mut(id) {
+            worker.pending_stop_ack = Some(expectation.clone());
+        }
+        let receipt = match self.enqueue_frame(id, &body, DEFAULT_SEND_TIMEOUT) {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                if let Some(worker) = self.workers.get_mut(id) {
+                    let _ = worker.quarantine();
+                }
+                return Err(error);
+            }
+        };
+        match receipt.result.recv_timeout(DEFAULT_SEND_TIMEOUT) {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                if let Some(worker) = self.workers.get_mut(id) {
+                    let _ = worker.quarantine();
+                }
+                return Err(SupervisorError::Ipc(format!(
+                    "STOP v1 write failed: {error}"
+                )));
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                let _ = receipt
+                    .state
+                    .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
+                if let Some(worker) = self.workers.get_mut(id) {
+                    let _ = worker.quarantine();
+                }
+                return Err(SupervisorError::DeadlineExceeded);
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                if let Some(worker) = self.workers.get_mut(id) {
+                    let _ = worker.quarantine();
+                }
+                return Err(SupervisorError::Ipc(
+                    "STOP v1 writer dropped completion".to_owned(),
+                ));
+            }
+        }
+
+        let ack_deadline = Instant::now() + DEFAULT_STOP_ACK_TIMEOUT;
+        loop {
+            let worker = self
+                .workers
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            let now = Instant::now();
+            if now >= ack_deadline {
+                let _ = worker.quarantine();
+                return Err(SupervisorError::DeadlineExceeded);
+            }
+            let wait = (ack_deadline - now).min(Duration::from_millis(100));
+            if let Err(error) = worker.dispatch_inbound(Some(wait)) {
+                let _ = worker.quarantine();
+                return Err(error);
+            }
+            let mut ack_received = false;
+            while let Some(frame) = worker.take_dispatched_frame() {
+                let envelope = match IpcEnvelope::parse(&frame) {
+                    Ok(envelope) => envelope,
+                    Err(error) => {
+                        let _ = worker.quarantine();
+                        return Err(SupervisorError::Ipc(format!(
+                            "invalid STOP v1 response envelope: {error}"
+                        )));
+                    }
+                };
+                let is_pending_startup_ack = envelope.correlation_id.as_deref()
+                    == worker.startup_correlation_id.as_deref()
+                    && matches!(envelope.kind.as_str(), "ready" | "configured" | "status");
+                if is_pending_startup_ack {
+                    continue;
+                }
+                if envelope.kind != "stop_ack"
+                    && envelope
+                        .correlation_id
+                        .as_ref()
+                        .is_some_and(|correlation_id| {
+                            pre_stop_correlations.contains(correlation_id)
+                        })
+                {
+                    // This is a response to an operation accepted before STOP.
+                    // It was already scope/Generation/correlation validated by
+                    // dispatch_inbound; drain it before accepting STOP ACK.
+                    continue;
+                }
+                if let Err(error) = validate_stop_ack(&envelope, &expectation) {
+                    let _ = worker.quarantine();
+                    return Err(SupervisorError::Ipc(error.to_string()));
+                }
+                let identity_after = match worker.child.process_identity() {
+                    Ok(identity) => identity,
+                    Err(error) => {
+                        let _ = worker.quarantine();
+                        return Err(SupervisorError::Stop(error));
+                    }
+                };
+                if identity_after != identity_before {
+                    let _ = worker.quarantine();
+                    return Err(SupervisorError::Ipc(
+                        "Worker OS process identity changed across STOP v1 ACK".to_owned(),
+                    ));
+                }
+                ack_received = true;
+                break;
+            }
+            if ack_received {
+                break;
+            }
+            match worker.child.try_wait() {
+                Ok(Some(_)) => {
+                    let _ = worker.quarantine();
+                    return Err(SupervisorError::Ipc(
+                        "Worker exited before STOP v1 ACK".to_owned(),
+                    ));
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let _ = worker.quarantine();
+                    return Err(SupervisorError::Wait(error));
+                }
+            }
+        }
+
+        let worker = self
+            .workers
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        if let Err(error) = worker.close_control_input() {
+            let _ = worker.quarantine();
+            return Err(error);
+        }
+        // Keep the stdout reader active until EOF. This catches late duplicate
+        // ACKs that arrive after the first valid ACK but before Worker exit.
+        let drain_deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let now = Instant::now();
+            if now >= drain_deadline {
+                let _ = worker.quarantine();
+                return Err(SupervisorError::DeadlineExceeded);
+            }
+            if let Err(error) =
+                worker.dispatch_inbound(Some((drain_deadline - now).min(Duration::from_millis(25))))
+            {
+                let _ = worker.quarantine();
+                return Err(error);
+            }
+            if let Some(extra_frame) = worker.take_dispatched_frame() {
+                let extra = IpcEnvelope::parse(&extra_frame).map_err(|error| {
+                    SupervisorError::Ipc(format!(
+                        "invalid trailing frame after STOP v1 ACK: {error}"
+                    ))
+                });
+                match extra {
+                    Ok(envelope) if validate_stop_ack(&envelope, &expectation).is_ok() => {
+                        let _ = worker.quarantine();
+                        return Err(SupervisorError::Ipc("duplicate STOP v1 ACK".to_owned()));
+                    }
+                    Ok(_) => {
+                        let _ = worker.quarantine();
+                        return Err(SupervisorError::Ipc(
+                            "unexpected trailing Worker frame after STOP v1 ACK".to_owned(),
+                        ));
+                    }
+                    Err(error) => {
+                        let _ = worker.quarantine();
+                        return Err(error);
+                    }
+                }
+            }
+            if worker.inbound_eof {
+                break;
+            }
+        }
+        if let Err(error) = wait_for_process_exit(Duration::from_secs(2), || {
+            worker.child.try_wait().map(|exit| exit.is_some())
+        }) {
+            let _ = worker.quarantine();
+            return Err(SupervisorError::Stop(error));
+        }
+        if let Err(error) = worker.close_io_threads() {
+            let _ = worker.quarantine();
+            return Err(error);
+        }
+        worker.last_exit = Some(worker.child.wait().map_err(SupervisorError::Wait)?);
+        worker.containment.take();
+        worker.stopped = true;
+        worker.transition_to(WorkerLifecycleState::Stopped)?;
+        Ok(status_from(
+            id,
+            WorkerState::Stopped,
+            None,
+            worker.restart_count,
+            worker.last_exit,
+        ))
+    }
+
     pub fn stop_all(&mut self) -> Vec<(String, Result<(), SupervisorError>)> {
-        self.workers
-            .iter_mut()
-            .map(|(id, worker)| (id.clone(), worker.stop()))
+        let ids = self.workers.keys().cloned().collect::<Vec<_>>();
+        ids.into_iter()
+            .map(|id| {
+                let result = self.stop(&id).map(|_| ());
+                (id, result)
+            })
             .collect()
+    }
+
+    /// Poll process exit against one monotonic deadline. A successful STOP ACK
+    /// is not process termination; EOF-triggered exit is given a bounded grace period.
+    fn wait_for_process_exit<F>(timeout: Duration, mut has_exited: F) -> io::Result<()>
+    where
+        F: FnMut() -> io::Result<bool>,
+    {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if has_exited()? {
+                return Ok(());
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Worker did not exit before bounded reap deadline",
+                ));
+            }
+            thread::sleep((deadline - now).min(Duration::from_millis(10)));
+        }
     }
 
     /// Enqueue one IPC frame and return immediately after bounded admission.
@@ -1904,10 +2271,7 @@ impl WorkerSupervisor {
     /// Return the process identity measured from the retained OS process
     /// handle/kernel record. This value is the only permitted source for the
     /// authenticated Station Runtime WorkerReady control frame.
-    pub fn runtime_process_identity(
-        &self,
-        id: &str,
-    ) -> Result<ProcessIdentity, SupervisorError> {
+    pub fn runtime_process_identity(&self, id: &str) -> Result<ProcessIdentity, SupervisorError> {
         let worker = self
             .workers
             .get(id)
@@ -1917,7 +2281,10 @@ impl WorkerSupervisor {
                 "process identity is available only after Worker READY".to_owned(),
             ));
         }
-        let identity = worker.child.process_identity().map_err(SupervisorError::Wait)?;
+        let identity = worker
+            .child
+            .process_identity()
+            .map_err(SupervisorError::Wait)?;
         if identity.pid != worker.child.id()
             || !identity
                 .executable_sha256
@@ -2131,9 +2498,9 @@ impl WorkerSupervisor {
         id: &str,
         manager: &mut crate::worker_uds::WorkerUdsEndpointManager,
     ) -> Result<WorkerStatus, SupervisorError> {
-        let status = self.stop(id)?;
+        // Fence the telemetry endpoint before requesting process shutdown.
         manager.deactivate(id);
-        Ok(status)
+        self.stop(id)
     }
 
     /// Restart an exited Worker only after removing the previous process endpoint.
@@ -2153,9 +2520,9 @@ impl WorkerSupervisor {
         &mut self,
         manager: &mut crate::worker_uds::WorkerUdsEndpointManager,
     ) -> Vec<(String, Result<(), SupervisorError>)> {
-        let results = self.stop_all();
+        // Close admission for every Worker before beginning any STOP handshake.
         manager.deactivate_all();
-        results
+        self.stop_all()
     }
 
     /// Run the normal watchdog cycle and reconcile Windows Named Pipe
@@ -2934,6 +3301,23 @@ mod tests {
     }
 
     #[test]
+    fn bounded_reap_waits_for_delayed_exit_and_times_out() {
+        let mut observations = 0usize;
+        let result = WorkerSupervisor::wait_for_process_exit(Duration::from_millis(100), || {
+            observations += 1;
+            Ok(observations >= 3)
+        });
+        assert!(result.is_ok());
+        assert_eq!(observations, 3);
+
+        let started = Instant::now();
+        let result =
+            WorkerSupervisor::wait_for_process_exit(Duration::from_millis(25), || Ok(false));
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
     fn starts_and_stops_child_process() {
         let mut supervisor = WorkerSupervisor::new();
         let status = supervisor.start(fixture_spec("fixture", true)).unwrap();
@@ -3480,6 +3864,14 @@ mod tests {
             supervisor.workers["staged-startup"].startup_phase,
             StartupPhase::Complete
         );
-        supervisor.stop("staged-startup").unwrap();
+        // This fixture uses /bin/sleep rather than a STOP v1 protocol peer;
+        // keep this startup-state test scoped to startup and use the explicit
+        // STOP v1 integration test for graceful production shutdown.
+        supervisor
+            .workers
+            .get_mut("staged-startup")
+            .unwrap()
+            .stop()
+            .unwrap();
     }
 }

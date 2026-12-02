@@ -384,7 +384,10 @@ fn serve_one_request(
         None => return Ok(()),
     };
     let client_sid = impersonated_client_sid(pipe).map_err(|_| {
-        io::Error::new(io::ErrorKind::PermissionDenied, "Station Control client token unavailable")
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station Control client token unavailable",
+        )
     })?;
     if !allowed_client_sids
         .iter()
@@ -403,28 +406,33 @@ fn serve_one_request(
             "Station Control request deadline exceeded",
         ));
     }
-    let (_, response) = client.submit_frame(frame, remaining).map_err(|error| {
-        match error {
+    let (_, response) = client
+        .submit_frame(frame, remaining)
+        .map_err(|error| match error {
             crate::station_control_service::StationControlServiceError::InvalidFrame => {
                 io::Error::new(io::ErrorKind::InvalidData, "invalid AVCS control frame")
             }
             crate::station_control_service::StationControlServiceError::QueueFull => {
-                io::Error::new(io::ErrorKind::WouldBlock, "Station Runtime control queue full")
+                io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "Station Runtime control queue full",
+                )
             }
-            crate::station_control_service::StationControlServiceError::Stopped => {
-                io::Error::new(io::ErrorKind::BrokenPipe, "Station Runtime control owner stopped")
-            }
-            crate::station_control_service::StationControlServiceError::Timeout => {
-                io::Error::new(io::ErrorKind::TimedOut, "Station Runtime control request timed out")
-            }
+            crate::station_control_service::StationControlServiceError::Stopped => io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "Station Runtime control owner stopped",
+            ),
+            crate::station_control_service::StationControlServiceError::Timeout => io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Station Runtime control request timed out",
+            ),
             crate::station_control_service::StationControlServiceError::Runtime(_) => {
                 io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "Station Runtime rejected AVCS frame",
                 )
             }
-        }
-    })?;
+        })?;
 
     let mut io = PipeDeadlineIo {
         pipe,
@@ -703,9 +711,7 @@ mod tests {
     use super::*;
     use crate::control_protocol::{ControlEnvelope, ControlMessageType};
     use crate::session_auth::{derive_session_key, SessionContext};
-    use crate::station_control_service::{
-        StationMonotonicClock, StationRuntimeControlService,
-    };
+    use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
     use crate::station_runtime::StationRuntime;
     use std::fs::File;
 
@@ -814,11 +820,8 @@ mod tests {
             .register_control_session_key(key, &context, [0x55; 32])
             .unwrap();
         runtime.start().unwrap();
-        let service = StationRuntimeControlService::start(
-            runtime,
-            StationMonotonicClock::new(),
-        )
-        .unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
 
         let client = service.client();
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -848,12 +851,7 @@ mod tests {
         .unwrap();
         write_control_stream_frame(&mut pipe, &frame).unwrap();
         let reply = read_control_stream_frame(&mut pipe).unwrap().unwrap();
-        let decoded = ControlEnvelope::decode_authenticated(
-            &reply,
-            &verification_key,
-            0,
-        )
-        .unwrap();
+        let decoded = ControlEnvelope::decode_authenticated(&reply, &verification_key, 0).unwrap();
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
         assert_eq!(decoded.correlation_id, [0x31; 16]);
 
@@ -887,11 +885,8 @@ mod tests {
             .register_control_session_key(key, &context, [0x55; 32])
             .unwrap();
         runtime.start().unwrap();
-        let service = StationRuntimeControlService::start(
-            runtime,
-            StationMonotonicClock::new(),
-        )
-        .unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
         let client = service.client();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);

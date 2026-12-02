@@ -45,6 +45,9 @@ fn main() -> io::Result<()> {
     let mut input = stdin.lock();
     let mut output = stdout.lock();
     let mut outbound_sequence = 0u64;
+    let args = std::env::args().collect::<Vec<_>>();
+    let delay_exit = args.iter().any(|arg| arg == "--delay-exit-75ms");
+    let duplicate_stop_ack = args.iter().any(|arg| arg == "--duplicate-stop-ack");
 
     while let Some(frame) = read_frame(&mut input)? {
         let request: Value = serde_json::from_slice(&frame)
@@ -71,14 +74,35 @@ fn main() -> io::Result<()> {
                 "heartbeat_version":1,
                 "nonce":request.get("payload").and_then(|v|v.get("nonce")).and_then(Value::as_str).unwrap_or("")
             }),
-            "stop" => json!({"state":"STOPPED"}),
+            "stop"
+                if request["payload"]["stop_version"].as_u64() == Some(1)
+                    && request["payload"]["lifecycle_attempt_id"]
+                        .as_str()
+                        .is_some() =>
+            {
+                json!({
+                    "stop_version":1,
+                    "lifecycle_attempt_id":request["payload"]["lifecycle_attempt_id"]
+                })
+            }
+            "stop" => json!({"code":"invalid_stop"}),
             "shutdown" => json!({}),
             _ => json!({"code":"unsupported_operation"}),
         };
         let kind = match operation {
             "initialize" => "ready",
             "configure" => "configured",
-            "start" | "stop" => "status",
+            "start" => "status",
+            "stop"
+                if payload.get("stop_version").and_then(Value::as_u64) == Some(1)
+                    && payload
+                        .get("lifecycle_attempt_id")
+                        .and_then(Value::as_str)
+                        .is_some() =>
+            {
+                "stop_ack"
+            }
+            "stop" => "error",
             "heartbeat" => "heartbeat_ack",
             "shutdown" => "shutdown_ack",
             _ => "error",
@@ -101,9 +125,23 @@ fn main() -> io::Result<()> {
             "payload":payload
         });
         write_frame(&mut output, &response)?;
+        if operation == "stop" && kind == "stop_ack" && duplicate_stop_ack {
+            // Deliberately send the duplicate after the first ACK has already
+            // reached the Supervisor; its post-ACK drain must remain active.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let mut duplicate = response.clone();
+            outbound_sequence += 1;
+            duplicate["message_id"] =
+                json!(format!("00000000-0000-4000-8000-{outbound_sequence:012x}"));
+            duplicate["sequence"] = json!(outbound_sequence);
+            write_frame(&mut output, &duplicate)?;
+        }
         if operation == "shutdown" {
             break;
         }
+    }
+    if delay_exit {
+        std::thread::sleep(std::time::Duration::from_millis(75));
     }
     Ok(())
 }
