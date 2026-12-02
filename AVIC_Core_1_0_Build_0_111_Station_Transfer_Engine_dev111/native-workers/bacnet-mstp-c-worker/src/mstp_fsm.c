@@ -66,8 +66,7 @@ bool avic_mstp_fsm_step(
     if (i->received_valid_frame &&
         (i->received_invalid_frame ||
          (unsigned)i->frame_type > (unsigned)AVIC_MSTP_FSM_REPLY_POSTPONED ||
-         i->source_address > 127u ||
-         (i->destination_address > 127u && i->destination_address != 255u)))
+         i->source_address == 255u))
         return false;
     if (i->queued_frame_available &&
         ((unsigned)i->queued_frame_type > (unsigned)AVIC_MSTP_FSM_REPLY_POSTPONED ||
@@ -83,7 +82,7 @@ bool avic_mstp_fsm_step(
           (i->queued_frame_expects_reply ||
            i->queued_frame_type != AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY)) ||
          (!i->queued_frame_is_broadcast &&
-          i->queued_destination_address > 127u)))
+          i->queued_destination_address == 255u)))
         return false;
 
     o->previous_state = f->state;
