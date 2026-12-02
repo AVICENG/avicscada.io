@@ -73,10 +73,16 @@ Worker не может сам назначить себе другую стан�
 4. Supervisor отправляет `initialize` и безопасную конфигурацию без секретов.
 5. Worker подтверждает `initialized`; затем Supervisor может отправить `configure` и `start`.
 6. Worker отправляет `status`, `diagnostics`, `sample`, `device_discovered`, `point_discovered` или `fault` события.
-7. При остановке Supervisor отправляет `stop`, ждёт ограниченный grace period, затем завершает процесс согласно политике. Worker должен закрыть сокеты и прекратить новые операции.
-8. При рестарте увеличивается generation. События старой generation всегда отклоняются.
+7. При остановке используется **STOP v1**, а не неформальный `shutdown`:
+   - Supervisor отправляет envelope `kind="stop"` с уникальным `message_id`, точным Worker scope и текущим Generation; payload содержит ровно `stop_version=1` и UUID `lifecycle_attempt_id`.
+   - Worker немедленно прекращает admission новых protocol operations, отменяет/завершает активные операции по protocol policy, закрывает field transports и отправляет ровно один `stop_ack`.
+   - ACK обязан иметь тот же scope и Generation, `correlation_id = STOP request.message_id`, payload ровно `stop_version=1` и тот же `lifecycle_attempt_id`. Любые дополнительные поля, stale Generation, другой scope, correlation или attempt отвергаются.
+   - После отправки ACK Worker не отправляет новых IPC frames и ожидает закрытия Supervisor stdin (EOF), затем завершает процесс. ACK **не является** доказательством завершения процесса.
+   - Supervisor проверяет OS process identity до и после ACK, закрывает stdin, продолжает drain stdout до EOF, отвергает любой trailing/duplicate frame, затем ожидает фактический process exit по bounded monotonic deadline.
+   - Потерянный/неверный ACK, выход до ACK, trailing frame, timeout EOF/reap или ошибка process identity приводят к Quarantined + OS containment cleanup. Restart запрещён до fencing и очистки старого process tree.
+8. При рестарте увеличивается Generation. События старой Generation всегда отклоняются.
 
-Минимальные команды: `initialize`, `configure`, `start`, `stop`, `shutdown`, `discover`, `read`, `get_status`, `get_diagnostics`, `cancel`. `write` не входит в v1 operational profile и не должен приниматься worker по умолчанию.
+Минимальные команды: `initialize`, `configure`, `start`, `stop` (STOP v1), `discover`, `read`, `get_status`, `get_diagnostics`, `cancel`. `shutdown` остаётся только transitional legacy command и не заменяет STOP v1. `write` не входит в v1 operational profile и не должен приниматься worker по умолчанию.
 
 ## 6. Событие измерения
 
