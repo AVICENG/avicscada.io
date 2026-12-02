@@ -165,7 +165,7 @@ impl HostGenerationLedger {
             ledger.file.sync_all().map_err(|e| ioerr("sync_torn_tail_repair", e))?;
             bytes.truncate(last);
         }
-        let mut lines = bytes.split_terminator(|b| *b == b'\\n');
+        let mut lines = bytes.split_terminator(|b| *b == b'\n');
         let header = lines.next().ok_or(GenerationLedgerError::CorruptRecord)?;
         let header_value: serde_json::Value = serde_json::from_slice(header)
             .map_err(|_| GenerationLedgerError::CorruptRecord)?;
