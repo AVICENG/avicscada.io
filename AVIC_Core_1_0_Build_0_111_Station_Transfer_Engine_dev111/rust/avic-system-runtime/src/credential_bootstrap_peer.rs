@@ -36,7 +36,6 @@ pub struct LinuxPeerIdentity {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BootstrapApplyReceipt {
     pub peer: LinuxPeerIdentity,
     pub transaction_id: [u8; 16],
