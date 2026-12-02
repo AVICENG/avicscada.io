@@ -41,7 +41,7 @@ typedef struct {
     uint64_t generation;
     uint64_t incoming_sequence;
     uint64_t outgoing_sequence;
-    int initialized, supervisor_handshake, configured, started;
+    int initialized, supervisor_handshake, configured, started, stopping;
     char protocol[32];
     char host[256];
     char serial_port[256];
@@ -475,6 +475,8 @@ static int process(worker_t *w, json_t *request, int *exit_after) {
         if (strcmp(kind, "initialize") != 0 || !same_scope(w, request)) return 0;
         w->initialized = 1;
     } else if (!check_scope(w, request)) return 0;
+    /* STOP is a terminal admission fence: no command may run after its ACK. */
+    if (w->stopping) return 0;
     /* Reject replayed/out-of-order commands before touching the protocol stack. */
     if ((uint64_t)sequence <= w->incoming_sequence) return 0;
     w->incoming_sequence = (uint64_t)sequence;
@@ -592,6 +594,7 @@ configure_done:
         } else {
             w->started = 0;
             close_modbus(w);
+            w->stopping = 1;
             response_kind = "stop_ack";
             response_payload = json_pack("{s:i,s:s}", "stop_version", 1,
                                           "lifecycle_attempt_id", attempt_id);
