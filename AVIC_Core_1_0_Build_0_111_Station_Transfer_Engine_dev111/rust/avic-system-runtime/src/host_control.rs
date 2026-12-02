@@ -415,7 +415,8 @@ impl HostControlRequest {
                                 },
                                 "worker_id": registration.worker_id,
                                 "artifact_generation": registration.artifact_generation,
-                                "runtime_generation": "allocated_by_supervisor_on_start"
+                                "runtime_generation": null,
+                                "runtime_generation_authority": "rust_supervisor_on_start"
                             }))
                             .map_err(|_| "driver_instance_registration_rejected"),
                     }
