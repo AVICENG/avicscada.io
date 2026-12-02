@@ -37,7 +37,7 @@ typedef struct {
     char installation_id[129], project_id[129], station_id[129];
     char driver_instance_id[129], worker_id[37];
     uint64_t generation, incoming_sequence, outgoing_sequence;
-    int initialized, supervisor_handshake, configured, started;
+    int initialized, supervisor_handshake, configured, started, stopping;
     char host[64];
     unsigned port, local_port, device_instance, timeout_ms;
 } worker_t;
@@ -299,6 +299,7 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
        !intval(r,"sequence",&seq)||seq<=0||!json_is_object(p)||!uuid_ok(strval(r,"message_id")))return 0;
     if(!w->initialized){if(strcmp(kind,"initialize")||!same_scope(w,r))return 0;w->initialized=1;}
     else if(!scope_ok(w,r))return 0;
+    if (w->stopping) return 0;
     if ((uint64_t)seq <= w->incoming_sequence) return 0;
     w->incoming_sequence = (uint64_t)seq;
     const char *out_kind="error";json_t *out=NULL;
@@ -349,7 +350,20 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read(w,p,&out_kind);
-    } else if(!strcmp(kind,"stop")){if(w->started)stop_stack(w);w->started=0;out_kind="status";out=json_pack("{s:s,s:b}","state","STOPPED","write_supported",0);}
+    } else if(!strcmp(kind,"stop")){
+        json_t *stop_version=json_object_get(p,"stop_version");
+        const char *attempt_id=strval(p,"lifecycle_attempt_id");
+        if(json_object_size(p)!=2||!json_is_integer(stop_version)||
+           json_integer_value(stop_version)!=1||!uuid_ok(attempt_id)){
+            out=error_payload("INVALID_STOP","STOP v1 requires exactly stop_version=1 and a UUID lifecycle_attempt_id");
+        }else{
+            if(w->started)stop_stack(w);
+            w->started=0;
+            w->stopping=1;
+            out_kind="stop_ack";
+            out=json_pack("{s:i,s:s}","stop_version",1,"lifecycle_attempt_id",attempt_id);
+        }
+    }
     else if(!strcmp(kind,"get_status")){out_kind="status";out=json_pack("{s:s,s:b,s:b}","state",w->started?"RUNNING":"STOPPED","configured",w->configured,"write_supported",0);}
     else if(!strcmp(kind,"shutdown")){if(w->started)stop_stack(w);w->started=0;*exit_after=1;out_kind="status";out=json_pack("{s:s,s:b}","state","STOPPED","shutdown",1);}
     else if(!strcmp(kind,"write")||!strcmp(kind,"write_point"))out=error_payload("WRITE_DISABLED","BACnet C Worker v1 is read-only");
