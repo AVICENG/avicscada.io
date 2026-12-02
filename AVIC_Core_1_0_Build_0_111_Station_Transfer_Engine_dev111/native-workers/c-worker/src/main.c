@@ -595,7 +595,8 @@ configure_done:
             response_kind = "stop_ack";
             response_payload = json_pack("{s:i,s:s}", "stop_version", 1,
                                           "lifecycle_attempt_id", attempt_id);
-            *exit_after = 1;
+            /* Keep the process alive until Supervisor closes stdin after
+             * validating ACK and OS process identity. EOF completes the stop. */
         }
     } else if (strcmp(kind, "get_status") == 0) {
         response_kind = "status";
