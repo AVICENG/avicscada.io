@@ -148,11 +148,19 @@ def main() -> int:
             assert invalid["payload"].get("code") == "INVALID_DISCOVERY", (marker, invalid)
             print(f"discovery_{marker}_rejected=passed")
 
+        discovery_started = time.monotonic_ns()
         discovered = exchange(worker_process, scope, 10, "discover", {
             "low_device_instance": 123, "high_device_instance": 123,
             "timeout_ms": 1500, "max_devices": 16,
         })
+        discovery_wall_ms = (time.monotonic_ns() - discovery_started) // 1_000_000
         assert discovered["kind"] == "discover_result", discovered
+        worker_elapsed_ms = discovered["payload"]["elapsed_ms"]
+        assert 1300 <= worker_elapsed_ms <= 2200, discovered
+        assert abs(worker_elapsed_ms - discovery_wall_ms) <= 250, {
+            "worker_elapsed_ms": worker_elapsed_ms,
+            "discovery_wall_ms": discovery_wall_ms,
+        }
         assert discovered["payload"]["complete"] is True, discovered
         devices = discovered["payload"]["devices"]
         assert any(item["device_instance"] == 123 for item in devices), discovered
@@ -160,6 +168,7 @@ def main() -> int:
         assert all(item["vendor_id"] >= 0 and item["max_apdu"] > 0 for item in devices)
         print("actual_c_worker_who_is_iam_discovery=passed")
         print(f"discovered_device_count={len(devices)}")
+        print(f"discovery_elapsed_ms={worker_elapsed_ms} wall_elapsed_ms={discovery_wall_ms}")
 
         rejected = exchange(worker_process, scope, 11, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
