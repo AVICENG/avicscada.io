@@ -36,3 +36,7 @@
 C-only остаётся обязательным. C Worker не открывает COM/TTY самостоятельно: реальное владение последовательным портом должно быть передано через Rust Serial Lease. Rust Supervisor остаётся единственным владельцем process lifecycle. Worker entrypoint остаётся fail-closed и не объявляется operational.
 
 Статус BACnet MS/TP: FSM/codec/test foundations IMPLEMENTED; exact-head build TESTED — pending; UART/RS-485 + Serial Lease + Runtime ingress — NOT IMPLEMENTED; production ACCEPTANCE — NO.
+
+## PR review gate
+
+PR #143 body updated with the mandatory architecture review sections and explicit SPECIFIED / IMPLEMENTED / TESTED / ACCEPTED separation. The workflow definition is present in the PR branch; GitHub will only execute a newly introduced workflow after it is available on the base branch. Therefore no run is claimed for the new BACnet MS/TP CI workflow at this point.
