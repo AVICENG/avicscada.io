@@ -35,6 +35,20 @@
 #define MAX_FRAME (1024u * 1024u)
 #define MAX_VALUE_BYTES 1024u
 
+/* Protocol deadlines use a monotonic clock, never loop-count estimates or wall time. */
+static int monotonic_milliseconds(uint64_t *value) {
+    if (!value) return 0;
+#ifdef _WIN32
+    *value = (uint64_t)GetTickCount64();
+    return 1;
+#else
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+    *value = (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
+    return 1;
+#endif
+}
+
 typedef struct {
     char installation_id[129], project_id[129], station_id[129];
     char driver_instance_id[129], worker_id[37];
@@ -352,21 +366,46 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
     discovery_overflow = 0;
     Send_WhoIs((int32_t)low, (int32_t)high);
 
+    uint64_t start_ms = 0, previous_ms = 0, now_ms = 0;
+    uint64_t maintenance_ms = 0;
     unsigned elapsed_ms = 0;
-    unsigned maintenance_ms = 0;
-    while (elapsed_ms < (unsigned)timeout && !discovery_overflow) {
+    if (!monotonic_milliseconds(&start_ms)) {
+        *kind = "discover_error";
+        return error_payload("MONOTONIC_CLOCK_FAILED", "Unable to read monotonic clock");
+    }
+    previous_ms = start_ms;
+    while (!discovery_overflow) {
+        if (!monotonic_milliseconds(&now_ms) || now_ms < start_ms || now_ms < previous_ms) {
+            *kind = "discover_error";
+            return error_payload("MONOTONIC_CLOCK_FAILED", "Monotonic clock became unavailable or moved backwards");
+        }
+        uint64_t elapsed = now_ms - start_ms;
+        if (elapsed >= (uint64_t)timeout) break;
+        uint64_t remaining = (uint64_t)timeout - elapsed;
+        uint16_t receive_timeout = (uint16_t)(remaining < 100u ? remaining : 100u);
         BACNET_ADDRESS source = {0};
         uint8_t rx[MAX_MPDU] = {0};
-        uint16_t n = datalink_receive(&source, rx, MAX_MPDU, 100u);
+        uint16_t n = datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
         if (n > 0) npdu_handler(&source, rx, n);
-        tsm_timer_milliseconds(100u);
-        elapsed_ms += 100u;
-        maintenance_ms += 100u;
-        if (maintenance_ms >= 1000u) {
-            datalink_maintenance_timer((uint16_t)(maintenance_ms / 1000u));
-            maintenance_ms %= 1000u;
+        if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+            *kind = "discover_error";
+            return error_payload("MONOTONIC_CLOCK_FAILED", "Monotonic clock became unavailable or moved backwards");
         }
+        uint64_t delta_ms = now_ms - previous_ms;
+        tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+        maintenance_ms += delta_ms;
+        while (maintenance_ms >= 1000u) {
+            datalink_maintenance_timer(1u);
+            maintenance_ms -= 1000u;
+        }
+        previous_ms = now_ms;
     }
+    if (!monotonic_milliseconds(&now_ms) || now_ms < start_ms) {
+        *kind = "discover_error";
+        return error_payload("MONOTONIC_CLOCK_FAILED", "Monotonic clock became unavailable or moved backwards");
+    }
+    uint64_t total_elapsed = now_ms - start_ms;
+    elapsed_ms = (unsigned)(total_elapsed > (uint64_t)UINT_MAX ? UINT_MAX : total_elapsed);
 
     json_t *devices = json_array();
     if (!devices) { *kind = "discover_error"; return error_payload("OUT_OF_MEMORY", "Unable to allocate discovery result"); }
@@ -423,19 +462,38 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
     read_invoke_id=Send_Read_Property_Request(w->device_instance,(BACNET_OBJECT_TYPE)obj,
         (uint32_t)inst,(BACNET_PROPERTY_ID)prop,BACNET_ARRAY_ALL);
     if(!read_invoke_id){*kind="read_error";return error_payload("SEND_FAILED","BACnet stack could not allocate or send ReadProperty");}
-    unsigned waits=(unsigned)((timeout+99)/100);
-    unsigned maintenance_ms=0;
-    for(unsigned i=0;i<waits&&read_state==0;i++){
-        BACNET_ADDRESS source={0};uint8_t rx[MAX_MPDU]={0};
-        uint16_t n=datalink_receive(&source,rx,MAX_MPDU,100u);
-        if(n>0)npdu_handler(&source,rx,n);
-        tsm_timer_milliseconds(100u);
-        maintenance_ms += 100u;
-        if (maintenance_ms >= 1000u) {
-            datalink_maintenance_timer((uint16_t)(maintenance_ms / 1000u));
-            maintenance_ms %= 1000u;
+    uint64_t start_ms = 0, previous_ms = 0, now_ms = 0;
+    uint64_t maintenance_ms = 0;
+    if (!monotonic_milliseconds(&start_ms)) {
+        read_state = -6;
+    } else {
+        previous_ms = start_ms;
+        while (read_state == 0) {
+            if (!monotonic_milliseconds(&now_ms) || now_ms < start_ms || now_ms < previous_ms) {
+                read_state = -6;
+                break;
+            }
+            uint64_t elapsed = now_ms - start_ms;
+            if (elapsed >= (uint64_t)timeout) break;
+            uint64_t remaining = (uint64_t)timeout - elapsed;
+            uint16_t receive_timeout = (uint16_t)(remaining < 100u ? remaining : 100u);
+            BACNET_ADDRESS source={0};uint8_t rx[MAX_MPDU]={0};
+            uint16_t n=datalink_receive(&source,rx,MAX_MPDU,receive_timeout);
+            if(n>0)npdu_handler(&source,rx,n);
+            if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+                read_state = -6;
+                break;
+            }
+            uint64_t delta_ms = now_ms - previous_ms;
+            tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+            maintenance_ms += delta_ms;
+            while (maintenance_ms >= 1000u) {
+                datalink_maintenance_timer(1u);
+                maintenance_ms -= 1000u;
+            }
+            previous_ms = now_ms;
+            if(tsm_invoke_id_failed(read_invoke_id)&&read_state==0)read_state=-5;
         }
-        if(tsm_invoke_id_failed(read_invoke_id)&&read_state==0)read_state=-5;
     }
     if(read_state==1){
         json_t *decoded = avic_bacnet_decode_application_value(read_data, read_data_length);
@@ -460,6 +518,7 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
     if(read_state==-2)return json_pack("{s:s,s:i,s:i}","code","BACNET_ERROR","error_class",(int)read_error_class,"error_code",(int)read_error_code);
     if(read_state==-3)return json_pack("{s:s,s:i}","code","BACNET_ABORT","abort_reason",(int)read_abort_reason);
     if(read_state==-4)return json_pack("{s:s,s:i}","code","BACNET_REJECT","reject_reason",(int)read_reject_reason);
+    if(read_state==-6)return error_payload("MONOTONIC_CLOCK_FAILED","Unable to maintain a monotonic ReadProperty deadline");
     if(read_state==-5)return error_payload("BACNET_TSM_TIMEOUT","BACnet transaction timed out in TSM");
     return error_payload("BACNET_TIMEOUT_OR_MALFORMED_ACK","No valid ReadProperty ACK before deadline");
 }
