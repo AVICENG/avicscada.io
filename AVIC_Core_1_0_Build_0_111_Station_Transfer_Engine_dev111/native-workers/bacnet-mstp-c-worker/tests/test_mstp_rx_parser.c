@@ -121,6 +121,24 @@ int main(void)
             result.last_length == AVIC_MSTP_MAX_DATA_LENGTH &&
             memcmp(result.last_data, maximum_payload, sizeof(maximum_payload)) == 0)) return 1;
 
+    /* Inter-octet timeout aborts only the incomplete candidate. */
+    length = encode_data(wire, payload, (uint16_t)sizeof(payload));
+    memset(&result, 0, sizeof(result));
+    avic_mstp_rx_parser_init(&parser);
+    if (!check("partial_frame_before_inter_octet_timeout",
+            avic_mstp_rx_parser_feed(&parser, wire, 5u, on_frame, &result) == 0u &&
+            parser.bytes_used == 5u)) return 1;
+    avic_mstp_rx_parser_abort_partial(&parser);
+    if (!check("inter_octet_timeout_discards_partial",
+            parser.bytes_used == 0u &&
+            parser.state == AVIC_MSTP_RX_SEEK_PREAMBLE_FIRST &&
+            parser.malformed_frames == 1u)) return 1;
+    if (!check("valid_frame_after_timeout",
+            avic_mstp_rx_parser_feed(&parser, wire, length, on_frame, &result) == 1u &&
+            result.count == 1u)) return 1;
+    avic_mstp_rx_parser_abort_partial(&parser);
+    if (!check("timeout_when_idle_is_noop", parser.malformed_frames == 1u)) return 1;
+
     if (!check("null_input_is_rejected_safely",
             avic_mstp_rx_parser_feed(&parser, NULL, 1u, on_frame, &result) == 0u)) return 1;
     puts("bacnet_mstp_rx_parser_tests=passed");

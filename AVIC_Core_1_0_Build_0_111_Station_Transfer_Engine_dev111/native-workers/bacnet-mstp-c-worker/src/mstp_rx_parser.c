@@ -16,6 +16,16 @@ void avic_mstp_rx_parser_init(avic_mstp_rx_parser *parser)
     parser->state = AVIC_MSTP_RX_SEEK_PREAMBLE_FIRST;
 }
 
+void avic_mstp_rx_parser_abort_partial(avic_mstp_rx_parser *parser)
+{
+    if (!parser) return;
+    if (parser->state != AVIC_MSTP_RX_SEEK_PREAMBLE_FIRST ||
+        parser->bytes_used != 0u) {
+        ++parser->malformed_frames;
+    }
+    reset_candidate(parser);
+}
+
 static void accept_complete_frame(avic_mstp_rx_parser *parser,
                                   avic_mstp_frame_callback callback,
                                   void *context,

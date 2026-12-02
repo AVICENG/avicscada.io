@@ -30,6 +30,9 @@ typedef struct avic_mstp_rx_parser {
 
 void avic_mstp_rx_parser_init(avic_mstp_rx_parser *parser);
 
+/* Abort an incomplete candidate after the serial inter-octet timeout. */
+void avic_mstp_rx_parser_abort_partial(avic_mstp_rx_parser *parser);
+
 /* Incrementally consumes a serial byte stream; no allocation and bounded memory. */
 size_t avic_mstp_rx_parser_feed(
     avic_mstp_rx_parser *parser,
