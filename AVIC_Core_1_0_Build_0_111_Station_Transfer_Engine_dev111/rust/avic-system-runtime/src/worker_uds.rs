@@ -976,7 +976,9 @@ mod tests {
                 test_complete_evidence(),
             )
             .unwrap();
-            hub.register_worker(approval, "trusted:bacnet-site-a")
+            hub.register_worker_with_point_allowlist(
+                approval, "trusted:bacnet-site-a", vec!["ahu.supply_temp".to_owned()],
+            )
                 .unwrap();
             hub
         };
