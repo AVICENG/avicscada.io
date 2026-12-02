@@ -177,3 +177,29 @@ Host самостоятельно формирует `WorkerSpec` из immutable
 - Windows/Linux exact-head CI, runtime Host integration, serial lease и hardware acceptance остаются обязательными отдельными gates.
 
 **Статус DEV404:** IMPLEMENTED (trusted profile registry + schema binding) / NOT TESTED ON EXACT HEAD YET / NOT ACCEPTED. PR #124 остаётся Draft.
+
+
+## DEV405 — Host-side PreparedWorkerInstance и разделение Generation
+
+**Базовый HEAD:** `212be0324c307c45b8704f9ea30216646e829506`  
+**Изменение кода:** `9136cb8164e41dc819d1858da0692e98b4fbabd0`.
+
+### Реализовано в исходниках
+
+- Добавлен `WorkerRegistry::prepare_instance`: descriptor разрешается только через загруженный trusted `WorkerProfile`; неизвестный профиль отклоняется.
+- Host клонирует launch template и сохраняет неизменными executable path, SHA-256, args, capabilities, package identity и restart policy.
+- Из descriptor Host формирует новый installation/project/station/driver-instance scope и согласованный новый внутренний Worker UUID в `WorkerSpec.id`, `WorkerScope.worker_id` и `WorkerIdentity.worker_id`.
+- Конфигурация экземпляра передаётся только после точной schema validation профиля.
+- В `PreparedWorkerInstance` отдельно сохраняется `artifact_generation`. Он не записывается в runtime Worker Generation: последняя по-прежнему выделяется только `WorkerSupervisor::start` из Supervisor Epoch и счётчика процесса.
+- UUID детерминирован для комбинации installation/project/station/driver-instance/artifact generation. Повтор одного descriptor даёт тот же ID; новая Artifact Generation даёт другой ID.
+- Добавлены тесты на сохранение доверенных launch-полей, согласованность scope/identity, стабильность ID, смену ID при новой Artifact Generation и отказ неизвестному профилю.
+
+### Что НЕ реализовано
+
+- `PreparedWorkerInstance` пока не регистрируется в таблице Supervisor и не запускается автоматически.
+- Нет durable instance table, idempotency key, stale-generation compare-and-swap и recovery semantics.
+- Host Control register/start/stop/unregister API не добавлен; текущий v2 остаётся static-worker API.
+- Не реализован Rust-owned Serial Lease; Python lifecycle/serial fallback не удалять.
+- Нельзя считать подготовленный WorkerSpec подтверждением запуска, READY, lease ownership или Data Plane admission.
+
+**Статус DEV405:** IMPLEMENTED (Host-side trusted preparation + Generation separation) / EXACT-HEAD CI PENDING / NOT ACCEPTED. PR #124 остаётся Draft.
