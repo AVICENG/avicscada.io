@@ -96,3 +96,10 @@ Source audit четырёх приоритетных C Workers показал, �
 - compiled-worker cross-transport regression заменена проверкой legacy shutdown rejection, живого процесса после rejection, точного STOP v1 correlation + attempt ID, ожидания stdin EOF и только затем exit 0.
 
 Тестовый сценарий выполняется для обоих executable профилей. Exact-head Linux/Windows UCRT64 build, ASan/UBSan и pytest jobs после DEV441 ещё не подтверждены. Не заявлять PASS до завершения CI.
+
+
+## DEV442 — удалён legacy exit-after lifecycle путь
+
+После DEV440/DEV441 удалены неиспользуемые параметры exit_after/quit и ветвления выхода по legacy shutdown из main loop обоих C Worker implementations. Теперь process exit происходит только при закрытии Supervisor-owned IPC stdin (EOF) либо при fail-closed IPC/transport error. Это устраняет оставшийся технический артефакт старого способа завершения и сохраняет STOP v1 ACK → stdin EOF → process exit.
+
+Статус: source обновлён и прочитан обратно; C compiler / pytest / Linux+Windows exact-head CI после DEV442 ещё не подтверждены.
