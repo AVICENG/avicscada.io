@@ -1120,15 +1120,13 @@ mod tests {
             Arc::new(RejectAll),
             SessionReplayGuard::new(16).unwrap(),
         );
-        let mut scope = provisioned_context();
         let provision = ProvisionedStationControlCredential::new(
             "key".into(),
-            scope.clone(),
+            provisioned_context(),
             [0x55; 32],
             vec![0x44; 32],
         )
         .unwrap();
-        scope.generation = 4;
         assert_eq!(
             admission
                 .replace_provisioned_credentials(vec![provision], 9)
