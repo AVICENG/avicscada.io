@@ -1,4 +1,4 @@
-# DEV451–455 — BACnet/IP ReadProperty → Worker Data Plane publisher и Runtime point allowlist
+# DEV451–456 — BACnet/IP ReadProperty → Worker Data Plane publisher и Runtime point allowlist
 
 Дата: 2026-12-02  
 Статус: C PATH IMPLEMENTED / HOST DESCRIPTOR HANDOFF NOT IMPLEMENTED / NOT TESTED
@@ -17,6 +17,7 @@
 - UDS и Windows Named Pipe endpoint manager registration API теперь требует передать allowlist при регистрации Worker. Legacy/local unbound enqueue не может быть опубликован в Station Runtime.
 - Rust regression tests покрывают отсутствие allowlist и попытку публикации point_id вне allowlist.
 - C и Rust point_id length limits выровнены на 128 байт; управляющие символы отклоняются.
+- DEV456: проверены диапазоны PID/UID/GID перед приведением к native types, чтобы не допустить signed overflow или truncation в peer identity descriptor.
 - CMake подключает publisher к BACnet Worker и регистрирует publisher CTest.
 
 ## Архитектурные границы и незакрытые задачи
@@ -33,7 +34,7 @@
 - IMPLEMENTED: C publisher, exact BACnet tuple lookup, frame encode/send/retry, ReadProperty hook, CMake wiring и тестовые исходники.
 - IMPLEMENTED: Rust ingress point allowlist gate and endpoint registration API requiring allowlist.
 - NOT IMPLEMENTED: Rust Host descriptor injection; Artifact compiler → C manifest + Runtime allowlist orchestration; poll scheduler; Status_Flags acquisition; discovery event path.
-- TESTED: только проверка исходников и регистрации CMake/CTest по GitHub. Локальный CMake configure/build/CTest и Rust tests не запускались. DEV451–455 tests только добавлены/обновлены в исходниках.
+- TESTED: только проверка исходников и регистрации CMake/CTest по GitHub. Локальный CMake configure/build/CTest и Rust tests не запускались. DEV451–456 tests только добавлены/обновлены в исходниках.
 - ACCEPTED: нет. End-to-end BACnet/IP telemetry не принимается как готовая или production-ready.
 
 ## Следующий этап
