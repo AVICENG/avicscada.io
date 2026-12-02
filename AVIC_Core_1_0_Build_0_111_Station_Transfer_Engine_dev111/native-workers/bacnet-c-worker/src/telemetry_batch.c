@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-#define AVIC_BACNET_POINT_ID_MAX 256u
+#define AVIC_BACNET_POINT_ID_MAX 128u
 
 static int valid_point_id(const char *point_id)
 {
