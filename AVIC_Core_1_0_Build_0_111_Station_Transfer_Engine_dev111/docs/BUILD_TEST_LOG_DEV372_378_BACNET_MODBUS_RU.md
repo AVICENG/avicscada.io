@@ -40,8 +40,8 @@ Windows UCRT64 job ещё выполнялся на момент записи. H
 - MS/TP CMake target теперь собирает отдельный pinned Steve Karg BACnet Stack commit `45f9831996f1a17504a790da91a4113f2974595c`.
 - Для MS/TP target: `BACDL_MSTP=ON`, `BACDL_BIP=OFF`; BIP worker остаётся с обратной конфигурацией.
 - Linux target использует POSIX `_DEFAULT_SOURCE` для upstream APIs `clock_gettime`, `clock_nanosleep`, `pthread_condattr_setclock`, `lstat/readlink`.
-- На HEAD `adfb05287e64f6b2669e6c086c56e26eab4eb9d9` Linux MS/TP CI прошёл: upstream stack собран, Worker target собран, CTest **1/1 passed**.
-- Windows MS/TP job ещё выполнялся на момент записи.
+- На HEAD `adfb05287e64f6b2669e6c086c56e26eab4eb9d9` MS/TP CI прошёл на **Windows и Linux**: upstream stack и Worker target собраны, CTest прошёл на обеих платформах; Linux CTest **1/1 passed**.
+- Это подтверждает кроссплатформенную сборку pinned stack и конфигурационный тест, но не реальный token passing, serial lifecycle или BACnet MS/TP обмен.
 
 Важно: этот CTest проверяет конфигурацию, а не физический MS/TP обмен. `main.c` пока остаётся NOT_READY entrypoint.
 
