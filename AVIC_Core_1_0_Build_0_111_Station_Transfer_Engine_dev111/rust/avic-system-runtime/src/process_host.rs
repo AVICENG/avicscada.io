@@ -765,15 +765,15 @@ fn windows_spawn(
                 }
             }
         }
-        return Err(error);
+        return Err(SpawnProcessError::before_process(error));
     }
 
-    let child_stdin = Owned::new(child_stdin)?;
-    let parent_stdin = Owned::new(parent_stdin)?;
-    let parent_stdout = Owned::new(parent_stdout)?;
-    let child_stdout = Owned::new(child_stdout)?;
-    let parent_stderr = Owned::new(parent_stderr)?;
-    let child_stderr = Owned::new(child_stderr)?;
+    let child_stdin = Owned::new(child_stdin).map_err(SpawnProcessError::before_process)?;
+    let parent_stdin = Owned::new(parent_stdin).map_err(SpawnProcessError::before_process)?;
+    let parent_stdout = Owned::new(parent_stdout).map_err(SpawnProcessError::before_process)?;
+    let child_stdout = Owned::new(child_stdout).map_err(SpawnProcessError::before_process)?;
+    let parent_stderr = Owned::new(parent_stderr).map_err(SpawnProcessError::before_process)?;
+    let child_stderr = Owned::new(child_stderr).map_err(SpawnProcessError::before_process)?;
 
     for handle in [parent_stdin.raw(), parent_stdout.raw(), parent_stderr.raw()] {
         if unsafe {
