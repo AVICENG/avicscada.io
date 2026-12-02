@@ -10,13 +10,13 @@
 
 Добавлен `rust/avic-system-runtime/src/credential_bootstrap_peer.rs` (Linux-only) и экспортирован из crate:
 
-- `SO_PEERCRED` извлекается до любого чтения payload; UID/GID сравниваются с точным allowlist.
+- `LinuxCredentialBootstrapListener::bind` создаёт отдельный UDS endpoint в Host-owned canonical directory; каталог переводится в проверенный режим 0710 для разрешённой группы, socket получает проверенные owner/group/mode 0660. Существующий socket path не удаляется и не переиспользуется; cleanup удаляет только тот inode, который создал этот listener.\n- `accept_attested_until` возвращает поток только после OS peer attestation; до этого listener не читает ни одного байта. `SO_PEERCRED` извлекается до любого чтения payload; UID/GID сравниваются с точным allowlist.
 - Используется `SO_PEERPIDFD` (Linux 6.5+), который привязывает pidfd к процессу, установившему именно это Unix socket соединение. Обычный `pidfd_open(SO_PEERCRED.pid)` намеренно не используется: PID мог бы быть переиспользован между двумя вызовами.
 - PID из fdinfo проверяется на соответствие SO_PEERCRED; процесс starttime из `/proc/<pid>/stat` читается до и после SHA-256 чтения открытого `/proc/<pid>/exe`; pidfd проверяется на живое состояние.
 - При отсутствии SO_PEERPIDFD или возможности проверить process identity функция завершает работу отказом. Никакого fallback на UID/GID-only admission нет.
 - Добавлены unit tests для парсинга starttime при пробелах/скобках в comm, malformed starttime, attestation текущего процесса, неправильного executable digest и нулевого allowlist digest.
 
-Ограничение: модуль пока не создаёт защищённый bootstrap listener, не декодирует provision payload и не вызывает атомарную замену credentials. Он не подключён к StationRuntimeNode/SecretStore и сам по себе не означает, что bootstrap endpoint готов к production. Linux kernels без SO_PEERPIDFD (в частности, до 6.5) пока не поддерживаются этим строгим путём.
+Ограничение: listener и peer attestation теперь реализованы как отдельный низкоуровневый transport primitive, но он пока не подключён к StationRuntimeNode/SecretStore, не декодирует provision payload и не вызывает атомарную замену credentials. Это не production-ready bootstrap lifecycle. Требуется отдельный bounded binary protocol + one-shot challenge/replay + atomic credential-set swap + SecretStore call-site + Windows equivalent + startup wiring. Linux kernels без SO_PEERPIDFD (в частности, до 6.5) пока не поддерживаются этим строгим путём.
 
 ## Решение
 
