@@ -1,0 +1,32 @@
+#ifndef AVIC_BACNET_TELEMETRY_PUBLISHER_H
+#define AVIC_BACNET_TELEMETRY_PUBLISHER_H
+
+#include <jansson.h>
+#include <stdint.h>
+
+typedef struct avic_bacnet_telemetry_publisher avic_bacnet_telemetry_publisher;
+
+/* Configure only from the authenticated Supervisor configure envelope.
+ * Returns 1 when configured, 0 when both optional fields are absent, -1 on
+ * malformed/partial/untrusted configuration. */
+int avic_bacnet_telemetry_publisher_configure(
+    avic_bacnet_telemetry_publisher **publisher,
+    json_t *worker_config,
+    const char *worker_id,
+    uint64_t generation);
+
+/* 1 = matching point was admitted by Runtime, 0 = no binding for this tuple,
+ * -1 = matched binding but delivery failed or configuration is unavailable. */
+int avic_bacnet_telemetry_publish_read(
+    avic_bacnet_telemetry_publisher *publisher,
+    uint32_t object_type,
+    uint32_t object_instance,
+    uint32_t property_id,
+    uint32_t array_index,
+    const json_t *typed_value,
+    uint32_t status_flags);
+
+void avic_bacnet_telemetry_publisher_destroy(
+    avic_bacnet_telemetry_publisher *publisher);
+
+#endif
