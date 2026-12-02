@@ -10,7 +10,10 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, RawFd};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
+use std::path::{Component, PathBuf};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LinuxPeerIdentity {
@@ -224,6 +227,191 @@ pub fn attest_unix_peer(
         process_start_ticks: start_after,
         executable_sha256: digest,
     })
+}
+
+
+struct BootstrapSocketIdentity {
+    device: u64,
+    inode: u64,
+    uid: u32,
+    gid: u32,
+}
+
+struct BootstrapSocketGuard {
+    path: PathBuf,
+    identity: BootstrapSocketIdentity,
+}
+
+impl Drop for BootstrapSocketGuard {
+    fn drop(&mut self) {
+        if let Ok(metadata) = std::fs::symlink_metadata(&self.path) {
+            if metadata.file_type().is_socket()
+                && metadata.dev() == self.identity.device
+                && metadata.ino() == self.identity.inode
+                && metadata.uid() == self.identity.uid
+                && metadata.gid() == self.identity.gid
+            {
+                let _ = std::fs::remove_file(&self.path);
+            }
+        }
+    }
+}
+
+/// A dedicated Linux bootstrap listener. It never reads from an accepted
+/// stream; callers receive a stream only after full OS peer attestation.
+pub struct LinuxCredentialBootstrapListener {
+    listener: UnixListener,
+    _socket_guard: BootstrapSocketGuard,
+    allowlist: LinuxPeerAllowlist,
+}
+
+impl LinuxCredentialBootstrapListener {
+    /// Bind under a dedicated Host-owned directory. A 0700 directory is
+    /// provisioned to 0710 for the authorized peer GID; an existing socket
+    /// path is never removed or adopted.
+    pub fn bind(
+        socket_path: PathBuf,
+        host_uid: u32,
+        allowlist: LinuxPeerAllowlist,
+    ) -> io::Result<Self> {
+        allowlist.validate()?;
+        if !socket_path.is_absolute()
+            || socket_path.components().any(|part| matches!(part, Component::ParentDir))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "bootstrap UDS path must be absolute without parent traversal",
+            ));
+        }
+        let parent = socket_path.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "bootstrap UDS parent is missing")
+        })?;
+        if std::fs::canonicalize(parent)?.as_path() != parent {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "bootstrap UDS parent must be canonical and must not traverse symlinks",
+            ));
+        }
+        let directory = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(parent)?;
+        let metadata = directory.metadata()?;
+        if !metadata.is_dir() || metadata.uid() != host_uid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "bootstrap UDS parent must be a real Host-owned directory",
+            ));
+        }
+        if metadata.mode() & 0o777 == 0o700 {
+            if unsafe { libc::fchown(directory.as_raw_fd(), host_uid, allowlist.gid) } != 0
+                || unsafe { libc::fchmod(directory.as_raw_fd(), 0o710) } != 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+        } else if metadata.mode() & 0o777 != 0o710 || metadata.gid() != allowlist.gid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "bootstrap UDS parent must be mode 0710 and grouped to the peer GID",
+            ));
+        }
+        let secured = directory.metadata()?;
+        if secured.uid() != host_uid
+            || secured.gid() != allowlist.gid
+            || secured.mode() & 0o777 != 0o710
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "bootstrap UDS parent failed owner/group/mode verification",
+            ));
+        }
+        match std::fs::symlink_metadata(&socket_path) {
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    "bootstrap UDS path already exists; stale cleanup is forbidden",
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+
+        let listener = UnixListener::bind(&socket_path)?;
+        let created = std::fs::symlink_metadata(&socket_path)?;
+        let mut guard = BootstrapSocketGuard {
+            path: socket_path.clone(),
+            identity: BootstrapSocketIdentity {
+                device: created.dev(),
+                inode: created.ino(),
+                uid: created.uid(),
+                gid: created.gid(),
+            },
+        };
+        if unsafe { libc::fchown(listener.as_raw_fd(), host_uid, allowlist.gid) } != 0
+            || unsafe { libc::fchmod(listener.as_raw_fd(), 0o660) } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let verified = std::fs::symlink_metadata(&socket_path)?;
+        if !verified.file_type().is_socket()
+            || verified.dev() != created.dev()
+            || verified.ino() != created.ino()
+            || verified.uid() != host_uid
+            || verified.gid() != allowlist.gid
+            || verified.mode() & 0o777 != 0o660
+        {
+            drop(guard);
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "bootstrap UDS socket identity or permissions failed verification",
+            ));
+        }
+        guard.identity = BootstrapSocketIdentity {
+            device: verified.dev(),
+            inode: verified.ino(),
+            uid: verified.uid(),
+            gid: verified.gid(),
+        };
+        listener.set_nonblocking(true)?;
+        Ok(Self {
+            listener,
+            _socket_guard: guard,
+            allowlist,
+        })
+    }
+
+    /// Accept one connection and attest its OS identity before returning it.
+    /// No bytes are read before this method succeeds.
+    pub fn accept_attested_until(
+        &self,
+        deadline: Instant,
+    ) -> io::Result<(UnixStream, LinuxPeerIdentity)> {
+        loop {
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "credential bootstrap accept deadline exceeded",
+                ));
+            }
+            match self.listener.accept() {
+                Ok((stream, _address)) => {
+                    let identity = attest_unix_peer(&stream, &self.allowlist)?;
+                    if Instant::now() >= deadline {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "credential bootstrap peer attestation deadline exceeded",
+                        ));
+                    }
+                    return Ok((stream, identity));
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+    }
 }
 
 #[cfg(test)]
