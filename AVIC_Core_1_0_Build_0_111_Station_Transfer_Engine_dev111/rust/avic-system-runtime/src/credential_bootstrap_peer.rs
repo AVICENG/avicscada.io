@@ -6,12 +6,17 @@
 
 #![cfg(target_os = "linux")]
 
+use crate::credential_bootstrap_protocol::{
+    decode_credential_bootstrap_batch, BootstrapChallenge, BootstrapExpectedScope,
+    MAX_BOOTSTRAP_FRAME_BYTES,
+};
+use crate::station_control_handshake::StationControlAdmission;
 use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::{Shutdown, UnixListener, UnixStream};
 use std::path::{Component, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -236,6 +241,116 @@ pub fn attest_unix_peer(
 }
 
 
+
+fn wait_fd_until(fd: RawFd, events: libc::c_short, deadline: Instant) -> io::Result<()> {
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "credential bootstrap I/O deadline exceeded",
+            ));
+        }
+        let timeout_ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+        let mut descriptor = libc::pollfd {
+            fd,
+            events,
+            revents: 0,
+        };
+        let result = unsafe { libc::poll(&mut descriptor, 1, timeout_ms) };
+        if result == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "credential bootstrap I/O deadline exceeded",
+            ));
+        }
+        if result < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        if descriptor.revents & events != 0 {
+            return Ok(());
+        }
+        if descriptor.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionAborted,
+                "credential bootstrap peer disconnected",
+            ));
+        }
+    }
+}
+
+fn read_exact_until(
+    stream: &mut UnixStream,
+    output: &mut [u8],
+    deadline: Instant,
+) -> io::Result<()> {
+    let mut offset = 0;
+    while offset < output.len() {
+        wait_fd_until(stream.as_raw_fd(), libc::POLLIN, deadline)?;
+        match stream.read(&mut output[offset..]) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "credential bootstrap peer closed the stream",
+                ));
+            }
+            Ok(count) => offset += count,
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock
+                    || error.kind() == io::ErrorKind::Interrupted =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn write_all_until(
+    stream: &mut UnixStream,
+    input: &[u8],
+    deadline: Instant,
+) -> io::Result<()> {
+    let mut offset = 0;
+    while offset < input.len() {
+        wait_fd_until(stream.as_raw_fd(), libc::POLLOUT, deadline)?;
+        match stream.write(&input[offset..]) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "credential bootstrap peer stopped accepting data",
+                ));
+            }
+            Ok(count) => offset += count,
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock
+                    || error.kind() == io::ErrorKind::Interrupted =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn write_length_prefixed_until(
+    stream: &mut UnixStream,
+    frame: &[u8],
+    deadline: Instant,
+) -> io::Result<()> {
+    let length = u32::try_from(frame.len()).map_err(|_| {
+        io::Error::new(io::ErrorKind::InvalidInput, "bootstrap frame is too large")
+    })?;
+    write_all_until(stream, &length.to_be_bytes(), deadline)?;
+    write_all_until(stream, frame, deadline)
+}
+
 struct BootstrapSocketIdentity {
     device: u64,
     inode: u64,
@@ -396,6 +511,49 @@ impl LinuxCredentialBootstrapListener {
         })
     }
 
+
+    /// Execute one complete protected bootstrap exchange on the already
+    /// attested local peer: challenge -> bounded frame -> decode/zeroize ->
+    /// one-shot admission -> ACK. Every I/O operation shares one absolute
+    /// deadline; the endpoint never reads payload before OS attestation.
+    pub fn serve_one_until(
+        &self,
+        deadline: Instant,
+        expected: &BootstrapExpectedScope,
+        admission: &StationControlAdmission,
+    ) -> io::Result<()> {
+        let (mut stream, _identity) = self.accept_attested_until(deadline)?;
+        stream.set_nonblocking(true)?;
+
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let ttl = remaining.min(Duration::from_secs(30));
+        let challenge = BootstrapChallenge::new(expected, ttl)?;
+        let challenge_frame = challenge.encode()?;
+        write_length_prefixed_until(&mut stream, &challenge_frame, deadline)?;
+
+        let mut length_bytes = [0u8; 4];
+        read_exact_until(&mut stream, &mut length_bytes, deadline)?;
+        let frame_length = u32::from_be_bytes(length_bytes) as usize;
+        if !(1..=MAX_BOOTSTRAP_FRAME_BYTES).contains(&frame_length) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "credential bootstrap frame length is outside bounds",
+            ));
+        }
+        let mut frame = vec![0u8; frame_length];
+        read_exact_until(&mut stream, &mut frame, deadline)?;
+        let batch = decode_credential_bootstrap_batch(&mut frame, expected)?;
+        challenge.apply_to_admission(batch, admission)?;
+
+        // ACK is sent only after the provider's atomic Generation/Epoch-fenced
+        // replacement completed. A missing ACK is an ambiguous transport
+        // outcome; callers must query the active Generation before retrying.
+        let acknowledgement = b"AVICBOK1";
+        write_length_prefixed_until(&mut stream, acknowledgement, deadline)?;
+        stream.shutdown(Shutdown::Both)?;
+        Ok(())
+    }
+
     /// Accept one connection and attest its OS identity before returning it.
     /// No bytes are read before this method succeeds.
     pub fn accept_attested_until(
@@ -411,14 +569,24 @@ impl LinuxCredentialBootstrapListener {
             }
             match self.listener.accept() {
                 Ok((stream, _address)) => {
-                    let identity = attest_unix_peer(&stream, &self.allowlist)?;
-                    if Instant::now() >= deadline {
-                        return Err(io::Error::new(
-                            io::ErrorKind::TimedOut,
-                            "credential bootstrap peer attestation deadline exceeded",
-                        ));
+                    match attest_unix_peer(&stream, &self.allowlist) {
+                        Ok(identity) => {
+                            if Instant::now() >= deadline {
+                                return Err(io::Error::new(
+                                    io::ErrorKind::TimedOut,
+                                    "credential bootstrap peer attestation deadline exceeded",
+                                ));
+                            }
+                            return Ok((stream, identity));
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                            // Reject this peer without reading any bytes and
+                            // continue until the absolute accept deadline.
+                            drop(stream);
+                            continue;
+                        }
+                        Err(error) => return Err(error),
                     }
-                    return Ok((stream, identity));
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(5));
