@@ -1,9 +1,10 @@
 //! DEV406 Host-owned DriverInstance table.
 //!
-//! The table is mutated only by the Host Control owner thread. It is deliberately
-//! in-memory in this stage: it does not claim crash recovery or durable replay
-//! protection. Persistence and recovery must be designed before registration is
-//! exposed to production Core clients.
+//! The table is mutated only by the Host Control owner thread. The durable helper
+//! methods commit generation/state changes through HostGenerationLedger before
+//! mutating this in-memory projection. The ledger does not persist full descriptors:
+//! recovery requires the trusted descriptor to be supplied and revalidated again.
+//! These helpers are not production registration until wired into the owner dispatcher.
 use crate::driver_instance::DriverInstanceDescriptor;
 use crate::host_generation_ledger::{HostGenerationLedger, LedgerInstanceKey, LedgerInstanceState, GenerationLedgerError};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
