@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-mstp-c-worker/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_mstp_c_worker_*.py'
       - '.github/workflows/bacnet-mstp-c-worker-ci.yml'
   push:
     branches:
@@ -21,9 +22,31 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config libjansson-dev uuid-dev
+      - name: Install Windows UCRT64 native dependencies
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-jansson
       - name: Configure
+        shell: bash
         run: cmake -S AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-mstp-c-worker -B build/bacnet-mstp -DBUILD_TESTING=ON
       - name: Build
+        shell: bash
         run: cmake --build build/bacnet-mstp --config Release --parallel
       - name: Test
+        shell: bash
         run: ctest --test-dir build/bacnet-mstp -C Release --output-on-failure
+      - name: Set up Python for IPC acceptance
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run MS/TP Worker IPC negative and STOP v1 acceptance
+        shell: bash
+        run: |
+          python AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_mstp_c_worker_ipc_negative_acceptance.py \
+            build/bacnet-mstp/avic-bacnet-mstp-c-worker${{ runner.os == 'Windows' && '.exe' || '' }}
