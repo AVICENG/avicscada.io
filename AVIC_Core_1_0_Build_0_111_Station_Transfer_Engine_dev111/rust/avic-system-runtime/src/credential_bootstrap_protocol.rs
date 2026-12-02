@@ -6,8 +6,7 @@
 
 use crate::session_auth::SessionContext;
 use crate::station_control_handshake::{
-    ProvisionedStationControlCredential, ProvisionedStationControlCredentialProvider,
-    StationControlAdmission,
+    ProvisionedStationControlCredential, StationControlAdmission,
 };
 use std::collections::BTreeSet;
 use std::io;
@@ -271,17 +270,6 @@ impl BootstrapChallenge {
             ));
         }
         Ok((batch.credentials, self.supervisor_epoch))
-    }
-
-    /// Apply to a concrete provider. Its map swap is atomic and Generation /
-    /// live Supervisor Epoch fenced.
-    pub fn apply_batch(
-        &self,
-        batch: DecodedCredentialBootstrapBatch,
-        provider: &ProvisionedStationControlCredentialProvider,
-    ) -> io::Result<()> {
-        let (credentials, epoch) = self.authorize_batch(batch)?;
-        provider.replace_all(credentials, epoch)
     }
 
     /// Apply through the exact provider shared by StationControlAdmission's
