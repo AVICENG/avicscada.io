@@ -23,7 +23,7 @@ PR: #124 (Draft)
 Путь: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker/.
 
 Подтверждено:
-- один C executable avic-modbus-c-worker, два независимых Driver ID/режима modbus-tcp и modbus-rtu;
+- На базовом HEAD DEV383: один C executable avic-modbus-c-worker обслуживал два Driver ID/режима modbus-tcp и modbus-rtu. Это исправляется в DEV386: два отдельных executable с compile-time транспортной границей.
 - libmodbus используется для TCP и RTU; заявленный scope ограничен чтением FC01/02/03/04;
 - CMake явно линкует Windows Rpcrt4 и ws2_32;
 - Linux PTY/simulator и sanitizer результаты записаны в DEV372–DEV382 log для конкретных SHA, но не являются hardware acceptance.
@@ -103,7 +103,7 @@ PR: #124 (Draft)
 - PTY/virtual COM simulator tests, затем физический RS-485 acceptance. Token loop не блокируется IPC/WAL/fsync.
 
 ### Gate E — Modbus TCP/RTU
-- Сохранить два Driver ID и два независимых transport profiles; один общий C executable допустим при доказанной per-instance isolation/configuration/lifecycle.
+- Сохранить два Driver ID и два независимых executable: avic-modbus-tcp-c-worker и avic-modbus-rtu-c-worker. Общие исходники/библиотека допустимы; общий executable с переключением транспорта запрещён.
 - Убрать production зависимость от Python launcher/SerialPortLease; lifecycle и serial lease принадлежат Rust Supervisor.
 - Разделить protocol I/O task и IPC writer; никакого IPC/WAL/fsync в RTU timing loop.
 - Negative/fault tests: illegal function/write attempt, invalid Unit ID, CRC/short frame, timeout/late response, wrong slave, reconnect, unplug/replug, serial contention, TCP reconnect, MBAP transaction mismatch, partial/oversized frames.
@@ -121,3 +121,18 @@ PR: #124 (Draft)
 Текущий HEAD DEV383 baseline: 6d49b70c1a0f61648ada83f55d6a27775c0d25f5. CI этого SHA на момент аудита queued; результаты не считаются passed до завершения exact-head jobs.
 
 Решение: PR #124 остаётся Draft. Не ослаблять Architecture Gate, не переводить каталог в ACCEPTED, не добавлять Python fallback. Следующая реализация закрывает Gate A и B общим контрактом Rust Supervisor/Station Runtime, затем подключает протоколы к нему — без отдельных несовместимых транспортов.
+
+ 
+## DEV386 — обязательное разделение Modbus TCP и RTU Worker
+
+DEV386 изменяет целевую архитектуру по уточнённому постулату: Modbus TCP и Modbus RTU — разные процессы и разные C Worker executable, а не два режима одного бинарника.
+
+- CMake собирает avic-modbus-tcp-c-worker и avic-modbus-rtu-c-worker из общего C source с взаимоисключающими compile definitions.
+- main.c завершается ошибкой компиляции, если выбран ноль или два профиля; READY driver_id, configure и read scope проверяются относительно compile-time профиля.
+- Driver Manager имеет независимые регистрации/пути для TCP и RTU; modbus-tcp не может выбрать RTU executable и наоборот. Старый c_worker_command оставлен только как compatibility alias для TCP.
+- CoreApplication принимает c_modbus_tcp_worker_command и c_modbus_rtu_worker_command; прежний c_worker_command остаётся TCP-only alias.
+- Каталог показывает доступность каждого драйвера отдельно. Наличие TCP executable не делает RTU доступным.
+- Linux, ASan/UBSan и Windows UCRT64 workflow теперь собирают оба target; RTU protocol tests направляются на RTU executable, TCP tests — на TCP executable.
+- Обновлены regression tests Driver Manager для отдельного RTU executable.
+
+**Ограничения:** CI для DEV386 ещё не завершён на exact HEAD; физический RS-485/COM acceptance отсутствует. Разделение executable само по себе не закрывает Rust Supervisor-owned process lifecycle, Rust serial lease, общий Host Control IPC v1 или прямой Worker Data Plane v1. Modbus TCP/RTU остаются NOT ARCHITECTURALLY ACCEPTED.
