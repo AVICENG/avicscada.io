@@ -52,7 +52,7 @@ def make_request(scope: dict, sequence: int, kind: str, payload: dict) -> dict:
         "kind": kind,
         **scope,
         "sequence": sequence,
-        "sent_at": utc_now(),
+        "sent_at": "2000-01-01T00:00:00.000Z",
         "correlation_id": None,
         "payload": payload,
     }
