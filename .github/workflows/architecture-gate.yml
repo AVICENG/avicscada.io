@@ -968,6 +968,9 @@ jobs:
               print("BACnet/IP simulator STOP v1 acceptance is missing")
               sys.exit(1)
           bacnet_simulator_text = bacnet_simulator_test.read_text(encoding="utf-8", errors="replace")
+          if "message_id: str | None = None" not in bacnet_simulator_text:
+              print("BACnet/IP simulator explicit STOP correlation message_id support is missing")
+              sys.exit(1)
           for marker in ('exchange(worker_process, scope, 9, "stop"', 'message_id=stop_id', 'assert stopped["kind"] == "stop_ack"', 'assert stopped["correlation_id"] == stop_id', 'read_unknown_field_rejected=passed', 'discovery_unknown_field_rejected=passed', 'actual_c_worker_who_is_iam_discovery=passed'):
               if marker not in bacnet_simulator_text:
                   print(f"BACnet/IP simulator STOP v1 acceptance is missing: {marker}")
