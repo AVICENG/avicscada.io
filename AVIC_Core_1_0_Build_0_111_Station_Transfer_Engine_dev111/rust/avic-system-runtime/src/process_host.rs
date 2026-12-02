@@ -617,12 +617,30 @@ impl ProcessContainment {
     }
 
     pub(crate) fn terminate(&self, child: &mut WorkerProcess) -> io::Result<()> {
-        self.terminate_tree()?;
         #[cfg(unix)]
-        let _ = child.try_wait()?;
+        {
+            self.terminate_tree()?;
+            let _ = child.try_wait()?;
+            Ok(())
+        }
+
         #[cfg(windows)]
-        let _ = child;
-        Ok(())
+        {
+            // Job termination covers descendants. Also terminate the retained
+            // leader handle: on a failed Job-membership verification the
+            // suspended process may not actually belong to this Job.
+            let tree_result = self.terminate_tree();
+            let leader_result = match child.try_wait() {
+                Ok(Some(_)) => Ok(()),
+                Ok(None) => child.kill(),
+                Err(error) => Err(error),
+            };
+            match (tree_result, leader_result) {
+                (Ok(()), Ok(())) => Ok(()),
+                (Err(error), _) => Err(error),
+                (Ok(()), Err(error)) => Err(error),
+            }
+        }
     }
 }
 
