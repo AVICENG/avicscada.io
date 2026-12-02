@@ -74,7 +74,7 @@ Gate теперь проверяет:
 - `unregister_durable`: разрешён только STOPPED; tombstone остаётся в high-water ledger.
 - Regression `durable_lifecycle_commits_before_table_transition_and_preserves_tombstone` проверяет ACTIVE → STOPPED → unregister, повторное открытие и сохранение generation tombstone.
 
-Точный HEAD DEV408: `2555bb092d5a27f46b2113a8a51c7d51aeef30b3`.
+Implementation code HEAD DEV408: `a7f782e269414855624dc3d4613e235f7a261ae5`. Subsequent commit in this log updates documentation only.
 
 На этом HEAD запущены:
 - Architecture Gate: queued;
@@ -85,6 +85,6 @@ Gate теперь проверяет:
 - Worker Data Plane SDK CI: Linux + ASan/UBSan + Windows queued;
 - SNMP и KNX CI: queued.
 
-Ни один из этих статусов не засчитывается как PASS. Тесты локально в этой сессии не запускались; результат будет принят только из exact-HEAD Actions.
+Ни один из этих статусов не засчитывается как PASS. Тесты локально в этой сессии не запускались; результат будет принят только из exact-HEAD Actions. Recovery regression explicitly expects a durably STOPPED project instance to remain STOPPED, while only a still-PREPARED instance in another project is fenced to QUARANTINED.
 
 PR #124 остаётся Draft. Изменения исправляют project isolation и durable generation identity; они не включают dynamic process launch и не повышают готовность Modbus/BACnet Workers.
