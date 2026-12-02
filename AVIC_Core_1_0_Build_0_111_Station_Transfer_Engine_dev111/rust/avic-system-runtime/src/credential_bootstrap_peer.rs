@@ -690,6 +690,139 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+
+    fn append_text(frame: &mut Vec<u8>, value: &str) {
+        frame.extend_from_slice(&(value.len() as u16).to_be_bytes());
+        frame.extend_from_slice(value.as_bytes());
+    }
+
+    fn bootstrap_payload(transaction_id: &[u8], challenge: &[u8]) -> Vec<u8> {
+        let mut frame = Vec::new();
+        frame.extend_from_slice(b"AVICBTP1");
+        frame.extend_from_slice(&1u16.to_be_bytes());
+        frame.extend_from_slice(transaction_id);
+        frame.extend_from_slice(challenge);
+        frame.extend_from_slice(&7u64.to_be_bytes());
+        frame.extend_from_slice(&19u64.to_be_bytes());
+        frame.extend_from_slice(&1u16.to_be_bytes());
+        append_text(&mut frame, "new-key");
+        append_text(&mut frame, "station-a");
+        append_text(&mut frame, "worker-a");
+        append_text(&mut frame, "driver-a");
+        append_text(&mut frame, "artifact-a");
+        frame.extend_from_slice(&19u64.to_be_bytes());
+        append_text(&mut frame, "session-a");
+        frame.extend_from_slice(&1u64.to_be_bytes());
+        frame.extend_from_slice(&1u16.to_be_bytes());
+        frame.extend_from_slice(&[0x33; 32]);
+        frame.extend_from_slice(&32u16.to_be_bytes());
+        frame.extend_from_slice(&[0x44; 32]);
+        frame
+    }
+
+    #[test]
+    fn linux_uds_bootstrap_completes_challenge_decode_atomic_apply_and_ack() {
+        use crate::credential_bootstrap_protocol::{
+            BootstrapExpectedScope, BOOTSTRAP_CHALLENGE_MAGIC,
+        };
+        use crate::session_auth::SessionContext;
+        use crate::station_control_handshake::{
+            ProvisionedStationControlCredential, StationControlAdmission, SupervisorEpochSource,
+        };
+        use std::io::{Read, Write};
+        use std::sync::Arc;
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "avic-bootstrap-e2e-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let uid = unsafe { libc::geteuid() };
+        let gid = unsafe { libc::getegid() };
+        let allowlist = LinuxPeerAllowlist {
+            uid,
+            gid,
+            executable_sha256: executable_sha256(std::process::id()).unwrap(),
+        };
+        let listener = LinuxCredentialBootstrapListener::bind(
+            directory.join("credential-bootstrap.sock"),
+            uid,
+            allowlist,
+        )
+        .unwrap();
+
+        let initial_context = SessionContext {
+            station_id: "station-a".into(),
+            worker_id: "worker-old".into(),
+            driver_instance_id: "driver-old".into(),
+            artifact_id: "artifact-a".into(),
+            generation: 18,
+            epoch: 0,
+            session_id: "session-old".into(),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        let initial = ProvisionedStationControlCredential::new(
+            "old-key".into(),
+            initial_context,
+            [0x33; 32],
+            vec![0x55; 32],
+        )
+        .unwrap();
+        let epoch_source: Arc<dyn SupervisorEpochSource> = Arc::new(|| Ok(7));
+        let admission =
+            StationControlAdmission::from_provisioned(vec![initial], epoch_source, 32).unwrap();
+        let expected = BootstrapExpectedScope {
+            station_id: "station-a".into(),
+            artifact_id: "artifact-a".into(),
+            generation: 19,
+            supervisor_epoch: 7,
+        };
+
+        let path = directory.join("credential-bootstrap.sock");
+        let client = std::thread::spawn(move || {
+            let mut stream = UnixStream::connect(path).unwrap();
+            let mut length = [0u8; 4];
+            stream.read_exact(&mut length).unwrap();
+            let challenge_length = u32::from_be_bytes(length) as usize;
+            assert!(challenge_length <= 512);
+            let mut challenge_frame = vec![0u8; challenge_length];
+            stream.read_exact(&mut challenge_frame).unwrap();
+            assert_eq!(&challenge_frame[..8], BOOTSTRAP_CHALLENGE_MAGIC);
+            let transaction_id = &challenge_frame[10..26];
+            let challenge_nonce = &challenge_frame[26..58];
+            let payload = bootstrap_payload(transaction_id, challenge_nonce);
+            stream
+                .write_all(&(payload.len() as u32).to_be_bytes())
+                .unwrap();
+            stream.write_all(&payload).unwrap();
+
+            let mut ack_length = [0u8; 4];
+            stream.read_exact(&mut ack_length).unwrap();
+            let ack_length = u32::from_be_bytes(ack_length) as usize;
+            let mut ack = vec![0u8; ack_length];
+            stream.read_exact(&mut ack).unwrap();
+            assert_eq!(&ack, b"AVICBOK1");
+        });
+
+        listener
+            .serve_one_until(
+                Instant::now() + Duration::from_secs(5),
+                &expected,
+                &admission,
+            )
+            .unwrap();
+        client.join().unwrap();
+        drop(listener);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn rejects_zero_digest_allowlist() {
         let allowlist = LinuxPeerAllowlist {
