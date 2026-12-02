@@ -124,6 +124,28 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
             }
             return typed_value("bit_string", array, raw, raw_length);
         }
+        case BACNET_APPLICATION_TAG_DATE: {
+            const BACNET_DATE *date = &decoded.type.Date;
+            json_t *value = json_pack("{s:i,s:i,s:i,s:i}",
+                "year", (int)date->year, "month", (int)date->month,
+                "day", (int)date->day, "weekday", (int)date->wday);
+            return typed_value("date", value, raw, raw_length);
+        }
+        case BACNET_APPLICATION_TAG_TIME: {
+            const BACNET_TIME *time = &decoded.type.Time;
+            json_t *value = json_pack("{s:i,s:i,s:i,s:i}",
+                "hour", (int)time->hour, "minute", (int)time->min,
+                "second", (int)time->sec,
+                "hundredths", (int)time->hundredths);
+            return typed_value("time", value, raw, raw_length);
+        }
+        case BACNET_APPLICATION_TAG_OBJECT_ID: {
+            const BACNET_OBJECT_ID *object = &decoded.type.Object_Id;
+            json_t *value = json_pack("{s:i,s:i}",
+                "object_type", (int)object->type,
+                "instance", (int)object->instance);
+            return typed_value("object_identifier", value, raw, raw_length);
+        }
         default:
             return NULL;
     }
