@@ -48,8 +48,12 @@ def require(response: dict, expected_kind: str) -> dict:
 
 def verify_scope_fencing(executable: str) -> None:
     fields = {
-        "generation": 2, "epoch": 2, "control_revision": 2,
-        "artifact_id": "stale-artifact", "session_id": str(uuid.uuid4()),
+        "generation": 2,
+        "installation_id": "stale-installation",
+        "project_id": "stale-project",
+        "station_id": "stale-station",
+        "driver_instance_id": "stale-driver",
+        "worker_id": str(uuid.uuid4()),
     }
     for field, stale_value in fields.items():
         process = subprocess.Popen([executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -57,8 +61,7 @@ def verify_scope_fencing(executable: str) -> None:
         assert process.stdin is not None and process.stdout is not None
         scope = {
             "installation_id": "ci-installation", "project_id": "ci-project",
-            "station_id": "ci-station", "artifact_id": "ci-artifact-generation-1",
-            "session_id": str(uuid.uuid4()), "epoch": 1, "control_revision": 1,
+            "station_id": "ci-station",
             "driver_instance_id": "ci-knx-driver", "worker_id": str(uuid.uuid4()),
             "generation": 1,
         }
@@ -99,10 +102,6 @@ def main() -> int:
         "installation_id": "ci-installation",
         "project_id": "ci-project",
         "station_id": "ci-station",
-        "artifact_id": "ci-artifact-generation-1",
-        "session_id": str(uuid.uuid4()),
-        "epoch": 1,
-        "control_revision": 1,
         "driver_instance_id": "ci-knx-driver",
         "worker_id": str(uuid.uuid4()),
         "generation": 1,
