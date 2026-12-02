@@ -158,6 +158,9 @@ pub enum WorkerIngressError {
     LaneFull,
     GlobalBudgetFull,
     InvalidSessionBinding,
+    InvalidPointAllowlist,
+    MissingPointAllowlist,
+    PointNotAllowed(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -207,6 +210,7 @@ struct Queued {
 struct WorkerLane {
     source_id: String,
     protocol: DriverProtocol,
+    allowed_point_ids: Option<BTreeSet<String>>,
     queue: VecDeque<Queued>,
     stats: WorkerLaneStats,
 }
@@ -242,9 +246,41 @@ impl WorkerIngressHub {
         approval: DriverAdmissionApproval,
         source_id: impl Into<String>,
     ) -> Result<(), WorkerIngressError> {
+        self.register_worker_inner(approval, source_id.into(), None)
+    }
+
+    /// Register a Worker with the exact point IDs compiled from its active
+    /// Station Artifact. Production trusted ingress requires this allowlist;
+    /// a Worker cannot grant itself additional point publication rights.
+    pub fn register_worker_with_point_allowlist(
+        &mut self,
+        approval: DriverAdmissionApproval,
+        source_id: impl Into<String>,
+        allowed_point_ids: impl IntoIterator<Item = String>,
+    ) -> Result<(), WorkerIngressError> {
+        let mut allowlist = BTreeSet::new();
+        for point_id in allowed_point_ids {
+            if !valid_id(&point_id) || !allowlist.insert(point_id) {
+                return Err(WorkerIngressError::InvalidPointAllowlist);
+            }
+            if allowlist.len() > 65_536 {
+                return Err(WorkerIngressError::InvalidPointAllowlist);
+            }
+        }
+        if allowlist.is_empty() {
+            return Err(WorkerIngressError::InvalidPointAllowlist);
+        }
+        self.register_worker_inner(approval, source_id.into(), Some(allowlist))
+    }
+
+    fn register_worker_inner(
+        &mut self,
+        approval: DriverAdmissionApproval,
+        source_id: String,
+        allowed_point_ids: Option<BTreeSet<String>>,
+    ) -> Result<(), WorkerIngressError> {
         let worker_id = approval.worker_id().to_owned();
         let protocol = approval.protocol().clone();
-        let source_id = source_id.into();
         if !valid_id(&worker_id) {
             return Err(WorkerIngressError::InvalidWorkerId);
         }
@@ -262,10 +298,32 @@ impl WorkerIngressHub {
             WorkerLane {
                 source_id,
                 protocol,
+                allowed_point_ids,
                 queue: VecDeque::new(),
                 stats: WorkerLaneStats::default(),
             },
         );
+        Ok(())
+    }
+
+    fn validate_point_allowlist(
+        &self,
+        worker_id: &str,
+        items: &[WorkerPoint],
+    ) -> Result<(), WorkerIngressError> {
+        let lane = self
+            .lanes
+            .get(worker_id)
+            .ok_or_else(|| WorkerIngressError::UnknownWorker(worker_id.to_owned()))?;
+        let allowed = lane
+            .allowed_point_ids
+            .as_ref()
+            .ok_or(WorkerIngressError::MissingPointAllowlist)?;
+        for item in items {
+            if !allowed.contains(&item.point_id) {
+                return Err(WorkerIngressError::PointNotAllowed(item.point_id.clone()));
+            }
+        }
         Ok(())
     }
 
@@ -298,6 +356,7 @@ impl WorkerIngressHub {
         if !valid_id(&session_id) || epoch == 0 {
             return Err(WorkerIngressError::InvalidSessionBinding);
         }
+        self.validate_point_allowlist(worker_id, &items)?;
         self.enqueue_batch_with_binding(
             worker_id,
             items,
@@ -320,6 +379,7 @@ impl WorkerIngressHub {
         {
             return Err(WorkerIngressError::InvalidSessionBinding);
         }
+        self.validate_point_allowlist(binding.worker_id(), &items)?;
         self.enqueue_batch_with_binding(
             binding.worker_id(),
             items,
