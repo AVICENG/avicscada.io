@@ -51,12 +51,13 @@ PR: #145 (Draft)
 
 - Изменены Rust Host Control parser/dispatcher и BACnet integration test.
 - Источник изменён в ветке `work/bacnet-ip-rust-runtime-dev442`.
-- Exact-head commit после DEV444: `344e52ab24b067391651fff79afbc13aa6d39514`. GitHub Actions run для этого SHA пока не найден; Linux/Windows CI не подтверждён.
+- Последний exact HEAD после DEV445: `0517da23b65419d1701f895f64ca0804d0b9019f`. GitHub Actions run для этого SHA пока не найден; Linux/Windows CI не подтверждён.
 - Локальные cargo test / fmt / clippy в этой сессии не запускались.
-- DEV445: удалён `avic_core/drivers/bacnet_c_worker_adapter.py`, его generated build copy (если присутствовала), два adapter/manager legacy test modules и Python BACnet adapter registration/build path из `DriverManagerService`.
+- DEV445: удалён `avic_core/drivers/bacnet_c_worker_adapter.py`, два adapter/manager legacy test modules и Python BACnet adapter registration/build path из `DriverManagerService`; generated `build/lib` copy в текущем дереве отсутствовала.
 - `register_adapter_factory("bacnet-ip", ...)` теперь fail-closed с явной ошибкой `Rust Host Control`; BACnet/IP отсутствует среди Python DriverManager runtime factories.
 - BACnet/IP inventory/catalog остаётся доступен, но `runtime_start_supported=false` в Python DriverManager до UI/Deployment cutover на Rust Host Control. Python не должен запускать BACnet C Worker.
 - Старые Python adapter tests удалены как тесты удалённой реализации; в общих DriverManager tests добавлена проверка запрета Python BACnet factory.
+- Подробный журнал удаления и fail-closed проверки: `docs/BUILD_TEST_LOG_DEV445_BACNET_PYTHON_ADAPTER_REMOVAL_RU.md`.
 - Python scripts под `tools/` остаются только build/CI acceptance harness для запуска C Worker в тестах; они не являются полевым BACnet runtime и не должны импортироваться/вызываться из production DriverManager.
 
 ## Статус
