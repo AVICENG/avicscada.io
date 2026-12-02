@@ -159,14 +159,46 @@ pub fn attest_unix_peer(
         ));
     }
 
-    let pidfd_raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) } as i32;
-    if pidfd_raw < 0 {
+    // SO_PEERPIDFD (Linux 6.5+) returns a pidfd for the exact process that
+    // established this socket. pidfd_open(SO_PEERCRED.pid) is insufficient:
+    // that PID could have been reused between getsockopt and pidfd_open.
+    const SO_PEERPIDFD: libc::c_int = 77;
+    let mut pidfd_raw: libc::c_int = -1;
+    let mut pidfd_length = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    let pidfd_result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            SO_PEERPIDFD,
+            &mut pidfd_raw as *mut _ as *mut libc::c_void,
+            &mut pidfd_length,
+        )
+    };
+    if pidfd_result != 0
+        || pidfd_length as usize != std::mem::size_of::<libc::c_int>()
+        || pidfd_raw < 0
+    {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "cannot pin bootstrap peer process identity",
+            "kernel cannot provide an exact SO_PEERPIDFD identity; bootstrap is unavailable",
         ));
     }
     let pidfd = PidFd(pidfd_raw);
+    let fdinfo = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", pidfd.0))?;
+    let pinned_pid = fdinfo
+        .lines()
+        .find_map(|line| line.strip_prefix("Pid:\\t"))
+        .and_then(|value| value.parse::<u32>().ok())
+        .ok_or_else(|| io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "cannot verify SO_PEERPIDFD process identity",
+        ))?;
+    if pinned_pid != pid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "SO_PEERPIDFD does not match SO_PEERCRED PID",
+        ));
+    }
     let start_before = process_start_ticks(pid)?;
     let digest = executable_sha256(pid)?;
     let start_after = process_start_ticks(pid)?;
