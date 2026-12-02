@@ -16,7 +16,10 @@
 - При отсутствии SO_PEERPIDFD или возможности проверить process identity функция завершает работу отказом. Никакого fallback на UID/GID-only admission нет.
 - Добавлены unit tests для парсинга starttime при пробелах/скобках в comm, malformed starttime, attestation текущего процесса, неправильного executable digest и нулевого allowlist digest.
 
-Ограничение: listener и peer attestation теперь реализованы как отдельный низкоуровневый transport primitive, но он пока не подключён к StationRuntimeNode/SecretStore, не декодирует provision payload и не вызывает атомарную замену credentials. Это не production-ready bootstrap lifecycle. Требуется отдельный bounded binary protocol + one-shot challenge/replay + atomic credential-set swap + SecretStore call-site + Windows equivalent + startup wiring. Linux kernels без SO_PEERPIDFD (в частности, до 6.5) пока не поддерживаются этим строгим путём.
+- Добавлен `credential_bootstrap_protocol.rs`: bounded binary batch decoder (magic/version, 1 MiB frame ceiling, 1..1024 entries, bounded UTF-8 fields, 32..4096-byte secrets, strict trailing-byte rejection). Он проверяет trusted Station/Artifact/Generation/Supervisor Epoch против caller-supplied scope, отвергает zero transaction/challenge, duplicate key/session IDs, malformed revisions/digests и создаёт только `ProvisionedStationControlCredential` objects с epoch template=0.
+- Временные secret slices копируются в `Zeroizing<Vec<u8>>`; на ошибке parsing они очищаются при drop, а при успешном decode владение переходит в credential type с собственным zeroizing Drop. Debug output redacts challenge and never prints credentials/secrets.
+
+Ограничение: listener и peer attestation теперь реализованы как отдельный низкоуровневый transport primitive, но он пока не подключён к StationRuntimeNode/SecretStore, не выполняет challenge/replay admission и не вызывает атомарную замену credentials. Это не production-ready bootstrap lifecycle. Требуется отдельный bounded binary protocol + one-shot challenge/replay + atomic credential-set swap + SecretStore call-site + Windows equivalent + startup wiring. Linux kernels без SO_PEERPIDFD (в частности, до 6.5) пока не поддерживаются этим строгим путём.
 
 ## Решение
 
