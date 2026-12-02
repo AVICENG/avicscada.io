@@ -265,3 +265,34 @@ PR #124 остаётся Draft. Для HEAD `bd7f8574a2ecc544ba5b0a49eb7ca2be2b5
 - Unit tests в исходнике добавлены, но до выполнения exact-HEAD CI их статус — **NOT RUN / NOT VERIFIED**.
 
 **Статус DEV406:** IMPLEMENTED (in-memory Host instance state machine + replay/generation guards) / EXACT-HEAD CI PENDING / NOT ACCEPTED. PR #124 остаётся Draft.
+
+
+---
+
+## DEV407 — Durable Host Artifact-Generation Ledger и recovery fencing
+
+**Изменения кода:** `f53f52d9144480226a034f8d9407e34e2d838607`, `d5b03e59c9c36dc78c7a109fabf7c7f519d91aba`, `7874ac6a5b83b0977a967fc93250fe58af8b7edd`.
+
+### Реализовано в исходниках
+
+- Добавлен `host_generation_ledger.rs`: append-only журнал Artifact Generation и состояния DriverInstance.
+- Эксклюзивная межпроцессная блокировка через `fs2`; второй writer получает `LockUnavailable`.
+- Ограничения размера журнала 16 MiB и записи 64 KiB.
+- Каждая запись имеет последовательный номер и SHA-256 checksum; recovery проверяет checksum, порядок sequence, Generation, digest и допустимость переходов состояния.
+- Успешная запись подтверждается только после `write_all + sync_all`. Ошибка append/sync переводит открытый экземпляр ledger в `Poisoned`; дальнейшие мутации запрещены.
+- При восстановлении обрезается только незавершённый последний фрагмент без завершающего newline. Полная запись с неверным JSON/checksum/state отклоняется fail-closed.
+- Generation high-water сохраняется после unregister; повторная регистрация старого или равного Generation отвергается.
+- При открытии прежние `Prepared/Active` переводятся в `Quarantined` и этот переход также синхронно записывается. Новый Host не считает прежний процесс живым без отдельной проверки OS process identity/reap.
+- Добавлены тесты на reopen, idempotent replay, конфликт digest, stale Generation, запрет следующего Generation до STOPPED, tombstone, повреждённую запись, torn tail и эксклюзивный lock.
+
+### Точная граница готовности
+
+- Ledger пока **не интегрирован** с `HostInstanceTable` и Host Control owner-thread. Это отдельный durable компонент, а не завершённая транзакция регистрации.
+- Он хранит Generation, digest и lifecycle metadata, но не восстанавливает исполняемый `PreparedWorkerInstance`, process handle, Supervisor runtime generation, serial handle/lease или подтверждение OS reap.
+- SHA-256 checksum обнаруживает случайное повреждение, но не является MAC/подписью и не защищает от злоумышленника, который может переписать файл и пересчитать checksum. Защита файла/каталога ACL и deployment trust boundary обязательны.
+- Unix directory entry синхронизируется после создания файла. На Windows `sync_all` файла не доказывает power-loss durability directory metadata на всех файловых системах; требуется отдельная Windows crash/power-loss acceptance.
+- Torn-tail truncation — восстановление только незавершённой последней записи. Повреждение полной записи или header не исправляется автоматически.
+- Нет snapshot/compaction/rotation; при достижении 16 MiB ledger прекращает принимать записи. Ротация не должна добавляться без отдельного crash-safe протокола.
+- Unit tests добавлены, но exact-HEAD Rust CI и Windows/Linux выполнение не подтверждены. Не объявлять тесты пройденными.
+
+**Статус DEV407:** IMPLEMENTED (durable generation journal foundation + conservative recovery fencing) / NOT INTEGRATED WITH HOST INSTANCE TABLE / EXACT-HEAD CI PENDING / NOT ACCEPTED. PR #124 остаётся Draft.
