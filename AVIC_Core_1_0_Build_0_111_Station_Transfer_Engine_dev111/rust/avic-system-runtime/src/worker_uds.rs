@@ -482,6 +482,7 @@ impl WorkerUdsEndpointManager {
         source_id: impl Into<String>,
         socket_path: impl Into<PathBuf>,
         io_timeout: Duration,
+        allowed_point_ids: impl IntoIterator<Item = String>,
     ) -> Result<(), WorkerUdsError> {
         let worker_id = approval.worker_id().to_owned();
         let source_id = source_id.into();
@@ -502,8 +503,10 @@ impl WorkerUdsEndpointManager {
         if self.registrations.contains_key(&worker_id) {
             return Err(WorkerUdsError::DuplicateWorker(worker_id));
         }
-        hub.register_worker(approval, source_id.clone())
-            .map_err(WorkerUdsError::Ingress)?;
+        hub.register_worker_with_point_allowlist(
+            approval, source_id.clone(), allowed_point_ids,
+        )
+        .map_err(WorkerUdsError::Ingress)?;
         self.registrations.insert(
             worker_id,
             WorkerUdsRegistration {
@@ -867,7 +870,9 @@ mod tests {
             test_complete_evidence(),
         )
         .unwrap();
-        hub.register_worker(approval, "trusted:bacnet-site-a")
+        hub.register_worker_with_point_allowlist(
+            approval, "trusted:bacnet-site-a", vec!["ahu.supply_temp".to_owned()],
+        )
             .unwrap();
         let send_path = path.clone();
         let sender = thread::spawn(move || {
@@ -1052,6 +1057,7 @@ mod tests {
                 "trusted:bacnet-fail-closed",
                 path.clone(),
                 Duration::from_secs(2),
+                vec!["ahu.supply_temp".to_owned()],
             )
             .unwrap();
         let ready = WorkerRuntimeBinding {
@@ -1112,6 +1118,7 @@ mod tests {
                 "trusted:bacnet-site-a",
                 path.clone(),
                 Duration::from_secs(2),
+                vec!["ahu.supply_temp".to_owned()],
             )
             .unwrap();
         let starting = WorkerRuntimeBinding {
