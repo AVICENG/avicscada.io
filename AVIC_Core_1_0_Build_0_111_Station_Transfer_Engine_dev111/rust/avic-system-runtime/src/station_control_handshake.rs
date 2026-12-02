@@ -366,10 +366,15 @@ fn build_provisioned_credential_store(
 
     let mut entries = std::collections::BTreeMap::new();
     for mut provision in provisions {
+        // Provisioned templates intentionally use epoch=0 so the live
+        // Supervisor epoch is bound on every resolve. Validate all other
+        // SessionContext fields with a temporary nonzero epoch.
+        let mut validated_context = provision.context_template.clone();
+        validated_context.epoch = 1;
         if provision.key_id.trim().is_empty()
             || provision.key_id.len() > 128
             || provision.key_id.bytes().any(|byte| byte.is_ascii_control())
-            || provision.context_template.validate().is_err()
+            || validated_context.validate().is_err()
             || provision.capability_digest.iter().all(|byte| *byte == 0)
             || provision.context_template.station_id != station_id
             || provision.context_template.artifact_id != artifact_id
