@@ -51,6 +51,10 @@ Windows UCRT64 на HEAD `de566e7385ee89b66d115c2ed580f62e1b40a0dc` также �
 Создан `docs/architecture/BACNET_MSTP_UPSTREAM_LICENSE_AUDIT_RU.md`.
 Проверены license readme и SPDX headers выбранных файлов. Upstream license readme допускает linking BACnet library с proprietary code, но требует раскрывать распространяемые изменения GPL-with-exception core code. Полный file inventory, SBOM, notices и release compliance остаются обязательными.
 
+## Историческая модель Modbus, superseded DEV386
+
+Формулировки ниже о «одном бинарнике» относятся к историческому состоянию DEV372–DEV382 и больше не описывают целевую архитектуру. DEV386 разделил Modbus TCP и Modbus RTU на два самостоятельных executable: avic-modbus-tcp-c-worker и avic-modbus-rtu-c-worker. Оба используют общий libmodbus/C source и общий Host Control IPC contract, но имеют разные compile-time transport profiles, отдельные регистрации Driver Manager и отдельные OS processes. Совместное использование одного бинарника запрещено. Результаты CI старых SHA относятся к прежней сборке и не подтверждают DEV386.
+
 ## Остаточные блокеры — не закрывать готовность преждевременно
 
 ### Modbus TCP/RTU
