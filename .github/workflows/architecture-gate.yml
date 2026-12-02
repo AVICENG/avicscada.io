@@ -919,15 +919,15 @@ jobs:
           mstp_fsm_source = (mstp_worker_root / "src/mstp_fsm.c").read_text(encoding="utf-8")
           mstp_fsm_header = (mstp_worker_root / "src/mstp_fsm.h").read_text(encoding="utf-8")
           mstp_fsm_tests = (mstp_worker_root / "tests/test_mstp_fsm.c").read_text(encoding="utf-8")
-          for marker in ["pending_reply_address = i->source_address", "o->destination_address = f->next_station", "o->destination_address = f->poll_station", "o->outbound_frame_type = AVIC_MSTP_FSM_TOKEN"]:
+          for marker in ["pending_reply_address = i->source_address", "o->destination_address = f->next_station", "o->destination_address = f->poll_station", "o->outbound_frame_type = AVIC_MSTP_FSM_TOKEN", "pending_reply_type = i->frame_type == AVIC_MSTP_FSM_TEST_REQUEST", "o->outbound_frame_type = f->pending_reply_type"]:
               if marker not in mstp_fsm_source:
                   print(f"BACnet MS/TP explicit TX metadata implementation is missing: {marker}")
                   sys.exit(1)
-          for marker in ["queued_destination_address", "pending_reply_address", "outbound_frame_type", "destination_address"]:
+          for marker in ["queued_destination_address", "pending_reply_address", "pending_reply_type", "outbound_frame_type", "destination_address"]:
               if marker not in mstp_fsm_header:
                   print(f"BACnet MS/TP TX metadata public contract is missing: {marker}")
                   sys.exit(1)
-          for marker in ["send_confirmed_metadata", "pfm_reply_pass_token_metadata", "requester_address_captured", "timely_reply_metadata", "deferred_reply_metadata", "invalid_queued_destination_rejected_atomically"]:
+          for marker in ["send_confirmed_metadata", "pfm_reply_pass_token_metadata", "requester_address_captured", "timely_reply_metadata", "deferred_reply_metadata", "test_request_uses_test_response", "invalid_queued_destination_rejected_atomically"]:
               if marker not in mstp_fsm_tests:
                   print(f"BACnet MS/TP TX metadata regression is missing: {marker}")
                   sys.exit(1)
