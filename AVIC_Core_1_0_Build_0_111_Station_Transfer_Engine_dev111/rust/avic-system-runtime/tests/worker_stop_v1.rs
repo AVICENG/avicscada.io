@@ -30,7 +30,7 @@ fn worker_spec() -> WorkerSpec {
             ipc_contract_version: "1.0".into(),
             capabilities: ["test.lifecycle".to_owned()].into_iter().collect(),
         },
-        args: Vec::new(),
+        args: vec!["--delay-exit-75ms".into()],
         initial_config: Some(serde_json::json!({"test_mode":true})),
         restart: RestartPolicy {
             max_restarts: 0,
@@ -63,9 +63,14 @@ fn production_worker_stop_v1_ack_is_correlated_identity_bound_and_reaped() {
     supervisor.start(worker_spec()).unwrap();
     wait_until_running(&mut supervisor);
 
+    let stop_started = Instant::now();
     let stopped = supervisor
         .stop("11111111-2222-4333-8444-555555555555")
         .unwrap();
+    assert!(stop_started.elapsed() >= Duration::from_millis(50),
+        "Supervisor must wait for delayed EOF-triggered process exit");
+    assert!(stop_started.elapsed() < Duration::from_secs(2),
+        "STOP v1 reap must remain bounded");
     assert_eq!(stopped.state, WorkerState::Stopped);
     assert_eq!(
         supervisor
@@ -85,4 +90,20 @@ fn production_worker_can_be_stopped_while_startup_ack_is_in_flight() {
         .stop("11111111-2222-4333-8444-555555555555")
         .unwrap();
     assert_eq!(stopped.state, WorkerState::Stopped);
+}
+
+#[test]
+fn production_worker_duplicate_stop_ack_is_quarantined() {
+    let mut spec = worker_spec();
+    spec.args = vec!["--duplicate-stop-ack".into()];
+    let mut supervisor = WorkerSupervisor::new();
+    supervisor.start(spec).unwrap();
+    wait_until_running(&mut supervisor);
+
+    let result = supervisor.stop("11111111-2222-4333-8444-555555555555");
+    assert!(result.is_err(), "duplicate STOP ACK must not be accepted");
+    assert_eq!(
+        supervisor.lifecycle_state("11111111-2222-4333-8444-555555555555").unwrap(),
+        avic_system_runtime::lifecycle::WorkerLifecycleState::Quarantined
+    );
 }
