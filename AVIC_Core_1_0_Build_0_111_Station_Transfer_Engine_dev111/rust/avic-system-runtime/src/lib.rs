@@ -1696,14 +1696,14 @@ impl WorkerSupervisor {
     /// Production Workers must acknowledge one exact STOP v1 attempt before
     /// the Supervisor closes the control pipe and performs bounded reap.
     fn stop_v1(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        if self.workers.get(id).is_some_and(|worker| worker.stopped) {
+            return self.status(id);
+        }
         let (body, expectation, identity_before) = {
             let worker = self
                 .workers
                 .get_mut(id)
                 .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
-            if worker.stopped {
-                return self.status(id);
-            }
             if worker.lifecycle_state != WorkerLifecycleState::Stopping {
                 worker.transition_to(WorkerLifecycleState::Stopping)?;
             }
@@ -3693,6 +3693,14 @@ mod tests {
             supervisor.workers["staged-startup"].startup_phase,
             StartupPhase::Complete
         );
-        supervisor.stop("staged-startup").unwrap();
+        // This fixture uses /bin/sleep rather than a STOP v1 protocol peer;
+        // keep this startup-state test scoped to startup and use the explicit
+        // STOP v1 integration test for graceful production shutdown.
+        supervisor
+            .workers
+            .get_mut("staged-startup")
+            .unwrap()
+            .stop()
+            .unwrap();
     }
 }
