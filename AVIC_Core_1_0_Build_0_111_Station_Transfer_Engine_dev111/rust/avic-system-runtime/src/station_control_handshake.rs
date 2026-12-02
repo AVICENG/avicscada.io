@@ -328,42 +328,124 @@ impl Drop for ProvisionedCredentialEntry {
 /// arrive through trusted OS provisioning and are never loaded from an
 /// application-controlled path or derived from the untrusted Hello frame.
 /// The epoch source is consulted for every connection.
+struct ProvisionedCredentialStore {
+    station_id: String,
+    artifact_id: String,
+    generation: u64,
+    entries: std::collections::BTreeMap<String, ProvisionedCredentialEntry>,
+}
+
 pub struct ProvisionedStationControlCredentialProvider {
-    entries: Mutex<std::collections::BTreeMap<String, ProvisionedCredentialEntry>>,
+    store: Mutex<ProvisionedCredentialStore>,
     epoch_source: Arc<dyn SupervisorEpochSource>,
 }
 
 const MAX_PROVISIONED_STATION_CONTROL_CREDENTIALS: usize = 1024;
+
+fn build_provisioned_credential_store(
+    provisions: Vec<ProvisionedStationControlCredential>,
+) -> io::Result<ProvisionedCredentialStore> {
+    if provisions.is_empty() || provisions.len() > MAX_PROVISIONED_STATION_CONTROL_CREDENTIALS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "provisioned Station Control credential count is outside 1..=1024",
+        ));
+    }
+    let first = provisions.first().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "empty credential provision set")
+    })?;
+    let station_id = first.context_template.station_id.clone();
+    let artifact_id = first.context_template.artifact_id.clone();
+    let generation = first.context_template.generation;
+    if generation == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "provisioned credential Generation must be nonzero",
+        ));
+    }
+
+    let mut entries = std::collections::BTreeMap::new();
+    for mut provision in provisions {
+        if provision.context_template.station_id != station_id
+            || provision.context_template.artifact_id != artifact_id
+            || provision.context_template.generation != generation
+            || provision.context_template.epoch != 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "credential provision set mixes Station, Artifact, Generation or bound Epoch",
+            ));
+        }
+        let entry = ProvisionedCredentialEntry {
+            context_template: provision.context_template.clone(),
+            capability_digest: provision.capability_digest,
+            secret: std::mem::take(&mut provision.secret),
+        };
+        if entries.insert(provision.key_id.clone(), entry).is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "duplicate provisioned Station Control key ID",
+            ));
+        }
+    }
+
+    Ok(ProvisionedCredentialStore {
+        station_id,
+        artifact_id,
+        generation,
+        entries,
+    })
+}
 
 impl ProvisionedStationControlCredentialProvider {
     pub fn new(
         provisions: Vec<ProvisionedStationControlCredential>,
         epoch_source: Arc<dyn SupervisorEpochSource>,
     ) -> io::Result<Self> {
-        if provisions.is_empty() || provisions.len() > MAX_PROVISIONED_STATION_CONTROL_CREDENTIALS {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "provisioned Station Control credential count is outside 1..=1024",
-            ));
-        }
-        let mut entries = std::collections::BTreeMap::new();
-        for mut provision in provisions {
-            let entry = ProvisionedCredentialEntry {
-                context_template: provision.context_template.clone(),
-                capability_digest: provision.capability_digest,
-                secret: std::mem::take(&mut provision.secret),
-            };
-            if entries.insert(provision.key_id.clone(), entry).is_some() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "duplicate provisioned Station Control key ID",
-                ));
-            }
-        }
+        let store = build_provisioned_credential_store(provisions)?;
         Ok(Self {
-            entries: Mutex::new(entries),
+            store: Mutex::new(store),
             epoch_source,
         })
+    }
+
+    /// Atomically replace the complete credential set. The new set must keep
+    /// the Station/Artifact identity, advance Generation strictly, and be
+    /// admitted under the currently live Supervisor Epoch. No partial key
+    /// insertion/removal is observable by concurrent resolves.
+    pub fn replace_all(
+        &self,
+        provisions: Vec<ProvisionedStationControlCredential>,
+        expected_supervisor_epoch: u64,
+    ) -> io::Result<()> {
+        if expected_supervisor_epoch == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "credential replacement requires a nonzero Supervisor Epoch",
+            ));
+        }
+        let replacement = build_provisioned_credential_store(provisions)?;
+        let mut current = self.store.lock().map_err(|_| {
+            io::Error::other("provisioned Station Control credential store is poisoned")
+        })?;
+        if replacement.station_id != current.station_id
+            || replacement.artifact_id != current.artifact_id
+            || replacement.generation <= current.generation
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "credential replacement must preserve Station/Artifact and advance Generation",
+            ));
+        }
+        let live_epoch = self.epoch_source.current_epoch()?;
+        if live_epoch == 0 || live_epoch != expected_supervisor_epoch {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "credential replacement Supervisor Epoch is stale or unavailable",
+            ));
+        }
+        *current = replacement;
+        Ok(())
     }
 }
 
@@ -373,6 +455,9 @@ impl StationControlCredentialProvider for ProvisionedStationControlCredentialPro
         key_id: &str,
         requested: &SessionContext,
     ) -> io::Result<StationControlCredential> {
+        let entries = self.store.lock().map_err(|_| {
+            io::Error::other("provisioned Station Control credential store is poisoned")
+        })?;
         let epoch = self.epoch_source.current_epoch()?;
         if epoch == 0 {
             return Err(io::Error::new(
@@ -380,10 +465,7 @@ impl StationControlCredentialProvider for ProvisionedStationControlCredentialPro
                 "Supervisor has no valid durable epoch",
             ));
         }
-        let entries = self.entries.lock().map_err(|_| {
-            io::Error::other("provisioned Station Control credential store is poisoned")
-        })?;
-        let entry = entries.get(key_id).ok_or_else(|| {
+        let entry = entries.entries.get(key_id).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "Station Control key ID is not provisioned",
@@ -652,6 +734,113 @@ mod tests {
         let mut value = context(1);
         value.epoch = 0;
         value
+    }
+
+
+    #[test]
+    fn provider_replace_all_is_atomic_and_advances_generation() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let epoch = Arc::new(AtomicU64::new(9));
+        let epoch_source = {
+            let epoch = Arc::clone(&epoch);
+            Arc::new(move || Ok(epoch.load(Ordering::Acquire))) as Arc<dyn SupervisorEpochSource>
+        };
+        let make = |generation: u64, key_id: &str, secret: u8| {
+            let mut scope = provisioned_context();
+            scope.generation = generation;
+            ProvisionedStationControlCredential::new(
+                key_id.into(),
+                scope,
+                [0x55; 32],
+                vec![secret; 32],
+            )
+            .unwrap()
+        };
+        let provider = ProvisionedStationControlCredentialProvider::new(
+            vec![make(3, "old-key", 0x31)],
+            epoch_source,
+        )
+        .unwrap();
+
+        provider.replace_all(vec![make(4, "new-key", 0x42)], 9).unwrap();
+        let new = provider.resolve("new-key", &{
+            let mut value = context(9);
+            value.generation = 4;
+            value
+        }).unwrap();
+        assert_eq!(new.take_secret(), vec![0x42; 32]);
+        assert!(provider.resolve("old-key", &context(9)).is_err());
+    }
+
+    #[test]
+    fn provider_replace_all_rejects_stale_epoch_rollback_and_mixed_scope_without_mutation() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let epoch = Arc::new(AtomicU64::new(9));
+        let epoch_source = {
+            let epoch = Arc::clone(&epoch);
+            Arc::new(move || Ok(epoch.load(Ordering::Acquire))) as Arc<dyn SupervisorEpochSource>
+        };
+        let make = |generation: u64, key_id: &str, station_id: &str| {
+            let mut scope = provisioned_context();
+            scope.generation = generation;
+            scope.station_id = station_id.into();
+            ProvisionedStationControlCredential::new(
+                key_id.into(),
+                scope,
+                [0x55; 32],
+                vec![0x5a; 32],
+            )
+            .unwrap()
+        };
+        let provider = ProvisionedStationControlCredentialProvider::new(
+            vec![make(3, "stable-key", "station-auth-test")],
+            epoch_source,
+        )
+        .unwrap();
+
+        assert!(provider.replace_all(vec![make(4, "stale-key", "station-auth-test")], 8).is_err());
+        assert!(provider.replace_all(vec![make(2, "rollback-key", "station-auth-test")], 9).is_err());
+        assert!(provider.replace_all(vec![make(4, "foreign-key", "other-station")], 9).is_err());
+        assert!(provider.resolve("stable-key", &context(9)).is_ok());
+        assert!(provider.resolve("stale-key", &context(9)).is_err());
+        assert!(provider.resolve("rollback-key", &context(9)).is_err());
+        assert!(provider.resolve("foreign-key", &context(9)).is_err());
+    }
+
+    #[test]
+    fn provider_replace_all_fails_closed_when_epoch_source_changes() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let epoch = Arc::new(AtomicU64::new(9));
+        let epoch_source = {
+            let epoch = Arc::clone(&epoch);
+            Arc::new(move || Ok(epoch.load(Ordering::Acquire))) as Arc<dyn SupervisorEpochSource>
+        };
+        let make = |generation: u64, key_id: &str| {
+            let mut scope = provisioned_context();
+            scope.generation = generation;
+            ProvisionedStationControlCredential::new(
+                key_id.into(),
+                scope,
+                [0x55; 32],
+                vec![0x5a; 32],
+            )
+            .unwrap()
+        };
+        let provider = ProvisionedStationControlCredentialProvider::new(
+            vec![make(3, "stable-key")],
+            epoch_source,
+        )
+        .unwrap();
+        epoch.store(10, Ordering::Release);
+        assert!(provider.replace_all(vec![make(4, "new-key")], 9).is_err());
+        let mut requested = context(10);
+        requested.generation = 3;
+        assert!(provider.resolve("stable-key", &requested).is_ok());
+        requested.generation = 4;
+        assert!(provider.resolve("new-key", &requested).is_err());
     }
 
     #[test]
