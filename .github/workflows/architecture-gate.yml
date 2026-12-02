@@ -964,7 +964,7 @@ jobs:
               if marker not in bacnet_main_text:
                   print(f"BACnet/IP C Worker strict ReadProperty schema is missing: {marker}")
                   sys.exit(1)
-          for marker in ("expected_object_type", "expected_object_instance", "expected_property_id", "expected_array_index", "avic_bacnet_read_ack_matches(", "!src"):
+          for marker in ("expected_object_type", "expected_object_instance", "expected_property_id", "expected_array_index", "avic_bacnet_read_ack_matches(", "n != (int)len", "!src"):
               if marker not in bacnet_main_text:
                   print(f"BACnet/IP ReadProperty ACK correlation guard is missing: {marker}")
                   sys.exit(1)
