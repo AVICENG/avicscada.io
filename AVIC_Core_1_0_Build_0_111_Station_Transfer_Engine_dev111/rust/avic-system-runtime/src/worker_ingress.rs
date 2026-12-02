@@ -919,6 +919,38 @@ mod tests {
             Err(WorkerIngressError::InvalidSessionBinding)
         );
         assert_eq!(hub.stats().queued_items, 0);
+
+        let unauthorized_point = vec![WorkerPoint {
+            point_id: "ahu.exhaust_temp".into(),
+            point: point("bacnet", 42, 2),
+        }];
+        assert_eq!(
+            hub.enqueue_trusted_batch(&binding, unauthorized_point),
+            Err(WorkerIngressError::PointNotAllowed("ahu.exhaust_temp".into()))
+        );
+        assert_eq!(hub.stats().queued_items, 0);
+    }
+
+    #[test]
+    fn trusted_ingress_without_artifact_allowlist_is_rejected() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+        let binding = runtime
+            .active_worker_ingress_binding("bacnet", 101)
+            .unwrap();
+        assert_eq!(
+            hub.enqueue_trusted_batch(
+                &binding,
+                vec![WorkerPoint {
+                    point_id: "ahu.supply_temp".into(),
+                    point: point("bacnet", 42, 1),
+                }],
+            ),
+            Err(WorkerIngressError::MissingPointAllowlist)
+        );
     }
 
     #[test]
