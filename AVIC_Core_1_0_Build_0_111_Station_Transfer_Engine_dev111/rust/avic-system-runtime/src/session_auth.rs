@@ -196,6 +196,11 @@ impl SessionKeyMaterial {
         &self.context
     }
 
+    /// SHA-256 digest of the canonical transport- and direction-bound handshake transcript.
+    pub fn transcript_sha256(&self) -> &[u8; 32] {
+        &self.transcript_sha256
+    }
+
     /// Authenticate the exact canonical frame bytes (excluding the MAC field).
     /// The derived key and transcript are already scoped to one session identity.
     pub fn authenticate_frame(
