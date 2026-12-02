@@ -865,8 +865,14 @@ impl ManagedWorker {
     }
 
     fn quarantine(&mut self) -> Result<(), SupervisorError> {
-        if self.lifecycle_state == WorkerLifecycleState::Quarantined {
-            return Ok(());
+        if self.lifecycle_state != WorkerLifecycleState::Quarantined {
+            // Fence restart before attempting OS cleanup. A failed containment
+            // operation must never leave an untrusted process restart-eligible.
+            self.transition_to(WorkerLifecycleState::Quarantined)?;
+            self.stopped = true;
+            self.outstanding_requests.clear();
+            self.initialize_correlation_id = None;
+            self.pending_stop_ack = None;
         }
         if self
             .child
@@ -882,13 +888,7 @@ impl ManagedWorker {
                 self.child.kill().map_err(SupervisorError::Stop)?;
             }
         }
-        // Mark quarantine before joining I/O threads. Even if cleanup hits its
-        // bounded join deadline, the watchdog must never restart an untrusted Worker.
-        self.transition_to(WorkerLifecycleState::Quarantined)?;
-        self.stopped = true;
         self.containment.take();
-        self.outstanding_requests.clear();
-        self.initialize_correlation_id = None;
         self.last_exit = Some(self.child.wait().map_err(SupervisorError::Wait)?);
         self.close_io_threads()?;
         Ok(())
