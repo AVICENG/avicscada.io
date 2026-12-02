@@ -16,7 +16,7 @@ int avic_bacnet_telemetry_publisher_configure(
     uint64_t generation);
 
 /* 1 = matching point was admitted by Runtime, 0 = no binding for this tuple,
- * -1 = matched binding but delivery failed or configuration is unavailable. */
+ * 2 = Data Plane publisher is not configured, -1 = matched binding delivery failed. */
 int avic_bacnet_telemetry_publish_read(
     avic_bacnet_telemetry_publisher *publisher,
     uint32_t object_type,
