@@ -1141,6 +1141,30 @@ jobs:
               if "pub mod worker_stop;" not in lib_rs_text:
                   missing_runtime_source.append("lib.rs: worker_stop contract module is not exported")
 
+          # STOP v1 must be wired into the production Supervisor path, not
+          # merely defined as a parser. Require exact ACK, process identity
+          # comparison, control-pipe EOF and an integration test.
+          supervisor_lib_path = runtime_src / "lib.rs"
+          supervisor_lib_text = supervisor_lib_path.read_text(encoding="utf-8", errors="replace")
+          for marker in (
+              "pending_stop_ack: Option<StopAckExpectation>",
+              "fn stop_v1(&mut self, id: &str)",
+              "validate_stop_ack(&envelope, &expectation)",
+              "identity_after != identity_before",
+              "Worker did not exit after STOP v1 ACK and control-pipe EOF",
+              "manager.deactivate(id);",
+              "manager.deactivate_all();",
+          ):
+              if marker not in supervisor_lib_text:
+                  missing_runtime_source.append(f"Rust Supervisor STOP v1 integration is missing: {marker}")
+          stop_integration_test = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/tests/worker_stop_v1.rs")
+          if not stop_integration_test.is_file():
+              missing_runtime_source.append("Rust Supervisor STOP v1 end-to-end integration test is missing")
+          else:
+              stop_test_text = stop_integration_test.read_text(encoding="utf-8", errors="replace")
+              if "production_worker_stop_v1_ack_is_correlated_identity_bound_and_reaped" not in stop_test_text:
+                  missing_runtime_source.append("Rust Supervisor STOP v1 integration test must assert correlated ACK and process reap")
+
           required_adr_markers = [
               "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
               "KNX реализуется как C Worker и поддерживает только KNXnet/IP",
