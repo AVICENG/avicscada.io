@@ -42,6 +42,7 @@ typedef struct avic_mstp_fsm_input {
     bool queued_frame_available;
     bool queued_frame_expects_reply;
     bool queued_frame_is_broadcast;
+    uint8_t queued_destination_address;
     bool reply_available;
     bool release_request;
 } avic_mstp_fsm_input;
@@ -62,6 +63,9 @@ typedef struct avic_mstp_fsm_output {
     avic_mstp_mac_state previous_state;
     avic_mstp_mac_state next_state;
     bool state_changed;
+    uint8_t source_address;
+    uint8_t destination_address;
+    avic_mstp_fsm_frame_type outbound_frame_type;
 } avic_mstp_fsm_output;
 
 avic_mstp_mac_status avic_mstp_fsm_init(
