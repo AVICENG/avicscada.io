@@ -214,8 +214,8 @@ pub fn decode_credential_bootstrap_batch(
         if !session_ids.insert(session_id.clone()) {
             return Err(invalid("duplicate credential bootstrap session ID"));
         }
-        if control_revision == 0 || protocol_version == 0 || !nonzero(&capability_digest) {
-            return Err(invalid("credential bootstrap revision, version or digest is invalid"));
+        if control_revision == 0 || protocol_version != 1 || !nonzero(&capability_digest) {
+            return Err(invalid("credential bootstrap revision, supported protocol version or digest is invalid"));
         }
 
         let context_template = SessionContext {
@@ -337,6 +337,24 @@ mod tests {
         let first_record = valid_frame();
         duplicate.extend_from_slice(&first_record[8 + 2 + 16 + 32 + 8 + 8 + 2..]);
         assert!(decode_credential_bootstrap_batch(&duplicate, &expected()).is_err());
+    }
+
+    #[test]
+    fn rejects_unsupported_avcs_protocol_version() {
+        let mut frame = valid_frame();
+        // Protocol version follows session ID length+bytes and control revision.
+        let protocol_version_offset = 8 + 2 + 16 + 32 + 8 + 8 + 2
+            + 2 + "station-key-1".len()
+            + 2 + "station-a".len()
+            + 2 + "worker-a".len()
+            + 2 + "driver-a".len()
+            + 2 + "artifact-a".len()
+            + 8
+            + 2 + "session-a".len()
+            + 8;
+        frame[protocol_version_offset..protocol_version_offset + 2]
+            .copy_from_slice(&2u16.to_be_bytes());
+        assert!(decode_credential_bootstrap_batch(&frame, &expected()).is_err());
     }
 
     #[test]
