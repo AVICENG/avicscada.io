@@ -112,9 +112,8 @@ C BACnet/IP Worker уже реализует Supervisor READY handshake, heartbe
 
 ## 5. План реализации DEV443+
 
-1. **DEV443 — Rust Worker profile/admission:** trusted BACnet/IP profile, manifest/capabilities, immutable config contract, mapping DriverInstance → WorkerSpec; запрет Python process launch после переключения.
-2. **DEV444 — lifecycle bridge:** Supervisor-owned spawn/READY, watchdog, STOP v1, process identity/reap, quarantine/restart fencing; fault-injection tests.
-3. **DEV445 — C Data Plane client:** линковка общего C SDK в BACnet/IP target; authenticated UDS/Named Pipe binding; Linux/Windows C golden-vector и transport tests.
+1. **DEV443/444 — Rust Host Control lifecycle:** trusted BACnet/IP profile, immutable config contract, durable DriverInstance registration, Supervisor-owned spawn/READY/STOP v1/reap and quarantine; exact-process integration test added, exact-head CI pending.
+2. **DEV445 — C Data Plane client:** линковка общего C SDK в BACnet/IP target; authenticated UDS/Named Pipe binding; Linux/Windows C golden-vector и transport tests.
 4. **DEV446 — telemetry payload:** bounded polling batches, typed BACnet values, point allow-list, quality/freshness/source timestamp semantics; no Supervisor telemetry proxy.
 5. **DEV447 — discovery events:** bounded `device_discovered` events через отдельный approved event path; evidence provenance и duplicate/conflict handling; overflow diagnostic, no silent drop.
 6. **DEV448 — Runtime end-to-end:** реальные Rust Station Runtime ingress + BACnet simulator, generation/reconnect/crash/overflow tests.
@@ -138,8 +137,9 @@ C BACnet/IP Worker уже реализует Supervisor READY handshake, heartbe
 
 - SPECIFIED: целевая цепочка, ownership, lifecycle/data-plane границы и acceptance gates.
 - IMPLEMENTED: существующая BACnet/IP C protocol foundation и отдельные общие Rust/C Data Plane foundations.
-- NOT IMPLEMENTED: BACnet/IP → Rust Supervisor trusted registration/production lifecycle integration, BACnet C SDK Data Plane transport integration, trusted Station Runtime ingress и end-to-end Runtime acceptance. C-side STOP v1 уже реализован, но Rust Host integration ещё не accepted.
-- TESTED: этот документ является статическим аудитом исходников; сборка и тесты этим изменением не запускались.
+- IMPLEMENTED: trusted BACnet/IP profile path and durable Register/Start/Stop DriverInstance dispatcher now exist in Rust Host Control; Start waits for RUNNING/READY and Stop requires STOP v1 + EOF + OS reap. Exact-process test exercises this path without Python.
+- NOT IMPLEMENTED: BACnet C SDK Data Plane transport integration, trusted Station Runtime ingress, migration/removal of the legacy Python telemetry adapter, and end-to-end Runtime acceptance.
+- TESTED: DEV444 exact-head Linux/Windows CI is pending; no test pass is claimed.
 - ACCEPTED: нет.
 
 Не повышать readiness процент по факту написания аудита. Следующие проценты меняются только после реализации и exact-HEAD проверок соответствующих ворот.
