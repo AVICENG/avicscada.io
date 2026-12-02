@@ -80,6 +80,70 @@ pub struct PreparedWorkerInstance {
 }
 
 impl PreparedWorkerInstance {
+    /// Atomically attach the Host-issued endpoint descriptor and the exact
+    /// compiled BACnet object/property -> AVIC point manifest. The returned
+    /// point IDs are the values Runtime must use for its ingress allowlist;
+    /// callers must not independently rebuild or broaden that allowlist.
+    pub fn inject_data_plane_provisioning(
+        &mut self,
+        descriptor: serde_json::Value,
+        point_bindings: serde_json::Value,
+    ) -> io::Result<Vec<String>> {
+        let bindings = point_bindings
+            .as_array()
+            .filter(|items| !items.is_empty() && items.len() <= 4096)
+            .ok_or_else(|| invalid("Data Plane point_bindings must contain 1..=4096 entries"))?;
+        let mut point_ids = BTreeSet::new();
+        let mut tuples = BTreeSet::new();
+        for binding in bindings {
+            let object = binding
+                .as_object()
+                .ok_or_else(|| invalid("Data Plane point binding must be an object"))?;
+            let allowed = ["object_type", "object_instance", "property_id", "array_index", "point_id"];
+            if object.is_empty() || object.keys().any(|key| !allowed.contains(&key.as_str())) {
+                return Err(invalid("Data Plane point binding has unknown fields"));
+            }
+            for key in ["object_type", "object_instance", "property_id"] {
+                object.get(key)
+                    .and_then(serde_json::Value::as_u64)
+                    .filter(|value| *value <= u32::MAX as u64)
+                    .ok_or_else(|| invalid(format!("Data Plane point binding {key} is invalid")))?;
+            }
+            let array_index = object.get("array_index")
+                .map(|value| value.as_u64().filter(|number| *number <= u32::MAX as u64)
+                    .ok_or_else(|| invalid("Data Plane point binding array_index is invalid")))
+                .transpose()?;
+            let point_id = object.get("point_id")
+                .and_then(serde_json::Value::as_str)
+                .filter(|value| {
+                    !value.trim().is_empty()
+                        && value.len() <= 128
+                        && !value.chars().any(char::is_control)
+                })
+                .ok_or_else(|| invalid("Data Plane point binding point_id is invalid"))?;
+            let tuple = (
+                object["object_type"].as_u64().unwrap(),
+                object["object_instance"].as_u64().unwrap(),
+                object["property_id"].as_u64().unwrap(),
+                array_index,
+            );
+            if !tuples.insert(tuple) || !point_ids.insert(point_id.to_owned()) {
+                return Err(invalid("Data Plane point bindings must have unique tuples and point IDs"));
+            }
+        }
+        let config = self.spec.initial_config.as_ref()
+            .and_then(serde_json::Value::as_object)
+            .ok_or_else(|| invalid("prepared Worker config must be an object"))?;
+        if config.contains_key("point_bindings") {
+            return Err(permission("Data Plane point manifest is already attached"));
+        }
+        self.inject_data_plane_descriptor(descriptor)?;
+        self.spec.initial_config.as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or_else(|| invalid("prepared Worker config must be an object"))?
+            .insert("point_bindings".to_owned(), point_bindings);
+        Ok(point_ids.into_iter().collect())
+    }
     /// Attach a descriptor issued by the Station Runtime endpoint manager.
     /// The descriptor cannot change Worker identity or select another
     /// Generation. It is merged by Rust into the authenticated configure
