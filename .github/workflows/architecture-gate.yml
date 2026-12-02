@@ -932,7 +932,7 @@ jobs:
               if marker not in bacnet_main_text:
                   print(f"BACnet/IP C Worker strict ReadProperty schema is missing: {marker}")
                   sys.exit(1)
-          for marker in ("discovery_i_am_handler(", "Send_WhoIs(", "bacnet_iam_request_decode(", "valid_bacnet_discover_keys(", "do_discover("):
+          for marker in ("discovery_i_am_handler(", "Send_WhoIs(", "bacnet_iam_request_decode(", "valid_bacnet_discover_keys(", "do_discover(", "device_instance < discovery_low", "src->len > MAX_MAC_LEN"):
               if marker not in bacnet_main_text:
                   print(f"BACnet/IP C Worker Who-Is/I-Am discovery is missing: {marker}")
                   sys.exit(1)
