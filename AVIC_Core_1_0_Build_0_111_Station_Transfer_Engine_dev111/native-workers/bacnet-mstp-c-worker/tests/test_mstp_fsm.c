@@ -170,19 +170,12 @@ int main(void) {
                 memcmp(&f,&before,sizeof(f))==0 &&
                 memcmp(&out,&out_before,sizeof(out))==0)) return 1;
 
-        i=blank(); i.received_valid_frame=true; i.source_address=128u;
+        i=blank(); i.received_valid_frame=true; i.source_address=200u;
         i.destination_address=5u; i.frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
-        if (!ck("reserved_source_address_rejected",
-                !avic_mstp_fsm_step(&f,&i,&out) &&
-                memcmp(&f,&before,sizeof(f))==0 &&
-                memcmp(&out,&out_before,sizeof(out))==0)) return 1;
-
-        i=blank(); i.received_valid_frame=true; i.source_address=17u;
-        i.destination_address=128u; i.frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
-        if (!ck("reserved_destination_address_rejected",
-                !avic_mstp_fsm_step(&f,&i,&out) &&
-                memcmp(&f,&before,sizeof(f))==0 &&
-                memcmp(&out,&out_before,sizeof(out))==0)) return 1;
+        if (!ck("slave_station_source_accepted",
+                avic_mstp_fsm_step(&f,&i,&out) &&
+                out.action==AVIC_MSTP_FSM_ACTION_DELIVER_FRAME &&
+                out.next_state==AVIC_MSTP_MAC_IDLE)) return 1;
 
         i=blank(); i.received_valid_frame=true; i.source_address=1u;
         i.destination_address=5u; i.frame_type=(avic_mstp_fsm_frame_type)8;
@@ -218,13 +211,12 @@ int main(void) {
     i=blank(); i.queued_frame_available=true; i.queued_destination_address=254u;
     i.queued_frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
     {
-        avic_mstp_fsm before=f;
-        avic_mstp_fsm_output out, out_before;
-        memset(&out,0x6B,sizeof(out)); out_before=out;
-        if (!ck("queued_reserved_unicast_address_rejected",
-                !avic_mstp_fsm_step(&f,&i,&out) &&
-                memcmp(&f,&before,sizeof(f))==0 &&
-                memcmp(&out,&out_before,sizeof(out))==0)) return 1;
+        avic_mstp_fsm_output out;
+        if (!ck("queued_unicast_to_slave_mac_254",
+                avic_mstp_fsm_step(&f,&i,&out) &&
+                out.action==AVIC_MSTP_FSM_ACTION_SEND_QUEUED_FRAME &&
+                out.destination_address==254u &&
+                out.outbound_frame_type==AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY)) return 1;
     }
     puts("bacnet_mstp_fsm_tests=passed");
     return 0;
