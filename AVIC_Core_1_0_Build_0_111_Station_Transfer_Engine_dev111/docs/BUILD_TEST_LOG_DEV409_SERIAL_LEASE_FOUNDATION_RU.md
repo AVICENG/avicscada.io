@@ -41,3 +41,28 @@ PR: #124 (Draft)
 6. Exact-HEAD Linux + Windows CI и physical RS-485 acceptance.
 
 DEV409 не меняет C Worker protocol и не объявляет ни один из четырёх драйверов production-ready.
+
+
+
+## DEV443 — критическая проверка handoff serial handle до интеграции lease
+
+Дата: 2026-12-02
+
+Source audit выявил конфликт между текущей реализацией SerialLease и тем, как Modbus RTU C Worker открывает порт:
+
+- Linux SerialLease открывает tty с O_NOCTTY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW, затем включает TIOCEXCL.
+- Windows SerialLease открывает COM с share_mode(0), то есть эксклюзивным CreateFile доступом.
+- Modbus RTU Worker независимо вызывает modbus_new_rtu(path, ...) и libmodbus открывает тот же путь повторно внутри modbus_connect().
+
+Если Supervisor начнёт удерживать текущий SerialLease перед запуском такого Worker, второе открытие того же tty/COM может быть запрещено самим lease. Следовательно, текущий lease нельзя просто подключить перед spawn и считать работоспособным: он способен заблокировать открытие порта самим C Worker.
+
+Обязательное решение до production wiring:
+1. Supervisor открывает и удерживает единственный serial handle.
+2. Тот же OS handle безопасно передаётся конкретному C Worker (Linux inherited/duplicated FD с контролем CLOEXEC; Windows DuplicateHandle/explicit inheritable handle с проверкой process identity).
+3. C Worker конфигурирует baud/parity/data/stop bits и RTS/DE/RE на переданном handle, не открывая endpoint path повторно.
+4. STOP v1 закрывает Worker-side duplicate; Supervisor освобождает исходный lease только после подтверждённого process reap.
+5. Fault tests доказывают, что второй AVIC Host не может получить lease, а Worker-владелец успешно выполняет реальный RTU обмен на переданном handle.
+
+До этого изменения не включать текущий TIOCEXCL/share_mode(0) lease в Modbus RTU spawn path. Не ослаблять эксклюзивность до advisory-only lock ради обхода проблемы.
+
+Статус: BLOCKER / source audit. Передача FD/HANDLE в C Worker и Linux/Windows acceptance ещё не реализованы.
