@@ -916,6 +916,26 @@ jobs:
               if marker not in mstp_frame_source:
                   print(f"BACnet MS/TP bounded frame codec implementation is missing: {marker}")
                   sys.exit(1)
+          for marker in ["AVIC_MSTP_FRAME_INVALID_DESTINATION", "destination > 127u && destination != 0xFFu", "source > 127u"]:
+              if marker not in mstp_frame_header and marker == "AVIC_MSTP_FRAME_INVALID_DESTINATION":
+                  print(f"BACnet MS/TP frame address status is missing: {marker}")
+                  sys.exit(1)
+              if marker not in mstp_frame_source:
+                  print(f"BACnet MS/TP strict MAC address validation is missing: {marker}")
+                  sys.exit(1)
+          for marker in ["reject_reserved_source_address", "reject_reserved_destination_address", "decode_rejects_reserved_destination", "decode_rejects_reserved_source"]:
+              if marker not in mstp_frame_tests:
+                  print(f"BACnet MS/TP MAC address regression test is missing: {marker}")
+                  sys.exit(1)
+          mstp_dev424_log = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV424_MSTP_ADDRESS_RANGE_VALIDATION_RU.md")
+          if not mstp_dev424_log.is_file():
+              print("DEV424 BACnet MS/TP address validation log is missing")
+              sys.exit(1)
+          mstp_dev424_text = mstp_dev424_log.read_text(encoding="utf-8", errors="replace")
+          for marker in ("source MAC только в диапазоне 0..127", "Destination MAC допускается", "EXACT-HEAD CI PENDING", "NOT OPERATIONAL"):
+              if marker not in mstp_dev424_text:
+                  print(f"DEV424 BACnet MS/TP address validation log is missing: {marker}")
+                  sys.exit(1)
           for marker in ["encode_data_frame", "decode_data_frame", "reject_bad_header_crc", "reject_bad_data_crc", "reject_truncated", "reject_oversized_data", "reject_small_output", "accept_single_ff_padding", "reject_non_ff_trailing_byte"]:
               if marker not in mstp_frame_tests:
                   print(f"BACnet MS/TP frame codec regression test is missing: {marker}")
