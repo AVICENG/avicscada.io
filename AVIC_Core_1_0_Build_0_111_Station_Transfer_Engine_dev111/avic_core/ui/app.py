@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 import logging
-import ipaddress
 import re
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -19,7 +18,6 @@ from avic_core.licensing import InstallationLicenseService, LicenseManager
 from avic_core.transfer import StationTransferError
 from avic_core.repository.sqlite_repository import ConcurrencyConflict, EntityNotFound
 from avic_core.domain.models import Point, PointQuality, PhysicalNetwork, ProtocolChannel
-from avic_core.network.bacnet_ip import BacnetObjectIdentifier
 from avic_core.ui.project_station import ProjectStationService
 from avic_core.ui.device_import import DeviceImportService
 from avic_core.ui.protocol_point_import import ProtocolDeviceImportService
@@ -37,8 +35,8 @@ from avic_core.commands import CommandManagerService, CommandRejected
 from avic_core.scheduling import ScheduleConflict, ScheduleError, ScheduleNotFound
 from fastapi.responses import HTMLResponse, Response
 from fastapi.encoders import jsonable_encoder
-from avic_core.network import (BacnetIpNetworkConfig, BacnetIpClient, DiscoveryPolicy, ModbusTcpClient, decode_registers, DeviceIdentityResolver, BacnetDeviceInspector)
-from avic_core.network.interfaces import list_ipv4_interfaces, get_interface
+from avic_core.network import (ModbusTcpClient, decode_registers)
+from avic_core.network.interfaces import list_ipv4_interfaces
 from avic_core.network import DiscoveryHistory, NetworkPlan, assess_deployment_binding, ping_ipv4
 
 _UI_DIR = Path(__file__).with_name("static")
@@ -1675,76 +1673,12 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
 
     @app.post("/api/engineering/devices/{device_id}/read-values")
     def read_device_point_values(device_id: str, request: Request) -> dict:
-        """Explicit, bounded, read-only BACnet Present_Value refresh for one imported device."""
+        """BACnet polling is Rust Station Runtime-only; Python field I/O is disabled."""
         require_local_operator(request)
-        try:
-            device_row = app.state.core.repository.get_record(device_id)
-            if device_row["entity_type"] != "Device":
-                raise ValueError("Объект не является устройством")
-            device = device_row["payload"]
-            if str(device.get("protocol", "")).lower() != "bacnet/ip":
-                raise ValueError("Для этого устройства пока нет подключённого циклического драйвера чтения")
-            driver_row = app.state.core.repository.get_record(device.get("driver_instance_id", ""))
-            cfg = driver_row.get("payload", {}).get("configuration", {})
-            interface_id = cfg.get("interface_id")
-            if not interface_id:
-                raise ValueError("Для устройства не сохранён сетевой интерфейс. Повторно импортируйте его из Discovery")
-            adapter = get_interface(interface_id)
-            address = str(device.get("address", ""))
-            if ipaddress.ip_address(address) not in ipaddress.ip_network(adapter["subnet_cidr"], strict=False):
-                raise ValueError("Адрес устройства вне подсети выбранного интерфейса")
-            native = str(device.get("native_identity", ""))
-            try:
-                device_instance = int(native.split(":device:", 1)[1].split("@", 1)[0])
-            except (IndexError, ValueError):
-                raise ValueError("Не удалось определить BACnet Device Instance")
-            points = [r for r in app.state.core.repository.list_records(entity_type="Point")
-                      if r.get("payload", {}).get("device_id") == device_id]
-            if len(points) > 40:
-                raise ValueError("Опрос ограничен 40 точками за один запуск. Разбейте устройство на группы")
-            config = BacnetIpNetworkConfig(str(device.get("network_id") or "workbench-lan"),
-                adapter["name"], adapter["ipv4"], adapter["subnet_cidr"], udp_port=int(cfg.get("udp_port", 47808)))
-            results = []
-            with BacnetIpClient(config, DiscoveryPolicy(request_timeout_seconds=1.5, max_requests_per_second=2.0)) as client:
-                for row in points:
-                    payload = row.get("payload", {})
-                    native_point = str(payload.get("native_identity", ""))
-                    try:
-                        prefix, object_type, instance = native_point.split(":")[-3:]
-                        if prefix != "object":
-                            raise ValueError("unsupported native identity")
-                        obj_type, obj_instance = int(object_type), int(instance)
-                        value = client.read_property((address, int(cfg.get("udp_port", 47808))), device_instance,
-                            obj_type, obj_instance, 85, timeout_seconds=1.5)
-                        try:
-                            unit_code = client.read_property((address, int(cfg.get("udp_port", 47808))), device_instance,
-                                obj_type, obj_instance, 117, timeout_seconds=1.0)
-                            unit = {62: "°C", 64: "°F", 98: "%"}.get(unit_code, payload.get("unit", ""))
-                        except Exception:
-                            unit = payload.get("unit", "")
-                        point, version = app.state.core.repository.get(row["entity_id"], Point)
-                        point.unit = unit or point.unit
-                        point.update_value(value, PointQuality.GOOD)
-                        app.state.core.repository.save(point, expected_version=version)
-                        results.append({"point_id": point.id, "value": value, "unit": point.unit, "quality": "GOOD"})
-                    except Exception as exc:
-                        try:
-                            point, version = app.state.core.repository.get(row["entity_id"], Point)
-                            point.quality = PointQuality.BAD_COMMUNICATION
-                            point.timestamp = point.timestamp
-                            app.state.core.repository.save(point, expected_version=version)
-                        except Exception:
-                            pass
-                        results.append({"point_id": row["entity_id"], "quality": "COMM_LOST", "error": str(exc)})
-            app.state.core.audit.append(actor_id="local-engineer", action="device.point_values.read",
-                resource_type="device", resource_id=device_id,
-                details={"read_only": True, "points_read": sum(1 for x in results if x.get("quality") == "GOOD"),
-                         "points_failed": sum(1 for x in results if x.get("quality") != "GOOD")})
-            return {"device_id": device_id, "mode": "read_only", "write_enabled": False, "results": results}
-        except EntityNotFound as exc:
-            raise HTTPException(status_code=404, detail="Устройство или драйвер не найдены") from exc
-        except (ValueError, OSError, TimeoutError) as exc:
-            raise HTTPException(status_code=400, detail=f"Опрос значений не выполнен: {exc}") from exc
+        raise HTTPException(
+            status_code=503,
+            detail="BACnet/IP polling is disabled in Python. Use Rust Host Control and Rust Station Runtime.",
+        )
 
     @app.post("/api/projects", status_code=201)
     def create_project(payload: ProjectInput, request: Request) -> dict:
@@ -1918,39 +1852,12 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
 
     @app.post("/api/network/bacnet/discover")
     def bacnet_discover(payload: BacnetDiscoveryInput, request: Request) -> dict:
-        """Explicitly requested BACnet/IP Who-Is; read-only and never runs at startup."""
+        """BACnet discovery is Rust/C-only; this Python protocol path is disabled."""
         require_local_operator(request)
-        if payload.low_limit is not None and payload.high_limit is not None and payload.low_limit > payload.high_limit:
-            raise HTTPException(status_code=400, detail="low_limit не может быть больше high_limit")
-        try:
-            adapter = get_interface(payload.interface_id)
-            config = BacnetIpNetworkConfig(payload.network_id, adapter["name"],
-                adapter["ipv4"], adapter["subnet_cidr"], udp_port=payload.udp_port)
-            policy = DiscoveryPolicy(request_timeout_seconds=payload.timeout_seconds)
-            with BacnetIpClient(config, policy) as client:
-                found = client.discover(payload.timeout_seconds, payload.low_limit, payload.high_limit)
-                diagnostics = dict(getattr(client, "last_discovery_diagnostics", {}))
-            diagnostics["interface_ipv4"] = adapter["ipv4"]
-            diagnostics["subnet_cidr"] = adapter["subnet_cidr"]
-            diagnostics["interface_mac"] = adapter.get("mac")
-            resolver = DeviceIdentityResolver()
-            devices = []
-            for x in found:
-                identity = resolver.resolve(protocol="bacnet/ip", vendor_id=x.vendor_id)
-                devices.append({"device_instance": x.device_instance, "ip_address": x.source[0],
-                    "udp_port": x.source[1], "max_apdu": x.max_apdu, "segmentation": x.segmentation,
-                    "vendor_id": x.vendor_id, "manufacturer": identity.manufacturer,
-                    "manufacturer_source": identity.manufacturer_source,
-                    "identity_confidence": identity.confidence.value,
-                    "model_name": None, "model_status": "not_read"})
-            session = app.state.discovery_history.record_completed(network_id=payload.network_id,
-                protocol="BACnet/IP", devices=devices, diagnostics=diagnostics)
-            return {"protocol": "BACnet/IP", "mode": "read_only", "write_enabled": False,
-                "interface": adapter, "count": len(found), "diagnostics": diagnostics, "devices": devices,
-                "session": {"session_id": session["session_id"], "state": session["state"],
-                            "created_at": session["created_at"]}}
-        except (ValueError, OSError, TimeoutError) as exc:
-            raise HTTPException(status_code=400, detail=f"BACnet Discovery не выполнен: {exc}") from exc
+        raise HTTPException(
+            status_code=503,
+            detail="BACnet/IP discovery is disabled in Python. Rust C Worker integration is required.",
+        )
 
     @app.get("/api/network/discovery-sessions")
     def discovery_sessions(limit: int = 100) -> dict:
@@ -1968,53 +1875,12 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
 
     @app.post("/api/network/bacnet/inspect")
     def bacnet_inspect(payload: BacnetInspectInput, request: Request) -> dict:
-        """Explicit read-only BACnet device/object inspection; no field writes."""
+        """BACnet object inspection is Rust/C-only; Python protocol I/O is disabled."""
         require_local_operator(request)
-        try:
-            adapter = get_interface(payload.interface_id)
-            if payload.address != payload.address.strip():
-                raise ValueError("invalid device address")
-            config = BacnetIpNetworkConfig(payload.network_id, adapter["name"],
-                adapter["ipv4"], adapter["subnet_cidr"], udp_port=payload.udp_port)
-            target_address = ipaddress.ip_address(payload.address)
-            if target_address.version != 4:
-                raise ValueError("BACnet/IP endpoint должен быть IPv4")
-            # Explicit unicast inspection may reach a routed subnet through the host
-            # routing table. Broadcast discovery remains limited to the selected LAN.
-            routed_target = target_address not in ipaddress.ip_network(adapter["subnet_cidr"], strict=False)
-            policy = DiscoveryPolicy(request_timeout_seconds=payload.timeout_seconds,
-                                     max_requests_per_second=2.0)
-            with BacnetIpClient(config, policy) as client:
-                inspector = BacnetDeviceInspector(client)
-                result = inspector.inspect((payload.address, payload.udp_port),
-                    payload.device_instance, max_objects=payload.max_objects)
-            ident = result.device_identity
-            resolver = DeviceIdentityResolver()
-            resolved = resolver.resolve(protocol="bacnet/ip", vendor_id=ident.get("vendor_id"),
-                vendor_name=ident.get("vendor_name"), model_name=ident.get("model_name"),
-                device_type="BACnet Device", firmware_revision=ident.get("firmware_revision"),
-                mac_address=adapter.get("mac"))
-            return {"protocol": "BACnet/IP", "mode": "read_only", "write_enabled": False,
-                "address": payload.address, "network_id": payload.network_id,
-                "address_scope": "routed_unicast" if routed_target else "local_subnet",
-                "routing_note": "Используется таблица маршрутизации компьютера; доступность зависит от маршрутизатора/BBMD и настроек BACnet/IP." if routed_target else "Устройство находится в локальной подсети выбранного интерфейса.",
-                "device_identity": {"device_instance": payload.device_instance,
-                    "vendor_id": ident.get("vendor_id"),
-                    "identity_sources": {"manufacturer": resolved.manufacturer_source, "model": resolved.model_source,
-                        "firmware_revision": "BACnet Device.Firmware_Revision" if ident.get("firmware_revision") else ""},
-                    "manufacturer": resolved.manufacturer, "model": resolved.model,
-                    "device_type": resolved.device_type, "firmware_revision": resolved.firmware_revision,
-                    "manufacturer_source": resolved.manufacturer_source,
-                    "model_source": resolved.model_source, "confidence": resolved.confidence.value,
-                    "property_errors": ident.get("property_errors", {})},
-                "objects": list(result.objects),
-                "point_snapshots": [{"object_type": x.object_identifier.type_name,
-                    "instance": x.object_identifier.instance, "native_identity": x.native_identity,
-                    "quality": x.quality, "properties": {k: {"value": v.value, "error": v.error}
-                        for k, v in x.properties.items()}} for x in result.point_snapshots],
-                "warnings": list(result.warnings), "object_count": len(result.objects)}
-        except (ValueError, OSError, TimeoutError) as exc:
-            raise HTTPException(status_code=400, detail=f"BACnet Object Discovery не выполнен: {exc}") from exc
+        raise HTTPException(
+            status_code=503,
+            detail="BACnet/IP inspection is disabled in Python. Use the Rust BACnet C Worker.",
+        )
 
     @app.post("/api/stations/{station_id}/devices/import-preview")
     def preview_discovered_device_import(station_id: str, payload: dict, request: Request) -> dict:
@@ -2033,58 +1899,12 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
 
     @app.post("/api/projects/stations/devices/import")
     def import_discovered_device(payload: DeviceImportInput, request: Request) -> dict:
-        """Re-inspect a BACnet device and import the device plus explicitly selected objects."""
+        """BACnet re-inspection/import must be supplied by the Rust discovery path."""
         require_local_operator(request)
-        try:
-            network_record = None
-            try:
-                candidate = app.state.core.repository.get_record(payload.network_id)
-                if candidate["entity_type"] == "PhysicalNetwork":
-                    network_record = candidate
-            except (EntityNotFound, ValueError):
-                network_record = None
-            if network_record is not None:
-                if network_record["payload"].get("station_id") != payload.station_id:
-                    raise ValueError("Физическая сеть не принадлежит целевой станции")
-                network_payload = network_record["payload"]
-                if network_payload.get("addressing_mode", "auto") == "auto":
-                    if network_payload.get("interface_id") != payload.interface_id:
-                        raise ValueError("Выбранный интерфейс не совпадает с интерфейсом физической сети")
-            adapter = get_interface(payload.interface_id)
-            if network_record is not None and network_payload.get("addressing_mode") == "manual":
-                if network_payload.get("subnet_cidr") != adapter["subnet_cidr"] or network_payload.get("station_ipv4") != adapter["ipv4"]:
-                    raise ValueError("Проектная сеть ещё не привязана: IP и подсеть текущего компьютера должны совпасть с планом")
-            target_address = ipaddress.ip_address(payload.address)
-            if target_address.version != 4:
-                raise ValueError("BACnet/IP endpoint должен быть IPv4")
-            # A manually addressed device may be routed. Direct unicast uses the
-            # OS routing table; broadcast discovery itself remains local-subnet only.
-            config = BacnetIpNetworkConfig(payload.network_id, adapter["name"], adapter["ipv4"], adapter["subnet_cidr"], udp_port=payload.udp_port)
-            policy = DiscoveryPolicy(request_timeout_seconds=payload.timeout_seconds, max_requests_per_second=2.0)
-            with BacnetIpClient(config, policy) as client:
-                result = BacnetDeviceInspector(client).inspect((payload.address, 47808), payload.device_instance,
-                    max_objects=payload.max_objects)
-            ident = result.device_identity
-            resolved = DeviceIdentityResolver().resolve(protocol="bacnet/ip", vendor_id=ident.get("vendor_id"),
-                vendor_name=ident.get("vendor_name"), model_name=ident.get("model_name"),
-                device_type="BACnet Device", firmware_revision=ident.get("firmware_revision"))
-            inspection = {"address": payload.address, "network_id": payload.network_id,
-                "device_identity": {"device_instance": payload.device_instance, "vendor_id": ident.get("vendor_id"),
-                    "manufacturer": resolved.manufacturer, "model": resolved.model,
-                    "firmware_revision": resolved.firmware_revision,
-                    "identity_sources": {"manufacturer": resolved.manufacturer_source, "model": resolved.model_source,
-                        "firmware_revision": "BACnet Device.Firmware_Revision" if ident.get("firmware_revision") else ""}},
-                "objects": [{"type_name": x["type_name"], "instance": x["instance"],
-                    "object_name": x["object_name"], "native_identity": x["native_identity"]}
-                    for x in result.objects if int(x["object_type"]) in {0, 1, 2, 3, 4, 5, 17}]}
-            return app.state.device_import.import_bacnet(payload.station_id, inspection,
-                payload.selected_native_ids, payload.import_all, payload.engineering_description,
-                payload.interface_id, payload.udp_port)
-        except EntityNotFound as exc:
-            raise HTTPException(status_code=404, detail="Станция не найдена") from exc
-        except (ValueError, OSError, TimeoutError) as exc:
-            raise HTTPException(status_code=400, detail=f"Импорт устройства не выполнен: {exc}") from exc
-
+        raise HTTPException(
+            status_code=503,
+            detail="BACnet re-inspection is disabled in Python until Rust discovery integration is available.",
+        )
 
     @app.post("/api/stations/{station_id}/protocol-devices/import-preview")
     def preview_protocol_device_import(station_id: str, payload: dict, request: Request) -> dict:
@@ -2792,10 +2612,10 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                 "persistent_layout_preferences": "browser-local",
                 "project_station_persistence": True,
                 "project_station_api": True,
-                "bacnet_ip_discovery": "explicit-read-only-manual-trigger",
+                "bacnet_ip_discovery": "disabled-python-rust-c-worker-required",
                 "driver_manager": True,
                 "driver_lifecycle": "create-start-stop-diagnostics",
-                "bacnet_ip_polling": "managed-read-only-present-value",
+                "bacnet_ip_polling": "disabled-python-rust-station-runtime-required",
                 "physical_point_to_fbd_binding": True,
                 "fbd_exposed_points": True,
                 "field_writes_enabled": False,
