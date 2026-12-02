@@ -306,7 +306,7 @@ PR #124 остаётся Draft. Для HEAD `bd7f8574a2ecc544ba5b0a49eb7ca2be2b5
 - Descriptor повторно валидируется строгим парсером; неизвестные поля, в том числе попытки передать executable, отклоняются.
 - Dispatcher передаёт запрос в `dispatch_with_instance_state`; единственный owner-thread использует принадлежащие ему `HostInstanceTable` и `HostGenerationLedger`.
 - Durable registration выполняет trusted profile resolution, append+sync ledger и только затем обновляет in-memory instance table. Повтор после перезапуска восстанавливает состояние из ledger; прежний процесс не считается живым.
-- Добавлен parser test на успешный v2 descriptor, запрет v1 и запрет injected executable. Architecture Gate проверяет соединение Host Control → owner-thread → durable table/ledger.
+- Добавлены parser tests на успешный v2 descriptor, запрет v1 и запрет injected executable; owner-dispatch negative test подтверждает, что неизвестный trusted profile отклоняется и не создаёт Worker. Architecture Gate проверяет соединение Host Control → owner-thread → durable table/ledger.
 
 **Границы DEV408:** endpoint только регистрирует и резервирует DriverInstance. Он не запускает Worker, не меняет lifecycle в обход Supervisor, не считает STOP ACK доказательством reap и не освобождает serial lease. Динамические start/stop и подтверждённые process lifecycle transitions остаются следующими отдельными воротами.
 
