@@ -190,7 +190,7 @@ Scanner v1 rules:
 - Garbage after the last complete record, including zero-filled preallocation, is not a torn record and fails closed. V1 does not support preallocated files.
 - Scanner returns valid_bytes, discarded_tail_bytes, last_commit_index and the validated records. It performs no file mutation.
 - File Store alone may truncate exactly discarded_tail_bytes from EOF. It must call the selected file durability barrier after set_len before enabling event admission.
-- Truncation is counted in monotonic diagnostics: recovery_tail_truncation_count and recovery_tail_truncation_bytes. Do not log event payloads or secrets.
+- Exact-prefix partial file-header repair is counted in monotonic diagnostics as recovery_header_rewrite_count. Torn-tail truncation is counted separately as recovery_tail_truncation_count and recovery_tail_truncation_bytes. Corruption is counted as recovery_corruption_count. Do not log event payloads or secrets.
 - If truncation or its durability barrier fails, Store stays POISONED and does not issue receipts.
 - A corrupt complete record increments recovery_corruption_count and prevents the journal from opening for admission. Preserve the file for forensic inspection; no auto-repair.
 
