@@ -6,11 +6,32 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
+# Keep MS/TP as a distinct BACnet datalink build. Never enable BACDL_BIP here.
+include(FetchContent)
+set(BACNET_STACK_BUILD_APPS OFF CACHE BOOL "Disable upstream demo applications" FORCE)
+set(BAC_ROUTING OFF CACHE BOOL "Disable BACnet routing in the MS/TP worker" FORCE)
+set(BACDL_BIP OFF CACHE BOOL "Disable BACnet/IP in the MS/TP worker" FORCE)
+set(BACDL_BIP6 OFF CACHE BOOL "Disable BACnet/IPv6 in the MS/TP worker" FORCE)
+set(BACDL_MSTP ON CACHE BOOL "Enable BACnet MS/TP datalink" FORCE)
+set(BACDL_BSC OFF CACHE BOOL "Disable BACnet/SC in the MS/TP worker" FORCE)
+set(BACDL_ZIGBEE OFF CACHE BOOL "Disable Zigbee datalink" FORCE)
+set(BACDL_ETHERNET OFF CACHE BOOL "Disable raw Ethernet datalink" FORCE)
+set(BACDL_ARCNET OFF CACHE BOOL "Disable ARCNET datalink" FORCE)
+
+FetchContent_Declare(
+  bacnet_stack
+  GIT_REPOSITORY https://github.com/bacnet-stack/bacnet-stack.git
+  GIT_TAG 45f9831996f1a17504a790da91a4113f2974595c
+  GIT_SHALLOW FALSE
+)
+FetchContent_MakeAvailable(bacnet_stack)
+
 add_library(avic_bacnet_mstp_config STATIC src/mstp_config.c)
 target_include_directories(avic_bacnet_mstp_config PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 add_executable(avic-bacnet-mstp-c-worker src/main.c)
-target_link_libraries(avic-bacnet-mstp-c-worker PRIVATE avic_bacnet_mstp_config)
+target_link_libraries(avic-bacnet-mstp-c-worker PRIVATE avic_bacnet_mstp_config bacnet-stack)
+set_property(TARGET avic-bacnet-mstp-c-worker PROPERTY C_STANDARD 11)
 
 if(MSVC)
   target_compile_options(avic_bacnet_mstp_config PRIVATE /W4 /WX)
