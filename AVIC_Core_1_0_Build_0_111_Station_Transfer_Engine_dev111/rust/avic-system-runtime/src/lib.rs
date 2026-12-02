@@ -3033,6 +3033,42 @@ mod tests {
     }
 
     #[test]
+    fn quarantine_registry_reserves_worker_id_until_cleanup_is_confirmed() {
+        let id = "quarantine-reserves-worker-id";
+        let spec = fixture_spec(id, true);
+        let (child, containment) = WorkerProcess::spawn(&spec.executable, &spec.args)
+            .expect("spawn quarantine registry fixture");
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.quarantined_spawns.insert(
+            id.to_owned(),
+            QuarantinedSpawn {
+                child,
+                containment: Arc::new(containment),
+                io_threads: Vec::new(),
+                reason: "injected initial-spawn ownership transfer".to_owned(),
+            },
+        );
+
+        let duplicate = fixture_spec(id, true);
+        assert!(
+            matches!(
+                supervisor.start(duplicate),
+                Err(SupervisorError::DuplicateWorker(ref duplicate_id)) if duplicate_id == id
+            ),
+            "a quarantined process owner must reserve its Worker ID"
+        );
+        assert_eq!(
+            supervisor.retry_quarantined_spawns(),
+            1,
+            "confirmed bounded cleanup must release the quarantine owner"
+        );
+        assert!(
+            !supervisor.quarantined_spawns.contains_key(id),
+            "Worker ID reservation may be released only after confirmed cleanup"
+        );
+    }
+
+    #[test]
     fn quarantined_partial_spawn_retains_owner_when_termination_fails_then_retries() {
         let spec = fixture_spec("partial-spawn-quarantine-retry", true);
         let (child, containment) = WorkerProcess::spawn(&spec.executable, &spec.args)
