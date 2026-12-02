@@ -1418,11 +1418,22 @@ fn spawn_child_io_with_fault(
             error: SupervisorError::InvalidExecutable,
             quarantined: None,
         })?;
-    let (mut child, containment) =
-        WorkerProcess::spawn(verified.path(), &spec.args).map_err(|error| SpawnIoError {
-            error: SupervisorError::Spawn(error),
-            quarantined: None,
-        })?;
+    let (mut child, containment) = match WorkerProcess::spawn(verified.path(), &spec.args) {
+        Ok(owner) => owner,
+        Err(failure) => {
+            let reason = failure.error.to_string();
+            let quarantined = failure.owner.map(|(child, containment)| QuarantinedSpawn {
+                child,
+                containment: Arc::new(containment),
+                io_threads: Vec::new(),
+                reason,
+            });
+            return Err(SpawnIoError {
+                error: SupervisorError::Spawn(failure.error),
+                quarantined,
+            });
+        }
+    };
     let containment = Arc::new(containment);
 
     let mut stdin = match if fault == Some(SpawnIoFault::StdinPipe) {
