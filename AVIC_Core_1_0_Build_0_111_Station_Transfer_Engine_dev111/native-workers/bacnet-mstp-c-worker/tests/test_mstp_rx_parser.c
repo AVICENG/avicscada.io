@@ -64,7 +64,7 @@ int main(void)
     if (!check("bytewise_frame_delivered", result.count == 1u &&
             result.last_type == AVIC_MSTP_FRAME_DATA_NOT_EXPECTING_REPLY &&
             result.last_source == 7u && result.last_destination == 0xFFu &&
-            result.last_length == sizeof(payload) &&
+            result.last_length == (uint16_t)sizeof(payload) &&
             memcmp(result.last_data, payload, sizeof(payload)) == 0)) return 1;
 
     uint8_t stream[AVIC_MSTP_MAX_FRAME_LENGTH * 2u + 4u];
