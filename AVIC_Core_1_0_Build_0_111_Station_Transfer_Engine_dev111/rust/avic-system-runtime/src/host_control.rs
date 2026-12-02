@@ -597,7 +597,7 @@ impl HostControlRequest {
                         ).to_string().into_bytes(),
                         None => return host_control_error_response(
                             &request_id, version, "driver_instance_not_registered"
-                        ).into(),
+                        ).to_string().into_bytes(),
                     };
                     match supervisor.start(prepared.spec.clone()) {
                         Err(_) => {
@@ -674,10 +674,10 @@ impl HostControlRequest {
                         ) => record.prepared.spec.id.clone(),
                         Some(_) => return host_control_error_response(
                             &request_id, version, "driver_instance_not_active"
-                        ).into(),
+                        ).to_string().into_bytes(),
                         None => return host_control_error_response(
                             &request_id, version, "driver_instance_not_registered"
-                        ).into(),
+                        ).to_string().into_bytes(),
                     };
                     match supervisor.stop(&worker_id) {
                         Ok(status) if status.state == crate::WorkerState::Stopped => {
