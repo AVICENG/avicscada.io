@@ -41,6 +41,7 @@ static void test_partial_and_duplicate_configuration_fail_closed(void)
     assert(publisher == NULL);
     json_decref(partial);
 
+#ifndef _WIN32
     const char *duplicate_json =
         "{\"data_plane\":{\"endpoint\":\"/run/avic/station/worker.sock\","
         "\"expected_server_pid\":1,\"connect_timeout_ms\":1000,\"io_timeout_ms\":1000,"
