@@ -527,6 +527,61 @@ mod tests {
     }
 
     #[test]
+    fn durable_lifecycle_commits_before_table_transition_and_preserves_tombstone() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "avic-host-generation-table-{}-{nonce}.log",
+            std::process::id()
+        ));
+        let descriptor = descriptor(12, "127.0.0.1:502");
+        let digest = descriptor_digest(&descriptor).unwrap();
+        let key = LedgerInstanceKey {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "instance-a".into(),
+        };
+
+        {
+            let mut ledger = HostGenerationLedger::open(&path).unwrap();
+            assert!(ledger.register(key.clone(), 12, digest).unwrap());
+            let mut table = HostInstanceTable::new();
+            table.insert_prepared(prepared(12), digest).unwrap();
+
+            table.transition_durable(
+                "install-a", "project-a", "station-a", "instance-a",
+                HostInstanceState::Active, &mut ledger
+            ).unwrap();
+            assert_eq!(
+                table.get("install-a", "project-a", "station-a", "instance-a").unwrap().state,
+                HostInstanceState::Active
+            );
+            assert_eq!(ledger.state(&key), Some(LedgerInstanceState::Active));
+
+            table.transition_durable(
+                "install-a", "project-a", "station-a", "instance-a",
+                HostInstanceState::Stopped, &mut ledger
+            ).unwrap();
+            table.unregister_durable(
+                "install-a", "project-a", "station-a", "instance-a", &mut ledger
+            ).unwrap();
+
+            assert!(table.is_empty());
+            assert_eq!(ledger.high_water_generation(&key), Some(12));
+            assert_eq!(ledger.state(&key), None);
+        }
+
+        {
+            let ledger = HostGenerationLedger::open(&path).unwrap();
+            assert_eq!(ledger.high_water_generation(&key), Some(12));
+            assert_eq!(ledger.state(&key), None);
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn unregister_retains_generation_tombstone_and_quarantine_cannot_be_removed() {
         let mut table = HostInstanceTable::new();
         let seven = descriptor(7, "127.0.0.1:502");
