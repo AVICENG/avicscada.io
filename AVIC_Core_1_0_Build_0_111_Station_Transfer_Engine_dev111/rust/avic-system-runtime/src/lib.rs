@@ -5,6 +5,8 @@
 //! Protocol IPC remains an explicit, separately versioned contract.
 
 pub mod control_protocol;
+#[cfg(target_os = "linux")]
+pub mod credential_bootstrap_peer;
 pub mod control_sync;
 pub mod driver_admission;
 mod epoch;
