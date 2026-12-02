@@ -50,7 +50,7 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
-add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c)
+add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/telemetry_batch.c)
 target_link_libraries(avic-bacnet-c-worker PRIVATE
   bacnet-stack
   ${JANSSON_TARGET}
@@ -112,6 +112,25 @@ if(BUILD_TESTING)
       -fsanitize=address,undefined)
   endif()
   add_test(NAME bacnet-value-codec COMMAND avic-bacnet-value-codec-tests)
+
+  add_executable(avic-bacnet-telemetry-batch-tests
+    tests/test_telemetry_batch.c
+    src/telemetry_batch.c)
+  target_link_libraries(avic-bacnet-telemetry-batch-tests PRIVATE ${JANSSON_TARGET})
+  target_include_directories(avic-bacnet-telemetry-batch-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  if(MSVC)
+    target_compile_options(avic-bacnet-telemetry-batch-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-telemetry-batch-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-telemetry-batch-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-telemetry-batch-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-telemetry-batch COMMAND avic-bacnet-telemetry-batch-tests)
 endif()
 
 install(TARGETS avic-bacnet-c-worker RUNTIME DESTINATION bin)
