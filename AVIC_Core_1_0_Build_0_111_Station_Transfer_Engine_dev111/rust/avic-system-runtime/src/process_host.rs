@@ -126,6 +126,8 @@ pub(crate) struct WorkerProcess {
     child: Child,
     #[cfg(windows)]
     process_handle: windows_sys::Win32::Foundation::HANDLE,
+    #[cfg(windows)]
+    primary_thread_handle: windows_sys::Win32::Foundation::HANDLE,
     pid: u32,
     stdin: Option<Box<dyn Write + Send>>,
     stdout: Option<Box<dyn Read + Send>>,
@@ -134,11 +136,43 @@ pub(crate) struct WorkerProcess {
     reap_unconfirmed_for_test: bool,
 }
 
+pub(crate) struct SpawnProcessError {
+    pub(crate) error: io::Error,
+    pub(crate) owner: Option<(WorkerProcess, ProcessContainment)>,
+}
+
+impl std::fmt::Debug for SpawnProcessError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SpawnProcessError")
+            .field("error", &self.error)
+            .field("has_process_owner", &self.owner.is_some())
+            .finish()
+    }
+}
+
+impl SpawnProcessError {
+    fn before_process(error: io::Error) -> Self {
+        Self { error, owner: None }
+    }
+
+    #[cfg(windows)]
+    fn with_process_owner(
+        error: io::Error,
+        owner: (WorkerProcess, ProcessContainment),
+    ) -> Self {
+        Self {
+            error,
+            owner: Some(owner),
+        }
+    }
+}
+
 impl WorkerProcess {
     pub(crate) fn spawn(
         path: &Path,
         args: &[std::ffi::OsString],
-    ) -> io::Result<(Self, ProcessContainment)> {
+    ) -> Result<(Self, ProcessContainment), SpawnProcessError> {
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -153,7 +187,7 @@ impl WorkerProcess {
                 .stderr(Stdio::piped());
             command.process_group(0);
 
-            let mut child = command.spawn()?;
+            let mut child = command.spawn().map_err(SpawnProcessError::before_process)?;
             let pid = child.id();
             let containment = ProcessContainment {
                 process_group_id: pid as i32,
@@ -179,6 +213,8 @@ impl WorkerProcess {
                     stdin: stdin.map(|pipe| Box::new(pipe) as Box<dyn Write + Send>),
                     stdout: stdout.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
                     stderr: stderr.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+                    #[cfg(windows)]
+                    primary_thread_handle: std::ptr::null_mut(),
                     #[cfg(test)]
                     reap_unconfirmed_for_test: false,
                 },
@@ -410,9 +446,12 @@ impl WorkerProcess {
 #[cfg(windows)]
 impl Drop for WorkerProcess {
     fn drop(&mut self) {
-        if !self.process_handle.is_null() {
-            unsafe {
+        unsafe {
+            if !self.process_handle.is_null() {
                 windows_sys::Win32::Foundation::CloseHandle(self.process_handle);
+            }
+            if !self.primary_thread_handle.is_null() {
+                windows_sys::Win32::Foundation::CloseHandle(self.primary_thread_handle);
             }
         }
     }
@@ -600,7 +639,7 @@ impl Drop for ProcessContainment {
 fn windows_spawn(
     path: &Path,
     args: &[std::ffi::OsString],
-) -> io::Result<(WorkerProcess, ProcessContainment)> {
+) -> Result<(WorkerProcess, ProcessContainment), SpawnProcessError> {
     use std::mem::{size_of, zeroed};
     use std::os::windows::io::{FromRawHandle, RawHandle};
     use std::ptr::{null, null_mut};
@@ -615,7 +654,7 @@ fn windows_spawn(
     use windows_sys::Win32::System::Pipes::CreatePipe;
     use windows_sys::Win32::System::Threading::{
         CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
-        ResumeThread, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+        ResumeThread, UpdateProcThreadAttribute,
         CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
         PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
         STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
@@ -663,7 +702,8 @@ fn windows_spawn(
     }
 
     // The Job exists and is configured before CreateProcessW.
-    let job = Owned::new(unsafe { CreateJobObjectW(null(), null()) })?;
+    let job = Owned::new(unsafe { CreateJobObjectW(null(), null()) })
+        .map_err(SpawnProcessError::before_process)?;
     let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { zeroed() };
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
 
@@ -676,7 +716,7 @@ fn windows_spawn(
         )
     } == 0
     {
-        return Err(io::Error::last_os_error());
+        return Err(SpawnProcessError::before_process(io::Error::last_os_error()));
     }
 
     // Child pipe ends are inheritable; parent ends are immediately revoked
@@ -740,7 +780,7 @@ fn windows_spawn(
             windows_sys::Win32::Foundation::SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0)
         } == 0
         {
-            return Err(io::Error::last_os_error());
+            return Err(SpawnProcessError::before_process(io::Error::last_os_error()));
         }
     }
 
@@ -750,7 +790,7 @@ fn windows_spawn(
         InitializeProcThreadAttributeList(null_mut(), 2, 0, &mut attribute_size);
     }
     if attribute_size == 0 {
-        return Err(io::Error::last_os_error());
+        return Err(SpawnProcessError::before_process(io::Error::last_os_error()));
     }
 
     let mut attribute_storage = vec![0usize; attribute_size.div_ceil(size_of::<usize>())];
@@ -758,7 +798,7 @@ fn windows_spawn(
 
     if unsafe { InitializeProcThreadAttributeList(attribute_list, 2, 0, &mut attribute_size) } == 0
     {
-        return Err(io::Error::last_os_error());
+        return Err(SpawnProcessError::before_process(io::Error::last_os_error()));
     }
 
     struct AttributeGuard(*mut core::ffi::c_void);
@@ -787,7 +827,7 @@ fn windows_spawn(
         )
     } == 0
     {
-        return Err(io::Error::last_os_error());
+        return Err(SpawnProcessError::before_process(io::Error::last_os_error()));
     }
 
     if unsafe {
@@ -802,7 +842,7 @@ fn windows_spawn(
         )
     } == 0
     {
-        return Err(io::Error::last_os_error());
+        return Err(SpawnProcessError::before_process(io::Error::last_os_error()));
     }
 
     let mut startup: STARTUPINFOEXW = unsafe { zeroed() };
@@ -813,7 +853,8 @@ fn windows_spawn(
     startup.StartupInfo.hStdError = child_stderr.raw();
     startup.lpAttributeList = attribute_list;
 
-    let (application, mut command_line) = build_windows_command_line(path, args)?;
+    let (application, mut command_line) =
+        build_windows_command_line(path, args).map_err(SpawnProcessError::before_process)?;
 
     let environment = windows_environment_block();
     let mut process_info: PROCESS_INFORMATION = unsafe { zeroed() };
@@ -832,7 +873,43 @@ fn windows_spawn(
         )
     } == 0
     {
-        return Err(io::Error::last_os_error());
+        return Err(SpawnProcessError::before_process(io::Error::last_os_error()));
+    }
+
+    fn retain_partial_process(
+        process: Owned,
+        primary_thread: Owned,
+        job: Owned,
+        parent_stdin: Owned,
+        parent_stdout: Owned,
+        parent_stderr: Owned,
+        pid: u32,
+    ) -> (WorkerProcess, ProcessContainment) {
+        let process_handle = process.into_raw();
+        let primary_thread_handle = primary_thread.into_raw();
+        let containment = ProcessContainment {
+            job: job.into_raw(),
+            #[cfg(test)]
+            fail_termination_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            tree_active_for_test: AtomicBool::new(false),
+        };
+        let stdin = unsafe { File::from_raw_handle(parent_stdin.into_raw() as RawHandle) };
+        let stdout = unsafe { File::from_raw_handle(parent_stdout.into_raw() as RawHandle) };
+        let stderr = unsafe { File::from_raw_handle(parent_stderr.into_raw() as RawHandle) };
+        (
+            WorkerProcess {
+                process_handle,
+                primary_thread_handle,
+                pid,
+                stdin: Some(Box::new(stdin)),
+                stdout: Some(Box::new(stdout)),
+                stderr: Some(Box::new(stderr)),
+                #[cfg(test)]
+                reap_unconfirmed_for_test: false,
+            },
+            containment,
+        )
     }
 
     let process = Owned::from_created(process_info.hProcess);
@@ -854,11 +931,18 @@ fn windows_spawn(
         None
     };
     if let Some(error) = membership_error {
-        unsafe {
-            TerminateProcess(process.raw(), 1);
-            WaitForSingleObject(process.raw(), 5000);
-        }
-        return Err(error);
+        // Preserve the suspended process, thread, Job and parent pipe handles.
+        // Supervisor quarantine performs bounded termination/reap/quiescence.
+        let owner = retain_partial_process(
+            process,
+            primary_thread,
+            job,
+            parent_stdin,
+            parent_stdout,
+            parent_stderr,
+            process_info.dwProcessId,
+        );
+        return Err(SpawnProcessError::with_process_owner(error, owner));
     }
 
     let previous_suspend_count = unsafe { ResumeThread(primary_thread.raw()) };
@@ -871,11 +955,16 @@ fn windows_spawn(
                 "Worker primary thread was not suspended exactly once",
             )
         };
-        unsafe {
-            TerminateProcess(process.raw(), 1);
-            WaitForSingleObject(process.raw(), 5000);
-        }
-        return Err(error);
+        let owner = retain_partial_process(
+            process,
+            primary_thread,
+            job,
+            parent_stdin,
+            parent_stdout,
+            parent_stderr,
+            process_info.dwProcessId,
+        );
+        return Err(SpawnProcessError::with_process_owner(error, owner));
     }
 
     drop(primary_thread);
@@ -895,6 +984,7 @@ fn windows_spawn(
     Ok((
         WorkerProcess {
             process_handle,
+            primary_thread_handle: null_mut(),
             pid: process_info.dwProcessId,
             stdin: Some(Box::new(stdin)),
             stdout: Some(Box::new(stdout)),
@@ -941,7 +1031,7 @@ pub(crate) fn verify_process_identity(identity: &ProcessIdentity) -> io::Result<
             };
             let result = unsafe { libc::poll(&mut descriptor, 1, 0) };
             if result < 0 {
-                return Err(io::Error::last_os_error());
+                return Err(SpawnProcessError::before_process(io::Error::last_os_error()));
             }
             Ok(result == 0 && descriptor.revents == 0)
         }
