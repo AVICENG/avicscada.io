@@ -161,6 +161,46 @@ int main(void)
         output.next_state == AVIC_MSTP_MAC_IDLE))
         return 1;
 
+    /* REPLY_POSTPONED is a valid response from the expected station;
+       it must be delivered without being mistaken for a mismatched reply. */
+    if (!check("postponed_fsm_init",
+        avic_mstp_fsm_init(&fsm, 5u, 127u, 4u, 35u) == AVIC_MSTP_MAC_OK))
+        return 1;
+    memset(&input, 0, sizeof(input));
+    input.frame_type = AVIC_MSTP_FSM_UNKNOWN;
+    if (!check("postponed_initialize",
+        avic_mstp_fsm_step(&fsm, &input, &output) &&
+        output.next_state == AVIC_MSTP_MAC_IDLE))
+        return 1;
+    input.received_valid_frame = true;
+    input.source_address = 9u;
+    input.destination_address = 5u;
+    input.frame_type = AVIC_MSTP_FSM_TOKEN;
+    if (!check("postponed_receive_token",
+        avic_mstp_fsm_step(&fsm, &input, &output) &&
+        output.next_state == AVIC_MSTP_MAC_USE_TOKEN))
+        return 1;
+    memset(&input, 0, sizeof(input));
+    input.frame_type = AVIC_MSTP_FSM_UNKNOWN;
+    input.queued_frame_available = true;
+    input.queued_frame_expects_reply = true;
+    input.queued_frame_type = AVIC_MSTP_FSM_DATA_EXPECTING_REPLY;
+    input.queued_destination_address = 9u;
+    if (!check("postponed_schedule_request",
+        avic_mstp_fsm_step(&fsm, &input, &output) &&
+        output.next_state == AVIC_MSTP_MAC_WAIT_FOR_REPLY))
+        return 1;
+    memset(&input, 0, sizeof(input));
+    input.received_valid_frame = true;
+    input.source_address = 9u;
+    input.destination_address = 5u;
+    input.frame_type = AVIC_MSTP_FSM_REPLY_POSTPONED;
+    if (!check("matching_reply_postponed_is_delivered",
+        avic_mstp_fsm_step(&fsm, &input, &output) &&
+        output.action == AVIC_MSTP_FSM_ACTION_DELIVER_FRAME &&
+        output.next_state == AVIC_MSTP_MAC_DONE_WITH_TOKEN))
+        return 1;
+
     puts("bacnet_mstp_mac_tx_cycle_tests=passed");
     return 0;
 }
