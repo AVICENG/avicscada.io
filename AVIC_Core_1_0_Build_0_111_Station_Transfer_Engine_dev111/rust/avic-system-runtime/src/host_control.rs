@@ -594,7 +594,7 @@ impl HostControlRequest {
                         }
                         Some(_) => return host_control_error_response(
                             &request_id, version, "driver_instance_not_prepared"
-                        ).into(),
+                        ).to_string().into_bytes(),
                         None => return host_control_error_response(
                             &request_id, version, "driver_instance_not_registered"
                         ).into(),
