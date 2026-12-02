@@ -53,6 +53,7 @@ use lifecycle::{
 };
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
 use crate::control_sync::ProcessIdentity;
+use crate::worker_stop::{validate_stop_ack, StopAckExpectation};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
@@ -74,6 +75,7 @@ const STDERR_TAIL_CAPACITY: usize = 16 * 1024;
 const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const DEFAULT_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_STOP_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 const INBOUND_MAILBOX_CAPACITY: usize = 128;
 const INBOUND_MAILBOX_MAX_BYTES: usize = 4 * 1024 * 1024;
 const INBOUND_DISPATCH_BATCH: usize = 64;
@@ -1667,6 +1669,16 @@ impl WorkerSupervisor {
     }
 
     pub fn stop(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        let requires_stop_v1 = self
+            .workers
+            .get(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?
+            .spec
+            .initial_config
+            .is_some();
+        if requires_stop_v1 {
+            return self.stop_v1(id);
+        }
         let worker = self
             .workers
             .get_mut(id)
@@ -1681,10 +1693,209 @@ impl WorkerSupervisor {
         ))
     }
 
+    /// Production Workers must acknowledge one exact STOP v1 attempt before
+    /// the Supervisor closes the control pipe and performs bounded reap.
+    fn stop_v1(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        let (body, expectation, identity_before) = {
+            let worker = self
+                .workers
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            if worker.stopped {
+                return self.status(id);
+            }
+            if worker.lifecycle_state != WorkerLifecycleState::Stopping {
+                worker.transition_to(WorkerLifecycleState::Stopping)?;
+            }
+            worker.inbound_mailbox.clear();
+            worker.inbound_mailbox_bytes = 0;
+            let identity = worker
+                .child
+                .process_identity()
+                .map_err(SupervisorError::Stop)?;
+            let sequence = worker.outbound_sequence.checked_add(1).ok_or_else(|| {
+                SupervisorError::Ipc("Worker STOP sequence exhausted".to_owned())
+            })?;
+            let message_id = deterministic_uuid(&format!(
+                "stop-request:{}:{}:{}",
+                worker.spec.id,
+                worker.generation.value(),
+                sequence
+            ));
+            let attempt_id = deterministic_uuid(&format!(
+                "stop-attempt:{}:{}:{}",
+                worker.spec.id,
+                worker.generation.value(),
+                sequence
+            ));
+            let scope = worker.spec.expected_scope.clone();
+            let envelope = serde_json::json!({
+                "contract":"avic.driver.ipc", "version":1,
+                "message_id":message_id, "kind":"stop",
+                "installation_id":scope.installation_id,
+                "project_id":scope.project_id,
+                "station_id":scope.station_id,
+                "driver_instance_id":scope.driver_instance_id,
+                "worker_id":scope.worker_id,
+                "generation":worker.generation.value(),
+                "sequence":sequence,
+                "sent_at":utc_rfc3339_now(),
+                "correlation_id":null,
+                "payload":{
+                    "stop_version":1,
+                    "lifecycle_attempt_id":attempt_id
+                }
+            });
+            let body = serde_json::to_vec(&envelope).map_err(|error| {
+                SupervisorError::Ipc(format!("STOP v1 serialization failed: {error}"))
+            })?;
+            let expectation = StopAckExpectation {
+                scope,
+                generation: worker.generation.value(),
+                correlation_id: message_id,
+                lifecycle_attempt_id: attempt_id,
+            };
+            (body, expectation, identity)
+        };
+
+        let receipt = match self.enqueue_frame(id, &body, DEFAULT_SEND_TIMEOUT) {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                if let Some(worker) = self.workers.get_mut(id) {
+                    let _ = worker.quarantine();
+                }
+                return Err(error);
+            }
+        };
+        match receipt.result.recv_timeout(DEFAULT_SEND_TIMEOUT) {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                if let Some(worker) = self.workers.get_mut(id) {
+                    let _ = worker.quarantine();
+                }
+                return Err(SupervisorError::Ipc(format!("STOP v1 write failed: {error}")));
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                let _ = receipt
+                    .state
+                    .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
+                if let Some(worker) = self.workers.get_mut(id) {
+                    let _ = worker.quarantine();
+                }
+                return Err(SupervisorError::DeadlineExceeded);
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                if let Some(worker) = self.workers.get_mut(id) {
+                    let _ = worker.quarantine();
+                }
+                return Err(SupervisorError::Ipc(
+                    "STOP v1 writer dropped completion".to_owned(),
+                ));
+            }
+        }
+
+        let ack_deadline = Instant::now() + DEFAULT_STOP_ACK_TIMEOUT;
+        loop {
+            let worker = self
+                .workers
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            let now = Instant::now();
+            if now >= ack_deadline {
+                let _ = worker.quarantine();
+                return Err(SupervisorError::DeadlineExceeded);
+            }
+            let wait = (ack_deadline - now).min(Duration::from_millis(100));
+            if let Err(error) = worker.dispatch_inbound(Some(wait)) {
+                let _ = worker.quarantine();
+                return Err(error);
+            }
+            if let Some(frame) = worker.take_dispatched_frame() {
+                let envelope = match IpcEnvelope::parse(&frame) {
+                    Ok(envelope) => envelope,
+                    Err(error) => {
+                        let _ = worker.quarantine();
+                        return Err(SupervisorError::Ipc(format!(
+                            "invalid STOP v1 ACK envelope: {error}"
+                        )));
+                    }
+                };
+                if let Err(error) = validate_stop_ack(&envelope, &expectation) {
+                    let _ = worker.quarantine();
+                    return Err(SupervisorError::Ipc(error.to_string()));
+                }
+                let identity_after = match worker.child.process_identity() {
+                    Ok(identity) => identity,
+                    Err(error) => {
+                        let _ = worker.quarantine();
+                        return Err(SupervisorError::Stop(error));
+                    }
+                };
+                if identity_after != identity_before {
+                    let _ = worker.quarantine();
+                    return Err(SupervisorError::Ipc(
+                        "Worker OS process identity changed across STOP v1 ACK".to_owned(),
+                    ));
+                }
+                break;
+            }
+            match worker.child.try_wait() {
+                Ok(Some(_)) => {
+                    let _ = worker.quarantine();
+                    return Err(SupervisorError::Ipc(
+                        "Worker exited before STOP v1 ACK".to_owned(),
+                    ));
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let _ = worker.quarantine();
+                    return Err(SupervisorError::Wait(error));
+                }
+            }
+        }
+
+        let worker = self
+            .workers
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        if let Err(error) = worker.close_io_threads() {
+            let _ = worker.quarantine();
+            return Err(error);
+        }
+        match worker.child.try_wait() {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                let _ = worker.quarantine();
+                return Err(SupervisorError::Stop(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Worker did not exit after STOP v1 ACK and control-pipe EOF",
+                )));
+            }
+            Err(error) => {
+                let _ = worker.quarantine();
+                return Err(SupervisorError::Wait(error));
+            }
+        }
+        worker.last_exit = Some(worker.child.wait().map_err(SupervisorError::Wait)?);
+        worker.containment.take();
+        worker.stopped = true;
+        worker.transition_to(WorkerLifecycleState::Stopped)?;
+        Ok(status_from(
+            id,
+            WorkerState::Stopped,
+            None,
+            worker.restart_count,
+            worker.last_exit,
+        ))
+    }
+
     pub fn stop_all(&mut self) -> Vec<(String, Result<(), SupervisorError>)> {
-        self.workers
-            .iter_mut()
-            .map(|(id, worker)| (id.clone(), worker.stop()))
+        let ids = self.workers.keys().cloned().collect::<Vec<_>>();
+        ids.into_iter()
+            .map(|id| {
+                let result = self.stop(&id).map(|_| ());
+                (id, result)
+            })
             .collect()
     }
 
