@@ -323,7 +323,15 @@ mod tests {
             }
         });
         let parsed = HostControlRequest::parse(&serde_json::to_vec(&request).unwrap()).unwrap();
-        assert!(matches!(parsed.operation, HostControlOperation::StartDriverInstance { .. }));
+        assert!(matches!(&parsed.operation, HostControlOperation::StartDriverInstance { .. }));
+        let mut supervisor = crate::WorkerSupervisor::new();
+        let response: Value = serde_json::from_slice(&parsed.dispatch(&mut supervisor)).unwrap();
+        assert_eq!(response["ok"], false);
+        assert_eq!(
+            response["error"]["code"],
+            "driver_instance_start_requires_verified_process_lifecycle"
+        );
+        assert_eq!(supervisor.worker_count(), 0, "unverified dynamic start must not spawn");
         let mut injected = request;
         injected["payload"]["executable"] = Value::String("untrusted.exe".into());
         assert_eq!(
