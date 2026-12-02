@@ -1109,6 +1109,13 @@ mod tests {
                 vec!["ahu.supply_temp".to_owned()],
             )
             .unwrap();
+        let descriptor = manager
+            .client_descriptor("bacnet-fail-closed", 1, Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(descriptor["worker_id"], "bacnet-fail-closed");
+        assert_eq!(descriptor["generation"], 1);
+        assert_eq!(descriptor["expected_server_pid"], std::process::id());
+        assert_eq!(descriptor["endpoint"], path.to_string_lossy().as_ref());
         let ready = WorkerRuntimeBinding {
             worker_id: "bacnet-fail-closed".into(),
             pid: Some(std::process::id()),
