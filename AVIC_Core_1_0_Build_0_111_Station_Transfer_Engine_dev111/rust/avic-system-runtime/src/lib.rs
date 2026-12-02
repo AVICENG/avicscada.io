@@ -354,6 +354,7 @@ struct ManagedWorker {
     stdout_reader: Option<thread::JoinHandle<()>>,
     stderr_drainer: Option<thread::JoinHandle<()>>,
     inbound: Option<Receiver<Result<Vec<u8>, String>>>,
+    inbound_eof: bool,
     /// Single-consumer validated mailbox shared by watchdog and receive_frame.
     inbound_mailbox: VecDeque<Vec<u8>>,
     inbound_mailbox_bytes: usize,
@@ -398,6 +399,7 @@ impl ManagedWorker {
             stdout_reader: Some(io.stdout_reader),
             stderr_drainer: Some(io.stderr_drainer),
             inbound: Some(io.inbound),
+            inbound_eof: false,
             inbound_mailbox: VecDeque::new(),
             inbound_mailbox_bytes: 0,
             inbound_overflow: io.inbound_overflow,
@@ -658,29 +660,50 @@ impl ManagedWorker {
             if received >= INBOUND_DISPATCH_BATCH {
                 break;
             }
+            // Preserve the distinction between an empty queue and stdout EOF.
+            // STOP v1 must drain all frames through EOF before accepting process exit.
             let next = {
                 let Some(inbound) = self.inbound.as_ref() else {
+                    self.inbound_eof = true;
                     return Ok(());
                 };
-                if received == 0 {
+                let result = if received == 0 {
                     if let Some(timeout) = wait {
-                        inbound.recv_timeout(timeout).ok()
+                        inbound.recv_timeout(timeout)
                     } else {
-                        inbound.try_recv().ok()
+                        inbound.try_recv().map_err(|error| match error {
+                            mpsc::TryRecvError::Empty => RecvTimeoutError::Timeout,
+                            mpsc::TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+                        })
                     }
                 } else {
-                    inbound.try_recv().ok()
+                    inbound.try_recv().map_err(|error| match error {
+                        mpsc::TryRecvError::Empty => RecvTimeoutError::Timeout,
+                        mpsc::TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+                    })
+                };
+                match result {
+                    Ok(item) => Some(Some(item)),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => Some(None),
                 }
             };
 
-            let Some(item) = next else {
-                if self.isolate_inbound_overflow()? {
-                    return Err(SupervisorError::Ipc(
-                        "worker inbound IPC queue overflow; worker process tree isolated"
-                            .to_owned(),
-                    ));
+            let item = match next {
+                None => {
+                    if self.isolate_inbound_overflow()? {
+                        return Err(SupervisorError::Ipc(
+                            "worker inbound IPC queue overflow; worker process tree isolated"
+                                .to_owned(),
+                        ));
+                    }
+                    break;
                 }
-                break;
+                Some(None) => {
+                    self.inbound_eof = true;
+                    break;
+                }
+                Some(Some(item)) => item,
             };
             received += 1;
             let frame = match item {
@@ -844,6 +867,15 @@ impl ManagedWorker {
         }
     }
 
+    fn close_control_input(&mut self) -> Result<(), SupervisorError> {
+        // Dropping the last outbound sender closes Worker stdin after queued
+        // bytes are written. Keep stdout receiver alive so trailing frames and
+        // EOF can still be validated by the Supervisor.
+        self.outbound.take();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        join_finished_thread(&mut self.writer, "stdin writer", deadline)
+    }
+
     fn close_io_threads(&mut self) -> Result<(), SupervisorError> {
         // Never expose buffered frames after stop, quarantine or generation teardown.
         self.inbound_mailbox.clear();
@@ -852,13 +884,11 @@ impl ManagedWorker {
         self.heartbeat_nonce = None;
         self.next_heartbeat_at = None;
         self.pending_stop_ack = None;
-        // Release manager-owned channels before waiting for any I/O thread.
-        self.outbound.take();
+        self.close_control_input()?;
         self.inbound.take();
 
         // One shared deadline bounds the total wait, not each thread separately.
         let deadline = Instant::now() + Duration::from_secs(2);
-        join_finished_thread(&mut self.writer, "stdin writer", deadline)?;
         join_finished_thread(&mut self.stdout_reader, "stdout reader", deadline)?;
         join_finished_thread(&mut self.stderr_drainer, "stderr drainer", deadline)?;
         Ok(())
@@ -1864,27 +1894,6 @@ impl WorkerSupervisor {
                 break;
             }
             if ack_received {
-                // A second STOP ACK is a protocol violation, not an idempotent
-                // success. Do not silently discard duplicate or trailing frames.
-                while let Some(extra_frame) = worker.take_dispatched_frame() {
-                    let extra = match IpcEnvelope::parse(&extra_frame) {
-                        Ok(envelope) => envelope,
-                        Err(error) => {
-                            let _ = worker.quarantine();
-                            return Err(SupervisorError::Ipc(format!(
-                                "invalid trailing frame after STOP v1 ACK: {error}"
-                            )));
-                        }
-                    };
-                    if validate_stop_ack(&extra, &expectation).is_ok() {
-                        let _ = worker.quarantine();
-                        return Err(SupervisorError::Ipc("duplicate STOP v1 ACK".to_owned()));
-                    }
-                    let _ = worker.quarantine();
-                    return Err(SupervisorError::Ipc(
-                        "unexpected trailing Worker frame after STOP v1 ACK".to_owned(),
-                    ));
-                }
                 break;
             }
             match worker.child.try_wait() {
@@ -1906,15 +1915,59 @@ impl WorkerSupervisor {
             .workers
             .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
-        if let Err(error) = worker.close_io_threads() {
+        if let Err(error) = worker.close_control_input() {
             let _ = worker.quarantine();
             return Err(error);
+        }
+        // Keep the stdout reader active until EOF. This catches late duplicate
+        // ACKs that arrive after the first valid ACK but before Worker exit.
+        let drain_deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let now = Instant::now();
+            if now >= drain_deadline {
+                let _ = worker.quarantine();
+                return Err(SupervisorError::DeadlineExceeded);
+            }
+            if let Err(error) = worker.dispatch_inbound(Some(
+                (drain_deadline - now).min(Duration::from_millis(25)),
+            )) {
+                let _ = worker.quarantine();
+                return Err(error);
+            }
+            if let Some(extra_frame) = worker.take_dispatched_frame() {
+                let extra = IpcEnvelope::parse(&extra_frame).map_err(|error| {
+                    SupervisorError::Ipc(format!("invalid trailing frame after STOP v1 ACK: {error}"))
+                });
+                match extra {
+                    Ok(envelope) if validate_stop_ack(&envelope, &expectation).is_ok() => {
+                        let _ = worker.quarantine();
+                        return Err(SupervisorError::Ipc("duplicate STOP v1 ACK".to_owned()));
+                    }
+                    Ok(_) => {
+                        let _ = worker.quarantine();
+                        return Err(SupervisorError::Ipc(
+                            "unexpected trailing Worker frame after STOP v1 ACK".to_owned(),
+                        ));
+                    }
+                    Err(error) => {
+                        let _ = worker.quarantine();
+                        return Err(error);
+                    }
+                }
+            }
+            if worker.inbound_eof {
+                break;
+            }
         }
         if let Err(error) = wait_for_process_exit(Duration::from_secs(2), || {
             worker.child.try_wait().map(|exit| exit.is_some())
         }) {
             let _ = worker.quarantine();
             return Err(SupervisorError::Stop(error));
+        }
+        if let Err(error) = worker.close_io_threads() {
+            let _ = worker.quarantine();
+            return Err(error);
         }
         worker.last_exit = Some(worker.child.wait().map_err(SupervisorError::Wait)?);
         worker.containment.take();
