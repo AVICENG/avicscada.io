@@ -36,7 +36,7 @@ Architecture Gate проверяет маркеры реализации, simula
 - Это BACnet/IP discovery; BACnet MS/TP discovery не реализован и остаётся отдельным C Worker.
 - Manufacturer/model/name не выводятся из vendor_id эвристически. Это требует последующего ReadProperty enrichment с сохранением evidence.
 - IPC discover пока возвращает bounded synchronous result, а не потоковые асинхронные события в Rust Station Runtime. Direct Worker Data Plane ingress остаётся отдельным этапом.
-- Время сканирования учитывается 100 ms receive slices; фактический срок округляется вверх до ближайшего slice.
+- Историческая реализация DEV413 учитывала время количеством 100 ms receive slices; DEV415 заменяет этот расчёт на монотонный elapsed-time deadline и проверяет его simulator harness.
 - Проверки на Windows/Linux, C compiler warnings-as-errors, simulator execution и exact-HEAD CI ещё не выполнены в рамках этого изменения.
 - Код не объявляется production-ready или принятым до CI, fault-injection, Supervisor/Data Plane integration и hardware acceptance.
 
