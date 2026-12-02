@@ -485,7 +485,7 @@ mod tests {
     #[test]
     fn rejects_legacy_unscoped_ledger_version_one() {
         let path=temp_path("legacy-v1");
-        fs::write(&path, b"{\\"kind\\":\\"header\\",\\"magic\\":\\"AVIC-HOST-GENERATION-LEDGER\\",\\"version\\":1}\\n").unwrap();
+        fs::write(&path, b"{\"kind\":\"header\",\"magic\":\"AVIC-HOST-GENERATION-LEDGER\",\"version\":1}\n").unwrap();
         assert!(matches!(
             HostGenerationLedger::open(&path),
             Err(GenerationLedgerError::UnsupportedVersion)
