@@ -79,6 +79,9 @@ bool avic_mstp_fsm_step(
          i->queued_frame_type == AVIC_MSTP_FSM_TOKEN ||
          i->queued_frame_type == AVIC_MSTP_FSM_POLL_FOR_MASTER ||
          i->queued_frame_type == AVIC_MSTP_FSM_REPLY_TO_POLL ||
+         (i->queued_frame_expects_reply !=
+          (i->queued_frame_type == AVIC_MSTP_FSM_TEST_REQUEST ||
+           i->queued_frame_type == AVIC_MSTP_FSM_DATA_EXPECTING_REPLY)) ||
          (i->queued_frame_is_broadcast != (i->queued_destination_address == 255u)) ||
          (i->queued_frame_is_broadcast &&
           (i->queued_frame_expects_reply ||

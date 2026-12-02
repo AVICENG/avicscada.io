@@ -184,6 +184,18 @@ int main(void) {
                 memcmp(&out,&out_before,sizeof(out))==0)) return 1;
     }
     f.state=AVIC_MSTP_MAC_USE_TOKEN;
+    i=blank(); i.queued_frame_available=true; i.queued_destination_address=42u;
+    i.queued_frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
+    i.queued_frame_expects_reply=true;
+    {
+        avic_mstp_fsm before=f;
+        avic_mstp_fsm_output out, out_before;
+        memset(&out,0x3C,sizeof(out)); out_before=out;
+        if (!ck("queued_reply_flag_matches_frame_type",
+                !avic_mstp_fsm_step(&f,&i,&out) &&
+                memcmp(&f,&before,sizeof(f))==0 &&
+                memcmp(&out,&out_before,sizeof(out))==0)) return 1;
+    }
     i=blank(); i.queued_frame_available=true; i.queued_destination_address=254u; i.queued_frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
     {
         avic_mstp_fsm before=f;
