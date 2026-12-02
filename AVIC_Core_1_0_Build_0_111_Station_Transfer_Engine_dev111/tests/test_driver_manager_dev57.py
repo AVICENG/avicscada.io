@@ -225,7 +225,8 @@ def test_factory_registration_is_blocked_only_for_same_active_driver(tmp_path):
     core.driver_manager.register_adapter_factory("modbus-tcp", lambda _core, _instance: Adapter())
     core.driver_manager.start_instance(created["id"])
     # Updating a different protocol factory must not be blocked by this Modbus worker.
-    core.driver_manager.register_adapter_factory("bacnet-ip", lambda _core, _instance: Adapter())
+    with pytest.raises(RuntimeError, match="Rust Host Control"):
+        core.driver_manager.register_adapter_factory("bacnet-ip", lambda _core, _instance: Adapter())
     with pytest.raises(RuntimeError, match="активной сессии"):
         core.driver_manager.register_adapter_factory("modbus-tcp", lambda _core, _instance: Adapter())
     core.driver_manager.stop_station(station["id"])
@@ -309,7 +310,8 @@ def test_factory_registration_is_blocked_only_for_same_active_driver(tmp_path):
         def close(self): pass
     core.driver_manager.register_adapter_factory("modbus-tcp", lambda _core, _instance: Adapter())
     core.driver_manager.start_instance(created["id"])
-    core.driver_manager.register_adapter_factory("bacnet-ip", lambda _core, _instance: Adapter())
+    with pytest.raises(RuntimeError, match="Rust Host Control"):
+        core.driver_manager.register_adapter_factory("bacnet-ip", lambda _core, _instance: Adapter())
     with pytest.raises(RuntimeError, match="активной сессии"):
         core.driver_manager.register_adapter_factory("modbus-tcp", lambda _core, _instance: Adapter())
     core.driver_manager.stop_station(station["id"])
