@@ -559,8 +559,9 @@ impl StationControlAdmission {
     }
 
     /// Atomically replace the complete provisioned credential set after a
-    /// trusted bootstrap challenge has been consumed. Generic test/custom
-    /// providers cannot be mutated through this production operation.
+    /// trusted bootstrap challenge has been consumed. The caller must consume
+    /// the matching one-shot ticket before calling this method. Generic
+    /// test/custom providers cannot be mutated through this operation.
     pub fn replace_provisioned_credentials(
         &self,
         provisions: Vec<ProvisionedStationControlCredential>,
@@ -1069,6 +1070,72 @@ mod tests {
             16,
         )
         .is_err());
+    }
+
+    #[test]
+    fn admission_exposes_atomic_replace_only_for_provisioned_provider() {
+        let epoch_source: Arc<dyn SupervisorEpochSource> = Arc::new(|| Ok(9));
+        let make = |generation: u64, key_id: &str, secret: u8| {
+            let mut scope = provisioned_context();
+            scope.generation = generation;
+            ProvisionedStationControlCredential::new(
+                key_id.into(),
+                scope,
+                [0x55; 32],
+                vec![secret; 32],
+            )
+            .unwrap()
+        };
+        let admission = StationControlAdmission::from_provisioned(
+            vec![make(3, "old-key", 0x31)],
+            epoch_source,
+            16,
+        )
+        .unwrap();
+        admission
+            .replace_provisioned_credentials(vec![make(4, "new-key", 0x42)], 9)
+            .unwrap();
+
+        let mut requested = context(9);
+        requested.generation = 4;
+        let mut new = admission.credentials.resolve("new-key", &requested).unwrap();
+        assert_eq!(new.take_secret(), vec![0x42; 32]);
+        assert!(admission.credentials.resolve("old-key", &requested).is_err());
+    }
+
+    #[test]
+    fn generic_admission_cannot_replace_untyped_credentials() {
+        struct RejectAll;
+        impl StationControlCredentialProvider for RejectAll {
+            fn resolve(
+                &self,
+                _key_id: &str,
+                _requested: &SessionContext,
+            ) -> io::Result<StationControlCredential> {
+                Err(io::Error::new(io::ErrorKind::PermissionDenied, "rejected"))
+            }
+        }
+
+        let admission = StationControlAdmission::new(
+            Arc::new(RejectAll),
+            SessionReplayGuard::new(16).unwrap(),
+        );
+        let mut scope = provisioned_context();
+        let provision = ProvisionedStationControlCredential::new(
+            "key".into(),
+            scope.clone(),
+            [0x55; 32],
+            vec![0x44; 32],
+        )
+        .unwrap();
+        scope.generation = 4;
+        assert_eq!(
+            admission
+                .replace_provisioned_credentials(vec![provision], 9)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
     }
 
     #[test]
