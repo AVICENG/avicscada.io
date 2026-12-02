@@ -125,7 +125,7 @@ impl PreparedWorkerInstance {
                 object["object_type"].as_u64().unwrap(),
                 object["object_instance"].as_u64().unwrap(),
                 object["property_id"].as_u64().unwrap(),
-                array_index,
+                array_index.unwrap_or(u32::MAX as u64),
             );
             if !tuples.insert(tuple) || !point_ids.insert(point_id.to_owned()) {
                 return Err(invalid("Data Plane point bindings must have unique tuples and point IDs"));
