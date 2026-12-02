@@ -9,7 +9,11 @@
 #include <string.h>
 
 #define MAX_BINDINGS 4096u
+#ifdef _WIN32
 #define MAX_ENDPOINT 240u
+#else
+#define MAX_ENDPOINT 100u
+#endif
 #define MAX_POINT_ID 256u
 #define RETRY_ATTEMPTS 3u
 #define RETRY_INITIAL_BACKOFF_MS 25u
@@ -179,10 +183,11 @@ int avic_bacnet_telemetry_publisher_configure(
         for (size_t previous = 0; previous < i; ++previous) {
             const point_binding *a = &publisher->bindings[previous];
             const point_binding *b = &publisher->bindings[i];
-            if (a->object_type == b->object_type
-                && a->object_instance == b->object_instance
-                && a->property_id == b->property_id
-                && a->array_index == b->array_index) goto fail;
+            if ((a->object_type == b->object_type
+                    && a->object_instance == b->object_instance
+                    && a->property_id == b->property_id
+                    && a->array_index == b->array_index)
+                || strcmp(a->point_id, b->point_id) == 0) goto fail;
         }
     }
     publisher->binding_count = json_array_size(bindings);
