@@ -1469,6 +1469,18 @@ jobs:
                   if "test_compiled_modbus_workers_reject_unknown_config_fields_and_wrong_timeout_types" not in modbus_tests:
                       missing_runtime_source.append("Modbus C Worker strict-config negative tests are missing")
 
+          modbus_ci_path = Path(".github/workflows/modbus-c-workers-ci.yml")
+          if not modbus_ci_path.is_file():
+              missing_runtime_source.append("Modbus TCP/RTU exact C worker CI workflow is missing")
+          else:
+              modbus_ci = modbus_ci_path.read_text(encoding="utf-8", errors="replace")
+              for token in ("avic-modbus-tcp-c-worker", "avic-modbus-rtu-c-worker",
+                            "AVIC_C_MODBUS_WORKER", "AVIC_C_MODBUS_RTU_WORKER",
+                            "ubuntu-latest", "windows-2025",
+                            "tests/test_c_modbus_worker_dev223.py"):
+                  if token not in modbus_ci:
+                      missing_runtime_source.append(f"Modbus TCP/RTU CI workflow is missing: {token}")
+
           # STOP v1 is a separate Host Control lifecycle contract. Keep its
           # exact ACK validator, Supervisor integration and negative tests guarded.
           stop_contract_path = runtime_src / "worker_stop.rs"
