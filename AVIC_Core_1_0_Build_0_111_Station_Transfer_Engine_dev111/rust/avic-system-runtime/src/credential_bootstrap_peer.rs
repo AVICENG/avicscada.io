@@ -297,7 +297,12 @@ impl LinuxCredentialBootstrapListener {
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
             .open(parent)?;
         let metadata = directory.metadata()?;
-        if !metadata.is_dir() || metadata.uid() != host_uid {
+        let path_metadata = std::fs::symlink_metadata(parent)?;
+        if !metadata.is_dir()
+            || metadata.uid() != host_uid
+            || metadata.dev() != path_metadata.dev()
+            || metadata.ino() != path_metadata.ino()
+        {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "bootstrap UDS parent must be a real Host-owned directory",
@@ -347,9 +352,14 @@ impl LinuxCredentialBootstrapListener {
                 gid: created.gid(),
             },
         };
-        if unsafe { libc::fchown(listener.as_raw_fd(), host_uid, allowlist.gid) } != 0
-            || unsafe { libc::fchmod(listener.as_raw_fd(), 0o660) } != 0
-        {
+        if unsafe { libc::fchown(listener.as_raw_fd(), host_uid, allowlist.gid) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // Keep cleanup identity synchronized immediately after ownership
+        // changes, including when a later setup operation fails.
+        guard.identity.uid = host_uid;
+        guard.identity.gid = allowlist.gid;
+        if unsafe { libc::fchmod(listener.as_raw_fd(), 0o660) } != 0 {
             return Err(io::Error::last_os_error());
         }
         let verified = std::fs::symlink_metadata(&socket_path)?;
@@ -463,6 +473,46 @@ mod tests {
             attest_unix_peer(&server, &allowlist).unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
         );
+    }
+
+    #[test]
+    fn bootstrap_listener_attests_peer_before_returning_stream() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "avic-bootstrap-peer-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::set_permissions(
+            &directory,
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let gid = unsafe { libc::getegid() };
+        let allowlist = LinuxPeerAllowlist {
+            uid,
+            gid,
+            executable_sha256: executable_sha256(std::process::id()).unwrap(),
+        };
+        let listener = LinuxCredentialBootstrapListener::bind(
+            directory.join("credential-bootstrap.sock"),
+            uid,
+            allowlist,
+        )
+        .unwrap();
+        let path = directory.join("credential-bootstrap.sock");
+        let connector = std::thread::spawn(move || UnixStream::connect(path).unwrap());
+        let (_stream, identity) = listener
+            .accept_attested_until(Instant::now() + Duration::from_secs(3))
+            .unwrap();
+        assert_eq!(identity.pid, std::process::id());
+        drop(listener);
+        connector.join().unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
