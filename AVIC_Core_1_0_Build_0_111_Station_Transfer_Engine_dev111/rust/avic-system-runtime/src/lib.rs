@@ -339,6 +339,13 @@ struct QuarantinedSpawn {
     reason: String,
 }
 
+/// A spawn failure can still own a live OS process. In that case the caller
+/// must transfer the bundle into the Supervisor quarantine registry.
+struct ManagedWorkerSpawnError {
+    error: SupervisorError,
+    quarantined: Option<SpawnedWorkerIo>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StartupPhase {
     NeedInitialize,
@@ -395,16 +402,25 @@ impl ManagedWorker {
     fn spawn(
         spec: WorkerSpec,
         initial_generation: WorkerGeneration,
-    ) -> Result<Self, SupervisorError> {
-        validate_spec(&spec)?;
+    ) -> Result<Self, ManagedWorkerSpawnError> {
+        validate_spec(&spec).map_err(|error| ManagedWorkerSpawnError {
+            error,
+            quarantined: None,
+        })?;
         let startup_enabled = spec.initial_config.is_some();
-        let mut io = spawn_child_io(&spec)?;
+        let mut io = spawn_child_io(&spec).map_err(|error| ManagedWorkerSpawnError {
+            error,
+            quarantined: None,
+        })?;
         let process_identity = match io.child.process_identity() {
             Ok(identity) => identity,
             Err(error) => {
-                let _ = io.containment.terminate(&mut io.child);
-                let _ = io.child.wait();
-                return Err(SupervisorError::Spawn(error));
+                // Return ownership to WorkerSupervisor. Never discard a live
+                // process after a failed best-effort terminate/wait sequence.
+                return Err(ManagedWorkerSpawnError {
+                    error: SupervisorError::Spawn(error),
+                    quarantined: Some(io),
+                });
             }
         };
         let mut worker = Self {
@@ -1718,6 +1734,9 @@ pub struct WatchdogEvent {
 /// Owns isolated child processes. It never interprets protocol payloads.
 pub struct WorkerSupervisor {
     workers: BTreeMap<String, ManagedWorker>,
+    /// Initial spawns that created a process but failed identity capture.
+    /// The Worker ID remains reserved until a future bounded cleanup succeeds.
+    quarantined_spawns: BTreeMap<String, QuarantinedSpawn>,
     supervisor_epoch: u32,
     _epoch_lock: Option<SupervisorEpochLock>,
 }
@@ -1729,6 +1748,7 @@ impl WorkerSupervisor {
     pub fn new() -> Self {
         Self {
             workers: BTreeMap::new(),
+            quarantined_spawns: BTreeMap::new(),
             supervisor_epoch: 0,
             _epoch_lock: None,
         }
@@ -1743,6 +1763,7 @@ impl WorkerSupervisor {
         let supervisor_epoch = lock.epoch();
         Ok(Self {
             workers: BTreeMap::new(),
+            quarantined_spawns: BTreeMap::new(),
             supervisor_epoch,
             _epoch_lock: Some(lock),
         })
@@ -1755,6 +1776,9 @@ impl WorkerSupervisor {
     pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
         validate_spec(&spec)?;
         let id = spec.id.clone();
+        if self.quarantined_spawns.contains_key(&id) {
+            return Err(SupervisorError::DuplicateWorker(id));
+        }
         let previous_generation = match self.workers.get(&id) {
             Some(existing)
                 if existing.stopped
@@ -1776,7 +1800,21 @@ impl WorkerSupervisor {
                 .ok_or_else(|| {
                     SupervisorError::Ipc("invalid initial worker generation".to_owned())
                 })?;
-        let worker = ManagedWorker::spawn(spec, initial_generation)?;
+        let worker = match ManagedWorker::spawn(spec, initial_generation) {
+            Ok(worker) => worker,
+            Err(failure) => {
+                if let Some(io) = failure.quarantined {
+                    self.quarantined_spawns.insert(
+                        id.clone(),
+                        QuarantinedSpawn {
+                            io,
+                            reason: "initial process identity capture failed".to_owned(),
+                        },
+                    );
+                }
+                return Err(failure.error);
+            }
+        };
         if previous_generation > 0 {
             // Replace the prior record only after the new process has spawned
             // successfully; a failed spawn leaves the final STOPPED status queryable.
