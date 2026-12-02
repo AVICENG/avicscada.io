@@ -279,9 +279,13 @@ static int parse_ipv4(const char *s,unsigned port,BACNET_ADDRESS *a) {
 }
 static void ack_handler(uint8_t *bytes,uint16_t len,BACNET_ADDRESS *src,BACNET_CONFIRMED_SERVICE_ACK_DATA *meta) {
     BACNET_READ_PROPERTY_DATA d={0};
-    if(!address_match(&read_target,src)||meta->invoke_id!=read_invoke_id)return;
+    if(!meta || !address_match(&read_target,src) || meta->invoke_id!=read_invoke_id)return;
     int n=rp_ack_decode_service_request(bytes,len,&d);
-    if(n<0||d.application_data_len<=0||(unsigned)d.application_data_len>sizeof(read_data)){read_state=-1;return;}
+    if(n<0 || !avic_bacnet_read_ack_matches(
+           expected_object_type, expected_object_instance, expected_property_id, expected_array_index,
+           (uint32_t)d.object_type, d.object_instance, (uint32_t)d.object_property, (uint32_t)d.array_index) ||
+       d.application_data_len<=0 ||
+       (unsigned)d.application_data_len>sizeof(read_data)){read_state=-1;return;}
     memcpy(read_data,d.application_data,(size_t)d.application_data_len);
     read_data_length=(unsigned)d.application_data_len;read_state=1;
 }
