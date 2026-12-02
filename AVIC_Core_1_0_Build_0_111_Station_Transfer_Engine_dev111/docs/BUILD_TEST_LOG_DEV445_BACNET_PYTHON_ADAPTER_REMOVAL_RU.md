@@ -56,7 +56,7 @@ Legacy Python BACnet/IP adapter удалён из production source. BACnet/IP �
 - Проверены исходники DriverManager и UI: отсутствуют BACnet adapter import, registration command, builder/factory и direct Python BACnet socket paths; BACnet factory registration fail-closed; discovery/inspect/read-values/import endpoints fail-closed.
 - Добавлены regression tests: Python DriverManager не может стартовать BACnet/IP; UI discovery, inspection и point refresh возвращают HTTP 503 без вызова Python BACnet socket client.
 - Workflow BACnet CI теперь запускается при изменении DriverManager и соответствующих tests; Python step назван CI-only acceptance harness.
-- Текущий exact HEAD: `1fe29f350e997fc8a28e02fa15cfcfdc07f289da`. GitHub Actions run для этого SHA пока не найден; Linux/Windows CI не подтверждён.
+- Текущий exact HEAD до обновления этого журнала: `1fe29f350e997fc8a28e02fa15cfcfdc07f289da`; финальная синхронизация UI/build-копий и тестов выполняется в последующих коммитах этой же ветки. GitHub Actions run для последнего HEAD пока не найден; Linux/Windows CI не подтверждён.
 - Cargo/Pytest/CMake в этой сессии локально не запускались. Никакой успешный test run не заявляется.
 
 ## Статус
