@@ -228,6 +228,15 @@ impl WorkerProcess {
         }
     }
 
+    #[cfg(windows)]
+    pub(crate) fn spawn_with_windows_fault(
+        path: &Path,
+        args: &[std::ffi::OsString],
+        fault: WindowsSpawnFault,
+    ) -> Result<(Self, ProcessContainment), SpawnProcessError> {
+        windows_spawn_with_fault(path, args, Some(fault))
+    }
+
     /// Capture the identity of the process through the retained OS process
     /// handle (Windows) or live kernel process record (Linux). PID alone is
     /// never treated as a process identity.
@@ -654,9 +663,25 @@ impl Drop for ProcessContainment {
 }
 
 #[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowsSpawnFault {
+    JobMembership,
+    ResumeThread,
+}
+
+#[cfg(windows)]
 fn windows_spawn(
     path: &Path,
     args: &[std::ffi::OsString],
+) -> Result<(WorkerProcess, ProcessContainment), SpawnProcessError> {
+    windows_spawn_with_fault(path, args, None)
+}
+
+#[cfg(windows)]
+fn windows_spawn_with_fault(
+    path: &Path,
+    args: &[std::ffi::OsString],
+    fault: Option<WindowsSpawnFault>,
 ) -> Result<(WorkerProcess, ProcessContainment), SpawnProcessError> {
     use std::mem::{size_of, zeroed};
     use std::os::windows::io::{FromRawHandle, RawHandle};
@@ -937,8 +962,14 @@ fn windows_spawn(
     drop(child_stderr);
 
     let mut in_job = 0;
-    let membership_result = unsafe { IsProcessInJob(process.raw(), job.raw(), &mut in_job) };
-    let membership_error = if membership_result == 0 {
+    let membership_result = if fault == Some(WindowsSpawnFault::JobMembership) {
+        0
+    } else {
+        unsafe { IsProcessInJob(process.raw(), job.raw(), &mut in_job) }
+    };
+    let membership_error = if fault == Some(WindowsSpawnFault::JobMembership) {
+        Some(io::Error::other("injected IsProcessInJob failure"))
+    } else if membership_result == 0 {
         Some(io::Error::last_os_error())
     } else if in_job == 0 {
         Some(io::Error::new(
@@ -963,7 +994,11 @@ fn windows_spawn(
         return Err(SpawnProcessError::with_process_owner(error, owner));
     }
 
-    let previous_suspend_count = unsafe { ResumeThread(primary_thread.raw()) };
+    let previous_suspend_count = if fault == Some(WindowsSpawnFault::ResumeThread) {
+        u32::MAX
+    } else {
+        unsafe { ResumeThread(primary_thread.raw()) }
+    };
     if previous_suspend_count != 1 {
         let error = if previous_suspend_count == u32::MAX {
             io::Error::last_os_error()
