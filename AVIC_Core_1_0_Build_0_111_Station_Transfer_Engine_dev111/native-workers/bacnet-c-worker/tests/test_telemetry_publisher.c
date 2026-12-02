@@ -49,7 +49,6 @@ static void test_partial_and_duplicate_configuration_fail_closed(void)
         "\"point_bindings\":["
         "{\"object_type\":0,\"object_instance\":1,\"property_id\":85,\"point_id\":\"p1\"},"
         "{\"object_type\":0,\"object_instance\":1,\"property_id\":85,\"point_id\":\"p2\"}]}";
-#ifndef _WIN32
     json_t *duplicate = json_loads(duplicate_json, 0, &error);
     assert(duplicate != NULL);
     assert(avic_bacnet_telemetry_publisher_configure(
