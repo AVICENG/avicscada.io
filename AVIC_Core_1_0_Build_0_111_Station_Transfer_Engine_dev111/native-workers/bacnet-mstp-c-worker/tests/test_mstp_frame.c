@@ -39,7 +39,7 @@ int main(void)
             AVIC_MSTP_FRAME_OK)) return 1;
     ++checks;
     if (decoded.type != frame.type || decoded.destination != frame.destination ||
-        decoded.source != frame.source || decoded.data_length != sizeof(apdu) ||
+        decoded.source != frame.source || decoded.data_length != (uint16_t)sizeof(apdu) ||
         memcmp(decoded.data, apdu, sizeof(apdu)) != 0) {
         fprintf(stderr, "round_trip_data_frame: decoded fields differ\n");
         return 1;
