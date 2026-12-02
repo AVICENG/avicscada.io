@@ -1103,6 +1103,33 @@ jobs:
               if "avic-modbus-c-worker" in modbus_cmake:
                   missing_runtime_source.append("Legacy combined avic-modbus-c-worker target must not return")
 
+          # STOP v1 is a separate Host Control lifecycle contract. Keep its
+          # exact ACK validator and negative tests present; this does not by
+          # itself imply that ManagedWorker::stop has been wired to the contract.
+          stop_contract_path = runtime_src / "worker_stop.rs"
+          lib_rs_text = (runtime_src / "lib.rs").read_text(encoding="utf-8", errors="replace")
+          if not stop_contract_path.is_file():
+              missing_runtime_source.append("worker_stop.rs: strict STOP v1 ACK contract is missing")
+          else:
+              stop_contract_text = stop_contract_path.read_text(encoding="utf-8", errors="replace")
+              for marker in (
+                  "pub const WORKER_STOP_VERSION: u64 = 1;",
+                  "pub struct StopAckExpectation",
+                  "pub fn validate_stop_ack(",
+                  "WorkerStopAckError::CorrelationMismatch",
+                  "WorkerStopAckError::GenerationMismatch",
+                  "WorkerStopAckError::LifecycleAttemptMismatch",
+                  "fn accepts_only_exact_stop_v1_ack()",
+                  "fn rejects_wrong_kind_or_correlation()",
+                  "fn rejects_stale_generation_and_foreign_scope()",
+                  "fn rejects_wrong_attempt_and_duplicate_or_unknown_payload_fields()",
+                  "fn rejects_unsupported_stop_version_and_invalid_attempt_identifier()",
+              ):
+                  if marker not in stop_contract_text:
+                      missing_runtime_source.append(f"worker_stop.rs: missing STOP v1 contract/test marker {marker}")
+              if "pub mod worker_stop;" not in lib_rs_text:
+                  missing_runtime_source.append("lib.rs: worker_stop contract module is not exported")
+
           required_adr_markers = [
               "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
               "KNX реализуется как C Worker и поддерживает только KNXnet/IP",
