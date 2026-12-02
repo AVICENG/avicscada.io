@@ -118,6 +118,7 @@ impl HostInstanceTable {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, InstanceTableError::DescriptorEncoding))?;
         let key = LedgerInstanceKey {
             installation_id: descriptor.installation_id.clone(),
+            project_id: descriptor.project_id.clone(),
             station_id: descriptor.station_id.clone(),
             driver_instance_id: descriptor.driver_instance_id.clone(),
         };
@@ -157,6 +158,7 @@ impl HostInstanceTable {
     pub fn transition_durable(
         &mut self,
         installation_id: &str,
+        project_id: &str,
         station_id: &str,
         driver_instance_id: &str,
         next: HostInstanceState,
@@ -164,6 +166,7 @@ impl HostInstanceTable {
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let key = InstanceKey {
             installation_id: installation_id.to_owned(),
+            project_id: project_id.to_owned(),
             station_id: station_id.to_owned(),
             driver_instance_id: driver_instance_id.to_owned(),
         };
@@ -180,6 +183,7 @@ impl HostInstanceTable {
         }
         let ledger_key = LedgerInstanceKey {
             installation_id: installation_id.to_owned(),
+            project_id: project_id.to_owned(),
             station_id: station_id.to_owned(),
             driver_instance_id: driver_instance_id.to_owned(),
         };
@@ -191,19 +195,21 @@ impl HostInstanceTable {
         };
         ledger.transition(&ledger_key, ledger_state)
             .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
-        self.transition(installation_id, station_id, driver_instance_id, next)
+        self.transition(installation_id, project_id, station_id, driver_instance_id, next)
             .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)
     }
 
     pub fn unregister_durable(
         &mut self,
         installation_id: &str,
+        project_id: &str,
         station_id: &str,
         driver_instance_id: &str,
         ledger: &mut HostGenerationLedger,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let table_key = InstanceKey {
             installation_id: installation_id.to_owned(),
+            project_id: project_id.to_owned(),
             station_id: station_id.to_owned(),
             driver_instance_id: driver_instance_id.to_owned(),
         };
@@ -212,12 +218,13 @@ impl HostInstanceTable {
         }
         let key = LedgerInstanceKey {
             installation_id: installation_id.to_owned(),
+            project_id: project_id.to_owned(),
             station_id: station_id.to_owned(),
             driver_instance_id: driver_instance_id.to_owned(),
         };
         ledger.unregister(&key)
             .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
-        self.unregister(installation_id, station_id, driver_instance_id)
+        self.unregister(installation_id, project_id, station_id, driver_instance_id)
             .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)
     }
 
