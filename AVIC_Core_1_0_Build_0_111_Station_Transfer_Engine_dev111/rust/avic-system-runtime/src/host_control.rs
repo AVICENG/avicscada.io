@@ -587,17 +587,35 @@ impl HostControlRequest {
                     Err("unsupported_version")
                 } else if let Some((table, Some(ledger))) = instance_state {
                     let prepared = match table.get(
-                        &installation_id, &project_id, &station_id, &driver_instance_id,
+                        &installation_id,
+                        &project_id,
+                        &station_id,
+                        &driver_instance_id,
                     ) {
-                        Some(record) if record.state == crate::host_instance_table::HostInstanceState::Prepared => {
+                        Some(record)
+                            if record.state
+                                == crate::host_instance_table::HostInstanceState::Prepared =>
+                        {
                             record.prepared.clone()
                         }
-                        Some(_) => return host_control_error_response(
-                            &request_id, version, "driver_instance_not_prepared"
-                        ).to_string().into_bytes(),
-                        None => return host_control_error_response(
-                            &request_id, version, "driver_instance_not_registered"
-                        ).to_string().into_bytes(),
+                        Some(_) => {
+                            return host_control_error_response(
+                                &request_id,
+                                version,
+                                "driver_instance_not_prepared",
+                            )
+                            .to_string()
+                            .into_bytes()
+                        }
+                        None => {
+                            return host_control_error_response(
+                                &request_id,
+                                version,
+                                "driver_instance_not_registered",
+                            )
+                            .to_string()
+                            .into_bytes()
+                        }
                     };
                     match supervisor.start(prepared.spec.clone()) {
                         Err(_) => {
@@ -608,7 +626,8 @@ impl HostControlRequest {
                             Err("driver_instance_start_failed")
                         }
                         Ok(_) => {
-                            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                            let deadline = std::time::Instant::now()
+                                + std::time::Duration::from_secs(10);
                             let mut running = false;
                             while std::time::Instant::now() < deadline {
                                 let _ = supervisor.watchdog_tick();
@@ -624,7 +643,9 @@ impl HostControlRequest {
                                             | crate::WorkerState::RestartLimitReached
                                             | crate::WorkerState::Stopped
                                     ) => break,
-                                    Ok(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                                    Ok(_) => {
+                                        std::thread::sleep(std::time::Duration::from_millis(10))
+                                    }
                                     Err(_) => break,
                                 }
                             }
@@ -646,10 +667,15 @@ impl HostControlRequest {
                                 Err("driver_instance_ready_not_confirmed")
                             } else {
                                 match table.transition_durable(
-                                    &installation_id, &project_id, &station_id, &driver_instance_id,
-                                    crate::host_instance_table::HostInstanceState::Active, ledger,
+                                    &installation_id,
+                                    &project_id,
+                                    &station_id,
+                                    &driver_instance_id,
+                                    crate::host_instance_table::HostInstanceState::Active,
+                                    ledger,
                                 ) {
-                                    Ok(()) => supervisor.status(&prepared.spec.id)
+                                    Ok(()) => supervisor
+                                        .status(&prepared.spec.id)
                                         .map(|status| worker_status_value(&status))
                                         .map_err(|_| "driver_instance_status_unavailable"),
                                     Err(_) => {
@@ -674,19 +700,34 @@ impl HostControlRequest {
                     Err("unsupported_version")
                 } else if let Some((table, Some(ledger))) = instance_state {
                     let worker_id = match table.get(
-                        &installation_id, &project_id, &station_id, &driver_instance_id,
+                        &installation_id,
+                        &project_id,
+                        &station_id,
+                        &driver_instance_id,
                     ) {
                         Some(record) if matches!(
                             record.state,
                             crate::host_instance_table::HostInstanceState::Active
                                 | crate::host_instance_table::HostInstanceState::Quarantined
                         ) => record.prepared.spec.id.clone(),
-                        Some(_) => return host_control_error_response(
-                            &request_id, version, "driver_instance_not_active"
-                        ).to_string().into_bytes(),
-                        None => return host_control_error_response(
-                            &request_id, version, "driver_instance_not_registered"
-                        ).to_string().into_bytes(),
+                        Some(_) => {
+                            return host_control_error_response(
+                                &request_id,
+                                version,
+                                "driver_instance_not_active",
+                            )
+                            .to_string()
+                            .into_bytes()
+                        }
+                        None => {
+                            return host_control_error_response(
+                                &request_id,
+                                version,
+                                "driver_instance_not_registered",
+                            )
+                            .to_string()
+                            .into_bytes()
+                        }
                     };
                     match supervisor.stop(&worker_id) {
                         Ok(status) if status.state == crate::WorkerState::Stopped => {
