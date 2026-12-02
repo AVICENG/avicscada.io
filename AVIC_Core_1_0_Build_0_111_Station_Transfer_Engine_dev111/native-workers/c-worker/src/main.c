@@ -584,8 +584,19 @@ configure_done:
         else if (contains_secret_key(payload)) response_payload = error_payload("SECRET_IN_REQUEST", "Secret field rejected");
         else response_payload = handle_read(w, payload, &response_kind);
     } else if (strcmp(kind, "stop") == 0) {
-        w->started = 0; close_modbus(w); response_kind = "status";
-        response_payload = json_pack("{s:s,s:b}", "state", "STOPPED", "write_supported", 0);
+        json_t *stop_version = json_object_get(payload, "stop_version");
+        const char *attempt_id = get_string(payload, "lifecycle_attempt_id");
+        if (json_object_size(payload) != 2 || !json_is_integer(stop_version)
+            || json_integer_value(stop_version) != 1 || !attempt_id || !valid_uuid(attempt_id)) {
+            response_payload = error_payload("INVALID_STOP", "STOP v1 requires exactly stop_version=1 and a UUID lifecycle_attempt_id");
+        } else {
+            w->started = 0;
+            close_modbus(w);
+            response_kind = "stop_ack";
+            response_payload = json_pack("{s:i,s:s}", "stop_version", 1,
+                                          "lifecycle_attempt_id", attempt_id);
+            *exit_after = 1;
+        }
     } else if (strcmp(kind, "get_status") == 0) {
         response_kind = "status";
         response_payload = json_pack("{s:s,s:b,s:b}", "state", w->started ? "RUNNING" : "STOPPED",
