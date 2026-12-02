@@ -2779,12 +2779,19 @@ impl Drop for WorkerSupervisor {
     fn drop(&mut self) {
         for worker in self.workers.values_mut() {
             if let Some(quarantined) = worker.quarantined_spawn.take() {
-                cleanup_quarantined_spawn(quarantined);
+                if let Err(quarantined) = cleanup_quarantined_spawn(quarantined) {
+                    // No retry owner survives Supervisor destruction. Preserve
+                    // the OS process/containment/thread handles rather than
+                    // dropping a bundle whose cleanup was not confirmed.
+                    std::mem::forget(quarantined);
+                }
             }
             let _ = worker.stop();
         }
         for (_, quarantined) in std::mem::take(&mut self.quarantined_spawns) {
-            cleanup_quarantined_spawn(quarantined);
+            if let Err(quarantined) = cleanup_quarantined_spawn(quarantined) {
+                std::mem::forget(quarantined);
+            }
         }
     }
 }
