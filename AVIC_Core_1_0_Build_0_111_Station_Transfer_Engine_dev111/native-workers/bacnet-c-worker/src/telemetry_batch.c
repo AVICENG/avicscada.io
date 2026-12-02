@@ -39,11 +39,16 @@ json_t *avic_bacnet_build_telemetry_batch(
     if (json_object_set_new(item, "point_id", json_string(point_id)) != 0
         || json_object_set(item, "value", value) != 0
         || json_object_set_new(item, "quality", json_string("GOOD")) != 0
-        || json_object_set_new(item, "sequence", json_integer((json_int_t)sequence)) != 0
-        || json_object_set(item, "source_timestamp_ns",
-            source_timestamp_ns == 0 ? json_null()
-                : json_integer((json_int_t)source_timestamp_ns)) != 0
-        || json_object_set_new(item, "status_flags",
+        || json_object_set_new(item, "sequence", json_integer((json_int_t)sequence)) != 0) {
+        goto fail;
+    }
+    if (source_timestamp_ns == 0) {
+        if (json_object_set(item, "source_timestamp_ns", json_null()) != 0) goto fail;
+    } else if (json_object_set_new(item, "source_timestamp_ns",
+                   json_integer((json_int_t)source_timestamp_ns)) != 0) {
+        goto fail;
+    }
+    if (json_object_set_new(item, "status_flags",
             json_integer((json_int_t)status_flags)) != 0
         || json_array_append(items, item) != 0
         || json_object_set_new(root, "schema_version", json_integer(1)) != 0
