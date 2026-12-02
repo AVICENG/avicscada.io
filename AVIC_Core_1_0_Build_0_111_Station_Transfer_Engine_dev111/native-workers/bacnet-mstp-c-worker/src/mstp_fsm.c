@@ -64,6 +64,16 @@ bool avic_mstp_fsm_step(
     if (f == NULL || i == NULL || o == NULL ||
         (unsigned)f->state >= (unsigned)AVIC_MSTP_MAC_STATE_COUNT)
         return false;
+
+    /* Reject contradictory or impossible decoded-frame metadata before any
+       state mutation. The parser must pass only a single validated frame. */
+    if (i->received_valid_frame &&
+        (i->received_invalid_frame ||
+         (unsigned)i->frame_type > (unsigned)AVIC_MSTP_FSM_REPLY_POSTPONED ||
+         i->source_address > 127u ||
+         (i->destination_address > 127u && i->destination_address != 255u)))
+        return false;
+
     o->previous_state = f->state;
     o->next_state = f->state;
     o->action = AVIC_MSTP_FSM_ACTION_NONE;
