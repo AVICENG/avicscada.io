@@ -2987,6 +2987,32 @@ mod tests {
     }
 
     #[test]
+    fn quarantined_partial_spawn_retains_owner_when_termination_fails_then_retries() {
+        let spec = fixture_spec("partial-spawn-quarantine-retry", true);
+        let (child, containment) = WorkerProcess::spawn(&spec.executable, &spec.args)
+            .expect("spawn partial quarantine retry fixture");
+        let containment = Arc::new(containment);
+        containment.set_termination_failure_for_test(true);
+
+        let owner = QuarantinedSpawn {
+            child,
+            containment: Arc::clone(&containment),
+            io_threads: Vec::new(),
+            reason: "injected partial spawn cleanup failure".to_owned(),
+        };
+        let retained = cleanup_quarantined_spawn(owner)
+            .expect_err("failed containment must return the complete owner");
+        assert!(
+            retained.child.try_wait().expect("retained leader handle").is_none(),
+            "worker must remain owned while termination is unconfirmed"
+        );
+
+        retained.containment.set_termination_failure_for_test(false);
+        cleanup_quarantined_spawn(retained)
+            .expect("later bounded cleanup must release the retained owner");
+    }
+
+    #[test]
     fn io_thread_join_timeout_retains_handle_for_retry() {
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let mut handle = Some(thread::spawn(move || {
