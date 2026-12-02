@@ -112,6 +112,7 @@ int avic_bacnet_telemetry_publisher_configure(
 {
     static const char *const data_plane_keys[] = {
         "endpoint", "expected_server_pid", "connect_timeout_ms", "io_timeout_ms",
+        "worker_id", "generation",
 #ifdef _WIN32
         "expected_server_sid"
 #else
@@ -126,6 +127,8 @@ int avic_bacnet_telemetry_publisher_configure(
     json_t *bindings;
     const char *endpoint;
     uint32_t server_pid, connect_timeout, io_timeout;
+    uint64_t descriptor_generation;
+    const char *descriptor_worker_id;
     avic_bacnet_telemetry_publisher *publisher;
     if (!publisher_out || !json_is_object(worker_config) || !valid_text(worker_id, 36)
         || generation == 0 || strlen(worker_id) >= AVIC_WORKER_ID_CAPACITY) return -1;
@@ -147,6 +150,15 @@ int avic_bacnet_telemetry_publisher_configure(
         || connect_timeout > 60000u
         || !read_positive_u32(data_plane, "io_timeout_ms", &io_timeout)
         || io_timeout > 60000u) return -1;
+    descriptor_worker_id = json_string_value(json_object_get(data_plane, "worker_id"));
+    {
+        json_t *generation_value = json_object_get(data_plane, "generation");
+        if (!valid_text(descriptor_worker_id, 36) || strcmp(descriptor_worker_id, worker_id) != 0
+            || !json_is_integer(generation_value) || json_integer_value(generation_value) <= 0)
+            return -1;
+        descriptor_generation = (uint64_t)json_integer_value(generation_value);
+        if (descriptor_generation != generation) return -1;
+    }
 #ifndef _WIN32
     if (server_pid > (uint32_t)INT_MAX) return -1;
 #endif
