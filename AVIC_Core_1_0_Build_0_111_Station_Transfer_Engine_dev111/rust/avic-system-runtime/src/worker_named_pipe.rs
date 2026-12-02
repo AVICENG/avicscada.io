@@ -364,6 +364,7 @@ impl WorkerNamedPipeEndpointManager {
         hub: &mut WorkerIngressHub,
         approval: DriverAdmissionApproval,
         config: WorkerNamedPipeRegistrationConfig,
+        allowed_point_ids: impl IntoIterator<Item = String>,
     ) -> io::Result<()> {
         let worker_id = approval.worker_id().to_owned();
         let WorkerNamedPipeRegistrationConfig {
@@ -393,7 +394,7 @@ impl WorkerNamedPipeEndpointManager {
                 "Worker Named Pipe is already registered",
             ));
         }
-        hub.register_worker(approval, source_id.clone())
+        hub.register_worker_with_point_allowlist(approval, source_id.clone(), allowed_point_ids)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, format!("{error:?}")))?;
         self.registrations.insert(
             worker_id,
@@ -1006,6 +1007,7 @@ mod tests {
                     worker_sid: sid,
                     io_timeout: Duration::from_secs(2),
                 },
+                vec!["ahu.supply_temp".to_owned()],
             )
             .unwrap();
 
@@ -1082,6 +1084,7 @@ mod tests {
                 worker_sid: sid,
                 io_timeout: Duration::from_secs(2),
             },
+            vec!["ahu.supply_temp".to_owned()],
         );
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
         assert!(manager.registered_worker_ids().is_empty());
@@ -1144,6 +1147,7 @@ mod tests {
                     worker_sid: sid,
                     io_timeout: Duration::from_secs(3),
                 },
+                vec!["ahu.supply_temp".to_owned()],
             )
             .unwrap();
         manager
