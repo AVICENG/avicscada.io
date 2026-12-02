@@ -43,6 +43,7 @@ pub mod worker_named_pipe;
 pub mod worker_payload;
 pub mod worker_registry;
 pub mod worker_session;
+pub mod worker_stop;
 #[cfg(target_os = "linux")]
 pub mod worker_uds;
 use epoch::SupervisorEpochLock;
