@@ -409,6 +409,46 @@ impl WorkerNamedPipeEndpointManager {
         Ok(())
     }
 
+    /// Build the Host-owned Named Pipe client descriptor for one Worker
+    /// Generation. The C client verifies both server PID and TokenUser SID.
+    pub fn client_descriptor(
+        &self,
+        worker_id: &str,
+        generation: u64,
+        connect_timeout: Duration,
+    ) -> io::Result<serde_json::Value> {
+        let registration = self
+            .registrations
+            .get(worker_id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Worker is not registered"))?;
+        if generation == 0
+            || connect_timeout.is_zero()
+            || connect_timeout > Duration::from_secs(60)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Worker Generation or Named Pipe connect timeout",
+            ));
+        }
+        let connect_timeout_ms = u32::try_from(connect_timeout.as_millis())
+            .ok()
+            .filter(|value| *value > 0)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid connect timeout"))?;
+        let io_timeout_ms = u32::try_from(registration.io_timeout.as_millis())
+            .ok()
+            .filter(|value| *value > 0)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid I/O timeout"))?;
+        Ok(serde_json::json!({
+            "endpoint": registration.pipe_name,
+            "expected_server_pid": std::process::id(),
+            "expected_server_sid": registration.host_sid,
+            "connect_timeout_ms": connect_timeout_ms,
+            "io_timeout_ms": io_timeout_ms,
+            "worker_id": worker_id,
+            "generation": generation,
+        }))
+    }
+
     #[cfg(test)]
     fn reconcile(
         &mut self,
