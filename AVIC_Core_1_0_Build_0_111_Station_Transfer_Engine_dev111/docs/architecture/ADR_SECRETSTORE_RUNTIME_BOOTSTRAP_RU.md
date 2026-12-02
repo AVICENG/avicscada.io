@@ -1,8 +1,22 @@
 # ADR: защищённое provision-ирование SecretStore → Rust Station Runtime
 
-**Статус:** PROPOSED / SPECIFIED — реализация и production wiring отсутствуют  
+**Статус:** PROPOSED / PARTIALLY IMPLEMENTED — Linux peer-attestation primitives добавлены; listener, protocol, SecretStore wiring и production startup отсутствуют  
 **Область:** DEV350A, PR #128  
 **Нормативная граница:** Python AVIC Core владеет SecretStore и политикой provision-ирования; Rust Station Runtime принимает provisioned credentials и владеет их использованием в Station Control Admission. Rust Supervisor остаётся единственным владельцем lifecycle процессов Workers.
+
+
+
+## Текущий кодовый срез (2026-12-02)
+
+Добавлен `rust/avic-system-runtime/src/credential_bootstrap_peer.rs` (Linux-only) и экспортирован из crate:
+
+- `SO_PEERCRED` извлекается до любого чтения payload; UID/GID сравниваются с точным allowlist.
+- Используется `SO_PEERPIDFD` (Linux 6.5+), который привязывает pidfd к процессу, установившему именно это Unix socket соединение. Обычный `pidfd_open(SO_PEERCRED.pid)` намеренно не используется: PID мог бы быть переиспользован между двумя вызовами.
+- PID из fdinfo проверяется на соответствие SO_PEERCRED; процесс starttime из `/proc/<pid>/stat` читается до и после SHA-256 чтения открытого `/proc/<pid>/exe`; pidfd проверяется на живое состояние.
+- При отсутствии SO_PEERPIDFD или возможности проверить process identity функция завершает работу отказом. Никакого fallback на UID/GID-only admission нет.
+- Добавлены unit tests для парсинга starttime при пробелах/скобках в comm, malformed starttime, attestation текущего процесса, неправильного executable digest и нулевого allowlist digest.
+
+Ограничение: модуль пока не создаёт защищённый bootstrap listener, не декодирует provision payload и не вызывает атомарную замену credentials. Он не подключён к StationRuntimeNode/SecretStore и сам по себе не означает, что bootstrap endpoint готов к production. Linux kernels без SO_PEERPIDFD (в частности, до 6.5) пока не поддерживаются этим строгим путём.
 
 ## Решение
 
