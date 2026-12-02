@@ -1645,9 +1645,20 @@ fn abort_spawned_child(
     containment: Arc<ProcessContainment>,
     detail: &str,
 ) -> SupervisorError {
-    let _ = containment.terminate(&mut child);
-    drop(containment);
-    let _ = child.wait();
+    let deadline = Instant::now() + DEFAULT_STOP_REAP_TIMEOUT;
+    match cleanup_until(&mut child, &containment, deadline) {
+        Ok(true) => {
+            drop(child);
+            drop(containment);
+        }
+        Ok(false) | Err(_) => {
+            // This legacy error surface cannot yet transfer a typed partial
+            // spawn to WorkerSupervisor. Preserve both owners indefinitely
+            // rather than dropping a possibly-live process/Job handle.
+            std::mem::forget(child);
+            std::mem::forget(containment);
+        }
+    }
     SupervisorError::Ipc(detail.to_owned())
 }
 
