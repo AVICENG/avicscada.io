@@ -72,6 +72,12 @@ jobs:
               "MAX_DRIVER_INSTANCE_CONFIG_NODES",
               "pub fn parse(value: &Value)",
               "SecretMaterialForbidden",
+              "pub struct DriverConfigSchema",
+              "pub enum DriverConfigValueKind",
+              "SchemaVersionMismatch",
+              "ConfigSchemaMismatch",
+              "validates_instance_config_against_trusted_exact_profile_schema",
+              "rejects_schema_version_mismatch_and_secret_schema_keys",
               "rejects_unknown_or_missing_descriptor_fields",
               "rejects_zero_or_non_integer_generation_and_schema_version",
               "rejects_secret_fields_recursively",
@@ -85,7 +91,7 @@ jobs:
               print("driver_instance module is not exported by avic-system-runtime")
               sys.exit(1)
           for marker in [
-              "SPECIFIED / IMPLEMENTATION NOT STARTED",
+              "SPECIFIED / DESCRIPTOR PARSER IMPLEMENTED / HOST REGISTRATION NOT IMPLEMENTED",
               "Immutable Worker Profile",
               "Dynamic DriverInstance Registration",
               "Serial Lease — ресурс Supervisor, а не Python",
