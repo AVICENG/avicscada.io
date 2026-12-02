@@ -117,10 +117,39 @@ jobs:
               if marker not in worker_registry:
                   print(f"Trusted Worker Profile registry is missing required marker: {marker}")
                   sys.exit(1)
+          instance_table_path = runtime_src / "host_instance_table.rs"
+          if not instance_table_path.is_file():
+              print("DEV406 Host-owned DriverInstance table is missing")
+              sys.exit(1)
+          instance_table = instance_table_path.read_text(encoding="utf-8")
+          for marker in [
+              "pub struct HostInstanceTable",
+              "pub fn register(",
+              "RegistrationDisposition::IdempotentReplay",
+              "SameGenerationConflict",
+              "StaleGeneration",
+              "PreviousGenerationNotStopped",
+              "pub fn mark_quarantined(",
+              "pub fn unregister(",
+              "high_water",
+              "exact_replay_is_idempotent_but_changed_same_generation_conflicts",
+              "stale_generation_is_rejected_and_higher_generation_requires_stopped",
+              "unregister_retains_generation_tombstone_and_quarantine_cannot_be_removed",
+          ]:
+              if marker not in instance_table:
+                  print(f"DEV406 Host instance table is missing required marker: {marker}")
+                  sys.exit(1)
+          if "pub mod host_instance_table;" not in driver_instance_lib:
+              print("Host instance table module is not exported")
+              sys.exit(1)
+
           for marker in [
               "SPECIFIED / DESCRIPTOR PARSER + TRUSTED PROFILE REGISTRY IMPLEMENTED / DYNAMIC HOST REGISTRATION NOT IMPLEMENTED",
               "DEV404 — Immutable Worker Profile в service-pinned registry",
               "DEV405 — Host-side PreparedWorkerInstance и разделение Generation",
+              "DEV406 — Host-owned Instance Table и защита Artifact Generation",
+              "in-memory table",
+              "EXACT-HEAD CI PENDING",
               "Host-side trusted preparation + Generation separation",
               "Worker Registry version 2",
               "does not create a dynamic WorkerSpec",
