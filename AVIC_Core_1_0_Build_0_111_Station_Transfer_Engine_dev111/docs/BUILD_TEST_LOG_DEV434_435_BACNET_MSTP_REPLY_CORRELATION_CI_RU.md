@@ -50,3 +50,5 @@ PR #143 body updated with the mandatory architecture review sections and explici
 - Ответ от правильного MAC, но с неподходящим типом, не завершает запрос и приводит к fail-safe ветке DROP_TOKEN.
 
 Добавлен отрицательный regression case: запрос DATA_EXPECTING_REPLY к MAC 9, ответ TEST_RESPONSE от MAC 9 — отклоняется. Положительный сценарий DATA_NOT_EXPECTING_REPLY от MAC 9 остаётся.
+
+Дополнительная статическая сверка DEV436: после замены общей функции проверки reply-type удалён ставший неиспользуемым static helper, чтобы не получить `-Wunused-function` при включённом `-Werror`. Это исправление выполнено по анализу исходника; компиляцией пока не подтверждено.
