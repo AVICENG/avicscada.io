@@ -3264,7 +3264,7 @@ mod tests {
     #[test]
     fn bounded_reap_waits_for_delayed_exit_and_times_out() {
         let mut observations = 0usize;
-        let result = wait_for_process_exit(Duration::from_millis(100), || {
+        let result = WorkerSupervisor::wait_for_process_exit(Duration::from_millis(100), || {
             observations += 1;
             Ok(observations >= 3)
         });
@@ -3272,7 +3272,7 @@ mod tests {
         assert_eq!(observations, 3);
 
         let started = Instant::now();
-        let result = wait_for_process_exit(Duration::from_millis(25), || Ok(false));
+        let result = WorkerSupervisor::wait_for_process_exit(Duration::from_millis(25), || Ok(false));
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(1));
     }
