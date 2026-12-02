@@ -20,6 +20,7 @@ const LEDGER_VERSION: u64 = 1;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LedgerInstanceKey {
     pub installation_id: String,
+    pub project_id: String,
     pub station_id: String,
     pub driver_instance_id: String,
 }
@@ -247,6 +248,7 @@ impl HostGenerationLedger {
         let mut value = serde_json::json!({
             "kind":kind, "sequence":sequence,
             "installation_id":key.installation_id,
+            "project_id":key.project_id,
             "station_id":key.station_id,
             "driver_instance_id":key.driver_instance_id,
             "generation":generation, "descriptor_digest":digest
@@ -295,6 +297,7 @@ impl HostGenerationLedger {
         let kind = get_str("kind")?;
         let key = LedgerInstanceKey {
             installation_id:get_str("installation_id")?.to_owned(),
+            project_id:get_str("project_id")?.to_owned(),
             station_id:get_str("station_id")?.to_owned(),
             driver_instance_id:get_str("driver_instance_id")?.to_owned(),
         };
@@ -424,7 +427,7 @@ mod tests {
         std::env::temp_dir().join(format!("avic-ledger-{label}-{}-{nonce}.log", std::process::id()))
     }
     fn key() -> LedgerInstanceKey {
-        LedgerInstanceKey { installation_id:"install".into(), station_id:"station".into(), driver_instance_id:"driver".into() }
+        LedgerInstanceKey { installation_id:"install".into(), project_id:"project".into(), station_id:"station".into(), driver_instance_id:"driver".into() }
     }
     fn digest() -> [u8;32] { Sha256::digest(b"descriptor").into() }
 
@@ -467,6 +470,31 @@ mod tests {
         assert_eq!(ledger.high_water_generation(&key()),Some(5));
         assert_eq!(ledger.register(key(),5,digest()),Err(GenerationLedgerError::StaleGeneration));
         drop(ledger); let _=fs::remove_file(path);
+    }
+
+    #[test]
+    fn project_id_is_part_of_durable_generation_and_replay_scope() {
+        let path=temp_path("project-scope");
+        let project_a=key();
+        let mut project_b=key();
+        project_b.project_id="another-project".into();
+        {
+            let mut ledger=HostGenerationLedger::open(&path).unwrap();
+            assert!(ledger.register(project_a.clone(),7,digest()).unwrap());
+            assert!(ledger.register(project_b.clone(),7,digest()).unwrap());
+            assert_eq!(ledger.high_water_generation(&project_a),Some(7));
+            assert_eq!(ledger.high_water_generation(&project_b),Some(7));
+            ledger.transition(&project_a,LedgerInstanceState::Stopped).unwrap();
+            assert_eq!(ledger.state(&project_b),Some(LedgerInstanceState::Prepared));
+        }
+        {
+            let ledger=HostGenerationLedger::open(&path).unwrap();
+            assert_eq!(ledger.high_water_generation(&project_a),Some(7));
+            assert_eq!(ledger.high_water_generation(&project_b),Some(7));
+            assert_eq!(ledger.state(&project_a),Some(LedgerInstanceState::Quarantined));
+            assert_eq!(ledger.state(&project_b),Some(LedgerInstanceState::Quarantined));
+        }
+        let _=fs::remove_file(path);
     }
 
     #[test]
