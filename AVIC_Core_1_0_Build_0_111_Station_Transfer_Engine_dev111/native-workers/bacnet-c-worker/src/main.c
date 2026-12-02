@@ -144,6 +144,29 @@ static int has_secret(json_t *v) {
 static json_t *error_payload(const char *code,const char *message) {
     return json_pack("{s:s,s:s}","code",code,"message",message);
 }
+static int object_has_only_keys(json_t *object,
+                               const char *const *allowed, size_t allowed_count) {
+    if (!json_is_object(object)) return 0;
+    const char *key;
+    json_t *value;
+    json_object_foreach(object, key, value) {
+        (void)value;
+        int found = 0;
+        for (size_t i = 0; i < allowed_count; ++i) {
+            if (strcmp(key, allowed[i]) == 0) { found = 1; break; }
+        }
+        if (!found) return 0;
+    }
+    return 1;
+}
+
+static int valid_bacnet_ip_config_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "protocol", "host", "port", "local_port", "device_instance", "timeout_ms"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
 static int same_scope(worker_t *w,json_t *r) {
     json_int_t g;
     return copystr(w->installation_id,sizeof(w->installation_id),r,"installation_id") &&
@@ -327,7 +350,8 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
     else if(!strcmp(kind,"configure")){
         if(w->started||has_secret(p)){out=error_payload("INVALID_CONFIGURATION","Worker running or secret field supplied");}
         else {const char *proto=strval(p,"protocol");const char *host=strval(p,"host");json_int_t port,local_port,dev,to;
-            if(!proto||strcmp(proto,"bacnet-ip")||!host||strlen(host)>=sizeof(w->host)||
+            if(!valid_bacnet_ip_config_keys(p)||
+               !proto||strcmp(proto,"bacnet-ip")||!host||strlen(host)>=sizeof(w->host)||
                !intval(p,"port",&port)||port<1||port>65535||
                !intval(p,"local_port",&local_port)||local_port<1||local_port>65535||
                !intval(p,"device_instance",&dev)||dev<0||dev>BACNET_MAX_INSTANCE||
