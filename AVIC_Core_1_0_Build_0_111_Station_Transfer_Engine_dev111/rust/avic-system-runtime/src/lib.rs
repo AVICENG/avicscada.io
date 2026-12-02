@@ -10,6 +10,7 @@ pub mod critical_event_store;
 pub mod control_sync;
 pub mod driver_admission;
 pub mod driver_instance;
+pub mod host_instance_table;
 mod epoch;
 pub mod host_control;
 #[cfg(windows)]
