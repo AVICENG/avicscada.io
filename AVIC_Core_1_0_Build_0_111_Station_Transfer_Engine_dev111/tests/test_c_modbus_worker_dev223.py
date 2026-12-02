@@ -62,6 +62,8 @@ def test_driver_manager_selects_c_libmodbus_worker_for_modbus(tmp_path, monkeypa
         catalog = {item["driver_id"]: item for item in core.driver_manager.catalog()}
         assert "c" in catalog["modbus-tcp"]["supported_engines"]
         assert catalog["modbus-tcp"]["c_engine_available"] is True
+        # A registered TCP executable must never advertise RTU executable availability.
+        assert catalog["modbus-rtu"]["c_engine_available"] is False
 
 
 def test_c_worker_registration_requires_absolute_existing_executable(tmp_path):
