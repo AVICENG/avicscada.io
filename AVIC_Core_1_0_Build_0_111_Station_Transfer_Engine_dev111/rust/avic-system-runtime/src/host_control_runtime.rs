@@ -325,8 +325,8 @@ fn run_dispatcher(
     registry: Arc<WorkerRegistry>,
     journal: Option<File>,
     shutdown_signal: Option<Arc<AtomicBool>>,
-    _instance_table: HostInstanceTable,
-    _generation_ledger: Option<HostGenerationLedger>,
+    mut instance_table: HostInstanceTable,
+    mut generation_ledger: Option<HostGenerationLedger>,
 ) {
     run_dispatcher_with_watchdog(
         supervisor,
@@ -334,6 +334,8 @@ fn run_dispatcher(
         registry,
         journal,
         shutdown_signal,
+        &mut instance_table,
+        &mut generation_ledger,
         |supervisor| supervisor.watchdog_tick(),
     );
 }
@@ -347,6 +349,8 @@ fn run_dispatcher_with_watchdog<F>(
     registry: Arc<WorkerRegistry>,
     mut journal: Option<File>,
     shutdown_signal: Option<Arc<AtomicBool>>,
+    instance_table: &mut HostInstanceTable,
+    generation_ledger: &mut Option<HostGenerationLedger>,
     mut watchdog_tick: F,
 ) where
     F: FnMut(&mut WorkerSupervisor) -> Vec<crate::WatchdogEvent>,
@@ -376,7 +380,12 @@ fn run_dispatcher_with_watchdog<F>(
         match receiver.recv_timeout(SUPERVISOR_WATCHDOG_INTERVAL) {
             Ok(Command::Request { body, response }) => {
                 let result = HostControlRequest::parse(&body)
-                    .map(|request| request.dispatch_with_registry(&mut supervisor, &registry));
+                    .map(|request| request.dispatch_with_instance_state(
+                        &mut supervisor,
+                        &registry,
+                        instance_table,
+                        generation_ledger.as_mut(),
+                    ));
                 let _ = response.send(result);
             }
             Ok(Command::Shutdown) => break,
