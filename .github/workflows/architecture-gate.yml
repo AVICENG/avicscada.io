@@ -1178,6 +1178,7 @@ jobs:
               "fn close_control_input(&mut self)",
               "inbound_eof: bool",
               "if worker.inbound_eof",
+              "pre_stop_correlations",
               "duplicate STOP v1 ACK",
               "manager.deactivate(id);",
               "manager.deactivate_all();",
@@ -1201,6 +1202,7 @@ jobs:
                   "production_worker_stop_v1_ack_is_correlated_identity_bound_and_reaped",
                   "Supervisor must wait for delayed EOF-triggered process exit",
                   "production_worker_duplicate_stop_ack_is_quarantined",
+                  "pending_request_id",
                   "WorkerLifecycleState::Quarantined",
               ):
                   if marker not in stop_test_text:
