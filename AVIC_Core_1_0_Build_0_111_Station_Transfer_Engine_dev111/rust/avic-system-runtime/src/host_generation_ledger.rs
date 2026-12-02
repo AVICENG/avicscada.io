@@ -512,7 +512,7 @@ mod tests {
             let ledger=HostGenerationLedger::open(&path).unwrap();
             assert_eq!(ledger.high_water_generation(&project_a),Some(7));
             assert_eq!(ledger.high_water_generation(&project_b),Some(7));
-            assert_eq!(ledger.state(&project_a),Some(LedgerInstanceState::Quarantined));
+            assert_eq!(ledger.state(&project_a),Some(LedgerInstanceState::Stopped));
             assert_eq!(ledger.state(&project_b),Some(LedgerInstanceState::Quarantined));
         }
         let _=fs::remove_file(path);
