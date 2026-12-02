@@ -149,16 +149,36 @@ def main() -> int:
                 or event_payload.get("value") is not True):
             raise RuntimeError(f"KNX multicast telegram/typed point was not decoded as expected: {event_payload!r}")
 
-        stopped = exchange(process, 6, "stop", {}, scope)
-        if require(stopped, "status").get("state") != "STOPPED":
-            raise RuntimeError("KNX Worker did not stop cleanly")
-        exchange(process, 7, "shutdown", {}, scope)
+        invalid_stop = exchange(process, 6, "stop",
+            {"stop_version": 1, "lifecycle_attempt_id": "not-a-uuid"}, scope)
+        if require(invalid_stop, "error").get("code") != "INVALID_STOP":
+            raise RuntimeError("KNX Worker accepted a malformed STOP v1 request")
+
+        attempt_id = str(uuid.uuid4())
+        stop_message_id = str(uuid.uuid4())
+        stop_request = {
+            "contract": "avic.driver.ipc", "version": 1,
+            "message_id": stop_message_id, "sequence": 7, **scope,
+            "kind": "stop",
+            "payload": {"stop_version": 1, "lifecycle_attempt_id": attempt_id},
+        }
+        body = json.dumps(stop_request, separators=(",", ":")).encode("utf-8")
+        process.stdin.write(struct.pack(">I", len(body)) + body)
+        process.stdin.flush()
+        length = struct.unpack(">I", read_exact(process.stdout, 4))[0]
+        stopped = json.loads(read_exact(process.stdout, length))
+        stop_payload = require(stopped, "stop_ack")
+        if (stopped.get("correlation_id") != stop_message_id
+                or stop_payload != {"stop_version": 1, "lifecycle_attempt_id": attempt_id}):
+            raise RuntimeError(f"KNX STOP v1 ACK was not exact/correlated: {stopped!r}")
+        if process.poll() is not None:
+            raise RuntimeError("KNX Worker exited before Supervisor closed stdin after STOP ACK")
         process.stdin.close()
         code = process.wait(timeout=5)
         if code != 0:
             raise RuntimeError(f"KNX Worker exited with {code}: {process.stderr.read().decode(errors='replace')}")
         verify_scope_fencing(executable)
-        print("KNX C Worker READY/heartbeat/configure/routing multicast/typed point/stop and scope fencing passed")
+        print("KNX C Worker READY/heartbeat/configure/routing multicast/typed point/STOP v1/EOF drain and scope fencing passed")
         return 0
     finally:
         if process.poll() is None:
