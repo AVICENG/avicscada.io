@@ -10,6 +10,7 @@ static int supported_baud(uint32_t baud)
     case 19200u:
     case 38400u:
     case 57600u:
+    case 76800u:
     case 115200u:
         return 1;
     default:
@@ -77,10 +78,11 @@ avic_mstp_config_status avic_mstp_config_validate(const avic_mstp_config *config
     if (config->data_bits != 8u) {
         return AVIC_MSTP_CONFIG_INVALID_DATA_BITS;
     }
-    if (config->stop_bits != 1u && config->stop_bits != 2u) {
+    /* BACnet MS/TP UART framing is fixed at 8 data bits, no parity, 1 stop bit. */
+    if (config->stop_bits != 1u) {
         return AVIC_MSTP_CONFIG_INVALID_STOP_BITS;
     }
-    if (config->parity != 'N' && config->parity != 'E' && config->parity != 'O') {
+    if (config->parity != 'N') {
         return AVIC_MSTP_CONFIG_INVALID_PARITY;
     }
     if (config->direction_control < AVIC_MSTP_DIRECTION_NONE ||
