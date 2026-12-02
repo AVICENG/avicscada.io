@@ -6,6 +6,8 @@
 //! into one dedicated thread and is never shared with connection threads.
 
 use crate::host_control::{HostControlError, HostControlRequest, MAX_HOST_CONTROL_FRAME_BYTES};
+use crate::host_generation_ledger::HostGenerationLedger;
+use crate::host_instance_table::HostInstanceTable;
 use crate::worker_registry::WorkerRegistry;
 use crate::WorkerSupervisor;
 use std::fs::{self, File, OpenOptions};
@@ -142,7 +144,11 @@ impl HostControlRuntime {
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let join = thread::Builder::new()
             .name("avic-runtime-host-control".to_owned())
-            .spawn(move || match create_supervisor() {
+            .spawn(move || {
+                let generation_ledger_path = journal_path
+                    .as_ref()
+                    .map(|path| path.with_file_name("driver-instance-generations.jsonl"));
+                match create_supervisor() {
                 Ok(mut supervisor) => {
                     let mut journal = match journal_path {
                         Some(path) => match open_event_journal(&path) {
@@ -154,6 +160,23 @@ impl HostControlRuntime {
                         },
                         None => None,
                     };
+                    // Durable DriverInstance generation ownership is initialized before
+                    // Host readiness. The ledger lock and table remain on this sole
+                    // owner thread for the complete dispatcher lifetime.
+                    let generation_ledger = match generation_ledger_path {
+                        Some(path) => match HostGenerationLedger::open(&path) {
+                            Ok(ledger) => Some(ledger),
+                            Err(error) => {
+                                let _ = ready_tx.send(Err(io::Error::other(format!(
+                                    "DriverInstance generation ledger initialization failed: {error}"
+                                ))));
+                                return;
+                            }
+                        },
+                        None => None,
+                    };
+                    let instance_table = HostInstanceTable::new();
+
                     // Desired autostart state is part of the protected local
                     // registry, not inferred from stale Core database flags.
                     let mut critical_workers = Vec::new();
@@ -247,11 +270,20 @@ impl HostControlRuntime {
                         thread::sleep(SUPERVISOR_WATCHDOG_INTERVAL);
                     }
                     let _ = ready_tx.send(Ok(()));
-                    run_dispatcher(supervisor, receiver, registry, journal, shutdown_signal);
+                    run_dispatcher(
+                        supervisor,
+                        receiver,
+                        registry,
+                        journal,
+                        shutdown_signal,
+                        instance_table,
+                        generation_ledger,
+                    );
                 }
                 Err(error) => {
                     let _ = ready_tx.send(Err(error));
                 }
+            }
             })?;
 
         match ready_rx.recv() {
@@ -293,6 +325,8 @@ fn run_dispatcher(
     registry: Arc<WorkerRegistry>,
     journal: Option<File>,
     shutdown_signal: Option<Arc<AtomicBool>>,
+    _instance_table: HostInstanceTable,
+    _generation_ledger: Option<HostGenerationLedger>,
 ) {
     run_dispatcher_with_watchdog(
         supervisor,
