@@ -1864,6 +1864,27 @@ impl WorkerSupervisor {
                 break;
             }
             if ack_received {
+                // A second STOP ACK is a protocol violation, not an idempotent
+                // success. Do not silently discard duplicate or trailing frames.
+                while let Some(extra_frame) = worker.take_dispatched_frame() {
+                    let extra = match IpcEnvelope::parse(&extra_frame) {
+                        Ok(envelope) => envelope,
+                        Err(error) => {
+                            let _ = worker.quarantine();
+                            return Err(SupervisorError::Ipc(format!(
+                                "invalid trailing frame after STOP v1 ACK: {error}"
+                            )));
+                        }
+                    };
+                    if validate_stop_ack(&extra, &expectation).is_ok() {
+                        let _ = worker.quarantine();
+                        return Err(SupervisorError::Ipc("duplicate STOP v1 ACK".to_owned()));
+                    }
+                    let _ = worker.quarantine();
+                    return Err(SupervisorError::Ipc(
+                        "unexpected trailing Worker frame after STOP v1 ACK".to_owned(),
+                    ));
+                }
                 break;
             }
             match worker.child.try_wait() {
@@ -1889,19 +1910,11 @@ impl WorkerSupervisor {
             let _ = worker.quarantine();
             return Err(error);
         }
-        match worker.child.try_wait() {
-            Ok(Some(_)) => {}
-            Ok(None) => {
-                let _ = worker.quarantine();
-                return Err(SupervisorError::Stop(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "Worker did not exit after STOP v1 ACK and control-pipe EOF",
-                )));
-            }
-            Err(error) => {
-                let _ = worker.quarantine();
-                return Err(SupervisorError::Wait(error));
-            }
+        if let Err(error) = wait_for_process_exit(Duration::from_secs(2), || {
+            worker.child.try_wait().map(|exit| exit.is_some())
+        }) {
+            let _ = worker.quarantine();
+            return Err(SupervisorError::Stop(error));
         }
         worker.last_exit = Some(worker.child.wait().map_err(SupervisorError::Wait)?);
         worker.containment.take();
@@ -1926,7 +1939,29 @@ impl WorkerSupervisor {
             .collect()
     }
 
-    /// Enqueue one IPC frame and return immediately after bounded admission.
+    /// Poll process exit against one monotonic deadline. A successful STOP ACK
+/// is not process termination; EOF-triggered exit is given a bounded grace period.
+fn wait_for_process_exit<F>(timeout: Duration, mut has_exited: F) -> io::Result<()>
+where
+    F: FnMut() -> io::Result<bool>,
+{
+    let deadline = Instant::now() + timeout;
+    loop {
+        if has_exited()? {
+            return Ok(());
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Worker did not exit before bounded reap deadline",
+            ));
+        }
+        thread::sleep((deadline - now).min(Duration::from_millis(10)));
+    }
+}
+
+/// Enqueue one IPC frame and return immediately after bounded admission.
     /// Successful return means accepted by the local writer queue, not delivered
     /// to or acknowledged by the Worker.
     pub fn send_frame(&mut self, id: &str, body: &[u8]) -> Result<(), SupervisorError> {
@@ -3171,6 +3206,22 @@ mod tests {
             .unwrap()
             .inbound_mailbox
             .is_empty());
+    }
+
+    #[test]
+    fn bounded_reap_waits_for_delayed_exit_and_times_out() {
+        let mut observations = 0usize;
+        let result = wait_for_process_exit(Duration::from_millis(100), || {
+            observations += 1;
+            Ok(observations >= 3)
+        });
+        assert!(result.is_ok());
+        assert_eq!(observations, 3);
+
+        let started = Instant::now();
+        let result = wait_for_process_exit(Duration::from_millis(25), || Ok(false));
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]
