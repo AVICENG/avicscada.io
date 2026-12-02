@@ -1190,6 +1190,29 @@ mod registry_load_tests {
             prepared.spec.expected_scope.worker_id
         );
 
+        let mut wrong_worker = registry.prepare_instance(&descriptor).unwrap();
+        let mismatched_descriptor = serde_json::json!({
+            "endpoint": "/run/avic/station/worker.sock",
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": "another-worker",
+            "generation": 12,
+        });
+        assert!(wrong_worker
+            .inject_data_plane_descriptor(mismatched_descriptor)
+            .is_err());
+        assert!(!wrong_worker
+            .spec
+            .initial_config
+            .as_ref()
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("data_plane"));
+
         let repeated = registry.prepare_instance(&descriptor).unwrap();
         assert_eq!(prepared.spec.id, repeated.spec.id);
         let mut next = descriptor.clone();
