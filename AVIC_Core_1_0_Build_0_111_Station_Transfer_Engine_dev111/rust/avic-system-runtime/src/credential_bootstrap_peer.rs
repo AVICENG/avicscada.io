@@ -36,6 +36,17 @@ pub struct LinuxPeerIdentity {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BootstrapApplyReceipt {
+    pub peer: LinuxPeerIdentity,
+    pub transaction_id: [u8; 16],
+    pub station_id: String,
+    pub artifact_id: String,
+    pub supervisor_epoch: u64,
+    pub artifact_generation: u64,
+    pub credential_count: usize,
+}
+
 pub struct LinuxPeerAllowlist {
     pub uid: u32,
     pub gid: u32,
@@ -559,7 +570,7 @@ impl LinuxCredentialBootstrapListener {
         deadline: Instant,
         expected: &BootstrapExpectedScope,
         admission: &StationControlAdmission,
-    ) -> io::Result<()> {
+    ) -> io::Result<BootstrapApplyReceipt> {
         let _active = self.reserve_connection()?;
         let mut peer = self.accept_attested_until(deadline)?;
         peer.ensure_alive()?;
@@ -587,6 +598,15 @@ impl LinuxCredentialBootstrapListener {
         peer.ensure_alive()?;
         let batch = decode_credential_bootstrap_batch(&mut frame[..], expected)?;
         peer.ensure_alive()?;
+        let receipt = BootstrapApplyReceipt {
+            peer: *peer.identity(),
+            transaction_id: batch.transaction_id,
+            station_id: batch.station_id.clone(),
+            artifact_id: batch.artifact_id.clone(),
+            supervisor_epoch: batch.supervisor_epoch,
+            artifact_generation: batch.artifact_generation,
+            credential_count: batch.credentials.len(),
+        };
         challenge.apply_to_admission(batch, admission)?;
         peer.ensure_alive()?;
 
@@ -597,7 +617,7 @@ impl LinuxCredentialBootstrapListener {
         write_length_prefixed_until(&mut peer.stream, acknowledgement, deadline)?;
         peer.ensure_alive()?;
         peer.stream.shutdown(Shutdown::Both)?;
-        Ok(())
+        Ok(receipt)
     }
 
     fn reserve_connection(&self) -> io::Result<ActiveBootstrapConnection<'_>> {
