@@ -25,6 +25,22 @@ FetchContent_Declare(
   GIT_SHALLOW FALSE
 )
 FetchContent_MakeAvailable(bacnet_stack)
+
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+  pkg_check_modules(JANSSON QUIET IMPORTED_TARGET jansson)
+endif()
+if(TARGET PkgConfig::JANSSON)
+  set(AVIC_JANSSON_TARGET PkgConfig::JANSSON)
+else()
+  find_path(JANSSON_INCLUDE_DIR jansson.h REQUIRED)
+  find_library(JANSSON_LIBRARY NAMES jansson REQUIRED)
+  add_library(avic_jansson_external UNKNOWN IMPORTED)
+  set_target_properties(avic_jansson_external PROPERTIES
+    IMPORTED_LOCATION "${JANSSON_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${JANSSON_INCLUDE_DIR}")
+  set(AVIC_JANSSON_TARGET avic_jansson_external)
+endif()
 if(UNIX AND NOT APPLE AND TARGET bacnet-stack)
   # Upstream Linux MS/TP ports use POSIX.1-2008 and glibc misc APIs.
   target_compile_definitions(bacnet-stack PRIVATE _DEFAULT_SOURCE)
@@ -34,7 +50,15 @@ add_library(avic_bacnet_mstp_config STATIC src/mstp_config.c)
 target_include_directories(avic_bacnet_mstp_config PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 add_executable(avic-bacnet-mstp-c-worker src/main.c)
-target_link_libraries(avic-bacnet-mstp-c-worker PRIVATE avic_bacnet_mstp_config bacnet-stack)
+if(WIN32)
+  set(AVIC_MSTP_PLATFORM_LIBRARIES Rpcrt4)
+else()
+  find_library(AVIC_UUID_LIBRARY NAMES uuid REQUIRED)
+  set(AVIC_MSTP_PLATFORM_LIBRARIES ${AVIC_UUID_LIBRARY})
+endif()
+target_link_libraries(avic-bacnet-mstp-c-worker PRIVATE
+  avic_bacnet_mstp_config bacnet-stack ${AVIC_JANSSON_TARGET}
+  ${AVIC_MSTP_PLATFORM_LIBRARIES})
 set_property(TARGET avic-bacnet-mstp-c-worker PROPERTY C_STANDARD 11)
 
 if(MSVC)
