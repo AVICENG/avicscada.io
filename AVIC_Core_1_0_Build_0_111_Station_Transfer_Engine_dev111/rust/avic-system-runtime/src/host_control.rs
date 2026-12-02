@@ -629,11 +629,20 @@ impl HostControlRequest {
                                 }
                             }
                             if !running {
-                                let _ = supervisor.stop(&prepared.spec.id);
-                                let _ = table.transition_durable(
-                                    &installation_id, &project_id, &station_id, &driver_instance_id,
-                                    crate::host_instance_table::HostInstanceState::Quarantined, ledger,
-                                );
+                                match supervisor.stop(&prepared.spec.id) {
+                                    Ok(status) if status.state == crate::WorkerState::Stopped => {
+                                        let _ = table.transition_durable(
+                                            &installation_id, &project_id, &station_id, &driver_instance_id,
+                                            crate::host_instance_table::HostInstanceState::Stopped, ledger,
+                                        );
+                                    }
+                                    _ => {
+                                        let _ = table.transition_durable(
+                                            &installation_id, &project_id, &station_id, &driver_instance_id,
+                                            crate::host_instance_table::HostInstanceState::Quarantined, ledger,
+                                        );
+                                    }
+                                }
                                 Err("driver_instance_ready_not_confirmed")
                             } else {
                                 match table.transition_durable(
