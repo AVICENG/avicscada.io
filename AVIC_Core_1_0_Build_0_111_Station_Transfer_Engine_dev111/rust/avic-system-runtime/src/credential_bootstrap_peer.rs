@@ -568,7 +568,7 @@ impl LinuxCredentialBootstrapListener {
         let remaining = deadline.saturating_duration_since(Instant::now());
         let ttl = remaining.min(Duration::from_secs(30));
         let challenge = BootstrapChallenge::new(expected, ttl)?;
-        let challenge_frame = challenge.encode()?;
+        let challenge_frame = Zeroizing::new(challenge.encode()?);
         write_length_prefixed_until(&mut peer.stream, &challenge_frame, deadline)?;
         peer.ensure_alive()?;
 
@@ -595,6 +595,7 @@ impl LinuxCredentialBootstrapListener {
         // outcome; callers must query the active Generation before retrying.
         let acknowledgement = b"AVICBOK1";
         write_length_prefixed_until(&mut peer.stream, acknowledgement, deadline)?;
+        peer.ensure_alive()?;
         peer.stream.shutdown(Shutdown::Both)?;
         Ok(())
     }
@@ -642,7 +643,6 @@ impl LinuxCredentialBootstrapListener {
                         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
                             // Reject this peer without reading any bytes and
                             // continue until the absolute accept deadline.
-                            drop(stream);
                             rejected_peers += 1;
                             if rejected_peers >= MAX_REJECTED_BOOTSTRAP_PEERS {
                                 return Err(io::Error::new(
@@ -716,7 +716,7 @@ mod tests {
             executable_sha256: [0xA5; 32],
         };
         assert_eq!(
-            attest_unix_peer(&server, &allowlist).unwrap_err().kind(),
+            attest_unix_peer(server, &allowlist).err().unwrap().kind(),
             io::ErrorKind::PermissionDenied
         );
     }
