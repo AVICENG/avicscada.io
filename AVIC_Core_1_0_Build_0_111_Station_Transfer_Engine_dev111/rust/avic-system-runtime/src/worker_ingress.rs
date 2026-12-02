@@ -260,7 +260,7 @@ impl WorkerIngressHub {
     ) -> Result<(), WorkerIngressError> {
         let mut allowlist = BTreeSet::new();
         for point_id in allowed_point_ids {
-            if !valid_id(&point_id) || !allowlist.insert(point_id) {
+            if !valid_point_id(&point_id) || !allowlist.insert(point_id) {
                 return Err(WorkerIngressError::InvalidPointAllowlist);
             }
             if allowlist.len() > 65_536 {
@@ -428,7 +428,7 @@ impl WorkerIngressHub {
         let mut prepared = Vec::with_capacity(batch_count);
         let mut batch_bytes = 0usize;
         for item in items {
-            if !valid_id(&item.point_id) {
+            if !valid_point_id(&item.point_id) {
                 return Err(WorkerIngressError::InvalidPointId);
             }
             if item.point.source_id != source_id {
@@ -623,6 +623,10 @@ impl WorkerIngressHub {
 
 fn valid_id(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 128
+}
+
+fn valid_point_id(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
 }
 
 #[cfg(test)]
