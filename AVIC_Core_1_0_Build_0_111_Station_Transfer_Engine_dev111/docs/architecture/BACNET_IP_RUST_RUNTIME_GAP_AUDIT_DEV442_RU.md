@@ -40,12 +40,12 @@ Supervisor остаётся единственным владельцем proces
 
 ### B1. Process ownership
 
-Исторически `BacnetCWorkerPointAdapter` создавал `NativeDriverWorker` и запускал subprocess через Python `subprocess.Popen`. Этот путь удалён в DEV445. До DEV445 он противоречил правилу «Rust Supervisor — единственный process owner».
+Исторически существовали два Python пути: `BacnetCWorkerPointAdapter → NativeDriverWorker → subprocess.Popen → C Worker` и отдельный `BacnetIpClient`, который самостоятельно открывал UDP socket для Who-Is/ReadProperty. DEV445 удалил adapter, Python BACnet socket client/property reader/Trend integration и прямые UI endpoints для discovery/inspect/read-values/re-inspect. Это были два обхода правила «Rust Supervisor — единственный process owner» и запрета Python protocol I/O.
 
 Требование:
 - BACnet/IP должен быть зарегистрирован как trusted Worker profile/spec в Rust Host.
 - Spawn, process identity, watchdog, restart, containment, generation fencing и reap выполняет только Rust `WorkerSupervisor`.
-- DEV445: Python BACnet adapter, его Worker launch/read/poll/publish path and DriverManager factory were deleted. Python cannot register a BACnet adapter factory.
+- DEV445: Python BACnet adapter, Worker launch/read/poll/publish path, direct UDP BACnet client, Python property reader/Trend integration, DriverManager factory and direct Python UI discovery/inspection/poll routes were deleted or fail-closed. Python cannot register a BACnet adapter factory.
 - Нельзя включать два lifecycle owner одновременно; миграция выполняется с fail-closed переключением.
 
 ### B2. STOP v1 — C-side implemented, Host integration pending
@@ -60,7 +60,7 @@ C BACnet/IP Worker уже реализует Supervisor READY handshake, heartbe
 
 ### B3. Data Plane transport
 
-Старый путь публикации BACnet значений в Python Point Runtime удалён в DEV445. C Worker lifecycle/read replies пока использует JSON stdio, но production telemetry route в Rust Station Runtime ещё не подключён; до DEV447–449 BACnet values не считаются опубликованными в AVIC Point Runtime.
+Старый путь публикации BACnet значений в Python Point Runtime удалён в DEV445. Прямой Python UDP client также удалён, а UI endpoints discovery/inspect/read-values/re-inspect возвращают HTTP 503 без field I/O. C Worker lifecycle/read replies пока использует JSON stdio, но production telemetry route в Rust Station Runtime ещё не подключён; до DEV447–449 BACnet values не считаются опубликованными в AVIC Point Runtime.
 
 В репозитории уже есть отдельные основы:
 - общий C Worker Data Plane v1 frame codec;
@@ -78,7 +78,7 @@ C BACnet/IP Worker уже реализует Supervisor READY handshake, heartbe
 
 ### B4. Point binding и качество
 
-Удалённый Python adapter ранее содержал binding map, typed conversion, Status_Flags mapping, scale/offset и alarm forwarding. Эти функции теперь являются обязательными требованиями к Rust Station Runtime ingress/value pipeline; перенос их реализации ещё не выполнен.
+Удалённый Python adapter ранее содержал binding map, typed conversion, Status_Flags mapping, scale/offset и alarm forwarding; удалённые Python `BacnetObjectReader`/`TrendIQ3Integration` содержали Object_List/property inspection. Эти функции теперь являются обязательными требованиями к Rust Station Runtime ingress/value pipeline; перенос их реализации ещё не выполнен.
 
 Требование:
 - binding map становится частью доверенного Station Artifact/Worker profile и выдаётся при configure;
@@ -137,9 +137,9 @@ C BACnet/IP Worker уже реализует Supervisor READY handshake, heartbe
 ## 7. Статус DEV442
 
 - SPECIFIED: целевая цепочка, ownership, lifecycle/data-plane границы и acceptance gates.
-- IMPLEMENTED: существующая BACnet/IP C protocol foundation и отдельные общие Rust/C Data Plane foundations; DEV445 удалил legacy Python adapter and blocked Python DriverManager BACnet factory.
+- IMPLEMENTED: существующая BACnet/IP C protocol foundation и отдельные общие Rust/C Data Plane foundations; DEV445 удалил legacy Python adapter, standalone Python BACnet socket/property stack, Python Trend inspector and blocked DriverManager/UI BACnet protocol paths.
 - IMPLEMENTED: trusted BACnet/IP profile path and durable Register/Start/Stop DriverInstance dispatcher now exist in Rust Host Control; Start waits for RUNNING/READY and Stop requires STOP v1 + EOF + OS reap. Exact-process test exercises this path without Python.
-- NOT IMPLEMENTED: BACnet C SDK Data Plane transport integration, trusted Station Runtime ingress, Rust binding/typed-value/quality/alarm publication pipeline, and end-to-end Runtime acceptance.
+- NOT IMPLEMENTED: BACnet C SDK Data Plane transport integration, trusted Station Runtime ingress, Rust binding/typed-value/quality/alarm/discovery publication pipeline, and end-to-end Runtime acceptance.
 - TESTED: DEV444 exact-head Linux/Windows CI is pending; no test pass is claimed.
 - ACCEPTED: нет.
 
