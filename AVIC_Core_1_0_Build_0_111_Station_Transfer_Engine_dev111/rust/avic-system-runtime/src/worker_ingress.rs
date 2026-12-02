@@ -877,7 +877,10 @@ mod tests {
     #[test]
     fn station_issued_opaque_binding_controls_trusted_batch_admission() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
-        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        hub.register_worker_with_point_allowlist(
+            approval("bacnet"), "bacnet",
+            vec!["ahu.supply_temp".to_owned(), "ahu.return_temp".to_owned()],
+        ).unwrap();
         let mut runtime = StationRuntime::new("site-a", 42).unwrap();
         runtime.start().unwrap();
         activate_test_binding(&mut runtime);
