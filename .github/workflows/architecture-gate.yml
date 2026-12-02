@@ -107,6 +107,7 @@ jobs:
               "rejects_profile_template_driver_mismatch_and_unknown_template",
               "rejects_duplicate_profile_ids_and_secret_schema_fields",
               "rejects_instance_descriptor_for_another_profile_or_wrong_schema",
+              "host_control_registration_is_durable_and_restart_recovery_quarantines_instance",
               "pub struct PreparedWorkerInstance",
               "pub fn prepare_instance(",
               "artifact_generation: descriptor.generation",
