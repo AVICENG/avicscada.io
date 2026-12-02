@@ -348,8 +348,8 @@ static int process(worker_t *w,json_t *r,int *exit_after) {
             config.max_info_frames = (uint8_t)max_info; config.data_bits = 8u;
             config.stop_bits = 1u; config.parity = 'N';
             config.direction_control = AVIC_MSTP_DIRECTION_NONE;
-            if (local_mac > max_master || avic_mstp_config_validate(&config) != AVIC_MSTP_CONFIG_OK) {
-                out = error_payload("INVALID_CONFIGURATION", "MS/TP requires a valid master station, supported baud and strict 8N1 framing");
+            if (local_mac > max_master || remote_mac > max_master || avic_mstp_config_validate(&config) != AVIC_MSTP_CONFIG_OK) {
+                out = error_payload("INVALID_CONFIGURATION", "MS/TP local and remote master MACs must be within Max_Master; supported baud and strict 8N1 framing are required");
             } else {
                 memcpy(w->serial_port, config.serial_port, strlen(config.serial_port) + 1);
                 w->baud_rate = (unsigned)baud; w->local_mac = (unsigned)local_mac;
