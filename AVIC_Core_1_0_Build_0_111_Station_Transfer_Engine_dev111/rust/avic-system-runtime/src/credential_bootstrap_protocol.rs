@@ -8,7 +8,7 @@ use crate::session_auth::SessionContext;
 use crate::station_control_handshake::ProvisionedStationControlCredential;
 use std::collections::BTreeSet;
 use std::io;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 pub const BOOTSTRAP_MAGIC: &[u8; 8] = b"AVICBTP1";
 pub const BOOTSTRAP_VERSION: u16 = 1;
@@ -126,7 +126,16 @@ fn nonzero(bytes: &[u8]) -> bool {
     bytes.iter().any(|byte| *byte != 0)
 }
 
-/// Decode one complete bounded batch.
+struct FrameWiper<'a>(&'a mut [u8]);
+
+impl Drop for FrameWiper<'_> {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+/// Decode one complete bounded batch. The input buffer is always zeroized on
+/// return, including malformed-frame paths; callers must treat it as consumed.
 ///
 /// Wire layout (network byte order):
 /// magic[8], version[u16], transaction_id[16], challenge[32],
@@ -140,6 +149,14 @@ fn nonzero(bytes: &[u8]) -> bool {
 /// accepted from the payload as authority. SessionContext templates use epoch
 /// zero so the existing credential provider binds the live epoch at resolve.
 pub fn decode_credential_bootstrap_batch(
+    frame: &mut [u8],
+    expected: &BootstrapExpectedScope,
+) -> io::Result<DecodedCredentialBootstrapBatch> {
+    let wiper = FrameWiper(frame);
+    decode_credential_bootstrap_batch_inner(&wiper.0, expected)
+}
+
+fn decode_credential_bootstrap_batch_inner(
     frame: &[u8],
     expected: &BootstrapExpectedScope,
 ) -> io::Result<DecodedCredentialBootstrapBatch> {
@@ -292,7 +309,7 @@ mod tests {
 
     #[test]
     fn decodes_valid_bounded_credential_batch() {
-        let batch = decode_credential_bootstrap_batch(&valid_frame(), &expected()).unwrap();
+        let batch = decode_credential_bootstrap_batch(&mut valid_frame(), &expected()).unwrap();
         assert_eq!(batch.transaction_id, [0x11; 16]);
         assert_eq!(batch.challenge, [0x22; 32]);
         assert_eq!(batch.supervisor_epoch, 7);
@@ -307,7 +324,7 @@ mod tests {
         let epoch_offset = 8 + 2 + 16 + 32;
         frame[epoch_offset + 7] = 8;
         assert_eq!(
-            decode_credential_bootstrap_batch(&frame, &expected())
+            decode_credential_bootstrap_batch(&mut frame, &expected())
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::PermissionDenied
@@ -318,10 +335,10 @@ mod tests {
     fn rejects_trailing_and_truncated_data() {
         let mut trailing = valid_frame();
         trailing.push(0);
-        assert!(decode_credential_bootstrap_batch(&trailing, &expected()).is_err());
+        assert!(decode_credential_bootstrap_batch(&mut trailing, &expected()).is_err());
         let mut truncated = valid_frame();
         truncated.pop();
-        assert!(decode_credential_bootstrap_batch(&truncated, &expected()).is_err());
+        assert!(decode_credential_bootstrap_batch(&mut truncated, &expected()).is_err());
     }
 
     #[test]
@@ -329,14 +346,14 @@ mod tests {
         let mut zero_challenge = valid_frame();
         let challenge_offset = 8 + 2 + 16;
         zero_challenge[challenge_offset..challenge_offset + 32].fill(0);
-        assert!(decode_credential_bootstrap_batch(&zero_challenge, &expected()).is_err());
+        assert!(decode_credential_bootstrap_batch(&mut zero_challenge, &expected()).is_err());
 
         let mut duplicate = valid_frame();
         duplicate[8 + 2 + 16 + 32 + 8 + 8..8 + 2 + 16 + 32 + 8 + 8 + 2]
             .copy_from_slice(&2u16.to_be_bytes());
         let first_record = valid_frame();
         duplicate.extend_from_slice(&first_record[8 + 2 + 16 + 32 + 8 + 8 + 2..]);
-        assert!(decode_credential_bootstrap_batch(&duplicate, &expected()).is_err());
+        assert!(decode_credential_bootstrap_batch(&mut duplicate, &expected()).is_err());
     }
 
     #[test]
@@ -358,13 +375,25 @@ mod tests {
     }
 
     #[test]
+    fn zeroizes_the_input_frame_on_success_and_failure() {
+        let mut valid = valid_frame();
+        decode_credential_bootstrap_batch(&mut valid, &expected()).unwrap();
+        assert!(valid.iter().all(|byte| *byte == 0));
+
+        let mut malformed = valid_frame();
+        malformed.pop();
+        assert!(decode_credential_bootstrap_batch(&mut malformed, &expected()).is_err());
+        assert!(malformed.iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
     fn rejects_frame_and_scope_bounds() {
-        let oversized = vec![0u8; MAX_BOOTSTRAP_FRAME_BYTES + 1];
-        assert!(decode_credential_bootstrap_batch(&oversized, &expected()).is_err());
+        let mut oversized = vec![0u8; MAX_BOOTSTRAP_FRAME_BYTES + 1];
+        assert!(decode_credential_bootstrap_batch(&mut oversized, &expected()).is_err());
         let mut wrong_scope = expected();
         wrong_scope.generation = 20;
         assert_eq!(
-            decode_credential_bootstrap_batch(&valid_frame(), &wrong_scope)
+            decode_credential_bootstrap_batch(&mut valid_frame(), &wrong_scope)
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::PermissionDenied
