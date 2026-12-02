@@ -174,6 +174,7 @@ Pinned upstream commit остаётся `45f9831996f1a17504a790da91a4113f2974595
 - допускается только один optional trailing pad octet 0xFF;
 - encode/decode без heap allocation;
 - отдельные CTest round-trip и negative cases; Linux/Windows CI matrix подключена.
+- incremental RX parser принимает произвольные serial byte chunks, bounded header/data, восстанавливается после CRC ошибок и поддерживает несколько кадров в одном stream; фиксированные буферы, без heap allocation.
 
 Этот codec не использует mstp.c, dlmstp.c, upstream platform ports или другой код с неразрешённой file-level лицензией. Он не является заменой MAC/FSM и не снимает license gate для Steve Karg FSM.
 
