@@ -5,6 +5,9 @@
 //! Protocol IPC remains an explicit, separately versioned contract.
 
 pub mod control_protocol;
+pub mod credential_bootstrap_protocol;
+#[cfg(target_os = "linux")]
+pub mod credential_bootstrap_peer;
 pub mod control_sync;
 pub mod driver_admission;
 mod epoch;
@@ -26,15 +29,16 @@ mod process_host;
 pub mod session_auth;
 pub mod session_handshake;
 pub mod startup_grace;
+pub mod station_control_handshake;
+#[cfg(windows)]
+pub mod station_control_named_pipe;
+pub mod station_control_service;
+#[cfg(target_os = "linux")]
+pub mod station_control_uds;
 pub mod station_ingress;
 pub mod station_runtime;
 pub mod station_runtime_node;
-pub mod station_control_service;
-pub mod station_control_handshake;
-#[cfg(target_os = "linux")]
-pub mod station_control_uds;
-#[cfg(windows)]
-pub mod station_control_named_pipe;
+pub mod supervisor_epoch_rpc;
 pub mod worker_contract;
 pub mod worker_ingress;
 #[cfg(windows)]
@@ -44,13 +48,13 @@ pub mod worker_registry;
 pub mod worker_session;
 #[cfg(target_os = "linux")]
 pub mod worker_uds;
+use crate::control_sync::ProcessIdentity;
 use epoch::SupervisorEpochLock;
 use ipc::{IpcEnvelope, WorkerScope};
 use lifecycle::{
     transition_allowed, WorkerGeneration, WorkerIdentity, WorkerLifecycleState, WorkerReady,
 };
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
-use crate::control_sync::ProcessIdentity;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
@@ -1536,8 +1540,15 @@ impl WorkerSupervisor {
         })
     }
 
+    /// Durable Supervisor epoch for authenticated Station Control credentials.
+    /// Returns zero only for the explicitly ephemeral test/embedding constructor;
+    /// production credential providers must reject that value.
     pub fn supervisor_epoch(&self) -> u32 {
         self.supervisor_epoch
+    }
+
+    pub fn supervisor_epoch_u64(&self) -> u64 {
+        u64::from(self.supervisor_epoch)
     }
 
     pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
@@ -1904,10 +1915,7 @@ impl WorkerSupervisor {
     /// Return the process identity measured from the retained OS process
     /// handle/kernel record. This value is the only permitted source for the
     /// authenticated Station Runtime WorkerReady control frame.
-    pub fn runtime_process_identity(
-        &self,
-        id: &str,
-    ) -> Result<ProcessIdentity, SupervisorError> {
+    pub fn runtime_process_identity(&self, id: &str) -> Result<ProcessIdentity, SupervisorError> {
         let worker = self
             .workers
             .get(id)
@@ -1917,7 +1925,10 @@ impl WorkerSupervisor {
                 "process identity is available only after Worker READY".to_owned(),
             ));
         }
-        let identity = worker.child.process_identity().map_err(SupervisorError::Wait)?;
+        let identity = worker
+            .child
+            .process_identity()
+            .map_err(SupervisorError::Wait)?;
         if identity.pid != worker.child.id()
             || !identity
                 .executable_sha256
@@ -2100,117 +2111,8 @@ impl WorkerSupervisor {
         Ok(true)
     }
 
-    /// Run the normal watchdog cycle and reconcile Linux Worker Data Plane
-    /// endpoints against the resulting process PID, READY state and generation.
-    /// This is the production orchestration path when telemetry UDS is enabled.
-    #[cfg(target_os = "linux")]
-    pub fn watchdog_tick_with_worker_data_plane(
-        &mut self,
-        manager: &mut crate::worker_uds::WorkerUdsEndpointManager,
-    ) -> Vec<WatchdogEvent> {
-        let mut events = self.watchdog_tick();
-        for (worker_id, result) in manager.reconcile_from_supervisor(self) {
-            if let Err(error) = result {
-                events.push(WatchdogEvent {
-                    worker_id,
-                    action: WatchdogAction::Fault,
-                    detail: Some(format!(
-                        "Worker Data Plane endpoint reconciliation failed: {error:?}"
-                    )),
-                });
-            }
-        }
-        events
-    }
-
-    /// Stop a Worker and synchronously remove its telemetry endpoint before
-    /// returning, so a stopped PID can never remain an active ingress identity.
-    #[cfg(target_os = "linux")]
-    pub fn stop_with_worker_data_plane(
-        &mut self,
-        id: &str,
-        manager: &mut crate::worker_uds::WorkerUdsEndpointManager,
-    ) -> Result<WorkerStatus, SupervisorError> {
-        let status = self.stop(id)?;
-        manager.deactivate(id);
-        Ok(status)
-    }
-
-    /// Restart an exited Worker only after removing the previous process endpoint.
-    #[cfg(target_os = "linux")]
-    pub fn restart_if_exited_with_worker_data_plane(
-        &mut self,
-        id: &str,
-        manager: &mut crate::worker_uds::WorkerUdsEndpointManager,
-    ) -> Result<WorkerStatus, SupervisorError> {
-        manager.deactivate(id);
-        self.restart_if_exited(id)
-    }
-
-    /// Stop all Workers and remove all associated telemetry endpoints.
-    #[cfg(target_os = "linux")]
-    pub fn stop_all_with_worker_data_plane(
-        &mut self,
-        manager: &mut crate::worker_uds::WorkerUdsEndpointManager,
-    ) -> Vec<(String, Result<(), SupervisorError>)> {
-        let results = self.stop_all();
-        manager.deactivate_all();
-        results
-    }
-
-    /// Run the normal watchdog cycle and reconcile Windows Named Pipe
-    /// endpoints against the Supervisor-owned READY PID and generation.
-    #[cfg(windows)]
-    pub fn watchdog_tick_with_worker_named_pipe_data_plane(
-        &mut self,
-        manager: &mut crate::worker_named_pipe::WorkerNamedPipeEndpointManager,
-    ) -> Vec<WatchdogEvent> {
-        let mut events = self.watchdog_tick();
-        for (worker_id, result) in manager.reconcile_from_supervisor(self) {
-            if let Err(error) = result {
-                events.push(WatchdogEvent {
-                    worker_id,
-                    action: WatchdogAction::Fault,
-                    detail: Some(format!(
-                        "Worker Named Pipe endpoint reconciliation failed: {error:?}"
-                    )),
-                });
-            }
-        }
-        events
-    }
-
-    /// Remove the Windows telemetry endpoint before stopping its Worker.
-    #[cfg(windows)]
-    pub fn stop_with_worker_named_pipe_data_plane(
-        &mut self,
-        id: &str,
-        manager: &mut crate::worker_named_pipe::WorkerNamedPipeEndpointManager,
-    ) -> Result<WorkerStatus, SupervisorError> {
-        manager.deactivate(id);
-        self.stop(id)
-    }
-
-    /// Remove the previous Windows endpoint before restarting an exited Worker.
-    #[cfg(windows)]
-    pub fn restart_if_exited_with_worker_named_pipe_data_plane(
-        &mut self,
-        id: &str,
-        manager: &mut crate::worker_named_pipe::WorkerNamedPipeEndpointManager,
-    ) -> Result<WorkerStatus, SupervisorError> {
-        manager.deactivate(id);
-        self.restart_if_exited(id)
-    }
-
-    /// Deactivate all Windows telemetry endpoints before stopping every Worker.
-    #[cfg(windows)]
-    pub fn stop_all_with_worker_named_pipe_data_plane(
-        &mut self,
-        manager: &mut crate::worker_named_pipe::WorkerNamedPipeEndpointManager,
-    ) -> Vec<(String, Result<(), SupervisorError>)> {
-        manager.deactivate_all();
-        self.stop_all()
-    }
+    // Worker telemetry endpoint reconciliation belongs to Station Runtime.
+    // Supervisor owns process lifecycle only and never manages the Data Plane.
 
     /// Return a stable, sorted snapshot of every registered worker.
     /// Status polling is performed by the single Supervisor owner.

@@ -11,7 +11,7 @@ use crate::WorkerSupervisor;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -59,6 +59,81 @@ pub struct HostControlClient {
 }
 
 impl HostControlClient {
+    /// Read the current durable epoch through the sole Supervisor owner queue.
+    /// This is an in-process adapter; a separate Runtime process must use the
+    /// authenticated platform transport rather than sharing this client.
+    pub fn current_supervisor_epoch(&self) -> io::Result<u64> {
+        static REQUEST_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        let sequence = REQUEST_SEQUENCE
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                current.checked_add(1)
+            })
+            .map_err(|_| io::Error::other("Supervisor epoch request sequence exhausted"))?;
+        let request_id = format!("epoch-{sequence}");
+        let body = serde_json::to_vec(&serde_json::json!({
+            "contract": crate::host_control::HOST_CONTROL_CONTRACT,
+            "version": crate::host_control::HOST_CONTROL_VERSION,
+            "request_id": request_id,
+            "operation": "supervisor_epoch",
+            "payload": {}
+        }))
+        .map_err(io::Error::other)?;
+        let response =
+            self.submit(body)
+                .map_err(|error| {
+                    let kind = match error {
+                        HostControlSubmitError::QueueFull => io::ErrorKind::WouldBlock,
+                        HostControlSubmitError::ServiceStopped => io::ErrorKind::BrokenPipe,
+                        HostControlSubmitError::EmptyFrame
+                        | HostControlSubmitError::FrameTooLarge => io::ErrorKind::InvalidInput,
+                    };
+                    io::Error::new(kind, "cannot submit live Supervisor epoch query")
+                })?
+                .recv_timeout(Duration::from_secs(2))
+                .map_err(|error| match error {
+                    mpsc::RecvTimeoutError::Timeout => io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "live Supervisor epoch query timed out",
+                    ),
+                    mpsc::RecvTimeoutError::Disconnected => io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "Supervisor epoch owner disconnected",
+                    ),
+                })?
+                .map_err(|_| io::Error::other("Supervisor rejected epoch query"))?;
+
+        let value: serde_json::Value = serde_json::from_slice(&response).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Supervisor epoch response is invalid JSON",
+            )
+        })?;
+        if value.get("contract").and_then(serde_json::Value::as_str)
+            != Some(crate::host_control::HOST_CONTROL_CONTRACT)
+            || value.get("version").and_then(serde_json::Value::as_u64)
+                != Some(crate::host_control::HOST_CONTROL_VERSION)
+            || value.get("request_id").and_then(serde_json::Value::as_str)
+                != Some(request_id.as_str())
+            || value.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Supervisor epoch response correlation or status failed",
+            ));
+        }
+        let epoch = value
+            .pointer("/result/epoch")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|epoch| *epoch != 0)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Supervisor has no live durable epoch",
+                )
+            })?;
+        Ok(epoch)
+    }
+
     /// Submit one bounded JSON request without waiting for queue capacity.
     /// The caller receives a one-shot response channel on success.
     pub fn submit(
@@ -82,6 +157,12 @@ impl HostControlClient {
             Err(TrySendError::Full(_)) => Err(HostControlSubmitError::QueueFull),
             Err(TrySendError::Disconnected(_)) => Err(HostControlSubmitError::ServiceStopped),
         }
+    }
+}
+
+impl crate::station_control_handshake::SupervisorEpochSource for HostControlClient {
+    fn current_epoch(&self) -> io::Result<u64> {
+        self.current_supervisor_epoch()
     }
 }
 
@@ -480,6 +561,42 @@ mod tests {
             "payload": payload
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn live_epoch_source_queries_the_supervisor_owner_and_fails_closed_when_unavailable() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let state_dir = std::env::temp_dir().join(format!(
+            "avic-host-control-epoch-{}-{nonce}",
+            std::process::id()
+        ));
+        let runtime = HostControlRuntime::start({
+            let state_dir = state_dir.clone();
+            move || {
+                WorkerSupervisor::new_with_state_dir(state_dir)
+                    .map_err(|error| io::Error::other(error.to_string()))
+            }
+        })
+        .unwrap();
+        assert_eq!(runtime.client().current_supervisor_epoch().unwrap(), 1);
+        drop(runtime);
+        std::fs::remove_dir_all(state_dir).unwrap();
+
+        let ephemeral = HostControlRuntime::start(|| Ok(WorkerSupervisor::new())).unwrap();
+        assert_eq!(
+            ephemeral
+                .client()
+                .current_supervisor_epoch()
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        drop(ephemeral);
     }
 
     #[cfg(unix)]

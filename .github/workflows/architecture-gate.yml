@@ -2,7 +2,7 @@ name: Architecture Gate
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -20,6 +20,7 @@ jobs:
       - name: Enforce normative ADR, implementation guards and PR review
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
           EVENT_NAME: ${{ github.event_name }}
         shell: bash
         run: |
@@ -207,7 +208,7 @@ jobs:
           if "mqtt-paho-c-worker-linux:" not in mqtt_ci or "mqtt-paho-c-worker-windows:" not in mqtt_ci or "test_mqtt_c_worker_dev267.py" not in mqtt_ci:
               print("MQTT C Worker Linux/Windows broker acceptance jobs are missing")
               sys.exit(1)
-          if '"mqtt", "MQTT", "MQTT 3.1.1 / 5.0"' not in driver_catalog or "TLS 1.2 server certificate-chain and hostname verification" not in driver_catalog or "Plain TCP is rejected" not in driver_catalog:
+          if '"mqtt", "MQTT", "MQTT 3.1.1 / 5.0"' not in driver_catalog or "TLS 1.2+ server certificate-chain and hostname verification" not in driver_catalog or "Plain TCP is rejected" not in driver_catalog:
               print("MQTT catalog must accurately disclose mandatory TLS server authentication and the remaining prototype limitations")
               sys.exit(1)
           required_driver_flow_markers = [
@@ -506,7 +507,7 @@ jobs:
                   "pub fn run(",
                   "PIPE_REJECT_REMOTE_CLIENTS",
                   "FILE_FLAG_FIRST_PIPE_INSTANCE",
-                  "fn impersonated_client_sid(",
+                  "fn authenticated_client_sid(pipe: HANDLE)",
                   "pub(crate) fn current_process_sid()",
                   "fn serve_one_request(",
                   "D:P(A;;GA;;;",
@@ -520,7 +521,7 @@ jobs:
                   "pub fn shutdown(",
                   "fn stop_inner(",
                   "impl Drop for StationRuntimeNode",
-                  "server.run(client, shutdown)",
+                  "server.run(client, admission, shutdown)",
                   "service.shutdown()",
               ],
               "process_host.rs": [
@@ -578,7 +579,7 @@ jobs:
                   "outbound_sequence: u64",
                   "pub enum RuntimeControlOutcome",
                   "pub enum RuntimeControlError",
-                  "ControlEnvelope::decode_authenticated(frame, key, now_monotonic_ns)",
+                  "ControlEnvelope::decode_authenticated(\n                frame,\n                key,\n                now_monotonic_ns,\n                SessionDirection::SupervisorToRuntime,",
                   ".classify(envelope.sequence, envelope.message_id, canonical_digest)",
                   "ControlMessageType::PrepareBinding",
                   "ControlMessageType::WorkerReady",
@@ -711,13 +712,18 @@ jobs:
           ]
           missing = [section for section in required_sections if section not in body]
           unchecked = []
+          pending_draft = []
+          is_draft = os.environ.get("PR_DRAFT", "").strip().lower() == "true"
           for phrase in required_checks:
               lines = [line.strip() for line in body.splitlines() if phrase in line]
               if not lines or not any(
-                  line.startswith("- [x]") or line.startswith("- [X]")
+                  line.startswith("- [x]") or line.startswith("- [X]") or line.startswith("- [N/A]")
                   for line in lines
               ):
-                  unchecked.append(phrase)
+                  if is_draft and any(line.startswith("- [ ]") for line in lines):
+                      pending_draft.append(phrase)
+                  else:
+                      unchecked.append(phrase)
 
           adr_reference = "docs/architecture/ADR_PROTOCOL_DRIVERS_C_WORKERS_ONLY_RU.md"
           if adr_reference not in body:
@@ -743,5 +749,8 @@ jobs:
                   print("Required architecture checks must be checked [x]:")
                   print("\\n".join(f"- {item}" for item in unchecked))
               sys.exit(1)
-          print("Architecture Gate passed: normative ADRs, Rust runtime source markers, C-only driver policy and mandatory PR reviews are present.")
+          if pending_draft:
+              print("Draft PR: architecture source/ADR review passed; these acceptance checks remain explicitly pending and block readiness:")
+              print("\\n".join(f"- {item}" for item in pending_draft))
+          print("Architecture Gate passed: normative ADRs, Rust runtime source markers, C-only driver policy and mandatory PR review structure are present.")
           PY

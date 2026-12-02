@@ -9,6 +9,7 @@
 use crate::driver_admission::DriverAdmissionApproval;
 #[cfg(test)]
 use crate::lifecycle::WorkerLifecycleState;
+use crate::station_runtime::StationRuntime;
 use crate::worker_contract::{
     validate_worker_frame, WorkerFrameHeader, WorkerFrameKind, WORKER_HEADER_SIZE,
     WORKER_MAX_PAYLOAD_BYTES,
@@ -16,7 +17,6 @@ use crate::worker_contract::{
 use crate::worker_ingress::{
     TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerPoint,
 };
-use crate::station_runtime::StationRuntime;
 use crate::worker_payload::decode_telemetry_batch;
 use crate::worker_session::{SequenceAcceptance, WorkerSequenceDiagnostics, WorkerSessionGuard};
 #[cfg(test)]
@@ -35,14 +35,14 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, RevertToSelf, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+    GetTokenInformation, ImpersonateNamedPipeClient, RevertToSelf, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
-    ImpersonateNamedPipeClient, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
     PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
@@ -269,9 +269,13 @@ impl WorkerNamedPipeEndpoint {
             hub.enqueue_trusted_batch(binding, items)
         } else {
             #[cfg(test)]
-            { hub.enqueue_batch(&self.config.worker_id, items) }
+            {
+                hub.enqueue_batch(&self.config.worker_id, items)
+            }
             #[cfg(not(test))]
-            { Err(WorkerIngressError::InvalidSessionBinding) }
+            {
+                Err(WorkerIngressError::InvalidSessionBinding)
+            }
         };
         if let Err(error) = enqueue_result {
             write_delivery_reply(
@@ -469,7 +473,9 @@ impl WorkerNamedPipeEndpointManager {
         worker_ids
             .into_iter()
             .map(|worker_id| {
-                let result = match runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms) {
+                let result = match runtime
+                    .active_worker_ingress_binding(&worker_id, now_monotonic_ms)
+                {
                     Some(binding) => {
                         if !crate::process_host::verify_process_identity(binding.process_identity())
                             .unwrap_or(false)
@@ -504,7 +510,10 @@ impl WorkerNamedPipeEndpointManager {
         generation: u64,
     ) -> io::Result<WorkerNamedPipeReconcileOutcome> {
         let registration = self.registrations.get(worker_id).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, "Worker Named Pipe registration not found")
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "Worker Named Pipe registration not found",
+            )
         })?;
         if pid == 0 || generation == 0 {
             self.deactivate(worker_id);
@@ -528,7 +537,11 @@ impl WorkerNamedPipeEndpointManager {
         })?;
         self.endpoints.insert(
             worker_id.to_owned(),
-            ActiveWorkerNamedPipeEndpoint { endpoint, pid, generation },
+            ActiveWorkerNamedPipeEndpoint {
+                endpoint,
+                pid,
+                generation,
+            },
         );
         Ok(if was_active {
             WorkerNamedPipeReconcileOutcome::Rebound
@@ -552,9 +565,13 @@ impl WorkerNamedPipeEndpointManager {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Worker is not READY"))?;
         let binding = runtime
             .active_worker_ingress_binding(worker_id, now_monotonic_ms)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime binding is not ACTIVE"))?;
-        if binding.process_identity().pid != active.pid
-            || binding.generation() != active.generation
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station Runtime binding is not ACTIVE",
+                )
+            })?;
+        if binding.process_identity().pid != active.pid || binding.generation() != active.generation
         {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -1141,7 +1158,7 @@ mod tests {
         writeln!(child.stdin.as_mut().unwrap(), "go").unwrap();
         drop(child.stdin.take());
         let (actual_pid, header, acceptance, count) = manager
-            .receive_and_enqueue("bacnet-a", &mut hub, 100, 101)
+            .endpoints.get("bacnet-a").unwrap().endpoint.receive_and_enqueue(&mut hub, 100, 101)
             .unwrap();
         let mut client_output = String::new();
         reader.read_to_string(&mut client_output).unwrap();

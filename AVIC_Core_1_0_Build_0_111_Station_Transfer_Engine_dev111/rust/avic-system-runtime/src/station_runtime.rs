@@ -18,16 +18,16 @@ use crate::control_protocol::{
     ControlEnvelope, ControlMessageType, ControlProtocolError, CONTROL_PROTOCOL_VERSION,
 };
 use crate::control_sync::{
-    BindingDescriptor, ControlBindingRegistry, ControlMessageAcceptance,
-    ControlMessageReplayGuard, ControlSyncError, ProcessIdentity,
+    BindingDescriptor, ControlBindingRegistry, ControlMessageAcceptance, ControlMessageReplayGuard,
+    ControlSyncError, ProcessIdentity,
 };
-use crate::worker_ingress::TrustedWorkerIngressBinding;
 use crate::point_value_v2::EffectiveQuality;
-use crate::session_auth::{SessionContext, SessionKeyMaterial};
+use crate::session_auth::{SessionContext, SessionDirection, SessionKeyMaterial};
 use crate::startup_grace::{
     CommandAdmission, DependencyReadiness, StartupDependencyPolicy, StartupGraceCoordinator,
     StartupGraceError,
 };
+use crate::worker_ingress::TrustedWorkerIngressBinding;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -345,9 +345,7 @@ impl StationRuntime {
         binding: &TrustedWorkerIngressBinding,
         now_monotonic_ms: u64,
     ) -> bool {
-        if self.state != StationRuntimeState::Running
-            || binding.generation() != self.generation
-        {
+        if self.state != StationRuntimeState::Running || binding.generation() != self.generation {
             return false;
         }
         let Some(snapshot) = self.control_bindings.snapshot(binding.session_id()) else {
@@ -406,8 +404,27 @@ impl StationRuntime {
             return Err(RuntimeControlError::CapabilityDigestMismatch);
         }
         let session_id = expected_context.session_id.clone();
-        if self.control_session_keys.contains_key(&session_id) {
+        if self.revoked_control_tombstones.contains_key(&session_id) {
             return Err(RuntimeControlError::InvalidSessionContext);
+        }
+        if let Some(existing_key) = self.control_session_keys.get(&session_id) {
+            // A reconnect must prove the same provisioned identity and scope.
+            // The new mutual handshake derives a fresh transport-bound key;
+            // rotate only that key while preserving lifecycle replay state and
+            // independent outbound sequence. Otherwise reconnecting between
+            // Prepare/READY/Activate/Renew would reset sequence fencing.
+            let existing_digest = self
+                .control_capability_digests
+                .get(&session_id)
+                .ok_or(RuntimeControlError::InvalidSessionContext)?;
+            if existing_key.context() != expected_context
+                || existing_key.key_id() != key.key_id()
+                || existing_digest != &expected_capability_digest
+            {
+                return Err(RuntimeControlError::InvalidSessionContext);
+            }
+            self.control_session_keys.insert(session_id, key);
+            return Ok(());
         }
         let guard = ControlMessageReplayGuard::new(4096)?;
         self.control_session_keys.insert(session_id.clone(), key);
@@ -433,8 +450,12 @@ impl StationRuntime {
             .checked_mul(1_000_000)
             .ok_or(RuntimeControlError::MonotonicOverflow)?;
         if let Some(tombstone) = self.revoked_control_tombstones.get(session_id) {
-            let envelope =
-                ControlEnvelope::decode_authenticated(frame, &tombstone.key, now_monotonic_ns)?;
+            let envelope = ControlEnvelope::decode_authenticated(
+                frame,
+                &tombstone.key,
+                now_monotonic_ns,
+                SessionDirection::SupervisorToRuntime,
+            )?;
             let canonical_digest: [u8; 32] = Sha256::digest(frame).into();
             if envelope.message_type == ControlMessageType::BindingRevoked
                 && envelope.sequence == tombstone.sequence
@@ -450,7 +471,12 @@ impl StationRuntime {
                 .control_session_keys
                 .get(session_id)
                 .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
-            ControlEnvelope::decode_authenticated(frame, key, now_monotonic_ns)?
+            ControlEnvelope::decode_authenticated(
+                frame,
+                key,
+                now_monotonic_ns,
+                SessionDirection::SupervisorToRuntime,
+            )?
         };
         if envelope.session_id != session_id {
             return Err(RuntimeControlError::InvalidSessionContext);
@@ -573,7 +599,10 @@ impl StationRuntime {
                 .remove(session_id)
                 .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
             self.control_replay_guards.remove(session_id);
-            let outbound_sequence = self.control_outbound_sequences.remove(session_id).unwrap_or(0);
+            let outbound_sequence = self
+                .control_outbound_sequences
+                .remove(session_id)
+                .unwrap_or(0);
             if self.revoked_control_order.len() == REVOKED_CONTROL_TOMBSTONE_CAPACITY {
                 if let Some(expired_session) = self.revoked_control_order.pop_front() {
                     self.revoked_control_tombstones.remove(&expired_session);
@@ -608,26 +637,30 @@ impl StationRuntime {
         if response_ttl_ns == 0 {
             return Err(RuntimeControlError::InvalidPayload);
         }
-        let (request, capability_digest) = if let Some(key) =
-            self.control_session_keys.get(session_id)
-        {
-            let request =
-                ControlEnvelope::decode_authenticated(request_frame, key, now_monotonic_ns)?;
-            let digest = *self
-                .control_capability_digests
-                .get(session_id)
-                .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
-            (request, digest)
-        } else if let Some(tombstone) = self.revoked_control_tombstones.get(session_id) {
-            let request = ControlEnvelope::decode_authenticated(
-                request_frame,
-                &tombstone.key,
-                now_monotonic_ns,
-            )?;
-            (request, tombstone.capability_digest)
-        } else {
-            return Err(RuntimeControlError::UnknownSession(session_id.to_owned()));
-        };
+        let (request, capability_digest) =
+            if let Some(key) = self.control_session_keys.get(session_id) {
+                let request = ControlEnvelope::decode_authenticated(
+                    request_frame,
+                    key,
+                    now_monotonic_ns,
+                    SessionDirection::SupervisorToRuntime,
+                )?;
+                let digest = *self
+                    .control_capability_digests
+                    .get(session_id)
+                    .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
+                (request, digest)
+            } else if let Some(tombstone) = self.revoked_control_tombstones.get(session_id) {
+                let request = ControlEnvelope::decode_authenticated(
+                    request_frame,
+                    &tombstone.key,
+                    now_monotonic_ns,
+                    SessionDirection::SupervisorToRuntime,
+                )?;
+                (request, tombstone.capability_digest)
+            } else {
+                return Err(RuntimeControlError::UnknownSession(session_id.to_owned()));
+            };
         if request.session_id != session_id
             || request.station_id != self.station_id
             || request.generation == 0
@@ -643,7 +676,9 @@ impl StationRuntime {
             ControlMessageType::RevokeBinding => ControlMessageType::BindingRevoking,
             ControlMessageType::BindingRevoked => ControlMessageType::BindingRevoked,
             message_type => {
-                return Err(RuntimeControlError::UnexpectedMessageDirection(message_type));
+                return Err(RuntimeControlError::UnexpectedMessageDirection(
+                    message_type,
+                ));
             }
         };
         let sequence = if self.control_session_keys.contains_key(session_id) {
@@ -701,13 +736,14 @@ impl StationRuntime {
             payload: Vec::new(),
         };
         if let Some(key) = self.control_session_keys.get(session_id) {
-            Ok(response.encode_authenticated(key)?)
+            Ok(response.encode_authenticated(key, SessionDirection::RuntimeToSupervisor)?)
         } else {
             let tombstone = self
                 .revoked_control_tombstones
                 .get(session_id)
                 .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
-            Ok(response.encode_authenticated(&tombstone.key)?)
+            Ok(response
+                .encode_authenticated(&tombstone.key, SessionDirection::RuntimeToSupervisor)?)
         }
     }
 
@@ -990,7 +1026,7 @@ mod tests {
     fn generation_switch_waits_for_worker_binding_revoke_and_process_reap() {
         use crate::control_sync::{BindingDescriptor, ProcessIdentity};
         use crate::session_auth::{
-            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+            create_supervisor_proof, verify_supervisor_proof, SessionContext, SessionTransport,
         };
 
         let mut runtime = StationRuntime::new("station-a", 42).unwrap();
@@ -1033,6 +1069,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            crate::session_auth::SessionTransport::LinuxUds,
         )
         .unwrap();
         let verified = verify_supervisor_proof(
@@ -1041,6 +1078,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            crate::session_auth::SessionTransport::LinuxUds,
             &proof,
         )
         .unwrap();
@@ -1085,7 +1123,7 @@ mod tests {
     fn point_publication_requires_active_control_binding() {
         use crate::control_sync::{BindingDescriptor, ProcessIdentity};
         use crate::session_auth::{
-            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+            create_supervisor_proof, verify_supervisor_proof, SessionContext, SessionTransport,
         };
 
         let mut runtime = StationRuntime::new("station-a", 42).unwrap();
@@ -1128,6 +1166,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            crate::session_auth::SessionTransport::LinuxUds,
         )
         .unwrap();
         let verified = verify_supervisor_proof(
@@ -1136,6 +1175,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            crate::session_auth::SessionTransport::LinuxUds,
             &proof,
         )
         .unwrap();
@@ -1182,7 +1222,7 @@ mod tests {
     fn startup_readiness_is_driven_only_by_active_binding_samples() {
         use crate::control_sync::{BindingDescriptor, ProcessIdentity};
         use crate::session_auth::{
-            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+            create_supervisor_proof, verify_supervisor_proof, SessionContext, SessionTransport,
         };
         use std::collections::BTreeSet;
 
@@ -1239,6 +1279,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            crate::session_auth::SessionTransport::LinuxUds,
         )
         .unwrap();
         let verified = verify_supervisor_proof(
@@ -1247,6 +1288,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            crate::session_auth::SessionTransport::LinuxUds,
             &proof,
         )
         .unwrap();
@@ -1366,6 +1408,7 @@ mod tests {
             context,
             &[0x11; 32],
             &[0x22; 32],
+            crate::session_auth::crate::session_auth::SessionTransport::LinuxUds,
         )
         .unwrap()
     }
@@ -1396,8 +1439,108 @@ mod tests {
             capability_digest,
             payload,
         }
-        .encode_authenticated(key)
+        .encode_authenticated(key, SessionDirection::SupervisorToRuntime)
         .unwrap()
+    }
+
+    #[test]
+    fn authenticated_reconnect_rekeys_session_without_resetting_lifecycle_state() {
+        let session_id = "control-session-reconnect";
+        let context = control_session_context(session_id);
+        let first_key = control_session_key(&context);
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime
+            .register_control_session_key(first_key, &context, [0x33; 32])
+            .unwrap();
+        runtime.start().unwrap();
+
+        let first_key = runtime.control_session_keys.get(session_id).unwrap();
+        let prepare = control_frame(
+            &context,
+            ControlMessageType::PrepareBinding,
+            1,
+            1_000u64.to_be_bytes().to_vec(),
+            [0x33; 32],
+            first_key,
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &prepare, 100)
+                .unwrap(),
+            RuntimeControlOutcome::BindingPrepared
+        );
+        assert_eq!(
+            runtime.control_bindings.snapshot(session_id).unwrap().state,
+            crate::control_sync::BindingState::Prepared
+        );
+
+        // A fresh mutual handshake produces a different key for the same
+        // provisioned identity. Reconnect may rotate that key but must retain
+        // the existing binding, inbound replay guard and outbound sequence.
+        let wrong_key_id = crate::session_auth::derive_session_key(
+            "different-provisioned-key",
+            &[0x5a; 32],
+            &context,
+            &[0x51; 32],
+            &[0x62; 32],
+            crate::session_auth::crate::session_auth::SessionTransport::LinuxUds,
+        )
+        .unwrap();
+        assert_eq!(
+            runtime.register_control_session_key(wrong_key_id, &context, [0x33; 32]),
+            Err(RuntimeControlError::InvalidSessionContext)
+        );
+
+        let replacement_key = crate::session_auth::derive_session_key(
+            "runtime-control-key-v1",
+            &[0x5a; 32],
+            &context,
+            &[0x31; 32],
+            &[0x42; 32],
+            crate::session_auth::crate::session_auth::SessionTransport::LinuxUds,
+        )
+        .unwrap();
+        runtime
+            .register_control_session_key(replacement_key, &context, [0x33; 32])
+            .unwrap();
+        assert_eq!(
+            runtime.control_bindings.snapshot(session_id).unwrap().state,
+            crate::control_sync::BindingState::Prepared
+        );
+        assert!(runtime.control_replay_guards.contains_key(session_id));
+        assert_eq!(runtime.control_outbound_sequences.get(session_id), Some(&0));
+
+        let stale_frame = control_frame(
+            &context,
+            ControlMessageType::ActivateBinding,
+            2,
+            Vec::new(),
+            [0x33; 32],
+            &control_session_key(&context),
+        );
+        assert_eq!(
+            runtime.apply_supervisor_control_frame(session_id, &stale_frame, 101),
+            Err(RuntimeControlError::Frame(
+                crate::control_protocol::ControlProtocolError::InvalidMac
+            ))
+        );
+        let fresh_frame = {
+            let replacement = runtime.control_session_keys.get(session_id).unwrap();
+            control_frame(
+                &context,
+                ControlMessageType::ActivateBinding,
+                2,
+                Vec::new(),
+                [0x33; 32],
+                replacement,
+            )
+        };
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(session_id, &fresh_frame, 101)
+                .unwrap(),
+            RuntimeControlOutcome::BindingActive
+        );
     }
 
     fn process_identity_payload(
@@ -1431,8 +1574,13 @@ mod tests {
                     .map(|tombstone| &tombstone.key)
             })
             .unwrap();
-        let reply =
-            ControlEnvelope::decode_authenticated(frame, key, now_monotonic_ns).unwrap();
+        let reply = ControlEnvelope::decode_authenticated(
+            frame,
+            key,
+            now_monotonic_ns,
+            SessionDirection::RuntimeToSupervisor,
+        )
+        .unwrap();
         assert_eq!(reply.message_type, expected_type);
         assert_eq!(reply.correlation_id, expected_correlation_id);
         assert_eq!(reply.sequence, expected_sequence);
@@ -1460,12 +1608,7 @@ mod tests {
             runtime.control_session_keys.get(session_id).unwrap(),
         );
         let (prepare_outcome, prepare_reply) = runtime
-            .apply_supervisor_control_frame_with_reply(
-                session_id,
-                &prepare,
-                100,
-                1_000_000_000,
-            )
+            .apply_supervisor_control_frame_with_reply(session_id, &prepare, 100, 1_000_000_000)
             .unwrap();
         assert_eq!(prepare_outcome, RuntimeControlOutcome::BindingPrepared);
         assert_runtime_reply(
@@ -1484,11 +1627,7 @@ mod tests {
             RuntimeControlOutcome::Duplicate
         );
         assert_eq!(
-            runtime
-                .control_bindings
-                .snapshot(session_id)
-                .unwrap()
-                .state,
+            runtime.control_bindings.snapshot(session_id).unwrap().state,
             BindingState::Prepared
         );
 
@@ -1519,11 +1658,7 @@ mod tests {
             2,
         );
         assert_eq!(
-            runtime
-                .control_bindings
-                .snapshot(session_id)
-                .unwrap()
-                .state,
+            runtime.control_bindings.snapshot(session_id).unwrap().state,
             BindingState::Ready
         );
 
@@ -1536,12 +1671,7 @@ mod tests {
             runtime.control_session_keys.get(session_id).unwrap(),
         );
         let (active_outcome, active_reply) = runtime
-            .apply_supervisor_control_frame_with_reply(
-                session_id,
-                &activate,
-                102,
-                1_000_000_000,
-            )
+            .apply_supervisor_control_frame_with_reply(session_id, &activate, 102, 1_000_000_000)
             .unwrap();
         assert_eq!(active_outcome, RuntimeControlOutcome::BindingActive);
         assert_runtime_reply(
@@ -1554,11 +1684,7 @@ mod tests {
             3,
         );
         assert_eq!(
-            runtime
-                .control_bindings
-                .snapshot(session_id)
-                .unwrap()
-                .state,
+            runtime.control_bindings.snapshot(session_id).unwrap().state,
             BindingState::Active
         );
 
@@ -1571,12 +1697,7 @@ mod tests {
             runtime.control_session_keys.get(session_id).unwrap(),
         );
         let (renew_outcome, renew_reply) = runtime
-            .apply_supervisor_control_frame_with_reply(
-                session_id,
-                &renew,
-                200,
-                1_000_000_000,
-            )
+            .apply_supervisor_control_frame_with_reply(session_id, &renew, 200, 1_000_000_000)
             .unwrap();
         assert_eq!(renew_outcome, RuntimeControlOutcome::LeaseRenewed);
         assert_runtime_reply(
@@ -1598,12 +1719,7 @@ mod tests {
             runtime.control_session_keys.get(session_id).unwrap(),
         );
         let (revoke_outcome, revoke_reply) = runtime
-            .apply_supervisor_control_frame_with_reply(
-                session_id,
-                &revoke,
-                201,
-                1_000_000_000,
-            )
+            .apply_supervisor_control_frame_with_reply(session_id, &revoke, 201, 1_000_000_000)
             .unwrap();
         assert_eq!(revoke_outcome, RuntimeControlOutcome::BindingRevoking);
         assert_runtime_reply(
@@ -1616,11 +1732,7 @@ mod tests {
             5,
         );
         assert_eq!(
-            runtime
-                .control_bindings
-                .snapshot(session_id)
-                .unwrap()
-                .state,
+            runtime.control_bindings.snapshot(session_id).unwrap().state,
             BindingState::Revoking
         );
 
@@ -1633,27 +1745,25 @@ mod tests {
             runtime.control_session_keys.get(session_id).unwrap(),
         );
         let (revoke_outcome, runtime_reply) = runtime
-            .apply_supervisor_control_frame_with_reply(
-                session_id,
-                &reaped,
-                202,
-                1_000_000_000,
-            )
+            .apply_supervisor_control_frame_with_reply(session_id, &reaped, 202, 1_000_000_000)
             .unwrap();
         assert_eq!(revoke_outcome, RuntimeControlOutcome::BindingRevoked);
         let tombstone = runtime.revoked_control_tombstones.get(session_id).unwrap();
-        let decoded_reply =
-            ControlEnvelope::decode_authenticated(&runtime_reply, &tombstone.key, 202_000_000)
-                .unwrap();
-        assert_eq!(decoded_reply.message_type, ControlMessageType::BindingRevoked);
+        let decoded_reply = ControlEnvelope::decode_authenticated(
+            &runtime_reply,
+            &tombstone.key,
+            202_000_000,
+            SessionDirection::RuntimeToSupervisor,
+        )
+        .unwrap();
+        assert_eq!(
+            decoded_reply.message_type,
+            ControlMessageType::BindingRevoked
+        );
         assert_eq!(decoded_reply.correlation_id, [6u8; 16]);
         assert_eq!(decoded_reply.sequence, 6);
         assert_eq!(
-            runtime
-                .control_bindings
-                .snapshot(session_id)
-                .unwrap()
-                .state,
+            runtime.control_bindings.snapshot(session_id).unwrap().state,
             BindingState::Revoked
         );
         assert!(!runtime.control_session_keys.contains_key(session_id));
@@ -1845,6 +1955,7 @@ mod tests {
                 &duplicate_reply,
                 &tombstone.key,
                 104_000_000,
+                SessionDirection::RuntimeToSupervisor,
             )
             .unwrap()
         };
@@ -1861,7 +1972,11 @@ mod tests {
             4,
             Vec::new(),
             [0x33; 32],
-            &runtime.revoked_control_tombstones.get(session_id).unwrap().key,
+            &runtime
+                .revoked_control_tombstones
+                .get(session_id)
+                .unwrap()
+                .key,
         );
         assert_eq!(
             runtime.apply_supervisor_control_frame(session_id, &stale_revoke, 104),

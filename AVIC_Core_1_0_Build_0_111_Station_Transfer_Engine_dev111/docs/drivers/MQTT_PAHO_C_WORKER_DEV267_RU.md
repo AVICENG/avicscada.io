@@ -83,3 +83,8 @@ MQTT остаётся отдельным C Worker на Eclipse Paho MQTTAsync. D
 
 
 Current implementation is pinned to Paho's TLS 1.2 profile (`MQTT_SSL_VERSION_TLS_1_2`). TLS 1.3 negotiation has not yet been validated and must not be claimed until a separate compatibility test passes.
+
+
+### Диагностика создания Paho клиента
+
+При отказе `MQTTAsync_create` Worker возвращает ограниченную диагностическую строку с числовым кодом Paho и фактически сформированным `ssl://` URI (без секретов). Код нужен для разделения ошибки аргументов/URI/инициализации библиотеки от последующего TLS handshake; он не меняет fail-closed поведение и не включает plaintext fallback.

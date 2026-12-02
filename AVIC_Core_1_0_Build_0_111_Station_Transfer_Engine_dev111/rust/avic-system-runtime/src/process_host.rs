@@ -243,9 +243,8 @@ impl WorkerProcess {
             {
                 return Err(io::Error::last_os_error());
             }
-            let image_path = PathBuf::from(std::ffi::OsString::from_wide(
-                &image[..image_len as usize],
-            ));
+            let image_path =
+                PathBuf::from(std::ffi::OsString::from_wide(&image[..image_len as usize]));
             let executable_sha256 = sha256_file(&image_path)?;
             Ok(ProcessIdentity {
                 pid: self.pid,
@@ -769,35 +768,19 @@ pub(crate) fn verify_process_identity(identity: &ProcessIdentity) -> io::Result<
         let mut exit: FILETIME = zeroed();
         let mut kernel: FILETIME = zeroed();
         let mut user: FILETIME = zeroed();
-        if GetProcessTimes(
-            process.0,
-            &mut creation,
-            &mut exit,
-            &mut kernel,
-            &mut user,
-        ) == 0
-        {
+        if GetProcessTimes(process.0, &mut creation, &mut exit, &mut kernel, &mut user) == 0 {
             return Ok(false);
         }
-        let start_token =
-            ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64;
+        let start_token = ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64;
         if start_token != identity.start_token {
             return Ok(false);
         }
         let mut image = vec![0u16; 32_768];
         let mut image_len = image.len() as u32;
-        if QueryFullProcessImageNameW(
-            process.0,
-            0,
-            image.as_mut_ptr(),
-            &mut image_len,
-        ) == 0
-        {
+        if QueryFullProcessImageNameW(process.0, 0, image.as_mut_ptr(), &mut image_len) == 0 {
             return Ok(false);
         }
-        let image_path = PathBuf::from(std::ffi::OsString::from_wide(
-            &image[..image_len as usize],
-        ));
+        let image_path = PathBuf::from(std::ffi::OsString::from_wide(&image[..image_len as usize]));
         let executable_sha256 = sha256_file(&image_path)?;
         Ok(executable_sha256.eq_ignore_ascii_case(&identity.executable_sha256))
     }
@@ -831,15 +814,13 @@ pub(crate) fn verify_process_start_token(identity: &ProcessIdentity) -> io::Resu
     let mut exit: FILETIME = unsafe { zeroed() };
     let mut kernel: FILETIME = unsafe { zeroed() };
     let mut user: FILETIME = unsafe { zeroed() };
-    let queried = unsafe {
-        GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user)
-    };
+    let queried =
+        unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
     unsafe { windows_sys::Win32::Foundation::CloseHandle(handle) };
     if queried == 0 {
         return Ok(false);
     }
-    let start_token =
-        ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64;
+    let start_token = ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64;
     Ok(start_token == identity.start_token)
 }
 
@@ -853,7 +834,10 @@ fn linux_process_start_token(pid: u32) -> io::Result<u64> {
     let path = format!("/proc/{pid}/stat");
     let stat = std::fs::read_to_string(path)?;
     let close = stat.rfind(')').ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidData, "malformed Linux process stat record")
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "malformed Linux process stat record",
+        )
     })?;
     let recorded_pid = stat[..stat.find(' ').unwrap_or(0)]
         .parse::<u32>()

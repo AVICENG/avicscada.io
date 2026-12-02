@@ -65,8 +65,10 @@ def test_driver_catalog_api_exposes_runtime_integration_without_overstating_read
     assert drivers["mbus"]["runtime_start_supported"] is False
     assert drivers["modbus-tcp"]["runtime_start_supported"] is True
     assert drivers["bacnet-ip"]["runtime_start_supported"] is True
-    assert drivers["knxnet-ip"]["runtime_start_supported"] is True
-    assert drivers["mqtt"]["runtime_start_supported"] is True
+    # Both protocol prototypes remain fail-closed until their production
+    # Supervisor/Station Runtime lifecycle and authenticated Data Plane gates pass.
+    assert drivers["knxnet-ip"]["runtime_start_supported"] is False
+    assert drivers["mqtt"]["runtime_start_supported"] is False
     assert drivers["s7comm"]["runtime_start_supported"] is False
     assert drivers["opc-ua-client"]["runtime_start_supported"] is False
     assert drivers["s7comm"]["supported_engines"] == []

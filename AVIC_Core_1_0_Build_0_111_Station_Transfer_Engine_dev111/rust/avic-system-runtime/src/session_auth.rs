@@ -2,21 +2,39 @@
 //!
 //! This module deliberately does not generate entropy, access SecretStore, open IPC,
 //! or activate bindings. Callers must supply CSPRNG nonces and a scoped secret obtained
-//! through the platform secret provider. Transport integration is a separate gate.
+//! through the platform secret provider. Transport identity and both protocol directions are included in the V2 transcript.
 
 use getrandom::getrandom;
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
+use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
-const DOMAIN_TRANSCRIPT: &[u8] = b"AVIC/CONTROL-SESSION/V1/TRANSCRIPT";
-const DOMAIN_KEY: &[u8] = b"AVIC/CONTROL-SESSION/V1/KEY";
-const DOMAIN_SUPERVISOR_PROOF: &[u8] = b"AVIC/CONTROL-SESSION/V1/PROOF/SUPERVISOR";
-const DOMAIN_RUNTIME_PROOF: &[u8] = b"AVIC/CONTROL-SESSION/V1/PROOF/RUNTIME";
-const DOMAIN_FRAME_MAC: &[u8] = b"AVIC/CONTROL-SESSION/V1/FRAME-MAC";
+const DOMAIN_TRANSCRIPT: &[u8] = b"AVIC/CONTROL-SESSION/V2/TRANSPORT-BOUND-TRANSCRIPT";
+const DOMAIN_KEY: &[u8] = b"AVIC/CONTROL-SESSION/V2/KEY";
+const DOMAIN_SUPERVISOR_PROOF: &[u8] = b"AVIC/CONTROL-SESSION/V2/PROOF/SUPERVISOR-TO-RUNTIME";
+const DOMAIN_RUNTIME_PROOF: &[u8] = b"AVIC/CONTROL-SESSION/V2/PROOF/RUNTIME-TO-SUPERVISOR";
+const DOMAIN_FRAME_MAC: &[u8] = b"AVIC/CONTROL-SESSION/V2/FRAME-MAC";
 pub const MAX_AUTHENTICATED_FRAME_BYTES: usize = 1024 * 1024;
+
+/// Authenticated local IPC transport; included in every session proof and key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SessionTransport {
+    LinuxUds = 1,
+    WindowsNamedPipe = 2,
+}
+
+/// Direction of an authenticated control message. Direction is included in
+/// the frame MAC, not inferred from the socket or message type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SessionDirection {
+    SupervisorToRuntime = 1,
+    RuntimeToSupervisor = 2,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionContext {
@@ -42,6 +60,7 @@ pub enum SessionAuthError {
     InvalidProof,
     EntropyUnavailable,
     Replay,
+    ReplayGuardFull,
     FrameTooLarge,
 }
 
@@ -75,6 +94,7 @@ impl SessionContext {
         &self,
         supervisor_nonce: &[u8; 32],
         runtime_nonce: &[u8; 32],
+        transport: SessionTransport,
     ) -> Result<Vec<u8>, SessionAuthError> {
         self.validate()?;
         if supervisor_nonce.iter().all(|b| *b == 0)
@@ -83,8 +103,11 @@ impl SessionContext {
         {
             return Err(SessionAuthError::InvalidNonce);
         }
-        let mut out = Vec::with_capacity(512);
+        let mut out = Vec::with_capacity(520);
         out.extend_from_slice(DOMAIN_TRANSCRIPT);
+        out.push(transport as u8);
+        out.push(SessionDirection::SupervisorToRuntime as u8);
+        out.push(SessionDirection::RuntimeToSupervisor as u8);
         out.extend_from_slice(&self.protocol_version.to_be_bytes());
         for value in [
             self.station_id.as_str(),
@@ -173,19 +196,26 @@ impl SessionKeyMaterial {
         &self.context
     }
 
+    /// SHA-256 digest of the canonical transport- and direction-bound handshake transcript.
+    pub fn transcript_sha256(&self) -> &[u8; 32] {
+        &self.transcript_sha256
+    }
+
     /// Authenticate the exact canonical frame bytes (excluding the MAC field).
     /// The derived key and transcript are already scoped to one session identity.
     pub fn authenticate_frame(
         &self,
+        direction: SessionDirection,
         frame_without_mac: &[u8],
     ) -> Result<[u8; 32], SessionAuthError> {
         if frame_without_mac.len() > MAX_AUTHENTICATED_FRAME_BYTES {
             return Err(SessionAuthError::FrameTooLarge);
         }
         let mut message = Vec::with_capacity(
-            DOMAIN_FRAME_MAC.len() + self.transcript_sha256.len() + frame_without_mac.len(),
+            DOMAIN_FRAME_MAC.len() + 1 + self.transcript_sha256.len() + frame_without_mac.len(),
         );
         message.extend_from_slice(DOMAIN_FRAME_MAC);
+        message.push(direction as u8);
         message.extend_from_slice(&self.transcript_sha256);
         message.extend_from_slice(frame_without_mac);
         Ok(hmac_sha256(&self.bytes, &message))
@@ -193,10 +223,11 @@ impl SessionKeyMaterial {
 
     pub fn verify_frame_mac(
         &self,
+        direction: SessionDirection,
         frame_without_mac: &[u8],
         received_mac: &[u8; 32],
     ) -> Result<bool, SessionAuthError> {
-        let expected = self.authenticate_frame(frame_without_mac)?;
+        let expected = self.authenticate_frame(direction, frame_without_mac)?;
         Ok(constant_time_eq(&expected, received_mac))
     }
 }
@@ -230,10 +261,7 @@ pub fn generate_nonce() -> Result<[u8; 32], SessionAuthError> {
 }
 
 fn constant_time_eq(left: &[u8; 32], right: &[u8; 32]) -> bool {
-    left.iter()
-        .zip(right.iter())
-        .fold(0u8, |difference, (a, b)| difference | (a ^ b))
-        == 0
+    bool::from(left.ct_eq(right))
 }
 
 fn proof_for(secret: &[u8], domain: &[u8], transcript: &[u8]) -> [u8; 32] {
@@ -249,9 +277,10 @@ pub fn create_supervisor_proof(
     context: &SessionContext,
     supervisor_nonce: &[u8; 32],
     runtime_nonce: &[u8; 32],
+    transport: SessionTransport,
 ) -> Result<SessionProof, SessionAuthError> {
     validate_key(key_id, secret)?;
-    let transcript = context.transcript(supervisor_nonce, runtime_nonce)?;
+    let transcript = context.transcript(supervisor_nonce, runtime_nonce, transport)?;
     Ok(SessionProof {
         key_id: key_id.to_owned(),
         transcript_sha256: Sha256::digest(&transcript).into(),
@@ -265,6 +294,7 @@ pub fn verify_supervisor_proof(
     context: &SessionContext,
     supervisor_nonce: &[u8; 32],
     runtime_nonce: &[u8; 32],
+    transport: SessionTransport,
     received: &SessionProof,
 ) -> Result<VerifiedSession, SessionAuthError> {
     if received.key_id != expected_key_id {
@@ -276,6 +306,7 @@ pub fn verify_supervisor_proof(
         context,
         supervisor_nonce,
         runtime_nonce,
+        transport,
     )?;
     if !constant_time_eq(&expected.transcript_sha256, &received.transcript_sha256) {
         return Err(SessionAuthError::TranscriptMismatch);
@@ -296,9 +327,10 @@ pub fn create_runtime_proof(
     context: &SessionContext,
     supervisor_nonce: &[u8; 32],
     runtime_nonce: &[u8; 32],
+    transport: SessionTransport,
 ) -> Result<SessionProof, SessionAuthError> {
     validate_key(key_id, secret)?;
-    let transcript = context.transcript(supervisor_nonce, runtime_nonce)?;
+    let transcript = context.transcript(supervisor_nonce, runtime_nonce, transport)?;
     Ok(SessionProof {
         key_id: key_id.to_owned(),
         transcript_sha256: Sha256::digest(&transcript).into(),
@@ -312,6 +344,7 @@ pub fn verify_runtime_proof(
     context: &SessionContext,
     supervisor_nonce: &[u8; 32],
     runtime_nonce: &[u8; 32],
+    transport: SessionTransport,
     received: &SessionProof,
 ) -> Result<VerifiedSession, SessionAuthError> {
     if received.key_id != expected_key_id {
@@ -323,6 +356,7 @@ pub fn verify_runtime_proof(
         context,
         supervisor_nonce,
         runtime_nonce,
+        transport,
     )?;
     if !constant_time_eq(&expected.transcript_sha256, &received.transcript_sha256) {
         return Err(SessionAuthError::TranscriptMismatch);
@@ -343,9 +377,10 @@ pub fn derive_session_key(
     context: &SessionContext,
     supervisor_nonce: &[u8; 32],
     runtime_nonce: &[u8; 32],
+    transport: SessionTransport,
 ) -> Result<SessionKeyMaterial, SessionAuthError> {
     validate_key(key_id, secret)?;
-    let transcript = context.transcript(supervisor_nonce, runtime_nonce)?;
+    let transcript = context.transcript(supervisor_nonce, runtime_nonce, transport)?;
     let mut input = Vec::with_capacity(DOMAIN_KEY.len() + transcript.len());
     input.extend_from_slice(DOMAIN_KEY);
     input.extend_from_slice(&transcript);
@@ -364,6 +399,7 @@ pub struct SessionReplayGuard {
     capacity: usize,
     order: VecDeque<[u8; 32]>,
     seen: BTreeSet<[u8; 32]>,
+    highest_epoch: u64,
 }
 
 impl SessionReplayGuard {
@@ -375,6 +411,7 @@ impl SessionReplayGuard {
             capacity,
             order: VecDeque::with_capacity(capacity),
             seen: BTreeSet::new(),
+            highest_epoch: 0,
         })
     }
 
@@ -383,16 +420,27 @@ impl SessionReplayGuard {
         context: &SessionContext,
         supervisor_nonce: &[u8; 32],
         runtime_nonce: &[u8; 32],
+        transport: SessionTransport,
     ) -> Result<(), SessionAuthError> {
-        let transcript = context.transcript(supervisor_nonce, runtime_nonce)?;
+        let transcript = context.transcript(supervisor_nonce, runtime_nonce, transport)?;
+        if context.epoch < self.highest_epoch {
+            return Err(SessionAuthError::Replay);
+        }
+        if context.epoch > self.highest_epoch {
+            // A strictly newer Supervisor epoch fences every prior epoch, so
+            // its replay fingerprints can be retired without reopening them.
+            self.order.clear();
+            self.seen.clear();
+            self.highest_epoch = context.epoch;
+        }
         let fingerprint: [u8; 32] = Sha256::digest(&transcript).into();
         if self.seen.contains(&fingerprint) {
             return Err(SessionAuthError::Replay);
         }
+        // Never evict a live-epoch fingerprint: eviction would make an old
+        // handshake replayable. Fail closed until a newer Supervisor epoch.
         if self.order.len() == self.capacity {
-            if let Some(expired) = self.order.pop_front() {
-                self.seen.remove(&expired);
-            }
+            return Err(SessionAuthError::ReplayGuardFull);
         }
         self.order.push_back(fingerprint);
         self.seen.insert(fingerprint);
@@ -429,44 +477,140 @@ mod tests {
     }
 
     #[test]
-    fn supervisor_and_runtime_mutually_prove_the_same_transcript() {
+    fn supervisor_and_runtime_mutually_prove_the_same_transport_bound_transcript() {
         let secret = [0x5a; 32];
         let (supervisor_nonce, runtime_nonce) = nonces();
+        let transport = SessionTransport::LinuxUds;
         let supervisor = create_supervisor_proof(
-            "secret-version-4",
+            "key-1",
             &secret,
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            transport,
         )
         .unwrap();
         let runtime = create_runtime_proof(
-            "secret-version-4",
+            "key-1",
             &secret,
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            transport,
         )
         .unwrap();
         verify_supervisor_proof(
-            "secret-version-4",
+            "key-1",
             &secret,
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            transport,
             &supervisor,
         )
         .unwrap();
         verify_runtime_proof(
-            "secret-version-4",
+            "key-1",
             &secret,
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            transport,
             &runtime,
         )
         .unwrap();
+        assert_eq!(
+            verify_runtime_proof(
+                "key-1",
+                &secret,
+                &context(),
+                &supervisor_nonce,
+                &runtime_nonce,
+                transport,
+                &supervisor,
+            ),
+            Err(SessionAuthError::InvalidProof)
+        );
+        assert_eq!(
+            verify_supervisor_proof(
+                "key-1",
+                &secret,
+                &context(),
+                &supervisor_nonce,
+                &runtime_nonce,
+                transport,
+                &runtime,
+            ),
+            Err(SessionAuthError::InvalidProof)
+        );
         assert_ne!(supervisor.proof, runtime.proof);
+    }
+
+    #[test]
+    fn cross_transport_reflection_is_rejected_for_proofs_and_session_keys() {
+        let secret = [0x5a; 32];
+        let (supervisor_nonce, runtime_nonce) = nonces();
+        let uds = create_supervisor_proof(
+            "key-1",
+            &secret,
+            &context(),
+            &supervisor_nonce,
+            &runtime_nonce,
+            SessionTransport::LinuxUds,
+        )
+        .unwrap();
+        assert_eq!(
+            verify_supervisor_proof(
+                "key-1",
+                &secret,
+                &context(),
+                &supervisor_nonce,
+                &runtime_nonce,
+                SessionTransport::WindowsNamedPipe,
+                &uds,
+            ),
+            Err(SessionAuthError::TranscriptMismatch)
+        );
+        let runtime_uds = create_runtime_proof(
+            "key-1",
+            &secret,
+            &context(),
+            &supervisor_nonce,
+            &runtime_nonce,
+            SessionTransport::LinuxUds,
+        )
+        .unwrap();
+        assert_eq!(
+            verify_runtime_proof(
+                "key-1",
+                &secret,
+                &context(),
+                &supervisor_nonce,
+                &runtime_nonce,
+                SessionTransport::WindowsNamedPipe,
+                &runtime_uds,
+            ),
+            Err(SessionAuthError::TranscriptMismatch)
+        );
+        let uds_key = derive_session_key(
+            "key-1",
+            &secret,
+            &context(),
+            &supervisor_nonce,
+            &runtime_nonce,
+            SessionTransport::LinuxUds,
+        )
+        .unwrap();
+        let pipe_key = derive_session_key(
+            "key-1",
+            &secret,
+            &context(),
+            &supervisor_nonce,
+            &runtime_nonce,
+            SessionTransport::WindowsNamedPipe,
+        )
+        .unwrap();
+        assert_ne!(uds_key.with_key(|key| *key), pipe_key.with_key(|key| *key));
     }
 
     #[test]
@@ -479,6 +623,7 @@ mod tests {
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         assert_eq!(
@@ -488,6 +633,7 @@ mod tests {
                 &context(),
                 &supervisor_nonce,
                 &runtime_nonce,
+                SessionTransport::LinuxUds,
                 &proof,
             ),
             Err(SessionAuthError::InvalidProof)
@@ -501,6 +647,7 @@ mod tests {
                 &changed,
                 &supervisor_nonce,
                 &runtime_nonce,
+                SessionTransport::LinuxUds,
                 &proof,
             ),
             Err(SessionAuthError::TranscriptMismatch)
@@ -517,6 +664,7 @@ mod tests {
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         assert_eq!(
@@ -526,18 +674,26 @@ mod tests {
                 &context(),
                 &supervisor_nonce,
                 &runtime_nonce,
+                SessionTransport::LinuxUds,
                 &proof,
             ),
             Err(SessionAuthError::KeyIdMismatch)
         );
         assert_eq!(
-            create_runtime_proof("key-1", &secret, &context(), &[0; 32], &runtime_nonce,),
+            create_runtime_proof(
+                "key-1",
+                &secret,
+                &context(),
+                &[0; 32],
+                &runtime_nonce,
+                SessionTransport::LinuxUds,
+            ),
             Err(SessionAuthError::InvalidNonce)
         );
     }
 
     #[test]
-    fn session_key_is_bound_to_generation_epoch_and_session() {
+    fn session_key_is_bound_to_generation_epoch_session_and_transport() {
         let secret = [0x5a; 32];
         let (supervisor_nonce, runtime_nonce) = nonces();
         let first = derive_session_key(
@@ -546,6 +702,7 @@ mod tests {
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         let mut changed = context();
@@ -556,11 +713,20 @@ mod tests {
             &changed,
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
-        let first_bytes = first.with_key(|key| *key);
-        let second_bytes = second.with_key(|key| *key);
-        assert_ne!(first_bytes, second_bytes);
+        assert_ne!(first.with_key(|key| *key), second.with_key(|key| *key));
+        let pipe = derive_session_key(
+            "key-1",
+            &secret,
+            &context(),
+            &supervisor_nonce,
+            &runtime_nonce,
+            SessionTransport::WindowsNamedPipe,
+        )
+        .unwrap();
+        assert_ne!(first.with_key(|key| *key), pipe.with_key(|key| *key));
     }
 
     #[test]
@@ -573,13 +739,25 @@ mod tests {
             &context(),
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
         let frame = b"canonical-control-frame-v1";
-        let mac = key.authenticate_frame(frame).unwrap();
-        assert!(key.verify_frame_mac(frame, &mac).unwrap());
+        let mac = key
+            .authenticate_frame(SessionDirection::SupervisorToRuntime, frame)
+            .unwrap();
+        assert!(key
+            .verify_frame_mac(SessionDirection::SupervisorToRuntime, frame, &mac)
+            .unwrap());
         assert!(!key
-            .verify_frame_mac(b"tampered-control-frame", &mac)
+            .verify_frame_mac(SessionDirection::RuntimeToSupervisor, frame, &mac)
+            .unwrap());
+        assert!(!key
+            .verify_frame_mac(
+                SessionDirection::SupervisorToRuntime,
+                b"tampered-control-frame",
+                &mac,
+            )
             .unwrap());
         let mut other_context = context();
         other_context.epoch += 1;
@@ -589,11 +767,17 @@ mod tests {
             &other_context,
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
         )
         .unwrap();
-        assert!(!other_key.verify_frame_mac(frame, &mac).unwrap());
+        assert!(!other_key
+            .verify_frame_mac(SessionDirection::SupervisorToRuntime, frame, &mac)
+            .unwrap());
         assert_eq!(
-            key.authenticate_frame(&vec![0; MAX_AUTHENTICATED_FRAME_BYTES + 1]),
+            key.authenticate_frame(
+                SessionDirection::SupervisorToRuntime,
+                &vec![0; MAX_AUTHENTICATED_FRAME_BYTES + 1],
+            ),
             Err(SessionAuthError::FrameTooLarge)
         );
     }
@@ -603,17 +787,52 @@ mod tests {
         let (supervisor_nonce, runtime_nonce) = nonces();
         let mut guard = SessionReplayGuard::new(1).unwrap();
         guard
-            .record(&context(), &supervisor_nonce, &runtime_nonce)
+            .record(
+                &context(),
+                &supervisor_nonce,
+                &runtime_nonce,
+                SessionTransport::LinuxUds,
+            )
             .unwrap();
         assert_eq!(
-            guard.record(&context(), &supervisor_nonce, &runtime_nonce),
+            guard.record(
+                &context(),
+                &supervisor_nonce,
+                &runtime_nonce,
+                SessionTransport::LinuxUds,
+            ),
             Err(SessionAuthError::Replay)
         );
         let mut next = context();
         next.epoch += 1;
         guard
-            .record(&next, &supervisor_nonce, &runtime_nonce)
+            .record(
+                &next,
+                &supervisor_nonce,
+                &runtime_nonce,
+                SessionTransport::LinuxUds,
+            )
             .unwrap();
         assert_eq!(guard.order.len(), 1);
+        assert_eq!(
+            guard.record(
+                &context(),
+                &supervisor_nonce,
+                &runtime_nonce,
+                SessionTransport::LinuxUds,
+            ),
+            Err(SessionAuthError::Replay)
+        );
+        let mut same_epoch = next.clone();
+        same_epoch.session_id.push_str("-next");
+        assert_eq!(
+            guard.record(
+                &same_epoch,
+                &supervisor_nonce,
+                &runtime_nonce,
+                SessionTransport::LinuxUds,
+            ),
+            Err(SessionAuthError::ReplayGuardFull)
+        );
     }
 }

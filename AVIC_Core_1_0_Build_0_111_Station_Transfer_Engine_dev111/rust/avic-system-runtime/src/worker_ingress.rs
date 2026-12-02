@@ -96,11 +96,21 @@ impl TrustedWorkerIngressBinding {
         })
     }
 
-    pub fn worker_id(&self) -> &str { &self.worker_id }
-    pub fn session_id(&self) -> &str { &self.session_id }
-    pub fn generation(&self) -> u64 { self.generation }
-    pub fn epoch(&self) -> u64 { self.epoch }
-    pub fn process_identity(&self) -> &ProcessIdentity { &self.process_identity }
+    pub fn worker_id(&self) -> &str {
+        &self.worker_id
+    }
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+    pub fn process_identity(&self) -> &ProcessIdentity {
+        &self.process_identity
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -601,7 +611,7 @@ mod tests {
     fn activate_test_binding(runtime: &mut StationRuntime) {
         use crate::control_sync::{BindingDescriptor, ProcessIdentity};
         use crate::session_auth::{
-            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+            create_supervisor_proof, verify_supervisor_proof, SessionContext, SessionTransport,
         };
 
         let descriptor = BindingDescriptor {
@@ -642,6 +652,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            crate::session_auth::SessionTransport::LinuxUds,
         )
         .unwrap();
         let verified = verify_supervisor_proof(
@@ -650,6 +661,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            crate::session_auth::SessionTransport::LinuxUds,
             &proof,
         )
         .unwrap();

@@ -129,13 +129,13 @@ def test_driver_manager_rejects_nested_secrets(tmp_path):
     core.close()
 
 
-def test_driver_manager_registers_mqtt_runtime_factory(tmp_path):
+def test_mqtt_prototype_remains_disabled_until_supervisor_and_station_runtime_acceptance(tmp_path):
     core, station = make_station(tmp_path)
-    created = core.driver_manager.create_instance(station["id"], "mqtt", "MQTT")
-    assert created["driver_id"] == "mqtt"
     catalog_item = next(x for x in core.driver_manager.catalog() if x["driver_id"] == "mqtt")
-    assert catalog_item["runtime_start_supported"] is True
+    assert catalog_item["runtime_start_supported"] is False
     assert catalog_item["write_supported"] is False
+    with pytest.raises(ValueError, match="Драйвер пока не реализован"):
+        core.driver_manager.create_instance(station["id"], "mqtt", "MQTT")
     core.close()
 
 

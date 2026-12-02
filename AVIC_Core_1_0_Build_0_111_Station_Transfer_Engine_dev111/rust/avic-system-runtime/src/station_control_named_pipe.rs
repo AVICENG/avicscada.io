@@ -7,10 +7,16 @@
 
 #![cfg(windows)]
 
-use crate::control_protocol::{read_control_stream_frame, write_control_stream_frame};
+#[cfg(test)]
+use crate::control_protocol::read_control_stream_frame;
+use crate::control_protocol::{write_control_stream_frame, ControlEnvelope};
+#[cfg(test)]
+use crate::session_auth::SessionDirection;
+use crate::session_auth::SessionTransport;
+use crate::station_control_handshake::{StationControlAdmission, SupervisorStationControlClient};
 use crate::station_control_service::StationRuntimeControlClient;
 use std::io::{self, Read, Write};
-use std::os::windows::io::{FromRawHandle, OwnedHandle, RawHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -25,22 +31,25 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, RevertToSelf, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+    GetTokenInformation, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
+    CreateFileW, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
 };
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
-    PeekNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
+    ImpersonateNamedPipeClient,
+    GetNamedPipeServerProcessId, PeekNamedPipe, WaitNamedPipeW, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken, SetEvent,
-    WaitForMultipleObjects, WaitForSingleObject,
+    CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcess, OpenProcessToken,
+    OpenThreadToken, RevertToSelf, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
+const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const SDDL_REVISION_1: u32 = 1;
 const MAX_CONNECTION_WORKERS: usize = 16;
 const PIPE_BUFFER_BYTES: u32 = (64 * 1024) + 4;
@@ -125,6 +134,110 @@ fn valid_sid(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
+/// Supervisor-side Named Pipe connector. It validates the connected server
+/// process token SID before sending the first authenticated handshake byte.
+pub struct StationControlNamedPipeClient {
+    pipe_name: Vec<u16>,
+    allowed_server_sids: Vec<String>,
+    request_timeout: Duration,
+    client: SupervisorStationControlClient,
+}
+
+impl StationControlNamedPipeClient {
+    pub fn new(
+        pipe_name: &str,
+        allowed_server_sids: Vec<String>,
+        request_timeout: Duration,
+        client: SupervisorStationControlClient,
+    ) -> io::Result<Self> {
+        const PREFIX: &str = r"\\.\pipe\avic-station-control-";
+        let suffix = pipe_name.strip_prefix(PREFIX);
+        if suffix.is_none()
+            || suffix.is_some_and(|value| {
+                value.is_empty()
+                    || value.len() > 96
+                    || !value.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                    })
+            })
+            || allowed_server_sids.is_empty()
+            || allowed_server_sids.len() > 32
+            || allowed_server_sids.iter().any(|sid| !valid_sid(sid))
+            || request_timeout.is_zero()
+            || request_timeout > Duration::from_secs(30)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Supervisor Station Named Pipe client configuration",
+            ));
+        }
+        let mut wide_name: Vec<u16> = pipe_name.encode_utf16().collect();
+        wide_name.push(0);
+        Ok(Self {
+            pipe_name: wide_name,
+            allowed_server_sids,
+            request_timeout,
+            client,
+        })
+    }
+
+    fn connect_checked(&self) -> io::Result<OwnedHandle> {
+        let wait_ms = self
+            .request_timeout
+            .as_millis()
+            .max(1)
+            .min(u32::MAX as u128) as u32;
+        if unsafe { WaitNamedPipeW(self.pipe_name.as_ptr(), wait_ms) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let pipe = unsafe {
+            CreateFileW(
+                self.pipe_name.as_ptr(),
+                0x8000_0000 | 0x4000_0000,
+                0,
+                ptr::null(),
+                3,
+                FILE_FLAG_OVERLAPPED,
+                ptr::null_mut(),
+            )
+        };
+        if pipe == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let owned = unsafe { OwnedHandle::from_raw_handle(pipe as RawHandle) };
+        let server_sid = authenticated_server_sid(pipe)?;
+        if !self
+            .allowed_server_sids
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(&server_sid))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Named Pipe server SID is not allowlisted",
+            ));
+        }
+        Ok(owned)
+    }
+
+    pub fn execute(
+        &self,
+        request: &ControlEnvelope,
+        now_monotonic_ns: u64,
+    ) -> io::Result<ControlEnvelope> {
+        let pipe = self.connect_checked()?;
+        let shutdown_event = create_event()?;
+        let shutdown_handle = shutdown_event.as_raw_handle() as HANDLE;
+        let deadline = Instant::now() + self.request_timeout;
+        let mut io = PipeDeadlineIo {
+            pipe: pipe.as_raw_handle() as HANDLE,
+            shutdown_event: shutdown_handle,
+            deadline,
+        };
+        self.client
+            .execute(&mut io, request, now_monotonic_ns, self.request_timeout)
+    }
+}
+
 pub struct StationControlNamedPipeServer {
     first_instance: Option<OwnedHandle>,
     config: StationControlNamedPipeConfig,
@@ -151,6 +264,94 @@ impl StationControlNamedPipeServer {
 
     /// Run a fixed number of overlapped pipe instances until shutdown.
     pub fn run(
+        mut self,
+        client: StationRuntimeControlClient,
+        admission: Arc<StationControlAdmission>,
+        shutdown: Arc<AtomicBool>,
+    ) -> io::Result<()> {
+        let shutdown_event = create_event()?;
+        let shutdown_handle = shutdown_event.as_raw_handle() as usize;
+        let (failure_tx, failure_rx) = mpsc::channel::<io::Error>();
+        let mut workers: Vec<thread::JoinHandle<()>> =
+            Vec::with_capacity(self.config.connection_workers);
+
+        for index in 0..self.config.connection_workers {
+            let pipe = if index == 0 {
+                self.first_instance.take().ok_or_else(|| {
+                    io::Error::other("first named-pipe instance was already consumed")
+                })?
+            } else {
+                match create_pipe_instance(&self.config, false) {
+                    Ok(pipe) => pipe,
+                    Err(error) => {
+                        unsafe { SetEvent(shutdown_handle as HANDLE) };
+                        for worker in workers {
+                            let _ = worker.join();
+                        }
+                        return Err(error);
+                    }
+                }
+            };
+            let worker_config = self.config.clone();
+            let worker_client = client.clone();
+            let worker_admission = Arc::clone(&admission);
+            let worker_shutdown = Arc::clone(&shutdown);
+            let worker_failure = failure_tx.clone();
+            let handle = thread::Builder::new()
+                .name(format!("avic-station-control-pipe-{index}"))
+                .spawn(move || {
+                    if let Err(error) = connection_worker_authenticated(
+                        pipe,
+                        worker_config,
+                        worker_client,
+                        worker_admission,
+                        shutdown_handle as HANDLE,
+                        worker_shutdown.as_ref(),
+                    ) {
+                        if !worker_shutdown.load(Ordering::Acquire) {
+                            let _ = worker_failure.send(error);
+                        }
+                    }
+                });
+            match handle {
+                Ok(handle) => workers.push(handle),
+                Err(error) => {
+                    unsafe { SetEvent(shutdown_handle as HANDLE) };
+                    for worker in workers {
+                        let _ = worker.join();
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        drop(failure_tx);
+
+        let result = loop {
+            if shutdown.load(Ordering::Acquire) {
+                break Ok(());
+            }
+            match failure_rx.try_recv() {
+                Ok(error) => break Err(error),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    break Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "all Station Control named-pipe workers stopped",
+                    ));
+                }
+                Err(mpsc::TryRecvError::Empty) => thread::sleep(SHUTDOWN_POLL_INTERVAL),
+            }
+        };
+
+        unsafe { SetEvent(shutdown_handle as HANDLE) };
+        for worker in workers {
+            if worker.join().is_err() && result.is_ok() {
+                return Err(io::Error::other("named-pipe connection worker panicked"));
+            }
+        }
+        result
+    }
+    #[cfg(test)]
+    fn run_legacy_for_tests(
         mut self,
         client: StationRuntimeControlClient,
         shutdown: Arc<AtomicBool>,
@@ -297,10 +498,11 @@ fn create_pipe_instance(
     Ok(unsafe { OwnedHandle::from_raw_handle(pipe as RawHandle) })
 }
 
-fn connection_worker(
+fn connection_worker_authenticated(
     pipe: OwnedHandle,
     config: StationControlNamedPipeConfig,
     client: StationRuntimeControlClient,
+    admission: Arc<StationControlAdmission>,
     shutdown_event: HANDLE,
     shutdown: &AtomicBool,
 ) -> io::Result<()> {
@@ -317,6 +519,44 @@ fn connection_worker(
             Err(error) => return Err(error),
         }
 
+        if let Err(error) = serve_authenticated_one_request(
+            pipe_handle,
+            shutdown_event,
+            &client,
+            &admission,
+            &config.allowed_client_sids,
+            config.request_timeout,
+        ) {
+            if !matches!(
+                error.kind(),
+                io::ErrorKind::TimedOut
+                    | io::ErrorKind::Interrupted
+                    | io::ErrorKind::UnexpectedEof
+                    | io::ErrorKind::InvalidData
+                    | io::ErrorKind::BrokenPipe
+                    | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::PermissionDenied
+            ) {
+                return Err(error);
+            }
+        }
+
+        unsafe { DisconnectNamedPipe(pipe_handle) };
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn connection_worker(
+    pipe: OwnedHandle,
+    config: StationControlNamedPipeConfig,
+    client: StationRuntimeControlClient,
+    shutdown_event: HANDLE,
+    shutdown: &AtomicBool,
+) -> io::Result<()> {
+    let pipe_handle = pipe.as_raw_handle() as HANDLE;
+    while !shutdown.load(Ordering::Acquire) {
+        connect_pipe(pipe_handle, shutdown_event)?;
         if let Err(error) = serve_one_request(
             pipe_handle,
             shutdown_event,
@@ -337,7 +577,6 @@ fn connection_worker(
                 return Err(error);
             }
         }
-
         unsafe { DisconnectNamedPipe(pipe_handle) };
     }
     Ok(())
@@ -363,28 +602,20 @@ fn connect_pipe(pipe: HANDLE, shutdown_event: HANDLE) -> io::Result<()> {
     wait_overlapped(pipe, &mut overlapped, event_handle, shutdown_event, None).map(|_| ())
 }
 
-fn serve_one_request(
+fn serve_authenticated_one_request(
     pipe: HANDLE,
     shutdown_event: HANDLE,
     client: &StationRuntimeControlClient,
+    admission: &StationControlAdmission,
     allowed_client_sids: &[String],
     timeout: Duration,
 ) -> io::Result<()> {
     let deadline = Instant::now() + timeout;
-    let mut io = PipeDeadlineIo {
-        pipe,
-        shutdown_event,
-        deadline,
-    };
-    // Windows named pipes require the client to write before impersonation.
-    // Read only the bounded AVCS frame, then authenticate the client SID
-    // before routing the untrusted session hint or invoking the Runtime owner.
-    let frame = match read_control_stream_frame(&mut io)? {
-        Some(frame) => frame,
-        None => return Ok(()),
-    };
-    let client_sid = impersonated_client_sid(pipe).map_err(|_| {
-        io::Error::new(io::ErrorKind::PermissionDenied, "Station Control client token unavailable")
+    let client_sid = authenticated_client_sid(pipe).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station Control client process identity or token unavailable",
+        )
     })?;
     if !allowed_client_sids
         .iter()
@@ -396,6 +627,53 @@ fn serve_one_request(
         ));
     }
 
+    let mut io = PipeDeadlineIo {
+        pipe,
+        shutdown_event,
+        deadline,
+    };
+    admission.serve(&mut io, client, timeout, SessionTransport::WindowsNamedPipe)
+}
+
+#[cfg(test)]
+fn serve_one_request(
+    pipe: HANDLE,
+    shutdown_event: HANDLE,
+    client: &StationRuntimeControlClient,
+    allowed_client_sids: &[String],
+    timeout: Duration,
+) -> io::Result<()> {
+    let deadline = Instant::now() + timeout;
+    // Authenticate the connected OS peer before reading even the handshake
+    // length prefix. The process-token SID is cross-checked against the token
+    // obtained by impersonating this exact pipe connection, closing the PID
+    // lookup/reuse gap before any untrusted bytes are consumed.
+    let client_sid = authenticated_client_sid(pipe).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station Control client process identity or token unavailable",
+        )
+    })?;
+    if !allowed_client_sids
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(&client_sid))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station Control client SID is not allowlisted",
+        ));
+    }
+
+    let mut io = PipeDeadlineIo {
+        pipe,
+        shutdown_event,
+        deadline,
+    };
+    let frame = match read_control_stream_frame(&mut io)? {
+        Some(frame) => frame,
+        None => return Ok(()),
+    };
+
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Err(io::Error::new(
@@ -403,28 +681,33 @@ fn serve_one_request(
             "Station Control request deadline exceeded",
         ));
     }
-    let (_, response) = client.submit_frame(frame, remaining).map_err(|error| {
-        match error {
+    let (_, response) = client
+        .submit_frame(frame, remaining)
+        .map_err(|error| match error {
             crate::station_control_service::StationControlServiceError::InvalidFrame => {
                 io::Error::new(io::ErrorKind::InvalidData, "invalid AVCS control frame")
             }
             crate::station_control_service::StationControlServiceError::QueueFull => {
-                io::Error::new(io::ErrorKind::WouldBlock, "Station Runtime control queue full")
+                io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "Station Runtime control queue full",
+                )
             }
-            crate::station_control_service::StationControlServiceError::Stopped => {
-                io::Error::new(io::ErrorKind::BrokenPipe, "Station Runtime control owner stopped")
-            }
-            crate::station_control_service::StationControlServiceError::Timeout => {
-                io::Error::new(io::ErrorKind::TimedOut, "Station Runtime control request timed out")
-            }
+            crate::station_control_service::StationControlServiceError::Stopped => io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "Station Runtime control owner stopped",
+            ),
+            crate::station_control_service::StationControlServiceError::Timeout => io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Station Runtime control request timed out",
+            ),
             crate::station_control_service::StationControlServiceError::Runtime(_) => {
                 io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "Station Runtime rejected AVCS frame",
                 )
             }
-        }
-    })?;
+        })?;
 
     let mut io = PipeDeadlineIo {
         pipe,
@@ -465,22 +748,110 @@ fn wait_until_client_consumes_response(pipe: HANDLE, deadline: Instant) -> io::R
     }
 }
 
-fn impersonated_client_sid(pipe: HANDLE) -> io::Result<String> {
-    if unsafe { ImpersonateNamedPipeClient(pipe) } == 0 {
+pub(crate) fn authenticated_server_sid(pipe: HANDLE) -> io::Result<String> {
+    let mut server_pid = 0u32;
+    if unsafe { GetNamedPipeServerProcessId(pipe, &mut server_pid) } == 0 || server_pid == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, server_pid) };
+    if process.is_null() {
         return Err(io::Error::last_os_error());
     }
     let result = (|| {
+        if unsafe { WaitForSingleObject(process, 0) } != WAIT_TIMEOUT {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "named-pipe server process exited during peer authentication",
+            ));
+        }
+        let mut confirmed_pid = 0u32;
+        if unsafe { GetNamedPipeServerProcessId(pipe, &mut confirmed_pid) } == 0
+            || confirmed_pid != server_pid
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "named-pipe server process identity changed during authentication",
+            ));
+        }
         let mut token: HANDLE = ptr::null_mut();
-        if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token) } == 0 {
+        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
             return Err(io::Error::last_os_error());
         }
-        let sid_result = token_user_sid_string(token);
+        let sid = token_user_sid_string(token);
         unsafe { CloseHandle(token) };
-        sid_result
+        sid
     })();
-    if unsafe { RevertToSelf() } == 0 {
+    unsafe { CloseHandle(process) };
+    result
+}
+
+fn authenticated_client_sid(pipe: HANDLE) -> io::Result<String> {
+    let mut client_pid = 0u32;
+    if unsafe { GetNamedPipeClientProcessId(pipe, &mut client_pid) } == 0 || client_pid == 0 {
         return Err(io::Error::last_os_error());
     }
+
+    // Hold the process object while inspecting its token. Recheck the PID
+    // reported by the connected pipe and reject an exited process handle;
+    // PID alone is never persisted as the worker identity.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, client_pid) };
+    if process.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let result = (|| {
+        if unsafe { WaitForSingleObject(process, 0) } != WAIT_TIMEOUT {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "named-pipe client process exited during peer authentication",
+            ));
+        }
+        let mut confirmed_pid = 0u32;
+        if unsafe { GetNamedPipeClientProcessId(pipe, &mut confirmed_pid) } == 0
+            || confirmed_pid != client_pid
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "named-pipe client process identity changed during authentication",
+            ));
+        }
+        let mut token: HANDLE = ptr::null_mut();
+        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let process_sid = token_user_sid_string(token);
+        unsafe { CloseHandle(token) };
+        let process_sid = process_sid?;
+
+        // The impersonated thread token is bound by the kernel to this exact
+        // pipe connection. Compare it with the PID-derived process token SID;
+        // neither a caller-supplied PID nor a PID-only lookup is sufficient.
+        if unsafe { ImpersonateNamedPipeClient(pipe) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let pipe_sid = (|| {
+            let mut pipe_token: HANDLE = ptr::null_mut();
+            if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut pipe_token) } == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            let sid = token_user_sid_string(pipe_token);
+            unsafe { CloseHandle(pipe_token) };
+            sid
+        })();
+        let reverted = unsafe { RevertToSelf() };
+        if reverted == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let pipe_sid = pipe_sid?;
+        if !process_sid.eq_ignore_ascii_case(&pipe_sid) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "process token SID does not match the connected named-pipe peer SID",
+            ));
+        }
+        Ok(pipe_sid)
+    })();
+    unsafe { CloseHandle(process) };
     result
 }
 
@@ -666,10 +1037,10 @@ fn write_pipe(
     .map(|count| count as usize)
 }
 
-struct PipeDeadlineIo {
-    pipe: HANDLE,
-    shutdown_event: HANDLE,
-    deadline: Instant,
+pub(crate) struct PipeDeadlineIo {
+    pub(crate) pipe: HANDLE,
+    pub(crate) shutdown_event: HANDLE,
+    pub(crate) deadline: Instant,
 }
 
 impl Read for PipeDeadlineIo {
@@ -703,11 +1074,46 @@ mod tests {
     use super::*;
     use crate::control_protocol::{ControlEnvelope, ControlMessageType};
     use crate::session_auth::{derive_session_key, SessionContext};
-    use crate::station_control_service::{
-        StationMonotonicClock, StationRuntimeControlService,
-    };
+    use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
     use crate::station_runtime::StationRuntime;
     use std::fs::File;
+
+    #[test]
+    fn supervisor_named_pipe_client_requires_local_namespace_and_valid_server_sid() {
+        let context = session_context();
+        let client = SupervisorStationControlClient::new(
+            "pipe-client-test-key".into(),
+            vec![0x5a; 32],
+            context,
+            SessionTransport::WindowsNamedPipe,
+            16,
+        )
+        .unwrap();
+        let sid = current_process_sid().unwrap();
+        assert!(StationControlNamedPipeClient::new(
+            r"\\.\pipe\avic-station-control-client-test",
+            vec![sid],
+            Duration::from_secs(2),
+            client,
+        )
+        .is_ok());
+
+        let client = SupervisorStationControlClient::new(
+            "pipe-client-test-key".into(),
+            vec![0x5a; 32],
+            session_context(),
+            SessionTransport::WindowsNamedPipe,
+            16,
+        )
+        .unwrap();
+        assert!(StationControlNamedPipeClient::new(
+            r"\\.\pipe\not-an-avic-pipe",
+            vec!["S-1-5-18".into()],
+            Duration::from_secs(2),
+            client,
+        )
+        .is_err());
+    }
 
     fn config(
         pipe_name: String,
@@ -772,6 +1178,79 @@ mod tests {
         }
     }
 
+    struct CountingRejectCredentialProvider(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl crate::station_control_handshake::StationControlCredentialProvider
+        for CountingRejectCredentialProvider
+    {
+        fn resolve(
+            &self,
+            _key_id: &str,
+            _requested: &SessionContext,
+        ) -> io::Result<crate::station_control_handshake::StationControlCredential> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "test provider must not be reached before peer admission",
+            ))
+        }
+    }
+
+    #[test]
+    fn supervisor_named_pipe_client_rejects_server_sid_before_handshake() {
+        let server_sid = current_process_sid().unwrap();
+        if server_sid == "S-1-5-18" {
+            return;
+        }
+        let name = unique_pipe_name();
+        let mut pipe_config = config(name.clone(), vec![server_sid.clone()]);
+        pipe_config.connection_workers = 1;
+        let server = StationControlNamedPipeServer::bind(pipe_config).unwrap();
+
+        let mut runtime = StationRuntime::new("station-pipe-client-test", 1).unwrap();
+        runtime.start().unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let station_client = service.client();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let server_shutdown = Arc::clone(&shutdown);
+        let provider_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let admission = Arc::new(StationControlAdmission::new(
+            Arc::new(CountingRejectCredentialProvider(Arc::clone(
+                &provider_calls,
+            ))),
+            crate::session_auth::SessionReplayGuard::new(16).unwrap(),
+        ));
+        let server_thread = thread::spawn(move || {
+            server
+                .run(station_client, admission, server_shutdown)
+                .unwrap()
+        });
+
+        let supervisor = SupervisorStationControlClient::new(
+            "pipe-client-test-key".into(),
+            vec![0x5a; 32],
+            session_context(),
+            SessionTransport::WindowsNamedPipe,
+            16,
+        )
+        .unwrap();
+        let client = StationControlNamedPipeClient::new(
+            &name,
+            vec!["S-1-5-18".into()],
+            Duration::from_secs(2),
+            supervisor,
+        )
+        .unwrap();
+        let error = client.connect_checked().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+
+        shutdown.store(true, Ordering::Release);
+        server_thread.join().unwrap();
+        service.shutdown().unwrap();
+    }
+
     #[test]
     fn first_pipe_instance_prevents_name_precreation() {
         let name = unique_pipe_name();
@@ -798,6 +1277,7 @@ mod tests {
             &context,
             &[0x11; 32],
             &[0x22; 32],
+            SessionTransport::WindowsNamedPipe,
         )
         .unwrap();
         let verification_key = derive_session_key(
@@ -806,6 +1286,7 @@ mod tests {
             &context,
             &[0x11; 32],
             &[0x22; 32],
+            SessionTransport::WindowsNamedPipe,
         )
         .unwrap();
         let mut runtime =
@@ -814,16 +1295,17 @@ mod tests {
             .register_control_session_key(key, &context, [0x55; 32])
             .unwrap();
         runtime.start().unwrap();
-        let service = StationRuntimeControlService::start(
-            runtime,
-            StationMonotonicClock::new(),
-        )
-        .unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
 
         let client = service.client();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
-        let join = thread::spawn(move || server.run(client, server_shutdown).unwrap());
+        let join = thread::spawn(move || {
+            server
+                .run_legacy_for_tests(client, server_shutdown)
+                .unwrap()
+        });
 
         let mut pipe = open_pipe(&name).unwrap();
         let frame = ControlEnvelope {
@@ -844,7 +1326,7 @@ mod tests {
             capability_digest: [0x55; 32],
             payload: 1_000u64.to_be_bytes().to_vec(),
         }
-        .encode_authenticated(&verification_key)
+        .encode_authenticated(&verification_key, SessionDirection::SupervisorToRuntime)
         .unwrap();
         write_control_stream_frame(&mut pipe, &frame).unwrap();
         let reply = read_control_stream_frame(&mut pipe).unwrap().unwrap();
@@ -852,6 +1334,7 @@ mod tests {
             &reply,
             &verification_key,
             0,
+            SessionDirection::RuntimeToSupervisor,
         )
         .unwrap();
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
@@ -860,6 +1343,162 @@ mod tests {
         shutdown.store(true, Ordering::Release);
         join.join().unwrap();
         service.shutdown().unwrap();
+    }
+
+    #[test]
+    fn authenticated_reconnects_complete_full_binding_lifecycle_over_named_pipe() {
+        use crate::station_control_handshake::{
+            ProvisionedStationControlCredential, SupervisorEpochSource,
+        };
+        use crate::station_runtime_node::StationRuntimeNode;
+
+        let name = unique_pipe_name();
+        let sid = current_process_sid().unwrap();
+        let pipe_config = config(name.clone(), vec![sid.clone()]);
+        let key_id = "lifecycle-pipe-key".to_owned();
+        let secret = vec![0x5a; 32];
+        let capability_digest = [0x33; 32];
+        let mut context_template = SessionContext {
+            station_id: "station-lifecycle-pipe".into(),
+            worker_id: "worker-lifecycle-pipe".into(),
+            driver_instance_id: "driver-lifecycle-pipe".into(),
+            artifact_id: "artifact-lifecycle-pipe".into(),
+            generation: 9,
+            epoch: 0,
+            session_id: "session-lifecycle-pipe".into(),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        let provision = ProvisionedStationControlCredential::new(
+            key_id.clone(),
+            context_template.clone(),
+            capability_digest,
+            secret.clone(),
+        )
+        .unwrap();
+        context_template.epoch = 1;
+        let epoch_source: Arc<dyn SupervisorEpochSource> = Arc::new(|| Ok(1));
+        let mut runtime = StationRuntime::new(
+            context_template.station_id.clone(),
+            context_template.generation,
+        )
+        .unwrap();
+        runtime.start().unwrap();
+        let node = StationRuntimeNode::start_named_pipe_with_provisioned_credentials(
+            runtime,
+            StationMonotonicClock::new(),
+            pipe_config,
+            vec![provision],
+            epoch_source,
+            128,
+        )
+        .unwrap();
+
+        let supervisor = SupervisorStationControlClient::new(
+            key_id.clone(),
+            secret,
+            context_template.clone(),
+            SessionTransport::WindowsNamedPipe,
+            128,
+        )
+        .unwrap();
+        let client = StationControlNamedPipeClient::new(
+            &name,
+            vec![sid],
+            Duration::from_secs(3),
+            supervisor,
+        )
+        .unwrap();
+        let make_request = |message_type, sequence: u64, payload: Vec<u8>| ControlEnvelope {
+            message_type,
+            message_id: [sequence as u8; 16],
+            correlation_id: [0xa5; 16],
+            control_revision: context_template.control_revision,
+            sequence,
+            deadline_monotonic_ns: u64::MAX,
+            station_id: context_template.station_id.clone(),
+            worker_id: context_template.worker_id.clone(),
+            driver_instance_id: context_template.driver_instance_id.clone(),
+            artifact_id: context_template.artifact_id.clone(),
+            generation: context_template.generation,
+            epoch: context_template.epoch,
+            session_id: context_template.session_id.clone(),
+            key_id: key_id.clone(),
+            capability_digest,
+            payload,
+        };
+
+        assert_eq!(
+            client
+                .execute(
+                    &make_request(
+                        ControlMessageType::PrepareBinding,
+                        1,
+                        10_000u64.to_be_bytes().to_vec()
+                    ),
+                    0,
+                )
+                .unwrap()
+                .message_type,
+            ControlMessageType::BindingPrepared
+        );
+
+        let mut identity_payload = Vec::with_capacity(44);
+        identity_payload.extend_from_slice(&4321u32.to_be_bytes());
+        identity_payload.extend_from_slice(&88u64.to_be_bytes());
+        identity_payload.extend_from_slice(&[0xbcu8; 32]);
+        assert_eq!(
+            client
+                .execute(
+                    &make_request(ControlMessageType::WorkerReady, 2, identity_payload.clone()),
+                    0,
+                )
+                .unwrap()
+                .message_type,
+            ControlMessageType::WorkerReadyAccepted
+        );
+        assert_eq!(
+            client
+                .execute(
+                    &make_request(ControlMessageType::ActivateBinding, 3, Vec::new()),
+                    0,
+                )
+                .unwrap()
+                .message_type,
+            ControlMessageType::BindingActive
+        );
+        assert_eq!(
+            client
+                .execute(
+                    &make_request(ControlMessageType::RenewBinding, 4, Vec::new()),
+                    0,
+                )
+                .unwrap()
+                .message_type,
+            ControlMessageType::LeaseRenewed
+        );
+        assert_eq!(
+            client
+                .execute(
+                    &make_request(ControlMessageType::RevokeBinding, 5, Vec::new()),
+                    0,
+                )
+                .unwrap()
+                .message_type,
+            ControlMessageType::BindingRevoking
+        );
+        assert_eq!(
+            client
+                .execute(
+                    &make_request(ControlMessageType::BindingRevoked, 6, identity_payload),
+                    0,
+                )
+                .unwrap()
+                .message_type,
+            ControlMessageType::BindingRevoked
+        );
+
+        node.shutdown().unwrap();
     }
 
     #[test]
@@ -879,6 +1518,7 @@ mod tests {
             &context,
             &[0x11; 32],
             &[0x22; 32],
+            SessionTransport::WindowsNamedPipe,
         )
         .unwrap();
         let mut runtime =
@@ -887,15 +1527,16 @@ mod tests {
             .register_control_session_key(key, &context, [0x55; 32])
             .unwrap();
         runtime.start().unwrap();
-        let service = StationRuntimeControlService::start(
-            runtime,
-            StationMonotonicClock::new(),
-        )
-        .unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
         let client = service.client();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
-        let join = thread::spawn(move || server.run(client, server_shutdown).unwrap());
+        let join = thread::spawn(move || {
+            server
+                .run_legacy_for_tests(client, server_shutdown)
+                .unwrap()
+        });
 
         match open_pipe(&name) {
             Ok(mut pipe) => {

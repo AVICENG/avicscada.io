@@ -109,10 +109,17 @@ jobs:
           cmake --build $build --config Release --target avic_worker_named_pipe_e2e_client
           $helper = (Resolve-Path "$build/Release/avic_worker_named_pipe_e2e_client.exe").Path
           "AVIC_WORKER_NAMED_PIPE_E2E_CLIENT=$helper" >> $env:GITHUB_ENV
+      - name: Assert exact checkout SHA across the OS matrix
+        shell: bash
+        run: |
+          actual="$(git rev-parse HEAD)"
+          expected="${GITHUB_SHA}"
+          echo "AVIC_EXACT_HEAD=$actual"
+          test "$actual" = "$expected"
       - name: Check formatting
         run: cargo fmt --manifest-path rust/avic-system-runtime/Cargo.toml -- --check
       - name: Run supervisor unit tests
-        run: cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --all-targets
+        run: cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --workspace --all-targets
       - name: Run Clippy
         run: cargo clippy --manifest-path rust/avic-system-runtime/Cargo.toml --all-targets -- -D warnings
 

@@ -38,7 +38,8 @@ if(NOT WIN32)
 endif()
 
 add_executable(avic-mqtt-paho-c-worker src/main.c)
-target_link_libraries(avic-mqtt-paho-c-worker PRIVATE paho-mqtt3a-static jansson OpenSSL::SSL OpenSSL::Crypto)
+# PAHO_WITH_SSL=ON builds the TLS-enabled asynchronous target (the plain paho-mqtt3a target rejects ssl:// URIs).
+target_link_libraries(avic-mqtt-paho-c-worker PRIVATE paho-mqtt3as-static jansson OpenSSL::SSL OpenSSL::Crypto)
 target_include_directories(avic-mqtt-paho-c-worker PRIVATE
   "${jansson_BINARY_DIR}/include"
   "${jansson_SOURCE_DIR}/src")

@@ -7,18 +7,18 @@
 use crate::session_auth::{
     create_runtime_proof, create_supervisor_proof, derive_session_key, generate_nonce,
     verify_runtime_proof, verify_supervisor_proof, SessionAuthError, SessionContext,
-    SessionKeyMaterial, SessionProof, SessionReplayGuard,
+    SessionDirection, SessionKeyMaterial, SessionProof, SessionReplayGuard, SessionTransport,
 };
 use std::fmt;
 use zeroize::Zeroize;
 
 const MAGIC: &[u8; 4] = b"AVCH";
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
 const HEADER_BYTES: usize = 12;
 pub const MAX_HANDSHAKE_FRAME_BYTES: usize = 4096;
 const NONCE_BYTES: usize = 32;
 const PROOF_BYTES: usize = 32;
-const CONFIRM_DOMAIN: &[u8] = b"AVIC/CONTROL-SESSION/V1/CONFIRM";
+const CONFIRM_DOMAIN: &[u8] = b"AVIC/CONTROL-SESSION/V2/CONFIRM";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
@@ -73,8 +73,9 @@ impl From<SessionAuthError> for HandshakeError {
 struct SecretBytes(Vec<u8>);
 
 impl SecretBytes {
-    fn new(bytes: Vec<u8>) -> Result<Self, HandshakeError> {
+    fn new(mut bytes: Vec<u8>) -> Result<Self, HandshakeError> {
         if bytes.len() < 32 || bytes.len() > 4096 {
+            bytes.zeroize();
             return Err(HandshakeError::InvalidField);
         }
         Ok(Self(bytes))
@@ -419,6 +420,7 @@ impl HandshakeConfirm {
 pub struct SupervisorHandshake {
     hello: HandshakeHello,
     secret: SecretBytes,
+    transport: SessionTransport,
 }
 
 impl SupervisorHandshake {
@@ -426,16 +428,27 @@ impl SupervisorHandshake {
         key_id: impl Into<String>,
         secret: Vec<u8>,
         context: SessionContext,
+        transport: SessionTransport,
     ) -> Result<(Self, HandshakeHello), HandshakeError> {
-        Self::begin_with_nonce(key_id, secret, context, generate_nonce()?)
+        let mut secret = secret;
+        let supervisor_nonce = match generate_nonce() {
+            Ok(nonce) => nonce,
+            Err(error) => {
+                secret.zeroize();
+                return Err(error.into());
+            }
+        };
+        Self::begin_with_nonce(key_id, secret, context, transport, supervisor_nonce)
     }
 
     pub fn begin_with_nonce(
         key_id: impl Into<String>,
         secret: Vec<u8>,
         context: SessionContext,
+        transport: SessionTransport,
         supervisor_nonce: [u8; NONCE_BYTES],
     ) -> Result<(Self, HandshakeHello), HandshakeError> {
+        let secret = SecretBytes::new(secret)?;
         let hello = HandshakeHello {
             key_id: key_id.into(),
             context,
@@ -444,7 +457,8 @@ impl SupervisorHandshake {
         hello.encode()?;
         let state = Self {
             hello: hello.clone(),
-            secret: SecretBytes::new(secret)?,
+            secret,
+            transport,
         };
         Ok((state, hello))
     }
@@ -463,6 +477,7 @@ impl SupervisorHandshake {
             &self.hello.context,
             &self.hello.supervisor_nonce,
             &challenge.runtime_nonce,
+            self.transport,
             &SessionProof {
                 key_id: challenge.key_id.clone(),
                 transcript_sha256: challenge.transcript_sha256,
@@ -474,6 +489,7 @@ impl SupervisorHandshake {
                 &self.hello.context,
                 &self.hello.supervisor_nonce,
                 &challenge.runtime_nonce,
+                self.transport,
             )
             .map_err(HandshakeError::from)?;
         let supervisor_proof = create_supervisor_proof(
@@ -482,6 +498,7 @@ impl SupervisorHandshake {
             &self.hello.context,
             &self.hello.supervisor_nonce,
             &challenge.runtime_nonce,
+            self.transport,
         )?;
         if supervisor_proof.transcript_sha256 != *verified.transcript_sha256() {
             return Err(HandshakeError::TranscriptMismatch);
@@ -492,6 +509,7 @@ impl SupervisorHandshake {
             &self.hello.context,
             &self.hello.supervisor_nonce,
             &challenge.runtime_nonce,
+            self.transport,
         )?;
         let finish = HandshakeFinish {
             key_id: supervisor_proof.key_id,
@@ -525,10 +543,11 @@ impl PendingSupervisorSession {
         if confirm.transcript_sha256 != self.transcript_sha256 {
             return Err(HandshakeError::TranscriptMismatch);
         }
-        if !self
-            .key
-            .verify_frame_mac(CONFIRM_DOMAIN, &confirm.session_mac)?
-        {
+        if !self.key.verify_frame_mac(
+            SessionDirection::RuntimeToSupervisor,
+            CONFIRM_DOMAIN,
+            &confirm.session_mac,
+        )? {
             return Err(HandshakeError::SessionAuth(SessionAuthError::InvalidProof));
         }
         Ok(self.key)
@@ -539,6 +558,7 @@ pub struct RuntimeHandshake {
     hello: HandshakeHello,
     runtime_nonce: [u8; NONCE_BYTES],
     secret: SecretBytes,
+    transport: SessionTransport,
 }
 
 impl RuntimeHandshake {
@@ -546,28 +566,39 @@ impl RuntimeHandshake {
         hello: HandshakeHello,
         expected_context: &SessionContext,
         secret: Vec<u8>,
+        transport: SessionTransport,
     ) -> Result<(Self, HandshakeChallenge), HandshakeError> {
-        Self::accept_hello_with_nonce(hello, expected_context, secret, generate_nonce()?)
+        let mut secret = secret;
+        let runtime_nonce = match generate_nonce() {
+            Ok(nonce) => nonce,
+            Err(error) => {
+                secret.zeroize();
+                return Err(error.into());
+            }
+        };
+        Self::accept_hello_with_nonce(hello, expected_context, secret, transport, runtime_nonce)
     }
 
     pub fn accept_hello_with_nonce(
         hello: HandshakeHello,
         expected_context: &SessionContext,
         secret: Vec<u8>,
+        transport: SessionTransport,
         runtime_nonce: [u8; NONCE_BYTES],
     ) -> Result<(Self, HandshakeChallenge), HandshakeError> {
+        let secret = SecretBytes::new(secret)?;
         hello.encode()?;
         expected_context.validate()?;
         if &hello.context != expected_context {
             return Err(HandshakeError::SessionContextMismatch);
         }
-        let secret = SecretBytes::new(secret)?;
         let proof = create_runtime_proof(
             &hello.key_id,
             secret.expose(),
             &hello.context,
             &hello.supervisor_nonce,
             &runtime_nonce,
+            transport,
         )?;
         let challenge = HandshakeChallenge {
             key_id: proof.key_id,
@@ -581,6 +612,7 @@ impl RuntimeHandshake {
                 hello,
                 runtime_nonce,
                 secret,
+                transport,
             },
             challenge,
         ))
@@ -600,6 +632,7 @@ impl RuntimeHandshake {
             &self.hello.context,
             &self.hello.supervisor_nonce,
             &self.runtime_nonce,
+            self.transport,
             &SessionProof {
                 key_id: finish.key_id.clone(),
                 transcript_sha256: finish.transcript_sha256,
@@ -611,6 +644,7 @@ impl RuntimeHandshake {
                 &self.hello.context,
                 &self.hello.supervisor_nonce,
                 &self.runtime_nonce,
+                self.transport,
             )
             .map_err(HandshakeError::from)?;
         let key = derive_session_key(
@@ -619,6 +653,7 @@ impl RuntimeHandshake {
             &self.hello.context,
             &self.hello.supervisor_nonce,
             &self.runtime_nonce,
+            self.transport,
         )?;
         if key.context() != &self.hello.context {
             return Err(HandshakeError::TranscriptMismatch);
@@ -626,7 +661,8 @@ impl RuntimeHandshake {
         let confirm = HandshakeConfirm {
             key_id: key.key_id().to_owned(),
             transcript_sha256: verified.transcript_sha256().to_owned(),
-            session_mac: key.authenticate_frame(CONFIRM_DOMAIN)?,
+            session_mac: key
+                .authenticate_frame(SessionDirection::RuntimeToSupervisor, CONFIRM_DOMAIN)?,
         };
         Ok((confirm, key))
     }
@@ -657,15 +693,21 @@ mod tests {
     #[test]
     fn full_mutual_handshake_round_trips_over_binary_frames() {
         let ctx = context();
-        let (supervisor, hello) =
-            SupervisorHandshake::begin_with_nonce("key-7", secret(), ctx, [0x11; NONCE_BYTES])
-                .unwrap();
+        let (supervisor, hello) = SupervisorHandshake::begin_with_nonce(
+            "key-7",
+            secret(),
+            ctx,
+            SessionTransport::LinuxUds,
+            [0x11; NONCE_BYTES],
+        )
+        .unwrap();
         let hello = HandshakeHello::decode(&hello.encode().unwrap()).unwrap();
 
         let (runtime, challenge) = RuntimeHandshake::accept_hello_with_nonce(
             hello,
             &context(),
             secret(),
+            SessionTransport::LinuxUds,
             [0x22; NONCE_BYTES],
         )
         .unwrap();
@@ -682,8 +724,12 @@ mod tests {
         let supervisor_key = pending.accept_confirm(confirm).unwrap();
 
         let frame = b"same authenticated control message";
-        let mac = supervisor_key.authenticate_frame(frame).unwrap();
-        assert!(runtime_key.verify_frame_mac(frame, &mac).unwrap());
+        let mac = supervisor_key
+            .authenticate_frame(SessionDirection::SupervisorToRuntime, frame)
+            .unwrap();
+        assert!(runtime_key
+            .verify_frame_mac(SessionDirection::SupervisorToRuntime, frame, &mac)
+            .unwrap());
     }
 
     #[test]
@@ -692,6 +738,7 @@ mod tests {
             "key-7",
             secret(),
             context(),
+            SessionTransport::LinuxUds,
             [0x11; NONCE_BYTES],
         )
         .unwrap();
@@ -699,6 +746,7 @@ mod tests {
             hello,
             &context(),
             vec![0x6b; 32],
+            SessionTransport::LinuxUds,
             [0x22; NONCE_BYTES],
         )
         .unwrap();
@@ -718,6 +766,7 @@ mod tests {
             "key-7",
             secret(),
             context(),
+            SessionTransport::LinuxUds,
             [0x11; NONCE_BYTES],
         )
         .unwrap();
@@ -728,6 +777,7 @@ mod tests {
                 hello,
                 &expected,
                 secret(),
+                SessionTransport::LinuxUds,
                 [0x22; NONCE_BYTES]
             ),
             Err(HandshakeError::SessionContextMismatch)
@@ -741,10 +791,20 @@ mod tests {
         let runtime_nonce = [0x22; NONCE_BYTES];
         let mut replay = SessionReplayGuard::new(16).unwrap();
         replay
-            .record(&ctx, &supervisor_nonce, &runtime_nonce)
+            .record(
+                &ctx,
+                &supervisor_nonce,
+                &runtime_nonce,
+                SessionTransport::LinuxUds,
+            )
             .unwrap();
         assert_eq!(
-            replay.record(&ctx, &supervisor_nonce, &runtime_nonce),
+            replay.record(
+                &ctx,
+                &supervisor_nonce,
+                &runtime_nonce,
+                SessionTransport::LinuxUds
+            ),
             Err(SessionAuthError::Replay)
         );
     }
@@ -755,6 +815,7 @@ mod tests {
             "key-7",
             secret(),
             context(),
+            SessionTransport::LinuxUds,
             [0x11; NONCE_BYTES],
         )
         .unwrap();
@@ -767,6 +828,12 @@ mod tests {
         assert_eq!(
             HandshakeHello::decode(&vec![0; MAX_HANDSHAKE_FRAME_BYTES + 1]),
             Err(HandshakeError::FrameTooLarge)
+        );
+        let mut legacy_v1 = hello.encode().unwrap();
+        legacy_v1[4..6].copy_from_slice(&1u16.to_be_bytes());
+        assert_eq!(
+            HandshakeHello::decode(&legacy_v1),
+            Err(HandshakeError::UnsupportedVersion)
         );
     }
 }
