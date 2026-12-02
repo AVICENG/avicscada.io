@@ -939,8 +939,30 @@ def test_modbus_worker_executables_fail_closed_on_cross_transport_profile():
             assert invalid_config.kind == "error"
             assert invalid_config.payload["code"] == "INVALID_CONFIGURATION"
 
-            stopped = exchange("shutdown", 4, {})
-            assert stopped.kind == "status"
+            legacy = exchange("shutdown", 4, {})
+            assert legacy.kind == "error"
+            assert legacy.payload["code"] == "STOP_ACK_REQUIRED"
+            assert process.poll() is None, "Legacy shutdown must not terminate a Modbus Worker"
+
+            stop_id = str(uuid4())
+            attempt_id = str(uuid4())
+            stop_request = DriverEnvelope(
+                contract="avic.driver.ipc", version=1, message_id=stop_id,
+                kind="stop", **scope, sequence=5,
+                sent_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                correlation_id=None,
+                payload={"stop_version": 1, "lifecycle_attempt_id": attempt_id},
+            )
+            process.stdin.write(encode_frame(stop_request))
+            process.stdin.flush()
+            stopped = read_frame(process.stdout)
+            assert stopped is not None and stopped.kind == "stop_ack"
+            assert stopped.correlation_id == stop_id
+            assert stopped.payload == {"stop_version": 1, "lifecycle_attempt_id": attempt_id}
+            assert process.poll() is None, "STOP ACK must precede process exit"
+            assert process.stdin is not None
+            process.stdin.close()
+            assert read_frame(process.stdout) is None
             assert process.wait(timeout=3) == 0
         finally:
             if process.poll() is None:
