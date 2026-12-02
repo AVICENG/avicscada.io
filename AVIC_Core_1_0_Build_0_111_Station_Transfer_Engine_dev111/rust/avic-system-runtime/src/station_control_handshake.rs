@@ -419,6 +419,15 @@ impl ProvisionedStationControlCredentialProvider {
         })
     }
 
+    /// Return the currently active Artifact Generation without exposing
+    /// credential material. This is the recovery query after an ACK is lost.
+    pub fn active_generation(&self) -> io::Result<u64> {
+        let current = self.store.lock().map_err(|_| {
+            io::Error::other("provisioned Station Control credential store is poisoned")
+        })?;
+        Ok(current.generation)
+    }
+
     /// Atomically replace the complete credential set. The new set must keep
     /// the Station/Artifact identity, advance Generation strictly, and be
     /// admitted under the currently live Supervisor Epoch. No partial key
@@ -556,6 +565,18 @@ impl StationControlAdmission {
             provisioned_credentials: Some(credentials),
             replay_guard: Arc::new(Mutex::new(replay_guard)),
         })
+    }
+
+    /// Read the active Generation through the exact provider shared by
+    /// Station Control admission endpoints.
+    pub fn active_provisioned_generation(&self) -> io::Result<u64> {
+        let provider = self.provisioned_credentials.as_ref().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Control Admission has no provisioned credential authority",
+            )
+        })?;
+        provider.active_generation()
     }
 
     /// Atomically replace the complete provisioned credential set after a
