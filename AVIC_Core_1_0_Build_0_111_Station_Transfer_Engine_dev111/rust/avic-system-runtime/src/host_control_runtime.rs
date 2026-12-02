@@ -284,7 +284,6 @@ impl HostControlRuntime {
                         let _ = ready_tx.send(Err(error));
                     }
                 }
-
             })?;
 
         match ready_rx.recv() {
