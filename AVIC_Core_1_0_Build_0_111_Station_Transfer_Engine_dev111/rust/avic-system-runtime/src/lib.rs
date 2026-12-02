@@ -240,6 +240,7 @@ pub enum SupervisorError {
     QueueFull,
     DeadlineExceeded,
     IoThreadJoinTimeout(String),
+    QuarantinedSpawn(Box<QuarantinedSpawn>),
 }
 
 impl std::fmt::Display for SupervisorError {
@@ -267,6 +268,11 @@ impl std::fmt::Display for SupervisorError {
                     "worker {name} I/O thread did not stop before join deadline"
                 )
             }
+            Self::QuarantinedSpawn(spawn) => write!(
+                f,
+                "worker {} partial spawn retained in quarantine: {}",
+                spawn.worker_id, spawn.reason
+            ),
         }
     }
 }
@@ -326,6 +332,67 @@ struct SpawnedWorkerIo {
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
 }
 
+/// Retains every OS and I/O resource from a partially completed spawn until
+/// bounded termination, leader reap, containment quiescence and thread joins
+/// have all been confirmed. A failed retry leaves this object intact.
+struct QuarantinedSpawn {
+    worker_id: String,
+    child: WorkerProcess,
+    containment: Arc<ProcessContainment>,
+    io_threads: Vec<Option<JoinHandle<()>>>,
+    leader_reaped: bool,
+    reason: String,
+}
+
+impl std::fmt::Debug for QuarantinedSpawn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QuarantinedSpawn")
+            .field("worker_id", &self.worker_id)
+            .field("leader_reaped", &self.leader_reaped)
+            .field(
+                "retained_io_threads",
+                &self.io_threads.iter().filter(|handle| handle.is_some()).count(),
+            )
+            .field("reason", &self.reason)
+            .finish()
+    }
+}
+
+impl QuarantinedSpawn {
+    fn retry_cleanup_until(&mut self, deadline: Instant) -> Result<bool, SupervisorError> {
+        if !self.leader_reaped {
+            self.containment
+                .terminate(&mut self.child)
+                .map_err(SupervisorError::Stop)?;
+            if self
+                .child
+                .wait_until(deadline)
+                .map_err(SupervisorError::Wait)?
+                .is_none()
+            {
+                return Ok(false);
+            }
+            self.child.release_process_handle_after_exit();
+            self.leader_reaped = true;
+        }
+        if !self
+            .containment
+            .wait_for_tree_exit_until(deadline)
+            .map_err(SupervisorError::Stop)?
+        {
+            return Ok(false);
+        }
+        for (index, handle) in self.io_threads.iter_mut().enumerate() {
+            join_finished_thread(
+                handle,
+                &format!("{} partial-spawn I/O thread {index}", self.worker_id),
+                deadline,
+            )?;
+        }
+        Ok(self.io_threads.iter().all(Option::is_none))
+    }
+}
+
 struct QueuedFrameReceipt {
     result: Receiver<Result<(), String>>,
     state: Arc<AtomicU8>,
@@ -378,6 +445,7 @@ struct ManagedWorker {
     next_heartbeat_at: Option<Instant>,
     last_heartbeat_ack_at: Option<Instant>,
     last_stop_outcome: Option<WorkerStopOutcome>,
+    quarantined_spawn: Option<QuarantinedSpawn>,
 }
 
 impl ManagedWorker {
@@ -391,9 +459,19 @@ impl ManagedWorker {
         let process_identity = match io.child.process_identity() {
             Ok(identity) => identity,
             Err(error) => {
-                let _ = io.containment.terminate(&mut io.child);
-                let _ = io.child.wait();
-                return Err(SupervisorError::Spawn(error));
+                let quarantine = QuarantinedSpawn {
+                    worker_id: spec.id.clone(),
+                    child: io.child,
+                    containment: io.containment,
+                    io_threads: vec![
+                        Some(io.writer),
+                        Some(io.stdout_reader),
+                        Some(io.stderr_drainer),
+                    ],
+                    leader_reaped: false,
+                    reason: format!("process identity capture failed: {error}"),
+                };
+                return Err(SupervisorError::QuarantinedSpawn(Box::new(quarantine)));
             }
         };
         let mut worker = Self {
@@ -434,6 +512,7 @@ impl ManagedWorker {
             next_heartbeat_at: None,
             last_heartbeat_ack_at: None,
             last_stop_outcome: None,
+            quarantined_spawn: None,
         };
         worker.transition_to(WorkerLifecycleState::Starting)?;
         Ok(worker)
@@ -1176,11 +1255,23 @@ impl ManagedWorker {
                 let process_identity = match io.child.process_identity() {
                     Ok(identity) => identity,
                     Err(error) => {
-                        let _ = io.containment.terminate(&mut io.child);
-                        let _ = io.child.wait();
+                        self.quarantined_spawn = Some(QuarantinedSpawn {
+                            worker_id: self.spec.id.clone(),
+                            child: io.child,
+                            containment: io.containment,
+                            io_threads: vec![
+                        Some(io.writer),
+                        Some(io.stdout_reader),
+                        Some(io.stderr_drainer),
+                    ],
+                            leader_reaped: false,
+                            reason: format!("restart process identity capture failed: {error}"),
+                        });
                         self.transition_to(WorkerLifecycleState::FailedLockout)?;
                         self.next_restart_at = None;
-                        return Err(SupervisorError::Spawn(error));
+                        return Err(SupervisorError::Ipc(
+                            "restart process identity failed; process ownership retained in quarantine".to_owned(),
+                        ));
                     }
                 };
                 self.child = io.child;
@@ -1216,6 +1307,14 @@ impl ManagedWorker {
                 self.next_restart_at = None;
                 self.startup_deadline = Some(Instant::now() + DEFAULT_STARTUP_TIMEOUT);
                 Ok(Some(WatchdogAction::ProcessSpawned))
+            }
+            Err(SupervisorError::QuarantinedSpawn(spawn)) => {
+                self.quarantined_spawn = Some(*spawn);
+                self.transition_to(WorkerLifecycleState::FailedLockout)?;
+                self.next_restart_at = None;
+                Err(SupervisorError::Ipc(
+                    "restart partial spawn retained in quarantine; restart is fenced".to_owned(),
+                ))
             }
             Err(error) => {
                 self.transition_to(WorkerLifecycleState::Exited)?;
@@ -1354,8 +1453,10 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Some(pipe) => pipe,
         None => {
             return Err(abort_spawned_child(
+                &spec.id,
                 child,
                 containment,
+                Vec::new(),
                 "worker stdin pipe was not created",
             ))
         }
@@ -1364,8 +1465,10 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Some(pipe) => pipe,
         None => {
             return Err(abort_spawned_child(
+                &spec.id,
                 child,
                 containment,
+                Vec::new(),
                 "worker stdout pipe was not created",
             ))
         }
@@ -1374,8 +1477,10 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Some(pipe) => pipe,
         None => {
             return Err(abort_spawned_child(
+                &spec.id,
                 child,
                 containment,
+                Vec::new(),
                 "worker stderr pipe was not created",
             ))
         }
@@ -1411,8 +1516,10 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Ok(handle) => handle,
         Err(error) => {
             return Err(abort_spawned_child(
+                &spec.id,
                 child,
                 containment,
+                Vec::new(),
                 &format!("stdin writer spawn failed: {error}"),
             ))
         }
@@ -1451,14 +1558,13 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Ok(handle) => handle,
         Err(error) => {
             drop(outbound_sender);
-            let mut child = child;
-            let _ = containment.terminate(&mut child);
-            drop(containment);
-            let _ = child.wait();
-            let _ = writer.join();
-            return Err(SupervisorError::Ipc(format!(
-                "stdout reader spawn failed: {error}"
-            )));
+            return Err(abort_spawned_child(
+                &spec.id,
+                child,
+                containment,
+                vec![writer],
+                &format!("stdout reader spawn failed: {error}"),
+            ));
         }
     };
 
@@ -1490,15 +1596,13 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError>
         Err(error) => {
             drop(outbound_sender);
             drop(receiver);
-            let mut child = child;
-            let _ = containment.terminate(&mut child);
-            drop(containment);
-            let _ = child.wait();
-            let _ = writer.join();
-            let _ = stdout_reader.join();
-            return Err(SupervisorError::Ipc(format!(
-                "stderr drainer spawn failed: {error}"
-            )));
+            return Err(abort_spawned_child(
+                &spec.id,
+                child,
+                containment,
+                vec![writer, stdout_reader],
+                &format!("stderr drainer spawn failed: {error}"),
+            ));
         }
     };
     Ok(SpawnedWorkerIo {
@@ -1567,18 +1671,24 @@ fn try_deliver_inbound_frame(
     }
 }
 
-/// A child must never be orphaned when its pipe setup is only partially
-/// successful. Killing it closes the pipes and lets any already-started
-/// reader thread observe EOF; wait reaps the process before returning.
+/// A partial pipe/thread setup transfers the complete process and containment
+/// ownership to the Supervisor. No unbounded wait or best-effort handle drop is
+/// permitted here; the quarantine owner performs bounded cleanup and retry.
 fn abort_spawned_child(
-    mut child: WorkerProcess,
+    worker_id: &str,
+    child: WorkerProcess,
     containment: Arc<ProcessContainment>,
+    io_threads: Vec<JoinHandle<()>>,
     detail: &str,
 ) -> SupervisorError {
-    let _ = containment.terminate(&mut child);
-    drop(containment);
-    let _ = child.wait();
-    SupervisorError::Ipc(detail.to_owned())
+    SupervisorError::QuarantinedSpawn(Box::new(QuarantinedSpawn {
+        worker_id: worker_id.to_owned(),
+        child,
+        containment,
+        io_threads: io_threads.into_iter().map(Some).collect(),
+        leader_reaped: false,
+        reason: detail.to_owned(),
+    }))
 }
 
 fn validate_spec(spec: &WorkerSpec) -> Result<(), SupervisorError> {
@@ -1699,6 +1809,10 @@ pub struct WatchdogEvent {
 /// Owns isolated child processes. It never interprets protocol payloads.
 pub struct WorkerSupervisor {
     workers: BTreeMap<String, ManagedWorker>,
+    quarantined_spawns: BTreeMap<String, QuarantinedSpawn>,
+    /// Last allocated low-order generation per Worker ID, including failed
+    /// partial starts, so a cleaned quarantine can never reuse its generation.
+    generation_counters: BTreeMap<String, u64>,
     supervisor_epoch: u32,
     _epoch_lock: Option<SupervisorEpochLock>,
 }
@@ -1710,6 +1824,8 @@ impl WorkerSupervisor {
     pub fn new() -> Self {
         Self {
             workers: BTreeMap::new(),
+            quarantined_spawns: BTreeMap::new(),
+            generation_counters: BTreeMap::new(),
             supervisor_epoch: 0,
             _epoch_lock: None,
         }
@@ -1724,6 +1840,8 @@ impl WorkerSupervisor {
         let supervisor_epoch = lock.epoch();
         Ok(Self {
             workers: BTreeMap::new(),
+            quarantined_spawns: BTreeMap::new(),
+            generation_counters: BTreeMap::new(),
             supervisor_epoch,
             _epoch_lock: Some(lock),
         })
@@ -1736,6 +1854,9 @@ impl WorkerSupervisor {
     pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
         validate_spec(&spec)?;
         let id = spec.id.clone();
+        if self.quarantined_spawns.contains_key(&id) {
+            return Err(SupervisorError::DuplicateWorker(id));
+        }
         let previous_generation = match self.workers.get(&id) {
             Some(existing)
                 if existing.stopped
@@ -1744,7 +1865,7 @@ impl WorkerSupervisor {
                 existing.generation.value() & u32::MAX as u64
             }
             Some(_) => return Err(SupervisorError::DuplicateWorker(id)),
-            None => 0,
+            None => self.generation_counters.get(&id).copied().unwrap_or(0),
         };
         let next_generation = previous_generation
             .checked_add(1)
@@ -1757,7 +1878,23 @@ impl WorkerSupervisor {
                 .ok_or_else(|| {
                     SupervisorError::Ipc("invalid initial worker generation".to_owned())
                 })?;
-        let worker = ManagedWorker::spawn(spec, initial_generation)?;
+        // Consume the generation before spawning. Even a partial process that
+        // must enter quarantine permanently consumes this generation number.
+        self.generation_counters.insert(
+            id.clone(),
+            initial_generation.value() & u32::MAX as u64,
+        );
+        let worker = match ManagedWorker::spawn(spec, initial_generation) {
+            Ok(worker) => worker,
+            Err(SupervisorError::QuarantinedSpawn(spawn)) => {
+                let worker_id = spawn.worker_id.clone();
+                self.quarantined_spawns.insert(worker_id.clone(), *spawn);
+                return Err(SupervisorError::Ipc(format!(
+                    "Worker {worker_id} startup failed; process ownership retained in quarantine"
+                )));
+            }
+            Err(error) => return Err(error),
+        };
         if previous_generation > 0 {
             // Replace the prior record only after the new process has spawned
             // successfully; a failed spawn leaves the final STOPPED status queryable.
@@ -2626,6 +2763,55 @@ impl WorkerSupervisor {
         ids.into_iter().map(|id| self.status(&id)).collect()
     }
 
+    /// Retry cleanup of every retained partial spawn. Each item receives its
+    /// own monotonic deadline; false/errors leave the complete owner in place.
+    pub fn retry_quarantined_spawns(
+        &mut self,
+        timeout_per_spawn: Duration,
+    ) -> Vec<(String, Result<bool, SupervisorError>)> {
+        let ids: Vec<String> = self.quarantined_spawns.keys().cloned().collect();
+        let mut results = Vec::with_capacity(ids.len());
+        for id in ids {
+            let deadline = Instant::now() + timeout_per_spawn;
+            let result = match self.quarantined_spawns.get_mut(&id) {
+                Some(spawn) => spawn.retry_cleanup_until(deadline),
+                None => continue,
+            };
+            if matches!(&result, Ok(true)) {
+                self.quarantined_spawns.remove(&id);
+            }
+            results.push((id, result));
+        }
+        let worker_ids: Vec<String> = self.workers.keys().cloned().collect();
+        for id in worker_ids {
+            let Some(worker) = self.workers.get_mut(&id) else { continue };
+            let Some(spawn) = worker.quarantined_spawn.as_mut() else { continue };
+            let result = spawn.retry_cleanup_until(Instant::now() + timeout_per_spawn);
+            if matches!(&result, Ok(true)) {
+                worker.quarantined_spawn = None;
+                // Once the partial process is confirmed gone, resume the
+                // normal bounded restart policy rather than leaving a permanent
+                // identity-failure lockout with no owned process remaining.
+                let recovery = worker
+                    .transition_to(WorkerLifecycleState::Recovering)
+                    .and_then(|_| worker.schedule_watchdog_restart(Instant::now()).map(|_| ()));
+                results.push((id, recovery.map(|_| true)));
+            } else {
+                results.push((id, result));
+            }
+        }
+        results
+    }
+
+    pub fn quarantined_spawn_count(&self) -> usize {
+        self.quarantined_spawns.len()
+            + self
+                .workers
+                .values()
+                .filter(|worker| worker.quarantined_spawn.is_some())
+                .count()
+    }
+
     pub fn worker_count(&self) -> usize {
         self.workers.len()
     }
@@ -2643,6 +2829,26 @@ impl Drop for WorkerSupervisor {
     fn drop(&mut self) {
         for worker in self.workers.values_mut() {
             let _ = worker.stop();
+            if let Some(mut spawn) = worker.quarantined_spawn.take() {
+                if !matches!(
+                    spawn.retry_cleanup_until(Instant::now() + DEFAULT_STOP_REAP_TIMEOUT),
+                    Ok(true)
+                ) {
+                    // Do not close the only retained process/containment handles
+                    // when cleanup cannot be confirmed during Supervisor shutdown.
+                    let _ = Box::leak(Box::new(spawn));
+                }
+            }
+        }
+        for (_, mut spawn) in std::mem::take(&mut self.quarantined_spawns) {
+            if !matches!(
+                spawn.retry_cleanup_until(Instant::now() + DEFAULT_STOP_REAP_TIMEOUT),
+                Ok(true)
+            ) {
+                // Deliberate fail-safe retention: a failed reap must not turn
+                // Supervisor destruction into an untracked live child.
+                let _ = Box::leak(Box::new(spawn));
+            }
         }
     }
 }
@@ -4384,6 +4590,134 @@ sys.stdout.buffer.flush()
         supervisor.force_stop_for_test("staged-startup").unwrap();
     }
     #[test]
+    fn startup_quarantine_blocks_worker_id_reuse() {
+        use std::time::Duration;
+
+        let fixture = fixture_spec("quarantined-reuse", true);
+        let (child, containment) = WorkerProcess::spawn(&fixture.executable, &fixture.args)
+            .expect("spawn quarantine fixture");
+        let containment = Arc::new(containment);
+        containment.set_termination_failure_for_test(true);
+
+        let mut supervisor = WorkerSupervisor::new();
+        // Generation 1 belonged to the partial process that entered quarantine.
+        supervisor.generation_counters.insert("quarantined-reuse".to_owned(), 1);
+        supervisor.quarantined_spawns.insert(
+            "quarantined-reuse".to_owned(),
+            QuarantinedSpawn {
+                worker_id: "quarantined-reuse".to_owned(),
+                child,
+                containment: Arc::clone(&containment),
+                io_threads: Vec::new(),
+                leader_reaped: false,
+                reason: "injected containment failure".to_owned(),
+            },
+        );
+
+        assert!(matches!(
+            supervisor.start(fixture_spec("quarantined-reuse", true)),
+            Err(SupervisorError::DuplicateWorker(_))
+        ));
+        let failed_retry = supervisor.retry_quarantined_spawns(Duration::from_millis(50));
+        assert_eq!(failed_retry.len(), 1);
+        assert!(failed_retry[0].1.is_err());
+        assert_eq!(supervisor.quarantined_spawn_count(), 1);
+
+        containment.set_termination_failure_for_test(false);
+        let successful_retry = supervisor.retry_quarantined_spawns(Duration::from_secs(3));
+        assert!(matches!(
+            successful_retry.as_slice(),
+            [(id, Ok(true))] if id == "quarantined-reuse"
+        ));
+        assert_eq!(supervisor.quarantined_spawn_count(), 0);
+
+        let status = supervisor
+            .start(fixture_spec("quarantined-reuse", true))
+            .expect("Worker ID is reusable only after quarantine cleanup");
+        assert_eq!(status.id, "quarantined-reuse");
+        assert_eq!(supervisor.generation("quarantined-reuse").unwrap(), 2);
+        supervisor.force_stop_for_test("quarantined-reuse").unwrap();
+    }
+
+    #[test]
+    fn restart_identity_capture_failure_retains_quarantined_spawn() {
+        use std::time::Duration;
+
+        let mut worker = ManagedWorker::spawn(
+            fixture_spec("restart-quarantine", true),
+            WorkerGeneration::new(1).unwrap(),
+        )
+        .expect("spawn managed Worker fixture");
+
+        worker
+            .terminate_and_confirm_tree_until(
+                None,
+                Instant::now() + Duration::from_secs(3),
+            )
+            .expect("reap original Worker before restart");
+        worker.close_io_threads().expect("close original Worker I/O");
+        worker.lifecycle_state = WorkerLifecycleState::Exited;
+        worker
+            .schedule_watchdog_restart(Instant::now())
+            .expect("schedule restart");
+        worker.next_restart_at = Some(Instant::now());
+
+        crate::process_host::fail_next_process_identity_capture_for_test();
+        let restart = worker.watchdog_start_if_due(Instant::now());
+        assert!(restart.is_err(), "injected identity capture failure must reject restart");
+        assert!(worker.quarantined_spawn.is_some());
+        assert_eq!(worker.lifecycle_state, WorkerLifecycleState::FailedLockout);
+        assert_eq!(worker.generation.value(), 2);
+
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.workers.insert("restart-quarantine".to_owned(), worker);
+        assert_eq!(supervisor.quarantined_spawn_count(), 1);
+        let results = supervisor.retry_quarantined_spawns(Duration::from_secs(3));
+        assert!(matches!(
+            results.as_slice(),
+            [(id, Ok(true))] if id == "restart-quarantine"
+        ));
+        assert_eq!(supervisor.quarantined_spawn_count(), 0);
+        let worker = supervisor.workers.get_mut("restart-quarantine").unwrap();
+        assert!(worker.quarantined_spawn.is_none());
+        assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Backoff);
+        assert!(worker.next_restart_at.is_some());
+        // The original process was reaped before the injected restart failure;
+        // mark its retained record stopped so Drop does not attempt a second reap.
+        worker.stopped = true;
+        worker.lifecycle_state = WorkerLifecycleState::Stopped;
+    }
+
+    #[test]
+    fn startup_cleanup_failure_retains_process_and_containment() {
+        use std::time::Duration;
+
+        let fixture = fixture_spec("startup-quarantine-retain", true);
+        let (child, containment) = WorkerProcess::spawn(&fixture.executable, &fixture.args)
+            .expect("spawn partial startup fixture");
+        let containment = Arc::new(containment);
+        containment.set_termination_failure_for_test(true);
+        let mut spawn = QuarantinedSpawn {
+            worker_id: fixture.id,
+            child,
+            containment: Arc::clone(&containment),
+            io_threads: Vec::new(),
+            leader_reaped: false,
+            reason: "injected startup cleanup failure".to_owned(),
+        };
+
+        let failed = spawn.retry_cleanup_until(Instant::now() + Duration::from_millis(50));
+        assert!(failed.is_err());
+        assert!(!spawn.leader_reaped, "failed containment must not release leader ownership");
+        assert!(spawn.child.try_wait().expect("retained child handle").is_none());
+        assert!(Arc::strong_count(&containment) >= 2, "containment owner must remain retained");
+
+        containment.set_termination_failure_for_test(false);
+        assert!(spawn.retry_cleanup_until(Instant::now() + Duration::from_secs(3)).unwrap());
+        assert!(spawn.leader_reaped);
+    }
+
+    #[test]
     fn startup_cleanup_failure_keeps_handles_retryable_until_confirmation() {
         use std::ffi::OsString;
         use std::time::{Duration, Instant};
@@ -4412,6 +4746,7 @@ sys.stdout.buffer.flush()
         )
         .expect("retry cleanup"));
     }
+
 
     #[cfg(target_os = "linux")]
     #[test]
@@ -4456,5 +4791,4 @@ sys.stdout.buffer.flush()
             "retained containment owner must permit a successful retry"
         );
     }
-
 }

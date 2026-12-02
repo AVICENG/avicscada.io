@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include <jansson.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -288,10 +289,10 @@ int main(void) {
                     return ok ? 0 : 4;
                 }
             } else if (strcmp(kind, "shutdown") == 0) {
-                json_t *error = json_pack("{s:s,s:s}",
+                json_t *stop_error = json_pack("{s:s,s:s}",
                     "code", "STOP_ACK_REQUIRED",
                     "message", "Use correlated STOP v1; shutdown is not a supported lifecycle command");
-                ok = error && send_response(&w, request, "error", error);
+                ok = stop_error && send_response(&w, request, "error", stop_error);
             }
         }
 
