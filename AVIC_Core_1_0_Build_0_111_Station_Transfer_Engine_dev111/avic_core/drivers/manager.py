@@ -205,6 +205,10 @@ class DriverManagerService:
         )
 
     def register_adapter_factory(self, driver_id: str, factory: Callable[[Any, DriverInstance], Any]) -> None:
+        if driver_id == "bacnet-ip":
+            raise RuntimeError(
+                "BACnet/IP runtime is owned by Rust Host Control; Python adapter factories are disabled"
+            )
         if driver_id not in {item.driver_id for item in list_builtin_drivers()}:
             raise ValueError("Драйвер отсутствует во встроенном каталоге")
         if not callable(factory):
