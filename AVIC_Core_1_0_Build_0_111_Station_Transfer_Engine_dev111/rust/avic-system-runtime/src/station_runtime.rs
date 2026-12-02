@@ -1078,6 +1078,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
             &proof,
         )
         .unwrap();
@@ -1174,6 +1175,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
             &proof,
         )
         .unwrap();
@@ -1286,6 +1288,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
+            SessionTransport::LinuxUds,
             &proof,
         )
         .unwrap();
