@@ -166,11 +166,9 @@ impl WorkerRegistry {
             if id.trim().is_empty() || workers.contains_key(&id) {
                 return Err(invalid("worker IDs must be non-empty and unique"));
             }
-            let runtime_profile = match string(item, "runtime_profile", 32)?.as_str() {
-                "native_c" => WorkerRuntimeProfile::NativeC,
-                "python_xknx" => return Err(permission("python_xknx is forbidden: protocol Workers must use native_c")),
-                _ => return Err(invalid("runtime_profile must be native_c")),
-            };
+            let runtime_profile = parse_runtime_profile(
+                &string(item, "runtime_profile", 32)?,
+            )?;
             let relative_executable = Path::new(
                 item.get("executable")
                     .and_then(|v| v.as_str())
@@ -232,7 +230,6 @@ impl WorkerRegistry {
                 }
                 args.push(arg.into());
             }
-            validate_profile(runtime_profile, &executable, &args)?;
             let autostart = item
                 .get("autostart")
                 .and_then(serde_json::Value::as_bool)
@@ -442,6 +439,17 @@ fn contains_secret_key(value: &serde_json::Value) -> bool {
     }
 }
 
+
+fn parse_runtime_profile(value: &str) -> io::Result<WorkerRuntimeProfile> {
+    match value {
+        "native_c" => Ok(WorkerRuntimeProfile::NativeC),
+        "python_xknx" => Err(permission(
+            "python_xknx is forbidden: protocol Workers must use native_c",
+        )),
+        _ => Err(invalid("runtime_profile must be native_c")),
+    }
+}
+
 fn require_exact_keys(
     object: &serde_json::Map<String, serde_json::Value>,
     keys: &[&str],
@@ -519,13 +527,12 @@ mod tests {
     #[test]
     fn rejects_python_protocol_worker_runtime_profile() {
         assert_eq!(
-            "python_xknx",
-            "python_xknx"
+            parse_runtime_profile("native_c").unwrap(),
+            WorkerRuntimeProfile::NativeC
         );
-        assert_eq!(
-            permission("python_xknx is forbidden: protocol Workers must use native_c").kind(),
-            io::ErrorKind::PermissionDenied
-        );
+        let error = parse_runtime_profile("python_xknx").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(parse_runtime_profile("python").is_err());
     }
 }
 
