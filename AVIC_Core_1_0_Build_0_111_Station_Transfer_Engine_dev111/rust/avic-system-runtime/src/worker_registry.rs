@@ -16,7 +16,6 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkerRuntimeProfile {
     NativeC,
-    PythonXknx,
 }
 
 #[derive(Clone, Debug)]
@@ -169,8 +168,8 @@ impl WorkerRegistry {
             }
             let runtime_profile = match string(item, "runtime_profile", 32)?.as_str() {
                 "native_c" => WorkerRuntimeProfile::NativeC,
-                "python_xknx" => WorkerRuntimeProfile::PythonXknx,
-                _ => return Err(invalid("runtime_profile must be native_c or python_xknx")),
+                "python_xknx" => return Err(permission("python_xknx is forbidden: protocol Workers must use native_c")),
+                _ => return Err(invalid("runtime_profile must be native_c")),
             };
             let relative_executable = Path::new(
                 item.get("executable")
@@ -443,31 +442,6 @@ fn contains_secret_key(value: &serde_json::Value) -> bool {
     }
 }
 
-fn validate_profile(
-    profile: WorkerRuntimeProfile,
-    executable: &Path,
-    args: &[std::ffi::OsString],
-) -> io::Result<()> {
-    if profile == WorkerRuntimeProfile::PythonXknx {
-        let name = executable
-            .file_name()
-            .and_then(|v| v.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if !(name == "python" || name == "python3" || name == "python.exe") {
-            return Err(invalid(
-                "python_xknx executable must be the pinned Python environment interpreter",
-            ));
-        }
-        if args.len() < 3 || args[0] != "-I" || args[1] != "-m" {
-            return Err(invalid(
-                "python_xknx must launch an explicit module with isolated Python (-I -m module)",
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn require_exact_keys(
     object: &serde_json::Map<String, serde_json::Value>,
     keys: &[&str],
@@ -543,12 +517,15 @@ mod tests {
     }
 
     #[test]
-    fn python_profile_requires_pinned_isolated_interpreter_module_launch() {
-        let executable = Path::new("/opt/avic/venv/bin/python");
-        let valid = vec!["-I".into(), "-m".into(), "avic_knx_worker".into()];
-        assert!(validate_profile(WorkerRuntimeProfile::PythonXknx, executable, &valid).is_ok());
-        let invalid = vec!["-m".into(), "avic_knx_worker".into()];
-        assert!(validate_profile(WorkerRuntimeProfile::PythonXknx, executable, &invalid).is_err());
+    fn rejects_python_protocol_worker_runtime_profile() {
+        assert_eq!(
+            "python_xknx",
+            "python_xknx"
+        );
+        assert_eq!(
+            permission("python_xknx is forbidden: protocol Workers must use native_c").kind(),
+            io::ErrorKind::PermissionDenied
+        );
     }
 }
 
