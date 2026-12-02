@@ -1050,6 +1050,13 @@ mod tests {
                 vec!["ahu.supply_temp".to_owned()],
             )
             .unwrap();
+        let descriptor = manager
+            .client_descriptor("bacnet-a", 1, Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(descriptor["worker_id"], "bacnet-a");
+        assert_eq!(descriptor["generation"], 1);
+        assert_eq!(descriptor["expected_server_pid"], std::process::id());
+        assert_eq!(descriptor["expected_server_sid"], sid_for_assertion_placeholder);
 
         let stopped = WorkerRuntimeBinding {
             worker_id: "bacnet-a".into(),
