@@ -10,7 +10,8 @@ PR: #124 (Draft)
 - Причина: C Worker использует Winsock `select/recv` в TCP MEI receive path.
 - На точном HEAD `de566e7385ee89b66d115c2ed580f62e1b40a0dc` Linux C libmodbus Worker job прошёл: **14 passed, 1 skipped**.
 - Включённый suite покрывает Modbus TCP, RTU Linux PTY round-trip с CRC16, два Unit ID на одной serial session, allowlist и negative configuration cases.
-- Windows UCRT64 и ASan/UBSan/LeakSanitizer для этого HEAD на момент записи ещё не завершили проверку. На более новом HEAD `adfb05287e64f6b2669e6c086c56e26eab4eb9d9` полная матрица ожидает повторного завершения.
+- Тот же suite прошёл под ASan/UBSan/LeakSanitizer: **14 passed, 1 skipped**, `detect_leaks=1`, без sanitizer failure.
+- Windows UCRT64 job для этого HEAD оставался в очереди; точный результат ещё не подтверждён.
 
 ## DEV373 — отдельный BACnet/IP C Worker CI
 
