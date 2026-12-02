@@ -191,6 +191,27 @@ jobs:
               print("Host instance table module is not exported")
               sys.exit(1)
 
+          serial_lease_path = runtime_src / "serial_lease.rs"
+          if not serial_lease_path.is_file():
+              print("DEV409 OS-handle Serial Lease foundation is missing")
+              sys.exit(1)
+          serial_lease = serial_lease_path.read_text(encoding="utf-8")
+          for marker in [
+              "pub struct SerialLease",
+              "pub fn acquire(owner_id: &str, endpoint: &str)",
+              "libc::TIOCEXCL",
+              "libc::O_NOFOLLOW",
+              ".share_mode(0)",
+              "normalizes_com_aliases_to_one_device_key",
+              "rejects_regular_files_as_serial_endpoints",
+          ]:
+              if marker not in serial_lease:
+                  print(f"DEV409 Serial Lease OS-handle foundation is missing required marker: {marker}")
+                  sys.exit(1)
+          if "pub mod serial_lease;" not in driver_instance_lib:
+              print("Serial Lease module is not exported by avic-system-runtime")
+              sys.exit(1)
+
           for marker in [
               "SPECIFIED / DESCRIPTOR PARSER + TRUSTED PROFILE REGISTRY IMPLEMENTED / DYNAMIC HOST REGISTRATION NOT IMPLEMENTED",
               "DEV404 — Immutable Worker Profile в service-pinned registry",
