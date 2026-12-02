@@ -180,6 +180,8 @@ jobs:
               "instance_table: &mut HostInstanceTable",
               "generation_ledger: &mut Option<HostGenerationLedger>",
               "request.dispatch_with_instance_state(",
+              "ledger_poisoned",
+              "Host generation ledger is poisoned; entering fail-closed shutdown",
           ]:
               if marker not in host_control_runtime:
                   print(f"DEV408 owner-thread durable registration path is missing: {marker}")
