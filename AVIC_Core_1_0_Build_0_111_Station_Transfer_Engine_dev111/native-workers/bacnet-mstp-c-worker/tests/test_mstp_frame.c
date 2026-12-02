@@ -122,15 +122,19 @@ int main(void)
             avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
             AVIC_MSTP_FRAME_INVALID_LENGTH)) return 1;
     frame.data_length = (uint16_t)sizeof(apdu);
+    if (!expect_status("encode_for_buffer_limits",
+            avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
+            AVIC_MSTP_FRAME_OK)) return 1;
+    const size_t valid_wire_length = wire_length;
     if (!expect_status("reject_small_output",
             avic_mstp_frame_encode(&frame, wire, 8u, &wire_length),
             AVIC_MSTP_FRAME_BUFFER_TOO_SMALL)) return 1;
     if (!expect_status("reject_small_decode_storage",
-            avic_mstp_frame_decode(wire, wire_length, &decoded,
+            avic_mstp_frame_decode(wire, valid_wire_length, &decoded,
                                    decoded_data, 1u),
             AVIC_MSTP_FRAME_BUFFER_TOO_SMALL)) return 1;
     if (!expect_status("reject_trailing_bytes",
-            avic_mstp_frame_decode(wire, wire_length + 1u, &decoded,
+            avic_mstp_frame_decode(wire, valid_wire_length + 1u, &decoded,
                                    decoded_data, sizeof(decoded_data)),
             AVIC_MSTP_FRAME_INVALID_LENGTH)) return 1;
     if (!expect_status("reject_null_frame",
