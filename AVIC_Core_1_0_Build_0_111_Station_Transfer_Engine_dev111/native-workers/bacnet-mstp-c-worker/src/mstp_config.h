@@ -22,6 +22,7 @@ typedef struct avic_mstp_config {
     uint32_t baud_rate;
     avic_mstp_node_role node_role;
     uint8_t station_mac;
+    uint8_t remote_station_mac;
     uint8_t max_master;
     uint8_t max_info_frames;
     uint8_t data_bits;
@@ -41,6 +42,7 @@ typedef enum avic_mstp_config_status {
     AVIC_MSTP_CONFIG_INVALID_NODE_ROLE,
     AVIC_MSTP_CONFIG_INVALID_MAX_MASTER,
     AVIC_MSTP_CONFIG_STATION_ABOVE_MAX_MASTER,
+    AVIC_MSTP_CONFIG_REMOTE_ABOVE_MAX_MASTER,
     AVIC_MSTP_CONFIG_INVALID_MAX_INFO_FRAMES,
     AVIC_MSTP_CONFIG_INVALID_DATA_BITS,
     AVIC_MSTP_CONFIG_INVALID_STOP_BITS,
