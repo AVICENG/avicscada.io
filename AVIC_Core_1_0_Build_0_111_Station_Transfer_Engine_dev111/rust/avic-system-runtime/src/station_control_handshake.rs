@@ -423,7 +423,7 @@ impl ProvisionedStationControlCredentialProvider {
     /// the Station/Artifact identity, advance Generation strictly, and be
     /// admitted under the currently live Supervisor Epoch. No partial key
     /// insertion/removal is observable by concurrent resolves.
-    pub fn replace_all(
+    pub(crate) fn replace_all(
         &self,
         provisions: Vec<ProvisionedStationControlCredential>,
         expected_supervisor_epoch: u64,
@@ -562,7 +562,7 @@ impl StationControlAdmission {
     /// trusted bootstrap challenge has been consumed. The caller must consume
     /// the matching one-shot ticket before calling this method. Generic
     /// test/custom providers cannot be mutated through this operation.
-    pub fn replace_provisioned_credentials(
+    pub(crate) fn replace_provisioned_credentials(
         &self,
         provisions: Vec<ProvisionedStationControlCredential>,
         expected_supervisor_epoch: u64,
