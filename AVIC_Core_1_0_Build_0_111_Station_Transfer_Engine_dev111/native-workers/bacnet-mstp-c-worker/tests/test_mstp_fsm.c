@@ -42,7 +42,7 @@ int main(void) {
     if (!ck("sole_master_send",step(&f,&i,AVIC_MSTP_FSM_ACTION_SEND_QUEUED_FRAME,AVIC_MSTP_MAC_WAIT_FOR_REPLY))) return 1;
     i=blank(); i.silence_ms=255;
     if (!ck("reply_timeout",step(&f,&i,AVIC_MSTP_FSM_ACTION_REQUEST_FAILED,AVIC_MSTP_MAC_DONE_WITH_TOKEN))) return 1;
-    if (!ck("null_rejected",!avic_mstp_fsm_step(NULL,&i,NULL))) return 1;
+    i=blank(); i.received_valid_frame=true; i.destination_address=255; i.frame_type=AVIC_MSTP_FSM_DATA_EXPECTING_REPLY;\n    if (!ck("broadcast_der_delivered_without_reply_state",step(&f,&i,AVIC_MSTP_FSM_ACTION_DELIVER_FRAME,AVIC_MSTP_MAC_IDLE))) return 1;\n    if (!ck("null_rejected",!avic_mstp_fsm_step(NULL,&i,NULL))) return 1;
     puts("bacnet_mstp_fsm_tests=passed");
     return 0;
 }

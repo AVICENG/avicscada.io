@@ -15,8 +15,8 @@ avic_mstp_mac_status avic_mstp_mac_timing_init(
         return AVIC_MSTP_MAC_INVALID_MAX_MASTER;
     if (max_info_frames == 0u || max_info_frames > 255u)
         return AVIC_MSTP_MAC_INVALID_MAX_INFO_FRAMES;
-    /* BACnet permits Tusage_timeout in the inclusive range 20..100 ms. */
-    if (usage_timeout_ms < 20u || usage_timeout_ms > 100u)
+    /* BACnet permits Tusage_timeout in the inclusive range 20..35 ms. */
+    if (usage_timeout_ms < 20u || usage_timeout_ms > 35u)
         return AVIC_MSTP_MAC_INVALID_USAGE_TIMEOUT;
 
     timing->station_address = (uint8_t)station_address;

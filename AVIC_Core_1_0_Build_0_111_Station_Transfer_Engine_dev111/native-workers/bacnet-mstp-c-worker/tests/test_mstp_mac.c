@@ -50,13 +50,13 @@ int main(void)
         avic_mstp_mac_timing_init(&timing, 1u, 127u, 1u, 20u) ==
             AVIC_MSTP_MAC_OK)) return 1;
     if (!check("usage_timeout_upper_boundary",
-        avic_mstp_mac_timing_init(&timing, 1u, 127u, 1u, 100u) ==
+        avic_mstp_mac_timing_init(&timing, 1u, 127u, 1u, 35u) ==
             AVIC_MSTP_MAC_OK)) return 1;
     if (!check("usage_timeout_below_range_rejected",
         avic_mstp_mac_timing_init(&timing, 1u, 127u, 1u, 19u) ==
             AVIC_MSTP_MAC_INVALID_USAGE_TIMEOUT)) return 1;
     if (!check("usage_timeout_above_range_rejected",
-        avic_mstp_mac_timing_init(&timing, 1u, 127u, 1u, 101u) ==
+        avic_mstp_mac_timing_init(&timing, 1u, 127u, 1u, 36u) ==
             AVIC_MSTP_MAC_INVALID_USAGE_TIMEOUT)) return 1;
     if (!check("null_profile_rejected",
         avic_mstp_mac_timing_init(NULL, 1u, 127u, 1u, 20u) ==
