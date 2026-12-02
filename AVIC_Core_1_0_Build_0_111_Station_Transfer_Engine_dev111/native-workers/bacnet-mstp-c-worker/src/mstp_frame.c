@@ -115,7 +115,12 @@ avic_mstp_frame_status avic_mstp_frame_decode(
     }
     size_t expected = AVIC_MSTP_HEADER_LENGTH + length + (length > 0u ? 2u : 0u);
     if (input_length < expected) return AVIC_MSTP_FRAME_TRUNCATED;
-    if (input_length != expected) return AVIC_MSTP_FRAME_INVALID_LENGTH;
+    /* BACnet MS/TP permits at most one 0xFF pad octet after a complete frame. */
+    if (input_length == expected + 1u) {
+        if (input[expected] != 0xFFu) return AVIC_MSTP_FRAME_INVALID_LENGTH;
+    } else if (input_length != expected) {
+        return AVIC_MSTP_FRAME_INVALID_LENGTH;
+    }
     if (length > 0u) {
         if (!data_storage || data_capacity < length) return AVIC_MSTP_FRAME_BUFFER_TOO_SMALL;
         uint16_t received = (uint16_t)input[AVIC_MSTP_HEADER_LENGTH + length] |
