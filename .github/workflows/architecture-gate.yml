@@ -932,6 +932,24 @@ jobs:
               if marker not in bacnet_main_text:
                   print(f"BACnet/IP C Worker strict ReadProperty schema is missing: {marker}")
                   sys.exit(1)
+          for marker in ("expected_object_type", "expected_object_instance", "expected_property_id", "expected_array_index", "avic_bacnet_read_ack_matches(", "!src"):
+              if marker not in bacnet_main_text:
+                  print(f"BACnet/IP ReadProperty ACK correlation guard is missing: {marker}")
+                  sys.exit(1)
+          bacnet_codec_test = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/tests/test_value_codec.c")
+          bacnet_codec_header = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/src/value_codec.h")
+          if not bacnet_codec_test.is_file() or not bacnet_codec_header.is_file():
+              print("BACnet/IP ACK correlation helper/unit test is missing")
+              sys.exit(1)
+          bacnet_codec_test_text = bacnet_codec_test.read_text(encoding="utf-8", errors="replace")
+          bacnet_codec_header_text = bacnet_codec_header.read_text(encoding="utf-8", errors="replace")
+          for marker in ("avic_bacnet_read_ack_matches(", "ack_exact_tuple", "ack_wrong_object_type", "ack_wrong_object_instance", "ack_wrong_property", "ack_wrong_array_index"):
+              if marker not in bacnet_codec_test_text:
+                  print(f"BACnet/IP ACK correlation unit test is missing: {marker}")
+                  sys.exit(1)
+          if "avic_bacnet_read_ack_matches(" not in bacnet_codec_header_text:
+              print("BACnet/IP ACK correlation helper declaration is missing")
+              sys.exit(1)
           for marker in ("discovery_i_am_handler(", "Send_WhoIs(", "bacnet_iam_request_decode(", "valid_bacnet_discover_keys(", "do_discover(", "device_instance < discovery_low", "src->len > MAX_MAC_LEN"):
               if marker not in bacnet_main_text:
                   print(f"BACnet/IP C Worker Who-Is/I-Am discovery is missing: {marker}")
