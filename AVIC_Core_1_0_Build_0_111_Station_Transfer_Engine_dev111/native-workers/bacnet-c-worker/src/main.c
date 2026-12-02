@@ -279,7 +279,7 @@ static int parse_ipv4(const char *s,unsigned port,BACNET_ADDRESS *a) {
 }
 static void ack_handler(uint8_t *bytes,uint16_t len,BACNET_ADDRESS *src,BACNET_CONFIRMED_SERVICE_ACK_DATA *meta) {
     BACNET_READ_PROPERTY_DATA d={0};
-    if(!meta || !address_match(&read_target,src) || meta->invoke_id!=read_invoke_id)return;
+    if(!meta || !src || !address_match(&read_target,src) || meta->invoke_id!=read_invoke_id)return;
     int n=rp_ack_decode_service_request(bytes,len,&d);
     if(n<0 || !avic_bacnet_read_ack_matches(
            expected_object_type, expected_object_instance, expected_property_id, expected_array_index,
@@ -290,13 +290,13 @@ static void ack_handler(uint8_t *bytes,uint16_t len,BACNET_ADDRESS *src,BACNET_C
     read_data_length=(unsigned)d.application_data_len;read_state=1;
 }
 static void error_handler(BACNET_ADDRESS *src,uint8_t invoke,BACNET_ERROR_CLASS c,BACNET_ERROR_CODE e) {
-    if(address_match(&read_target,src)&&invoke==read_invoke_id){read_error_class=(unsigned)c;read_error_code=(unsigned)e;read_state=-2;}
+    if(src && address_match(&read_target,src)&&invoke==read_invoke_id){read_error_class=(unsigned)c;read_error_code=(unsigned)e;read_state=-2;}
 }
 static void abort_handler(BACNET_ADDRESS *src,uint8_t invoke,uint8_t reason,bool server) {
-    (void)server;if(address_match(&read_target,src)&&invoke==read_invoke_id){read_abort_reason=reason;read_state=-3;}
+    (void)server;if(src && address_match(&read_target,src)&&invoke==read_invoke_id){read_abort_reason=reason;read_state=-3;}
 }
 static void reject_handler(BACNET_ADDRESS *src,uint8_t invoke,uint8_t reason) {
-    if(address_match(&read_target,src)&&invoke==read_invoke_id){read_reject_reason=reason;read_state=-4;}
+    if(src && address_match(&read_target,src)&&invoke==read_invoke_id){read_reject_reason=reason;read_state=-4;}
 }
 static int start_stack(worker_t *w) {
     char port[16]; snprintf(port,sizeof(port),"%u",w->local_port);
