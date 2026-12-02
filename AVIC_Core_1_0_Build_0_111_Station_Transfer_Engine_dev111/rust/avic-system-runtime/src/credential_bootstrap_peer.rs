@@ -1,8 +1,8 @@
 //! Linux OS peer attestation primitives for the protected credential bootstrap.
 //!
-//! This module does not read protocol payloads or provision credentials. Call
-//! `attest_unix_peer` immediately after accept and before any read. The caller
-//! must still enforce the bootstrap framing/deadline and atomic provision path.
+//! This module authenticates the exact Linux UDS peer before payload reads,
+//! then executes the bounded challenge/decode/atomic-admission bootstrap flow
+//! under one absolute deadline. It does not decrypt SecretStore material.
 
 #![cfg(target_os = "linux")]
 
@@ -21,6 +21,9 @@ use std::path::{Component, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
+
+const MAX_BOOTSTRAP_CONNECTIONS: usize = 4;
+const MAX_REJECTED_BOOTSTRAP_PEERS: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LinuxPeerIdentity {
@@ -587,6 +590,7 @@ impl LinuxCredentialBootstrapListener {
         &self,
         deadline: Instant,
     ) -> io::Result<(UnixStream, LinuxPeerIdentity)> {
+        let mut rejected_peers = 0usize;
         loop {
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
@@ -610,6 +614,13 @@ impl LinuxCredentialBootstrapListener {
                             // Reject this peer without reading any bytes and
                             // continue until the absolute accept deadline.
                             drop(stream);
+                            rejected_peers += 1;
+                            if rejected_peers >= MAX_REJECTED_BOOTSTRAP_PEERS {
+                                return Err(io::Error::new(
+                                    io::ErrorKind::PermissionDenied,
+                                    "credential bootstrap rejected-peer budget exhausted",
+                                ));
+                            }
                             continue;
                         }
                         Err(error) => return Err(error),
