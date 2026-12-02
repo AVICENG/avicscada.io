@@ -63,9 +63,12 @@ typedef struct {
 static discovery_entry_t discovery_entries[BACNET_DISCOVERY_MAX];
 static unsigned discovery_count;
 static unsigned discovery_limit;
+static uint32_t discovery_low, discovery_high;
 static int discovery_overflow;
 
 static int same_bacnet_source(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b) {
+    if (!a || !b || a->len > MAX_MAC_LEN || b->len > MAX_MAC_LEN ||
+        a->mac_len > MAX_MAC_LEN || b->mac_len > MAX_MAC_LEN) return 0;
     return a->net == b->net && a->len == b->len &&
         a->mac_len == b->mac_len &&
         memcmp(a->adr, b->adr, a->len) == 0 &&
@@ -80,7 +83,9 @@ static void discovery_i_am_handler(uint8_t *service_request, uint16_t service_le
     uint16_t vendor_id = 0;
     if (!src || bacnet_iam_request_decode(service_request, service_len,
             &device_instance, &max_apdu, &segmentation, &vendor_id) <= 0 ||
-        device_instance > BACNET_MAX_INSTANCE) return;
+        device_instance > BACNET_MAX_INSTANCE ||
+        device_instance < discovery_low || device_instance > discovery_high ||
+        src->len > MAX_MAC_LEN || src->mac_len > MAX_MAC_LEN) return;
 
     for (unsigned i = 0; i < discovery_count; ++i) {
         discovery_entry_t *entry = &discovery_entries[i];
@@ -337,6 +342,8 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
     memset(discovery_entries, 0, sizeof(discovery_entries));
     discovery_count = 0;
     discovery_limit = (unsigned)maximum;
+    discovery_low = (uint32_t)low;
+    discovery_high = (uint32_t)high;
     discovery_overflow = 0;
     Send_WhoIs((int32_t)low, (int32_t)high);
 
