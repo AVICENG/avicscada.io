@@ -27,7 +27,7 @@ pub struct BootstrapExpectedScope {
 }
 
 impl BootstrapExpectedScope {
-    fn validate(&self) -> io::Result<()> {
+    pub fn validate(&self) -> io::Result<()> {
         for value in [&self.station_id, &self.artifact_id] {
             if value.trim().is_empty()
                 || value.len() > MAX_BOOTSTRAP_TEXT_BYTES
