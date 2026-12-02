@@ -643,11 +643,23 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
             "configured", worker->configured, "tunneling_supported", 1,
             "mode", worker->mode[0] == 0 ? "unconfigured" : worker->mode);
     } else if (strcmp(kind, "stop") == 0) {
-        stop_socket(worker); reply_kind = "status";
-        reply_payload = json_pack("{s:s}", "state", "STOPPED");
+        json_t *stop_version = json_object_get(payload, "stop_version");
+        const char *attempt_id = strval(payload, "lifecycle_attempt_id");
+        if (json_object_size(payload) != 2 || !json_is_integer(stop_version) ||
+            json_integer_value(stop_version) != 1 || !valid_uuid(attempt_id)) {
+            reply_payload = error_payload("INVALID_STOP",
+                "STOP requires exactly stop_version=1 and a UUID lifecycle_attempt_id");
+        } else {
+            stop_socket(worker);
+            *exit_after = 1;
+            reply_kind = "stop_ack";
+            reply_payload = json_pack("{s:i,s:s}", "stop_version", 1,
+                "lifecycle_attempt_id", attempt_id);
+        }
     } else if (strcmp(kind, "shutdown") == 0) {
         stop_socket(worker); *exit_after = 1; reply_kind = "status";
-        reply_payload = json_pack("{s:s,s:b}", "state", "STOPPED", "shutdown", 1);    } else if (strcmp(kind, "write") == 0 || strcmp(kind, "write_group") == 0) {
+        reply_payload = json_pack("{s:s,s:b}", "state", "STOPPED", "shutdown", 1);
+    } else if (strcmp(kind, "write") == 0 || strcmp(kind, "write_group") == 0) {
         reply_payload = error_payload("COMMAND_PATH_NOT_CONNECTED",
             "KNX writes remain disabled until Station Runtime Command Engine IPC is integrated");
     } else {
@@ -679,7 +691,16 @@ int main(int argc, char **argv)
         int exit_after = 0; int ok = process(&worker, request, &exit_after);
         json_decref(request);
         if (!ok) { stop_socket(&worker); return 3; }
-        if (exit_after) break;
+        if (exit_after) {
+            /* STOP ACK is not process exit: wait for Supervisor to close stdin.
+             * Any post-STOP frame is a protocol violation. */
+            int trailing = fgetc(stdin);
+            if (trailing != EOF || ferror(stdin)) {
+                stop_socket(&worker);
+                return 3;
+            }
+            break;
+        }
     }
     stop_socket(&worker);
 #ifdef _WIN32
