@@ -902,9 +902,13 @@ jobs:
               if marker not in mstp_cmake:
                   print(f"BACnet MS/TP frame codec CMake integration is missing: {marker}")
                   sys.exit(1)
-          for marker in ["AVIC_MSTP_MAX_DATA_LENGTH", "AVIC_MSTP_FRAME_DATA_EXPECTING_REPLY", "header_crc(", "data_crc(", "avic_mstp_frame_encode(", "avic_mstp_frame_decode(", "AVIC_MSTP_FRAME_BAD_HEADER_CRC", "AVIC_MSTP_FRAME_BAD_DATA_CRC"]:
-              if marker not in mstp_frame_source or marker not in mstp_frame_header:
-                  print(f"BACnet MS/TP bounded frame codec is missing: {marker}")
+          for marker in ["AVIC_MSTP_MAX_DATA_LENGTH", "AVIC_MSTP_FRAME_DATA_EXPECTING_REPLY", "AVIC_MSTP_FRAME_BAD_HEADER_CRC", "AVIC_MSTP_FRAME_BAD_DATA_CRC", "avic_mstp_frame_encode(", "avic_mstp_frame_decode("]:
+              if marker not in mstp_frame_header:
+                  print(f"BACnet MS/TP frame codec public contract is missing: {marker}")
+                  sys.exit(1)
+          for marker in ["header_crc(", "data_crc(", "avic_mstp_frame_encode(", "avic_mstp_frame_decode(", "AVIC_MSTP_FRAME_BAD_HEADER_CRC", "AVIC_MSTP_FRAME_BAD_DATA_CRC", "input[expected] != 0xFFu"]:
+              if marker not in mstp_frame_source:
+                  print(f"BACnet MS/TP bounded frame codec implementation is missing: {marker}")
                   sys.exit(1)
           for marker in ["encode_data_frame", "decode_data_frame", "reject_bad_header_crc", "reject_bad_data_crc", "reject_truncated", "reject_oversized_data", "reject_small_output", "accept_single_ff_padding", "reject_non_ff_trailing_byte"]:
               if marker not in mstp_frame_tests:
