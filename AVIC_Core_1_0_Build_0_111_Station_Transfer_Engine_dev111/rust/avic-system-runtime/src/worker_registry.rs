@@ -56,7 +56,64 @@ pub struct WorkerRegistry {
     profiles: BTreeMap<String, WorkerProfile>,
 }
 
+/// A Host-prepared dynamic instance. Artifact generation is kept separate
+/// from the process generation allocated later by WorkerSupervisor::start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreparedWorkerInstance {
+    pub profile_id: String,
+    pub driver_instance_id: String,
+    pub artifact_generation: u64,
+    pub spec: WorkerSpec,
+}
+
 impl WorkerRegistry {
+    /// Resolve a descriptor through a trusted immutable profile and derive all
+    /// process identity/scope fields locally. No caller-supplied launch fields
+    /// are accepted. Runtime generation remains exclusively Supervisor-owned.
+    pub fn prepare_instance(
+        &self,
+        descriptor: &DriverInstanceDescriptor,
+    ) -> io::Result<PreparedWorkerInstance> {
+        let profile = self.profiles.get(&descriptor.profile_id)
+            .ok_or_else(|| permission("DriverInstance references an unregistered WorkerProfile"))?;
+        profile.validate_instance(descriptor)?;
+        let template = self.workers.get(&profile.template_worker_id)
+            .ok_or_else(|| invalid("trusted WorkerProfile template disappeared"))?;
+        if template.runtime_profile != WorkerRuntimeProfile::NativeC
+            || template.spec.expected_identity.driver_id != profile.driver_id
+        {
+            return Err(permission("WorkerProfile template trust binding changed"));
+        }
+
+        let worker_id = instance_worker_uuid(
+            &descriptor.installation_id,
+            &descriptor.project_id,
+            &descriptor.station_id,
+            &descriptor.driver_instance_id,
+            descriptor.generation,
+        );
+        let mut spec = template.spec.clone();
+        spec.id = worker_id.clone();
+        spec.expected_scope.installation_id = descriptor.installation_id.clone();
+        spec.expected_scope.project_id = descriptor.project_id.clone();
+        spec.expected_scope.station_id = descriptor.station_id.clone();
+        spec.expected_scope.driver_instance_id = descriptor.driver_instance_id.clone();
+        spec.expected_scope.worker_id = worker_id.clone();
+        spec.expected_identity.worker_id = worker_id;
+        spec.initial_config = Some(descriptor.config.clone());
+
+        spec.expected_scope.validate().map_err(invalid)?;
+        spec.expected_identity.validate()
+            .map_err(|error| invalid(format!("derived WorkerIdentity is invalid: {error:?}")))?;
+
+        Ok(PreparedWorkerInstance {
+            profile_id: profile.profile_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(),
+            artifact_generation: descriptor.generation,
+            spec,
+        })
+    }
+
     pub fn empty() -> Self {
         Self::default()
     }
@@ -485,6 +542,28 @@ impl WorkerRegistry {
     }
 }
 
+fn instance_worker_uuid(
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    artifact_generation: u64,
+) -> String {
+    let seed = format!(
+        "avic-driver-instance-v1\\0{installation_id}\\0{project_id}\\0{station_id}\\0{driver_instance_id}\\0{artifact_generation}"
+    );
+    let digest = Sha256::digest(seed.as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x50;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    )
+}
+
 fn normalize_security_key(value: &str) -> String {
     value
         .chars()
@@ -896,6 +975,79 @@ mod registry_load_tests {
         fs::write(&config_path, &bytes).unwrap();
         let digest = format!("{:x}", Sha256::digest(bytes));
         assert!(WorkerRegistry::load(&config_path, &digest).is_err());
+        cleanup_fixture(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prepares_dynamic_worker_from_trusted_template_and_separates_generations() {
+        let (directory, digest, config_path) = fixture_with_profiles();
+        let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
+        let descriptor = DriverInstanceDescriptor::parse(&serde_json::json!({
+            "profile_id": "modbus-tcp-v1",
+            "installation_id": "install-2",
+            "project_id": "project-2",
+            "station_id": "station-2",
+            "driver_instance_id": "dynamic-tcp-7",
+            "generation": 44,
+            "config_schema_version": 1,
+            "config": {
+                "endpoint": "10.10.10.2:502",
+                "baud_rate": 19200,
+                "parity": "even"
+            }
+        })).unwrap();
+
+        let prepared = registry.prepare_instance(&descriptor).unwrap();
+        let template = registry.get("logical-worker-1").unwrap();
+        assert_eq!(prepared.profile_id, "modbus-tcp-v1");
+        assert_eq!(prepared.driver_instance_id, "dynamic-tcp-7");
+        assert_eq!(prepared.artifact_generation, 44);
+        assert_ne!(prepared.spec.id, template.spec.id);
+        assert_eq!(prepared.spec.executable, template.spec.executable);
+        assert_eq!(prepared.spec.expected_executable_sha256, template.spec.expected_executable_sha256);
+        assert_eq!(prepared.spec.args, template.spec.args);
+        assert_eq!(prepared.spec.restart, template.spec.restart);
+        assert_eq!(prepared.spec.expected_scope.installation_id, "install-2");
+        assert_eq!(prepared.spec.expected_scope.project_id, "project-2");
+        assert_eq!(prepared.spec.expected_scope.station_id, "station-2");
+        assert_eq!(prepared.spec.expected_scope.driver_instance_id, "dynamic-tcp-7");
+        assert_eq!(prepared.spec.expected_scope.worker_id, prepared.spec.id);
+        assert_eq!(prepared.spec.expected_identity.worker_id, prepared.spec.id);
+        assert_eq!(prepared.spec.initial_config.as_ref().unwrap()["endpoint"], "10.10.10.2:502");
+
+        let repeated = registry.prepare_instance(&descriptor).unwrap();
+        assert_eq!(prepared.spec.id, repeated.spec.id);
+        let mut next = descriptor.clone();
+        next.generation += 1;
+        let next = registry.prepare_instance(&next).unwrap();
+        assert_ne!(prepared.spec.id, next.spec.id);
+        cleanup_fixture(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_unregistered_profile_before_preparing_any_worker() {
+        let (directory, digest, config_path) = fixture_with_profiles();
+        let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
+        let descriptor = DriverInstanceDescriptor::parse(&serde_json::json!({
+            "profile_id": "untrusted-profile",
+            "installation_id": "install-1",
+            "project_id": "project-1",
+            "station_id": "station-1",
+            "driver_instance_id": "instance-1",
+            "generation": 1,
+            "config_schema_version": 1,
+            "config": {
+                "endpoint": "127.0.0.1:502",
+                "baud_rate": 19200,
+                "parity": "even"
+            }
+        })).unwrap();
+        assert_eq!(
+            registry.prepare_instance(&descriptor).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
         cleanup_fixture(&directory);
     }
 
