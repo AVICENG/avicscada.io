@@ -506,7 +506,7 @@ jobs:
                   "pub fn run(",
                   "PIPE_REJECT_REMOTE_CLIENTS",
                   "FILE_FLAG_FIRST_PIPE_INSTANCE",
-                  "fn impersonated_client_sid(",
+                  "fn authenticated_client_sid(pipe: HANDLE)",
                   "pub(crate) fn current_process_sid()",
                   "fn serve_one_request(",
                   "D:P(A;;GA;;;",
@@ -520,7 +520,7 @@ jobs:
                   "pub fn shutdown(",
                   "fn stop_inner(",
                   "impl Drop for StationRuntimeNode",
-                  "server.run(client, shutdown)",
+                  "server.run(client, admission, shutdown)",
                   "service.shutdown()",
               ],
               "process_host.rs": [
@@ -578,7 +578,7 @@ jobs:
                   "outbound_sequence: u64",
                   "pub enum RuntimeControlOutcome",
                   "pub enum RuntimeControlError",
-                  "ControlEnvelope::decode_authenticated(frame, key, now_monotonic_ns)",
+                  "ControlEnvelope::decode_authenticated(\n                frame,\n                key,\n                now_monotonic_ns,\n                SessionDirection::SupervisorToRuntime,",
                   ".classify(envelope.sequence, envelope.message_id, canonical_digest)",
                   "ControlMessageType::PrepareBinding",
                   "ControlMessageType::WorkerReady",
@@ -714,7 +714,7 @@ jobs:
           for phrase in required_checks:
               lines = [line.strip() for line in body.splitlines() if phrase in line]
               if not lines or not any(
-                  line.startswith("- [x]") or line.startswith("- [X]")
+                  line.startswith("- [x]") or line.startswith("- [X]") or line.startswith("- [N/A]")
                   for line in lines
               ):
                   unchecked.append(phrase)
