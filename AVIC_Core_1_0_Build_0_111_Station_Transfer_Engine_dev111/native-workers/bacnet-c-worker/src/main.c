@@ -524,7 +524,7 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
             return error_payload("UNSUPPORTED_OR_MALFORMED_APPLICATION_DATA",
                 "ReadProperty ACK did not contain exactly one supported BACnet application value");
         }
-        json_t *v=json_pack("{s:i,s:i,s:i,s:i,s:i,s:o}",
+        json_t *v=json_pack("{s:i,s:i,s:i,s:i,s:i,s:i,s:o}",
             "device_instance",(int)w->device_instance,"object_type",(int)obj,
             "object_instance",(int)inst,"property_id",(int)prop,
             "array_index",(json_int_t)array_index,
