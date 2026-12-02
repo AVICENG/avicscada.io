@@ -1142,7 +1142,7 @@ mod registry_load_tests {
         }))
         .unwrap();
 
-        let prepared = registry.prepare_instance(&descriptor).unwrap();
+        let mut prepared = registry.prepare_instance(&descriptor).unwrap();
         let template = registry.get("logical-worker-1").unwrap();
         assert_eq!(prepared.profile_id, "modbus-tcp-v1");
         assert_eq!(prepared.driver_instance_id, "dynamic-tcp-7");
@@ -1167,6 +1167,27 @@ mod registry_load_tests {
         assert_eq!(
             prepared.spec.initial_config.as_ref().unwrap()["endpoint"],
             "10.10.10.2:502"
+        );
+        let data_plane_descriptor = serde_json::json!({
+            "endpoint": "/run/avic/station/worker.sock",
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": prepared.spec.expected_scope.worker_id,
+            "generation": 12,
+        });
+        prepared
+            .inject_data_plane_descriptor(data_plane_descriptor)
+            .unwrap();
+        assert_eq!(
+            prepared.spec.initial_config.as_ref().unwrap()["data_plane"]["generation"],
+            12
+        );
+        assert_eq!(
+            prepared.spec.initial_config.as_ref().unwrap()["data_plane"]["worker_id"],
+            prepared.spec.expected_scope.worker_id
         );
 
         let repeated = registry.prepare_instance(&descriptor).unwrap();
