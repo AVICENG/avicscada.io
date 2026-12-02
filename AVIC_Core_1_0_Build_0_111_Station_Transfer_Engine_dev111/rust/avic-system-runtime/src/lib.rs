@@ -1567,9 +1567,10 @@ fn cleanup_until(
 }
 
 /// Retire a quarantined partial spawn only after leader reap and containment
-/// quiescence. On any uncertainty, intentionally retain the complete bundle:
-/// dropping it could close the Windows kill-on-close Job or lose process handles.
-fn cleanup_quarantined_spawn(mut quarantined: QuarantinedSpawn) {
+/// quiescence. Failure returns the complete owner to the caller for a later retry.
+fn cleanup_quarantined_spawn(
+    mut quarantined: QuarantinedSpawn,
+) -> Result<(), QuarantinedSpawn> {
     let deadline = Instant::now() + DEFAULT_STOP_REAP_TIMEOUT;
     let cleanup = cleanup_until(
         &mut quarantined.io.child,
@@ -1577,10 +1578,7 @@ fn cleanup_quarantined_spawn(mut quarantined: QuarantinedSpawn) {
         deadline,
     );
     if !matches!(cleanup, Ok(true)) {
-        // The Supervisor is being destroyed and has no later retry owner.
-        // Leak the ownership bundle rather than orphaning a possibly-live process.
-        std::mem::forget(quarantined);
-        return;
+        return Err(quarantined);
     }
 
     let SpawnedWorkerIo {
@@ -1600,6 +1598,7 @@ fn cleanup_quarantined_spawn(mut quarantined: QuarantinedSpawn) {
     let _ = writer.join();
     let _ = stdout_reader.join();
     let _ = stderr_drainer.join();
+    Ok(())
 }
 
 /// Deliver stdout frames without ever blocking the pipe-draining thread.
@@ -1807,6 +1806,46 @@ impl WorkerSupervisor {
 
     pub fn supervisor_epoch(&self) -> u32 {
         self.supervisor_epoch
+    }
+
+    /// Retry bounded cleanup for every retained partial spawn. Failed attempts
+    /// put the complete ownership bundle back into the same registry/Worker
+    /// record; Worker IDs remain reserved. A successfully cleaned restart
+    /// remains Quarantined until an explicit higher-level recovery decision.
+    pub fn retry_quarantined_spawns(&mut self) -> usize {
+        let mut cleaned = 0usize;
+
+        let initial_ids: Vec<String> = self.quarantined_spawns.keys().cloned().collect();
+        for id in initial_ids {
+            if let Some(quarantined) = self.quarantined_spawns.remove(&id) {
+                match cleanup_quarantined_spawn(quarantined) {
+                    Ok(()) => cleaned += 1,
+                    Err(quarantined) => {
+                        self.quarantined_spawns.insert(id, quarantined);
+                    }
+                }
+            }
+        }
+
+        let worker_ids: Vec<String> = self.workers.keys().cloned().collect();
+        for id in worker_ids {
+            let quarantined = self
+                .workers
+                .get_mut(&id)
+                .and_then(|worker| worker.quarantined_spawn.take());
+            if let Some(quarantined) = quarantined {
+                match cleanup_quarantined_spawn(quarantined) {
+                    Ok(()) => cleaned += 1,
+                    Err(quarantined) => {
+                        if let Some(worker) = self.workers.get_mut(&id) {
+                            worker.quarantined_spawn = Some(quarantined);
+                        }
+                    }
+                }
+            }
+        }
+
+        cleaned
     }
 
     pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
