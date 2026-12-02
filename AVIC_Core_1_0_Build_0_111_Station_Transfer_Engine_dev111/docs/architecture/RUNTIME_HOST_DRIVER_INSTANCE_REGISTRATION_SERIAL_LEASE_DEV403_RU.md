@@ -313,3 +313,16 @@ PR #124 остаётся Draft. Для HEAD `bd7f8574a2ecc544ba5b0a49eb7ca2be2b5
 **Границы DEV408:** endpoint только регистрирует и резервирует DriverInstance. Он не запускает Worker, не меняет lifecycle в обход Supervisor, не считает STOP ACK доказательством reap и не освобождает serial lease. Динамические start/stop и подтверждённые process lifecycle transitions остаются следующими отдельными воротами.
 
 **Статус DEV408:** IMPLEMENTED IN SOURCE / EXACT-HEAD CI PENDING / WINDOWS+LINUX TESTS PENDING / NOT ACCEPTED. PR #124 остаётся Draft.
+
+
+## DEV411 — Fail-closed контракт запуска зарегистрированного DriverInstance
+
+- Host Control v2 получил отдельную операцию `start_driver_instance`; запрос адресует только scope-ключ `installation_id/project_id/station_id/driver_instance_id`.
+- Parser требует ровно эти четыре поля, ограничивает длину и набор символов идентификаторов; caller не может передать executable, args, WorkerSpec, hash или runtime generation.
+- Операция намеренно завершается `driver_instance_start_requires_verified_process_lifecycle`: она пока **не вызывает spawn**, не переводит запись в `Active` и не назначает generation.
+- Это fail-closed reservation контракта, а не реализация dynamic start. Причина: текущие Supervisor APIs дают отдельные start/status/runtime-binding/process-identity/STOP/reap примитивы, но Host Control пока не связывает их в одну атомарную durable lifecycle transaction для DriverInstance.
+- Для включения запуска требуется owner-thread transaction: найти только durable `Prepared`; запустить trusted prepared spec; дождаться подтверждённого Worker READY; получить Supervisor-owned runtime generation + process identity; durable commit `Active` только после этих доказательств. Ошибка/timeout/частичный spawn — quarantine + bounded cleanup.
+- Для остановки: точный STOP v1 ACK сам по себе недостаточен; durable `Stopped` и освобождение ресурсов допускаются только после подтверждённого EOF, проверки process identity, OS exit и bounded reap. При недостатке доказательств — Quarantined.
+- Добавлен parser regression test на scope-only payload, запрет injected executable и запрет операции в Host Control v1.
+
+**Статус DEV411:** SPECIFIED / FAIL-CLOSED START OPERATION IMPLEMENTED / DYNAMIC START NOT IMPLEMENTED / EXACT-HEAD CI PENDING / NOT ACCEPTED. PR #124 остаётся Draft.
