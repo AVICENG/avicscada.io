@@ -938,7 +938,7 @@ jobs:
                   print(f"BACnet MS/TP config negative/positive test is missing: {marker}")
                   sys.exit(1)
           mstp_doc = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/C_ONLY_DRIVER_NEXT_WAVE_DEV353_RU.md").read_text(encoding="utf-8")
-          for marker in ["dlmstp_receive()", "jitter не более 5 ms", "process-terminating", "собственным контролируемым RS-485 adaptation layer", "GPL-2.0-or-later WITH GCC-exception-2.0", "license gate", "не включает upstream BACnet Stack"]:
+          for marker in ["dlmstp_receive()", "jitter не более 5 ms", "process-terminating", "собственным контролируемым RS-485 adaptation layer", "GPL-2.0-or-later WITH GCC-exception-2.0", "license gate", "не включает upstream BACnet Stack", "DEV416", "bounded MS/TP frame codec", "exit 78"]:
               if marker not in mstp_doc:
                   print(f"BACnet MS/TP upstream port audit is missing: {marker}")
                   sys.exit(1)
