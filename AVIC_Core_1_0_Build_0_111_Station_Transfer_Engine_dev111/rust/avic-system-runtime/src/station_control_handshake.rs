@@ -21,7 +21,7 @@ use crate::session_handshake::{
 use crate::station_control_service::StationRuntimeControlClient;
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use zeroize::Zeroize;
 
 /// Supervisor-side mutual-authenticated client for the Station Runtime Control endpoint.
@@ -585,9 +585,8 @@ impl StationControlAdmission {
         &self,
         challenges: &crate::credential_bootstrap_challenge::BootstrapChallengeManager,
         batch: crate::credential_bootstrap_protocol::DecodedCredentialBootstrapBatch,
-        now: Instant,
     ) -> io::Result<()> {
-        let batch = challenges.consume(batch, now)?;
+        let batch = challenges.consume(batch)?;
         self.replace_provisioned_credentials(batch.credentials, batch.supervisor_epoch)
     }
 
@@ -1139,7 +1138,6 @@ mod tests {
         )
         .unwrap();
         let challenges = crate::credential_bootstrap_challenge::BootstrapChallengeManager::new();
-        let now = Instant::now();
         let ticket = challenges
             .issue(
                 crate::credential_bootstrap_protocol::BootstrapExpectedScope {
@@ -1148,7 +1146,6 @@ mod tests {
                     generation: 4,
                     supervisor_epoch: 9,
                 },
-                now,
                 Duration::from_secs(5),
             )
             .unwrap();
@@ -1161,7 +1158,7 @@ mod tests {
         };
 
         admission
-            .apply_bootstrap_batch(&challenges, batch, now)
+            .apply_bootstrap_batch(&challenges, batch)
             .unwrap();
         let mut requested = context(9);
         requested.generation = 4;
