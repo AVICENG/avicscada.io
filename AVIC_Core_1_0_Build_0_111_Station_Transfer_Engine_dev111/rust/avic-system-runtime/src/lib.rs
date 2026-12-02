@@ -362,6 +362,7 @@ struct ManagedWorker {
     outbound_sequence: u64,
     outstanding_requests: BTreeMap<String, Instant>,
     initialize_correlation_id: Option<String>,
+    pending_stop_ack: Option<StopAckExpectation>,
     startup_phase: StartupPhase,
     startup_correlation_id: Option<String>,
     started: bool,
@@ -404,6 +405,7 @@ impl ManagedWorker {
             outbound_sequence: 0,
             outstanding_requests: BTreeMap::new(),
             initialize_correlation_id: None,
+            pending_stop_ack: None,
             startup_phase: if startup_enabled {
                 StartupPhase::NeedInitialize
             } else {
@@ -840,6 +842,7 @@ impl ManagedWorker {
         self.heartbeat_correlation_id = None;
         self.heartbeat_nonce = None;
         self.next_heartbeat_at = None;
+        self.pending_stop_ack = None;
         // Release manager-owned channels before waiting for any I/O thread.
         self.outbound.take();
         self.inbound.take();
@@ -1039,6 +1042,7 @@ impl ManagedWorker {
                 self.next_heartbeat_at = None;
                 self.last_heartbeat_ack_at = None;
                 self.initialize_correlation_id = None;
+                self.pending_stop_ack = None;
                 self.startup_phase = if self.spec.initial_config.is_some() {
                     StartupPhase::NeedInitialize
                 } else {
