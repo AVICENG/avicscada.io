@@ -1566,6 +1566,42 @@ fn cleanup_until(
     containment.wait_for_tree_exit_until(deadline)
 }
 
+/// Retire a quarantined partial spawn only after leader reap and containment
+/// quiescence. On any uncertainty, intentionally retain the complete bundle:
+/// dropping it could close the Windows kill-on-close Job or lose process handles.
+fn cleanup_quarantined_spawn(mut quarantined: QuarantinedSpawn) {
+    let deadline = Instant::now() + DEFAULT_STOP_REAP_TIMEOUT;
+    let cleanup = cleanup_until(
+        &mut quarantined.io.child,
+        &quarantined.io.containment,
+        deadline,
+    );
+    if !matches!(cleanup, Ok(true)) {
+        // The Supervisor is being destroyed and has no later retry owner.
+        // Leak the ownership bundle rather than orphaning a possibly-live process.
+        std::mem::forget(quarantined);
+        return;
+    }
+
+    let SpawnedWorkerIo {
+        child,
+        containment,
+        outbound,
+        writer,
+        stdout_reader,
+        stderr_drainer,
+        inbound,
+        ..
+    } = quarantined.io;
+    drop(outbound);
+    drop(inbound);
+    drop(child);
+    drop(containment);
+    let _ = writer.join();
+    let _ = stdout_reader.join();
+    let _ = stderr_drainer.join();
+}
+
 /// Deliver stdout frames without ever blocking the pipe-draining thread.
 /// A full queue is a worker fault: the caller will fence and terminate that
 /// worker tree instead of allowing unbounded buffering or pipe deadlock.
@@ -2703,7 +2739,13 @@ impl Default for WorkerSupervisor {
 impl Drop for WorkerSupervisor {
     fn drop(&mut self) {
         for worker in self.workers.values_mut() {
+            if let Some(quarantined) = worker.quarantined_spawn.take() {
+                cleanup_quarantined_spawn(quarantined);
+            }
             let _ = worker.stop();
+        }
+        for (_, quarantined) in std::mem::take(&mut self.quarantined_spawns) {
+            cleanup_quarantined_spawn(quarantined);
         }
     }
 }
