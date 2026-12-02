@@ -29,7 +29,7 @@ PR: #124 (Draft)
 - Linux PTY/simulator и sanitizer результаты записаны в DEV372–DEV382 log для конкретных SHA, но не являются hardware acceptance.
 
 Архитектурные разрывы:
-1. Worker использует собственный 4-byte length-prefixed JSON протокол поверх stdin/stdout (jansson), а не бинарный authenticated Worker Data Plane v1 (AVWK, 108-byte header) и не доказанную реализацию Host Control IPC v1.
+1. Worker использует собственный 4-byte length-prefixed JSON протокол поверх stdin/stdout (jansson). Это само по себе не является нарушением: утверждённый Host Control IPC v1 использует framed JSON. Но нужно доказать точное соответствие общей схеме avic.driver.ipc v1, включая READY/configure/start/heartbeat/STOP v1, строгую корреляцию, scope и fencing. Этот stdio control channel нельзя путать с отдельным бинарным Worker Data Plane v1 (AVWK, 108-byte header), который должен идти напрямую в Station Runtime.
 2. Флаги initialized/supervisor_handshake/configured/started и собственная request/response обработка не доказывают Supervisor ownership или STOP v1.
 3. RTU serial ownership в документации DEV249/250/251 обеспечивался Python SerialPortLease; это не эквивалент Rust Supervisor-owned serial lease и не может оставаться production authority.
 4. JSON/stdin/stdout не доказывает прямой bounded telemetry ingress в Station Runtime, durable receipt semantics или отсутствие промежуточного Python adapter.
@@ -45,7 +45,7 @@ PR: #124 (Draft)
 - исходник также использует 4-byte length-prefixed JSON over stdin/stdout, собственные handshake/config/start flags и JSON request/response.
 
 Разрывы:
-1. JSON stdio transport не является бинарным Data Plane v1 и не подтверждает authenticated IPC v1/STOP v1.
+1. JSON stdio control transport допустим только как точная реализация Host Control IPC v1; текущий код должен пройти контрактную проверку READY/configure/start/heartbeat/STOP v1, correlation, scope и fencing. Это не бинарный Data Plane v1.
 2. Нет подтверждённого Rust Supervisor lifecycle ownership и прямого Station Runtime ingress.
 3. ReadProperty ACK/Error — protocol-level result, не durable telemetry receipt и не physical readback.
 4. Discovery event stream, COV, segmentation, BBMD/Foreign Device и hardware acceptance открыты.
@@ -75,7 +75,7 @@ PR: #124 (Draft)
 ## Обязательная последовательность закрытия
 
 ### Gate A — Supervisor Control Plane
-- Свести BACnet/IP, BACnet MS/TP и Modbus к утверждённому Host Control IPC v1; protocol-specific JSON stdio не должен оставаться production control transport.
+- Свести BACnet/IP, BACnet MS/TP и Modbus к единому утверждённому Host Control IPC v1. Framed JSON stdio допустим для control plane, если строго соответствует общей схеме; protocol-specific message dialects и отдельные lifecycle реализации не допускаются.
 - Rust Supervisor запускает процессы только из защищённого Worker Registry, сверяет executable identity/hash с удерживаемого handle; PID сам по себе недостаточен.
 - READY handshake и binding PREPARED → LAUNCHING → READY → ACTIVE → REVOKING → REVOKED с Worker/Session/Generation/Epoch.
 - STOP v1 с correlation ID + lifecycle attempt ID, точным ACK, process identity/Generation checks, timeout, bounded reap и quarantine при неоднозначности. Никакого Python subprocess launcher.
@@ -83,7 +83,7 @@ PR: #124 (Draft)
 - RTU и MS/TP serial lease выдаёт и удерживает Rust Supervisor; один владелец физической линии. Python lease не является authority.
 
 ### Gate B — Data Plane
-- Общий C/Rust binary Data Plane v1 и реальные UDS/Named Pipe transports.
+- Отдельный от Host Control канал: общий C/Rust binary Data Plane v1 и реальные UDS/Named Pipe transports непосредственно между C Worker и Rust Station Runtime.
 - Worker отправляет только bounded telemetry/events; никакого disk WAL/spool и прямого доступа к Core DB/Historian/Alarm/FBD.
 - Rust Station Runtime выполняет admission с session/generation/epoch/sequence checks, bounded queues, backpressure и раздельными telemetry/event quotas.
 - Развести TRANSPORT_ACK, VOLATILE_ACCEPTED и DURABLE_COMMITTED. Durable receipt — только после Rust Station Runtime journal barrier.
