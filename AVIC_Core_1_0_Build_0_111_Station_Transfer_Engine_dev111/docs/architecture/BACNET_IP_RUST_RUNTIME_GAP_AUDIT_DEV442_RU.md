@@ -27,7 +27,7 @@ Supervisor остаётся единственным владельцем proces
 - BACnet/IP transport build profile: BIP включён, MS/TP/BIP6/BACnet-SC отключены.
 - JSON stdio IPC с 4-byte big-endian length prefix, лимитом 1 MiB, проверкой duplicate JSON keys.
 - IPC scope: installation/project/station/driver_instance/worker/generation; входная sequence и UUID message/correlation.
-- Lifecycle команды initialize/configure/start/stop/get_status/shutdown.
+- Lifecycle initialize/configure/start, Supervisor READY handshake, heartbeat, строгий STOP v1 ACK и get_status; legacy shutdown отклоняется.
 - Read-only ReadProperty; write/write_point fail closed.
 - Typed application value decoder и проверки malformed/truncated/trailing/context-specific/unsupported payload.
 - Who-Is/I-Am discovery с bounded deadline, ограничением результата, проверкой Device Instance range и фиксацией duplicate Device Instance conflicts.
@@ -48,16 +48,15 @@ Supervisor остаётся единственным владельцем proces
 - Python adapter больше не запускает, не перезапускает и не завершает BACnet executable.
 - Нельзя включать два lifecycle owner одновременно; миграция выполняется с fail-closed переключением.
 
-### B2. STOP v1
+### B2. STOP v1 — C-side implemented, Host integration pending
 
-Текущий BACnet C Worker принимает transitional `stop` / `shutdown` JSON-команды. Это не нормативный STOP v1.
+C BACnet/IP Worker уже реализует Supervisor READY handshake, heartbeat, строгую проверку STOP v1 payload (`stop_version=1` + UUID `lifecycle_attempt_id`), correlated `stop_ack`, запрет legacy `shutdown` и ожидание EOF после ACK. В `tools/bacnet_c_worker_ipc_negative_acceptance.py` уже есть сценарий exact ACK / invalid STOP / EOF exit.
 
-Требование:
-- реализовать строгий STOP v1 lifecycle control handshake согласно Driver SDK;
-- Worker прекращает admission новых BACnet operations, закрывает datalink и отправляет один correlated `stop_ack`;
-- ACK не считается доказательством завершения процесса;
-- Rust проверяет process identity, EOF, отсутствие trailing frames и фактический process reap;
-- timeout/неверный ACK/неподтверждённый reap → Quarantined; restart запрещён до fencing.
+Оставшийся блокер не в отсутствии STOP v1 в C, а в полном интеграционном доказательстве:
+- Rust production Host должен запускать именно этот BACnet executable через trusted Worker Registry и WorkerSupervisor;
+- STOP ACK должен пройти через Rust dispatcher, после чего Rust проверяет process identity, EOF, отсутствие trailing frames и фактический process reap;
+- timeout/неверный ACK/неподтверждённый reap → Quarantined; restart запрещён до fencing;
+- добавить exact-head Rust Host + BACnet C Worker lifecycle acceptance на Linux и Windows.
 
 ### B3. Data Plane transport
 
@@ -139,7 +138,7 @@ Supervisor остаётся единственным владельцем proces
 
 - SPECIFIED: целевая цепочка, ownership, lifecycle/data-plane границы и acceptance gates.
 - IMPLEMENTED: существующая BACnet/IP C protocol foundation и отдельные общие Rust/C Data Plane foundations.
-- NOT IMPLEMENTED: BACnet/IP → Rust Supervisor registration/lifecycle, STOP v1 в BACnet Worker, BACnet C SDK transport integration, trusted Station Runtime ingress и end-to-end Runtime acceptance.
+- NOT IMPLEMENTED: BACnet/IP → Rust Supervisor trusted registration/production lifecycle integration, BACnet C SDK Data Plane transport integration, trusted Station Runtime ingress и end-to-end Runtime acceptance. C-side STOP v1 уже реализован, но Rust Host integration ещё не accepted.
 - TESTED: этот документ является статическим аудитом исходников; сборка и тесты этим изменением не запускались.
 - ACCEPTED: нет.
 
