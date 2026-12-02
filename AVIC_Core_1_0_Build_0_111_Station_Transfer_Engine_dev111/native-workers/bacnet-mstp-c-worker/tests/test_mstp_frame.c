@@ -5,6 +5,20 @@
 
 static unsigned checks;
 
+static uint8_t test_header_crc(const uint8_t *bytes, size_t length)
+{
+    uint8_t crc = 0xFFu;
+    for (size_t index = 0; index < length; ++index) {
+        crc ^= bytes[index];
+        for (unsigned bit = 0; bit < 8u; ++bit) {
+            crc = (crc & 1u) != 0u
+                ? (uint8_t)((crc >> 1u) ^ 0x81u)
+                : (uint8_t)(crc >> 1u);
+        }
+    }
+    return (uint8_t)~crc;
+}
+
 static int expect_status(const char *name, avic_mstp_frame_status actual,
                          avic_mstp_frame_status expected)
 {
@@ -96,6 +110,23 @@ int main(void)
                                    decoded_data, sizeof(decoded_data)),
             AVIC_MSTP_FRAME_BAD_PREAMBLE)) return 1;
 
+    if (!expect_status("encode_for_reserved_address_decode",
+            avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
+            AVIC_MSTP_FRAME_OK)) return 1;
+    wire[3] = 254u;
+    wire[7] = test_header_crc(wire + 2u, 5u);
+    if (!expect_status("decode_rejects_reserved_destination",
+            avic_mstp_frame_decode(wire, wire_length, &decoded,
+                                   decoded_data, sizeof(decoded_data)),
+            AVIC_MSTP_FRAME_INVALID_DESTINATION)) return 1;
+    wire[3] = 10u;
+    wire[4] = 128u;
+    wire[7] = test_header_crc(wire + 2u, 5u);
+    if (!expect_status("decode_rejects_reserved_source",
+            avic_mstp_frame_decode(wire, wire_length, &decoded,
+                                   decoded_data, sizeof(decoded_data)),
+            AVIC_MSTP_FRAME_INVALID_SOURCE)) return 1;
+
     frame.type = (avic_mstp_frame_type)99;
     if (!expect_status("reject_unknown_type",
             avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
@@ -105,7 +136,16 @@ int main(void)
     if (!expect_status("reject_broadcast_source",
             avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
             AVIC_MSTP_FRAME_INVALID_SOURCE)) return 1;
+    frame.source = 128u;
+    if (!expect_status("reject_reserved_source_address",
+            avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
+            AVIC_MSTP_FRAME_INVALID_SOURCE)) return 1;
     frame.source = 10u;
+    frame.destination = 254u;
+    if (!expect_status("reject_reserved_destination_address",
+            avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
+            AVIC_MSTP_FRAME_INVALID_DESTINATION)) return 1;
+    frame.destination = 0xFFu;
     frame.type = AVIC_MSTP_FRAME_TOKEN;
     if (!expect_status("reject_token_payload",
             avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
