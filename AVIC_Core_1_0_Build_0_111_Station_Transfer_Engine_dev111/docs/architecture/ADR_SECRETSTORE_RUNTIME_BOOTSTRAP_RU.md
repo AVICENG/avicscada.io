@@ -41,6 +41,7 @@
 1. Runtime создаёт AF_UNIX socket в заранее provisioned каталоге с проверенными владельцем и правами; каталог и socket не должны быть доступны посторонним субъектам.
 2. До чтения первого байта payload сервер получает `SO_PEERCRED` и проверяет точные ожидаемые UID/GID.
 3. Сервер фиксирует PID и проверяет process start token из `/proc/<pid>/stat`, чтобы исключить PID reuse.
+3a. Для точной привязки PID к процессу, который открыл socket, требуется Linux kernel с `SO_PEERPIDFD` (Linux 6.5+). Сервер получает pidfd непосредственно через `getsockopt(SO_PEERPIDFD)`, сверяет его PID через `/proc/self/fdinfo` и удерживает pidfd до завершения bootstrap. Fallback через `pidfd_open(SO_PEERCRED.pid)` запрещён из-за окна PID-reuse между чтением peer credentials и открытием pidfd; если kernel не поддерживает SO_PEERPIDFD, bootstrap недоступен и должен fail closed.
 4. Сервер открывает executable peer через проверяемый procfs descriptor и вычисляет SHA-256 по открытому объекту; путь/ссылка не должны повторно разрешаться после проверки.
 5. UID/GID, start token и executable digest должны совпасть с deployment allowlist. Если procfs/peer identity недоступны — fail closed.
 
