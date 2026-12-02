@@ -1150,7 +1150,8 @@ jobs:
               "fn stop_v1(&mut self, id: &str)",
               "validate_stop_ack(&envelope, &expectation)",
               "identity_after != identity_before",
-              "Worker did not exit after STOP v1 ACK and control-pipe EOF",
+              "wait_for_process_exit(Duration::from_secs(2)",
+              "duplicate STOP v1 ACK",
               "manager.deactivate(id);",
               "manager.deactivate_all();",
           ):
@@ -1161,8 +1162,14 @@ jobs:
               missing_runtime_source.append("Rust Supervisor STOP v1 end-to-end integration test is missing")
           else:
               stop_test_text = stop_integration_test.read_text(encoding="utf-8", errors="replace")
-              if "production_worker_stop_v1_ack_is_correlated_identity_bound_and_reaped" not in stop_test_text:
-                  missing_runtime_source.append("Rust Supervisor STOP v1 integration test must assert correlated ACK and process reap")
+              for marker in (
+                  "production_worker_stop_v1_ack_is_correlated_identity_bound_and_reaped",
+                  "Supervisor must wait for delayed EOF-triggered process exit",
+                  "production_worker_duplicate_stop_ack_is_quarantined",
+                  "WorkerLifecycleState::Quarantined",
+              ):
+                  if marker not in stop_test_text:
+                      missing_runtime_source.append(f"Rust Supervisor STOP v1 integration test is missing: {marker}")
 
           required_adr_markers = [
               "Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы",
