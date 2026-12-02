@@ -11,7 +11,6 @@ use std::net::UdpSocket;
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
-use uuid::Uuid;
 
 #[test]
 fn rust_supervisor_owns_bacnet_ip_worker_ready_and_stop_lifecycle() {
@@ -30,7 +29,7 @@ fn rust_supervisor_owns_bacnet_ip_worker_ready_and_stop_lifecycle() {
         .expect("read ephemeral UDP port")
         .port();
 
-    let worker_id = Uuid::new_v4().to_string();
+    let worker_id = "a1111111-b222-4333-8444-555555555555".to_owned();
     let executable_sha256 =
         format!("{:x}", Sha256::digest(std::fs::read(&executable).expect("read Worker binary")));
     let spec = WorkerSpec {
