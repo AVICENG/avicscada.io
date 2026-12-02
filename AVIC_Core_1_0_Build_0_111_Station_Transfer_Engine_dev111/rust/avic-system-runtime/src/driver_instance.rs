@@ -5,11 +5,92 @@
 //! hardware resources. Those actions remain Host/Supervisor responsibilities.
 
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_DRIVER_INSTANCE_CONFIG_BYTES: usize = 256 * 1024;
 pub const MAX_DRIVER_INSTANCE_CONFIG_DEPTH: usize = 16;
 pub const MAX_DRIVER_INSTANCE_CONFIG_NODES: usize = 4096;
+
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DriverConfigValueKind {
+    String,
+    Boolean,
+    UnsignedInteger,
+    Number,
+    Object,
+    Array,
+}
+
+/// Exact-key schema created from trusted Host profile data, never from a
+/// DriverInstance registration request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DriverConfigSchema {
+    version: u32,
+    fields: BTreeMap<String, DriverConfigValueKind>,
+}
+
+impl DriverConfigSchema {
+    pub fn new(
+        version: u32,
+        fields: BTreeMap<String, DriverConfigValueKind>,
+    ) -> Result<Self, DriverInstanceDescriptorError> {
+        if version == 0 || fields.is_empty() || fields.len() > 128
+            || fields.keys().any(|key| {
+                key.trim().is_empty()
+                    || key.len() > 128
+                    || !key.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+                    || is_secret_key(key)
+            })
+        {
+            return Err(DriverInstanceDescriptorError::ConfigSchemaMismatch);
+        }
+        Ok(Self { version, fields })
+    }
+
+    pub fn version(&self) -> u32 {
+        self.version
+    }
+
+    /// Reject unknown/missing keys and type coercion. No defaulting is done.
+    pub fn validate(
+        &self,
+        descriptor: &DriverInstanceDescriptor,
+    ) -> Result<(), DriverInstanceDescriptorError> {
+        if descriptor.config_schema_version != self.version {
+            return Err(DriverInstanceDescriptorError::SchemaVersionMismatch);
+        }
+        let object = descriptor.config.as_object()
+            .ok_or(DriverInstanceDescriptorError::ConfigMustBeObject)?;
+        if object.len() != self.fields.len() {
+            return Err(DriverInstanceDescriptorError::ConfigSchemaMismatch);
+        }
+        for (name, kind) in &self.fields {
+            let value = object.get(name)
+                .ok_or(DriverInstanceDescriptorError::ConfigSchemaMismatch)?;
+            let matches = match kind {
+                DriverConfigValueKind::String => value.is_string(),
+                DriverConfigValueKind::Boolean => value.is_boolean(),
+                DriverConfigValueKind::UnsignedInteger => value.as_u64().is_some(),
+                DriverConfigValueKind::Number => value.is_number(),
+                DriverConfigValueKind::Object => value.is_object(),
+                DriverConfigValueKind::Array => value.is_array(),
+            };
+            if !matches {
+                return Err(DriverInstanceDescriptorError::ConfigSchemaMismatch);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_secret_key(key: &str) -> bool {
+    let normalized = normalize_key(key);
+    [
+        "password", "passwd", "secret", "token", "apikey", "credential",
+        "authorization", "privatekey", "clientkey", "tlskey",
+    ].iter().any(|needle| normalized.contains(needle))
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DriverInstanceDescriptor {
@@ -35,6 +116,8 @@ pub enum DriverInstanceDescriptorError {
     ConfigTooDeep,
     ConfigTooComplex,
     SecretMaterialForbidden,
+    SchemaVersionMismatch,
+    ConfigSchemaMismatch,
 }
 
 impl DriverInstanceDescriptor {
@@ -144,15 +227,7 @@ fn validate_config(
     match value {
         Value::Object(object) => {
             for (key, child) in object {
-                let normalized = normalize_key(key);
-                let secret_key = [
-                    "password", "passwd", "secret", "token", "apikey",
-                    "credential", "authorization", "privatekey", "clientkey",
-                    "tlskey",
-                ]
-                .iter()
-                .any(|needle| normalized.contains(needle));
-                if secret_key {
+                if is_secret_key(key) {
                     return Err(DriverInstanceDescriptorError::SecretMaterialForbidden);
                 }
                 validate_config(child, depth + 1, nodes)?;
@@ -254,6 +329,50 @@ mod tests {
         assert_eq!(
             DriverInstanceDescriptor::parse(&value),
             Err(DriverInstanceDescriptorError::ConfigTooLarge)
+        );
+    }
+
+
+    #[test]
+    fn validates_instance_config_against_trusted_exact_profile_schema() {
+        let descriptor = DriverInstanceDescriptor::parse(&valid()).unwrap();
+        let schema = DriverConfigSchema::new(
+            1,
+            [
+                ("endpoint".to_owned(), DriverConfigValueKind::String),
+                ("baud_rate".to_owned(), DriverConfigValueKind::UnsignedInteger),
+                ("parity".to_owned(), DriverConfigValueKind::String),
+            ].into_iter().collect(),
+        ).unwrap();
+        assert_eq!(schema.validate(&descriptor), Ok(()));
+
+        let mut unknown = descriptor.clone();
+        unknown.config["shell"] = json!("not-allowed");
+        assert_eq!(schema.validate(&unknown), Err(DriverInstanceDescriptorError::ConfigSchemaMismatch));
+
+        let mut wrong_type = descriptor.clone();
+        wrong_type.config["baud_rate"] = json!("19200");
+        assert_eq!(schema.validate(&wrong_type), Err(DriverInstanceDescriptorError::ConfigSchemaMismatch));
+
+        let mut missing = descriptor.clone();
+        missing.config.as_object_mut().unwrap().remove("parity");
+        assert_eq!(schema.validate(&missing), Err(DriverInstanceDescriptorError::ConfigSchemaMismatch));
+    }
+
+    #[test]
+    fn rejects_schema_version_mismatch_and_secret_schema_keys() {
+        let descriptor = DriverInstanceDescriptor::parse(&valid()).unwrap();
+        let wrong_version = DriverConfigSchema::new(
+            2,
+            [("endpoint".to_owned(), DriverConfigValueKind::String)].into_iter().collect(),
+        ).unwrap();
+        assert_eq!(wrong_version.validate(&descriptor), Err(DriverInstanceDescriptorError::SchemaVersionMismatch));
+        assert_eq!(
+            DriverConfigSchema::new(
+                1,
+                [("tls_private_key".to_owned(), DriverConfigValueKind::String)].into_iter().collect(),
+            ),
+            Err(DriverInstanceDescriptorError::ConfigSchemaMismatch)
         );
     }
 
