@@ -16,7 +16,7 @@ pub const MAX_HOST_CONTROL_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_HOST_CONTROL_RESPONSE_BYTES: usize = 64 * 1024;
 pub const MAX_HOST_CONTROL_WORKERS_PER_RESPONSE: usize = 128;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum HostControlOperation {
     Ping,
     ListWorkers,
@@ -26,7 +26,7 @@ pub enum HostControlOperation {
     RegisterDriverInstance { descriptor: DriverInstanceDescriptor },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct HostControlRequest {
     pub version: u64,
     pub request_id: String,
@@ -237,6 +237,47 @@ mod tests {
         assert_eq!(
             HostControlRequest::parse(&serde_json::to_vec(&wrong).unwrap()),
             Err(HostControlError::UnsupportedVersion)
+        );
+    }
+
+    #[test]
+    fn v2_driver_instance_registration_requires_a_strict_descriptor() {
+        let descriptor = serde_json::json!({
+            "profile_id":"bacnet-ip",
+            "installation_id":"install-1",
+            "project_id":"project-1",
+            "station_id":"station-1",
+            "driver_instance_id":"bacnet-main",
+            "generation":7,
+            "config_schema_version":1,
+            "config":{"device_instance":1001}
+        });
+        let request = serde_json::json!({
+            "contract":HOST_CONTROL_CONTRACT,
+            "version":HOST_CONTROL_MUTATION_VERSION,
+            "request_id":"register-01",
+            "operation":"register_driver_instance",
+            "payload":{"descriptor":descriptor}
+        });
+        let parsed=HostControlRequest::parse(&serde_json::to_vec(&request).unwrap()).unwrap();
+        match parsed.operation {
+            HostControlOperation::RegisterDriverInstance { descriptor } => {
+                assert_eq!(descriptor.driver_instance_id,"bacnet-main");
+                assert_eq!(descriptor.generation,7);
+            }
+            _ => panic!("wrong Host Control operation"),
+        }
+        let mut legacy=request.clone();
+        legacy["version"]=Value::from(HOST_CONTROL_VERSION);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&legacy).unwrap()),
+            Err(HostControlError::UnknownOperation)
+        );
+        let mut injected=request;
+        injected["payload"]["descriptor"]["executable"] = Value::String("untrusted.exe".into());
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&injected).unwrap()),
+            Err(HostControlError::InvalidPayload)
         );
     }
 
