@@ -348,6 +348,16 @@ struct SpawnIoError {
     quarantined: Option<QuarantinedSpawn>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpawnIoFault {
+    StdinPipe,
+    StdoutPipe,
+    StderrPipe,
+    WriterThread,
+    StdoutThread,
+    StderrThread,
+}
+
 /// A ManagedWorker construction failure can carry the same retained owner.
 struct ManagedWorkerSpawnError {
     error: SupervisorError,
@@ -1396,6 +1406,13 @@ fn utc_rfc3339_now() -> String {
 /// as framed IPC and delivered through a bounded queue; stderr is drained so
 /// diagnostics can never deadlock the protocol stream.
 fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnIoError> {
+    spawn_child_io_with_fault(spec, None)
+}
+
+fn spawn_child_io_with_fault(
+    spec: &WorkerSpec,
+    fault: Option<SpawnIoFault>,
+) -> Result<SpawnedWorkerIo, SpawnIoError> {
     let verified = VerifiedExecutable::verify(&spec.executable, &spec.expected_executable_sha256)
         .map_err(|_| SpawnIoError {
             error: SupervisorError::InvalidExecutable,
@@ -1408,7 +1425,11 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnIoError> {
         })?;
     let containment = Arc::new(containment);
 
-    let mut stdin = match child.take_stdin() {
+    let mut stdin = match if fault == Some(SpawnIoFault::StdinPipe) {
+        None
+    } else {
+        child.take_stdin()
+    } {
         Some(pipe) => pipe,
         None => {
             return Err(partial_spawn_error(
@@ -1416,7 +1437,11 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnIoError> {
             ));
         }
     };
-    let mut stdout = match child.take_stdout() {
+    let mut stdout = match if fault == Some(SpawnIoFault::StdoutPipe) {
+        None
+    } else {
+        child.take_stdout()
+    } {
         Some(pipe) => pipe,
         None => {
             drop(stdin);
@@ -1425,7 +1450,11 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnIoError> {
             ));
         }
     };
-    let mut stderr = match child.take_stderr() {
+    let mut stderr = match if fault == Some(SpawnIoFault::StderrPipe) {
+        None
+    } else {
+        child.take_stderr()
+    } {
         Some(pipe) => pipe,
         None => {
             drop(stdin);
@@ -1441,7 +1470,10 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnIoError> {
         mpsc::sync_channel::<OutboundFrame>(IPC_QUEUE_CAPACITY);
     let outbound_bytes = Arc::new(AtomicUsize::new(0));
     let writer_bytes = Arc::clone(&outbound_bytes);
-    let writer = match thread::Builder::new()
+    let writer_result = if fault == Some(SpawnIoFault::WriterThread) {
+        Err(io::Error::other("injected stdin writer thread creation failure"))
+    } else {
+        thread::Builder::new()
         .name(format!("avic-worker-{}-stdin", spec.id))
         .spawn(move || {
             while let Ok(item) = outbound_receiver.recv() {
@@ -1462,7 +1494,9 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnIoError> {
                 writer_bytes.fetch_sub(item.bytes.len(), Ordering::AcqRel);
                 let _ = item.completion.send(result);
             }
-        }) {
+        })
+    };
+    let writer = match writer_result {
         Ok(handle) => handle,
         Err(error) => {
             return Err(partial_spawn_error(
@@ -1478,7 +1512,10 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnIoError> {
     let inbound_overflow = Arc::new(AtomicU8::new(0));
     let reader_overflow = Arc::clone(&inbound_overflow);
     let reader_containment = Arc::clone(&containment);
-    let stdout_reader = match thread::Builder::new()
+    let stdout_reader_result = if fault == Some(SpawnIoFault::StdoutThread) {
+        Err(io::Error::other("injected stdout reader thread creation failure"))
+    } else {
+        thread::Builder::new()
         .name(format!("avic-worker-{}-stdout", spec.id))
         .spawn(move || loop {
             match read_ipc_frame(&mut stdout) {
@@ -1503,7 +1540,9 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnIoError> {
                     break;
                 }
             }
-        }) {
+        })
+    };
+    let stdout_reader = match stdout_reader_result {
         Ok(handle) => handle,
         Err(error) => {
             drop(outbound_sender);
@@ -1518,7 +1557,10 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnIoError> {
 
     let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_CAPACITY)));
     let tail_writer = Arc::clone(&stderr_tail);
-    let stderr_drainer = match thread::Builder::new()
+    let stderr_drainer_result = if fault == Some(SpawnIoFault::StderrThread) {
+        Err(io::Error::other("injected stderr drainer thread creation failure"))
+    } else {
+        thread::Builder::new()
         .name(format!("avic-worker-{}-stderr", spec.id))
         .spawn(move || {
             let mut chunk = [0u8; 1024];
@@ -1539,7 +1581,9 @@ fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SpawnIoError> {
                     }
                 }
             }
-        }) {
+        })
+    };
+    let stderr_drainer = match stderr_drainer_result {
         Ok(handle) => handle,
         Err(error) => {
             drop(outbound_sender);
@@ -2914,6 +2958,32 @@ mod tests {
         drop(second);
         std::fs::remove_dir_all(state_dir).unwrap();
     }
+    #[test]
+    fn every_partial_spawn_setup_failure_transfers_and_cleans_owned_process() {
+        let faults = [
+            SpawnIoFault::StdinPipe,
+            SpawnIoFault::StdoutPipe,
+            SpawnIoFault::StderrPipe,
+            SpawnIoFault::WriterThread,
+            SpawnIoFault::StdoutThread,
+            SpawnIoFault::StderrThread,
+        ];
+        for (index, fault) in faults.into_iter().enumerate() {
+            let spec = fixture_spec(&format!("partial-spawn-fault-{index}"), true);
+            let failure = spawn_child_io_with_fault(&spec, Some(fault))
+                .expect_err("injected setup failure must fail spawn");
+            let quarantined = failure
+                .quarantined
+                .expect("post-spawn failure must transfer process ownership");
+            assert!(
+                !quarantined.reason.is_empty(),
+                "quarantine reason must preserve the failing setup stage"
+            );
+            cleanup_quarantined_spawn(quarantined)
+                .unwrap_or_else(|_| panic!("bounded cleanup failed for {fault:?}"));
+        }
+    }
+
     #[test]
     fn io_thread_join_timeout_retains_handle_for_retry() {
         let (release_tx, release_rx) = mpsc::channel::<()>();
