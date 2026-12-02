@@ -103,15 +103,29 @@ impl PreparedWorkerInstance {
             if object.is_empty() || object.keys().any(|key| !allowed.contains(&key.as_str())) {
                 return Err(invalid("Data Plane point binding has unknown fields"));
             }
-            for key in ["object_type", "object_instance", "property_id"] {
-                object.get(key)
-                    .and_then(serde_json::Value::as_u64)
-                    .filter(|value| *value <= u32::MAX as u64)
-                    .ok_or_else(|| invalid(format!("Data Plane point binding {key} is invalid")))?;
-            }
-            let array_index = object.get("array_index")
-                .map(|value| value.as_u64().filter(|number| *number <= u32::MAX as u64)
-                    .ok_or_else(|| invalid("Data Plane point binding array_index is invalid")))
+            let object_type = object
+                .get("object_type")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|value| *value <= u32::MAX as u64)
+                .ok_or_else(|| invalid("Data Plane point binding object_type is invalid"))?;
+            let object_instance = object
+                .get("object_instance")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|value| *value <= u32::MAX as u64)
+                .ok_or_else(|| invalid("Data Plane point binding object_instance is invalid"))?;
+            let property_id = object
+                .get("property_id")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|value| *value <= u32::MAX as u64)
+                .ok_or_else(|| invalid("Data Plane point binding property_id is invalid"))?;
+            let array_index = object
+                .get("array_index")
+                .map(|value| {
+                    value
+                        .as_u64()
+                        .filter(|number| *number <= u32::MAX as u64)
+                        .ok_or_else(|| invalid("Data Plane point binding array_index is invalid"))
+                })
                 .transpose()?;
             let point_id = object.get("point_id")
                 .and_then(serde_json::Value::as_str)
@@ -122,9 +136,9 @@ impl PreparedWorkerInstance {
                 })
                 .ok_or_else(|| invalid("Data Plane point binding point_id is invalid"))?;
             let tuple = (
-                object["object_type"].as_u64().unwrap(),
-                object["object_instance"].as_u64().unwrap(),
-                object["property_id"].as_u64().unwrap(),
+                object_type,
+                object_instance,
+                property_id,
                 array_index.unwrap_or(u32::MAX as u64),
             );
             if !tuples.insert(tuple) || !point_ids.insert(point_id.to_owned()) {
