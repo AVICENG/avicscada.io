@@ -4671,11 +4671,13 @@ sys.stdout.buffer.flush()
 
         let mut supervisor = WorkerSupervisor::new();
         supervisor.workers.insert("restart-quarantine".to_owned(), worker);
+        assert_eq!(supervisor.quarantined_spawn_count(), 1);
         let results = supervisor.retry_quarantined_spawns(Duration::from_secs(3));
         assert!(matches!(
             results.as_slice(),
             [(id, Ok(true))] if id == "restart-quarantine"
         ));
+        assert_eq!(supervisor.quarantined_spawn_count(), 0);
         let worker = supervisor.workers.get_mut("restart-quarantine").unwrap();
         assert!(worker.quarantined_spawn.is_none());
         assert_eq!(worker.lifecycle_state, WorkerLifecycleState::Backoff);
