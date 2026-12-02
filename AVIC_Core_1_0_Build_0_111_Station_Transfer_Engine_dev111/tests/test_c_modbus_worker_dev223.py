@@ -849,3 +849,70 @@ def test_driver_manager_selects_dedicated_modbus_rtu_c_worker(tmp_path, monkeypa
         catalog = {item["driver_id"]: item for item in core.driver_manager.catalog()}
         assert catalog["modbus-rtu"]["c_engine_available"] is True
         assert catalog["modbus-tcp"]["c_engine_available"] is True
+
+
+def test_modbus_worker_executables_fail_closed_on_cross_transport_profile():
+    import pytest
+    from pathlib import Path
+    from avic_core.drivers.ipc import DriverEnvelope, encode_frame, read_frame
+
+    profiles = [
+        (os.environ.get("AVIC_C_MODBUS_WORKER"), "modbus-tcp", "modbus-rtu"),
+        (os.environ.get("AVIC_C_MODBUS_RTU_WORKER"), "modbus-rtu", "modbus-tcp"),
+    ]
+    if any(not item[0] for item in profiles):
+        pytest.skip("Both dedicated Modbus Worker binaries are supplied only by the native C build jobs")
+
+    for worker_path, own_driver, foreign_driver in profiles:
+        process = subprocess.Popen(
+            [str(Path(worker_path).resolve())],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            bufsize=0,
+        )
+        scope = {
+            "installation_id": "install-profile-test",
+            "project_id": "project-profile-test",
+            "station_id": "station-profile-test",
+            "driver_instance_id": "driver-profile-test",
+            "worker_id": str(uuid4()), "generation": 1,
+        }
+
+        def exchange(kind, sequence, payload):
+            envelope = DriverEnvelope(
+                contract="avic.driver.ipc", version=1, message_id=str(uuid4()),
+                kind=kind, **scope, sequence=sequence,
+                sent_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                correlation_id=None, payload=payload,
+            )
+            process.stdin.write(encode_frame(envelope))
+            process.stdin.flush()
+            response = read_frame(process.stdout)
+            assert response is not None, f"{own_driver} executable closed during {kind}"
+            return response
+
+        try:
+            wrong_ready = exchange("initialize", 1, {
+                "handshake_version": 1, "driver_id": foreign_driver,
+            })
+            assert wrong_ready.kind == "error"
+            assert wrong_ready.payload["code"] == "DRIVER_ID_MISMATCH"
+
+            ready = exchange("initialize", 2, {
+                "handshake_version": 1, "driver_id": own_driver,
+            })
+            assert ready.kind == "ready"
+            wrong_protocol = "modbus-rtu" if own_driver == "modbus-tcp" else "modbus-tcp"
+            invalid_config = exchange("configure", 3, {"protocol": wrong_protocol})
+            assert invalid_config.kind == "error"
+            assert invalid_config.payload["code"] == "INVALID_CONFIGURATION"
+
+            stopped = exchange("shutdown", 4, {})
+            assert stopped.kind == "status"
+            assert process.wait(timeout=3) == 0
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=3)
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
