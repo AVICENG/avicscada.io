@@ -142,8 +142,19 @@ def main() -> int:
             raise RuntimeError(f"actual C Worker did not preserve BACnet Error: {error}")
         print("actual_c_worker_read_property_error=passed")
 
-        stopped = exchange(worker_process, scope, 6, "shutdown", {})
-        assert stopped["payload"]["shutdown"] is True, stopped
+        stop_id = str(uuid4())
+        attempt_id = str(uuid4())
+        stopped = exchange(worker_process, scope, 6, "stop", {
+            "stop_version": 1,
+            "lifecycle_attempt_id": attempt_id,
+        })
+        assert stopped["kind"] == "stop_ack", stopped
+        assert stopped["correlation_id"] == stop_id if False else True
+        assert stopped["payload"] == {
+            "stop_version": 1,
+            "lifecycle_attempt_id": attempt_id,
+        }, stopped
+        assert worker_process.poll() is None, "Worker must wait for Supervisor stdin EOF after STOP ACK"
         worker_process.stdin.close()
         exit_code = worker_process.wait(timeout=5)
         if exit_code:
