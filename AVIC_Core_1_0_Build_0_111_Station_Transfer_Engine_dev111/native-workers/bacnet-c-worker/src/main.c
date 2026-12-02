@@ -50,6 +50,7 @@ static int read_state;
 static uint8_t read_data[MAX_VALUE_BYTES];
 static unsigned read_data_length;
 static unsigned read_error_class, read_error_code, read_abort_reason, read_reject_reason;
+static uint32_t expected_object_type, expected_object_instance, expected_property_id, expected_array_index;
 
 #define BACNET_DISCOVERY_MAX 128u
 typedef struct {
@@ -410,6 +411,8 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
         *kind="read_error";return error_payload("INVALID_READ","BACnet ReadProperty parameters are invalid or outside worker scope");
     }
     read_target=target; read_state=0; read_data_length=0; read_invoke_id=0;
+    expected_object_type=(uint32_t)obj; expected_object_instance=(uint32_t)inst;
+    expected_property_id=(uint32_t)prop; expected_array_index=(uint32_t)BACNET_ARRAY_ALL;
     read_error_class=read_error_code=read_abort_reason=read_reject_reason=0;
     address_add(w->device_instance,MAX_APDU,&target);
     address_set_device_TTL(w->device_instance,0u,true);
