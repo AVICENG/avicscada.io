@@ -2969,6 +2969,41 @@ mod tests {
         drop(second);
         std::fs::remove_dir_all(state_dir).unwrap();
     }
+    #[cfg(windows)]
+    #[test]
+    fn windows_post_create_failures_transfer_process_job_thread_and_pipes() {
+        use process_host::WindowsSpawnFault;
+
+        for (index, fault) in [
+            WindowsSpawnFault::JobMembership,
+            WindowsSpawnFault::ResumeThread,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let spec = fixture_spec(&format!("windows-post-create-fault-{index}"), true);
+            let failure = match WorkerProcess::spawn_with_windows_fault(
+                &spec.executable,
+                &spec.args,
+                fault,
+            ) {
+                Err(failure) => failure,
+                Ok(_) => panic!("injected Windows post-create failure unexpectedly succeeded"),
+            };
+            let (child, containment) = failure
+                .owner
+                .expect("post-CreateProcessW failure must retain process and Job owner");
+            let quarantined = QuarantinedSpawn {
+                child,
+                containment: Arc::new(containment),
+                io_threads: Vec::new(),
+                reason: failure.error.to_string(),
+            };
+            cleanup_quarantined_spawn(quarantined)
+                .expect("bounded quarantine cleanup must reap the suspended process");
+        }
+    }
+
     #[test]
     fn every_partial_spawn_setup_failure_transfers_and_cleans_owned_process() {
         let faults = [
