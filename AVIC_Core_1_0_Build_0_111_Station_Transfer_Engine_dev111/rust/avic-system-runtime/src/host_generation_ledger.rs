@@ -110,7 +110,6 @@ impl HostGenerationLedger {
                     .map_err(|e| ioerr("secure_parent", e))?;
             }
         }
-        let existed = path.exists();
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true);
         #[cfg(unix)]
@@ -124,6 +123,12 @@ impl HostGenerationLedger {
             options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
         }
         let file = options.open(&path).map_err(|e| ioerr("open", e))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))
+                .map_err(|e| ioerr("secure_file", e))?;
+        }
         if !file.metadata().map_err(|e| ioerr("metadata", e))?.is_file() {
             return Err(GenerationLedgerError::NotRegularFile);
         }
@@ -196,7 +201,6 @@ impl HostGenerationLedger {
             ledger.append_event("state", &key, generation, &digest, Some(LedgerInstanceState::Quarantined))?;
         }
         ledger.file.seek(SeekFrom::End(0)).map_err(|e| ioerr("seek_append", e))?;
-        let _ = existed;
         Ok(ledger)
     }
 
@@ -287,7 +291,7 @@ impl HostGenerationLedger {
     fn apply_recovered(&mut self, value: &serde_json::Value) -> Result<(), GenerationLedgerError> {
         let get_str = |name: &str| value.get(name).and_then(|v| v.as_str()).ok_or(GenerationLedgerError::CorruptRecord);
         let seq = value.get("sequence").and_then(|v| v.as_u64()).ok_or(GenerationLedgerError::CorruptRecord)?;
-        if seq != self.sequence + 1 { return Err(GenerationLedgerError::CorruptRecord); }
+        if self.sequence.checked_add(1) != Some(seq) { return Err(GenerationLedgerError::CorruptRecord); }
         let kind = get_str("kind")?;
         let key = LedgerInstanceKey {
             installation_id:get_str("installation_id")?.to_owned(),
@@ -311,7 +315,15 @@ impl HostGenerationLedger {
             }
             "state" => {
                 let old = self.current.get(&key).ok_or(GenerationLedgerError::CorruptRecord)?;
-                if old.generation != generation || old.descriptor_digest != digest || state.is_none() {
+                let next = state.ok_or(GenerationLedgerError::CorruptRecord)?;
+                let allowed = matches!((old.state, next),
+                    (LedgerInstanceState::Prepared, LedgerInstanceState::Active)
+                    | (LedgerInstanceState::Prepared, LedgerInstanceState::Stopped)
+                    | (LedgerInstanceState::Active, LedgerInstanceState::Stopped)
+                    | (LedgerInstanceState::Prepared, LedgerInstanceState::Quarantined)
+                    | (LedgerInstanceState::Active, LedgerInstanceState::Quarantined)
+                    | (LedgerInstanceState::Quarantined, LedgerInstanceState::Stopped));
+                if old.generation != generation || old.descriptor_digest != digest || !allowed {
                     return Err(GenerationLedgerError::CorruptRecord);
                 }
             }
