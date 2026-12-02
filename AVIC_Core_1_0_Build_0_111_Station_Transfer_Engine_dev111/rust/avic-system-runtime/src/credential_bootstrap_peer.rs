@@ -19,6 +19,7 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::{Shutdown, UnixListener, UnixStream};
 use std::path::{Component, PathBuf};
 use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LinuxPeerIdentity {
@@ -540,9 +541,9 @@ impl LinuxCredentialBootstrapListener {
                 "credential bootstrap frame length is outside bounds",
             ));
         }
-        let mut frame = vec![0u8; frame_length];
-        read_exact_until(&mut stream, &mut frame, deadline)?;
-        let batch = decode_credential_bootstrap_batch(&mut frame, expected)?;
+        let mut frame = Zeroizing::new(vec![0u8; frame_length]);
+        read_exact_until(&mut stream, &mut frame[..], deadline)?;
+        let batch = decode_credential_bootstrap_batch(&mut frame[..], expected)?;
         challenge.apply_to_admission(batch, admission)?;
 
         // ACK is sent only after the provider's atomic Generation/Epoch-fenced
