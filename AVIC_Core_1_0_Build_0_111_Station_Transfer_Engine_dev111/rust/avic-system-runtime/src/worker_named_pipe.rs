@@ -218,8 +218,7 @@ impl WorkerNamedPipeEndpoint {
                 || binding.generation() != parsed.station_generation
                 || binding.process_identity().pid != actual_pid
                 || (!crate::process_host::verify_process_start_token(binding.process_identity()).unwrap_or(false)
-                                || !crate::process_host::verify_process_identity(binding.process_identity()).unwrap_or(false))
-                    .unwrap_or(false)
+                || !crate::process_host::verify_process_identity(binding.process_identity()).unwrap_or(false))
                 || !runtime.validate_worker_ingress_binding(binding, *now_monotonic_ms)
             {
                 write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
@@ -473,8 +472,7 @@ impl WorkerNamedPipeEndpointManager {
                 let result = match runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms) {
                     Some(binding) => {
                         if (!crate::process_host::verify_process_start_token(binding.process_identity()).unwrap_or(false)
-                                || !crate::process_host::verify_process_identity(binding.process_identity()).unwrap_or(false))
-                            .unwrap_or(false)
+                || !crate::process_host::verify_process_identity(binding.process_identity()).unwrap_or(false))
                         {
                             self.deactivate(&worker_id);
                             Err(io::Error::new(
