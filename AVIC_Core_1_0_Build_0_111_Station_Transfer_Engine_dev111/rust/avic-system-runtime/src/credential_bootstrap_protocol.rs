@@ -371,7 +371,7 @@ mod tests {
             + 8;
         frame[protocol_version_offset..protocol_version_offset + 2]
             .copy_from_slice(&2u16.to_be_bytes());
-        assert!(decode_credential_bootstrap_batch(&frame, &expected()).is_err());
+        assert!(decode_credential_bootstrap_batch(&mut frame, &expected()).is_err());
     }
 
     #[test]
