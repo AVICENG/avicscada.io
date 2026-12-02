@@ -919,6 +919,10 @@ jobs:
               if marker not in bacnet_main_text:
                   print(f"BACnet/IP C Worker strict configure schema is missing: {marker}")
                   sys.exit(1)
+          for marker in ("valid_bacnet_read_keys(", "!valid_bacnet_read_keys(p)", '"unreviewed_option"'):
+              if marker not in bacnet_main_text and marker != '"unreviewed_option"':
+                  print(f"BACnet/IP C Worker strict ReadProperty schema is missing: {marker}")
+                  sys.exit(1)
           bacnet_test_text = bacnet_worker_tests.read_text(encoding="utf-8", errors="replace")
           for marker in ("def expect_stop_v1(", 'assert ack["kind"] == "stop_ack"', 'assert ack["correlation_id"] == stop_id', "assert process.poll() is None"):
               if marker not in bacnet_test_text:
@@ -933,7 +937,7 @@ jobs:
               print("BACnet/IP simulator STOP v1 acceptance is missing")
               sys.exit(1)
           bacnet_simulator_text = bacnet_simulator_test.read_text(encoding="utf-8", errors="replace")
-          for marker in ('exchange(worker_process, scope, 6, "stop"', 'message_id=stop_id', 'assert stopped["kind"] == "stop_ack"', 'assert stopped["correlation_id"] == stop_id'):
+          for marker in ('exchange(worker_process, scope, 7, "stop"', 'message_id=stop_id', 'assert stopped["kind"] == "stop_ack"', 'assert stopped["correlation_id"] == stop_id', 'read_unknown_field_rejected=passed'):
               if marker not in bacnet_simulator_text:
                   print(f"BACnet/IP simulator STOP v1 acceptance is missing: {marker}")
                   sys.exit(1)
