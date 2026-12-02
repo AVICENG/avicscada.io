@@ -179,7 +179,16 @@ def main() -> int:
         assert rejected["payload"].get("code") == "INVALID_READ", rejected
         print("read_unknown_field_rejected=passed")
 
-        ack = exchange(worker_process, scope, 12, "read", {
+        invalid_index = exchange(worker_process, scope, 12, "read", {
+            "host": local_ipv4, "device_instance": 123, "object_type": 8,
+            "object_instance": 123, "property_id": 76, "array_index": -1,
+            "timeout_ms": 3000,
+        })
+        assert invalid_index["kind"] == "read_error", invalid_index
+        assert invalid_index["payload"].get("code") == "INVALID_READ", invalid_index
+        print("read_negative_array_index_rejected=passed")
+
+        ack = exchange(worker_process, scope, 13, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 77, "timeout_ms": 3000,
         })
@@ -191,7 +200,20 @@ def main() -> int:
         print("actual_c_worker_read_property_ack=passed")
         print(f"device_object_name={typed['value']}")
 
-        error = exchange(worker_process, scope, 13, "read", {
+        indexed = exchange(worker_process, scope, 14, "read", {
+            "host": local_ipv4, "device_instance": 123, "object_type": 8,
+            "object_instance": 123, "property_id": 76, "array_index": 0,
+            "timeout_ms": 3000,
+        })
+        if indexed["kind"] != "read_result":
+            raise RuntimeError(f"actual C Worker failed indexed ReadProperty: {indexed}")
+        if indexed["payload"].get("array_index") != 0:
+            raise RuntimeError(f"indexed ReadProperty result lost array index: {indexed}")
+        if indexed["payload"]["typed_value"].get("value_type") != "object_identifier":
+            raise RuntimeError(f"indexed Object_List value was not decoded: {indexed}")
+        print("actual_c_worker_read_property_array_index=passed")
+
+        error = exchange(worker_process, scope, 15, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 511, "timeout_ms": 3000,
         })
