@@ -1056,7 +1056,7 @@ mod tests {
         assert_eq!(descriptor["worker_id"], "bacnet-a");
         assert_eq!(descriptor["generation"], 1);
         assert_eq!(descriptor["expected_server_pid"], std::process::id());
-        assert_eq!(descriptor["expected_server_sid"], sid_for_assertion_placeholder);
+        assert_eq!(descriptor["expected_server_sid"], current_process_sid().unwrap());
 
         let stopped = WorkerRuntimeBinding {
             worker_id: "bacnet-a".into(),
