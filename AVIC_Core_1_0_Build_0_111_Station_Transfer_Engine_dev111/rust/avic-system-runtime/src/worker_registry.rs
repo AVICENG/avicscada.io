@@ -21,19 +21,21 @@ pub enum WorkerRuntimeProfile {
 
 #[derive(Clone, Debug)]
 pub struct WorkerProfile {
+    profile_id: String,
     template_worker_id: String,
     driver_id: String,
     config_schema: DriverConfigSchema,
 }
 
 impl WorkerProfile {
+    pub fn profile_id(&self) -> &str { &self.profile_id }
     pub fn template_worker_id(&self) -> &str { &self.template_worker_id }
     pub fn driver_id(&self) -> &str { &self.driver_id }
     pub fn config_schema(&self) -> &DriverConfigSchema { &self.config_schema }
 
     pub fn validate_instance(&self, descriptor: &DriverInstanceDescriptor) -> io::Result<()> {
-        if descriptor.profile_id.trim().is_empty() {
-            return Err(invalid("profile_id must be non-empty"));
+        if descriptor.profile_id != self.profile_id {
+            return Err(permission("DriverInstance profile_id does not match selected trusted profile"));
         }
         self.config_schema.validate(descriptor)
             .map_err(|error| invalid(format!("DriverInstance profile schema rejected config: {error:?}")))
@@ -440,7 +442,8 @@ impl WorkerRegistry {
                 }
                 let config_schema = DriverConfigSchema::new(schema_version, fields)
                     .map_err(|error| invalid(format!("invalid trusted profile schema: {error:?}")))?;
-                profiles.insert(profile_id, WorkerProfile {
+                profiles.insert(profile_id.clone(), WorkerProfile {
+                    profile_id,
                     template_worker_id,
                     driver_id,
                     config_schema,
@@ -797,4 +800,132 @@ mod registry_load_tests {
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         cleanup_fixture(&directory);
     }
+
+    #[cfg(unix)]
+    fn fixture_with_profiles() -> (PathBuf, String, PathBuf) {
+        let (directory, _, config_path) = fixture(serde_json::json!({
+            "endpoint": "127.0.0.1:502",
+            "baud_rate": 19200,
+            "parity": "even"
+        }));
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+        document["version"] = serde_json::json!(2);
+        document["profiles"] = serde_json::json!([{
+            "profile_id": "modbus-rtu-v1",
+            "template_worker_id": "logical-worker-1",
+            "driver_id": "modbus-tcp",
+            "config_schema_version": 1,
+            "config_schema": {
+                "endpoint": "string",
+                "baud_rate": "unsigned_integer",
+                "parity": "string"
+            }
+        }]);
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        (directory, digest, config_path)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loads_profile_only_from_trusted_native_template_and_validates_exact_schema() {
+        let (directory, digest, config_path) = fixture_with_profiles();
+        let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
+        let profile = registry.profile("modbus-rtu-v1").unwrap();
+        assert_eq!(profile.template_worker_id(), "logical-worker-1");
+        assert_eq!(profile.driver_id(), "modbus-tcp");
+        let descriptor = DriverInstanceDescriptor::parse(&serde_json::json!({
+            "profile_id": "modbus-rtu-v1",
+            "installation_id": "install-1",
+            "project_id": "project-1",
+            "station_id": "station-1",
+            "driver_instance_id": "dynamic-rtu-1",
+            "generation": 2,
+            "config_schema_version": 1,
+            "config": {
+                "endpoint": "COM4",
+                "baud_rate": 19200,
+                "parity": "even"
+            }
+        })).unwrap();
+        profile.validate_instance(&descriptor).unwrap();
+        cleanup_fixture(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_profile_template_driver_mismatch_and_unknown_template() {
+        for (template, driver) in [
+            ("missing-template", "modbus-tcp"),
+            ("logical-worker-1", "bacnet-ip"),
+        ] {
+            let (directory, _, config_path) = fixture_with_profiles();
+            let mut document: serde_json::Value =
+                serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+            document["profiles"][0]["template_worker_id"] = serde_json::json!(template);
+            document["profiles"][0]["driver_id"] = serde_json::json!(driver);
+            let bytes = serde_json::to_vec(&document).unwrap();
+            fs::write(&config_path, &bytes).unwrap();
+            let digest = format!("{:x}", Sha256::digest(bytes));
+            assert!(WorkerRegistry::load(&config_path, &digest).is_err());
+            cleanup_fixture(&directory);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_duplicate_profile_ids_and_secret_schema_fields() {
+        let (directory, _, config_path) = fixture_with_profiles();
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+        let duplicate = document["profiles"][0].clone();
+        document["profiles"].as_array_mut().unwrap().push(duplicate);
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        assert!(WorkerRegistry::load(&config_path, &digest).is_err());
+        cleanup_fixture(&directory);
+
+        let (directory, _, config_path) = fixture_with_profiles();
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+        document["profiles"][0]["config_schema"]["api_key"] = serde_json::json!("string");
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        assert!(WorkerRegistry::load(&config_path, &digest).is_err());
+        cleanup_fixture(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_instance_descriptor_for_another_profile_or_wrong_schema() {
+        let (directory, digest, config_path) = fixture_with_profiles();
+        let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
+        let profile = registry.profile("modbus-rtu-v1").unwrap();
+        let mut value = serde_json::json!({
+            "profile_id": "another-profile",
+            "installation_id": "install-1",
+            "project_id": "project-1",
+            "station_id": "station-1",
+            "driver_instance_id": "dynamic-rtu-1",
+            "generation": 2,
+            "config_schema_version": 1,
+            "config": {
+                "endpoint": "COM4",
+                "baud_rate": 19200,
+                "parity": "even"
+            }
+        });
+        let descriptor = DriverInstanceDescriptor::parse(&value).unwrap();
+        assert!(profile.validate_instance(&descriptor).is_err());
+        value["profile_id"] = serde_json::json!("modbus-rtu-v1");
+        value["config_schema_version"] = serde_json::json!(2);
+        let descriptor = DriverInstanceDescriptor::parse(&value).unwrap();
+        assert!(profile.validate_instance(&descriptor).is_err());
+        cleanup_fixture(&directory);
+    }
+
 }
