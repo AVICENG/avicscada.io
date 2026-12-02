@@ -906,9 +906,18 @@ jobs:
               if marker not in mstp_frame_source or marker not in mstp_frame_header:
                   print(f"BACnet MS/TP bounded frame codec is missing: {marker}")
                   sys.exit(1)
-          for marker in ["encode_data_frame", "decode_data_frame", "reject_bad_header_crc", "reject_bad_data_crc", "reject_truncated", "reject_oversized_data", "reject_small_output", "reject_trailing_bytes"]:
+          for marker in ["encode_data_frame", "decode_data_frame", "reject_bad_header_crc", "reject_bad_data_crc", "reject_truncated", "reject_oversized_data", "reject_small_output", "accept_single_ff_padding", "reject_non_ff_trailing_byte"]:
               if marker not in mstp_frame_tests:
                   print(f"BACnet MS/TP frame codec regression test is missing: {marker}")
+                  sys.exit(1)
+          mstp_dev416_log = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV416_BACNET_MSTP_FRAME_CODEC_RU.md")
+          if not mstp_dev416_log.is_file():
+              print("DEV416 BACnet MS/TP frame codec build/test log is missing")
+              sys.exit(1)
+          mstp_dev416_text = mstp_dev416_log.read_text(encoding="utf-8", errors="replace")
+          for marker in ("501 bytes", "CRC-8", "CRC-16-CCITT", "optional single trailing 0xFF", "WORKER NOT OPERATIONAL", "EXACT-HEAD CI PENDING"):
+              if marker not in mstp_dev416_text:
+                  print(f"DEV416 BACnet MS/TP frame codec log is missing: {marker}")
                   sys.exit(1)
           for marker in ["AVIC_MSTP_NODE_MASTER", "AVIC_MSTP_NODE_SLAVE", "AVIC_MSTP_CONFIG_INVALID_STATION_MAC", "AVIC_MSTP_CONFIG_INVALID_NODE_ROLE", "AVIC_MSTP_CONFIG_STATION_ABOVE_MAX_MASTER", "AVIC_MSTP_CONFIG_UNSUPPORTED_BAUD", "AVIC_MSTP_DIRECTION_KERNEL_RS485"]:
               if marker not in mstp_config:
