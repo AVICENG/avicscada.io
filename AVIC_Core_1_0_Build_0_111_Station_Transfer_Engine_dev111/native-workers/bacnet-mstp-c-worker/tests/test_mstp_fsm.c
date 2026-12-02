@@ -45,7 +45,7 @@ int main(void) {
     i=blank();
     if (!ck("unknown_successor_starts_pfm",
         step(&f,&i,AVIC_MSTP_FSM_ACTION_SEND_POLL_FOR_MASTER,AVIC_MSTP_MAC_POLL_FOR_MASTER))) return 1;
-    i=blank(); i.received_valid_frame=true; i.destination_address=5; i.source_address=9; i.frame_type=AVIC_MSTP_FSM_REPLY_TO_POLL;
+    i=blank(); i.received_valid_frame=true; i.destination_address=5; i.source_address=6; i.frame_type=AVIC_MSTP_FSM_REPLY_TO_POLL;
     {
         avic_mstp_fsm_output out;
         if (!ck("pfm_reply_pass_token_metadata", avic_mstp_fsm_step(&f,&i,&out) &&
@@ -101,6 +101,37 @@ int main(void) {
     i=blank(); i.silence_ms=550;
     if (!ck("own_slot_starts_pfm",step(&f,&i,AVIC_MSTP_FSM_ACTION_SEND_POLL_FOR_MASTER,AVIC_MSTP_MAC_POLL_FOR_MASTER))) return 1;
     if (!ck("null_rejected",!avic_mstp_fsm_step(NULL,&i,NULL))) return 1;
+
+    f.state=AVIC_MSTP_MAC_POLL_FOR_MASTER;
+    f.poll_station=6u; f.next_station=5u; f.sole_master=false;
+    i=blank(); i.received_valid_frame=true; i.destination_address=5u;
+    i.source_address=7u; i.frame_type=AVIC_MSTP_FSM_REPLY_TO_POLL;
+    if (!ck("foreign_pfm_reply_drops_token",
+            step(&f,&i,AVIC_MSTP_FSM_ACTION_DROP_TOKEN,AVIC_MSTP_MAC_IDLE))) return 1;
+
+    f.state=AVIC_MSTP_MAC_PASS_TOKEN;
+    f.next_station=4u; f.retry_count=f.timing.token_retries;
+    i=blank(); i.silence_ms=35u;
+    {
+        avic_mstp_fsm_output out;
+        if (!ck("pass_token_wrap_skips_self",
+                avic_mstp_fsm_step(&f,&i,&out) &&
+                out.action==AVIC_MSTP_FSM_ACTION_SEND_POLL_FOR_MASTER &&
+                f.poll_station==6u && out.destination_address==6u &&
+                out.outbound_frame_type==AVIC_MSTP_FSM_POLL_FOR_MASTER)) return 1;
+    }
+
+    f.state=AVIC_MSTP_MAC_USE_TOKEN;
+    i=blank(); i.queued_frame_available=true; i.queued_destination_address=42u;
+    i.queued_frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
+    {
+        avic_mstp_fsm_output out;
+        if (!ck("queued_frame_tx_metadata",
+                avic_mstp_fsm_step(&f,&i,&out) &&
+                out.action==AVIC_MSTP_FSM_ACTION_SEND_QUEUED_FRAME &&
+                out.destination_address==42u &&
+                out.outbound_frame_type==AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY)) return 1;
+    }
 
     /* Malformed decoded-frame metadata must fail closed without mutating FSM. */
     f.state=AVIC_MSTP_MAC_IDLE;

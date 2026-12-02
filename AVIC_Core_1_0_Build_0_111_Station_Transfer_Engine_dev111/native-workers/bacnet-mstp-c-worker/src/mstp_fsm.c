@@ -74,8 +74,17 @@ bool avic_mstp_fsm_step(
          (i->destination_address > 127u && i->destination_address != 255u)))
         return false;
     if (i->queued_frame_available &&
-        i->queued_destination_address > 127u &&
-        i->queued_destination_address != 255u)
+        ((unsigned)i->queued_frame_type > (unsigned)AVIC_MSTP_FSM_REPLY_POSTPONED ||
+         i->queued_frame_type == AVIC_MSTP_FSM_UNKNOWN ||
+         i->queued_frame_type == AVIC_MSTP_FSM_TOKEN ||
+         i->queued_frame_type == AVIC_MSTP_FSM_POLL_FOR_MASTER ||
+         i->queued_frame_type == AVIC_MSTP_FSM_REPLY_TO_POLL ||
+         (i->queued_frame_is_broadcast != (i->queued_destination_address == 255u)) ||
+         (i->queued_frame_is_broadcast &&
+          (i->queued_frame_expects_reply ||
+           i->queued_frame_type != AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY)) ||
+         (!i->queued_frame_is_broadcast &&
+          i->queued_destination_address > 127u)))
         return false;
 
     o->previous_state = f->state;
@@ -217,7 +226,12 @@ bool avic_mstp_fsm_step(
             move(f, o, AVIC_MSTP_MAC_PASS_TOKEN, AVIC_MSTP_FSM_ACTION_SEND_TOKEN);
         } else if (i->silence_ms >= f->timing.usage_timeout_ms &&
                    f->retry_count >= f->timing.token_retries) {
-            f->poll_station = after_address(f, f->next_station);
+            {
+                const uint8_t successor = after_address(f, f->next_station);
+                /* Skip TS if the failed successor wraps directly onto ourselves. */
+                f->poll_station = successor == f->timing.station_address
+                    ? next_address(f) : successor;
+            }
             f->next_station = f->timing.station_address;
             f->retry_count = 0u;
             f->token_count = 0u;
@@ -246,7 +260,10 @@ bool avic_mstp_fsm_step(
     case AVIC_MSTP_MAC_POLL_FOR_MASTER:
         if (i->received_valid_frame) {
             if (addressed_here(f, i) &&
-                i->frame_type == AVIC_MSTP_FSM_REPLY_TO_POLL) {
+                i->frame_type == AVIC_MSTP_FSM_REPLY_TO_POLL &&
+                i->source_address == f->poll_station &&
+                i->source_address <= f->timing.max_master &&
+                i->source_address != f->timing.station_address) {
                 f->sole_master = false;
                 f->next_station = i->source_address;
                 f->poll_station = f->timing.station_address;
@@ -314,6 +331,7 @@ bool avic_mstp_fsm_step(
         break;
     case AVIC_MSTP_FSM_ACTION_SEND_QUEUED_FRAME:
         o->destination_address = i->queued_destination_address;
+        o->outbound_frame_type = i->queued_frame_type;
         break;
     case AVIC_MSTP_FSM_ACTION_SEND_REPLY:
         o->destination_address = f->pending_reply_address;
