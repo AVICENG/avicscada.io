@@ -287,7 +287,8 @@ PR #124 остаётся Draft. Для HEAD `bd7f8574a2ecc544ba5b0a49eb7ca2be2b5
 
 ### Точная граница готовности
 
-- Ledger пока **не интегрирован** с `HostInstanceTable` и Host Control owner-thread. Это отдельный durable компонент, а не завершённая транзакция регистрации.
+- Добавлены `HostInstanceTable::register_durable`, `transition_durable` и `unregister_durable`: сначала фиксируют изменение в ledger через `sync_all`, затем отражают его в in-memory таблице. После reopen exact replay может восстановить trusted prepared template в сохранённое ledger-состояние (после аварийного рестарта — Quarantined).
+- Эти durable методы пока **не подключены к HostControlRuntime dispatcher owner-thread** и не являются публичным Host Control register/start/stop/unregister API.
 - Он хранит Generation, digest и lifecycle metadata, но не восстанавливает исполняемый `PreparedWorkerInstance`, process handle, Supervisor runtime generation, serial handle/lease или подтверждение OS reap.
 - SHA-256 checksum обнаруживает случайное повреждение, но не является MAC/подписью и не защищает от злоумышленника, который может переписать файл и пересчитать checksum. Защита файла/каталога ACL и deployment trust boundary обязательны.
 - Unix directory entry синхронизируется после создания файла. На Windows `sync_all` файла не доказывает power-loss durability directory metadata на всех файловых системах; требуется отдельная Windows crash/power-loss acceptance.
@@ -295,4 +296,4 @@ PR #124 остаётся Draft. Для HEAD `bd7f8574a2ecc544ba5b0a49eb7ca2be2b5
 - Нет snapshot/compaction/rotation; при достижении 16 MiB ledger прекращает принимать записи. Ротация не должна добавляться без отдельного crash-safe протокола.
 - Unit tests добавлены, но exact-HEAD Rust CI и Windows/Linux выполнение не подтверждены. Не объявлять тесты пройденными.
 
-**Статус DEV407:** IMPLEMENTED (durable generation journal foundation + conservative recovery fencing) / NOT INTEGRATED WITH HOST INSTANCE TABLE / EXACT-HEAD CI PENDING / NOT ACCEPTED. PR #124 остаётся Draft.
+**Статус DEV407:** IMPLEMENTED (durable generation journal + HostInstanceTable durable mutation methods + conservative recovery fencing) / NOT CONNECTED TO HOST CONTROL OWNER-THREAD / EXACT-HEAD CI PENDING / NOT ACCEPTED. PR #124 остаётся Draft.
