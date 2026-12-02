@@ -26,7 +26,7 @@ PR: #124 (Draft)
 - Device Object_Name получен из симулятора;
 - BACnet Error для несуществующего property сохранён как ошибка, не как GOOD value.
 
-Windows UCRT64 job ещё выполнялся на момент записи. Hardware acceptance отсутствует.
+Windows UCRT64 на HEAD `de566e7385ee89b66d115c2ed580f62e1b40a0dc` также прошёл: C Worker собран, CTest 1/1, IPC smoke lifecycle passed, negative IPC acceptance **11 cases passed**. Hardware acceptance отсутствует.
 
 ## DEV374–DEV375 — MS/TP serial configuration correctness
 
