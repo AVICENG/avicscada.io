@@ -162,3 +162,19 @@ Pinned upstream commit остаётся `45f9831996f1a17504a790da91a4113f2974595
 - Не запускать второй protocol thread внутри Worker, который нельзя остановить/наблюдать через Worker lifecycle; если protocol service thread нужен, его join/termination и timing evidence должны принадлежать Worker process lifecycle и проходить STOP/ACK tests.
 - Не использовать realtime priority как замену измерению jitter; проверять максимальный jitter под CPU/IPC load и поведение при пропуске deadline.
 - Serial lease выдаёт и отзывает Rust Supervisor/Runtime согласно принятому ownership contract; конфигурационная проверка сама по себе lease не создаёт.
+
+
+## 8.3. DEV416 — MS/TP bounded frame codec (без снятия license gate)
+
+В отдельном C target добавлен независимый frame codec foundation:
+- фиксированный буфер, maximum Data Length 501 octets;
+- стандартные preamble/frame type/address/length fields;
+- Header CRC-8 и Data CRC-16-CCITT;
+- проверка CRC, source address, типа кадра, допустимых длины/поля данных;
+- допускается только один optional trailing pad octet 0xFF;
+- encode/decode без heap allocation;
+- отдельные CTest round-trip и negative cases; Linux/Windows CI matrix подключена.
+
+Этот codec не использует mstp.c, dlmstp.c, upstream platform ports или другой код с неразрешённой file-level лицензией. Он не является заменой MAC/FSM и не снимает license gate для Steve Karg FSM.
+
+**Оставшиеся обязательные слои:** Token Passing FSM и timing scheduler, RS-485 HAL для Windows COM/Linux tty, serial reconnect/containment, Supervisor SerialLease, IPC lifecycle и Worker Data Plane admission. MS/TP executable остаётся fail-closed (exit 78) и NOT OPERATIONAL.
