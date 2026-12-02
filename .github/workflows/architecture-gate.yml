@@ -932,6 +932,10 @@ jobs:
               if marker not in bacnet_main_text:
                   print(f"BACnet/IP C Worker strict ReadProperty schema is missing: {marker}")
                   sys.exit(1)
+          for marker in ("discovery_i_am_handler(", "Send_WhoIs(", "bacnet_iam_request_decode(", "valid_bacnet_discover_keys(", "do_discover("):
+              if marker not in bacnet_main_text:
+                  print(f"BACnet/IP C Worker Who-Is/I-Am discovery is missing: {marker}")
+                  sys.exit(1)
           bacnet_test_text = bacnet_worker_tests.read_text(encoding="utf-8", errors="replace")
           for marker in ("def expect_stop_v1(", 'assert ack["kind"] == "stop_ack"', 'assert ack["correlation_id"] == stop_id', "assert process.poll() is None"):
               if marker not in bacnet_test_text:
@@ -946,7 +950,7 @@ jobs:
               print("BACnet/IP simulator STOP v1 acceptance is missing")
               sys.exit(1)
           bacnet_simulator_text = bacnet_simulator_test.read_text(encoding="utf-8", errors="replace")
-          for marker in ('exchange(worker_process, scope, 7, "stop"', 'message_id=stop_id', 'assert stopped["kind"] == "stop_ack"', 'assert stopped["correlation_id"] == stop_id', 'read_unknown_field_rejected=passed'):
+          for marker in ('exchange(worker_process, scope, 9, "stop"', 'message_id=stop_id', 'assert stopped["kind"] == "stop_ack"', 'assert stopped["correlation_id"] == stop_id', 'read_unknown_field_rejected=passed', 'discovery_unknown_field_rejected=passed', 'actual_c_worker_who_is_iam_discovery=passed'):
               if marker not in bacnet_simulator_text:
                   print(f"BACnet/IP simulator STOP v1 acceptance is missing: {marker}")
                   sys.exit(1)
