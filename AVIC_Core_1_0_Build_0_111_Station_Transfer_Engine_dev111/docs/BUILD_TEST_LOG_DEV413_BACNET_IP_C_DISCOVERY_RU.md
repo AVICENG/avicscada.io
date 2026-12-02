@@ -11,6 +11,8 @@ PR: #124 (Draft)
 - Who-Is отправляется C Worker через `Send_WhoIs(low, high)`.
 - IPC-команда `discover` имеет строгий allowlist: `low_device_instance`, `high_device_instance`, `timeout_ms`, `max_devices`.
 - Device Instance range проверяется в пределах 0..4194303; timeout 100..10000 ms; max_devices 1..128.
+- Каждый принятый I-Am повторно проверяется на попадание в запрошенный Device Instance range; unsolicited/out-of-range I-Am не попадает в результат.
+- Длины source MAC и routed address проверяются до сравнения/сериализации.
 - Результаты ограничены фиксированным массивом; нет heap growth от количества I-Am.
 - Собираются Device Instance, max APDU, segmentation, vendor ID, BACnet source network/MAC/address.
 - Дубликат того же Device Instance с тем же BACnet source не добавляется повторно.
