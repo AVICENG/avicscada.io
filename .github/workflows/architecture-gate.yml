@@ -125,6 +125,8 @@ jobs:
           for marker in [
               "pub struct HostGenerationLedger",
               "pub project_id: String",
+              "const LEDGER_VERSION: u64 = 2;",
+              "rejects_legacy_unscoped_ledger_version_one",
               '"project_id":key.project_id',
               'project_id:get_str("project_id")?.to_owned()',
               "project_id_is_part_of_durable_generation_and_replay_scope",
