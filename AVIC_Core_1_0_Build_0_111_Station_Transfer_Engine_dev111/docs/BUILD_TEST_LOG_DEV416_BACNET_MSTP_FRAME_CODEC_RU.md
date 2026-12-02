@@ -33,6 +33,7 @@ PR: #124 (Draft)
 - empty/oversized data frame;
 - too-small output/decode buffers;
 - optional 0xFF pad acceptance and non-0xFF trailing byte rejection;
+- incremental parser не включает optional pad в decoded frame; idle 0xFF отбрасывается как не относящийся к следующему preamble byte.
 - null argument.
 
 ## Архитектурные границы
