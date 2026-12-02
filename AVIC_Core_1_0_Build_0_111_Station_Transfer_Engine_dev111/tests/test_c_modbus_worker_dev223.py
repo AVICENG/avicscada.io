@@ -193,8 +193,18 @@ def test_compiled_c_worker_negotiates_supervisor_ready_without_breaking_legacy_i
             "stop_version": 1,
             "lifecycle_attempt_id": "33333333-3333-4333-8333-333333333333",
         }
+        # STOP ACK is terminal: a queued post-STOP command must never be serviced.
+        post_stop = DriverEnvelope(
+            contract="avic.driver.ipc", version=1, message_id=str(uuid4()),
+            kind="get_status", **scope, sequence=6,
+            sent_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            correlation_id=None, payload={},
+        )
+        process.stdin.write(encode_frame(post_stop))
+        process.stdin.flush()
         process.stdin.close()
-        assert process.wait(timeout=3) == 0
+        assert read_frame(process.stdout) is None
+        assert process.wait(timeout=3) == 3
     finally:
         if process.poll() is None:
             process.kill()
