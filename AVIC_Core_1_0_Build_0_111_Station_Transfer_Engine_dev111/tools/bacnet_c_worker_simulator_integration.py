@@ -122,7 +122,16 @@ def main() -> int:
         r = exchange(worker_process, scope, 3, "start", {})
         assert r["kind"] == "status" and r["payload"]["state"] == "RUNNING", r
 
-        ack = exchange(worker_process, scope, 4, "read", {
+        rejected = exchange(worker_process, scope, 4, "read", {
+            "host": local_ipv4, "device_instance": 123, "object_type": 8,
+            "object_instance": 123, "property_id": 77, "timeout_ms": 3000,
+            "unreviewed_option": True,
+        })
+        assert rejected["kind"] == "read_error", rejected
+        assert rejected["payload"].get("code") == "INVALID_READ", rejected
+        print("read_unknown_field_rejected=passed")
+
+        ack = exchange(worker_process, scope, 5, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 77, "timeout_ms": 3000,
         })
@@ -134,7 +143,7 @@ def main() -> int:
         print("actual_c_worker_read_property_ack=passed")
         print(f"device_object_name={typed['value']}")
 
-        error = exchange(worker_process, scope, 5, "read", {
+        error = exchange(worker_process, scope, 6, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 511, "timeout_ms": 3000,
         })
@@ -144,7 +153,7 @@ def main() -> int:
 
         stop_id = str(uuid4())
         attempt_id = str(uuid4())
-        stopped = exchange(worker_process, scope, 6, "stop", {
+        stopped = exchange(worker_process, scope, 7, "stop", {
             "stop_version": 1,
             "lifecycle_attempt_id": attempt_id,
         }, message_id=stop_id)
