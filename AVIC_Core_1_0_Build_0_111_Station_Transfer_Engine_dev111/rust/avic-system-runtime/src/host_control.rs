@@ -931,6 +931,35 @@ mod lifecycle_v2_tests {
             }
         );
 
+        let stop_instance = HostControlRequest::parse(&raw(
+            HOST_CONTROL_MUTATION_VERSION,
+            "stop_driver_instance",
+            json!({
+                "installation_id":"install-a",
+                "project_id":"project-a",
+                "station_id":"station-a",
+                "driver_instance_id":"bacnet-ip-main"
+            }),
+        ))
+        .unwrap();
+        assert_eq!(
+            stop_instance.operation,
+            HostControlOperation::StopDriverInstance {
+                installation_id: "install-a".to_owned(),
+                project_id: "project-a".to_owned(),
+                station_id: "station-a".to_owned(),
+                driver_instance_id: "bacnet-ip-main".to_owned()
+            }
+        );
+        assert_eq!(
+            HostControlRequest::parse(&raw(
+                HOST_CONTROL_MUTATION_VERSION,
+                "stop_driver_instance",
+                json!({"installation_id":"install-a"})
+            )),
+            Err(HostControlError::InvalidPayload)
+        );
+
         assert_eq!(
             HostControlRequest::parse(&raw(
                 HOST_CONTROL_VERSION,
