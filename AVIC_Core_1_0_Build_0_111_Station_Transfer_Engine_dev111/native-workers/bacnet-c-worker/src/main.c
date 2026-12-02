@@ -544,7 +544,7 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
             "array_index",(json_int_t)array_index,
             "application_data_length",(int)read_data_length,
             "typed_value",decoded,
-            "telemetry_delivery", delivery == 1 ? "accepted" : "unmapped");
+            "telemetry_delivery", delivery == 1 ? "ingress_admitted" : "unmapped");
         *kind="read_result";
         if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
         read_invoke_id=0;return v;
