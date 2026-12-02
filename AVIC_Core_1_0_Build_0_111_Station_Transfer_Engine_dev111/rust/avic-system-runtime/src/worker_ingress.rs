@@ -1012,7 +1012,9 @@ mod tests {
     #[test]
     fn bound_telemetry_is_rejected_after_lease_expiry() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
-        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        hub.register_worker_with_point_allowlist(
+            approval("bacnet"), "bacnet", vec!["ahu.supply_temp".to_owned()],
+        ).unwrap();
         let mut runtime = StationRuntime::new("site-a", 42).unwrap();
         runtime.start().unwrap();
         activate_test_binding(&mut runtime);
