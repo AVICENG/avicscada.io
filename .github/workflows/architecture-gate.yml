@@ -1223,6 +1223,14 @@ jobs:
                       missing_runtime_source.append(f"CoreApplication is missing dedicated Modbus registration: {marker}")
               if "avic-modbus-c-worker" in modbus_cmake:
                   missing_runtime_source.append("Legacy combined avic-modbus-c-worker target must not return")
+              for marker in (
+                  "static int object_has_only_keys(",
+                  "static int valid_config_keys(",
+                  "if (!valid_config_keys(payload, protocol)",
+                  "(timeout_value && !json_is_number(timeout_value))",
+              ):
+                  if marker not in modbus_main:
+                      missing_runtime_source.append(f"Modbus Worker strict configuration schema is missing: {marker}")
               for marker in ("response_kind = \"stop_ack\"", "INVALID_STOP", "lifecycle_attempt_id",
                              "if (w->stopping) return 0;", "w->stopping = 1;"):
                   if marker not in modbus_main:
@@ -1237,6 +1245,8 @@ jobs:
                                  "post-STOP command must never be serviced", "assert process.wait(timeout=3) == 3"):
                       if marker not in modbus_tests:
                           missing_runtime_source.append(f"Modbus C Worker STOP v1 tests are missing: {marker}")
+                  if "test_compiled_modbus_workers_reject_unknown_config_fields_and_wrong_timeout_types" not in modbus_tests:
+                      missing_runtime_source.append("Modbus C Worker strict-config negative tests are missing")
 
           # STOP v1 is a separate Host Control lifecycle contract. Keep its
           # exact ACK validator, Supervisor integration and negative tests guarded.
