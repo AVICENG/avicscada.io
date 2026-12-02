@@ -1,0 +1,351 @@
+//! DEV406 Host-owned DriverInstance table.
+//!
+//! The table is mutated only by the Host Control owner thread. It is deliberately
+//! in-memory in this stage: it does not claim crash recovery or durable replay
+//! protection. Persistence and recovery must be designed before registration is
+//! exposed to production Core clients.
+use crate::driver_instance::DriverInstanceDescriptor;
+use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct InstanceKey {
+    installation_id: String,
+    station_id: String,
+    driver_instance_id: String,
+}
+
+impl InstanceKey {
+    fn from_descriptor(descriptor: &DriverInstanceDescriptor) -> Self {
+        Self {
+            installation_id: descriptor.installation_id.clone(),
+            station_id: descriptor.station_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostInstanceState {
+    Prepared,
+    Active,
+    Stopped,
+    Quarantined,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegistrationDisposition {
+    Registered,
+    IdempotentReplay,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstanceRegistration {
+    pub disposition: RegistrationDisposition,
+    pub worker_id: String,
+    pub artifact_generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstanceTableError {
+    StaleGeneration,
+    SameGenerationConflict,
+    PreviousGenerationNotStopped,
+    InvalidStateTransition,
+    UnknownInstance,
+    CannotUnregisterUnlessStopped,
+    DescriptorEncoding,
+}
+
+impl std::fmt::Display for InstanceTableError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Host instance table error: {self:?}")
+    }
+}
+impl std::error::Error for InstanceTableError {}
+
+#[derive(Clone, Debug)]
+pub struct HostInstanceRecord {
+    pub prepared: PreparedWorkerInstance,
+    pub state: HostInstanceState,
+    descriptor_digest: [u8; 32],
+}
+
+#[derive(Default)]
+pub struct HostInstanceTable {
+    // The highest accepted Artifact Generation survives unregister as a
+    // tombstone, preventing stale registrations from resurrecting an instance.
+    high_water: BTreeMap<InstanceKey, u64>,
+    current: BTreeMap<InstanceKey, HostInstanceRecord>,
+}
+
+impl HostInstanceTable {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The caller must be the single Host Control owner thread. The API accepts
+    /// only a parsed descriptor; executable and launch policy come from registry.
+    pub fn register(
+        &mut self,
+        registry: &WorkerRegistry,
+        descriptor: &DriverInstanceDescriptor,
+    ) -> Result<InstanceRegistration, Box<dyn std::error::Error + Send + Sync>> {
+        let prepared = registry.prepare_instance(descriptor)?;
+        let digest = descriptor_digest(descriptor)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, InstanceTableError::DescriptorEncoding))?;
+        self.insert_prepared(prepared, digest)
+            .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)
+    }
+
+    fn insert_prepared(
+        &mut self,
+        prepared: PreparedWorkerInstance,
+        digest: [u8; 32],
+    ) -> Result<InstanceRegistration, InstanceTableError> {
+        let scope = &prepared.spec.expected_scope;
+        let key = InstanceKey {
+            installation_id: scope.installation_id.clone(),
+            station_id: scope.station_id.clone(),
+            driver_instance_id: prepared.driver_instance_id.clone(),
+        };
+        let generation = prepared.artifact_generation;
+        if let Some(existing) = self.current.get(&key) {
+            let existing_generation = existing.prepared.artifact_generation;
+            if generation < existing_generation {
+                return Err(InstanceTableError::StaleGeneration);
+            }
+            if generation == existing_generation {
+                if existing.descriptor_digest == digest {
+                    return Ok(InstanceRegistration {
+                        disposition: RegistrationDisposition::IdempotentReplay,
+                        worker_id: existing.prepared.spec.id.clone(),
+                        artifact_generation: existing_generation,
+                    });
+                }
+                return Err(InstanceTableError::SameGenerationConflict);
+            }
+            if existing.state != HostInstanceState::Stopped {
+                return Err(InstanceTableError::PreviousGenerationNotStopped);
+            }
+        } else if self.high_water.get(&key).is_some_and(|last| generation <= *last) {
+            return Err(InstanceTableError::StaleGeneration);
+        }
+
+        let worker_id = prepared.spec.id.clone();
+        self.high_water.insert(key.clone(), generation);
+        self.current.insert(key, HostInstanceRecord {
+            prepared,
+            state: HostInstanceState::Prepared,
+            descriptor_digest: digest,
+        });
+        Ok(InstanceRegistration {
+            disposition: RegistrationDisposition::Registered,
+            worker_id,
+            artifact_generation: generation,
+        })
+    }
+
+    pub fn get(
+        &self,
+        installation_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+    ) -> Option<&HostInstanceRecord> {
+        self.current.get(&InstanceKey {
+            installation_id: installation_id.to_owned(),
+            station_id: station_id.to_owned(),
+            driver_instance_id: driver_instance_id.to_owned(),
+        })
+    }
+
+    pub fn mark_active(
+        &mut self,
+        installation_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+    ) -> Result<(), InstanceTableError> {
+        self.transition(installation_id, station_id, driver_instance_id, HostInstanceState::Active)
+    }
+
+    pub fn mark_stopped(
+        &mut self,
+        installation_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+    ) -> Result<(), InstanceTableError> {
+        self.transition(installation_id, station_id, driver_instance_id, HostInstanceState::Stopped)
+    }
+
+    pub fn mark_quarantined(
+        &mut self,
+        installation_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+    ) -> Result<(), InstanceTableError> {
+        self.transition(installation_id, station_id, driver_instance_id, HostInstanceState::Quarantined)
+    }
+
+    fn transition(
+        &mut self,
+        installation_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+        next: HostInstanceState,
+    ) -> Result<(), InstanceTableError> {
+        let key = InstanceKey {
+            installation_id: installation_id.to_owned(),
+            station_id: station_id.to_owned(),
+            driver_instance_id: driver_instance_id.to_owned(),
+        };
+        let record = self.current.get_mut(&key).ok_or(InstanceTableError::UnknownInstance)?;
+        let allowed = matches!(
+            (record.state, next),
+            (HostInstanceState::Prepared, HostInstanceState::Active)
+                | (HostInstanceState::Prepared, HostInstanceState::Stopped)
+                | (HostInstanceState::Active, HostInstanceState::Stopped)
+                | (HostInstanceState::Prepared, HostInstanceState::Quarantined)
+                | (HostInstanceState::Active, HostInstanceState::Quarantined)
+                | (HostInstanceState::Quarantined, HostInstanceState::Stopped)
+        );
+        if !allowed {
+            return Err(InstanceTableError::InvalidStateTransition);
+        }
+        record.state = next;
+        Ok(())
+    }
+
+    /// Remove only a confirmed STOPPED record. The high-water tombstone remains.
+    pub fn unregister(
+        &mut self,
+        installation_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+    ) -> Result<(), InstanceTableError> {
+        let key = InstanceKey {
+            installation_id: installation_id.to_owned(),
+            station_id: station_id.to_owned(),
+            driver_instance_id: driver_instance_id.to_owned(),
+        };
+        let record = self.current.get(&key).ok_or(InstanceTableError::UnknownInstance)?;
+        if record.state != HostInstanceState::Stopped {
+            return Err(InstanceTableError::CannotUnregisterUnlessStopped);
+        }
+        self.current.remove(&key);
+        Ok(())
+    }
+
+    pub fn len(&self) -> usize { self.current.len() }
+    pub fn is_empty(&self) -> bool { self.current.is_empty() }
+}
+
+fn descriptor_digest(
+    descriptor: &DriverInstanceDescriptor,
+) -> Result<[u8; 32], serde_json::Error> {
+    let encoded = serde_json::to_vec(descriptor)?;
+    Ok(Sha256::digest(encoded).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ipc::WorkerScope;
+    use crate::lifecycle::WorkerIdentity;
+    use crate::{RestartPolicy, WorkerSpec};
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    fn descriptor(generation: u64, endpoint: &str) -> DriverInstanceDescriptor {
+        DriverInstanceDescriptor {
+            profile_id: "modbus-tcp-v1".into(),
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "instance-a".into(),
+            generation,
+            config_schema_version: 1,
+            config: serde_json::json!({"endpoint": endpoint}),
+        }
+    }
+
+    fn prepared(generation: u64) -> PreparedWorkerInstance {
+        let id = format!("worker-{generation}");
+        PreparedWorkerInstance {
+            profile_id: "modbus-tcp-v1".into(),
+            driver_instance_id: "instance-a".into(),
+            artifact_generation: generation,
+            spec: WorkerSpec {
+                id: id.clone(),
+                executable: PathBuf::from("/trusted/worker"),
+                expected_executable_sha256: "a".repeat(64),
+                expected_scope: WorkerScope {
+                    installation_id: "install-a".into(),
+                    project_id: "project-a".into(),
+                    station_id: "station-a".into(),
+                    driver_instance_id: "instance-a".into(),
+                    worker_id: id.clone(),
+                },
+                expected_identity: WorkerIdentity {
+                    worker_id: id,
+                    driver_id: "modbus-tcp".into(),
+                    package_version: "1.0.0".into(),
+                    package_sha256: "b".repeat(64),
+                    executable_sha256: "a".repeat(64),
+                    ipc_contract_version: "1".into(),
+                    capabilities: ["telemetry".to_owned()].into_iter().collect::<BTreeSet<_>>(),
+                },
+                args: Vec::new(),
+                initial_config: Some(serde_json::json!({"endpoint":"127.0.0.1:502"})),
+                restart: RestartPolicy {
+                    max_restarts: 1,
+                    initial_backoff: Duration::from_millis(10),
+                    maximum_backoff: Duration::from_millis(100),
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn exact_replay_is_idempotent_but_changed_same_generation_conflicts() {
+        let mut table = HostInstanceTable::new();
+        let first = descriptor(7, "127.0.0.1:502");
+        let digest = descriptor_digest(&first).unwrap();
+        let result = table.insert_prepared(prepared(7), digest).unwrap();
+        assert_eq!(result.disposition, RegistrationDisposition::Registered);
+        let replay = table.insert_prepared(prepared(7), digest).unwrap();
+        assert_eq!(replay.disposition, RegistrationDisposition::IdempotentReplay);
+        let changed = descriptor_digest(&descriptor(7, "10.0.0.5:502")).unwrap();
+        assert_eq!(table.insert_prepared(prepared(7), changed), Err(InstanceTableError::SameGenerationConflict));
+    }
+
+    #[test]
+    fn stale_generation_is_rejected_and_higher_generation_requires_stopped() {
+        let mut table = HostInstanceTable::new();
+        let seven = descriptor(7, "127.0.0.1:502");
+        table.insert_prepared(prepared(7), descriptor_digest(&seven).unwrap()).unwrap();
+        let six = descriptor(6, "127.0.0.1:502");
+        assert_eq!(table.insert_prepared(prepared(6), descriptor_digest(&six).unwrap()), Err(InstanceTableError::StaleGeneration));
+        let eight = descriptor(8, "127.0.0.1:502");
+        assert_eq!(table.insert_prepared(prepared(8), descriptor_digest(&eight).unwrap()), Err(InstanceTableError::PreviousGenerationNotStopped));
+        table.mark_stopped("install-a", "station-a", "instance-a").unwrap();
+        table.insert_prepared(prepared(8), descriptor_digest(&eight).unwrap()).unwrap();
+        assert_eq!(table.get("install-a", "station-a", "instance-a").unwrap().state, HostInstanceState::Prepared);
+    }
+
+    #[test]
+    fn unregister_retains_generation_tombstone_and_quarantine_cannot_be_removed() {
+        let mut table = HostInstanceTable::new();
+        let seven = descriptor(7, "127.0.0.1:502");
+        table.insert_prepared(prepared(7), descriptor_digest(&seven).unwrap()).unwrap();
+        assert_eq!(table.unregister("install-a", "station-a", "instance-a"), Err(InstanceTableError::CannotUnregisterUnlessStopped));
+        table.mark_quarantined("install-a", "station-a", "instance-a").unwrap();
+        assert_eq!(table.unregister("install-a", "station-a", "instance-a"), Err(InstanceTableError::CannotUnregisterUnlessStopped));
+        table.mark_stopped("install-a", "station-a", "instance-a").unwrap();
+        table.unregister("install-a", "station-a", "instance-a").unwrap();
+        assert_eq!(table.insert_prepared(prepared(7), descriptor_digest(&seven).unwrap()), Err(InstanceTableError::StaleGeneration));
+        assert!(table.is_empty());
+    }
+}
