@@ -62,10 +62,22 @@ def expect_stop_v1(executable: Path) -> None:
     )
     try:
         handshake(process, scope)
+        legacy_id = str(uuid4())
+        send(process, {
+            "contract": "avic.driver.ipc", "version": 1,
+            "message_id": legacy_id, "kind": "shutdown", "sequence": 2,
+            **scope, "payload": {},
+        })
+        legacy = receive(process)
+        assert legacy["kind"] == "error"
+        assert legacy["correlation_id"] == legacy_id
+        assert legacy["payload"]["code"] == "STOP_ACK_REQUIRED"
+        assert process.poll() is None, "Legacy shutdown must not terminate the Worker"
+
         invalid_id = str(uuid4())
         send(process, {
             "contract": "avic.driver.ipc", "version": 1,
-            "message_id": invalid_id, "kind": "stop", "sequence": 2,
+            "message_id": invalid_id, "kind": "stop", "sequence": 3,
             **scope, "payload": {"stop_version": 1},
         })
         invalid = receive(process)
@@ -76,7 +88,7 @@ def expect_stop_v1(executable: Path) -> None:
         attempt_id = str(uuid4())
         send(process, {
             "contract": "avic.driver.ipc", "version": 1,
-            "message_id": stop_id, "kind": "stop", "sequence": 3,
+            "message_id": stop_id, "kind": "stop", "sequence": 4,
             **scope, "payload": {
                 "stop_version": 1,
                 "lifecycle_attempt_id": attempt_id,
