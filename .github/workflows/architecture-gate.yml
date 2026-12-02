@@ -57,6 +57,33 @@ jobs:
               print(f"DEV403 Runtime Host registration/serial lease contract is missing: {dev403_path}")
               sys.exit(1)
           dev403 = dev403_path.read_text(encoding="utf-8")
+
+          driver_instance_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/driver_instance.rs")
+          if not driver_instance_path.is_file():
+              print("Rust DriverInstance descriptor parser is missing")
+              sys.exit(1)
+          driver_instance = driver_instance_path.read_text(encoding="utf-8")
+          driver_instance_lib = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/lib.rs").read_text(encoding="utf-8")
+          for marker in [
+              "pub struct DriverInstanceDescriptor",
+              "pub enum DriverInstanceDescriptorError",
+              "MAX_DRIVER_INSTANCE_CONFIG_BYTES",
+              "MAX_DRIVER_INSTANCE_CONFIG_DEPTH",
+              "MAX_DRIVER_INSTANCE_CONFIG_NODES",
+              "pub fn parse(value: &Value)",
+              "SecretMaterialForbidden",
+              "rejects_unknown_or_missing_descriptor_fields",
+              "rejects_zero_or_non_integer_generation_and_schema_version",
+              "rejects_secret_fields_recursively",
+              "rejects_non_object_and_oversized_configuration",
+              "rejects_excessive_configuration_depth_and_node_count",
+          ]:
+              if marker not in driver_instance:
+                  print(f"DriverInstance descriptor validation is missing: {marker}")
+                  sys.exit(1)
+          if "pub mod driver_instance;" not in driver_instance_lib:
+              print("driver_instance module is not exported by avic-system-runtime")
+              sys.exit(1)
           for marker in [
               "SPECIFIED / IMPLEMENTATION NOT STARTED",
               "Immutable Worker Profile",
