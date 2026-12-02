@@ -234,7 +234,7 @@ jobs:
           for marker in [
               "HostGenerationLedger::open(&path)",
               "let instance_table = HostInstanceTable::new();",
-              "_generation_ledger: Option<HostGenerationLedger>",
+              "mut generation_ledger: Option<HostGenerationLedger>",
               "production_host_opens_driver_instance_ledger_before_ready",
           ]:
               if marker not in host_control_runtime:
