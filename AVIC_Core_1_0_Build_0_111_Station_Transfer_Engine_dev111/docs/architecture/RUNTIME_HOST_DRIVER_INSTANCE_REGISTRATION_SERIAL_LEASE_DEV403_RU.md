@@ -1,6 +1,6 @@
 # DEV403 — контракт регистрации DriverInstance и владения Serial Lease
 
-**Статус:** SPECIFIED / DESCRIPTOR PARSER IMPLEMENTED / HOST REGISTRATION NOT IMPLEMENTED  
+**Статус:** SPECIFIED / DESCRIPTOR PARSER + TRUSTED PROFILE REGISTRY IMPLEMENTED / DYNAMIC HOST REGISTRATION NOT IMPLEMENTED  
 **Ветка:** `feature/c-native-workers-next-wave-dev353b`  
 **Базовый HEAD проверки:** `97e27d0cedeac58b6dba87e8f59dfe5485c59b24`  
 **PR:** #124 (Draft)
@@ -151,3 +151,29 @@ Host самостоятельно формирует `WorkerSpec` из immutable
 - считать текущий документ реализацией или прохождением CI.
 
 **Exit criteria DEV403:** immutable profile authorization + dynamic registration/start/stop/unregister в Host; Rust serial lease; реализация шагов 1–5; exact-HEAD Windows/Linux CI; fault-injection matrix без незакрытых lease/process ownership состояний. Descriptor parser сам по себе exit criteria не закрывает. Отдельные protocol/Data Plane/hardware gates остаются обязательными после DEV403.
+
+
+## DEV404 — Immutable Worker Profile в service-pinned registry
+
+**Точный базовый HEAD:** `6a051798adcf1e3015eeb5bd1fcc4efa34f93ac3`  
+**Изменения:** commits `950831e27c046b7e9161e40f950921b74d43f2e4`, `9bffba37c31fd77c57c3c0d43ce8d71b9a2d38d4`, `c05604864007fd30eccbf5ca30bd43ecc3ccda3d`.
+
+### Реализовано
+
+- Worker Registry version 2 сохраняет прежний набор статических trusted Worker templates и добавляет отдельный массив `profiles`. Version 1 продолжает читаться в legacy-режиме без dynamic profiles.
+- Каждая запись profile содержит только `profile_id`, `template_worker_id`, `driver_id`, `config_schema_version` и trusted `config_schema`. Исполняемый путь, SHA-256, args, capabilities, restart policy и environment не копируются из запроса Core.
+- Profile ID проверяется на уникальность; ссылка на template обязана разрешаться в загруженный Worker Registry; template должен быть `native_c`; заявленный `driver_id` должен совпадать с identity template.
+- Schema создаётся только при загрузке service-pinned registry через `DriverConfigSchema::new`. Проверяются точные ключи, версия и JSON-типы без coercion. Секретоподобные имена полей запрещаются существующим schema validator.
+- `WorkerProfile::validate_instance` привязывает descriptor к точному profile ID и проверяет его config против schema профиля.
+- Добавлены Linux registry fixture tests: успешная загрузка/валидация; неизвестный template; несовпадающий driver ID; повторный profile ID; secret schema field; чужой profile ID; несовпадающая schema version.
+
+### Границы и открытые риски
+
+- Это **только trusted profile lookup/schema gate**. Он не создаёт динамический WorkerSpec, не формирует новый WorkerScope/Worker UUID, не регистрирует DriverInstance в Supervisor и не запускает процесс.
+- Worker template пока содержит исходные scope/identity instance-level значения. До динамического старта потребуется отдельный Host-only builder, который создаёт новый уникальный Worker ID и согласованно переписывает scope + identity, сохраняя executable/hash/args/capabilities/restart исключительно от template.
+- Host Control v2 по-прежнему принимает только `start_worker(worker_id)` / `stop_worker(worker_id)`. API register/start/stop/unregister instance не добавлен.
+- Config schema сейчас проверяет верхнеуровневый тип Object/Array, но не описывает вложенные поля, numeric ranges, enums или optional/default semantics. Не трактовать это как полную инженерную валидацию протокольной конфигурации.
+- Version 1 registry намеренно не создаёт профили. Dynamic registration требует явно развёрнутого version 2 registry, подписанного/pinned служебным процессом.
+- Windows/Linux exact-head CI, runtime Host integration, serial lease и hardware acceptance остаются обязательными отдельными gates.
+
+**Статус DEV404:** IMPLEMENTED (trusted profile registry + schema binding) / NOT TESTED ON EXACT HEAD YET / NOT ACCEPTED. PR #124 остаётся Draft.
