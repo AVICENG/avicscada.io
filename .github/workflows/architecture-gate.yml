@@ -695,6 +695,15 @@ jobs:
               if marker not in bacnet_test_text:
                   print(f"BACnet/IP STOP v1 acceptance test is missing: {marker}")
                   sys.exit(1)
+          bacnet_simulator_test = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_simulator_integration.py")
+          if not bacnet_simulator_test.is_file():
+              print("BACnet/IP simulator STOP v1 acceptance is missing")
+              sys.exit(1)
+          bacnet_simulator_text = bacnet_simulator_test.read_text(encoding="utf-8", errors="replace")
+          for marker in ('exchange(worker_process, scope, 6, "stop"', 'message_id=stop_id', 'assert stopped["kind"] == "stop_ack"', 'assert stopped["correlation_id"] == stop_id'):
+              if marker not in bacnet_simulator_text:
+                  print(f"BACnet/IP simulator STOP v1 acceptance is missing: {marker}")
+                  sys.exit(1)
           required_runtime_markers = [
               "`startup_grace.rs` предоставляет per-dependency readiness",
               "GOOD-only readiness",
