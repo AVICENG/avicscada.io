@@ -153,16 +153,35 @@ impl Drop for PidFd {
     }
 }
 
+/// The accepted stream and pidfd remain paired for the entire bootstrap
+/// exchange. Holding the pidfd prevents PID reuse from invalidating the
+/// attested identity while payload bytes are being received and applied.
+pub(crate) struct AttestedBootstrapPeer {
+    stream: UnixStream,
+    identity: LinuxPeerIdentity,
+    pidfd: PidFd,
+}
+
+impl AttestedBootstrapPeer {
+    pub fn identity(&self) -> &LinuxPeerIdentity {
+        &self.identity
+    }
+
+    fn ensure_alive(&self) -> io::Result<()> {
+        ensure_pidfd_alive(self.pidfd.0)
+    }
+}
+
 /// Attest the connected Linux peer before reading any bootstrap bytes.
 ///
 /// SO_PEERPIDFD pins the exact socket peer while /proc starttime and the
 /// executable object are inspected. The starttime is sampled on both sides of
 /// executable hashing to reject PID reuse/races. The executable digest is
 /// compared against a deployment-pinned allowlist; UID/GID alone is not enough.
-pub fn attest_unix_peer(
-    stream: &UnixStream,
+fn attest_unix_peer(
+    stream: UnixStream,
     allowlist: &LinuxPeerAllowlist,
-) -> io::Result<LinuxPeerIdentity> {
+) -> io::Result<AttestedBootstrapPeer> {
     allowlist.validate()?;
     let (pid, uid, gid) = socket_peer_credentials(stream.as_raw_fd())?;
     if uid != allowlist.uid || gid != allowlist.gid {
@@ -236,12 +255,16 @@ pub fn attest_unix_peer(
         ));
     }
 
-    Ok(LinuxPeerIdentity {
-        pid,
-        uid,
-        gid,
-        process_start_ticks: start_after,
-        executable_sha256: digest,
+    Ok(AttestedBootstrapPeer {
+        stream,
+        identity: LinuxPeerIdentity {
+            pid,
+            uid,
+            gid,
+            process_start_ticks: start_after,
+            executable_sha256: digest,
+        },
+        pidfd,
     })
 }
 
@@ -538,17 +561,20 @@ impl LinuxCredentialBootstrapListener {
         admission: &StationControlAdmission,
     ) -> io::Result<()> {
         let _active = self.reserve_connection()?;
-        let (mut stream, _identity) = self.accept_attested_until(deadline)?;
-        stream.set_nonblocking(true)?;
+        let mut peer = self.accept_attested_until(deadline)?;
+        peer.ensure_alive()?;
+        peer.stream.set_nonblocking(true)?;
 
         let remaining = deadline.saturating_duration_since(Instant::now());
         let ttl = remaining.min(Duration::from_secs(30));
         let challenge = BootstrapChallenge::new(expected, ttl)?;
         let challenge_frame = challenge.encode()?;
-        write_length_prefixed_until(&mut stream, &challenge_frame, deadline)?;
+        write_length_prefixed_until(&mut peer.stream, &challenge_frame, deadline)?;
+        peer.ensure_alive()?;
 
         let mut length_bytes = [0u8; 4];
-        read_exact_until(&mut stream, &mut length_bytes, deadline)?;
+        read_exact_until(&mut peer.stream, &mut length_bytes, deadline)?;
+        peer.ensure_alive()?;
         let frame_length = u32::from_be_bytes(length_bytes) as usize;
         if !(1..=MAX_BOOTSTRAP_FRAME_BYTES).contains(&frame_length) {
             return Err(io::Error::new(
@@ -557,16 +583,19 @@ impl LinuxCredentialBootstrapListener {
             ));
         }
         let mut frame = Zeroizing::new(vec![0u8; frame_length]);
-        read_exact_until(&mut stream, &mut frame[..], deadline)?;
+        read_exact_until(&mut peer.stream, &mut frame[..], deadline)?;
+        peer.ensure_alive()?;
         let batch = decode_credential_bootstrap_batch(&mut frame[..], expected)?;
+        peer.ensure_alive()?;
         challenge.apply_to_admission(batch, admission)?;
+        peer.ensure_alive()?;
 
         // ACK is sent only after the provider's atomic Generation/Epoch-fenced
         // replacement completed. A missing ACK is an ambiguous transport
         // outcome; callers must query the active Generation before retrying.
         let acknowledgement = b"AVICBOK1";
-        write_length_prefixed_until(&mut stream, acknowledgement, deadline)?;
-        stream.shutdown(Shutdown::Both)?;
+        write_length_prefixed_until(&mut peer.stream, acknowledgement, deadline)?;
+        peer.stream.shutdown(Shutdown::Both)?;
         Ok(())
     }
 
@@ -589,7 +618,7 @@ impl LinuxCredentialBootstrapListener {
     pub(crate) fn accept_attested_until(
         &self,
         deadline: Instant,
-    ) -> io::Result<(UnixStream, LinuxPeerIdentity)> {
+    ) -> io::Result<AttestedBootstrapPeer> {
         let mut rejected_peers = 0usize;
         loop {
             if Instant::now() >= deadline {
@@ -600,7 +629,7 @@ impl LinuxCredentialBootstrapListener {
             }
             match self.listener.accept() {
                 Ok((stream, _address)) => {
-                    match attest_unix_peer(&stream, &self.allowlist) {
+                    match attest_unix_peer(stream, &self.allowlist) {
                         Ok(identity) => {
                             if Instant::now() >= deadline {
                                 return Err(io::Error::new(
@@ -608,7 +637,7 @@ impl LinuxCredentialBootstrapListener {
                                     "credential bootstrap peer attestation deadline exceeded",
                                 ));
                             }
-                            return Ok((stream, identity));
+                            return Ok(identity);
                         }
                         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
                             // Reject this peer without reading any bytes and
@@ -668,7 +697,8 @@ mod tests {
             gid: unsafe { libc::getegid() },
             executable_sha256: executable,
         };
-        let identity = attest_unix_peer(&server, &allowlist).unwrap();
+        let peer = attest_unix_peer(server, &allowlist).unwrap();
+        let identity = peer.identity();
         assert_eq!(identity.pid, std::process::id());
         assert_eq!(
             identity.process_start_ticks,
@@ -719,10 +749,10 @@ mod tests {
         .unwrap();
         let path = directory.join("credential-bootstrap.sock");
         let connector = std::thread::spawn(move || UnixStream::connect(path).unwrap());
-        let (_stream, identity) = listener
+        let peer = listener
             .accept_attested_until(Instant::now() + Duration::from_secs(3))
             .unwrap();
-        assert_eq!(identity.pid, std::process::id());
+        assert_eq!(peer.identity().pid, std::process::id());
         drop(listener);
         connector.join().unwrap();
         std::fs::remove_dir_all(directory).unwrap();
