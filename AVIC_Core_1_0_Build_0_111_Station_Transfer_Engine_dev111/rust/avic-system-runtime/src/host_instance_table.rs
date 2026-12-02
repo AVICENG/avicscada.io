@@ -13,6 +13,7 @@ use std::io;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct InstanceKey {
     installation_id: String,
+    project_id: String,
     station_id: String,
     driver_instance_id: String,
 }
@@ -21,6 +22,7 @@ impl InstanceKey {
     fn from_descriptor(descriptor: &DriverInstanceDescriptor) -> Self {
         Self {
             installation_id: descriptor.installation_id.clone(),
+            project_id: descriptor.project_id.clone(),
             station_id: descriptor.station_id.clone(),
             driver_instance_id: descriptor.driver_instance_id.clone(),
         }
@@ -108,6 +110,7 @@ impl HostInstanceTable {
         let scope = &prepared.spec.expected_scope;
         let key = InstanceKey {
             installation_id: scope.installation_id.clone(),
+            project_id: scope.project_id.clone(),
             station_id: scope.station_id.clone(),
             driver_instance_id: prepared.driver_instance_id.clone(),
         };
@@ -151,11 +154,13 @@ impl HostInstanceTable {
     pub fn get(
         &self,
         installation_id: &str,
+        project_id: &str,
         station_id: &str,
         driver_instance_id: &str,
     ) -> Option<&HostInstanceRecord> {
         self.current.get(&InstanceKey {
             installation_id: installation_id.to_owned(),
+            project_id: project_id.to_owned(),
             station_id: station_id.to_owned(),
             driver_instance_id: driver_instance_id.to_owned(),
         })
@@ -167,7 +172,7 @@ impl HostInstanceTable {
         station_id: &str,
         driver_instance_id: &str,
     ) -> Result<(), InstanceTableError> {
-        self.transition(installation_id, station_id, driver_instance_id, HostInstanceState::Active)
+        self.transition(installation_id, project_id, station_id, driver_instance_id, HostInstanceState::Active)
     }
 
     pub fn mark_stopped(
@@ -191,6 +196,7 @@ impl HostInstanceTable {
     fn transition(
         &mut self,
         installation_id: &str,
+        project_id: &str,
         station_id: &str,
         driver_instance_id: &str,
         next: HostInstanceState,
@@ -340,9 +346,52 @@ mod tests {
         assert_eq!(table.insert_prepared(prepared(6), descriptor_digest(&six).unwrap()), Err(InstanceTableError::StaleGeneration));
         let eight = descriptor(8, "127.0.0.1:502");
         assert_eq!(table.insert_prepared(prepared(8), descriptor_digest(&eight).unwrap()), Err(InstanceTableError::PreviousGenerationNotStopped));
-        table.mark_stopped("install-a", "station-a", "instance-a").unwrap();
+        table.mark_stopped("install-a", "project-a", "station-a", "instance-a").unwrap();
         table.insert_prepared(prepared(8), descriptor_digest(&eight).unwrap()).unwrap();
-        assert_eq!(table.get("install-a", "station-a", "instance-a").unwrap().state, HostInstanceState::Prepared);
+        assert_eq!(table.get("install-a", "project-a", "station-a", "instance-a").unwrap().state, HostInstanceState::Prepared);
+    }
+
+    #[test]
+    fn project_id_is_part_of_instance_identity_and_generation_scope() {
+        let mut table = HostInstanceTable::new();
+        let project_a = descriptor(7, "127.0.0.1:502");
+        let digest_a = descriptor_digest(&project_a).unwrap();
+        let mut worker_a = prepared(7);
+        worker_a.spec.expected_scope.project_id = "project-a".into();
+        worker_a.spec.id = "worker-project-a".into();
+        worker_a.spec.expected_scope.worker_id = worker_a.spec.id.clone();
+        worker_a.spec.expected_identity.worker_id = worker_a.spec.id.clone();
+        table.insert_prepared(worker_a, digest_a).unwrap();
+
+        let mut project_b = project_a.clone();
+        project_b.project_id = "project-b".into();
+        let digest_b = descriptor_digest(&project_b).unwrap();
+        let mut worker_b = prepared(7);
+        worker_b.spec.expected_scope.project_id = "project-b".into();
+        worker_b.spec.id = "worker-project-b".into();
+        worker_b.spec.expected_scope.worker_id = worker_b.spec.id.clone();
+        worker_b.spec.expected_identity.worker_id = worker_b.spec.id.clone();
+
+        let registered = table.insert_prepared(worker_b, digest_b).unwrap();
+        assert_eq!(registered.disposition, RegistrationDisposition::Registered);
+        assert_eq!(table.len(), 2);
+        assert_eq!(
+            table.get("install-a", "project-a", "station-a", "instance-a").unwrap().prepared.spec.id,
+            "worker-project-a"
+        );
+        assert_eq!(
+            table.get("install-a", "project-b", "station-a", "instance-a").unwrap().prepared.spec.id,
+            "worker-project-b"
+        );
+        assert_eq!(
+            table.mark_stopped("install-a", "project-a", "station-a", "instance-a"),
+            Ok(())
+        );
+        assert_eq!(
+            table.get("install-a", "project-b", "station-a", "instance-a").unwrap().state,
+            HostInstanceState::Prepared,
+            "transition in project A must not mutate project B"
+        );
     }
 
     #[test]
@@ -350,8 +399,8 @@ mod tests {
         let mut table = HostInstanceTable::new();
         let seven = descriptor(7, "127.0.0.1:502");
         table.insert_prepared(prepared(7), descriptor_digest(&seven).unwrap()).unwrap();
-        assert_eq!(table.unregister("install-a", "station-a", "instance-a"), Err(InstanceTableError::CannotUnregisterUnlessStopped));
-        table.mark_quarantined("install-a", "station-a", "instance-a").unwrap();
+        assert_eq!(table.unregister("install-a", "project-a", "station-a", "instance-a"), Err(InstanceTableError::CannotUnregisterUnlessStopped));
+        table.mark_quarantined("install-a", "project-a", "station-a", "instance-a").unwrap();
         assert_eq!(table.unregister("install-a", "station-a", "instance-a"), Err(InstanceTableError::CannotUnregisterUnlessStopped));
         table.mark_stopped("install-a", "station-a", "instance-a").unwrap();
         table.unregister("install-a", "station-a", "instance-a").unwrap();
