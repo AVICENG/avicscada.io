@@ -66,8 +66,25 @@ Gate теперь проверяет:
 - Нет Rust-owned Serial Lease для Modbus RTU и BACnet MS/TP.
 - Нет подтверждённого direct Worker Data Plane v1 для этих четырёх Workers.
 
-## Exact-HEAD validation
+## ## DEV408 — durable lifecycle helper и exact-HEAD validation
 
-HEAD при записи DEV408: будет зафиксирован в commit после добавления этого журнала. Rust Supervisor CI (Windows/Linux) и SNMP C Worker CI были queued на предыдущем HEAD; их результаты не засчитываются для последующего HEAD. Architecture Gate должен завершиться на exact HEAD. До завершения CI никаких PASS не заявляется.
+Дополнительно добавлены в HostInstanceTable методы:
+- `register_durable`: сначала durable ledger register+sync, затем подготовка/внесение in-memory projection; при восстановлении descriptor повторно проходит trusted profile validation, а состояние берётся из ledger.
+- `transition_durable`: допустимый переход проверяется, затем ledger commit+sync, затем обновляется in-memory state.
+- `unregister_durable`: разрешён только STOPPED; tombstone остаётся в high-water ledger.
+- Regression `durable_lifecycle_commits_before_table_transition_and_preserves_tombstone` проверяет ACTIVE → STOPPED → unregister, повторное открытие и сохранение generation tombstone.
+
+Точный HEAD DEV408: `2555bb092d5a27f46b2113a8a51c7d51aeef30b3`.
+
+На этом HEAD запущены:
+- Architecture Gate: queued;
+- Rust Supervisor CI: Windows + Linux queued;
+- AVIC Core CI: pending;
+- BACnet/IP CI: Windows + Linux queued;
+- BACnet MS/TP foundation CI: Windows + Linux queued;
+- Worker Data Plane SDK CI: Linux + ASan/UBSan + Windows queued;
+- SNMP и KNX CI: queued.
+
+Ни один из этих статусов не засчитывается как PASS. Тесты локально в этой сессии не запускались; результат будет принят только из exact-HEAD Actions.
 
 PR #124 остаётся Draft. Изменения исправляют project isolation и durable generation identity; они не включают dynamic process launch и не повышают готовность Modbus/BACnet Workers.
