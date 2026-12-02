@@ -108,4 +108,4 @@ Python расшифровывает только конкретные provisione
 - [ ] Exact-HEAD Linux/Windows CI passes.
 - [ ] Atomic replacement, restart and zeroization fault tests pass.
 
-**Readiness:** SPECIFIED only. This ADR does not claim that bootstrap transport, SecretStore wiring, OS peer attestation, or production startup integration has been implemented. PR #128 remains Draft and must not be merged as production-ready.
+**Readiness:** PARTIALLY IMPLEMENTED / NOT PRODUCTION READY. Linux UDS peer attestation, bounded challenge/decode/apply/ACK exchange, atomic provision-set replacement and local active-Generation inspection are implemented in code with tests added. Exact-HEAD Linux CI has not yet been observed passing. Windows Named Pipe bootstrap, Python SecretStore decrypt/provision caller, service startup wiring, remote ACK-loss reconciliation and fencing/revocation of already-established session keys remain open. PR #128 remains Draft and must not be merged as production-ready.
