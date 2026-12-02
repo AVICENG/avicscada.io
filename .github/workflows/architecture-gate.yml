@@ -1115,8 +1115,7 @@ jobs:
                           missing_runtime_source.append(f"Modbus C Worker STOP v1 tests are missing: {marker}")
 
           # STOP v1 is a separate Host Control lifecycle contract. Keep its
-          # exact ACK validator and negative tests present; this does not by
-          # itself imply that ManagedWorker::stop has been wired to the contract.
+          # exact ACK validator, Supervisor integration and negative tests guarded.
           stop_contract_path = runtime_src / "worker_stop.rs"
           lib_rs_text = (runtime_src / "lib.rs").read_text(encoding="utf-8", errors="replace")
           if not stop_contract_path.is_file():
