@@ -478,3 +478,16 @@ def test_driver_stop_timeout_does_not_close_transport_during_active_poll(tmp_pat
     persisted, _ = core.repository.get(created["id"], DriverInstance)
     assert persisted.state == "STOPPED" and persisted.enabled is False
     core.close()
+
+def test_bacnet_runtime_is_rust_host_control_only_and_python_start_fails_closed(tmp_path):
+    core, station = make_station(tmp_path)
+    created = core.driver_manager.create_instance(
+        station["id"], "bacnet-ip", "BACnet Rust-owned", {}
+    )
+    catalog = {item["driver_id"]: item for item in core.driver_manager.catalog()}
+    assert catalog["bacnet-ip"]["runtime_start_supported"] is False
+    assert catalog["bacnet-ip"]["c_engine_available"] is False
+    with pytest.raises(RuntimeError, match="runtime adapter factory is not registered"):
+        core.driver_manager.start_instance(created["id"])
+    core.close()
+
