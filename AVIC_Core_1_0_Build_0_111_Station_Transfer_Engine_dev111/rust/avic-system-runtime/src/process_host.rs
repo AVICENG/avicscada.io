@@ -723,6 +723,13 @@ fn windows_spawn_with_fault(
             Self(handle)
         }
 
+        /// Adopt a handle returned by a successful CreatePipe call.
+        /// The Win32 API guarantees valid output handles on success.
+        fn from_created(handle: HANDLE) -> Self {
+            debug_assert!(!handle.is_null());
+            Self(handle)
+        }
+
         fn raw(&self) -> HANDLE {
             self.0
         }
@@ -811,12 +818,14 @@ fn windows_spawn_with_fault(
         return Err(SpawnProcessError::before_process(error));
     }
 
-    let child_stdin = Owned::new(child_stdin).map_err(SpawnProcessError::before_process)?;
-    let parent_stdin = Owned::new(parent_stdin).map_err(SpawnProcessError::before_process)?;
-    let parent_stdout = Owned::new(parent_stdout).map_err(SpawnProcessError::before_process)?;
-    let child_stdout = Owned::new(child_stdout).map_err(SpawnProcessError::before_process)?;
-    let parent_stderr = Owned::new(parent_stderr).map_err(SpawnProcessError::before_process)?;
-    let child_stderr = Owned::new(child_stderr).map_err(SpawnProcessError::before_process)?;
+    // CreatePipe success guarantees valid handles. Adopt all six without a
+    // fallible conversion so no later setup error can strand an unowned HANDLE.
+    let child_stdin = Owned::from_created(child_stdin);
+    let parent_stdin = Owned::from_created(parent_stdin);
+    let parent_stdout = Owned::from_created(parent_stdout);
+    let child_stdout = Owned::from_created(child_stdout);
+    let parent_stderr = Owned::from_created(parent_stderr);
+    let child_stderr = Owned::from_created(child_stderr);
 
     for handle in [parent_stdin.raw(), parent_stdout.raw(), parent_stderr.raw()] {
         if unsafe {
