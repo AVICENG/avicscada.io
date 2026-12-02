@@ -202,6 +202,14 @@ impl HostInstanceTable {
         driver_instance_id: &str,
         ledger: &mut HostGenerationLedger,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let table_key = InstanceKey {
+            installation_id: installation_id.to_owned(),
+            station_id: station_id.to_owned(),
+            driver_instance_id: driver_instance_id.to_owned(),
+        };
+        if self.current.get(&table_key).map(|record| record.state) != Some(HostInstanceState::Stopped) {
+            return Err(Box::new(InstanceTableError::CannotUnregisterUnlessStopped));
+        }
         let key = LedgerInstanceKey {
             installation_id: installation_id.to_owned(),
             station_id: station_id.to_owned(),
