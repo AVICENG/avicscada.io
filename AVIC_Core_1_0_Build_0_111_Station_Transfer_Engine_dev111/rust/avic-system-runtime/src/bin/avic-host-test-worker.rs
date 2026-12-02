@@ -45,6 +45,9 @@ fn main() -> io::Result<()> {
     let mut input = stdin.lock();
     let mut output = stdout.lock();
     let mut outbound_sequence = 0u64;
+    let args = std::env::args().collect::<Vec<_>>();
+    let delay_exit = args.iter().any(|arg| arg == "--delay-exit-75ms");
+    let duplicate_stop_ack = args.iter().any(|arg| arg == "--duplicate-stop-ack");
 
     while let Some(frame) = read_frame(&mut input)? {
         let request: Value = serde_json::from_slice(&frame)
@@ -109,9 +112,19 @@ fn main() -> io::Result<()> {
             "payload":payload
         });
         write_frame(&mut output, &response)?;
+        if operation == "stop" && kind == "stop_ack" && duplicate_stop_ack {
+            let mut duplicate = response.clone();
+            outbound_sequence += 1;
+            duplicate["message_id"] = json!(format!("00000000-0000-4000-8000-{outbound_sequence:012x}"));
+            duplicate["sequence"] = json!(outbound_sequence);
+            write_frame(&mut output, &duplicate)?;
+        }
         if operation == "shutdown" {
             break;
         }
+    }
+    if delay_exit {
+        std::thread::sleep(std::time::Duration::from_millis(75));
     }
     Ok(())
 }
