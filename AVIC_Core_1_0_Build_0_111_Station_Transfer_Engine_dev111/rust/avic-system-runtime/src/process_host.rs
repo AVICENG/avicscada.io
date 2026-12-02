@@ -175,26 +175,22 @@ impl WorkerProcess {
                 tree_active_for_test: AtomicBool::new(false),
             };
 
-            let stdin = child
-                .stdin
-                .take()
-                .ok_or_else(|| io::Error::other("worker stdin pipe missing"))?;
-            let stdout = child
-                .stdout
-                .take()
-                .ok_or_else(|| io::Error::other("worker stdout pipe missing"))?;
-            let stderr = child
-                .stderr
-                .take()
-                .ok_or_else(|| io::Error::other("worker stderr pipe missing"))?;
+            // Do not return an error after spawn merely because a pipe is
+            // unexpectedly absent: that would drop Child and containment
+            // before the Supervisor can attempt bounded cleanup. Preserve
+            // the process owner and let spawn_child_io() detect the missing
+            // pipe and take the explicit cleanup/quarantine path.
+            let stdin = child.stdin.take();
+            let stdout = child.stdout.take();
+            let stderr = child.stderr.take();
 
             Ok((
                 Self {
                     child,
                     pid,
-                    stdin: Some(Box::new(stdin)),
-                    stdout: Some(Box::new(stdout)),
-                    stderr: Some(Box::new(stderr)),
+                    stdin: stdin.map(|pipe| Box::new(pipe) as Box<dyn Write + Send>),
+                    stdout: stdout.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+                    stderr: stderr.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
                     #[cfg(test)]
                     reap_unconfirmed_for_test: false,
                 },
@@ -655,6 +651,15 @@ fn windows_spawn(
             }
         }
 
+        /// Adopt a handle returned by a successful CreateProcessW call.
+        /// Windows guarantees both PROCESS_INFORMATION handles are valid on
+        /// success, so this ownership transfer is deliberately infallible:
+        /// a fallible conversion here could drop a live suspended process.
+        fn from_created(handle: HANDLE) -> Self {
+            debug_assert!(!handle.is_null());
+            Self(handle)
+        }
+
         fn raw(&self) -> HANDLE {
             self.0
         }
@@ -849,8 +854,8 @@ fn windows_spawn(
         return Err(io::Error::last_os_error());
     }
 
-    let process = Owned::new(process_info.hProcess)?;
-    let primary_thread = Owned::new(process_info.hThread)?;
+    let process = Owned::from_created(process_info.hProcess);
+    let primary_thread = Owned::from_created(process_info.hThread);
     drop(child_stdin);
     drop(child_stdout);
     drop(child_stderr);
