@@ -4413,4 +4413,48 @@ sys.stdout.buffer.flush()
         .expect("retry cleanup"));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn startup_cleanup_quiescence_timeout_retains_ownership_for_retry() {
+        use std::ffi::OsString;
+        use std::time::{Duration, Instant};
+
+        let (mut child, containment) = WorkerProcess::spawn(
+            Path::new("/bin/sh"),
+            &[OsString::from("-c"), OsString::from("sleep 60")],
+        )
+        .expect("spawn cleanup fixture");
+        let containment = Arc::new(containment);
+
+        // Simulate a descendant that remains visible to containment accounting
+        // after the leader has exited. The cleanup attempt must time out without
+        // dropping the containment owner; a later retry can complete.
+        containment.set_tree_active_for_test(true);
+        assert!(
+            !cleanup_until(
+                &mut child,
+                &containment,
+                Instant::now() + Duration::from_millis(80),
+            )
+            .expect("bounded first cleanup attempt"),
+            "quiescence timeout must not be reported as successful cleanup"
+        );
+
+        assert!(
+            child.try_wait().expect("leader reap remains observable").is_some(),
+            "leader must be reaped before containment ownership can be released"
+        );
+
+        containment.set_tree_active_for_test(false);
+        assert!(
+            cleanup_until(
+                &mut child,
+                &containment,
+                Instant::now() + Duration::from_secs(2),
+            )
+            .expect("retry after containment becomes quiescent"),
+            "retained containment owner must permit a successful retry"
+        );
+    }
+
 }
