@@ -244,7 +244,17 @@ impl HostInstanceTable {
 fn descriptor_digest(
     descriptor: &DriverInstanceDescriptor,
 ) -> Result<[u8; 32], serde_json::Error> {
-    let encoded = serde_json::to_vec(descriptor)?;
+    let canonical = serde_json::json!({
+        "profile_id": descriptor.profile_id,
+        "installation_id": descriptor.installation_id,
+        "project_id": descriptor.project_id,
+        "station_id": descriptor.station_id,
+        "driver_instance_id": descriptor.driver_instance_id,
+        "generation": descriptor.generation,
+        "config_schema_version": descriptor.config_schema_version,
+        "config": descriptor.config,
+    });
+    let encoded = serde_json::to_vec(&canonical)?;
     Ok(Sha256::digest(encoded).into())
 }
 
