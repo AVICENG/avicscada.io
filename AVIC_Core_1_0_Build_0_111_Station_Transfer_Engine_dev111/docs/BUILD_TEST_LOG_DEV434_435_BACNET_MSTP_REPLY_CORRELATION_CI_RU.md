@@ -89,3 +89,9 @@ PR #143 body updated with the mandatory architecture review sections and explici
 - Worker entrypoint остаётся fail-closed; operational readiness не заявляется.
 
 DEV437 закрывает адресный диапазон codec/FSM, но не закрывает UART/RS-485 HAL, MAC timer loop, license gate, Rust Serial Lease, Supervisor ownership и Station Runtime Data Plane admission.
+
+## DEV437 — REPLY_POSTPONED positive acceptance case
+
+Добавлен положительный regression case: для исходящего DATA_EXPECTING_REPLY от локальной станции 5 к станции 9 кадр REPLY_POSTPONED от станции 9 должен быть принят как допустимый ответ, доставлен вверх и завершить ожидание переходом в DONE_WITH_TOKEN. Это дополняет отрицательные проверки чужого source MAC и неверного response type.
+
+Exact-head CMake/build/CTest и sanitizer run по-прежнему не заявляются до получения реального CI результата.
