@@ -71,14 +71,22 @@ fn main() -> io::Result<()> {
                 "heartbeat_version":1,
                 "nonce":request.get("payload").and_then(|v|v.get("nonce")).and_then(Value::as_str).unwrap_or("")
             }),
-            "stop" => json!({"state":"STOPPED"}),
+            "stop" if request["payload"]["stop_version"].as_u64() == Some(1)
+                && request["payload"]["lifecycle_attempt_id"].as_str().is_some() => json!({
+                    "stop_version":1,
+                    "lifecycle_attempt_id":request["payload"]["lifecycle_attempt_id"]
+                }),
+            "stop" => json!({"code":"invalid_stop"}),
             "shutdown" => json!({}),
             _ => json!({"code":"unsupported_operation"}),
         };
         let kind = match operation {
             "initialize" => "ready",
             "configure" => "configured",
-            "start" | "stop" => "status",
+            "start" => "status",
+            "stop" if payload.get("stop_version").and_then(Value::as_u64) == Some(1)
+                && payload.get("lifecycle_attempt_id").and_then(Value::as_str).is_some() => "stop_ack",
+            "stop" => "error",
             "heartbeat" => "heartbeat_ack",
             "shutdown" => "shutdown_ack",
             _ => "error",
