@@ -4,7 +4,13 @@ on:
   pull_request:
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/drivers/manager.py'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_driver_manager_dev57.py'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV444_BACNET_IP_RUST_HOST_CONTROL_RU.md'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/drivers/manager.py'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_driver_manager_dev57.py'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV444_BACNET_IP_RUST_HOST_CONTROL_RU.md'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/BACNET_IP_RUST_RUNTIME_GAP_AUDIT_DEV442_RU.md'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_*.py'
       - '.github/workflows/bacnet-ip-c-worker-ci.yml'
@@ -81,7 +87,7 @@ jobs:
       - name: Run C codec tests
         run: ctest --test-dir build/bacnet-ip-worker -C Release --output-on-failure
 
-      - name: Set up Python for native IPC acceptance
+      - name: Set up Python (CI-only acceptance harness; not production runtime)
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
