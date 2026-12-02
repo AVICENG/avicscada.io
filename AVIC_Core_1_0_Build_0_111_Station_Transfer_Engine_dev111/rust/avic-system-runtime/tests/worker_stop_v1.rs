@@ -59,13 +59,36 @@ fn wait_until_running(supervisor: &mut WorkerSupervisor) {
 
 #[test]
 fn production_worker_stop_v1_ack_is_correlated_identity_bound_and_reaped() {
+    let spec = worker_spec();
+    let scope = spec.expected_scope.clone();
+    let worker_id = spec.id.clone();
     let mut supervisor = WorkerSupervisor::new();
-    supervisor.start(worker_spec()).unwrap();
+    supervisor.start(spec).unwrap();
     wait_until_running(&mut supervisor);
+
+    // Queue one normal operation immediately before STOP. Its response must
+    // be drained by correlation before the STOP ACK, not discarded or mistaken
+    // for the STOP acknowledgement.
+    let pending_request_id = "66666666-6666-4666-8666-666666666666";
+    let pending_request = serde_json::json!({
+        "contract":"avic.driver.ipc", "version":1,
+        "message_id":pending_request_id, "kind":"read",
+        "installation_id":scope.installation_id,
+        "project_id":scope.project_id,
+        "station_id":scope.station_id,
+        "driver_instance_id":scope.driver_instance_id,
+        "worker_id":scope.worker_id,
+        "generation":1, "sequence":4,
+        "sent_at":"2026-12-02T08:00:00.000Z",
+        "correlation_id":null, "payload":{}
+    });
+    supervisor
+        .send_frame(&worker_id, &serde_json::to_vec(&pending_request).unwrap())
+        .unwrap();
 
     let stop_started = Instant::now();
     let stopped = supervisor
-        .stop("11111111-2222-4333-8444-555555555555")
+        .stop(&worker_id)
         .unwrap();
     assert!(stop_started.elapsed() >= Duration::from_millis(50),
         "Supervisor must wait for delayed EOF-triggered process exit");
@@ -74,7 +97,7 @@ fn production_worker_stop_v1_ack_is_correlated_identity_bound_and_reaped() {
     assert_eq!(stopped.state, WorkerState::Stopped);
     assert_eq!(
         supervisor
-            .status("11111111-2222-4333-8444-555555555555")
+            .status(&worker_id)
             .unwrap()
             .state,
         WorkerState::Stopped
