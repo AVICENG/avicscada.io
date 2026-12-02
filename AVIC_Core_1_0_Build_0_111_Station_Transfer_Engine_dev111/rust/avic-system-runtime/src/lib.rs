@@ -32,12 +32,13 @@ pub mod serial_lease;
 pub mod session_auth;
 pub mod session_handshake;
 pub mod startup_grace;
-pub mod station_ingress;
-pub mod station_runtime;
-pub mod station_runtime_node;
+pub mod station_control_handshake;
 pub mod station_control_service;
 #[cfg(target_os = "linux")]
 pub mod station_control_uds;
+pub mod station_ingress;
+pub mod station_runtime;
+pub mod station_runtime_node;
 #[cfg(windows)]
 pub mod station_control_named_pipe;
 pub mod worker_contract;
