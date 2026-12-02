@@ -147,6 +147,9 @@ int avic_bacnet_telemetry_publisher_configure(
         || connect_timeout > 60000u
         || !read_positive_u32(data_plane, "io_timeout_ms", &io_timeout)
         || io_timeout > 60000u) return -1;
+#ifndef _WIN32
+    if (server_pid > (uint32_t)INT_MAX) return -1;
+#endif
 
     publisher = (avic_bacnet_telemetry_publisher *)calloc(1u, sizeof(*publisher));
     if (!publisher) return -1;
@@ -174,6 +177,8 @@ int avic_bacnet_telemetry_publisher_configure(
             || !read_u32(data_plane, "expected_server_gid", &gid)) goto fail;
         publisher->server_uid = (uid_t)uid;
         publisher->server_gid = (gid_t)gid;
+        if ((uint32_t)publisher->server_uid != uid
+            || (uint32_t)publisher->server_gid != gid) goto fail;
         publisher->transport.expected_server_uid = publisher->server_uid;
         publisher->transport.expected_server_gid = publisher->server_gid;
     }
