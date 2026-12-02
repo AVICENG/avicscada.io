@@ -632,6 +632,15 @@ fn windows_spawn(
             }
         }
 
+        /// Adopt a handle returned by a successful CreateProcessW call.
+        /// Windows guarantees both PROCESS_INFORMATION handles are valid on
+        /// success, so this ownership transfer is deliberately infallible:
+        /// a fallible conversion here could drop a live suspended process.
+        fn from_created(handle: HANDLE) -> Self {
+            debug_assert!(!handle.is_null());
+            Self(handle)
+        }
+
         fn raw(&self) -> HANDLE {
             self.0
         }
@@ -826,8 +835,8 @@ fn windows_spawn(
         return Err(io::Error::last_os_error());
     }
 
-    let process = Owned::new(process_info.hProcess)?;
-    let primary_thread = Owned::new(process_info.hThread)?;
+    let process = Owned::from_created(process_info.hProcess);
+    let primary_thread = Owned::from_created(process_info.hThread);
     drop(child_stdin);
     drop(child_stdout);
     drop(child_stderr);
