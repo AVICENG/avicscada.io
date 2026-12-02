@@ -7,15 +7,13 @@
 
 #![cfg(windows)]
 
-use crate::control_protocol::{write_control_stream_frame, ControlEnvelope};
-use crate::session_auth::SessionTransport;
-#[cfg(test)]
-use crate::session_auth::SessionDirection;
-use crate::station_control_handshake::{
-    StationControlAdmission, SupervisorStationControlClient,
-};
 #[cfg(test)]
 use crate::control_protocol::read_control_stream_frame;
+use crate::control_protocol::{write_control_stream_frame, ControlEnvelope};
+#[cfg(test)]
+use crate::session_auth::SessionDirection;
+use crate::session_auth::SessionTransport;
+use crate::station_control_handshake::{StationControlAdmission, SupervisorStationControlClient};
 use crate::station_control_service::StationRuntimeControlClient;
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
@@ -45,9 +43,7 @@ use windows_sys::Win32::System::Pipes::{
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcess, OpenProcessToken,
-    OpenThreadToken,
-    SetEvent,
-    RevertToSelf, WaitForMultipleObjects, WaitForSingleObject,
+    OpenThreadToken, RevertToSelf, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
@@ -630,7 +626,11 @@ fn serve_authenticated_one_request(
         ));
     }
 
-    let mut io = PipeDeadlineIo { pipe, shutdown_event, deadline };
+    let mut io = PipeDeadlineIo {
+        pipe,
+        shutdown_event,
+        deadline,
+    };
     admission.serve(&mut io, client, timeout, SessionTransport::WindowsNamedPipe)
 }
 
@@ -680,28 +680,33 @@ fn serve_one_request(
             "Station Control request deadline exceeded",
         ));
     }
-    let (_, response) = client.submit_frame(frame, remaining).map_err(|error| {
-        match error {
+    let (_, response) = client
+        .submit_frame(frame, remaining)
+        .map_err(|error| match error {
             crate::station_control_service::StationControlServiceError::InvalidFrame => {
                 io::Error::new(io::ErrorKind::InvalidData, "invalid AVCS control frame")
             }
             crate::station_control_service::StationControlServiceError::QueueFull => {
-                io::Error::new(io::ErrorKind::WouldBlock, "Station Runtime control queue full")
+                io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "Station Runtime control queue full",
+                )
             }
-            crate::station_control_service::StationControlServiceError::Stopped => {
-                io::Error::new(io::ErrorKind::BrokenPipe, "Station Runtime control owner stopped")
-            }
-            crate::station_control_service::StationControlServiceError::Timeout => {
-                io::Error::new(io::ErrorKind::TimedOut, "Station Runtime control request timed out")
-            }
+            crate::station_control_service::StationControlServiceError::Stopped => io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "Station Runtime control owner stopped",
+            ),
+            crate::station_control_service::StationControlServiceError::Timeout => io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Station Runtime control request timed out",
+            ),
             crate::station_control_service::StationControlServiceError::Runtime(_) => {
                 io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "Station Runtime rejected AVCS frame",
                 )
             }
-        }
-    })?;
+        })?;
 
     let mut io = PipeDeadlineIo {
         pipe,
@@ -824,9 +829,7 @@ fn authenticated_client_sid(pipe: HANDLE) -> io::Result<String> {
         }
         let pipe_sid = (|| {
             let mut pipe_token: HANDLE = ptr::null_mut();
-            if unsafe {
-                OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut pipe_token)
-            } == 0
+            if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut pipe_token) } == 0
             {
                 return Err(io::Error::last_os_error());
             }
@@ -1070,9 +1073,7 @@ mod tests {
     use super::*;
     use crate::control_protocol::{ControlEnvelope, ControlMessageType};
     use crate::session_auth::{derive_session_key, SessionContext};
-    use crate::station_control_service::{
-        StationMonotonicClock, StationRuntimeControlService,
-    };
+    use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
     use crate::station_runtime::StationRuntime;
     use std::fs::File;
 
@@ -1207,17 +1208,16 @@ mod tests {
 
         let mut runtime = StationRuntime::new("station-pipe-client-test", 1).unwrap();
         runtime.start().unwrap();
-        let service = StationRuntimeControlService::start(
-            runtime,
-            StationMonotonicClock::new(),
-        )
-        .unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
         let station_client = service.client();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
         let provider_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let admission = Arc::new(StationControlAdmission::new(
-            Arc::new(CountingRejectCredentialProvider(Arc::clone(&provider_calls))),
+            Arc::new(CountingRejectCredentialProvider(Arc::clone(
+                &provider_calls,
+            ))),
             crate::session_auth::SessionReplayGuard::new(16).unwrap(),
         ));
         let server_thread = thread::spawn(move || {
@@ -1294,17 +1294,16 @@ mod tests {
             .register_control_session_key(key, &context, [0x55; 32])
             .unwrap();
         runtime.start().unwrap();
-        let service = StationRuntimeControlService::start(
-            runtime,
-            StationMonotonicClock::new(),
-        )
-        .unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
 
         let client = service.client();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
         let join = thread::spawn(move || {
-            server.run_legacy_for_tests(client, server_shutdown).unwrap()
+            server
+                .run_legacy_for_tests(client, server_shutdown)
+                .unwrap()
         });
 
         let mut pipe = open_pipe(&name).unwrap();
@@ -1374,13 +1373,15 @@ mod tests {
             context_template.clone(),
             capability_digest,
             secret.clone(),
-        ).unwrap();
+        )
+        .unwrap();
         context_template.epoch = 1;
         let epoch_source: Arc<dyn SupervisorEpochSource> = Arc::new(|| Ok(1));
         let mut runtime = StationRuntime::new(
             context_template.station_id.clone(),
             context_template.generation,
-        ).unwrap();
+        )
+        .unwrap();
         runtime.start().unwrap();
         let node = StationRuntimeNode::start_named_pipe_with_provisioned_credentials(
             runtime,
@@ -1389,7 +1390,8 @@ mod tests {
             vec![provision],
             epoch_source,
             128,
-        ).unwrap();
+        )
+        .unwrap();
 
         let supervisor = SupervisorStationControlClient::new(
             key_id.clone(),
@@ -1397,13 +1399,15 @@ mod tests {
             context_template.clone(),
             SessionTransport::WindowsNamedPipe,
             128,
-        ).unwrap();
+        )
+        .unwrap();
         let client = StationControlNamedPipeClient::new(
             &name,
             vec![sid],
             Duration::from_secs(3),
             supervisor,
-        ).unwrap();
+        )
+        .unwrap();
         let make_request = |message_type, sequence: u64, payload: Vec<u8>| ControlEnvelope {
             message_type,
             message_id: [sequence as u8; 16],
@@ -1424,10 +1428,17 @@ mod tests {
         };
 
         assert_eq!(
-            client.execute(
-                &make_request(ControlMessageType::PrepareBinding, 1, 10_000u64.to_be_bytes().to_vec()),
-                0,
-            ).unwrap().message_type,
+            client
+                .execute(
+                    &make_request(
+                        ControlMessageType::PrepareBinding,
+                        1,
+                        10_000u64.to_be_bytes().to_vec()
+                    ),
+                    0,
+                )
+                .unwrap()
+                .message_type,
             ControlMessageType::BindingPrepared
         );
 
@@ -1436,38 +1447,53 @@ mod tests {
         identity_payload.extend_from_slice(&88u64.to_be_bytes());
         identity_payload.extend_from_slice(&[0xbcu8; 32]);
         assert_eq!(
-            client.execute(
-                &make_request(ControlMessageType::WorkerReady, 2, identity_payload.clone()),
-                0,
-            ).unwrap().message_type,
+            client
+                .execute(
+                    &make_request(ControlMessageType::WorkerReady, 2, identity_payload.clone()),
+                    0,
+                )
+                .unwrap()
+                .message_type,
             ControlMessageType::WorkerReadyAccepted
         );
         assert_eq!(
-            client.execute(
-                &make_request(ControlMessageType::ActivateBinding, 3, Vec::new()),
-                0,
-            ).unwrap().message_type,
+            client
+                .execute(
+                    &make_request(ControlMessageType::ActivateBinding, 3, Vec::new()),
+                    0,
+                )
+                .unwrap()
+                .message_type,
             ControlMessageType::BindingActive
         );
         assert_eq!(
-            client.execute(
-                &make_request(ControlMessageType::RenewBinding, 4, Vec::new()),
-                0,
-            ).unwrap().message_type,
+            client
+                .execute(
+                    &make_request(ControlMessageType::RenewBinding, 4, Vec::new()),
+                    0,
+                )
+                .unwrap()
+                .message_type,
             ControlMessageType::LeaseRenewed
         );
         assert_eq!(
-            client.execute(
-                &make_request(ControlMessageType::RevokeBinding, 5, Vec::new()),
-                0,
-            ).unwrap().message_type,
+            client
+                .execute(
+                    &make_request(ControlMessageType::RevokeBinding, 5, Vec::new()),
+                    0,
+                )
+                .unwrap()
+                .message_type,
             ControlMessageType::BindingRevoking
         );
         assert_eq!(
-            client.execute(
-                &make_request(ControlMessageType::BindingRevoked, 6, identity_payload),
-                0,
-            ).unwrap().message_type,
+            client
+                .execute(
+                    &make_request(ControlMessageType::BindingRevoked, 6, identity_payload),
+                    0,
+                )
+                .unwrap()
+                .message_type,
             ControlMessageType::BindingRevoked
         );
 
@@ -1500,16 +1526,15 @@ mod tests {
             .register_control_session_key(key, &context, [0x55; 32])
             .unwrap();
         runtime.start().unwrap();
-        let service = StationRuntimeControlService::start(
-            runtime,
-            StationMonotonicClock::new(),
-        )
-        .unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
         let client = service.client();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
         let join = thread::spawn(move || {
-            server.run_legacy_for_tests(client, server_shutdown).unwrap()
+            server
+                .run_legacy_for_tests(client, server_shutdown)
+                .unwrap()
         });
 
         match open_pipe(&name) {

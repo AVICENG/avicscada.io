@@ -605,10 +605,7 @@ mod tests {
             SessionTransport::WindowsNamedPipe,
         )
         .unwrap();
-        assert_ne!(
-            uds_key.with_key(|key| *key),
-            pipe_key.with_key(|key| *key)
-        );
+        assert_ne!(uds_key.with_key(|key| *key), pipe_key.with_key(|key| *key));
     }
 
     #[test]
@@ -714,10 +711,7 @@ mod tests {
             SessionTransport::LinuxUds,
         )
         .unwrap();
-        assert_ne!(
-            first.with_key(|key| *key),
-            second.with_key(|key| *key)
-        );
+        assert_ne!(first.with_key(|key| *key), second.with_key(|key| *key));
         let pipe = derive_session_key(
             "key-1",
             &secret,
@@ -727,10 +721,7 @@ mod tests {
             SessionTransport::WindowsNamedPipe,
         )
         .unwrap();
-        assert_ne!(
-            first.with_key(|key| *key),
-            pipe.with_key(|key| *key)
-        );
+        assert_ne!(first.with_key(|key| *key), pipe.with_key(|key| *key));
     }
 
     #[test]
@@ -750,7 +741,9 @@ mod tests {
         let mac = key
             .authenticate_frame(SessionDirection::SupervisorToRuntime, frame)
             .unwrap();
-        assert!(key.verify_frame_mac(SessionDirection::SupervisorToRuntime, frame, &mac).unwrap());
+        assert!(key
+            .verify_frame_mac(SessionDirection::SupervisorToRuntime, frame, &mac)
+            .unwrap());
         assert!(!key
             .verify_frame_mac(SessionDirection::RuntimeToSupervisor, frame, &mac)
             .unwrap());

@@ -18,9 +18,7 @@ pub const CONTROL_STREAM_LENGTH_PREFIX_BYTES: usize = 4;
 
 /// Read one bounded length-prefixed AVCS frame from a byte-stream transport.
 /// The outer length is big-endian u32 and includes the entire authenticated frame.
-pub fn read_control_stream_frame<R: Read>(
-    reader: &mut R,
-) -> io::Result<Option<Vec<u8>>> {
+pub fn read_control_stream_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
     let mut prefix = [0u8; CONTROL_STREAM_LENGTH_PREFIX_BYTES];
     let mut received = 0usize;
     while received < prefix.len() {
@@ -57,13 +55,8 @@ pub fn read_control_stream_frame<R: Read>(
 }
 
 /// Write one complete AVCS frame with a bounded big-endian length prefix.
-pub fn write_control_stream_frame<W: Write>(
-    writer: &mut W,
-    frame: &[u8],
-) -> io::Result<()> {
-    if frame.is_empty()
-        || frame.len() > MAX_CONTROL_FRAME_BYTES
-        || frame.len() > u32::MAX as usize
+pub fn write_control_stream_frame<W: Write>(writer: &mut W, frame: &[u8]) -> io::Result<()> {
+    if frame.is_empty() || frame.len() > MAX_CONTROL_FRAME_BYTES || frame.len() > u32::MAX as usize
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -538,7 +531,9 @@ mod tests {
             io::ErrorKind::UnexpectedEof
         );
         let mut oversized = std::io::Cursor::new(
-            ((MAX_CONTROL_FRAME_BYTES as u32) + 1).to_be_bytes().to_vec(),
+            ((MAX_CONTROL_FRAME_BYTES as u32) + 1)
+                .to_be_bytes()
+                .to_vec(),
         );
         assert_eq!(
             read_control_stream_frame(&mut oversized)

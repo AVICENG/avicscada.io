@@ -7,7 +7,7 @@
 use crate::session_auth::{
     create_runtime_proof, create_supervisor_proof, derive_session_key, generate_nonce,
     verify_runtime_proof, verify_supervisor_proof, SessionAuthError, SessionContext,
-    SessionKeyMaterial, SessionProof, SessionReplayGuard, SessionDirection, SessionTransport,
+    SessionDirection, SessionKeyMaterial, SessionProof, SessionReplayGuard, SessionTransport,
 };
 use std::fmt;
 use zeroize::Zeroize;
@@ -543,14 +543,11 @@ impl PendingSupervisorSession {
         if confirm.transcript_sha256 != self.transcript_sha256 {
             return Err(HandshakeError::TranscriptMismatch);
         }
-        if !self
-            .key
-            .verify_frame_mac(
-                SessionDirection::RuntimeToSupervisor,
-                CONFIRM_DOMAIN,
-                &confirm.session_mac,
-            )?
-        {
+        if !self.key.verify_frame_mac(
+            SessionDirection::RuntimeToSupervisor,
+            CONFIRM_DOMAIN,
+            &confirm.session_mac,
+        )? {
             return Err(HandshakeError::SessionAuth(SessionAuthError::InvalidProof));
         }
         Ok(self.key)
@@ -664,10 +661,8 @@ impl RuntimeHandshake {
         let confirm = HandshakeConfirm {
             key_id: key.key_id().to_owned(),
             transcript_sha256: verified.transcript_sha256().to_owned(),
-            session_mac: key.authenticate_frame(
-                SessionDirection::RuntimeToSupervisor,
-                CONFIRM_DOMAIN,
-            )?,
+            session_mac: key
+                .authenticate_frame(SessionDirection::RuntimeToSupervisor, CONFIRM_DOMAIN)?,
         };
         Ok((confirm, key))
     }
@@ -698,15 +693,14 @@ mod tests {
     #[test]
     fn full_mutual_handshake_round_trips_over_binary_frames() {
         let ctx = context();
-        let (supervisor, hello) =
-            SupervisorHandshake::begin_with_nonce(
-                "key-7",
-                secret(),
-                ctx,
-                SessionTransport::LinuxUds,
-                [0x11; NONCE_BYTES],
-            )
-                .unwrap();
+        let (supervisor, hello) = SupervisorHandshake::begin_with_nonce(
+            "key-7",
+            secret(),
+            ctx,
+            SessionTransport::LinuxUds,
+            [0x11; NONCE_BYTES],
+        )
+        .unwrap();
         let hello = HandshakeHello::decode(&hello.encode().unwrap()).unwrap();
 
         let (runtime, challenge) = RuntimeHandshake::accept_hello_with_nonce(
@@ -797,10 +791,20 @@ mod tests {
         let runtime_nonce = [0x22; NONCE_BYTES];
         let mut replay = SessionReplayGuard::new(16).unwrap();
         replay
-            .record(&ctx, &supervisor_nonce, &runtime_nonce, SessionTransport::LinuxUds)
+            .record(
+                &ctx,
+                &supervisor_nonce,
+                &runtime_nonce,
+                SessionTransport::LinuxUds,
+            )
             .unwrap();
         assert_eq!(
-            replay.record(&ctx, &supervisor_nonce, &runtime_nonce, SessionTransport::LinuxUds),
+            replay.record(
+                &ctx,
+                &supervisor_nonce,
+                &runtime_nonce,
+                SessionTransport::LinuxUds
+            ),
             Err(SessionAuthError::Replay)
         );
     }

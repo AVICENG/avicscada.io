@@ -7,12 +7,10 @@
 #![cfg(target_os = "linux")]
 
 use crate::control_protocol::ControlEnvelope;
-use crate::session_auth::SessionTransport;
 #[cfg(test)]
 use crate::session_auth::SessionDirection;
-use crate::station_control_handshake::{
-    StationControlAdmission, SupervisorStationControlClient,
-};
+use crate::session_auth::SessionTransport;
+use crate::station_control_handshake::{StationControlAdmission, SupervisorStationControlClient};
 #[cfg(test)]
 use crate::station_control_service::serve_one_control_stream;
 use crate::station_control_service::StationRuntimeControlClient;
@@ -138,8 +136,8 @@ fn connect_unix_stream_until(path: &std::path::Path, deadline: Instant) -> io::R
         }
         *target = source as libc::c_char;
     }
-    let address_len = (std::mem::size_of::<libc::sa_family_t>() + path_bytes.len() + 1)
-        as libc::socklen_t;
+    let address_len =
+        (std::mem::size_of::<libc::sa_family_t>() + path_bytes.len() + 1) as libc::socklen_t;
     let raw_fd = unsafe {
         libc::socket(
             libc::AF_UNIX,
@@ -243,7 +241,10 @@ pub struct StationControlUdsConfig {
 impl StationControlUdsConfig {
     fn validate(&self) -> io::Result<()> {
         if !self.socket_path.is_absolute()
-            || self.socket_path.components().any(|part| matches!(part, Component::ParentDir))
+            || self
+                .socket_path
+                .components()
+                .any(|part| matches!(part, Component::ParentDir))
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -251,7 +252,10 @@ impl StationControlUdsConfig {
             ));
         }
         if self.allowed_peers.is_empty()
-            || self.allowed_peers.iter().any(|peer| peer.gid != self.allowed_peers[0].gid)
+            || self
+                .allowed_peers
+                .iter()
+                .any(|peer| peer.gid != self.allowed_peers[0].gid)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -316,7 +320,10 @@ impl StationControlUdsServer {
     pub fn bind(config: StationControlUdsConfig) -> io::Result<Self> {
         config.validate()?;
         let parent = config.socket_path.parent().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "Station UDS socket parent is missing")
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station UDS socket parent is missing",
+            )
         })?;
         let canonical_parent = fs::canonicalize(parent)?;
         if canonical_parent.as_path() != parent {
@@ -343,18 +350,13 @@ impl StationControlUdsServer {
             ));
         }
         if parent_metadata.mode() & 0o777 == 0o700 {
-            if unsafe {
-                libc::fchown(directory.as_raw_fd(), config.host_uid, allowed_gid)
-            } != 0
-            {
+            if unsafe { libc::fchown(directory.as_raw_fd(), config.host_uid, allowed_gid) } != 0 {
                 return Err(io::Error::last_os_error());
             }
             if unsafe { libc::fchmod(directory.as_raw_fd(), 0o710) } != 0 {
                 return Err(io::Error::last_os_error());
             }
-        } else if parent_metadata.mode() & 0o777 != 0o710
-            || parent_metadata.gid() != allowed_gid
-        {
+        } else if parent_metadata.mode() & 0o777 != 0o710 || parent_metadata.gid() != allowed_gid {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "Station UDS parent must be mode 0710 and grouped to the authorized Runtime GID",
@@ -457,8 +459,7 @@ impl StationControlUdsServer {
                         worker_admission,
                         timeout,
                     )
-                })
-            {
+                }) {
                 Ok(worker) => workers.push(worker),
                 Err(error) => {
                     for _ in 0..workers.len() {
@@ -606,7 +607,10 @@ fn connection_worker(
         match work {
             Ok(ConnectionWork::Stream(mut stream)) => {
                 let deadline = Instant::now() + timeout;
-                let mut io = DeadlineUnixStream { stream: &mut stream, deadline };
+                let mut io = DeadlineUnixStream {
+                    stream: &mut stream,
+                    deadline,
+                };
                 let _ = serve_one_control_stream(&mut io, &client, timeout);
             }
             Ok(ConnectionWork::Shutdown) | Err(_) => return,
@@ -740,9 +744,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let base = std::env::temp_dir().join(format!(
-            "avic-station-control-uds-client-{nonce}"
-        ));
+        let base = std::env::temp_dir().join(format!("avic-station-control-uds-client-{nonce}"));
         fs::create_dir_all(&base).unwrap();
         let socket_path = base.join("runtime.sock");
         let listener = UnixListener::bind(&socket_path).unwrap();
@@ -784,7 +786,9 @@ mod tests {
         )
         .unwrap();
 
-        let error = uds_client.connect_checked(Instant::now() + Duration::from_secs(2)).unwrap_err();
+        let error = uds_client
+            .connect_checked(Instant::now() + Duration::from_secs(2))
+            .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(accepted.join().unwrap(), 0);
         fs::remove_dir_all(base).unwrap();
@@ -797,9 +801,7 @@ mod tests {
             ControlMessageType,
         };
         use crate::session_auth::{derive_session_key, SessionContext};
-        use crate::station_control_service::{
-            StationMonotonicClock, StationRuntimeControlService,
-        };
+        use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
         use crate::station_runtime::StationRuntime;
         use std::os::unix::net::UnixStream;
 
@@ -866,7 +868,9 @@ mod tests {
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
         let join = thread::spawn(move || {
-            server.run_legacy_for_tests(client, server_shutdown).unwrap()
+            server
+                .run_legacy_for_tests(client, server_shutdown)
+                .unwrap()
         });
 
         let mut stream = UnixStream::connect(&socket_path).unwrap();
@@ -921,8 +925,8 @@ mod tests {
         use crate::control_protocol::{ControlEnvelope, ControlMessageType};
         use crate::session_auth::{SessionContext, SessionTransport};
         use crate::station_control_handshake::{
-            ProvisionedStationControlCredential, SupervisorStationControlClient,
-            SupervisorEpochSource,
+            ProvisionedStationControlCredential, SupervisorEpochSource,
+            SupervisorStationControlClient,
         };
         use crate::station_control_service::StationMonotonicClock;
         use crate::station_runtime::StationRuntime;
@@ -932,9 +936,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let base = std::env::temp_dir().join(format!(
-            "avic-authenticated-lifecycle-uds-{nonce}"
-        ));
+        let base = std::env::temp_dir().join(format!("avic-authenticated-lifecycle-uds-{nonce}"));
         fs::create_dir_all(&base).unwrap();
         fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
 
@@ -967,10 +969,15 @@ mod tests {
             context_template.clone(),
             capability_digest,
             secret.clone(),
-        ).unwrap();
+        )
+        .unwrap();
         context_template.epoch = 1;
         let epoch_source: Arc<dyn SupervisorEpochSource> = Arc::new(|| Ok(1));
-        let mut runtime = StationRuntime::new(context_template.station_id.clone(), context_template.generation).unwrap();
+        let mut runtime = StationRuntime::new(
+            context_template.station_id.clone(),
+            context_template.generation,
+        )
+        .unwrap();
         runtime.start().unwrap();
         let node = StationRuntimeNode::start_uds_with_provisioned_credentials(
             runtime,
@@ -979,7 +986,8 @@ mod tests {
             vec![provision],
             epoch_source,
             128,
-        ).unwrap();
+        )
+        .unwrap();
 
         let supervisor = SupervisorStationControlClient::new(
             key_id.clone(),
@@ -987,13 +995,15 @@ mod tests {
             context_template.clone(),
             SessionTransport::LinuxUds,
             128,
-        ).unwrap();
+        )
+        .unwrap();
         let client = StationControlUdsClient::new(
             socket_path,
             vec![StationUdsPeerCredentials { uid, gid }],
             Duration::from_secs(3),
             supervisor,
-        ).unwrap();
+        )
+        .unwrap();
 
         let make_request = |message_type, sequence: u64, payload: Vec<u8>| ControlEnvelope {
             message_type,
@@ -1014,44 +1024,60 @@ mod tests {
             payload,
         };
 
-        let prepare = client.execute(
-            &make_request(ControlMessageType::PrepareBinding, 1, 10_000u64.to_be_bytes().to_vec()),
-            0,
-        ).unwrap();
+        let prepare = client
+            .execute(
+                &make_request(
+                    ControlMessageType::PrepareBinding,
+                    1,
+                    10_000u64.to_be_bytes().to_vec(),
+                ),
+                0,
+            )
+            .unwrap();
         assert_eq!(prepare.message_type, ControlMessageType::BindingPrepared);
 
         let mut identity_payload = Vec::with_capacity(44);
         identity_payload.extend_from_slice(&1234u32.to_be_bytes());
         identity_payload.extend_from_slice(&77u64.to_be_bytes());
         identity_payload.extend_from_slice(&[0xabu8; 32]);
-        let ready = client.execute(
-            &make_request(ControlMessageType::WorkerReady, 2, identity_payload.clone()),
-            0,
-        ).unwrap();
+        let ready = client
+            .execute(
+                &make_request(ControlMessageType::WorkerReady, 2, identity_payload.clone()),
+                0,
+            )
+            .unwrap();
         assert_eq!(ready.message_type, ControlMessageType::WorkerReadyAccepted);
 
-        let active = client.execute(
-            &make_request(ControlMessageType::ActivateBinding, 3, Vec::new()),
-            0,
-        ).unwrap();
+        let active = client
+            .execute(
+                &make_request(ControlMessageType::ActivateBinding, 3, Vec::new()),
+                0,
+            )
+            .unwrap();
         assert_eq!(active.message_type, ControlMessageType::BindingActive);
 
-        let renewed = client.execute(
-            &make_request(ControlMessageType::RenewBinding, 4, Vec::new()),
-            0,
-        ).unwrap();
+        let renewed = client
+            .execute(
+                &make_request(ControlMessageType::RenewBinding, 4, Vec::new()),
+                0,
+            )
+            .unwrap();
         assert_eq!(renewed.message_type, ControlMessageType::LeaseRenewed);
 
-        let revoking = client.execute(
-            &make_request(ControlMessageType::RevokeBinding, 5, Vec::new()),
-            0,
-        ).unwrap();
+        let revoking = client
+            .execute(
+                &make_request(ControlMessageType::RevokeBinding, 5, Vec::new()),
+                0,
+            )
+            .unwrap();
         assert_eq!(revoking.message_type, ControlMessageType::BindingRevoking);
 
-        let revoked = client.execute(
-            &make_request(ControlMessageType::BindingRevoked, 6, identity_payload),
-            0,
-        ).unwrap();
+        let revoked = client
+            .execute(
+                &make_request(ControlMessageType::BindingRevoked, 6, identity_payload),
+                0,
+            )
+            .unwrap();
         assert_eq!(revoked.message_type, ControlMessageType::BindingRevoked);
 
         node.shutdown().unwrap();

@@ -47,14 +47,16 @@ impl<C: SupervisorEpochRpcConnector> SupervisorEpochRpcSource<C> {
 
     fn query(&self) -> io::Result<u64> {
         static REQUEST_SEQUENCE: AtomicU64 = AtomicU64::new(1);
-        let sequence = REQUEST_SEQUENCE.fetch_update(
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-            |current| current.checked_add(1),
-        ).map_err(|_| io::Error::other("Supervisor epoch RPC sequence exhausted"))?;
+        let sequence = REQUEST_SEQUENCE
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                current.checked_add(1)
+            })
+            .map_err(|_| io::Error::other("Supervisor epoch RPC sequence exhausted"))?;
         let request_id = format!("epoch-rpc-{sequence}");
         let deadline = Instant::now() + self.timeout;
-        let mut stream = self.connector.connect_authenticated(deadline, &request_id)?;
+        let mut stream = self
+            .connector
+            .connect_authenticated(deadline, &request_id)?;
         if Instant::now() >= deadline {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -68,7 +70,8 @@ impl<C: SupervisorEpochRpcConnector> SupervisorEpochRpcSource<C> {
             "request_id": request_id,
             "operation": "supervisor_epoch",
             "payload": {}
-        })).map_err(io::Error::other)?;
+        }))
+        .map_err(io::Error::other)?;
         write_host_control_frame(&mut stream, &request)?;
         if Instant::now() >= deadline {
             return Err(io::Error::new(
@@ -86,7 +89,10 @@ impl<C: SupervisorEpochRpcConnector> SupervisorEpochRpcSource<C> {
             ));
         }
         let value: Value = serde_json::from_slice(&response).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, "Supervisor epoch RPC returned invalid JSON")
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Supervisor epoch RPC returned invalid JSON",
+            )
         })?;
         if value.get("contract").and_then(Value::as_str) != Some(HOST_CONTROL_CONTRACT)
             || value.get("version").and_then(Value::as_u64) != Some(HOST_CONTROL_VERSION)
@@ -98,13 +104,16 @@ impl<C: SupervisorEpochRpcConnector> SupervisorEpochRpcSource<C> {
                 "Supervisor epoch RPC response authentication/correlation failed",
             ));
         }
-        value.pointer("/result/epoch")
+        value
+            .pointer("/result/epoch")
             .and_then(Value::as_u64)
             .filter(|epoch| *epoch != 0)
-            .ok_or_else(|| io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "Supervisor returned no live durable epoch",
-            ))
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Supervisor returned no live durable epoch",
+                )
+            })
     }
 }
 
@@ -113,7 +122,6 @@ impl<C: SupervisorEpochRpcConnector> SupervisorEpochSource for SupervisorEpochRp
         self.query()
     }
 }
-
 
 #[cfg(target_os = "linux")]
 pub mod linux_uds {
@@ -124,7 +132,10 @@ pub mod linux_uds {
     use std::path::PathBuf;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct PeerIdentity { pub uid: u32, pub gid: u32 }
+    pub struct PeerIdentity {
+        pub uid: u32,
+        pub gid: u32,
+    }
 
     /// Linux connector for Runtime -> Supervisor epoch queries. SO_PEERCRED
     /// is checked before the stream is returned and before any request bytes.
@@ -135,38 +146,64 @@ pub mod linux_uds {
 
     impl LinuxUdsEpochConnector {
         pub fn new(socket_path: PathBuf, allowed_peers: Vec<PeerIdentity>) -> io::Result<Self> {
-            if !socket_path.is_absolute()
-                || allowed_peers.is_empty()
-                || allowed_peers.len() > 32
-            {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Supervisor epoch UDS peer policy"));
+            if !socket_path.is_absolute() || allowed_peers.is_empty() || allowed_peers.len() > 32 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "invalid Supervisor epoch UDS peer policy",
+                ));
             }
-            Ok(Self { socket_path, allowed_peers })
+            Ok(Self {
+                socket_path,
+                allowed_peers,
+            })
         }
     }
 
-    struct DeadlineStream { stream: UnixStream, deadline: Instant }
+    struct DeadlineStream {
+        stream: UnixStream,
+        deadline: Instant,
+    }
 
     impl DeadlineStream {
         fn wait(&self, events: i16) -> io::Result<()> {
             loop {
                 let remaining = self.deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
-                    return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch UDS deadline exceeded"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "Supervisor epoch UDS deadline exceeded",
+                    ));
                 }
-                let millis = remaining.as_millis().saturating_add(1).min(i32::MAX as u128) as i32;
-                let mut pfd = libc::pollfd { fd: self.stream.as_raw_fd(), events, revents: 0 };
+                let millis = remaining
+                    .as_millis()
+                    .saturating_add(1)
+                    .min(i32::MAX as u128) as i32;
+                let mut pfd = libc::pollfd {
+                    fd: self.stream.as_raw_fd(),
+                    events,
+                    revents: 0,
+                };
                 let result = unsafe { libc::poll(&mut pfd, 1, millis) };
                 if result > 0 {
                     if pfd.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
-                        return Err(io::Error::new(io::ErrorKind::BrokenPipe, "Supervisor epoch UDS peer failed"));
+                        return Err(io::Error::new(
+                            io::ErrorKind::BrokenPipe,
+                            "Supervisor epoch UDS peer failed",
+                        ));
                     }
-                    if pfd.revents & (events | libc::POLLHUP) != 0 { return Ok(()); }
+                    if pfd.revents & (events | libc::POLLHUP) != 0 {
+                        return Ok(());
+                    }
                 } else if result == 0 {
-                    return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch UDS deadline exceeded"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "Supervisor epoch UDS deadline exceeded",
+                    ));
                 } else {
                     let error = io::Error::last_os_error();
-                    if error.kind() != io::ErrorKind::Interrupted { return Err(error); }
+                    if error.kind() != io::ErrorKind::Interrupted {
+                        return Err(error);
+                    }
                 }
             }
         }
@@ -194,64 +231,151 @@ pub mod linux_uds {
                 }
             }
         }
-        fn flush(&mut self) -> io::Result<()> { self.stream.flush() }
+        fn flush(&mut self) -> io::Result<()> {
+            self.stream.flush()
+        }
     }
 
     impl SupervisorEpochRpcConnector for LinuxUdsEpochConnector {
-        fn connect_authenticated(&self, deadline: Instant, _request_id: &str) -> io::Result<Box<dyn EpochRpcStream>> {
+        fn connect_authenticated(
+            &self,
+            deadline: Instant,
+            _request_id: &str,
+        ) -> io::Result<Box<dyn EpochRpcStream>> {
             if Instant::now() >= deadline {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch UDS connect deadline expired"));
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Supervisor epoch UDS connect deadline expired",
+                ));
             }
             let path = self.socket_path.as_os_str().as_bytes();
             let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
             if path.is_empty() || path.len() >= address.sun_path.len() {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "Supervisor epoch UDS path length invalid"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Supervisor epoch UDS path length invalid",
+                ));
             }
             address.sun_family = libc::AF_UNIX as libc::sa_family_t;
             for (slot, byte) in address.sun_path.iter_mut().zip(path.iter().copied()) {
-                if byte == 0 { return Err(io::Error::new(io::ErrorKind::InvalidInput, "Supervisor epoch UDS path contains NUL")); }
+                if byte == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "Supervisor epoch UDS path contains NUL",
+                    ));
+                }
                 *slot = byte as libc::c_char;
             }
-            let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC, 0) };
-            if raw < 0 { return Err(io::Error::last_os_error()); }
+            let raw = unsafe {
+                libc::socket(
+                    libc::AF_UNIX,
+                    libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+                    0,
+                )
+            };
+            if raw < 0 {
+                return Err(io::Error::last_os_error());
+            }
             let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) };
-            let length = (std::mem::size_of::<libc::sa_family_t>() + path.len() + 1) as libc::socklen_t;
-            let result = unsafe { libc::connect(fd.as_raw_fd(), &address as *const _ as *const libc::sockaddr, length) };
+            let length =
+                (std::mem::size_of::<libc::sa_family_t>() + path.len() + 1) as libc::socklen_t;
+            let result = unsafe {
+                libc::connect(
+                    fd.as_raw_fd(),
+                    &address as *const _ as *const libc::sockaddr,
+                    length,
+                )
+            };
             if result != 0 {
                 let error = io::Error::last_os_error();
-                if !matches!(error.raw_os_error(), Some(libc::EINPROGRESS) | Some(libc::EAGAIN)) { return Err(error); }
+                if !matches!(
+                    error.raw_os_error(),
+                    Some(libc::EINPROGRESS) | Some(libc::EAGAIN)
+                ) {
+                    return Err(error);
+                }
                 loop {
                     let remaining = deadline.saturating_duration_since(Instant::now());
-                    if remaining.is_zero() { return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch UDS connect timed out")); }
-                    let millis = remaining.as_millis().saturating_add(1).min(i32::MAX as u128) as i32;
-                    let mut pfd = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+                    if remaining.is_zero() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "Supervisor epoch UDS connect timed out",
+                        ));
+                    }
+                    let millis = remaining
+                        .as_millis()
+                        .saturating_add(1)
+                        .min(i32::MAX as u128) as i32;
+                    let mut pfd = libc::pollfd {
+                        fd: fd.as_raw_fd(),
+                        events: libc::POLLOUT,
+                        revents: 0,
+                    };
                     let polled = unsafe { libc::poll(&mut pfd, 1, millis) };
-                    if polled == 0 { return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch UDS connect timed out")); }
+                    if polled == 0 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "Supervisor epoch UDS connect timed out",
+                        ));
+                    }
                     if polled < 0 {
                         let error = io::Error::last_os_error();
-                        if error.kind() == io::ErrorKind::Interrupted { continue; }
+                        if error.kind() == io::ErrorKind::Interrupted {
+                            continue;
+                        }
                         return Err(error);
                     }
                     let mut socket_error: libc::c_int = 0;
                     let mut size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-                    if unsafe { libc::getsockopt(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_ERROR, &mut socket_error as *mut _ as *mut libc::c_void, &mut size) } != 0 {
+                    if unsafe {
+                        libc::getsockopt(
+                            fd.as_raw_fd(),
+                            libc::SOL_SOCKET,
+                            libc::SO_ERROR,
+                            &mut socket_error as *mut _ as *mut libc::c_void,
+                            &mut size,
+                        )
+                    } != 0
+                    {
                         return Err(io::Error::last_os_error());
                     }
-                    if socket_error != 0 { return Err(io::Error::from_raw_os_error(socket_error)); }
+                    if socket_error != 0 {
+                        return Err(io::Error::from_raw_os_error(socket_error));
+                    }
                     break;
                 }
             }
             let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
             let mut size = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-            if unsafe { libc::getsockopt(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, &mut credentials as *mut _ as *mut libc::c_void, &mut size) } != 0 {
+            if unsafe {
+                libc::getsockopt(
+                    fd.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_PEERCRED,
+                    &mut credentials as *mut _ as *mut libc::c_void,
+                    &mut size,
+                )
+            } != 0
+            {
                 return Err(io::Error::last_os_error());
             }
             if size as usize != std::mem::size_of::<libc::ucred>()
-                || !self.allowed_peers.contains(&PeerIdentity { uid: credentials.uid, gid: credentials.gid })
+                || !self.allowed_peers.contains(&PeerIdentity {
+                    uid: credentials.uid,
+                    gid: credentials.gid,
+                })
             {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Supervisor epoch UDS peer identity rejected"));
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Supervisor epoch UDS peer identity rejected",
+                ));
             }
-            if Instant::now() >= deadline { return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch UDS peer admission timed out")); }
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Supervisor epoch UDS peer admission timed out",
+                ));
+            }
             let raw = std::os::fd::IntoRawFd::into_raw_fd(fd);
             let stream = unsafe { UnixStream::from_raw_fd(raw) };
             stream.set_nonblocking(true)?;
@@ -259,7 +383,6 @@ pub mod linux_uds {
         }
     }
 }
-
 
 #[cfg(windows)]
 pub mod windows_named_pipe {
@@ -283,13 +406,21 @@ pub mod windows_named_pipe {
             const PREFIX: &str = r"\\.\pipe\avic-runtime-host-";
             let suffix = pipe_name.strip_prefix(PREFIX);
             if suffix.is_none()
-                || suffix.is_some_and(|value| value.is_empty() || value.len() > 96
-                    || !value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')))
+                || suffix.is_some_and(|value| {
+                    value.is_empty()
+                        || value.len() > 96
+                        || !value.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                        })
+                })
                 || allowed_server_sids.is_empty()
                 || allowed_server_sids.len() > 32
                 || allowed_server_sids.iter().any(|sid| !valid_sid(sid))
             {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Supervisor epoch Named Pipe policy"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "invalid Supervisor epoch Named Pipe policy",
+                ));
             }
             Ok(Self {
                 pipe_name: pipe_name.encode_utf16().chain(Some(0)).collect(),
@@ -299,8 +430,13 @@ pub mod windows_named_pipe {
     }
 
     fn valid_sid(value: &str) -> bool {
-        value.starts_with("S-1-") && value.len() >= 7 && value.len() <= 184
-            && value.is_ascii() && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        value.starts_with("S-1-")
+            && value.len() >= 7
+            && value.len() <= 184
+            && value.is_ascii()
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
     }
 
     struct OwnedPipeDeadlineStream {
@@ -329,16 +465,28 @@ pub mod windows_named_pipe {
             };
             io.write(buffer)
         }
-        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
     }
 
     impl SupervisorEpochRpcConnector for WindowsNamedPipeEpochConnector {
-        fn connect_authenticated(&self, deadline: Instant, _request_id: &str) -> io::Result<Box<dyn EpochRpcStream>> {
+        fn connect_authenticated(
+            &self,
+            deadline: Instant,
+            _request_id: &str,
+        ) -> io::Result<Box<dyn EpochRpcStream>> {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch pipe deadline expired"));
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Supervisor epoch pipe deadline expired",
+                ));
             }
-            let wait_ms = remaining.as_millis().saturating_add(1).min(u32::MAX as u128) as u32;
+            let wait_ms = remaining
+                .as_millis()
+                .saturating_add(1)
+                .min(u32::MAX as u128) as u32;
             if unsafe { WaitNamedPipeW(self.pipe_name.as_ptr(), wait_ms) } == 0 {
                 return Err(io::Error::last_os_error());
             }
@@ -358,18 +506,32 @@ pub mod windows_named_pipe {
             }
             let pipe = unsafe { OwnedHandle::from_raw_handle(raw_pipe as RawHandle) };
             let server_sid = crate::station_control_named_pipe::authenticated_server_sid(raw_pipe)?;
-            if !self.allowed_server_sids.iter().any(|sid| sid.eq_ignore_ascii_case(&server_sid)) {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Supervisor Named Pipe server SID rejected"));
+            if !self
+                .allowed_server_sids
+                .iter()
+                .any(|sid| sid.eq_ignore_ascii_case(&server_sid))
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Supervisor Named Pipe server SID rejected",
+                ));
             }
             if Instant::now() >= deadline {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor epoch pipe peer admission timed out"));
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Supervisor epoch pipe peer admission timed out",
+                ));
             }
             let raw_event = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
             if raw_event.is_null() {
                 return Err(io::Error::last_os_error());
             }
             let event = unsafe { OwnedHandle::from_raw_handle(raw_event as RawHandle) };
-            Ok(Box::new(OwnedPipeDeadlineStream { pipe, event, deadline }))
+            Ok(Box::new(OwnedPipeDeadlineStream {
+                pipe,
+                event,
+                deadline,
+            }))
         }
     }
 }
@@ -392,7 +554,9 @@ mod tests {
         fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
             Ok(buffer.len())
         }
-        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
     }
 
     struct CorrelatedErrorConnector;
@@ -409,7 +573,8 @@ mod tests {
                 "request_id": request_id,
                 "ok": false,
                 "error": {"code": "supervisor_epoch_unavailable"}
-            })).unwrap();
+            }))
+            .unwrap();
             let mut framed = Vec::new();
             write_host_control_frame(&mut framed, &response)?;
             Ok(Box::new(ResponseStream(Cursor::new(framed))))
@@ -446,7 +611,8 @@ mod tests {
                 "request_id": request_id,
                 "ok": true,
                 "result": {"epoch": self.epoch}
-            })).unwrap();
+            }))
+            .unwrap();
             let mut framed = Vec::new();
             write_host_control_frame(&mut framed, &response).unwrap();
             Ok(Box::new(ResponseStream(Cursor::new(framed))))
@@ -455,15 +621,24 @@ mod tests {
 
     #[test]
     fn epoch_source_queries_on_every_resolve_and_rejects_zero() {
-        let connector = TestConnector { epoch: 17, calls: AtomicUsize::new(0) };
+        let connector = TestConnector {
+            epoch: 17,
+            calls: AtomicUsize::new(0),
+        };
         let source = SupervisorEpochRpcSource::new(connector, Duration::from_secs(1)).unwrap();
         assert_eq!(source.current_epoch().unwrap(), 17);
         assert_eq!(source.current_epoch().unwrap(), 17);
         assert_eq!(source.connector.calls.load(Ordering::Relaxed), 2);
 
-        let zero = TestConnector { epoch: 0, calls: AtomicUsize::new(0) };
+        let zero = TestConnector {
+            epoch: 0,
+            calls: AtomicUsize::new(0),
+        };
         let source = SupervisorEpochRpcSource::new(zero, Duration::from_secs(1)).unwrap();
-        assert_eq!(source.current_epoch().unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            source.current_epoch().unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
     }
 
     #[test]
@@ -474,13 +649,12 @@ mod tests {
             "request_id": "not-the-request",
             "ok": true,
             "result": {"epoch": 7}
-        })).unwrap();
+        }))
+        .unwrap();
         let mut framed = Vec::new();
         write_host_control_frame(&mut framed, &wrong).unwrap();
-        let source = SupervisorEpochRpcSource::new(
-            FixedConnector(framed),
-            Duration::from_secs(1),
-        ).unwrap();
+        let source =
+            SupervisorEpochRpcSource::new(FixedConnector(framed), Duration::from_secs(1)).unwrap();
         assert_eq!(
             source.current_epoch().unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
@@ -488,10 +662,9 @@ mod tests {
 
         let mut malformed = Vec::new();
         write_host_control_frame(&mut malformed, b"not-json").unwrap();
-        let source = SupervisorEpochRpcSource::new(
-            FixedConnector(malformed),
-            Duration::from_secs(1),
-        ).unwrap();
+        let source =
+            SupervisorEpochRpcSource::new(FixedConnector(malformed), Duration::from_secs(1))
+                .unwrap();
         assert_eq!(
             source.current_epoch().unwrap_err().kind(),
             io::ErrorKind::InvalidData
@@ -500,19 +673,17 @@ mod tests {
 
     #[test]
     fn epoch_rpc_rejects_owner_error_and_unexpected_eof() {
-        let source = SupervisorEpochRpcSource::new(
-            CorrelatedErrorConnector,
-            Duration::from_secs(1),
-        ).unwrap();
+        let source =
+            SupervisorEpochRpcSource::new(CorrelatedErrorConnector, Duration::from_secs(1))
+                .unwrap();
         assert_eq!(
             source.current_epoch().unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
         );
 
-        let source = SupervisorEpochRpcSource::new(
-            FixedConnector(Vec::new()),
-            Duration::from_secs(1),
-        ).unwrap();
+        let source =
+            SupervisorEpochRpcSource::new(FixedConnector(Vec::new()), Duration::from_secs(1))
+                .unwrap();
         assert_eq!(
             source.current_epoch().unwrap_err().kind(),
             io::ErrorKind::UnexpectedEof
@@ -524,14 +695,19 @@ mod tests {
     fn linux_uds_epoch_rpc_reads_live_durable_epoch_from_supervisor_owner() {
         use super::linux_uds::{LinuxUdsEpochConnector, PeerIdentity};
         use crate::host_control_runtime::HostControlRuntime;
-        use crate::host_control_uds::{UdsHostControlConfig, UdsHostControlServer, UdsPeerCredentials};
+        use crate::host_control_uds::{
+            UdsHostControlConfig, UdsHostControlServer, UdsPeerCredentials,
+        };
         use std::os::unix::fs::PermissionsExt;
         use std::sync::atomic::AtomicBool;
         use std::sync::Arc;
         use std::thread;
         use std::time::{SystemTime, UNIX_EPOCH};
 
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let root = std::env::temp_dir().join(format!("avic-live-epoch-e2e-{nonce}"));
         let socket_dir = root.join("ipc");
         let state_dir = root.join("supervisor-state");
@@ -544,16 +720,20 @@ mod tests {
         let shutdown = Arc::new(AtomicBool::new(false));
         let host = HostControlRuntime::start({
             let state_dir = state_dir.clone();
-            move || crate::WorkerSupervisor::new_with_state_dir(state_dir)
-                .map_err(|error| io::Error::other(error.to_string()))
-        }).unwrap();
+            move || {
+                crate::WorkerSupervisor::new_with_state_dir(state_dir)
+                    .map_err(|error| io::Error::other(error.to_string()))
+            }
+        })
+        .unwrap();
         let server = UdsHostControlServer::bind(UdsHostControlConfig {
             socket_path: socket_dir.join("supervisor.sock"),
             host_uid: uid,
             allowed_peers: vec![UdsPeerCredentials { uid, gid }],
             connection_workers: 1,
             request_timeout: Duration::from_secs(2),
-        }).unwrap();
+        })
+        .unwrap();
         let server_shutdown = Arc::clone(&shutdown);
         let client = host.client();
         let server_thread = thread::spawn(move || server.run(client, server_shutdown).unwrap());
@@ -562,9 +742,11 @@ mod tests {
             LinuxUdsEpochConnector::new(
                 socket_dir.join("supervisor.sock"),
                 vec![PeerIdentity { uid, gid }],
-            ).unwrap(),
+            )
+            .unwrap(),
             Duration::from_secs(2),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(source.current_epoch().unwrap(), 1);
 
         shutdown.store(true, Ordering::Release);
@@ -580,7 +762,10 @@ mod tests {
         use std::os::unix::net::UnixListener;
         use std::time::{SystemTime, UNIX_EPOCH};
 
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let dir = std::env::temp_dir().join(format!("avic-epoch-uds-{nonce}"));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("supervisor.sock");
@@ -596,11 +781,15 @@ mod tests {
                 uid: unsafe { libc::geteuid() } ^ 0x4000_0000,
                 gid: unsafe { libc::getegid() } ^ 0x4000_0000,
             }],
-        ).unwrap();
-        let error = connector.connect_authenticated(
-            Instant::now() + Duration::from_secs(2),
-            "epoch-rpc-negative",
-        ).err().unwrap();
+        )
+        .unwrap();
+        let error = connector
+            .connect_authenticated(
+                Instant::now() + Duration::from_secs(2),
+                "epoch-rpc-negative",
+            )
+            .err()
+            .unwrap();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(accepted.join().unwrap(), 0);
         std::fs::remove_dir_all(dir).unwrap();
@@ -610,30 +799,39 @@ mod tests {
     #[test]
     fn windows_named_pipe_epoch_rpc_reads_live_durable_epoch_from_supervisor_owner() {
         use super::windows_named_pipe::WindowsNamedPipeEpochConnector;
-        use crate::host_control_named_pipe::{NamedPipeHostControlConfig, NamedPipeHostControlServer};
+        use crate::host_control_named_pipe::{
+            NamedPipeHostControlConfig, NamedPipeHostControlServer,
+        };
         use crate::host_control_runtime::HostControlRuntime;
         use std::sync::atomic::AtomicBool;
         use std::sync::Arc;
         use std::thread;
         use std::time::{SystemTime, UNIX_EPOCH};
 
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let state_dir = std::env::temp_dir().join(format!("avic-live-epoch-pipe-{nonce}"));
         std::fs::create_dir_all(&state_dir).unwrap();
         let sid = crate::station_control_named_pipe::current_process_sid().unwrap();
         let pipe_name = format!(r"\\.\pipe\avic-runtime-host-epoch-live-{nonce}");
         let host = HostControlRuntime::start({
             let state_dir = state_dir.clone();
-            move || crate::WorkerSupervisor::new_with_state_dir(state_dir)
-                .map_err(|error| io::Error::other(error.to_string()))
-        }).unwrap();
+            move || {
+                crate::WorkerSupervisor::new_with_state_dir(state_dir)
+                    .map_err(|error| io::Error::other(error.to_string()))
+            }
+        })
+        .unwrap();
         let server = NamedPipeHostControlServer::bind(NamedPipeHostControlConfig {
             pipe_name: pipe_name.clone(),
             host_sid: sid.clone(),
             allowed_client_sids: vec![sid.clone()],
             connection_workers: 1,
             request_timeout: Duration::from_secs(2),
-        }).unwrap();
+        })
+        .unwrap();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
         let client = host.client();
@@ -642,7 +840,8 @@ mod tests {
         let source = SupervisorEpochRpcSource::new(
             WindowsNamedPipeEpochConnector::new(&pipe_name, vec![sid]).unwrap(),
             Duration::from_secs(2),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(source.current_epoch().unwrap(), 1);
 
         shutdown.store(true, Ordering::Release);
@@ -655,15 +854,24 @@ mod tests {
     #[test]
     fn windows_named_pipe_epoch_connector_rejects_unallowlisted_server_before_request() {
         use super::windows_named_pipe::WindowsNamedPipeEpochConnector;
-        use crate::host_control_named_pipe::{NamedPipeHostControlConfig, NamedPipeHostControlServer};
+        use crate::host_control_named_pipe::{
+            NamedPipeHostControlConfig, NamedPipeHostControlServer,
+        };
         use crate::host_control_runtime::HostControlRuntime;
         use std::sync::atomic::AtomicBool;
         use std::thread;
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let sid = crate::station_control_named_pipe::current_process_sid().unwrap();
-        let rejected_sid = if sid.eq_ignore_ascii_case("S-1-5-18") { "S-1-5-19" } else { "S-1-5-18" };
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let rejected_sid = if sid.eq_ignore_ascii_case("S-1-5-18") {
+            "S-1-5-19"
+        } else {
+            "S-1-5-18"
+        };
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let pipe_name = format!(r"\\.\pipe\avic-runtime-host-epoch-test-{nonce}");
         let server = NamedPipeHostControlServer::bind(NamedPipeHostControlConfig {
             pipe_name: pipe_name.clone(),
@@ -671,14 +879,16 @@ mod tests {
             allowed_client_sids: vec![sid],
             connection_workers: 1,
             request_timeout: Duration::from_secs(2),
-        }).unwrap();
+        })
+        .unwrap();
         let host = HostControlRuntime::start(|| Ok(crate::WorkerSupervisor::new())).unwrap();
         let shutdown = std::sync::Arc::new(AtomicBool::new(false));
         let server_shutdown = std::sync::Arc::clone(&shutdown);
         let client = host.client();
         let server_thread = thread::spawn(move || server.run(client, server_shutdown).unwrap());
 
-        let connector = WindowsNamedPipeEpochConnector::new(&pipe_name, vec![rejected_sid.into()]).unwrap();
+        let connector =
+            WindowsNamedPipeEpochConnector::new(&pipe_name, vec![rejected_sid.into()]).unwrap();
         let source = SupervisorEpochRpcSource::new(connector, Duration::from_secs(2)).unwrap();
         let error = source.current_epoch().err().unwrap();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
@@ -691,12 +901,20 @@ mod tests {
     #[test]
     fn rejects_invalid_timeout() {
         assert!(SupervisorEpochRpcSource::new(
-            TestConnector { epoch: 1, calls: AtomicUsize::new(0) },
+            TestConnector {
+                epoch: 1,
+                calls: AtomicUsize::new(0)
+            },
             Duration::ZERO,
-        ).is_err());
+        )
+        .is_err());
         assert!(SupervisorEpochRpcSource::new(
-            TestConnector { epoch: 1, calls: AtomicUsize::new(0) },
+            TestConnector {
+                epoch: 1,
+                calls: AtomicUsize::new(0)
+            },
             Duration::from_secs(31),
-        ).is_err());
+        )
+        .is_err());
     }
 }

@@ -77,7 +77,6 @@ impl SupervisorEpochLock {
     }
 }
 
-
 /// Parse the complete append-only epoch journal. Any malformed, empty,
 /// duplicate or decreasing record is corruption and must fail closed; silently
 /// skipping a record could roll the Supervisor epoch backwards after restart.
@@ -94,10 +93,16 @@ fn parse_epoch_journal(journal: &str) -> io::Result<u32> {
     }
     for line in journal.lines() {
         let value = line.strip_prefix("epoch=").ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "Supervisor epoch journal has an invalid record")
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Supervisor epoch journal has an invalid record",
+            )
         })?;
         let epoch = value.parse::<u32>().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, "Supervisor epoch journal has a non-numeric epoch")
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Supervisor epoch journal has a non-numeric epoch",
+            )
         })?;
         if epoch == 0 || epoch <= previous {
             return Err(io::Error::new(
@@ -117,7 +122,10 @@ mod tests {
     #[test]
     fn epoch_journal_accepts_empty_and_strictly_increasing_records() {
         assert_eq!(parse_epoch_journal("").unwrap(), 0);
-        assert_eq!(parse_epoch_journal("epoch=1\nepoch=2\nepoch=9\n").unwrap(), 9);
+        assert_eq!(
+            parse_epoch_journal("epoch=1\nepoch=2\nepoch=9\n").unwrap(),
+            9
+        );
     }
 
     #[test]
@@ -169,7 +177,6 @@ mod tests {
         fs::remove_dir_all(state_dir).unwrap();
     }
 
-
     #[test]
     fn supervisor_refuses_to_start_from_a_torn_epoch_record() {
         use std::time::{SystemTime, UNIX_EPOCH};
@@ -196,5 +203,4 @@ mod tests {
         );
         fs::remove_dir_all(state_dir).unwrap();
     }
-
 }

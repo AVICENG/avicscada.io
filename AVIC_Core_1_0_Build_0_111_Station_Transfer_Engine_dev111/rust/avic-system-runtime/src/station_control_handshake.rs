@@ -13,12 +13,10 @@ use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     CONTROL_STREAM_LENGTH_PREFIX_BYTES,
 };
-use crate::session_auth::{
-    SessionContext, SessionDirection, SessionReplayGuard, SessionTransport,
-};
+use crate::session_auth::{SessionContext, SessionDirection, SessionReplayGuard, SessionTransport};
 use crate::session_handshake::{
-    HandshakeChallenge, HandshakeConfirm, HandshakeFinish, HandshakeHello,
-    RuntimeHandshake, SupervisorHandshake, MAX_HANDSHAKE_FRAME_BYTES,
+    HandshakeChallenge, HandshakeConfirm, HandshakeFinish, HandshakeHello, RuntimeHandshake,
+    SupervisorHandshake, MAX_HANDSHAKE_FRAME_BYTES,
 };
 use crate::station_control_service::StationRuntimeControlClient;
 use std::io::{self, Read, Write};
@@ -95,7 +93,10 @@ impl SupervisorStationControlClient {
         timeout: Duration,
     ) -> io::Result<ControlEnvelope> {
         if timeout.is_zero() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "control timeout is zero"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "control timeout is zero",
+            ));
         }
         let (handshake, hello) = SupervisorHandshake::begin(
             self.key_id.clone(),
@@ -116,18 +117,17 @@ impl SupervisorStationControlClient {
             })?,
         )?;
 
-        let challenge_frame = read_handshake_frame(stream)?
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime Challenge")
-            })?;
-        let challenge = HandshakeChallenge::decode(&challenge_frame)
-            .map_err(|_| {
-                io::Error::new(io::ErrorKind::PermissionDenied, "invalid Runtime Challenge")
-            })?;
+        let challenge_frame = read_handshake_frame(stream)?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime Challenge")
+        })?;
+        let challenge = HandshakeChallenge::decode(&challenge_frame).map_err(|_| {
+            io::Error::new(io::ErrorKind::PermissionDenied, "invalid Runtime Challenge")
+        })?;
         let (finish, pending) = {
-            let mut replay = self.replay_guard.lock().map_err(|_| {
-                io::Error::other("Supervisor replay guard is poisoned")
-            })?;
+            let mut replay = self
+                .replay_guard
+                .lock()
+                .map_err(|_| io::Error::other("Supervisor replay guard is poisoned"))?;
             handshake
                 .accept_challenge(challenge, &mut replay)
                 .map_err(|_| {
@@ -140,23 +140,25 @@ impl SupervisorStationControlClient {
         write_handshake_frame(
             stream,
             &finish.encode().map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidData, "cannot encode Supervisor Finish")
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "cannot encode Supervisor Finish",
+                )
             })?,
         )?;
 
-        let confirm_frame = read_handshake_frame(stream)?
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime Confirm")
-            })?;
-        let confirm = HandshakeConfirm::decode(&confirm_frame)
-            .map_err(|_| {
-                io::Error::new(io::ErrorKind::PermissionDenied, "invalid Runtime Confirm")
-            })?;
-        let session_key = pending
-            .accept_confirm(confirm)
-            .map_err(|_| {
-                io::Error::new(io::ErrorKind::PermissionDenied, "Runtime confirmation rejected")
-            })?;
+        let confirm_frame = read_handshake_frame(stream)?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime Confirm")
+        })?;
+        let confirm = HandshakeConfirm::decode(&confirm_frame).map_err(|_| {
+            io::Error::new(io::ErrorKind::PermissionDenied, "invalid Runtime Confirm")
+        })?;
+        let session_key = pending.accept_confirm(confirm).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Runtime confirmation rejected",
+            )
+        })?;
 
         let request_frame = request
             .encode_authenticated(&session_key, SessionDirection::SupervisorToRuntime)
@@ -169,10 +171,12 @@ impl SupervisorStationControlClient {
         write_control_stream_frame(stream, &request_frame)?;
         stream.flush()?;
 
-        let reply_frame = read_control_stream_frame(stream)?
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime control reply")
-            })?;
+        let reply_frame = read_control_stream_frame(stream)?.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "missing Runtime control reply",
+            )
+        })?;
         let reply = ControlEnvelope::decode_authenticated(
             &reply_frame,
             &session_key,
@@ -185,8 +189,7 @@ impl SupervisorStationControlClient {
                 "Runtime reply authentication or validation failed",
             )
         })?;
-        if reply.session_id != self.context.session_id
-            || reply.correlation_id != request.message_id
+        if reply.session_id != self.context.session_id || reply.correlation_id != request.message_id
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -221,7 +224,12 @@ impl StationControlCredential {
         capability_digest: [u8; 32],
         secret: Vec<u8>,
     ) -> Self {
-        Self { expected_context, supervisor_epoch, capability_digest, secret }
+        Self {
+            expected_context,
+            supervisor_epoch,
+            capability_digest,
+            secret,
+        }
     }
 
     fn take_secret(&mut self) -> Vec<u8> {
@@ -332,9 +340,7 @@ impl ProvisionedStationControlCredentialProvider {
         provisions: Vec<ProvisionedStationControlCredential>,
         epoch_source: Arc<dyn SupervisorEpochSource>,
     ) -> io::Result<Self> {
-        if provisions.is_empty()
-            || provisions.len() > MAX_PROVISIONED_STATION_CONTROL_CREDENTIALS
-        {
+        if provisions.is_empty() || provisions.len() > MAX_PROVISIONED_STATION_CONTROL_CREDENTIALS {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "provisioned Station Control credential count is outside 1..=1024",
@@ -441,10 +447,8 @@ impl StationControlAdmission {
         epoch_source: Arc<dyn SupervisorEpochSource>,
         replay_capacity: usize,
     ) -> io::Result<Self> {
-        let credentials = ProvisionedStationControlCredentialProvider::new(
-            provisions,
-            epoch_source,
-        )?;
+        let credentials =
+            ProvisionedStationControlCredentialProvider::new(provisions, epoch_source)?;
         let replay_guard = SessionReplayGuard::new(replay_capacity).map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -485,7 +489,10 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
     transport: SessionTransport,
 ) -> io::Result<()> {
     if timeout.is_zero() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "handshake timeout is zero"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "handshake timeout is zero",
+        ));
     }
 
     let hello_frame = read_handshake_frame(stream)?
@@ -527,12 +534,16 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
 
     let finish_frame = read_handshake_frame(stream)?
         .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Supervisor Finish"))?;
-    let finish = HandshakeFinish::decode(&finish_frame)
-        .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "invalid Supervisor Finish"))?;
+    let finish = HandshakeFinish::decode(&finish_frame).map_err(|_| {
+        io::Error::new(io::ErrorKind::PermissionDenied, "invalid Supervisor Finish")
+    })?;
 
     let (confirm, session_key) = {
         let mut guard = replay_guard.lock().map_err(|_| {
-            io::Error::new(io::ErrorKind::Other, "Station Runtime replay guard is poisoned")
+            io::Error::new(
+                io::ErrorKind::Other,
+                "Station Runtime replay guard is poisoned",
+            )
         })?;
         runtime_handshake
             .accept_finish(finish, &mut guard)
@@ -579,14 +590,12 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
             "control frame session does not match authenticated handshake",
         ));
     }
-    let (_, reply) = client
-        .submit_frame(control_frame, timeout)
-        .map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "Station Runtime rejected control frame",
-            )
-        })?;
+    let (_, reply) = client.submit_frame(control_frame, timeout).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station Runtime rejected control frame",
+        )
+    })?;
     write_control_stream_frame(stream, &reply)?;
     stream.flush()
 }
@@ -667,7 +676,11 @@ mod tests {
 
         epoch.store(10, Ordering::Release);
         assert_eq!(
-            provider.resolve("key-auth-test", &context(9)).err().unwrap().kind(),
+            provider
+                .resolve("key-auth-test", &context(9))
+                .err()
+                .unwrap()
+                .kind(),
             io::ErrorKind::PermissionDenied
         );
         let renewed = provider.resolve("key-auth-test", &context(10)).unwrap();
@@ -690,7 +703,11 @@ mod tests {
                 .unwrap();
 
         assert_eq!(
-            provider.resolve("unknown-key", &context(9)).err().unwrap().kind(),
+            provider
+                .resolve("unknown-key", &context(9))
+                .err()
+                .unwrap()
+                .kind(),
             io::ErrorKind::PermissionDenied
         );
         let mut other_station = context(9);
@@ -719,7 +736,11 @@ mod tests {
             ProvisionedStationControlCredentialProvider::new(vec![provision], epoch_source)
                 .unwrap();
         assert_eq!(
-            provider.resolve("key-auth-test", &context(9)).err().unwrap().kind(),
+            provider
+                .resolve("key-auth-test", &context(9))
+                .err()
+                .unwrap()
+                .kind(),
             io::ErrorKind::PermissionDenied
         );
     }
@@ -759,7 +780,8 @@ mod tests {
             context(9),
             SessionTransport::LinuxUds,
             16,
-        ).is_ok());
+        )
+        .is_ok());
 
         assert!(SupervisorStationControlClient::new(
             "key-client-test".into(),
@@ -767,7 +789,8 @@ mod tests {
             context(9),
             SessionTransport::LinuxUds,
             16,
-        ).is_err());
+        )
+        .is_err());
 
         assert!(SupervisorStationControlClient::new(
             "key-client-test".into(),
@@ -775,7 +798,8 @@ mod tests {
             context(9),
             SessionTransport::LinuxUds,
             0,
-        ).is_err());
+        )
+        .is_err());
 
         assert!(SupervisorStationControlClient::new(
             "key-client-test".into(),
@@ -783,7 +807,8 @@ mod tests {
             context(0),
             SessionTransport::LinuxUds,
             16,
-        ).is_err());
+        )
+        .is_err());
     }
 
     #[test]
@@ -793,13 +818,17 @@ mod tests {
 
         let stale = StationControlCredential::new(context(8), 9, [0x55; 32], vec![0x5a; 32]);
         assert_eq!(
-            validate_credential_scope(&stale, &hello(8)).unwrap_err().kind(),
+            validate_credential_scope(&stale, &hello(8))
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::PermissionDenied
         );
 
         let zero = StationControlCredential::new(context(0), 0, [0x55; 32], vec![0x5a; 32]);
         assert_eq!(
-            validate_credential_scope(&zero, &hello(0)).unwrap_err().kind(),
+            validate_credential_scope(&zero, &hello(0))
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::PermissionDenied
         );
     }
@@ -809,13 +838,17 @@ mod tests {
         let wrong_context =
             StationControlCredential::new(context(9), 9, [0x55; 32], vec![0x5a; 32]);
         assert_eq!(
-            validate_credential_scope(&wrong_context, &hello(10)).unwrap_err().kind(),
+            validate_credential_scope(&wrong_context, &hello(10))
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::PermissionDenied
         );
         let empty_capability =
             StationControlCredential::new(context(9), 9, [0; 32], vec![0x5a; 32]);
         assert_eq!(
-            validate_credential_scope(&empty_capability, &hello(9)).unwrap_err().kind(),
+            validate_credential_scope(&empty_capability, &hello(9))
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::PermissionDenied
         );
     }

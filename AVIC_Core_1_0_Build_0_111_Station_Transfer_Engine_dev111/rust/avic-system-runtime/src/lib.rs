@@ -26,16 +26,16 @@ mod process_host;
 pub mod session_auth;
 pub mod session_handshake;
 pub mod startup_grace;
-pub mod supervisor_epoch_rpc;
+pub mod station_control_handshake;
+#[cfg(windows)]
+pub mod station_control_named_pipe;
+pub mod station_control_service;
+#[cfg(target_os = "linux")]
+pub mod station_control_uds;
 pub mod station_ingress;
 pub mod station_runtime;
 pub mod station_runtime_node;
-pub mod station_control_service;
-pub mod station_control_handshake;
-#[cfg(target_os = "linux")]
-pub mod station_control_uds;
-#[cfg(windows)]
-pub mod station_control_named_pipe;
+pub mod supervisor_epoch_rpc;
 pub mod worker_contract;
 pub mod worker_ingress;
 #[cfg(windows)]
@@ -45,13 +45,13 @@ pub mod worker_registry;
 pub mod worker_session;
 #[cfg(target_os = "linux")]
 pub mod worker_uds;
+use crate::control_sync::ProcessIdentity;
 use epoch::SupervisorEpochLock;
 use ipc::{IpcEnvelope, WorkerScope};
 use lifecycle::{
     transition_allowed, WorkerGeneration, WorkerIdentity, WorkerLifecycleState, WorkerReady,
 };
 use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerProcess};
-use crate::control_sync::ProcessIdentity;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
@@ -1912,10 +1912,7 @@ impl WorkerSupervisor {
     /// Return the process identity measured from the retained OS process
     /// handle/kernel record. This value is the only permitted source for the
     /// authenticated Station Runtime WorkerReady control frame.
-    pub fn runtime_process_identity(
-        &self,
-        id: &str,
-    ) -> Result<ProcessIdentity, SupervisorError> {
+    pub fn runtime_process_identity(&self, id: &str) -> Result<ProcessIdentity, SupervisorError> {
         let worker = self
             .workers
             .get(id)
@@ -1925,7 +1922,10 @@ impl WorkerSupervisor {
                 "process identity is available only after Worker READY".to_owned(),
             ));
         }
-        let identity = worker.child.process_identity().map_err(SupervisorError::Wait)?;
+        let identity = worker
+            .child
+            .process_identity()
+            .map_err(SupervisorError::Wait)?;
         if identity.pid != worker.child.id()
             || !identity
                 .executable_sha256

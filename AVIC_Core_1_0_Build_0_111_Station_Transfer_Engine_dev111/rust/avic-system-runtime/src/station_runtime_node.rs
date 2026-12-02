@@ -4,9 +4,9 @@
 //! transport. It does not launch protocol Workers (Supervisor-only), read
 //! SecretStore, or claim that the Runtime Artifact/keys are production trusted.
 
+use crate::station_control_handshake::StationControlAdmission;
 use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
 use crate::station_runtime::StationRuntime;
-use crate::station_control_handshake::StationControlAdmission;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -15,9 +15,7 @@ use std::thread::{self, JoinHandle};
 #[cfg(test)]
 fn rejecting_test_admission() -> Arc<StationControlAdmission> {
     struct RejectAllCredentials;
-    impl crate::station_control_handshake::StationControlCredentialProvider
-        for RejectAllCredentials
-    {
+    impl crate::station_control_handshake::StationControlCredentialProvider for RejectAllCredentials {
         fn resolve(
             &self,
             _key_id: &str,
@@ -103,7 +101,8 @@ impl StationRuntimeNode {
         config: crate::station_control_named_pipe::StationControlNamedPipeConfig,
         admission: Arc<StationControlAdmission>,
     ) -> io::Result<Self> {
-        let server = crate::station_control_named_pipe::StationControlNamedPipeServer::bind(config)?;
+        let server =
+            crate::station_control_named_pipe::StationControlNamedPipeServer::bind(config)?;
         Self::start_endpoint(runtime, clock, move |client, shutdown| {
             server.run(client, admission, shutdown)
         })
@@ -155,7 +154,8 @@ impl StationRuntimeNode {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => first_error = Some(error),
                 Err(_) => {
-                    first_error = Some(io::Error::other("Station Runtime endpoint thread panicked"));
+                    first_error =
+                        Some(io::Error::other("Station Runtime endpoint thread panicked"));
                 }
             }
         }
@@ -179,15 +179,16 @@ impl Drop for StationRuntimeNode {
 #[cfg(all(test, target_os = "linux"))]
 mod linux_tests {
     use super::*;
-    use crate::station_control_uds::{
-        StationControlUdsConfig, StationUdsPeerCredentials,
-    };
+    use crate::station_control_uds::{StationControlUdsConfig, StationUdsPeerCredentials};
     use std::os::unix::fs::PermissionsExt;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn provisioned_node_start_fails_before_binding_when_credentials_are_missing() {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let directory = std::env::temp_dir().join(format!("avic-station-node-bootstrap-{nonce}"));
         let uid = unsafe { libc::geteuid() };
         let gid = unsafe { libc::getegid() };
@@ -208,7 +209,9 @@ mod linux_tests {
             Vec::new(),
             epoch_source,
             16,
-        ).err().unwrap();
+        )
+        .err()
+        .unwrap();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         assert!(!directory.exists());
     }
@@ -277,7 +280,9 @@ mod windows_tests {
             Vec::new(),
             epoch_source,
             16,
-        ).err().unwrap();
+        )
+        .err()
+        .unwrap();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 
@@ -306,4 +311,3 @@ mod windows_tests {
         node.shutdown().unwrap();
     }
 }
-
