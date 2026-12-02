@@ -149,141 +149,142 @@ impl HostControlRuntime {
                     .as_ref()
                     .map(|path| path.with_file_name("driver-instance-generations.jsonl"));
                 match create_supervisor() {
-                Ok(mut supervisor) => {
-                    let mut journal = match journal_path {
-                        Some(path) => match open_event_journal(&path) {
-                            Ok(file) => Some(file),
-                            Err(error) => {
-                                let _ = ready_tx.send(Err(error));
-                                return;
-                            }
-                        },
-                        None => None,
-                    };
-                    // Durable DriverInstance generation ownership is initialized before
-                    // Host readiness. The ledger lock and table remain on this sole
-                    // owner thread for the complete dispatcher lifetime.
-                    let generation_ledger = match generation_ledger_path {
-                        Some(path) => match HostGenerationLedger::open(&path) {
-                            Ok(ledger) => Some(ledger),
-                            Err(error) => {
-                                let _ = ready_tx.send(Err(io::Error::other(format!(
-                                    "DriverInstance generation ledger initialization failed: {error}"
-                                ))));
-                                return;
-                            }
-                        },
-                        None => None,
-                    };
-                    let instance_table = HostInstanceTable::new();
-
-                    // Desired autostart state is part of the protected local
-                    // registry, not inferred from stale Core database flags.
-                    let mut critical_workers = Vec::new();
-                    for (worker_id, registered) in registry.autostart() {
-                        match supervisor.start(registered.spec.clone()) {
-                            Ok(status) => {
-                                eprintln!(
-                                    "AVIC Runtime Host autostart: worker_id={worker_id} state={:?}",
-                                    status.state
-                                );
-                                if registered.critical {
-                                    critical_workers.push(worker_id.to_owned());
-                                }
-                            }
-                            Err(error) if registered.critical => {
-                                let _ = ready_tx.send(Err(io::Error::other(format!(
-                                    "critical Worker {worker_id} failed to spawn: {error}"
-                                ))));
-                                return;
-                            }
-                            Err(error) => eprintln!(
-                                "AVIC Runtime Host optional autostart failed: worker_id={worker_id}: {error}"
-                            ),
-                        }
-                    }
-
-                    // A critical autostart Worker must complete the full
-                    // initialize/configure/start handshake before Host readiness.
-                    let critical_deadline = Instant::now() + Duration::from_secs(120);
-                    while !critical_workers.is_empty() {
-                        let events = supervisor.watchdog_tick();
-                        for event in events {
-                            if event.action == crate::WatchdogAction::HeartbeatSent {
-                                continue;
-                            }
-                            if let Some(file) = journal.as_mut() {
-                                if let Err(error) =
-                                    write_watchdog_event(file, supervisor.supervisor_epoch(), &event)
-                                {
-                                    eprintln!("AVIC Runtime Host startup watchdog journal failure; entering fail-closed shutdown: {error}");
-                                    if let Some(signal) = shutdown_signal.as_ref() {
-                                        signal.store(true, Ordering::Release);
-                                    }
-                                    let _ = ready_tx.send(Err(io::Error::other(format!(
-                                        "startup watchdog journal failed: {error}"
-                                    ))));
+                    Ok(mut supervisor) => {
+                        let mut journal = match journal_path {
+                            Some(path) => match open_event_journal(&path) {
+                                Ok(file) => Some(file),
+                                Err(error) => {
+                                    let _ = ready_tx.send(Err(error));
                                     return;
                                 }
-                            }
-                            eprintln!(
-                                "AVIC Runtime Host startup watchdog: worker_id={} action={:?} detail={:?}",
-                                event.worker_id, event.action, event.detail
-                            );
-                        }
-                        let mut pending = false;
-                        for worker_id in &critical_workers {
-                            let status = match supervisor.status(worker_id) {
-                                Ok(status) => status,
+                            },
+                            None => None,
+                        };
+                        // Durable DriverInstance generation ownership is initialized before
+                        // Host readiness. The ledger lock and table remain on this sole
+                        // owner thread for the complete dispatcher lifetime.
+                        let generation_ledger = match generation_ledger_path {
+                            Some(path) => match HostGenerationLedger::open(&path) {
+                                Ok(ledger) => Some(ledger),
                                 Err(error) => {
                                     let _ = ready_tx.send(Err(io::Error::other(format!(
-                                        "critical Worker {worker_id} status failed: {error}"
+                                        "DriverInstance generation ledger initialization failed: {error}"
                                     ))));
                                     return;
                                 }
-                            };
-                            match status.state {
-                                crate::WorkerState::Running => {}
-                                crate::WorkerState::Quarantined
-                                | crate::WorkerState::RestartLimitReached
-                                | crate::WorkerState::Exited
-                                | crate::WorkerState::Stopped => {
-                                    let _ = ready_tx.send(Err(io::Error::other(format!(
-                                        "critical Worker {worker_id} entered {:?}",
+                            },
+                            None => None,
+                        };
+                        let instance_table = HostInstanceTable::new();
+
+                        // Desired autostart state is part of the protected local
+                        // registry, not inferred from stale Core database flags.
+                        let mut critical_workers = Vec::new();
+                        for (worker_id, registered) in registry.autostart() {
+                            match supervisor.start(registered.spec.clone()) {
+                                Ok(status) => {
+                                    eprintln!(
+                                        "AVIC Runtime Host autostart: worker_id={worker_id} state={:?}",
                                         status.state
+                                    );
+                                    if registered.critical {
+                                        critical_workers.push(worker_id.to_owned());
+                                    }
+                                }
+                                Err(error) if registered.critical => {
+                                    let _ = ready_tx.send(Err(io::Error::other(format!(
+                                        "critical Worker {worker_id} failed to spawn: {error}"
                                     ))));
                                     return;
                                 }
-                                _ => pending = true,
+                                Err(error) => eprintln!(
+                                    "AVIC Runtime Host optional autostart failed: worker_id={worker_id}: {error}"
+                                ),
                             }
                         }
-                        if !pending {
-                            break;
+
+                        // A critical autostart Worker must complete the full
+                        // initialize/configure/start handshake before Host readiness.
+                        let critical_deadline = Instant::now() + Duration::from_secs(120);
+                        while !critical_workers.is_empty() {
+                            let events = supervisor.watchdog_tick();
+                            for event in events {
+                                if event.action == crate::WatchdogAction::HeartbeatSent {
+                                    continue;
+                                }
+                                if let Some(file) = journal.as_mut() {
+                                    if let Err(error) =
+                                        write_watchdog_event(file, supervisor.supervisor_epoch(), &event)
+                                    {
+                                        eprintln!("AVIC Runtime Host startup watchdog journal failure; entering fail-closed shutdown: {error}");
+                                        if let Some(signal) = shutdown_signal.as_ref() {
+                                            signal.store(true, Ordering::Release);
+                                        }
+                                        let _ = ready_tx.send(Err(io::Error::other(format!(
+                                            "startup watchdog journal failed: {error}"
+                                        ))));
+                                        return;
+                                    }
+                                }
+                                eprintln!(
+                                    "AVIC Runtime Host startup watchdog: worker_id={} action={:?} detail={:?}",
+                                    event.worker_id, event.action, event.detail
+                                );
+                            }
+                            let mut pending = false;
+                            for worker_id in &critical_workers {
+                                let status = match supervisor.status(worker_id) {
+                                    Ok(status) => status,
+                                    Err(error) => {
+                                        let _ = ready_tx.send(Err(io::Error::other(format!(
+                                            "critical Worker {worker_id} status failed: {error}"
+                                        ))));
+                                        return;
+                                    }
+                                };
+                                match status.state {
+                                    crate::WorkerState::Running => {}
+                                    crate::WorkerState::Quarantined
+                                    | crate::WorkerState::RestartLimitReached
+                                    | crate::WorkerState::Exited
+                                    | crate::WorkerState::Stopped => {
+                                        let _ = ready_tx.send(Err(io::Error::other(format!(
+                                            "critical Worker {worker_id} entered {:?}",
+                                            status.state
+                                        ))));
+                                        return;
+                                    }
+                                    _ => pending = true,
+                                }
+                            }
+                            if !pending {
+                                break;
+                            }
+                            if Instant::now() >= critical_deadline {
+                                let _ = ready_tx.send(Err(io::Error::new(
+                                    io::ErrorKind::TimedOut,
+                                    "critical Worker startup deadline exceeded",
+                                )));
+                                return;
+                            }
+                            thread::sleep(SUPERVISOR_WATCHDOG_INTERVAL);
                         }
-                        if Instant::now() >= critical_deadline {
-                            let _ = ready_tx.send(Err(io::Error::new(
-                                io::ErrorKind::TimedOut,
-                                "critical Worker startup deadline exceeded",
-                            )));
-                            return;
-                        }
-                        thread::sleep(SUPERVISOR_WATCHDOG_INTERVAL);
+                        let _ = ready_tx.send(Ok(()));
+                        run_dispatcher(
+                            supervisor,
+                            receiver,
+                            registry,
+                            journal,
+                            shutdown_signal,
+                            instance_table,
+                            generation_ledger,
+                        );
                     }
-                    let _ = ready_tx.send(Ok(()));
-                    run_dispatcher(
-                        supervisor,
-                        receiver,
-                        registry,
-                        journal,
-                        shutdown_signal,
-                        instance_table,
-                        generation_ledger,
-                    );
+                    Err(error) => {
+                        let _ = ready_tx.send(Err(error));
+                    }
                 }
-                Err(error) => {
-                    let _ = ready_tx.send(Err(error));
-                }
-            }
+
             })?;
 
         match ready_rx.recv() {
