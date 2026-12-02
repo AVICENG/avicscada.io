@@ -191,6 +191,33 @@ jobs:
               print("Host instance table module is not exported")
               sys.exit(1)
 
+          host_control_runtime_path = runtime_src / "host_control_runtime.rs"
+          host_control_runtime = host_control_runtime_path.read_text(encoding="utf-8")
+          for marker in [
+              "HostGenerationLedger::open(&path)",
+              "let instance_table = HostInstanceTable::new();",
+              "_generation_ledger: Option<HostGenerationLedger>",
+              "production_host_opens_driver_instance_ledger_before_ready",
+          ]:
+              if marker not in host_control_runtime:
+                  print(f"DEV410 Host owner-thread instance-store bootstrap is missing required marker: {marker}")
+                  sys.exit(1)
+
+          dev410_log = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV410_HOST_OWNED_INSTANCE_STORE_BOOTSTRAP_RU.md")
+          if not dev410_log.is_file():
+              print("DEV410 Host owner-thread instance-store bootstrap log is missing")
+              sys.exit(1)
+          dev410_log_text = dev410_log.read_text(encoding="utf-8")
+          for marker in [
+              "DYNAMIC REGISTRATION NOT YET ENABLED",
+              "Host Control v3 не добавлен",
+              "SerialLease не включён",
+              "exact-HEAD CI не подтверждён",
+          ]:
+              if marker not in dev410_log_text:
+                  print(f"DEV410 implementation boundary log is missing required marker: {marker}")
+                  sys.exit(1)
+
           serial_lease_path = runtime_src / "serial_lease.rs"
           if not serial_lease_path.is_file():
               print("DEV409 OS-handle Serial Lease foundation is missing")
