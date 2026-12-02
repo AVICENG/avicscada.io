@@ -41,3 +41,18 @@ Architecture Gate требует C responder, negative/positive IPC acceptance �
 | Physical Trend IQ3 acceptance | NOT TESTED |
 
 BACnet/IP не объявляется production-ready: discovery/read breadth, COV/segmentation/BBMD, SecretStore, binary Data Plane integration and hardware acceptance remain separate gates. PR #124 remains Draft.
+
+
+## DEV440 — legacy shutdown bypass закрыт
+
+Дата: 2026-12-02
+
+Повторная сверка BACnet/IP Worker с нормативной семантикой STOP v1 выявила, что обработчик всё ещё принимал старую команду `shutdown`, останавливал datalink и завершал процесс без correlated STOP_ACK. Это обходило обязательный Rust Supervisor STOP v1 flow и противоречило DEV361.
+
+Исправление:
+- `shutdown` теперь возвращает correlated `error / STOP_ACK_REQUIRED`;
+- Worker не останавливает transport, не устанавливает stopping fence и не завершает процесс по legacy-команде;
+- добавлен compiled-worker negative acceptance: после `shutdown` Worker остаётся жив, затем отклоняет malformed STOP и успешно завершает только корректный STOP v1 + stdin EOF;
+- sequence test flow обновлён: legacy shutdown seq=2, invalid STOP seq=3, valid STOP seq=4.
+
+Exact-head Linux/Windows build, simulator acceptance и Python regression должны быть запущены после изменения. На момент записи PASS не заявляется. Это source-level fix, не подтверждение полной Rust Supervisor production migration.
