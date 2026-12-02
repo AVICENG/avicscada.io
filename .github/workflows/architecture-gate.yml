@@ -1102,6 +1102,17 @@ jobs:
                       missing_runtime_source.append(f"CoreApplication is missing dedicated Modbus registration: {marker}")
               if "avic-modbus-c-worker" in modbus_cmake:
                   missing_runtime_source.append("Legacy combined avic-modbus-c-worker target must not return")
+              for marker in ("response_kind = \"stop_ack\"", "INVALID_STOP", "lifecycle_attempt_id"):
+                  if marker not in modbus_main:
+                      missing_runtime_source.append(f"Modbus C Worker is missing strict STOP v1 handling: {marker}")
+              modbus_tests_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_c_modbus_worker_dev223.py")
+              if not modbus_tests_path.is_file():
+                  missing_runtime_source.append("Modbus compiled-worker STOP v1 regression tests are missing")
+              else:
+                  modbus_tests = modbus_tests_path.read_text(encoding="utf-8")
+                  for marker in ("assert stopped.kind == \"stop_ack\"", "assert stopped.correlation_id == stop_id", "assert invalid_stop.payload[\"code\"] == \"INVALID_STOP\""):
+                      if marker not in modbus_tests:
+                          missing_runtime_source.append(f"Modbus C Worker STOP v1 tests are missing: {marker}")
 
           # STOP v1 is a separate Host Control lifecycle contract. Keep its
           # exact ACK validator and negative tests present; this does not by
