@@ -139,6 +139,9 @@ Host самостоятельно формирует `WorkerSpec` из immutable
 
 ## 7. Статус и запреты на readiness claims
 
+**Architecture Gate invariant:** текущая реализация descriptor parser и trusted profile registry does not create a dynamic WorkerSpec; сборка WorkerSpec из instance descriptor разрешена только после реализации Host-owned profile binding и dynamic registration.
+
+
 В `driver_instance.rs` реализованы parser instance descriptor и отдельный `DriverConfigSchema`: schema задаёт точный набор ключей и тип каждого поля (`String`, `Boolean`, `UnsignedInteger`, `Number`, `Object`, `Array`), отвергает неизвестные/отсутствующие поля, неверные типы, несовпадение версии и secret-like schema keys. Добавлены unit tests для точного совпадения, type coercion, schema version и secret-key rejection. Это пока изолированный валидатор: `WorkerRegistry` ещё не хранит `WorkerProfile`, не загружает schemas, а Host Control не вызывает `DriverConfigSchema::validate`. На HEAD `97e27d0cedeac58b6dba87e8f59dfe5485c59b24` проверены исходники `worker_registry.rs`, `host_control.rs` и `host_control_runtime.rs`: текущий trusted registry — статический inventory, Host Control v2 запускает/останавливает только заранее зарегистрированный `worker_id`. Dynamic instance table и сборка `WorkerSpec` из профиля отсутствуют. Компиляция и тесты на exact HEAD не подтверждены.
 
 Реализация immutable profile map и его загрузки из trusted registry, dynamic instance table, Host registration API, Rust serial lease, Core migration и Data Plane handoff не выполнена. Modbus TCP/RTU и BACnet/IP остаются NOT ACCEPTED. BACnet MS/TP остаётся NOT OPERATIONAL.

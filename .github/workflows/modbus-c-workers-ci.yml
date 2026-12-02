@@ -92,6 +92,18 @@ jobs:
           $build = Join-Path $PWD "build/modbus-workers"
           "AVIC_C_MODBUS_WORKER=$(Join-Path $build 'avic-modbus-tcp-c-worker.exe')" >> $env:GITHUB_ENV
           "AVIC_C_MODBUS_RTU_WORKER=$(Join-Path $build 'avic-modbus-rtu-c-worker.exe')" >> $env:GITHUB_ENV
+          "C:\\msys64\\ucrt64\\bin" >> $env:GITHUB_PATH
+
+      - name: Inspect Windows worker runtime DLL dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $objdump = 'C:\\msys64\\ucrt64\\bin\\objdump.exe'
+          $build = Join-Path $PWD "build/modbus-workers"
+          foreach ($worker in @('avic-modbus-tcp-c-worker.exe', 'avic-modbus-rtu-c-worker.exe')) {
+            Write-Host "Runtime imports for $worker"
+            & $objdump -p (Join-Path $build $worker) | Select-String 'DLL Name'
+          }
 
       - uses: actions/setup-python@v5
         with:
