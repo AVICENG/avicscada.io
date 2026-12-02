@@ -62,3 +62,13 @@ BACnet MS/TP остаётся отдельным C Worker target, но **не я
 6. Провести физическую RS-485 приёмку и длительный soak.
 
 DEV406 не повышает BACnet MS/TP до operational. Он закрывает небезопасный путь интеграции и сохраняет fail-closed поведение до выполнения обязательных ворот.
+
+## Дополнение DEV406 — проверка удалённого master MAC
+
+После fail-closed сверки усилен только независимый C11 configuration foundation:
+
+- `avic_mstp_config` явно содержит `remote_station_mac`; проверка удалённого master MAC выполняется тем же validator, что и локальный MAC.
+- Для master role удалённый MAC выше `Max_Master` отклоняется отдельным статусом `remote_station_above_max_master`.
+- Добавлены граничные проверки: remote MAC равен Max_Master (accept), выше Max_Master (reject), нижняя граница 0 (accept).
+- Изменение не включает upstream FSM, не открывает COM/TTY и не меняет fail-closed entrypoint.
+- Конфигурационные тесты остаются единственной проверяемой областью MS/TP на этом этапе; это не operational protocol acceptance.
