@@ -499,7 +499,11 @@ static int process(worker_t *w,json_t *r,int *quit) {
         else {
             char uri[320]; snprintf(uri,sizeof(uri),"ssl://%s:%d",w->host,w->port);
             int rc=MQTTAsync_create(&w->client,uri,w->client_id,MQTTCLIENT_PERSISTENCE_NONE,NULL);
-            if(rc!=MQTTASYNC_SUCCESS||!w->client)out=err_payload("MQTT_CREATE_FAILED","MQTTAsync_create failed");
+            if(rc!=MQTTASYNC_SUCCESS||!w->client) {
+                char detail[512];
+                snprintf(detail,sizeof(detail),"MQTTAsync_create failed (rc=%d, uri=%s)",rc,uri);
+                out=err_payload("MQTT_CREATE_FAILED",detail);
+            }
             else if(MQTTAsync_setCallbacks(w->client,w,on_connection_lost,on_message,NULL)!=MQTTASYNC_SUCCESS
               || MQTTAsync_setConnected(w->client,w,on_reconnected)!=MQTTASYNC_SUCCESS) {
                 close_client(w);out=err_payload("MQTT_CALLBACK_FAILED","MQTT callback registration failed");
