@@ -55,6 +55,7 @@ typedef struct avic_mstp_fsm {
     uint16_t token_count;
     uint16_t frame_count;
     uint8_t retry_count;
+    uint8_t pending_reply_address;
     bool sole_master;
 } avic_mstp_fsm;
 
