@@ -905,6 +905,15 @@ jobs:
                   if found:
                       print(f"C Worker must not implement disk WAL/spool ({source_path}): {found}")
                       sys.exit(1)
+          bacnet_discovery_contract = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/BACNET_DISCOVERY_C_WORKER_CONTRACT_RU.md")
+          if not bacnet_discovery_contract.is_file():
+              print("BACnet C-only Discovery ownership contract is missing")
+              sys.exit(1)
+          bacnet_discovery_text = bacnet_discovery_contract.read_text(encoding="utf-8", errors="replace")
+          for marker in ("legacy Python Discovery", "BACnet/IP C Worker", "BACnet MS/TP C Worker", "DEV413", "Python Core only previews/imports", "NOT ACCEPTED"):
+              if marker not in bacnet_discovery_text:
+                  print(f"BACnet C-only Discovery contract is missing marker: {marker}")
+                  sys.exit(1)
           bacnet_worker_main = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/src/main.c")
           bacnet_worker_tests = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_ipc_negative_acceptance.py")
           if not bacnet_worker_main.is_file() or not bacnet_worker_tests.is_file():
