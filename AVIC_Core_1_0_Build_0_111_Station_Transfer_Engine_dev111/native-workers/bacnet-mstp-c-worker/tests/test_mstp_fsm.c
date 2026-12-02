@@ -72,30 +72,36 @@ int main(void) {
     f.frame_count=2u;
     {
         avic_mstp_fsm before=f;
-        avic_mstp_fsm_output out;
+        avic_mstp_fsm_output out, out_before;
+        memset(&out, 0xA5, sizeof(out));
+        out_before=out;
         i=blank(); i.received_valid_frame=true; i.received_invalid_frame=true;
         i.source_address=1u; i.destination_address=5u; i.frame_type=AVIC_MSTP_FSM_TOKEN;
         if (!ck("conflicting_valid_invalid_flags_rejected",
-                !avic_mstp_fsm_step(&f,&i,&out) && f.state==before.state &&
-                f.frame_count==before.frame_count)) return 1;
+                !avic_mstp_fsm_step(&f,&i,&out) &&
+                memcmp(&f,&before,sizeof(f))==0 &&
+                memcmp(&out,&out_before,sizeof(out))==0)) return 1;
 
         i=blank(); i.received_valid_frame=true; i.source_address=128u;
         i.destination_address=5u; i.frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
         if (!ck("source_out_of_range_rejected",
-                !avic_mstp_fsm_step(&f,&i,&out) && f.state==before.state &&
-                f.frame_count==before.frame_count)) return 1;
+                !avic_mstp_fsm_step(&f,&i,&out) &&
+                memcmp(&f,&before,sizeof(f))==0 &&
+                memcmp(&out,&out_before,sizeof(out))==0)) return 1;
 
         i=blank(); i.received_valid_frame=true; i.source_address=1u;
         i.destination_address=254u; i.frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
         if (!ck("destination_reserved_address_rejected",
-                !avic_mstp_fsm_step(&f,&i,&out) && f.state==before.state &&
-                f.frame_count==before.frame_count)) return 1;
+                !avic_mstp_fsm_step(&f,&i,&out) &&
+                memcmp(&f,&before,sizeof(f))==0 &&
+                memcmp(&out,&out_before,sizeof(out))==0)) return 1;
 
         i=blank(); i.received_valid_frame=true; i.source_address=1u;
         i.destination_address=5u; i.frame_type=(avic_mstp_fsm_frame_type)8;
         if (!ck("unknown_frame_enum_rejected",
-                !avic_mstp_fsm_step(&f,&i,&out) && f.state==before.state &&
-                f.frame_count==before.frame_count)) return 1;
+                !avic_mstp_fsm_step(&f,&i,&out) &&
+                memcmp(&f,&before,sizeof(f))==0 &&
+                memcmp(&out,&out_before,sizeof(out))==0)) return 1;
     }
     puts("bacnet_mstp_fsm_tests=passed");
     return 0;
