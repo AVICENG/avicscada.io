@@ -1,6 +1,6 @@
 # ADR: защищённое provision-ирование SecretStore → Rust Station Runtime
 
-**Статус:** PROPOSED / PARTIALLY IMPLEMENTED — Linux peer-attestation primitives добавлены; listener, protocol, SecretStore wiring и production startup отсутствуют  
+**Статус:** PROPOSED / PARTIALLY IMPLEMENTED — Linux UDS listener, bounded protocol, one-shot challenge и atomic provider apply реализованы; Windows, SecretStore wiring и production startup отсутствуют  
 **Область:** DEV350A, PR #128  
 **Нормативная граница:** Python AVIC Core владеет SecretStore и политикой provision-ирования; Rust Station Runtime принимает provisioned credentials и владеет их использованием в Station Control Admission. Rust Supervisor остаётся единственным владельцем lifecycle процессов Workers.
 
@@ -12,7 +12,7 @@
 
 - `LinuxCredentialBootstrapListener::bind` создаёт UDS endpoint только в canonical Host-owned directory. Проверяются inode/owner/group/mode; directory policy — 0710 для разрешённой группы, socket — 0660. Существующий socket path не удаляется и не переиспользуется; cleanup удаляет только inode, созданный данным listener.
 - До чтения payload извлекаются `SO_PEERCRED`, UID/GID и `SO_PEERPIDFD`. PIDFD привязан ядром к процессу, который установил именно это соединение; рacy `pidfd_open(SO_PEERCRED.pid)` не используется. PID из fdinfo сверяется с SO_PEERCRED PID.
-- Process starttime из `/proc/<pid>/stat` проверяется вокруг SHA-256 чтения открытого `/proc/<pid>/exe`. Executable size ограничен 128 MiB. PIDFD удерживается на протяжении exchange; process liveness, starttime и executable digest перепроверяются на границах I/O/apply. При отсутствии SO_PEERPIDFD или невозможности подтвердить identity — fail closed. Требуется Linux kernel 6.5+.
+- Process starttime из `/proc/<pid>/stat` проверяется вокруг SHA-256 чтения открытого `/proc/<pid>/exe`. Executable size ограничен 128 MiB. PIDFD удерживается на протяжении exchange; process liveness, starttime и executable device/inode перепроверяются на границах I/O/apply. SHA-256 сверяется с allowlist при начальной attestation по открытому executable descriptor. При отсутствии SO_PEERPIDFD или невозможности подтвердить identity — fail closed. Требуется Linux kernel 6.5+.
 - Listener ограничивает одновременные exchange четырьмя и бюджет отклонённых OS peers шестьюдесятью четырьмя на одну попытку. Непрошедший peer отбрасывается без чтения его payload.
 - `serve_one_until` выполняет полный Linux exchange: attestation → challenge → bounded length-prefixed payload → decode/zeroize → one-shot challenge consumption → atomic `StationControlAdmission` provider swap → ACK. Nonblocking socket I/O использует один absolute deadline через poll. Возвращается non-secret `BootstrapApplyReceipt` с peer identity, transaction ID, scope, Generation, Epoch и числом credentials.
 - Challenge содержит 256-bit CSPRNG nonce и 128-bit transaction ID, привязанные к Station/Artifact/Generation/Supervisor Epoch; TTL ограничен 30 секундами. Первое применение сжигает challenge даже при неверном или просроченном payload. Nonce/transaction ID сравниваются constant-time и очищаются при Drop.
