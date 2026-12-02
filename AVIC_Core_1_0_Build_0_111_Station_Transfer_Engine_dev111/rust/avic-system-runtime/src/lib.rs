@@ -1940,28 +1940,28 @@ impl WorkerSupervisor {
     }
 
     /// Poll process exit against one monotonic deadline. A successful STOP ACK
-/// is not process termination; EOF-triggered exit is given a bounded grace period.
-fn wait_for_process_exit<F>(timeout: Duration, mut has_exited: F) -> io::Result<()>
-where
-    F: FnMut() -> io::Result<bool>,
-{
-    let deadline = Instant::now() + timeout;
-    loop {
-        if has_exited()? {
-            return Ok(());
+    /// is not process termination; EOF-triggered exit is given a bounded grace period.
+    fn wait_for_process_exit<F>(timeout: Duration, mut has_exited: F) -> io::Result<()>
+    where
+        F: FnMut() -> io::Result<bool>,
+    {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if has_exited()? {
+                return Ok(());
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Worker did not exit before bounded reap deadline",
+                ));
+            }
+            thread::sleep((deadline - now).min(Duration::from_millis(10)));
         }
-        let now = Instant::now();
-        if now >= deadline {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "Worker did not exit before bounded reap deadline",
-            ));
-        }
-        thread::sleep((deadline - now).min(Duration::from_millis(10)));
     }
-}
 
-/// Enqueue one IPC frame and return immediately after bounded admission.
+    /// Enqueue one IPC frame and return immediately after bounded admission.
     /// Successful return means accepted by the local writer queue, not delivered
     /// to or acknowledged by the Worker.
     pub fn send_frame(&mut self, id: &str, body: &[u8]) -> Result<(), SupervisorError> {
