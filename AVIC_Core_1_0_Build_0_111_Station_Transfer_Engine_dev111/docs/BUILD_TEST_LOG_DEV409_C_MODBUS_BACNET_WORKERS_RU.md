@@ -64,7 +64,7 @@ PR: #124 (Draft)
 
 ## Exact-HEAD validation
 
-Code HEAD before this build log: `20f65b55cea9d13cb849a82debaa45b557028a72`.
+Code HEAD after DEV409 source/gate changes: `fd2c6ad6f040350d63f0ef7691bb1b92a80f5b88`. This log commit follows that code HEAD.
 
 Exact-head workflows were triggered:
 - Modbus TCP/RTU C Workers CI — Ubuntu + Windows UCRT64;
