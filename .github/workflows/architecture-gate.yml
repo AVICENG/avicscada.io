@@ -680,6 +680,21 @@ jobs:
                   if found:
                       print(f"C Worker must not implement disk WAL/spool ({source_path}): {found}")
                       sys.exit(1)
+          bacnet_worker_main = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/src/main.c")
+          bacnet_worker_tests = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_ipc_negative_acceptance.py")
+          if not bacnet_worker_main.is_file() or not bacnet_worker_tests.is_file():
+              print("BACnet/IP C Worker STOP v1 implementation or acceptance test is missing")
+              sys.exit(1)
+          bacnet_main_text = bacnet_worker_main.read_text(encoding="utf-8", errors="replace")
+          for marker in ('out_kind="stop_ack"', '"INVALID_STOP"', "lifecycle_attempt_id", "w->stopping=1"):
+              if marker not in bacnet_main_text:
+                  print(f"BACnet/IP C Worker STOP v1 responder is missing: {marker}")
+                  sys.exit(1)
+          bacnet_test_text = bacnet_worker_tests.read_text(encoding="utf-8", errors="replace")
+          for marker in ("def expect_stop_v1(", 'assert ack["kind"] == "stop_ack"', 'assert ack["correlation_id"] == stop_id', "assert process.poll() is None"):
+              if marker not in bacnet_test_text:
+                  print(f"BACnet/IP STOP v1 acceptance test is missing: {marker}")
+                  sys.exit(1)
           required_runtime_markers = [
               "`startup_grace.rs` предоставляет per-dependency readiness",
               "GOOD-only readiness",
