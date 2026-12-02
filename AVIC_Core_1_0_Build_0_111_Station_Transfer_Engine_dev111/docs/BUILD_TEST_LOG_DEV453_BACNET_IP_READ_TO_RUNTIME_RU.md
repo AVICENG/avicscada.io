@@ -1,4 +1,4 @@
-# DEV451–459 — BACnet/IP ReadProperty → Worker Data Plane publisher и Runtime point allowlist
+# DEV451–460 — BACnet/IP ReadProperty → Worker Data Plane publisher и Runtime point allowlist
 
 Дата: 2026-12-02  
 Статус: C PATH IMPLEMENTED / HOST DESCRIPTOR HANDOFF NOT IMPLEMENTED / NOT TESTED
@@ -21,6 +21,7 @@
 - DEV457: C Worker проверяет, что Data Plane descriptor содержит ровно его Worker ID и текущий Supervisor Generation; stale/mismatched descriptor отклоняется до публикации.
 - DEV458: Linux UDS Endpoint Manager и Windows Named Pipe Endpoint Manager умеют формировать Host-owned client descriptor с endpoint, Runtime PID, UID/GID или SID, bounded timeouts, Worker ID и Generation. Добавлены regression tests на выдачу descriptor.
 - DEV459: Windows descriptor builder дополнительно сверяет зарегистрированный Host SID с TokenUser текущего Runtime процесса; Rust allowlist cap выровнен с C manifest capacity (4096).
+- DEV460: PreparedWorkerInstance получил Rust-only `inject_data_plane_descriptor`: строгая проверка descriptor schema, Worker ID, PID, endpoint/timeouts, platform peer identity и Generation перед добавлением в initial configure payload. Добавлены tests valid injection и Worker ID mismatch rejection.
 - CMake подключает publisher к BACnet Worker и регистрирует publisher CTest.
 
 ## Архитектурные границы и незакрытые задачи
@@ -37,8 +38,8 @@
 - IMPLEMENTED: C publisher, exact BACnet tuple lookup, frame encode/send/retry, ReadProperty hook, CMake wiring и тестовые исходники.
 - IMPLEMENTED: Rust ingress point allowlist gate and endpoint registration API requiring allowlist.
 - IMPLEMENTED: Rust Host UDS/Named Pipe descriptor builders; C Worker ID/Generation fencing.
-- NOT IMPLEMENTED: Supervisor configure descriptor injection; Artifact compiler → C manifest + Runtime allowlist orchestration; poll scheduler; Status_Flags acquisition; discovery event path.
-- TESTED: только проверка исходников и регистрации CMake/CTest по GitHub. Локальный CMake configure/build/CTest и Rust tests не запускались. DEV451–459 tests только добавлены/обновлены в исходниках.
+- NOT IMPLEMENTED: вызов PreparedWorkerInstance::inject_data_plane_descriptor в Host startup orchestration; Artifact compiler → единый C manifest + Runtime allowlist orchestration; poll scheduler; Status_Flags acquisition; discovery event path.
+- TESTED: только проверка исходников и регистрации CMake/CTest по GitHub. Локальный CMake configure/build/CTest и Rust tests не запускались. DEV451–460 tests только добавлены/обновлены в исходниках.
 - ACCEPTED: нет. End-to-end BACnet/IP telemetry не принимается как готовая или production-ready.
 
 ## Следующий этап
