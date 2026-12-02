@@ -592,6 +592,7 @@ mod tests {
             0x42,
         );
         challenge.apply_to_admission(batch, &admission).unwrap();
+        assert_eq!(admission.active_provisioned_generation().unwrap(), 19);
         assert_eq!(
             challenge.encode().unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
