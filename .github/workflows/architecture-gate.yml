@@ -613,6 +613,7 @@ jobs:
                   "pub(crate) fn process_identity(&self)",
                   "pub(crate) fn verify_process_identity(",
                   "pub(crate) fn verify_process_start_token(",
+                  "wait_until_returns_at_deadline_and_can_later_confirm_reap",
                   "linux_process_start_token(",
                   "libc::SYS_pidfd_open",
                   "OwnedFd::from_raw_fd(pidfd_raw)",
@@ -689,7 +690,7 @@ jobs:
                   "supervisor_reap_timeout_quarantines_worker_until_reap_is_confirmed",
                   "supervisor_tree_reap_timeout_quarantines_until_quiescence_is_confirmed",
                   "supervisor_quiesces_worker_descendants_before_releasing_containment",
-                  "wait_until_returns_at_deadline_and_can_later_confirm_reap",
+                  
                   "startup_cleanup_failure_keeps_handles_retryable_until_confirmation",
                   "fn cleanup_until(",
                   # Startup/bootstrap failure must retain ownership until bounded
