@@ -117,7 +117,38 @@ jobs:
               if marker not in worker_registry:
                   print(f"Trusted Worker Profile registry is missing required marker: {marker}")
                   sys.exit(1)
-          instance_table_path = runtime_src / "host_instance_table.rs"
+          generation_ledger_path = runtime_src / "host_generation_ledger.rs"
+          if not generation_ledger_path.is_file():
+              print("DEV407 durable Host generation ledger is missing")
+              sys.exit(1)
+          generation_ledger = generation_ledger_path.read_text(encoding="utf-8")
+          for marker in [
+              "pub struct HostGenerationLedger",
+              "pub fn open(",
+              "try_lock_exclusive",
+              "MAX_LEDGER_BYTES",
+              "MAX_RECORD_BYTES",
+              "pub fn register(",
+              "pub fn transition(",
+              "pub fn unregister(",
+              "sync_all()",
+              "GenerationLedgerError::Poisoned",
+              "LedgerInstanceState::Quarantined",
+              "durable_register_and_generation_survive_reopen",
+              "exact_replay_is_idempotent_but_conflicting_or_stale_is_rejected",
+              "higher_generation_requires_stopped_and_unregister_keeps_tombstone",
+              "complete_record_corruption_fails_closed",
+              "unterminated_final_record_is_truncated_then_recovered",
+              "exclusive_lock_prevents_two_writers",
+          ]:
+              if marker not in generation_ledger:
+                  print(f"DEV407 durable generation ledger is missing required marker: {marker}")
+                  sys.exit(1)
+          if "pub mod host_generation_ledger;" not in driver_instance_lib:
+              print("Durable Host generation ledger module is not exported")
+              sys.exit(1)
+
+                    instance_table_path = runtime_src / "host_instance_table.rs"
           if not instance_table_path.is_file():
               print("DEV406 Host-owned DriverInstance table is missing")
               sys.exit(1)
@@ -148,6 +179,9 @@ jobs:
               "DEV404 — Immutable Worker Profile в service-pinned registry",
               "DEV405 — Host-side PreparedWorkerInstance и разделение Generation",
               "DEV406 — Host-owned Instance Table и защита Artifact Generation",
+              "DEV407 — Durable Host Artifact-Generation Ledger и recovery fencing",
+              "NOT INTEGRATED WITH HOST INSTANCE TABLE",
+              "power-loss acceptance",
               "in-memory table",
               "EXACT-HEAD CI PENDING",
               "Host-side trusted preparation + Generation separation",
