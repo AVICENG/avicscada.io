@@ -812,7 +812,7 @@ mod registry_load_tests {
             serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
         document["version"] = serde_json::json!(2);
         document["profiles"] = serde_json::json!([{
-            "profile_id": "modbus-rtu-v1",
+            "profile_id": "modbus-tcp-v1",
             "template_worker_id": "logical-worker-1",
             "driver_id": "modbus-tcp",
             "config_schema_version": 1,
@@ -833,19 +833,19 @@ mod registry_load_tests {
     fn loads_profile_only_from_trusted_native_template_and_validates_exact_schema() {
         let (directory, digest, config_path) = fixture_with_profiles();
         let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
-        let profile = registry.profile("modbus-rtu-v1").unwrap();
+        let profile = registry.profile("modbus-tcp-v1").unwrap();
         assert_eq!(profile.template_worker_id(), "logical-worker-1");
         assert_eq!(profile.driver_id(), "modbus-tcp");
         let descriptor = DriverInstanceDescriptor::parse(&serde_json::json!({
-            "profile_id": "modbus-rtu-v1",
+            "profile_id": "modbus-tcp-v1",
             "installation_id": "install-1",
             "project_id": "project-1",
             "station_id": "station-1",
-            "driver_instance_id": "dynamic-rtu-1",
+            "driver_instance_id": "dynamic-tcp-1",
             "generation": 2,
             "config_schema_version": 1,
             "config": {
-                "endpoint": "COM4",
+                "endpoint": "127.0.0.1:502",
                 "baud_rate": 19200,
                 "parity": "even"
             }
@@ -904,24 +904,24 @@ mod registry_load_tests {
     fn rejects_instance_descriptor_for_another_profile_or_wrong_schema() {
         let (directory, digest, config_path) = fixture_with_profiles();
         let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
-        let profile = registry.profile("modbus-rtu-v1").unwrap();
+        let profile = registry.profile("modbus-tcp-v1").unwrap();
         let mut value = serde_json::json!({
             "profile_id": "another-profile",
             "installation_id": "install-1",
             "project_id": "project-1",
             "station_id": "station-1",
-            "driver_instance_id": "dynamic-rtu-1",
+            "driver_instance_id": "dynamic-tcp-1",
             "generation": 2,
             "config_schema_version": 1,
             "config": {
-                "endpoint": "COM4",
+                "endpoint": "127.0.0.1:502",
                 "baud_rate": 19200,
                 "parity": "even"
             }
         });
         let descriptor = DriverInstanceDescriptor::parse(&value).unwrap();
         assert!(profile.validate_instance(&descriptor).is_err());
-        value["profile_id"] = serde_json::json!("modbus-rtu-v1");
+        value["profile_id"] = serde_json::json!("modbus-tcp-v1");
         value["config_schema_version"] = serde_json::json!(2);
         let descriptor = DriverInstanceDescriptor::parse(&value).unwrap();
         assert!(profile.validate_instance(&descriptor).is_err());
