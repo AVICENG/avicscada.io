@@ -103,7 +103,10 @@ bool avic_mstp_fsm_step(
             } else if (addressed_here_or_broadcast(f, i) &&
                        no_reply_type(i->frame_type)) {
                 o->action = AVIC_MSTP_FSM_ACTION_DELIVER_FRAME;
-            } else if (i->destination_address == 255u &&\n                       i->frame_type == AVIC_MSTP_FSM_DATA_EXPECTING_REPLY) {\n                o->action = AVIC_MSTP_FSM_ACTION_DELIVER_FRAME;\n            } else if (addressed_here(f, i) && request_type(i->frame_type)) {
+            } else if (i->destination_address == 255u &&\n                       i->frame_type == AVIC_MSTP_FSM_DATA_EXPECTING_REPLY) {\n                o->action = AVIC_MSTP_FSM_ACTION_DELIVER_FRAME;\n            } else if (i->destination_address == 255u &&
+                       i->frame_type == AVIC_MSTP_FSM_DATA_EXPECTING_REPLY) {
+                o->action = AVIC_MSTP_FSM_ACTION_DELIVER_FRAME;
+            } else if (addressed_here(f, i) && request_type(i->frame_type)) {
                 move(f, o, AVIC_MSTP_MAC_ANSWER_DATA_REQUEST,
                      AVIC_MSTP_FSM_ACTION_DELIVER_FRAME);
             }

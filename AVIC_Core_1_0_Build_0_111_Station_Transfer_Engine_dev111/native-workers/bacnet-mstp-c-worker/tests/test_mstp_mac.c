@@ -30,7 +30,7 @@ int main(void)
     if (!check("station_slot_end_exclusive",
         avic_mstp_mac_token_slot_end_ms(&timing) == 580u)) return 1;
     if (!check("max_station_slot_bounded",
-        avic_mstp_mac_timing_init(&timing, 127u, 127u, 255u, 100u) ==
+        avic_mstp_mac_timing_init(&timing, 127u, 127u, 255u, 35u) ==
             AVIC_MSTP_MAC_OK &&
         avic_mstp_mac_token_slot_start_ms(&timing) == 1770u &&
         avic_mstp_mac_token_slot_end_ms(&timing) == 1780u)) return 1;
