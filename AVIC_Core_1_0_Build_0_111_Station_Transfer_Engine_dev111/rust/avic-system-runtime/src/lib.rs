@@ -2990,17 +2990,41 @@ mod tests {
                 Err(failure) => failure,
                 Ok(_) => panic!("injected Windows post-create failure unexpectedly succeeded"),
             };
-            let (child, containment) = failure
+            let (mut child, containment) = failure
                 .owner
                 .expect("post-CreateProcessW failure must retain process and Job owner");
-            let quarantined = QuarantinedSpawn {
+            let containment = Arc::new(containment);
+            let reason = failure.error.to_string();
+
+            containment.set_termination_failure_for_test(true);
+            let retained = cleanup_quarantined_spawn(QuarantinedSpawn {
                 child,
-                containment: Arc::new(containment),
+                containment: Arc::clone(&containment),
                 io_threads: Vec::new(),
-                reason: failure.error.to_string(),
-            };
-            cleanup_quarantined_spawn(quarantined)
-                .expect("bounded quarantine cleanup must reap the suspended process");
+                reason: reason.clone(),
+            })
+            .expect_err("failed Job termination must retain all Windows handles");
+            child = retained.child;
+            containment.set_termination_failure_for_test(false);
+
+            child.set_reap_unconfirmed_for_test(true);
+            let retained = cleanup_quarantined_spawn(QuarantinedSpawn {
+                child,
+                containment: Arc::clone(&containment),
+                io_threads: retained.io_threads,
+                reason: retained.reason,
+            })
+            .expect_err("leader reap timeout must retain the Windows process/thread/Job owner");
+            child = retained.child;
+            child.set_reap_unconfirmed_for_test(false);
+
+            cleanup_quarantined_spawn(QuarantinedSpawn {
+                child,
+                containment,
+                io_threads: retained.io_threads,
+                reason: retained.reason,
+            })
+            .expect("later bounded retry must confirm reap and quiescence");
         }
     }
 
