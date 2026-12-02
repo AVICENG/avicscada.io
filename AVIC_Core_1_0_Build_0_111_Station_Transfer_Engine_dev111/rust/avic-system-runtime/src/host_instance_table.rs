@@ -321,6 +321,37 @@ impl HostInstanceTable {
         })
     }
 
+    /// Attach a Station Runtime-issued Data Plane descriptor while the
+    /// instance is still Prepared. This is a Host-owned, single-threaded
+    /// mutation: active or quarantined Workers can never have their endpoint,
+    /// peer identity, or Station Generation rewritten in place.
+    pub fn attach_data_plane_descriptor(
+        &mut self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+        descriptor: serde_json::Value,
+    ) -> Result<(), InstanceTableError> {
+        let key = InstanceKey {
+            installation_id: installation_id.to_owned(),
+            project_id: project_id.to_owned(),
+            station_id: station_id.to_owned(),
+            driver_instance_id: driver_instance_id.to_owned(),
+        };
+        let record = self
+            .current
+            .get_mut(&key)
+            .ok_or(InstanceTableError::UnknownInstance)?;
+        if record.state != HostInstanceState::Prepared {
+            return Err(InstanceTableError::InvalidStateTransition);
+        }
+        record
+            .prepared
+            .inject_data_plane_descriptor(descriptor)
+            .map_err(|_| InstanceTableError::DescriptorEncoding)
+    }
+
     pub fn get(
         &self,
         installation_id: &str,
@@ -576,6 +607,63 @@ mod tests {
                 .unwrap()
                 .state,
             HostInstanceState::Prepared
+        );
+    }
+
+    #[test]
+    fn data_plane_descriptor_can_only_be_attached_once_while_prepared() {
+        let mut table = HostInstanceTable::new();
+        let descriptor = descriptor(7, "127.0.0.1:502");
+        table
+            .insert_prepared(
+                prepared(7),
+                descriptor_digest(&descriptor).unwrap(),
+            )
+            .unwrap();
+
+        let worker_id = "worker-7";
+        let data_plane = serde_json::json!({
+            "endpoint": "/run/avic/station/worker.sock",
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": worker_id,
+            "generation": 42,
+        });
+        table
+            .attach_data_plane_descriptor(
+                "install-a", "project-a", "station-a", "instance-a",
+                data_plane.clone(),
+            )
+            .unwrap();
+        let prepared = &table
+            .get("install-a", "project-a", "station-a", "instance-a")
+            .unwrap()
+            .prepared;
+        assert_eq!(
+            prepared.spec.initial_config.as_ref().unwrap()["data_plane"]["generation"],
+            42
+        );
+        assert_eq!(
+            table.attach_data_plane_descriptor(
+                "install-a", "project-a", "station-a", "instance-a",
+                data_plane.clone(),
+            ),
+            Err(InstanceTableError::DescriptorEncoding),
+            "a descriptor cannot be replaced or attached twice"
+        );
+        table
+            .mark_active("install-a", "project-a", "station-a", "instance-a")
+            .unwrap();
+        assert_eq!(
+            table.attach_data_plane_descriptor(
+                "install-a", "project-a", "station-a", "instance-a",
+                data_plane,
+            ),
+            Err(InstanceTableError::InvalidStateTransition),
+            "an active Worker cannot have its Data Plane authority rewritten"
         );
     }
 
