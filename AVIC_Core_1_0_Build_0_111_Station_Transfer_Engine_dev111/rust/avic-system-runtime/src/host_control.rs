@@ -3,6 +3,9 @@
 //! DEV340-B starts with read-only operations. Mutations are gated until the
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
+use crate::driver_instance::DriverInstanceDescriptor;
+use crate::host_generation_ledger::HostGenerationLedger;
+use crate::host_instance_table::HostInstanceTable;
 use crate::worker_registry::WorkerRegistry;
 use serde_json::Value;
 
@@ -20,6 +23,7 @@ pub enum HostControlOperation {
     WorkerStatus { worker_id: String },
     StartWorker { worker_id: String },
     StopWorker { worker_id: String },
+    RegisterDriverInstance { descriptor: DriverInstanceDescriptor },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +121,22 @@ impl HostControlRequest {
                 HostControlOperation::WorkerStatus {
                     worker_id: worker_id.to_owned(),
                 }
+            }
+            "register_driver_instance"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 1
+                    && payload.contains_key("descriptor") =>
+            {
+                let descriptor = DriverInstanceDescriptor::parse(
+                    payload.get("descriptor").ok_or(HostControlError::InvalidPayload)?
+                ).map_err(|_| HostControlError::InvalidPayload)?;
+                HostControlOperation::RegisterDriverInstance { descriptor }
+            }
+            "register_driver_instance" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "register_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
             }
             "start_worker" | "stop_worker"
                 if version == HOST_CONTROL_MUTATION_VERSION
@@ -265,13 +285,31 @@ impl HostControlRequest {
         supervisor: &mut crate::WorkerSupervisor,
         registry: &WorkerRegistry,
     ) -> Vec<u8> {
-        self.dispatch_inner(supervisor, Some(registry))
+        self.dispatch_inner(supervisor, Some(registry), None)
+    }
+
+    /// Dispatch through the single Runtime Host owner, including durable
+    /// DriverInstance registration. No caller receives mutable table/ledger
+    /// access; both references exist only for this owner-thread call.
+    pub fn dispatch_with_instance_state(
+        self,
+        supervisor: &mut crate::WorkerSupervisor,
+        registry: &WorkerRegistry,
+        instance_table: &mut HostInstanceTable,
+        generation_ledger: Option<&mut HostGenerationLedger>,
+    ) -> Vec<u8> {
+        self.dispatch_inner(
+            supervisor,
+            Some(registry),
+            Some((instance_table, generation_ledger)),
+        )
     }
 
     fn dispatch_inner(
         self,
         supervisor: &mut crate::WorkerSupervisor,
         registry: Option<&WorkerRegistry>,
+        instance_state: Option<(&mut HostInstanceTable, Option<&mut HostGenerationLedger>)>,
     ) -> Vec<u8> {
         let request_id = self.request_id;
         let version = self.version;
@@ -319,6 +357,29 @@ impl HostControlRequest {
                                 _ => "worker_start_failed",
                             }),
                     }
+                }
+            }
+            HostControlOperation::RegisterDriverInstance { descriptor } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, Some(ledger))) = instance_state {
+                    match registry {
+                        None => Err("worker_registry_unavailable"),
+                        Some(catalog) => table
+                            .register_durable(catalog, &descriptor, ledger)
+                            .map(|registration| serde_json::json!({
+                                "disposition": match registration.disposition {
+                                    crate::host_instance_table::RegistrationDisposition::Registered => "registered",
+                                    crate::host_instance_table::RegistrationDisposition::IdempotentReplay => "idempotent_replay",
+                                },
+                                "worker_id": registration.worker_id,
+                                "artifact_generation": registration.artifact_generation,
+                                "runtime_generation": "allocated_by_supervisor_on_start"
+                            }))
+                            .map_err(|_| "driver_instance_registration_rejected"),
+                    }
+                } else {
+                    Err("durable_instance_state_unavailable")
                 }
             }
             HostControlOperation::StopWorker { worker_id } => {
