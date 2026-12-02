@@ -64,6 +64,11 @@ jobs:
               sys.exit(1)
           driver_instance = driver_instance_path.read_text(encoding="utf-8")
           driver_instance_lib = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/lib.rs").read_text(encoding="utf-8")
+          worker_registry_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/worker_registry.rs")
+          if not worker_registry_path.is_file():
+              print("Trusted Worker Registry implementation is missing")
+              sys.exit(1)
+          worker_registry = worker_registry_path.read_text(encoding="utf-8")
           for marker in [
               "pub struct DriverInstanceDescriptor",
               "pub enum DriverInstanceDescriptorError",
@@ -91,7 +96,26 @@ jobs:
               print("driver_instance module is not exported by avic-system-runtime")
               sys.exit(1)
           for marker in [
-              "SPECIFIED / DESCRIPTOR PARSER IMPLEMENTED / HOST REGISTRATION NOT IMPLEMENTED",
+              "pub struct WorkerProfile",
+              "pub fn profile(&self, profile_id: &str)",
+              "pub fn validate_instance(&self, descriptor: &DriverInstanceDescriptor)",
+              '"profiles"',
+              "registry_version == 2",
+              "profile references an unknown worker template",
+              "profile driver_id does not match trusted template identity",
+              "loads_profile_only_from_trusted_native_template_and_validates_exact_schema",
+              "rejects_profile_template_driver_mismatch_and_unknown_template",
+              "rejects_duplicate_profile_ids_and_secret_schema_fields",
+              "rejects_instance_descriptor_for_another_profile_or_wrong_schema",
+          ]:
+              if marker not in worker_registry:
+                  print(f"Trusted Worker Profile registry is missing required marker: {marker}")
+                  sys.exit(1)
+          for marker in [
+              "SPECIFIED / DESCRIPTOR PARSER + TRUSTED PROFILE REGISTRY IMPLEMENTED / DYNAMIC HOST REGISTRATION NOT IMPLEMENTED",
+              "DEV404 — Immutable Worker Profile в service-pinned registry",
+              "Worker Registry version 2",
+              "does not create a dynamic WorkerSpec",
               "Immutable Worker Profile",
               "Dynamic DriverInstance Registration",
               "Serial Lease — ресурс Supervisor, а не Python",
