@@ -169,6 +169,7 @@ jobs:
               ".register_durable(catalog, &descriptor, ledger)",
               "durable_instance_state_unavailable",
               "v2_driver_instance_registration_requires_a_strict_descriptor",
+              "owner_dispatch_rejects_untrusted_profile_without_starting_a_worker",
           ]:
               if marker not in host_control:
                   print(f"DEV408 Host Control registration contract is missing: {marker}")
