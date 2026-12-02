@@ -293,7 +293,6 @@ int main(void) {
                     "code", "STOP_ACK_REQUIRED",
                     "message", "Use correlated STOP v1; shutdown is not a supported lifecycle command");
                 ok = stop_error && send_response(&w, request, "error", stop_error);
-                if (stop_error) json_decref(stop_error);
             }
         }
 
