@@ -25,7 +25,10 @@ impl SerialLease {
             || owner_id.len() > 128
             || !owner_id.bytes().all(|byte| byte.is_ascii_graphic())
         {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid serial lease owner"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid serial lease owner",
+            ));
         }
         let (endpoint_key, handle) = open_exclusive(endpoint)?;
         Ok(Self {
@@ -35,8 +38,12 @@ impl SerialLease {
         })
     }
 
-    pub fn owner_id(&self) -> &str { &self.owner_id }
-    pub fn endpoint_key(&self) -> &str { &self.endpoint_key }
+    pub fn owner_id(&self) -> &str {
+        &self.owner_id
+    }
+    pub fn endpoint_key(&self) -> &str {
+        &self.endpoint_key
+    }
 }
 
 #[cfg(unix)]
@@ -44,26 +51,39 @@ fn open_exclusive(endpoint: &str) -> io::Result<(String, File)> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 
-    if endpoint.is_empty() || endpoint.len() > 4096 || endpoint.bytes().any(|b| b.is_ascii_control()) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid serial endpoint"));
+    if endpoint.is_empty()
+        || endpoint.len() > 4096
+        || endpoint.bytes().any(|b| b.is_ascii_control())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid serial endpoint",
+        ));
     }
 
     // Resolve supported aliases once, then open the resolved leaf with
     // O_NOFOLLOW. The retained handle, not the path string, is the lease.
     let canonical = std::fs::canonicalize(Path::new(endpoint))?;
     let mut options = OpenOptions::new();
-    options.read(true).write(true)
+    options
+        .read(true)
+        .write(true)
         .custom_flags(libc::O_NOCTTY | libc::O_CLOEXEC | libc::O_NONBLOCK | libc::O_NOFOLLOW);
     let handle = options.open(&canonical)?;
     let metadata = handle.metadata()?;
     if !metadata.file_type().is_char_device() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "serial endpoint is not a character device"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "serial endpoint is not a character device",
+        ));
     }
 
     // TIOCEXCL makes subsequent opens of this tty fail while this descriptor
     // remains open. It complements (does not replace) Host's instance table.
     let result = unsafe { libc::ioctl(handle.as_raw_fd(), libc::TIOCEXCL) };
-    if result != 0 { return Err(io::Error::last_os_error()); }
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
     Ok((canonical.to_string_lossy().into_owned(), handle))
 }
 
@@ -82,14 +102,27 @@ fn open_exclusive(endpoint: &str) -> io::Result<(String, File)> {
 
 #[cfg(windows)]
 fn normalize_windows_com(endpoint: &str) -> io::Result<String> {
-    let raw = endpoint.trim().strip_prefix("\\\\.\\").unwrap_or(endpoint.trim());
-    let digits = raw.strip_prefix("COM")
+    let raw = endpoint
+        .trim()
+        .strip_prefix("\\\\.\\")
+        .unwrap_or(endpoint.trim());
+    let digits = raw
+        .strip_prefix("COM")
         .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "serial endpoint must be COM<number>"))?;
-    let number: u32 = digits.parse()
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "serial endpoint must be COM<number>",
+            )
+        })?;
+    let number: u32 = digits
+        .parse()
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid COM port number"))?;
     if number == 0 || number > 4096 {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "COM port number outside supported bounds"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "COM port number outside supported bounds",
+        ));
     }
     Ok(format!("\\\\.\\COM{number}"))
 }
@@ -114,7 +147,10 @@ mod tests {
     #[test]
     fn normalizes_com_aliases_to_one_device_key() {
         assert_eq!(normalize_windows_com("COM12").unwrap(), "\\\\.\\COM12");
-        assert_eq!(normalize_windows_com("\\\\.\\COM12").unwrap(), "\\\\.\\COM12");
+        assert_eq!(
+            normalize_windows_com("\\\\.\\COM12").unwrap(),
+            "\\\\.\\COM12"
+        );
         assert!(normalize_windows_com("COM0").is_err());
         assert!(normalize_windows_com("COM12/../../evil").is_err());
     }

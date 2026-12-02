@@ -6,7 +6,9 @@
 //! recovery requires the trusted descriptor to be supplied and revalidated again.
 //! These helpers are not production registration until wired into the owner dispatcher.
 use crate::driver_instance::DriverInstanceDescriptor;
-use crate::host_generation_ledger::{HostGenerationLedger, LedgerInstanceKey, LedgerInstanceState, GenerationLedgerError};
+use crate::host_generation_ledger::{
+    GenerationLedgerError, HostGenerationLedger, LedgerInstanceKey, LedgerInstanceState,
+};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -98,8 +100,12 @@ impl HostInstanceTable {
         descriptor: &DriverInstanceDescriptor,
     ) -> Result<InstanceRegistration, Box<dyn std::error::Error + Send + Sync>> {
         let prepared = registry.prepare_instance(descriptor)?;
-        let digest = descriptor_digest(descriptor)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, InstanceTableError::DescriptorEncoding))?;
+        let digest = descriptor_digest(descriptor).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                InstanceTableError::DescriptorEncoding,
+            )
+        })?;
         self.insert_prepared(prepared, digest)
             .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)
     }
@@ -115,22 +121,33 @@ impl HostInstanceTable {
         ledger: &mut HostGenerationLedger,
     ) -> Result<InstanceRegistration, Box<dyn std::error::Error + Send + Sync>> {
         let prepared = registry.prepare_instance(descriptor)?;
-        let digest = descriptor_digest(descriptor)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, InstanceTableError::DescriptorEncoding))?;
+        let digest = descriptor_digest(descriptor).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                InstanceTableError::DescriptorEncoding,
+            )
+        })?;
         let key = LedgerInstanceKey {
             installation_id: descriptor.installation_id.clone(),
             project_id: descriptor.project_id.clone(),
             station_id: descriptor.station_id.clone(),
             driver_instance_id: descriptor.driver_instance_id.clone(),
         };
-        let is_new = ledger.register(key.clone(), descriptor.generation, digest)
+        let is_new = ledger
+            .register(key.clone(), descriptor.generation, digest)
             .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
-        if is_new || self.current.contains_key(&InstanceKey::from_descriptor(descriptor)) {
-            return self.insert_prepared(prepared, digest)
+        if is_new
+            || self
+                .current
+                .contains_key(&InstanceKey::from_descriptor(descriptor))
+        {
+            return self
+                .insert_prepared(prepared, digest)
                 .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>);
         }
         let restored_state = ledger.state(&key).ok_or_else(|| {
-            Box::new(GenerationLedgerError::UnknownInstance) as Box<dyn std::error::Error + Send + Sync>
+            Box::new(GenerationLedgerError::UnknownInstance)
+                as Box<dyn std::error::Error + Send + Sync>
         })?;
         let table_key = InstanceKey::from_descriptor(descriptor);
         let state = match restored_state {
@@ -140,12 +157,16 @@ impl HostInstanceTable {
             LedgerInstanceState::Quarantined => HostInstanceState::Quarantined,
         };
         let worker_id = prepared.spec.id.clone();
-        self.high_water.insert(table_key.clone(), descriptor.generation);
-        self.current.insert(table_key, HostInstanceRecord {
-            prepared,
-            state,
-            descriptor_digest: digest,
-        });
+        self.high_water
+            .insert(table_key.clone(), descriptor.generation);
+        self.current.insert(
+            table_key,
+            HostInstanceRecord {
+                prepared,
+                state,
+                descriptor_digest: digest,
+            },
+        );
         Ok(InstanceRegistration {
             disposition: RegistrationDisposition::IdempotentReplay,
             worker_id,
@@ -171,14 +192,19 @@ impl HostInstanceTable {
             station_id: station_id.to_owned(),
             driver_instance_id: driver_instance_id.to_owned(),
         };
-        let record = self.current.get(&key).ok_or(InstanceTableError::UnknownInstance)?;
-        let allowed = matches!((record.state, next),
+        let record = self
+            .current
+            .get(&key)
+            .ok_or(InstanceTableError::UnknownInstance)?;
+        let allowed = matches!(
+            (record.state, next),
             (HostInstanceState::Prepared, HostInstanceState::Active)
-            | (HostInstanceState::Prepared, HostInstanceState::Stopped)
-            | (HostInstanceState::Active, HostInstanceState::Stopped)
-            | (HostInstanceState::Prepared, HostInstanceState::Quarantined)
-            | (HostInstanceState::Active, HostInstanceState::Quarantined)
-            | (HostInstanceState::Quarantined, HostInstanceState::Stopped));
+                | (HostInstanceState::Prepared, HostInstanceState::Stopped)
+                | (HostInstanceState::Active, HostInstanceState::Stopped)
+                | (HostInstanceState::Prepared, HostInstanceState::Quarantined)
+                | (HostInstanceState::Active, HostInstanceState::Quarantined)
+                | (HostInstanceState::Quarantined, HostInstanceState::Stopped)
+        );
         if !allowed {
             return Err(Box::new(InstanceTableError::InvalidStateTransition));
         }
@@ -194,10 +220,17 @@ impl HostInstanceTable {
             HostInstanceState::Stopped => LedgerInstanceState::Stopped,
             HostInstanceState::Quarantined => LedgerInstanceState::Quarantined,
         };
-        ledger.transition(&ledger_key, ledger_state)
+        ledger
+            .transition(&ledger_key, ledger_state)
             .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
-        self.transition(installation_id, project_id, station_id, driver_instance_id, next)
-            .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)
+        self.transition(
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            next,
+        )
+        .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)
     }
 
     pub fn unregister_durable(
@@ -214,7 +247,9 @@ impl HostInstanceTable {
             station_id: station_id.to_owned(),
             driver_instance_id: driver_instance_id.to_owned(),
         };
-        if self.current.get(&table_key).map(|record| record.state) != Some(HostInstanceState::Stopped) {
+        if self.current.get(&table_key).map(|record| record.state)
+            != Some(HostInstanceState::Stopped)
+        {
             return Err(Box::new(InstanceTableError::CannotUnregisterUnlessStopped));
         }
         let key = LedgerInstanceKey {
@@ -223,7 +258,8 @@ impl HostInstanceTable {
             station_id: station_id.to_owned(),
             driver_instance_id: driver_instance_id.to_owned(),
         };
-        ledger.unregister(&key)
+        ledger
+            .unregister(&key)
             .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
         self.unregister(installation_id, project_id, station_id, driver_instance_id)
             .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)
@@ -260,17 +296,24 @@ impl HostInstanceTable {
             if existing.state != HostInstanceState::Stopped {
                 return Err(InstanceTableError::PreviousGenerationNotStopped);
             }
-        } else if self.high_water.get(&key).is_some_and(|last| generation <= *last) {
+        } else if self
+            .high_water
+            .get(&key)
+            .is_some_and(|last| generation <= *last)
+        {
             return Err(InstanceTableError::StaleGeneration);
         }
 
         let worker_id = prepared.spec.id.clone();
         self.high_water.insert(key.clone(), generation);
-        self.current.insert(key, HostInstanceRecord {
-            prepared,
-            state: HostInstanceState::Prepared,
-            descriptor_digest: digest,
-        });
+        self.current.insert(
+            key,
+            HostInstanceRecord {
+                prepared,
+                state: HostInstanceState::Prepared,
+                descriptor_digest: digest,
+            },
+        );
         Ok(InstanceRegistration {
             disposition: RegistrationDisposition::Registered,
             worker_id,
@@ -300,7 +343,13 @@ impl HostInstanceTable {
         station_id: &str,
         driver_instance_id: &str,
     ) -> Result<(), InstanceTableError> {
-        self.transition(installation_id, project_id, station_id, driver_instance_id, HostInstanceState::Active)
+        self.transition(
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            HostInstanceState::Active,
+        )
     }
 
     pub fn mark_stopped(
@@ -310,7 +359,13 @@ impl HostInstanceTable {
         station_id: &str,
         driver_instance_id: &str,
     ) -> Result<(), InstanceTableError> {
-        self.transition(installation_id, project_id, station_id, driver_instance_id, HostInstanceState::Stopped)
+        self.transition(
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            HostInstanceState::Stopped,
+        )
     }
 
     pub fn mark_quarantined(
@@ -320,7 +375,13 @@ impl HostInstanceTable {
         station_id: &str,
         driver_instance_id: &str,
     ) -> Result<(), InstanceTableError> {
-        self.transition(installation_id, project_id, station_id, driver_instance_id, HostInstanceState::Quarantined)
+        self.transition(
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            HostInstanceState::Quarantined,
+        )
     }
 
     fn transition(
@@ -337,7 +398,10 @@ impl HostInstanceTable {
             station_id: station_id.to_owned(),
             driver_instance_id: driver_instance_id.to_owned(),
         };
-        let record = self.current.get_mut(&key).ok_or(InstanceTableError::UnknownInstance)?;
+        let record = self
+            .current
+            .get_mut(&key)
+            .ok_or(InstanceTableError::UnknownInstance)?;
         let allowed = matches!(
             (record.state, next),
             (HostInstanceState::Prepared, HostInstanceState::Active)
@@ -368,7 +432,10 @@ impl HostInstanceTable {
             station_id: station_id.to_owned(),
             driver_instance_id: driver_instance_id.to_owned(),
         };
-        let record = self.current.get(&key).ok_or(InstanceTableError::UnknownInstance)?;
+        let record = self
+            .current
+            .get(&key)
+            .ok_or(InstanceTableError::UnknownInstance)?;
         if record.state != HostInstanceState::Stopped {
             return Err(InstanceTableError::CannotUnregisterUnlessStopped);
         }
@@ -376,13 +443,15 @@ impl HostInstanceTable {
         Ok(())
     }
 
-    pub fn len(&self) -> usize { self.current.len() }
-    pub fn is_empty(&self) -> bool { self.current.is_empty() }
+    pub fn len(&self) -> usize {
+        self.current.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.current.is_empty()
+    }
 }
 
-fn descriptor_digest(
-    descriptor: &DriverInstanceDescriptor,
-) -> Result<[u8; 32], serde_json::Error> {
+fn descriptor_digest(descriptor: &DriverInstanceDescriptor) -> Result<[u8; 32], serde_json::Error> {
     let canonical = serde_json::json!({
         "profile_id": descriptor.profile_id,
         "installation_id": descriptor.installation_id,
@@ -444,7 +513,9 @@ mod tests {
                     package_sha256: "b".repeat(64),
                     executable_sha256: "a".repeat(64),
                     ipc_contract_version: "1".into(),
-                    capabilities: ["telemetry".to_owned()].into_iter().collect::<BTreeSet<_>>(),
+                    capabilities: ["telemetry".to_owned()]
+                        .into_iter()
+                        .collect::<BTreeSet<_>>(),
                 },
                 args: Vec::new(),
                 initial_config: Some(serde_json::json!({"endpoint":"127.0.0.1:502"})),
@@ -465,23 +536,47 @@ mod tests {
         let result = table.insert_prepared(prepared(7), digest).unwrap();
         assert_eq!(result.disposition, RegistrationDisposition::Registered);
         let replay = table.insert_prepared(prepared(7), digest).unwrap();
-        assert_eq!(replay.disposition, RegistrationDisposition::IdempotentReplay);
+        assert_eq!(
+            replay.disposition,
+            RegistrationDisposition::IdempotentReplay
+        );
         let changed = descriptor_digest(&descriptor(7, "10.0.0.5:502")).unwrap();
-        assert_eq!(table.insert_prepared(prepared(7), changed), Err(InstanceTableError::SameGenerationConflict));
+        assert_eq!(
+            table.insert_prepared(prepared(7), changed),
+            Err(InstanceTableError::SameGenerationConflict)
+        );
     }
 
     #[test]
     fn stale_generation_is_rejected_and_higher_generation_requires_stopped() {
         let mut table = HostInstanceTable::new();
         let seven = descriptor(7, "127.0.0.1:502");
-        table.insert_prepared(prepared(7), descriptor_digest(&seven).unwrap()).unwrap();
+        table
+            .insert_prepared(prepared(7), descriptor_digest(&seven).unwrap())
+            .unwrap();
         let six = descriptor(6, "127.0.0.1:502");
-        assert_eq!(table.insert_prepared(prepared(6), descriptor_digest(&six).unwrap()), Err(InstanceTableError::StaleGeneration));
+        assert_eq!(
+            table.insert_prepared(prepared(6), descriptor_digest(&six).unwrap()),
+            Err(InstanceTableError::StaleGeneration)
+        );
         let eight = descriptor(8, "127.0.0.1:502");
-        assert_eq!(table.insert_prepared(prepared(8), descriptor_digest(&eight).unwrap()), Err(InstanceTableError::PreviousGenerationNotStopped));
-        table.mark_stopped("install-a", "project-a", "station-a", "instance-a").unwrap();
-        table.insert_prepared(prepared(8), descriptor_digest(&eight).unwrap()).unwrap();
-        assert_eq!(table.get("install-a", "project-a", "station-a", "instance-a").unwrap().state, HostInstanceState::Prepared);
+        assert_eq!(
+            table.insert_prepared(prepared(8), descriptor_digest(&eight).unwrap()),
+            Err(InstanceTableError::PreviousGenerationNotStopped)
+        );
+        table
+            .mark_stopped("install-a", "project-a", "station-a", "instance-a")
+            .unwrap();
+        table
+            .insert_prepared(prepared(8), descriptor_digest(&eight).unwrap())
+            .unwrap();
+        assert_eq!(
+            table
+                .get("install-a", "project-a", "station-a", "instance-a")
+                .unwrap()
+                .state,
+            HostInstanceState::Prepared
+        );
     }
 
     #[test]
@@ -509,11 +604,21 @@ mod tests {
         assert_eq!(registered.disposition, RegistrationDisposition::Registered);
         assert_eq!(table.len(), 2);
         assert_eq!(
-            table.get("install-a", "project-a", "station-a", "instance-a").unwrap().prepared.spec.id,
+            table
+                .get("install-a", "project-a", "station-a", "instance-a")
+                .unwrap()
+                .prepared
+                .spec
+                .id,
             "worker-project-a"
         );
         assert_eq!(
-            table.get("install-a", "project-b", "station-a", "instance-a").unwrap().prepared.spec.id,
+            table
+                .get("install-a", "project-b", "station-a", "instance-a")
+                .unwrap()
+                .prepared
+                .spec
+                .id,
             "worker-project-b"
         );
         assert_eq!(
@@ -521,7 +626,10 @@ mod tests {
             Ok(())
         );
         assert_eq!(
-            table.get("install-a", "project-b", "station-a", "instance-a").unwrap().state,
+            table
+                .get("install-a", "project-b", "station-a", "instance-a")
+                .unwrap()
+                .state,
             HostInstanceState::Prepared,
             "transition in project A must not mutate project B"
         );
@@ -531,7 +639,10 @@ mod tests {
     fn durable_lifecycle_commits_before_table_transition_and_preserves_tombstone() {
         use std::time::{SystemTime, UNIX_EPOCH};
 
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let path = std::env::temp_dir().join(format!(
             "avic-host-generation-table-{}-{nonce}.log",
             std::process::id()
@@ -551,23 +662,44 @@ mod tests {
             let mut table = HostInstanceTable::new();
             table.insert_prepared(prepared(12), digest).unwrap();
 
-            table.transition_durable(
-                "install-a", "project-a", "station-a", "instance-a",
-                HostInstanceState::Active, &mut ledger
-            ).unwrap();
+            table
+                .transition_durable(
+                    "install-a",
+                    "project-a",
+                    "station-a",
+                    "instance-a",
+                    HostInstanceState::Active,
+                    &mut ledger,
+                )
+                .unwrap();
             assert_eq!(
-                table.get("install-a", "project-a", "station-a", "instance-a").unwrap().state,
+                table
+                    .get("install-a", "project-a", "station-a", "instance-a")
+                    .unwrap()
+                    .state,
                 HostInstanceState::Active
             );
             assert_eq!(ledger.state(&key), Some(LedgerInstanceState::Active));
 
-            table.transition_durable(
-                "install-a", "project-a", "station-a", "instance-a",
-                HostInstanceState::Stopped, &mut ledger
-            ).unwrap();
-            table.unregister_durable(
-                "install-a", "project-a", "station-a", "instance-a", &mut ledger
-            ).unwrap();
+            table
+                .transition_durable(
+                    "install-a",
+                    "project-a",
+                    "station-a",
+                    "instance-a",
+                    HostInstanceState::Stopped,
+                    &mut ledger,
+                )
+                .unwrap();
+            table
+                .unregister_durable(
+                    "install-a",
+                    "project-a",
+                    "station-a",
+                    "instance-a",
+                    &mut ledger,
+                )
+                .unwrap();
 
             assert!(table.is_empty());
             assert_eq!(ledger.high_water_generation(&key), Some(12));
@@ -586,13 +718,30 @@ mod tests {
     fn unregister_retains_generation_tombstone_and_quarantine_cannot_be_removed() {
         let mut table = HostInstanceTable::new();
         let seven = descriptor(7, "127.0.0.1:502");
-        table.insert_prepared(prepared(7), descriptor_digest(&seven).unwrap()).unwrap();
-        assert_eq!(table.unregister("install-a", "project-a", "station-a", "instance-a"), Err(InstanceTableError::CannotUnregisterUnlessStopped));
-        table.mark_quarantined("install-a", "project-a", "station-a", "instance-a").unwrap();
-        assert_eq!(table.unregister("install-a", "project-a", "station-a", "instance-a"), Err(InstanceTableError::CannotUnregisterUnlessStopped));
-        table.mark_stopped("install-a", "project-a", "station-a", "instance-a").unwrap();
-        table.unregister("install-a", "project-a", "station-a", "instance-a").unwrap();
-        assert_eq!(table.insert_prepared(prepared(7), descriptor_digest(&seven).unwrap()), Err(InstanceTableError::StaleGeneration));
+        table
+            .insert_prepared(prepared(7), descriptor_digest(&seven).unwrap())
+            .unwrap();
+        assert_eq!(
+            table.unregister("install-a", "project-a", "station-a", "instance-a"),
+            Err(InstanceTableError::CannotUnregisterUnlessStopped)
+        );
+        table
+            .mark_quarantined("install-a", "project-a", "station-a", "instance-a")
+            .unwrap();
+        assert_eq!(
+            table.unregister("install-a", "project-a", "station-a", "instance-a"),
+            Err(InstanceTableError::CannotUnregisterUnlessStopped)
+        );
+        table
+            .mark_stopped("install-a", "project-a", "station-a", "instance-a")
+            .unwrap();
+        table
+            .unregister("install-a", "project-a", "station-a", "instance-a")
+            .unwrap();
+        assert_eq!(
+            table.insert_prepared(prepared(7), descriptor_digest(&seven).unwrap()),
+            Err(InstanceTableError::StaleGeneration)
+        );
         assert!(table.is_empty());
     }
 }
