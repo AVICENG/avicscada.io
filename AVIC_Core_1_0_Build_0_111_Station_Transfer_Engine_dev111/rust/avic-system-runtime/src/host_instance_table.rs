@@ -237,6 +237,7 @@ impl HostInstanceTable {
     ) -> Result<(), InstanceTableError> {
         let key = InstanceKey {
             installation_id: installation_id.to_owned(),
+            project_id: project_id.to_owned(),
             station_id: station_id.to_owned(),
             driver_instance_id: driver_instance_id.to_owned(),
         };
