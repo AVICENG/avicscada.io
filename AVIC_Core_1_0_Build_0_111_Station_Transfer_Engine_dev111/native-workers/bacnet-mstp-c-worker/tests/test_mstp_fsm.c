@@ -1,0 +1,48 @@
+#include "mstp_fsm.h"
+#include <stdio.h>
+#include <string.h>
+
+static int ck(const char *n, int ok) {
+    if (!ok) fprintf(stderr, "FAIL %s\n", n);
+    return ok;
+}
+static avic_mstp_fsm_input blank(void) {
+    avic_mstp_fsm_input i;
+    memset(&i, 0, sizeof(i));
+    i.frame_type = AVIC_MSTP_FSM_UNKNOWN;
+    return i;
+}
+static int step(avic_mstp_fsm *f, avic_mstp_fsm_input *i,
+                avic_mstp_fsm_action action, avic_mstp_mac_state state) {
+    avic_mstp_fsm_output o;
+    return avic_mstp_fsm_step(f, i, &o) && o.action == action &&
+           o.next_state == state;
+}
+int main(void) {
+    avic_mstp_fsm f;
+    avic_mstp_fsm_input i = blank();
+    if (!ck("init", avic_mstp_fsm_init(&f, 5, 127, 4, 35) == AVIC_MSTP_MAC_OK)) return 1;
+    if (!ck("initialize", step(&f,&i,AVIC_MSTP_FSM_ACTION_NONE,AVIC_MSTP_MAC_IDLE))) return 1;
+    i=blank(); i.received_valid_frame=true; i.destination_address=5; i.frame_type=AVIC_MSTP_FSM_TOKEN;
+    if (!ck("token_acquired",step(&f,&i,AVIC_MSTP_FSM_ACTION_NONE,AVIC_MSTP_MAC_USE_TOKEN))) return 1;
+    i=blank(); i.queued_frame_available=true; i.queued_frame_expects_reply=true;
+    if (!ck("send_confirmed",step(&f,&i,AVIC_MSTP_FSM_ACTION_SEND_QUEUED_FRAME,AVIC_MSTP_MAC_WAIT_FOR_REPLY))) return 1;
+    i=blank(); i.received_valid_frame=true; i.destination_address=5; i.frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
+    if (!ck("reply_received",step(&f,&i,AVIC_MSTP_FSM_ACTION_DELIVER_FRAME,AVIC_MSTP_MAC_DONE_WITH_TOKEN))) return 1;
+    i=blank(); if (!ck("token_exhausted_pfm",step(&f,&i,AVIC_MSTP_FSM_ACTION_SEND_POLL_FOR_MASTER,AVIC_MSTP_MAC_POLL_FOR_MASTER))) return 1;
+    i=blank(); i.received_valid_frame=true; i.destination_address=5; i.source_address=9; i.frame_type=AVIC_MSTP_FSM_REPLY_TO_POLL;
+    if (!ck("pfm_reply_pass_token",step(&f,&i,AVIC_MSTP_FSM_ACTION_SEND_TOKEN,AVIC_MSTP_MAC_PASS_TOKEN))) return 1;
+    i=blank(); i.silence_ms=35;
+    if (!ck("retry_token",step(&f,&i,AVIC_MSTP_FSM_ACTION_SEND_TOKEN,AVIC_MSTP_MAC_PASS_TOKEN))) return 1;
+    i=blank(); i.silence_ms=35;
+    if (!ck("failed_successor_repoll",step(&f,&i,AVIC_MSTP_FSM_ACTION_SEND_POLL_FOR_MASTER,AVIC_MSTP_MAC_POLL_FOR_MASTER))) return 1;
+    i=blank(); i.silence_ms=500;
+    if (!ck("poll_cycle_sole_master",step(&f,&i,AVIC_MSTP_FSM_ACTION_NONE,AVIC_MSTP_MAC_USE_TOKEN))) return 1;
+    i=blank(); i.queued_frame_available=true; i.queued_frame_expects_reply=true;
+    if (!ck("sole_master_send",step(&f,&i,AVIC_MSTP_FSM_ACTION_SEND_QUEUED_FRAME,AVIC_MSTP_MAC_WAIT_FOR_REPLY))) return 1;
+    i=blank(); i.silence_ms=255;
+    if (!ck("reply_timeout",step(&f,&i,AVIC_MSTP_FSM_ACTION_REQUEST_FAILED,AVIC_MSTP_MAC_DONE_WITH_TOKEN))) return 1;
+    if (!ck("null_rejected",!avic_mstp_fsm_step(NULL,&i,NULL))) return 1;
+    puts("bacnet_mstp_fsm_tests=passed");
+    return 0;
+}
