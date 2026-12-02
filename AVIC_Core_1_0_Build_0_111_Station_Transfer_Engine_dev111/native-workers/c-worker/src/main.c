@@ -495,7 +495,7 @@ static int valid_heartbeat_nonce(json_t *nonce) {
     return 1;
 }
 
-static int process(worker_t *w, json_t *request, int *exit_after) {
+static int process(worker_t *w, json_t *request) {
     const char *kind = get_string(request, "kind");
     const char *contract = get_string(request, "contract");
     json_int_t version, sequence;
@@ -711,11 +711,10 @@ int main(int argc, char **argv) {
             fflush(stderr);
             close_modbus(&worker); return 2;
         }
-        int should_exit = 0;
         const char *command = get_string(request, "kind");
         /* Used by Windows diagnostics; keep strict -Werror builds clean on POSIX. */
         (void)command;
-        int ok = process(&worker, request, &should_exit);
+        int ok = process(&worker, request);
         if (!ok) {
             fprintf(stderr, "C Worker: IPC command rejected or response failed (command=%s, initialized=%d, incoming_sequence=%llu)\n",
                     command ? command : "<missing>", worker.initialized,
@@ -724,7 +723,6 @@ int main(int argc, char **argv) {
         }
         json_decref(request);
         if (!ok) { close_modbus(&worker); return 3; }
-        if (should_exit) break;
     }
     close_modbus(&worker);
     return 0;
