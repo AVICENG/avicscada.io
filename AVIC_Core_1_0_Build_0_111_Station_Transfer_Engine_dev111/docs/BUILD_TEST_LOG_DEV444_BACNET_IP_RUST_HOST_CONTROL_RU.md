@@ -2,7 +2,7 @@
 
 Дата: 2026-12-02  
 PR: #145 (Draft)  
-Статус: IMPLEMENTED IN SOURCE / EXACT-HEAD CI PENDING
+Статус: IMPLEMENTED IN SOURCE / LEGACY PYTHON ADAPTER REMOVED / EXACT-HEAD CI PENDING
 
 ## Цель
 
@@ -53,8 +53,11 @@ PR: #145 (Draft)
 - Источник изменён в ветке `work/bacnet-ip-rust-runtime-dev442`.
 - Exact-head commit после DEV444: `344e52ab24b067391651fff79afbc13aa6d39514`. GitHub Actions run для этого SHA пока не найден; Linux/Windows CI не подтверждён.
 - Локальные cargo test / fmt / clippy в этой сессии не запускались.
-- Python `BacnetCWorkerPointAdapter` ещё существует как legacy telemetry adapter; его subprocess/poll/publish path нельзя объявлять удалённым до подключения BACnet C Worker к authenticated Data Plane и Rust Station Runtime.
-- Не заявляется полное удаление Python из BACnet эксплуатационного data path на этом промежуточном commit.
+- DEV445: удалён `avic_core/drivers/bacnet_c_worker_adapter.py`, его generated build copy (если присутствовала), два adapter/manager legacy test modules и Python BACnet adapter registration/build path из `DriverManagerService`.
+- `register_adapter_factory("bacnet-ip", ...)` теперь fail-closed с явной ошибкой `Rust Host Control`; BACnet/IP отсутствует среди Python DriverManager runtime factories.
+- BACnet/IP inventory/catalog остаётся доступен, но `runtime_start_supported=false` в Python DriverManager до UI/Deployment cutover на Rust Host Control. Python не должен запускать BACnet C Worker.
+- Старые Python adapter tests удалены как тесты удалённой реализации; в общих DriverManager tests добавлена проверка запрета Python BACnet factory.
+- Python scripts под `tools/` остаются только build/CI acceptance harness для запуска C Worker в тестах; они не являются полевым BACnet runtime и не должны импортироваться/вызываться из production DriverManager.
 
 ## Статус
 
