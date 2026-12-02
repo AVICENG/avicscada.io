@@ -56,3 +56,10 @@ BACnet/IP не объявляется production-ready: discovery/read breadth, 
 - sequence test flow обновлён: legacy shutdown seq=2, invalid STOP seq=3, valid STOP seq=4.
 
 Exact-head Linux/Windows build, simulator acceptance и Python regression должны быть запущены после изменения. На момент записи PASS не заявляется. Это source-level fix, не подтверждение полной Rust Supervisor production migration.
+
+
+## DEV442 — удалён legacy exit-after lifecycle путь
+
+После DEV440/DEV441 удалены неиспользуемые параметры exit_after/quit и ветвления выхода по legacy shutdown из BACnet/IP и общего Modbus C Worker main loop. Процесс завершает штатную работу по EOF Supervisor-owned IPC stdin после валидного STOP v1 ACK; legacy shutdown больше не управляет остановкой процесса.
+
+Статус: source обновлён и прочитан обратно; C compiler / pytest / Linux+Windows exact-head CI после DEV442 ещё не подтверждены.
