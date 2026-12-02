@@ -167,6 +167,15 @@ static int valid_bacnet_ip_config_keys(json_t *payload) {
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
 
+/* Read requests are a narrow, versioned surface: reject unreviewed options. */
+static int valid_bacnet_read_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "host", "device_instance", "object_type", "object_instance",
+        "property_id", "timeout_ms"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
 static int same_scope(worker_t *w,json_t *r) {
     json_int_t g;
     return copystr(w->installation_id,sizeof(w->installation_id),r,"installation_id") &&
@@ -249,7 +258,7 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
     json_int_t dev,obj,inst,prop,timeout;
     BACNET_ADDRESS target={0};
     const char *host=strval(p,"host");
-    if(!host||strcmp(host,w->host)||!intval(p,"device_instance",&dev)||dev!=(json_int_t)w->device_instance||
+    if(!valid_bacnet_read_keys(p)||!host||strcmp(host,w->host)||!intval(p,"device_instance",&dev)||dev!=(json_int_t)w->device_instance||
        !intval(p,"object_type",&obj)||obj<0||obj>=MAX_BACNET_OBJECT_TYPE||
        !intval(p,"object_instance",&inst)||inst<0||inst>BACNET_MAX_INSTANCE||
        !intval(p,"property_id",&prop)||prop<0||prop>=MAX_BACNET_PROPERTY_ID||
