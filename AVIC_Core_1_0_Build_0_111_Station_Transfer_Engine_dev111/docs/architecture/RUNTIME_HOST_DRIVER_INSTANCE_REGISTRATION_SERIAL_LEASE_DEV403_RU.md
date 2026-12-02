@@ -288,7 +288,9 @@ PR #124 остаётся Draft. Для HEAD `bd7f8574a2ecc544ba5b0a49eb7ca2be2b5
 ### Точная граница готовности
 
 - Добавлены `HostInstanceTable::register_durable`, `transition_durable` и `unregister_durable`: сначала фиксируют изменение в ledger через `sync_all`, затем отражают его в in-memory таблице. После reopen exact replay может восстановить trusted prepared template в сохранённое ledger-состояние (после аварийного рестарта — Quarantined).
-- Эти durable методы пока **не подключены к HostControlRuntime dispatcher owner-thread** и не являются публичным Host Control register/start/stop/unregister API.
+- DEV408 подключил регистрацию к единственному Host Control dispatcher owner-thread: `register_driver_instance` в Host Control v2 принимает только строгий `DriverInstanceDescriptor`, разрешает профиль через trusted `WorkerRegistry` и вызывает `register_durable` с удерживаемым owner-thread ledger. Внешний caller не передаёт executable path, args, hash, capabilities или `WorkerSpec`.
+- Ответ регистрации возвращает disposition, Worker ID и Artifact Generation; Runtime Worker Generation явно остаётся за Supervisor и назначается только при последующем старте.
+- Регистрация не запускает процесс. Dynamic start/stop, process identity/reap evidence, lifecycle transitions через Supervisor и serial lease пока не предоставлены этим endpoint.
 - Он хранит Generation, digest и lifecycle metadata, но не восстанавливает исполняемый `PreparedWorkerInstance`, process handle, Supervisor runtime generation, serial handle/lease или подтверждение OS reap.
 - SHA-256 checksum обнаруживает случайное повреждение, но не является MAC/подписью и не защищает от злоумышленника, который может переписать файл и пересчитать checksum. Защита файла/каталога ACL и deployment trust boundary обязательны.
 - Unix directory entry синхронизируется после создания файла. На Windows `sync_all` файла не доказывает power-loss durability directory metadata на всех файловых системах; требуется отдельная Windows crash/power-loss acceptance.
@@ -296,4 +298,16 @@ PR #124 остаётся Draft. Для HEAD `bd7f8574a2ecc544ba5b0a49eb7ca2be2b5
 - Нет snapshot/compaction/rotation; при достижении 16 MiB ledger прекращает принимать записи. Ротация не должна добавляться без отдельного crash-safe протокола.
 - Unit tests добавлены, но exact-HEAD Rust CI и Windows/Linux выполнение не подтверждены. Не объявлять тесты пройденными.
 
-**Статус DEV407:** IMPLEMENTED (durable generation journal + HostInstanceTable durable mutation methods + conservative recovery fencing) / NOT CONNECTED TO HOST CONTROL OWNER-THREAD / EXACT-HEAD CI PENDING / NOT ACCEPTED. PR #124 остаётся Draft.
+**Статус DEV407:** IMPLEMENTED (durable generation journal + HostInstanceTable durable mutation methods + conservative recovery fencing).
+
+## DEV408 — Host Control owner-thread durable DriverInstance registration
+
+- Добавлена операция Host Control v2 `register_driver_instance` с единственным полем `descriptor`.
+- Descriptor повторно валидируется строгим парсером; неизвестные поля, в том числе попытки передать executable, отклоняются.
+- Dispatcher передаёт запрос в `dispatch_with_instance_state`; единственный owner-thread использует принадлежащие ему `HostInstanceTable` и `HostGenerationLedger`.
+- Durable registration выполняет trusted profile resolution, append+sync ledger и только затем обновляет in-memory instance table. Повтор после перезапуска восстанавливает состояние из ledger; прежний процесс не считается живым.
+- Добавлен parser test на успешный v2 descriptor, запрет v1 и запрет injected executable. Architecture Gate проверяет соединение Host Control → owner-thread → durable table/ledger.
+
+**Границы DEV408:** endpoint только регистрирует и резервирует DriverInstance. Он не запускает Worker, не меняет lifecycle в обход Supervisor, не считает STOP ACK доказательством reap и не освобождает serial lease. Динамические start/stop и подтверждённые process lifecycle transitions остаются следующими отдельными воротами.
+
+**Статус DEV408:** IMPLEMENTED IN SOURCE / EXACT-HEAD CI PENDING / WINDOWS+LINUX TESTS PENDING / NOT ACCEPTED. PR #124 остаётся Draft.
