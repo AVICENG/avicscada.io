@@ -519,6 +519,24 @@ mod tests {
     }
 
     #[test]
+    fn project_identity_has_an_independent_generation_high_water() {
+        let path=temp_path("project-scope");
+        let mut ledger=HostGenerationLedger::open(&path).unwrap();
+        let project_a=key();
+        let mut project_b=key();
+        project_b.project_id="project-b".into();
+        assert!(ledger.register(project_a.clone(),9,digest()).unwrap());
+        assert!(ledger.register(project_b.clone(),2,digest()).unwrap());
+        assert_eq!(ledger.high_water_generation(&project_a),Some(9));
+        assert_eq!(ledger.high_water_generation(&project_b),Some(2));
+        drop(ledger);
+        let ledger=HostGenerationLedger::open(&path).unwrap();
+        assert_eq!(ledger.high_water_generation(&project_a),Some(9));
+        assert_eq!(ledger.high_water_generation(&project_b),Some(2));
+        drop(ledger); let _=fs::remove_file(path);
+    }
+
+    #[test]
     fn complete_record_corruption_fails_closed() {
         let path=temp_path("corrupt");
         {
