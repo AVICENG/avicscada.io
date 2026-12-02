@@ -102,7 +102,7 @@ pub struct HostGenerationLedger {
 impl HostGenerationLedger {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, GenerationLedgerError> {
         let path = path.as_ref().to_path_buf();
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent).map_err(|e| ioerr("create_parent", e))?;
             #[cfg(unix)]
             {
@@ -130,7 +130,8 @@ impl HostGenerationLedger {
             file.set_permissions(fs::Permissions::from_mode(0o600))
                 .map_err(|e| ioerr("secure_file", e))?;
         }
-        if !file.metadata().map_err(|e| ioerr("metadata", e))?.is_file() {
+        let metadata = file.metadata().map_err(|e| ioerr("metadata", e))?;
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
             return Err(GenerationLedgerError::NotRegularFile);
         }
         FileExt::try_lock_exclusive(&file).map_err(|_| GenerationLedgerError::LockUnavailable)?;
@@ -168,7 +169,15 @@ impl HostGenerationLedger {
         let header = lines.next().ok_or(GenerationLedgerError::CorruptRecord)?;
         let header_value: serde_json::Value = serde_json::from_slice(header)
             .map_err(|_| GenerationLedgerError::CorruptRecord)?;
-        if header_value.get("kind").and_then(|v| v.as_str()) != Some("header")
+        let header_checksum = header_value.get("checksum").and_then(|v| v.as_str())
+            .ok_or(GenerationLedgerError::CorruptRecord)?.to_owned();
+        let mut header_payload = header_value.clone();
+        header_payload.as_object_mut().ok_or(GenerationLedgerError::CorruptRecord)?
+            .remove("checksum");
+        let header_bytes = serde_json::to_vec(&header_payload)
+            .map_err(|_| GenerationLedgerError::CorruptRecord)?;
+        if hex_digest(&Sha256::digest(&header_bytes)) != header_checksum
+            || header_value.get("kind").and_then(|v| v.as_str()) != Some("header")
             || header_value.get("magic").and_then(|v| v.as_str()) != Some(LEDGER_MAGIC) {
             return Err(GenerationLedgerError::CorruptRecord);
         }
@@ -310,7 +319,8 @@ impl HostGenerationLedger {
         let state = value.get("state").and_then(|v| v.as_str()).and_then(LedgerInstanceState::parse);
         match kind {
             "register" => {
-                if self.current.contains_key(&key)
+                if state != Some(LedgerInstanceState::Prepared)
+                    || self.current.contains_key(&key)
                     || self.high_water.get(&key).is_some_and(|last| generation <= *last) {
                     return Err(GenerationLedgerError::CorruptRecord);
                 }
