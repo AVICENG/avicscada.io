@@ -34,6 +34,8 @@ pub struct LinuxPeerIdentity {
     /// Linux /proc/<pid>/stat field 22 (clock ticks since boot).
     pub process_start_ticks: u64,
     pub executable_sha256: [u8; 32],
+    pub executable_device: u64,
+    pub executable_inode: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,10 +113,10 @@ fn process_start_ticks(pid: u32) -> io::Result<u64> {
     parse_process_start_ticks(&stat)
 }
 
-fn executable_sha256(pid: u32) -> io::Result<[u8; 32]> {
-    // Open the kernel-provided procfs executable link once, then hash that
-    // opened object. Do not resolve a caller-supplied executable pathname.
-    let mut executable = File::open(format!("/proc/{pid}/exe"))?;
+fn open_peer_executable(pid: u32) -> io::Result<File> {
+    // Open the kernel-provided procfs executable link; never resolve a
+    // caller-supplied executable pathname.
+    let executable = File::open(format!("/proc/{pid}/exe"))?;
     let metadata = executable.metadata()?;
     if !metadata.is_file()
         || metadata.len() == 0
@@ -125,6 +127,17 @@ fn executable_sha256(pid: u32) -> io::Result<[u8; 32]> {
             "bootstrap peer executable type or size is outside bounds",
         ));
     }
+    Ok(executable)
+}
+
+fn executable_file_identity(pid: u32) -> io::Result<(u64, u64)> {
+    let executable = open_peer_executable(pid)?;
+    let metadata = executable.metadata()?;
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+fn executable_sha256(pid: u32) -> io::Result<[u8; 32]> {
+    let mut executable = open_peer_executable(pid)?;
     let mut digest = Sha256::new();
     let mut buffer = [0u8; 16 * 1024];
     loop {
@@ -186,7 +199,11 @@ impl AttestedBootstrapPeer {
         ensure_pidfd_alive(self.pidfd.0)?;
         let pid = self.identity.pid;
         if process_start_ticks(pid)? != self.identity.process_start_ticks
-            || executable_sha256(pid)? != self.identity.executable_sha256
+            || executable_file_identity(pid)?
+                != (
+                    self.identity.executable_device,
+                    self.identity.executable_inode,
+                )
         {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -263,11 +280,13 @@ fn attest_unix_peer(
         ));
     }
     let start_before = process_start_ticks(pid)?;
+    let executable_before = executable_file_identity(pid)?;
     let digest = executable_sha256(pid)?;
+    let executable_after = executable_file_identity(pid)?;
     let start_after = process_start_ticks(pid)?;
     ensure_pidfd_alive(pidfd.0)?;
 
-    if start_before != start_after {
+    if start_before != start_after || executable_before != executable_after {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "bootstrap peer process identity changed during attestation",
@@ -288,6 +307,8 @@ fn attest_unix_peer(
             gid,
             process_start_ticks: start_after,
             executable_sha256: digest,
+            executable_device: executable_after.0,
+            executable_inode: executable_after.1,
         },
         pidfd,
     })
