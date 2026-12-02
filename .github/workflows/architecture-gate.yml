@@ -994,6 +994,10 @@ jobs:
               if marker not in bacnet_main_text:
                   print(f"BACnet/IP C Worker Who-Is/I-Am discovery is missing: {marker}")
                   sys.exit(1)
+          for marker in ("monotonic_milliseconds(", "CLOCK_MONOTONIC", "GetTickCount64()", "MONOTONIC_CLOCK_FAILED", "uint64_t delta_ms = now_ms - previous_ms"):
+              if marker not in bacnet_main_text:
+                  print(f"BACnet/IP monotonic deadline implementation is missing: {marker}")
+                  sys.exit(1)
           bacnet_test_text = bacnet_worker_tests.read_text(encoding="utf-8", errors="replace")
           for marker in ("def expect_stop_v1(", 'assert ack["kind"] == "stop_ack"', 'assert ack["correlation_id"] == stop_id', "assert process.poll() is None"):
               if marker not in bacnet_test_text:
@@ -1011,6 +1015,19 @@ jobs:
           if "message_id: str | None = None" not in bacnet_simulator_text:
               print("BACnet/IP simulator explicit STOP correlation message_id support is missing")
               sys.exit(1)
+          for marker in ("time.monotonic_ns()", 'worker_elapsed_ms = discovered["payload"]["elapsed_ms"]', "abs(worker_elapsed_ms - discovery_wall_ms) <= 250"):
+              if marker not in bacnet_simulator_text:
+                  print(f"BACnet/IP simulator monotonic deadline regression is missing: {marker}")
+                  sys.exit(1)
+          bacnet_dev415_log = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV415_BACNET_IP_MONOTONIC_DEADLINES_RU.md")
+          if not bacnet_dev415_log.is_file():
+              print("DEV415 BACnet/IP monotonic deadline build/test log is missing")
+              sys.exit(1)
+          bacnet_dev415_text = bacnet_dev415_log.read_text(encoding="utf-8", errors="replace")
+          for marker in ("GetTickCount64()", "CLOCK_MONOTONIC", "SIMULATOR ASSERTION ADDED", "EXACT-HEAD CI PENDING", "BACnet MS/TP Worker: NOT OPERATIONAL"):
+              if marker not in bacnet_dev415_text:
+                  print(f"DEV415 BACnet/IP monotonic deadline log is missing: {marker}")
+                  sys.exit(1)
           for marker in ('exchange(worker_process, scope, 9, "stop"', 'message_id=stop_id', 'assert stopped["kind"] == "stop_ack"', 'assert stopped["correlation_id"] == stop_id', 'read_unknown_field_rejected=passed', 'discovery_unknown_field_rejected=passed', 'actual_c_worker_who_is_iam_discovery=passed'):
               if marker not in bacnet_simulator_text:
                   print(f"BACnet/IP simulator STOP v1 acceptance is missing: {marker}")
