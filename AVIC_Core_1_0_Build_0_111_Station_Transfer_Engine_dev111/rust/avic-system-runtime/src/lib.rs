@@ -1767,7 +1767,11 @@ impl WorkerSupervisor {
         self.workers.insert(id.clone(), worker);
         if startup_enabled {
             if let Err(error) = self.advance_worker_startup(&id) {
-                if let Some(mut worker) = self.workers.remove(&id) {
+                // Keep the Worker record in the Supervisor while teardown runs.
+                // stop() may fail to confirm termination/reap/quiescence and leave
+                // the ManagedWorker quarantined; removing it here would drop the
+                // only retained process, containment, and I/O-thread ownership.
+                if let Some(worker) = self.workers.get_mut(&id) {
                     let _ = worker.stop();
                 }
                 return Err(error);
