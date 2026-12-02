@@ -45,6 +45,7 @@ static void test_partial_and_duplicate_configuration_fail_closed(void)
     const char *duplicate_json =
         "{\"data_plane\":{\"endpoint\":\"/run/avic/station/worker.sock\","
         "\"expected_server_pid\":1,\"connect_timeout_ms\":1000,\"io_timeout_ms\":1000,"
+        "\"worker_id\":\"12345678-1234-4234-8234-123456789abc\",\"generation\":9,"
         "\"expected_server_uid\":0,\"expected_server_gid\":0},"
         "\"point_bindings\":["
         "{\"object_type\":0,\"object_instance\":1,\"property_id\":85,\"point_id\":\"p1\"},"
