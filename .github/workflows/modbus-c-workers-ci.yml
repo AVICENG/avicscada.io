@@ -8,6 +8,7 @@ on:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/drivers/manager.py'
       - '.github/workflows/modbus-c-workers-ci.yml'
       - '.github/workflows/architecture-gate.yml'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV409_C_MODBUS_BACNET_WORKERS_RU.md'
   push:
     branches:
       - 'feature/c-native-workers-next-wave-dev353b'
@@ -17,6 +18,7 @@ on:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/drivers/manager.py'
       - '.github/workflows/modbus-c-workers-ci.yml'
       - '.github/workflows/architecture-gate.yml'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV409_C_MODBUS_BACNET_WORKERS_RU.md'
 
 permissions:
   contents: read
