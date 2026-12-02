@@ -25,7 +25,6 @@ use zeroize::Zeroizing;
 const MAX_BOOTSTRAP_CONNECTIONS: usize = 4;
 const MAX_REJECTED_BOOTSTRAP_PEERS: usize = 64;
 const MAX_PEER_EXECUTABLE_BYTES: u64 = 128 * 1024 * 1024;
-const MAX_REJECTED_BOOTSTRAP_PEERS: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LinuxPeerIdentity {
