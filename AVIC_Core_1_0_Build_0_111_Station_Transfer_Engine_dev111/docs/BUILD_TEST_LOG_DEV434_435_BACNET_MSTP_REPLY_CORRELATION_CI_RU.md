@@ -40,3 +40,13 @@ C-only остаётся обязательным. C Worker не открывае
 ## PR review gate
 
 PR #143 body updated with the mandatory architecture review sections and explicit SPECIFIED / IMPLEMENTED / TESTED / ACCEPTED separation. The workflow definition is present in the PR branch; GitHub will only execute a newly introduced workflow after it is available on the base branch. Therefore no run is claimed for the new BACnet MS/TP CI workflow at this point.
+
+## DEV436 — проверка типа ответа
+
+Дополнительно закрыт второй дефект корреляции:
+- Для исходящего TEST_REQUEST ожидается TEST_RESPONSE.
+- Для исходящего DATA_EXPECTING_REPLY ожидается DATA_NOT_EXPECTING_REPLY.
+- REPLY_POSTPONED допускается как корректный ответ для обоих запросов.
+- Ответ от правильного MAC, но с неподходящим типом, не завершает запрос и приводит к fail-safe ветке DROP_TOKEN.
+
+Добавлен отрицательный regression case: запрос DATA_EXPECTING_REPLY к MAC 9, ответ TEST_RESPONSE от MAC 9 — отклоняется. Положительный сценарий DATA_NOT_EXPECTING_REPLY от MAC 9 остаётся.
