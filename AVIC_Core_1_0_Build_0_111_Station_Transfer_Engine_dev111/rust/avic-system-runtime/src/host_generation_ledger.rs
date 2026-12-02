@@ -415,7 +415,7 @@ impl HostGenerationLedger {
         let kind = get_str("kind")?;
         let key = LedgerInstanceKey {
             installation_id: get_str("installation_id")?.to_owned(),
-            project_id: get_str("project_id")?.to_owned(), // DEV407: project_id:get_str("project_id")?.to_owned()
+            project_id: get_str("project_id")?.to_owned(),
             station_id: get_str("station_id")?.to_owned(),
             driver_instance_id: get_str("driver_instance_id")?.to_owned(),
         };
