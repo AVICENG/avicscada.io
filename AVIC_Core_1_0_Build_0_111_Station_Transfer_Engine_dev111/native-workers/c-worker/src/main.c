@@ -645,8 +645,8 @@ configure_done:
         response_payload = json_pack("{s:s,s:b,s:b}", "state", w->started ? "RUNNING" : "STOPPED",
                                      "configured", w->configured, "write_supported", 0);
     } else if (strcmp(kind, "shutdown") == 0) {
-        w->started = 0; close_modbus(w); response_kind = "status"; *exit_after = 1;
-        response_payload = json_pack("{s:s,s:b}", "state", "STOPPED", "shutdown", 1);
+        response_payload = error_payload("STOP_ACK_REQUIRED",
+            "Legacy uncorrelated shutdown is forbidden; use STOP v1");
     } else if (strcmp(kind, "write") == 0 || strcmp(kind, "write_point") == 0) {
         response_payload = error_payload("WRITE_DISABLED", "Field writes are disabled in Worker v1");
     } else {
