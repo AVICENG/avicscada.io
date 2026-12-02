@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/BACNET_IP_RUST_RUNTIME_GAP_AUDIT_DEV442_RU.md'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_*.py'
       - '.github/workflows/bacnet-ip-c-worker-ci.yml'
       - '.github/workflows/architecture-gate.yml'
@@ -11,6 +13,7 @@ on:
   push:
     branches:
       - 'feature/c-native-workers-next-wave-dev353b'
+      - 'work/bacnet-ip-rust-runtime-dev442'
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_*.py'
@@ -87,6 +90,20 @@ jobs:
         shell: bash
         run: |
           python tools/bacnet_c_worker_ipc_negative_acceptance.py build/bacnet-ip-worker/avic-bacnet-c-worker${{ runner.os == 'Windows' && '.exe' || '' }}
+
+      - name: Add Windows UCRT64 runtime to PATH
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "C:\\msys64\\ucrt64\\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify BACnet C Worker under Rust Supervisor (Linux and Windows)
+        env:
+          AVIC_BACNET_C_WORKER_PATH: ${{ github.workspace }}/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/build/bacnet-ip-worker/avic-bacnet-c-worker${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test bacnet_ip_worker_supervisor -- --nocapture
 
       - name: Configure pinned BACnet/IP simulator
         if: runner.os == 'Linux'
