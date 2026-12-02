@@ -5,6 +5,7 @@
 //! protection. Persistence and recovery must be designed before registration is
 //! exposed to production Core clients.
 use crate::driver_instance::DriverInstanceDescriptor;
+use crate::host_generation_ledger::{HostGenerationLedger, LedgerInstanceKey, LedgerInstanceState, GenerationLedgerError};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -99,6 +100,116 @@ impl HostInstanceTable {
         let digest = descriptor_digest(descriptor)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, InstanceTableError::DescriptorEncoding))?;
         self.insert_prepared(prepared, digest)
+            .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)
+    }
+
+    /// Durable registration path. The ledger commit is written and synced
+    /// before the in-memory table is mutated. On exact replay after Host restart,
+    /// the prepared trusted template is reconstructed and restored into the
+    /// ledger's recovered state (normally Quarantined).
+    pub fn register_durable(
+        &mut self,
+        registry: &WorkerRegistry,
+        descriptor: &DriverInstanceDescriptor,
+        ledger: &mut HostGenerationLedger,
+    ) -> Result<InstanceRegistration, Box<dyn std::error::Error + Send + Sync>> {
+        let prepared = registry.prepare_instance(descriptor)?;
+        let digest = descriptor_digest(descriptor)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, InstanceTableError::DescriptorEncoding))?;
+        let key = LedgerInstanceKey {
+            installation_id: descriptor.installation_id.clone(),
+            station_id: descriptor.station_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(),
+        };
+        let is_new = ledger.register(key.clone(), descriptor.generation, digest)
+            .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
+        if is_new || self.current.contains_key(&InstanceKey::from_descriptor(descriptor)) {
+            return self.insert_prepared(prepared, digest)
+                .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>);
+        }
+        let restored_state = ledger.state(&key).ok_or_else(|| {
+            Box::new(GenerationLedgerError::UnknownInstance) as Box<dyn std::error::Error + Send + Sync>
+        })?;
+        let table_key = InstanceKey::from_descriptor(descriptor);
+        let state = match restored_state {
+            LedgerInstanceState::Prepared => HostInstanceState::Prepared,
+            LedgerInstanceState::Active => HostInstanceState::Active,
+            LedgerInstanceState::Stopped => HostInstanceState::Stopped,
+            LedgerInstanceState::Quarantined => HostInstanceState::Quarantined,
+        };
+        let worker_id = prepared.spec.id.clone();
+        self.high_water.insert(table_key.clone(), descriptor.generation);
+        self.current.insert(table_key, HostInstanceRecord {
+            prepared,
+            state,
+            descriptor_digest: digest,
+        });
+        Ok(InstanceRegistration {
+            disposition: RegistrationDisposition::IdempotentReplay,
+            worker_id,
+            artifact_generation: descriptor.generation,
+        })
+    }
+
+    /// Persist the lifecycle transition before reflecting it in memory.
+    /// Call only after the caller has independently established the required
+    /// process/reap evidence for the requested transition.
+    pub fn transition_durable(
+        &mut self,
+        installation_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+        next: HostInstanceState,
+        ledger: &mut HostGenerationLedger,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let key = InstanceKey {
+            installation_id: installation_id.to_owned(),
+            station_id: station_id.to_owned(),
+            driver_instance_id: driver_instance_id.to_owned(),
+        };
+        let record = self.current.get(&key).ok_or(InstanceTableError::UnknownInstance)?;
+        let allowed = matches!((record.state, next),
+            (HostInstanceState::Prepared, HostInstanceState::Active)
+            | (HostInstanceState::Prepared, HostInstanceState::Stopped)
+            | (HostInstanceState::Active, HostInstanceState::Stopped)
+            | (HostInstanceState::Prepared, HostInstanceState::Quarantined)
+            | (HostInstanceState::Active, HostInstanceState::Quarantined)
+            | (HostInstanceState::Quarantined, HostInstanceState::Stopped));
+        if !allowed {
+            return Err(Box::new(InstanceTableError::InvalidStateTransition));
+        }
+        let ledger_key = LedgerInstanceKey {
+            installation_id: installation_id.to_owned(),
+            station_id: station_id.to_owned(),
+            driver_instance_id: driver_instance_id.to_owned(),
+        };
+        let ledger_state = match next {
+            HostInstanceState::Prepared => LedgerInstanceState::Prepared,
+            HostInstanceState::Active => LedgerInstanceState::Active,
+            HostInstanceState::Stopped => LedgerInstanceState::Stopped,
+            HostInstanceState::Quarantined => LedgerInstanceState::Quarantined,
+        };
+        ledger.transition(&ledger_key, ledger_state)
+            .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
+        self.transition(installation_id, station_id, driver_instance_id, next)
+            .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)
+    }
+
+    pub fn unregister_durable(
+        &mut self,
+        installation_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+        ledger: &mut HostGenerationLedger,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let key = LedgerInstanceKey {
+            installation_id: installation_id.to_owned(),
+            station_id: station_id.to_owned(),
+            driver_instance_id: driver_instance_id.to_owned(),
+        };
+        ledger.unregister(&key)
+            .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
+        self.unregister(installation_id, station_id, driver_instance_id)
             .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)
     }
 
