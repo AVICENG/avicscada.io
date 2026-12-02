@@ -169,6 +169,7 @@ impl HostInstanceTable {
     pub fn mark_active(
         &mut self,
         installation_id: &str,
+        project_id: &str,
         station_id: &str,
         driver_instance_id: &str,
     ) -> Result<(), InstanceTableError> {
@@ -178,19 +179,21 @@ impl HostInstanceTable {
     pub fn mark_stopped(
         &mut self,
         installation_id: &str,
+        project_id: &str,
         station_id: &str,
         driver_instance_id: &str,
     ) -> Result<(), InstanceTableError> {
-        self.transition(installation_id, station_id, driver_instance_id, HostInstanceState::Stopped)
+        self.transition(installation_id, project_id, station_id, driver_instance_id, HostInstanceState::Stopped)
     }
 
     pub fn mark_quarantined(
         &mut self,
         installation_id: &str,
+        project_id: &str,
         station_id: &str,
         driver_instance_id: &str,
     ) -> Result<(), InstanceTableError> {
-        self.transition(installation_id, station_id, driver_instance_id, HostInstanceState::Quarantined)
+        self.transition(installation_id, project_id, station_id, driver_instance_id, HostInstanceState::Quarantined)
     }
 
     fn transition(
@@ -203,6 +206,7 @@ impl HostInstanceTable {
     ) -> Result<(), InstanceTableError> {
         let key = InstanceKey {
             installation_id: installation_id.to_owned(),
+            project_id: project_id.to_owned(),
             station_id: station_id.to_owned(),
             driver_instance_id: driver_instance_id.to_owned(),
         };
@@ -227,6 +231,7 @@ impl HostInstanceTable {
     pub fn unregister(
         &mut self,
         installation_id: &str,
+        project_id: &str,
         station_id: &str,
         driver_instance_id: &str,
     ) -> Result<(), InstanceTableError> {
@@ -401,9 +406,9 @@ mod tests {
         table.insert_prepared(prepared(7), descriptor_digest(&seven).unwrap()).unwrap();
         assert_eq!(table.unregister("install-a", "project-a", "station-a", "instance-a"), Err(InstanceTableError::CannotUnregisterUnlessStopped));
         table.mark_quarantined("install-a", "project-a", "station-a", "instance-a").unwrap();
-        assert_eq!(table.unregister("install-a", "station-a", "instance-a"), Err(InstanceTableError::CannotUnregisterUnlessStopped));
-        table.mark_stopped("install-a", "station-a", "instance-a").unwrap();
-        table.unregister("install-a", "station-a", "instance-a").unwrap();
+        assert_eq!(table.unregister("install-a", "project-a", "station-a", "instance-a"), Err(InstanceTableError::CannotUnregisterUnlessStopped));
+        table.mark_stopped("install-a", "project-a", "station-a", "instance-a").unwrap();
+        table.unregister("install-a", "project-a", "station-a", "instance-a").unwrap();
         assert_eq!(table.insert_prepared(prepared(7), descriptor_digest(&seven).unwrap()), Err(InstanceTableError::StaleGeneration));
         assert!(table.is_empty());
     }
