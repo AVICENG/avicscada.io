@@ -52,6 +52,27 @@ jobs:
               print(f"C-only next-wave driver register is missing: {next_wave_path}")
               sys.exit(1)
 
+          dev403_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/RUNTIME_HOST_DRIVER_INSTANCE_REGISTRATION_SERIAL_LEASE_DEV403_RU.md")
+          if not dev403_path.is_file():
+              print(f"DEV403 Runtime Host registration/serial lease contract is missing: {dev403_path}")
+              sys.exit(1)
+          dev403 = dev403_path.read_text(encoding="utf-8")
+          for marker in [
+              "SPECIFIED / IMPLEMENTATION NOT STARTED",
+              "Immutable Worker Profile",
+              "Dynamic DriverInstance Registration",
+              "Serial Lease — ресурс Supervisor, а не Python",
+              "Lease освобождается только после подтверждённого завершения/reap процесса",
+              "Quarantined",
+              "Worker Data Plane v1",
+              "Windows и Linux",
+              "Modbus TCP/RTU и BACnet/IP остаются NOT ACCEPTED",
+              "BACnet MS/TP остаётся NOT OPERATIONAL",
+          ]:
+              if marker not in dev403:
+                  print(f"DEV403 contract is missing required safety/status marker: {marker}")
+                  sys.exit(1)
+
           adr = adr_path.read_text(encoding="utf-8")
           runtime_adr = runtime_adr_path.read_text(encoding="utf-8")
           data_plane_adr = data_plane_adr_path.read_text(encoding="utf-8")
