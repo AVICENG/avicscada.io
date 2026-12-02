@@ -1,4 +1,3 @@
-from types import SimpleNamespace
 from fastapi.testclient import TestClient
 import avic_core.ui.app as ui_app
 from avic_core.ui import create_ui_app
