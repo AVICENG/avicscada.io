@@ -168,8 +168,31 @@ def test_compiled_c_worker_negotiates_supervisor_ready_without_breaking_legacy_i
         assert invalid_heartbeat.kind == "error"
         assert invalid_heartbeat.payload["code"] == "INVALID_HEARTBEAT"
 
-        stopped = exchange("shutdown", 4, {})
-        assert stopped.kind == "status" and stopped.payload["shutdown"] is True
+        invalid_stop = exchange("stop", 4, {"stop_version": 1})
+        assert invalid_stop.kind == "error"
+        assert invalid_stop.payload["code"] == "INVALID_STOP"
+
+        stop_id = str(uuid4())
+        stop_request = DriverEnvelope(
+            contract="avic.driver.ipc", version=1, message_id=stop_id,
+            kind="stop", **scope, sequence=5,
+            sent_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            correlation_id=None,
+            payload={
+                "stop_version": 1,
+                "lifecycle_attempt_id": "33333333-3333-4333-8333-333333333333",
+            },
+        )
+        process.stdin.write(encode_frame(stop_request))
+        process.stdin.flush()
+        stopped = read_frame(process.stdout)
+        assert stopped is not None
+        assert stopped.kind == "stop_ack"
+        assert stopped.correlation_id == stop_id
+        assert stopped.payload == {
+            "stop_version": 1,
+            "lifecycle_attempt_id": "33333333-3333-4333-8333-333333333333",
+        }
         process.stdin.close()
         assert process.wait(timeout=3) == 0
     finally:
