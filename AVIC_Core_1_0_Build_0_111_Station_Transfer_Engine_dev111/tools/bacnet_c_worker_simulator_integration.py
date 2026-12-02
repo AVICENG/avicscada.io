@@ -202,12 +202,12 @@ def main() -> int:
 
         indexed = exchange(worker_process, scope, 14, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
-            "object_instance": 123, "property_id": 76, "array_index": 0,
+            "object_instance": 123, "property_id": 76, "array_index": 1,
             "timeout_ms": 3000,
         })
         if indexed["kind"] != "read_result":
             raise RuntimeError(f"actual C Worker failed indexed ReadProperty: {indexed}")
-        if indexed["payload"].get("array_index") != 0:
+        if indexed["payload"].get("array_index") != 1:
             raise RuntimeError(f"indexed ReadProperty result lost array index: {indexed}")
         if indexed["payload"]["typed_value"].get("value_type") != "object_identifier":
             raise RuntimeError(f"indexed Object_List value was not decoded: {indexed}")
@@ -223,7 +223,7 @@ def main() -> int:
 
         stop_id = str(uuid4())
         attempt_id = str(uuid4())
-        stopped = exchange(worker_process, scope, 14, "stop", {
+        stopped = exchange(worker_process, scope, 16, "stop", {
             "stop_version": 1,
             "lifecycle_attempt_id": attempt_id,
         }, message_id=stop_id)
