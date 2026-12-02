@@ -75,3 +75,30 @@
 ## Уточнённый блокирующий критерий
 
 До снятия блокера должны существовать и быть проверены **все** source/header/test paths, перечисленные в CMake. Запрещено временно удалять targets из CMake только ради зелёной конфигурации: это скроет отсутствующую реализацию и уменьшит регрессионное покрытие. После восстановления дерева требуется clean configure/build/CTest на Linux и Windows exact HEAD, затем ASan/UBSan и аппаратная RS-485 приёмка.
+
+
+## DEV432 — результат последующей сверки и исправление
+
+Дата: 2026-12-02
+
+Вывод DEV430/DEV431 был корректен только для проверенной ветки PR #143 на тот момент. Дополнительная сверка обнаружила, что полный C source/header/test tree уже существовал в ветке PR #124: `feature/c-native-workers-next-wave-dev353b`. Поэтому исходники не требовалось писать с нуля.
+
+В DEV432 в ветку PR #143 перенесены неизменённые Git blobs из этой ветки:
+- 15 файлов `src/` (C sources и headers, включая fail-closed `main.c`);
+- 6 отсутствовавших unit-test файлов;
+- существующие в PR #143 regression tests сохранены без замены.
+
+После переноса в каталоге присутствуют все production source/header paths и все test source paths, на которые ссылается CMakeLists.txt. Само наличие файлов не означает, что код скомпилирован или что Worker operational.
+
+DEV433 дополнительно включает новый MAC→TX regression test в ASan/UBSan instrumentation. Точный HEAD после DEV433 и результаты Linux/Windows CI должны быть зафиксированы отдельно после завершения workflow.
+
+**Статус после DEV432/DEV433:**
+- source-tree completeness: RESTORED (Git tree verified);
+- CMake configure/build/CTest: NOT YET VERIFIED on exact HEAD;
+- FSM/frame/MAC/TX libraries: IMPLEMENTATION PRESENT, acceptance pending;
+- Worker process entrypoint: deliberately FAIL-CLOSED / NOT READY;
+- UART/RS-485 HAL, DE/RE and real serial timing: NOT IMPLEMENTED;
+- Rust-owned Serial Lease, Supervisor operational lifecycle and Station Runtime Data Plane ingress: NOT IMPLEMENTED / NOT ACCEPTED;
+- physical RS-485 acceptance: NOT PERFORMED.
+
+Нельзя повышать статус до OPERATIONAL только по восстановлению исходников или успешной компиляции библиотек.
