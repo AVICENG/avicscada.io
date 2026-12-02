@@ -16,6 +16,7 @@ static void close_socket(avic_socket s) { closesocket(s); }
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <sys/time.h>
