@@ -2970,8 +2970,10 @@ mod tests {
         ];
         for (index, fault) in faults.into_iter().enumerate() {
             let spec = fixture_spec(&format!("partial-spawn-fault-{index}"), true);
-            let failure = spawn_child_io_with_fault(&spec, Some(fault))
-                .expect_err("injected setup failure must fail spawn");
+            let failure = match spawn_child_io_with_fault(&spec, Some(fault)) {
+                Err(failure) => failure,
+                Ok(_) => panic!("injected setup failure unexpectedly succeeded: {fault:?}"),
+            };
             let quarantined = failure
                 .quarantined
                 .expect("post-spawn failure must transfer process ownership");
