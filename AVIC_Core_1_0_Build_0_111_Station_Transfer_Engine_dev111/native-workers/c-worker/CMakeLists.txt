@@ -38,7 +38,8 @@ endif()
 add_executable(avic-modbus-c-worker src/main.c)
 target_link_libraries(avic-modbus-c-worker PRIVATE ${LIBMODBUS_TARGET} ${JANSSON_TARGET})
 if(WIN32)
-  target_link_libraries(avic-modbus-c-worker PRIVATE Rpcrt4)
+  # UUID support and the worker's bounded TCP MEI receive path use Windows RPC and Winsock.
+  target_link_libraries(avic-modbus-c-worker PRIVATE Rpcrt4 ws2_32)
   # Ship a self-contained worker: DriverManager intentionally launches workers
   # with a restricted environment, so do not depend on MSYS2/UCRT DLL search paths.
   if(MINGW)
