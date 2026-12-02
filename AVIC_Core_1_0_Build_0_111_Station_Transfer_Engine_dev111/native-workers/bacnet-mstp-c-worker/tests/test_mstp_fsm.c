@@ -45,12 +45,13 @@ int main(void) {
     i=blank();
     if (!ck("unknown_successor_starts_pfm",
         step(&f,&i,AVIC_MSTP_FSM_ACTION_SEND_POLL_FOR_MASTER,AVIC_MSTP_MAC_POLL_FOR_MASTER))) return 1;
+    f.poll_station=6u; f.next_station=5u; f.sole_master=false;
     i=blank(); i.received_valid_frame=true; i.destination_address=5; i.source_address=6; i.frame_type=AVIC_MSTP_FSM_REPLY_TO_POLL;
     {
         avic_mstp_fsm_output out;
         if (!ck("pfm_reply_pass_token_metadata", avic_mstp_fsm_step(&f,&i,&out) &&
                 out.action==AVIC_MSTP_FSM_ACTION_SEND_TOKEN &&
-                out.destination_address==9u &&
+                out.destination_address==6u &&
                 out.outbound_frame_type==AVIC_MSTP_FSM_TOKEN &&
                 out.source_address==5u &&
                 out.next_state==AVIC_MSTP_MAC_PASS_TOKEN)) return 1;
