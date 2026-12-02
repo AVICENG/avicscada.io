@@ -130,3 +130,19 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
 }
 
 
+
+
+int avic_bacnet_read_ack_matches(uint32_t expected_object_type,
+                                 uint32_t expected_object_instance,
+                                 uint32_t expected_property_id,
+                                 uint32_t expected_array_index,
+                                 uint32_t actual_object_type,
+                                 uint32_t actual_object_instance,
+                                 uint32_t actual_property_id,
+                                 uint32_t actual_array_index)
+{
+    return expected_object_type == actual_object_type &&
+        expected_object_instance == actual_object_instance &&
+        expected_property_id == actual_property_id &&
+        expected_array_index == actual_array_index;
+}
