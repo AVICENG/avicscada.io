@@ -10,8 +10,8 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, RawFd};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Component, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -145,7 +145,7 @@ impl Drop for PidFd {
 
 /// Attest the connected Linux peer before reading any bootstrap bytes.
 ///
-/// A pidfd pins the kernel process identity while /proc starttime and the
+/// SO_PEERPIDFD pins the exact socket peer while /proc starttime and the
 /// executable object are inspected. The starttime is sampled on both sides of
 /// executable hashing to reject PID reuse/races. The executable digest is
 /// compared against a deployment-pinned allowlist; UID/GID alone is not enough.
@@ -177,13 +177,19 @@ pub fn attest_unix_peer(
             &mut pidfd_length,
         )
     };
-    if pidfd_result != 0
-        || pidfd_length as usize != std::mem::size_of::<libc::c_int>()
-        || pidfd_raw < 0
-    {
+    if pidfd_result != 0 {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "kernel cannot provide an exact SO_PEERPIDFD identity; bootstrap is unavailable",
+        ));
+    }
+    if pidfd_length as usize != std::mem::size_of::<libc::c_int>() || pidfd_raw < 0 {
+        if pidfd_raw >= 0 {
+            unsafe { libc::close(pidfd_raw) };
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "kernel returned an invalid SO_PEERPIDFD descriptor; bootstrap is unavailable",
         ));
     }
     let pidfd = PidFd(pidfd_raw);
@@ -457,7 +463,10 @@ mod tests {
         };
         let identity = attest_unix_peer(&server, &allowlist).unwrap();
         assert_eq!(identity.pid, std::process::id());
-        assert_eq!(identity.process_start_ticks, process_start_ticks(identity.pid).unwrap());
+        assert_eq!(
+            identity.process_start_ticks,
+            process_start_ticks(identity.pid).unwrap()
+        );
         assert_eq!(identity.executable_sha256, executable);
     }
 
@@ -486,10 +495,7 @@ mod tests {
             std::process::id()
         ));
         std::fs::create_dir(&directory).unwrap();
-        std::fs::set_permissions(
-            &directory,
-            std::fs::Permissions::from_mode(0o700),
-        )
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
         .unwrap();
         let uid = unsafe { libc::geteuid() };
         let gid = unsafe { libc::getegid() };
@@ -522,6 +528,9 @@ mod tests {
             gid: 0,
             executable_sha256: [0; 32],
         };
-        assert_eq!(allowlist.validate().unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            allowlist.validate().unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 }
