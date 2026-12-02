@@ -1069,7 +1069,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
-            SessionTransport::LinuxUds,
+            crate::session_auth::SessionTransport::LinuxUds,
         )
         .unwrap();
         let verified = verify_supervisor_proof(
@@ -1078,7 +1078,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
-            SessionTransport::LinuxUds,
+            crate::session_auth::SessionTransport::LinuxUds,
             &proof,
         )
         .unwrap();
@@ -1166,7 +1166,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
-            SessionTransport::LinuxUds,
+            crate::session_auth::SessionTransport::LinuxUds,
         )
         .unwrap();
         let verified = verify_supervisor_proof(
@@ -1175,7 +1175,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
-            SessionTransport::LinuxUds,
+            crate::session_auth::SessionTransport::LinuxUds,
             &proof,
         )
         .unwrap();
@@ -1279,7 +1279,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
-            SessionTransport::LinuxUds,
+            crate::session_auth::SessionTransport::LinuxUds,
         )
         .unwrap();
         let verified = verify_supervisor_proof(
@@ -1288,7 +1288,7 @@ mod tests {
             &context,
             &supervisor_nonce,
             &runtime_nonce,
-            SessionTransport::LinuxUds,
+            crate::session_auth::SessionTransport::LinuxUds,
             &proof,
         )
         .unwrap();
@@ -1408,7 +1408,7 @@ mod tests {
             context,
             &[0x11; 32],
             &[0x22; 32],
-            crate::session_auth::SessionTransport::LinuxUds,
+            crate::session_auth::crate::session_auth::SessionTransport::LinuxUds,
         )
         .unwrap()
     }
@@ -1483,7 +1483,7 @@ mod tests {
             &context,
             &[0x51; 32],
             &[0x62; 32],
-            crate::session_auth::SessionTransport::LinuxUds,
+            crate::session_auth::crate::session_auth::SessionTransport::LinuxUds,
         )
         .unwrap();
         assert_eq!(
@@ -1497,7 +1497,7 @@ mod tests {
             &context,
             &[0x31; 32],
             &[0x42; 32],
-            crate::session_auth::SessionTransport::LinuxUds,
+            crate::session_auth::crate::session_auth::SessionTransport::LinuxUds,
         )
         .unwrap();
         runtime
