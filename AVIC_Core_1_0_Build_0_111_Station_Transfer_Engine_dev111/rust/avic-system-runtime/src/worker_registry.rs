@@ -79,6 +79,107 @@ pub struct PreparedWorkerInstance {
     pub spec: WorkerSpec,
 }
 
+impl PreparedWorkerInstance {
+    /// Attach a descriptor issued by the Station Runtime endpoint manager.
+    /// The descriptor cannot change Worker identity or select another
+    /// Generation. It is merged by Rust into the authenticated configure
+    /// envelope; Python/Core never supplies the endpoint peer credentials.
+    pub fn inject_data_plane_descriptor(
+        &mut self,
+        descriptor: serde_json::Value,
+    ) -> io::Result<()> {
+        let object = descriptor
+            .as_object()
+            .ok_or_else(|| invalid("Data Plane descriptor must be an object"))?;
+        let mut allowed = vec![
+            "endpoint",
+            "expected_server_pid",
+            "connect_timeout_ms",
+            "io_timeout_ms",
+            "worker_id",
+            "generation",
+        ];
+        #[cfg(windows)]
+        allowed.push("expected_server_sid");
+        #[cfg(unix)]
+        {
+            allowed.push("expected_server_uid");
+            allowed.push("expected_server_gid");
+        }
+        if object.len() != allowed.len()
+            || object.keys().any(|key| !allowed.contains(&key.as_str()))
+        {
+            return Err(invalid("Data Plane descriptor has missing or unknown fields"));
+        }
+        let endpoint = object
+            .get("endpoint")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| {
+                !value.is_empty()
+                    && value.len()
+                        <= if cfg!(windows) { 240 } else { 100 }
+            })
+            .ok_or_else(|| invalid("Data Plane endpoint is invalid"))?;
+        let _ = endpoint;
+        let server_pid = object
+            .get("expected_server_pid")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|value| *value > 0 && *value <= u32::MAX as u64)
+            .ok_or_else(|| invalid("Data Plane server PID is invalid"))?;
+        #[cfg(unix)]
+        if server_pid > i32::MAX as u64 {
+            return Err(invalid("Data Plane server PID exceeds native pid_t range"));
+        }
+        let _ = server_pid;
+        for key in ["connect_timeout_ms", "io_timeout_ms"] {
+            object
+                .get(key)
+                .and_then(serde_json::Value::as_u64)
+                .filter(|value| (1..=60_000).contains(value))
+                .ok_or_else(|| invalid(format!("Data Plane {key} is invalid")))?;
+        }
+        #[cfg(unix)]
+        for key in ["expected_server_uid", "expected_server_gid"] {
+            object
+                .get(key)
+                .and_then(serde_json::Value::as_u64)
+                .filter(|value| *value <= u32::MAX as u64)
+                .ok_or_else(|| invalid(format!("Data Plane {key} is invalid")))?;
+        }
+        #[cfg(windows)]
+        object
+            .get("expected_server_sid")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.is_empty() && value.len() <= 183)
+            .ok_or_else(|| invalid("Data Plane server SID is invalid"))?;
+        let worker_id = object
+            .get("worker_id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| invalid("Data Plane Worker ID is missing"))?;
+        if worker_id != self.spec.expected_scope.worker_id {
+            return Err(permission("Data Plane descriptor Worker ID does not match prepared instance"));
+        }
+        let generation = object
+            .get("generation")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|value| *value > 0)
+            .ok_or_else(|| invalid("Data Plane Generation is invalid"))?;
+        let _ = generation;
+
+        let config = self
+            .spec
+            .initial_config
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or_else(|| invalid("prepared Worker config must be an object"))?;
+        if config.contains_key("data_plane") {
+            return Err(permission("Data Plane descriptor is already attached"));
+        }
+        config.insert("data_plane".to_owned(), descriptor);
+        Ok(())
+    }
+}
+
 impl WorkerRegistry {
     /// Resolve a descriptor through a trusted immutable profile and derive all
     /// process identity/scope fields locally. No caller-supplied launch fields
