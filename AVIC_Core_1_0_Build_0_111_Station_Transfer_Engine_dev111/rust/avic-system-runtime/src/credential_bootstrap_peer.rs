@@ -18,6 +18,7 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::{Shutdown, UnixListener, UnixStream};
 use std::path::{Component, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -352,6 +353,14 @@ fn write_length_prefixed_until(
     write_all_until(stream, frame, deadline)
 }
 
+struct ActiveBootstrapConnection<'a>(&'a AtomicUsize);
+
+impl Drop for ActiveBootstrapConnection<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 struct BootstrapSocketIdentity {
     device: u64,
     inode: u64,
@@ -385,6 +394,7 @@ pub struct LinuxCredentialBootstrapListener {
     listener: UnixListener,
     _socket_guard: BootstrapSocketGuard,
     allowlist: LinuxPeerAllowlist,
+    active_connections: AtomicUsize,
 }
 
 impl LinuxCredentialBootstrapListener {
@@ -509,6 +519,7 @@ impl LinuxCredentialBootstrapListener {
             listener,
             _socket_guard: guard,
             allowlist,
+            active_connections: AtomicUsize::new(0),
         })
     }
 
@@ -523,6 +534,7 @@ impl LinuxCredentialBootstrapListener {
         expected: &BootstrapExpectedScope,
         admission: &StationControlAdmission,
     ) -> io::Result<()> {
+        let _active = self.reserve_connection()?;
         let (mut stream, _identity) = self.accept_attested_until(deadline)?;
         stream.set_nonblocking(true)?;
 
@@ -555,9 +567,23 @@ impl LinuxCredentialBootstrapListener {
         Ok(())
     }
 
+    fn reserve_connection(&self) -> io::Result<ActiveBootstrapConnection<'_>> {
+        self.active_connections
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+                (active < MAX_BOOTSTRAP_CONNECTIONS).then_some(active + 1)
+            })
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "credential bootstrap connection capacity reached",
+                )
+            })?;
+        Ok(ActiveBootstrapConnection(&self.active_connections))
+    }
+
     /// Accept one connection and attest its OS identity before returning it.
     /// No bytes are read before this method succeeds.
-    pub fn accept_attested_until(
+    pub(crate) fn accept_attested_until(
         &self,
         deadline: Instant,
     ) -> io::Result<(UnixStream, LinuxPeerIdentity)> {
