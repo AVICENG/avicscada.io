@@ -919,8 +919,8 @@ jobs:
               if marker not in bacnet_main_text:
                   print(f"BACnet/IP C Worker strict configure schema is missing: {marker}")
                   sys.exit(1)
-          for marker in ("valid_bacnet_read_keys(", "!valid_bacnet_read_keys(p)", '"unreviewed_option"'):
-              if marker not in bacnet_main_text and marker != '"unreviewed_option"':
+          for marker in ("valid_bacnet_read_keys(", "!valid_bacnet_read_keys(p)"):
+              if marker not in bacnet_main_text:
                   print(f"BACnet/IP C Worker strict ReadProperty schema is missing: {marker}")
                   sys.exit(1)
           bacnet_test_text = bacnet_worker_tests.read_text(encoding="utf-8", errors="replace")
@@ -940,6 +940,15 @@ jobs:
           for marker in ('exchange(worker_process, scope, 7, "stop"', 'message_id=stop_id', 'assert stopped["kind"] == "stop_ack"', 'assert stopped["correlation_id"] == stop_id', 'read_unknown_field_rejected=passed'):
               if marker not in bacnet_simulator_text:
                   print(f"BACnet/IP simulator STOP v1 acceptance is missing: {marker}")
+                  sys.exit(1)
+          bacnet_dev411_log = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV411_BACNET_IP_STRICT_READ_SCHEMA_RU.md")
+          if not bacnet_dev411_log.is_file():
+              print("DEV411 BACnet/IP strict ReadProperty build/test log is missing")
+              sys.exit(1)
+          bacnet_dev411_text = bacnet_dev411_log.read_text(encoding="utf-8", errors="replace")
+          for marker in ("IMPLEMENTED", "TESTED pending exact-HEAD CI", "BACnet MS/TP", "NOT ACCEPTED"):
+              if marker not in bacnet_dev411_text:
+                  print(f"DEV411 BACnet/IP build/test log is missing status marker: {marker}")
                   sys.exit(1)
           required_runtime_markers = [
               "`startup_grace.rs` предоставляет per-dependency readiness",
