@@ -300,6 +300,11 @@ jobs:
               "worker->epoch",
               "worker->control_revision",
               "scope_matches",
+              'strcmp(kind, "stop")',
+              '"INVALID_STOP"',
+              '"stop_ack"',
+              '"lifecycle_attempt_id"',
+              "fgetc(stdin)",
               "AVIC_KNXNETIP_HEADER_SIZE",
               "avic_knx_cemi_decode",
               "avic_knx_dpt9_decode",
@@ -310,6 +315,10 @@ jobs:
               print("KNX C Worker is missing required protocol/ownership markers:")
               print("\\n".join(f"- {item}" for item in missing_knx_markers))
               sys.exit(1)
+          for marker in ('"stop_version": 1', '"lifecycle_attempt_id"', '"stop_ack"', '"correlation_id"', "process.poll() is not None", "process.stdin.close()"):
+              if marker not in knx_worker_smoke:
+                  print(f"KNX STOP v1 smoke acceptance is missing: {marker}")
+                  sys.exit(1)
           if "verify_scope_fencing" not in knx_worker_smoke:
               print("KNX C Worker smoke suite is missing stale-scope fencing acceptance coverage")
               sys.exit(1)
