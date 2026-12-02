@@ -251,7 +251,7 @@ static int valid_bacnet_ip_config_keys(json_t *payload) {
 static int valid_bacnet_read_keys(json_t *payload) {
     static const char *const allowed[] = {
         "host", "device_instance", "object_type", "object_instance",
-        "property_id", "timeout_ms"
+        "property_id", "array_index", "timeout_ms"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
@@ -448,9 +448,23 @@ static json_t *do_discover(json_t *p, const char **kind) {
 }
 
 static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
-    json_int_t dev,obj,inst,prop,timeout;
+    json_int_t dev,obj,inst,prop,timeout,array_index_value;
+    BACNET_ARRAY_INDEX array_index = BACNET_ARRAY_ALL;
     BACNET_ADDRESS target={0};
     const char *host=strval(p,"host");
+    json_t *array_index_json = json_object_get(p, "array_index");
+    if (array_index_json) {
+        if (!json_is_integer(array_index_json)) {
+            *kind="read_error";
+            return error_payload("INVALID_READ","array_index must be an integer in the BACnet unsigned 32-bit range");
+        }
+        array_index_value = json_integer_value(array_index_json);
+        if (array_index_value < 0 || (uint64_t)array_index_value > UINT32_MAX) {
+            *kind="read_error";
+            return error_payload("INVALID_READ","array_index is outside the BACnet unsigned 32-bit range");
+        }
+        array_index = (BACNET_ARRAY_INDEX)(uint32_t)array_index_value;
+    }
     if(!valid_bacnet_read_keys(p)||!host||strcmp(host,w->host)||!intval(p,"device_instance",&dev)||dev!=(json_int_t)w->device_instance||
        !intval(p,"object_type",&obj)||obj<0||obj>=MAX_BACNET_OBJECT_TYPE||
        !intval(p,"object_instance",&inst)||inst<0||inst>BACNET_MAX_INSTANCE||
@@ -461,12 +475,12 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
     }
     read_target=target; read_state=0; read_data_length=0; read_invoke_id=0;
     expected_object_type=(uint32_t)obj; expected_object_instance=(uint32_t)inst;
-    expected_property_id=(uint32_t)prop; expected_array_index=(uint32_t)BACNET_ARRAY_ALL;
+    expected_property_id=(uint32_t)prop; expected_array_index=(uint32_t)array_index;
     read_error_class=read_error_code=read_abort_reason=read_reject_reason=0;
     address_add(w->device_instance,MAX_APDU,&target);
     address_set_device_TTL(w->device_instance,0u,true);
     read_invoke_id=Send_Read_Property_Request(w->device_instance,(BACNET_OBJECT_TYPE)obj,
-        (uint32_t)inst,(BACNET_PROPERTY_ID)prop,BACNET_ARRAY_ALL);
+        (uint32_t)inst,(BACNET_PROPERTY_ID)prop,array_index);
     if(!read_invoke_id){*kind="read_error";return error_payload("SEND_FAILED","BACnet stack could not allocate or send ReadProperty");}
     uint64_t start_ms = 0, previous_ms = 0, now_ms = 0;
     uint64_t maintenance_ms = 0;
@@ -513,6 +527,7 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
         json_t *v=json_pack("{s:i,s:i,s:i,s:i,s:i,s:o}",
             "device_instance",(int)w->device_instance,"object_type",(int)obj,
             "object_instance",(int)inst,"property_id",(int)prop,
+            "array_index",(json_int_t)array_index,
             "application_data_length",(int)read_data_length,
             "typed_value",decoded);
         *kind="read_result";
