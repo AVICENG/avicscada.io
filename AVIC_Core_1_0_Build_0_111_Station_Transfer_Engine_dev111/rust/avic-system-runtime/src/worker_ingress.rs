@@ -110,6 +110,13 @@ impl TrustedWorkerIngressBinding {
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
+
+    /// Runtime process generation fence. In the current control-sync contract,
+    /// epoch is allocated per concrete process session and is distinct from
+    /// artifact generation returned by generation().
+    pub fn runtime_generation(&self) -> u64 {
+        self.epoch
+    }
     pub fn process_identity(&self) -> &ProcessIdentity {
         &self.process_identity
     }
