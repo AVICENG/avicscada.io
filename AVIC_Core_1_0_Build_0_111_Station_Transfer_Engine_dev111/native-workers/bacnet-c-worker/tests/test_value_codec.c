@@ -68,7 +68,7 @@ static int expect_date(const uint8_t *bytes, size_t length)
     json_t *result = avic_bacnet_decode_application_value(bytes, length);
     json_t *value = result ? json_object_get(result, "value") : NULL;
     int ok = json_is_object(value) &&
-        json_integer_value(json_object_get(value, "year")) == 126 &&
+        json_integer_value(json_object_get(value, "year")) == 2026 &&
         json_integer_value(json_object_get(value, "month")) == 12 &&
         json_integer_value(json_object_get(value, "day")) == 2 &&
         json_integer_value(json_object_get(value, "weekday")) == 3;

@@ -167,8 +167,13 @@ mod tests {
         use std::ffi::CStr;
         use std::os::fd::FromRawFd;
 
-        let master_fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
-        assert!(master_fd >= 0, "posix_openpt failed: {}", io::Error::last_os_error());
+        let master_fd =
+            unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+        assert!(
+            master_fd >= 0,
+            "posix_openpt failed: {}",
+            io::Error::last_os_error()
+        );
         let _master = unsafe { File::from_raw_fd(master_fd) };
         assert_eq!(unsafe { libc::grantpt(master_fd) }, 0);
         assert_eq!(unsafe { libc::unlockpt(master_fd) }, 0);

@@ -1,31 +1,29 @@
-from types import SimpleNamespace
 from fastapi.testclient import TestClient
 import avic_core.ui.app as ui_app
 from avic_core.ui import create_ui_app
 
 
-def test_bacnet_discovery_is_explicit_and_read_only(monkeypatch, tmp_path):
-    class FakeClient:
-        def __init__(self, config, policy):
-            assert config.udp_port == 47808
-            assert policy.allow_writes is False
-            self.last_discovery_diagnostics = {"received_udp_packets": 1, "valid_iam_packets": 1}
-        def __enter__(self): return self
-        def __exit__(self, *_): pass
-        def discover(self, timeout, low, high):
-            return [SimpleNamespace(device_instance=1001, source=("192.168.1.50", 47808),
-                                    max_apdu=1476, segmentation=3, vendor_id=5)]
-    monkeypatch.setattr(ui_app, "BacnetIpClient", FakeClient)
-    monkeypatch.setattr(ui_app, "get_interface", lambda name: {"id": "Ethernet", "name": "Ethernet", "ipv4": "192.168.1.10", "subnet_cidr": "192.168.1.0/24", "mac": "00:11:22:33:44:55"})
+def test_bacnet_discovery_is_disabled_in_python_runtime(tmp_path):
     client = TestClient(create_ui_app(data_dir=str(tmp_path)))
     response = client.post("/api/network/bacnet/discover", json={
         "network_id": "lan1", "interface_id": "Ethernet"
     })
-    assert response.status_code == 200
-    data = response.json()
-    assert data["write_enabled"] is False
-    assert data["devices"][0]["device_instance"] == 1001
-    assert data["diagnostics"]["valid_iam_packets"] == 1
+    assert response.status_code == 503
+    assert "disabled in Python" in response.json()["detail"]
+
+
+def test_bacnet_inspection_and_point_polling_are_disabled_in_python_runtime(tmp_path):
+    client = TestClient(create_ui_app(data_dir=str(tmp_path)))
+    inspect = client.post("/api/network/bacnet/inspect", json={
+        "network_id": "lan1", "interface_id": "Ethernet",
+        "address": "192.0.2.50", "device_instance": 1001,
+    })
+    assert inspect.status_code == 503
+    assert "disabled in Python" in inspect.json()["detail"]
+
+    refresh = client.post("/api/engineering/devices/00000000-0000-4000-8000-000000000001/read-values")
+    assert refresh.status_code == 503
+    assert "disabled in Python" in refresh.json()["detail"]
 
 
 def test_modbus_api_performs_single_read_only_request(monkeypatch, tmp_path):
@@ -64,7 +62,7 @@ def test_driver_catalog_api_exposes_runtime_integration_without_overstating_read
     assert len(drivers) == 17
     assert drivers["mbus"]["runtime_start_supported"] is False
     assert drivers["modbus-tcp"]["runtime_start_supported"] is True
-    assert drivers["bacnet-ip"]["runtime_start_supported"] is True
+    assert drivers["bacnet-ip"]["runtime_start_supported"] is False
     assert drivers["knxnet-ip"]["runtime_start_supported"] is True
     assert drivers["mqtt"]["runtime_start_supported"] is True
     assert drivers["s7comm"]["runtime_start_supported"] is False

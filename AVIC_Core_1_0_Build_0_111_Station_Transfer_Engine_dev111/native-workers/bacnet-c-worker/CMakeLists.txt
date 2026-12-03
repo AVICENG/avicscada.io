@@ -2,6 +2,11 @@ cmake_minimum_required(VERSION 3.20)
 project(avic_bacnet_c_worker VERSION 0.1.0 LANGUAGES C)
 include(CTest)
 
+# Reuse the single protocol-agnostic Worker Data Plane v1 SDK.
+# BACnet must not fork the frame codec or implement a private transport.
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1
+  ${CMAKE_CURRENT_BINARY_DIR}/worker-data-plane-v1)
+
 include(FetchContent)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -45,8 +50,19 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
-add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c)
-target_link_libraries(avic-bacnet-c-worker PRIVATE bacnet-stack ${JANSSON_TARGET})
+add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/telemetry_batch.c src/telemetry_publisher.c)
+target_link_libraries(avic-bacnet-c-worker PRIVATE
+  bacnet-stack
+  ${JANSSON_TARGET}
+  avic_worker_data_v1
+  avic_worker_retry)
+if(WIN32)
+  target_link_libraries(avic-bacnet-c-worker PRIVATE avic_worker_named_pipe_client)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_libraries(avic-bacnet-c-worker PRIVATE avic_worker_uds_client)
+else()
+  message(FATAL_ERROR "BACnet/IP Worker Data Plane v1 supports Linux and Windows only")
+endif()
 if(WIN32)
   target_link_libraries(avic-bacnet-c-worker PRIVATE Rpcrt4)
 else()
@@ -96,6 +112,50 @@ if(BUILD_TESTING)
       -fsanitize=address,undefined)
   endif()
   add_test(NAME bacnet-value-codec COMMAND avic-bacnet-value-codec-tests)
+
+  add_executable(avic-bacnet-telemetry-batch-tests
+    tests/test_telemetry_batch.c
+    src/telemetry_batch.c)
+  target_link_libraries(avic-bacnet-telemetry-batch-tests PRIVATE ${JANSSON_TARGET})
+  target_include_directories(avic-bacnet-telemetry-batch-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  if(MSVC)
+    target_compile_options(avic-bacnet-telemetry-batch-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-telemetry-batch-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-telemetry-batch-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-telemetry-batch-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-telemetry-batch COMMAND avic-bacnet-telemetry-batch-tests)
+
+  add_executable(avic-bacnet-telemetry-publisher-tests
+    tests/test_telemetry_publisher.c
+    src/telemetry_publisher.c
+    src/telemetry_batch.c)
+  target_include_directories(avic-bacnet-telemetry-publisher-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1/transport)
+  if(WIN32)
+    target_link_libraries(avic-bacnet-telemetry-publisher-tests PRIVATE
+      ${JANSSON_TARGET} avic_worker_named_pipe_client)
+    if(MSVC)
+      target_compile_options(avic-bacnet-telemetry-publisher-tests PRIVATE /W4 /WX)
+    else()
+      target_compile_options(avic-bacnet-telemetry-publisher-tests PRIVATE
+        -Wall -Wextra -Wpedantic -Werror)
+    endif()
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(avic-bacnet-telemetry-publisher-tests PRIVATE
+      ${JANSSON_TARGET} avic_worker_uds_client)
+    target_compile_options(avic-bacnet-telemetry-publisher-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-telemetry-publisher COMMAND avic-bacnet-telemetry-publisher-tests)
 endif()
 
 install(TARGETS avic-bacnet-c-worker RUNTIME DESTINATION bin)

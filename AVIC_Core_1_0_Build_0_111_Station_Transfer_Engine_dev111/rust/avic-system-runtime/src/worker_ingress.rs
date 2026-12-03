@@ -9,6 +9,7 @@
 use crate::control_sync::{BindingSnapshot, BindingState, ProcessIdentity};
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::station_runtime::{PointPublishError, PointValue, StationRuntime};
+use std::collections::BTreeSet;
 use std::collections::{BTreeMap, VecDeque};
 
 const ENVELOPE_OVERHEAD_BYTES: usize = 96;
@@ -158,6 +159,9 @@ pub enum WorkerIngressError {
     LaneFull,
     GlobalBudgetFull,
     InvalidSessionBinding,
+    InvalidPointAllowlist,
+    MissingPointAllowlist,
+    PointNotAllowed(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -207,6 +211,7 @@ struct Queued {
 struct WorkerLane {
     source_id: String,
     protocol: DriverProtocol,
+    allowed_point_ids: Option<BTreeSet<String>>,
     queue: VecDeque<Queued>,
     stats: WorkerLaneStats,
 }
@@ -242,9 +247,41 @@ impl WorkerIngressHub {
         approval: DriverAdmissionApproval,
         source_id: impl Into<String>,
     ) -> Result<(), WorkerIngressError> {
+        self.register_worker_inner(approval, source_id.into(), None)
+    }
+
+    /// Register a Worker with the exact point IDs compiled from its active
+    /// Station Artifact. Production trusted ingress requires this allowlist;
+    /// a Worker cannot grant itself additional point publication rights.
+    pub fn register_worker_with_point_allowlist(
+        &mut self,
+        approval: DriverAdmissionApproval,
+        source_id: impl Into<String>,
+        allowed_point_ids: impl IntoIterator<Item = String>,
+    ) -> Result<(), WorkerIngressError> {
+        let mut allowlist = BTreeSet::new();
+        for point_id in allowed_point_ids {
+            if !valid_point_id(&point_id) || !allowlist.insert(point_id) {
+                return Err(WorkerIngressError::InvalidPointAllowlist);
+            }
+            if allowlist.len() > 4_096 {
+                return Err(WorkerIngressError::InvalidPointAllowlist);
+            }
+        }
+        if allowlist.is_empty() {
+            return Err(WorkerIngressError::InvalidPointAllowlist);
+        }
+        self.register_worker_inner(approval, source_id.into(), Some(allowlist))
+    }
+
+    fn register_worker_inner(
+        &mut self,
+        approval: DriverAdmissionApproval,
+        source_id: String,
+        allowed_point_ids: Option<BTreeSet<String>>,
+    ) -> Result<(), WorkerIngressError> {
         let worker_id = approval.worker_id().to_owned();
         let protocol = approval.protocol().clone();
-        let source_id = source_id.into();
         if !valid_id(&worker_id) {
             return Err(WorkerIngressError::InvalidWorkerId);
         }
@@ -262,10 +299,32 @@ impl WorkerIngressHub {
             WorkerLane {
                 source_id,
                 protocol,
+                allowed_point_ids,
                 queue: VecDeque::new(),
                 stats: WorkerLaneStats::default(),
             },
         );
+        Ok(())
+    }
+
+    fn validate_point_allowlist(
+        &self,
+        worker_id: &str,
+        items: &[WorkerPoint],
+    ) -> Result<(), WorkerIngressError> {
+        let lane = self
+            .lanes
+            .get(worker_id)
+            .ok_or_else(|| WorkerIngressError::UnknownWorker(worker_id.to_owned()))?;
+        let allowed = lane
+            .allowed_point_ids
+            .as_ref()
+            .ok_or(WorkerIngressError::MissingPointAllowlist)?;
+        for item in items {
+            if !allowed.contains(&item.point_id) {
+                return Err(WorkerIngressError::PointNotAllowed(item.point_id.clone()));
+            }
+        }
         Ok(())
     }
 
@@ -298,6 +357,7 @@ impl WorkerIngressHub {
         if !valid_id(&session_id) || epoch == 0 {
             return Err(WorkerIngressError::InvalidSessionBinding);
         }
+        self.validate_point_allowlist(worker_id, &items)?;
         self.enqueue_batch_with_binding(
             worker_id,
             items,
@@ -320,6 +380,7 @@ impl WorkerIngressHub {
         {
             return Err(WorkerIngressError::InvalidSessionBinding);
         }
+        self.validate_point_allowlist(binding.worker_id(), &items)?;
         self.enqueue_batch_with_binding(
             binding.worker_id(),
             items,
@@ -368,7 +429,7 @@ impl WorkerIngressHub {
         let mut prepared = Vec::with_capacity(batch_count);
         let mut batch_bytes = 0usize;
         for item in items {
-            if !valid_id(&item.point_id) {
+            if !valid_point_id(&item.point_id) {
                 return Err(WorkerIngressError::InvalidPointId);
             }
             if item.point.source_id != source_id {
@@ -563,6 +624,10 @@ impl WorkerIngressHub {
 
 fn valid_id(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 128
+}
+
+fn valid_point_id(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
 }
 
 #[cfg(test)]
@@ -817,7 +882,12 @@ mod tests {
     #[test]
     fn station_issued_opaque_binding_controls_trusted_batch_admission() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
-        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        hub.register_worker_with_point_allowlist(
+            approval("bacnet"),
+            "bacnet",
+            vec!["ahu.supply_temp".to_owned(), "ahu.return_temp".to_owned()],
+        )
+        .unwrap();
         let mut runtime = StationRuntime::new("site-a", 42).unwrap();
         runtime.start().unwrap();
         activate_test_binding(&mut runtime);
@@ -856,6 +926,40 @@ mod tests {
             Err(WorkerIngressError::InvalidSessionBinding)
         );
         assert_eq!(hub.stats().queued_items, 0);
+
+        let unauthorized_point = vec![WorkerPoint {
+            point_id: "ahu.exhaust_temp".into(),
+            point: point("bacnet", 42, 2),
+        }];
+        assert_eq!(
+            hub.enqueue_trusted_batch(&binding, unauthorized_point),
+            Err(WorkerIngressError::PointNotAllowed(
+                "ahu.exhaust_temp".into()
+            ))
+        );
+        assert_eq!(hub.stats().queued_items, 0);
+    }
+
+    #[test]
+    fn trusted_ingress_without_artifact_allowlist_is_rejected() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+        let binding = runtime
+            .active_worker_ingress_binding("bacnet", 101)
+            .unwrap();
+        assert_eq!(
+            hub.enqueue_trusted_batch(
+                &binding,
+                vec![WorkerPoint {
+                    point_id: "ahu.supply_temp".into(),
+                    point: point("bacnet", 42, 1),
+                }],
+            ),
+            Err(WorkerIngressError::MissingPointAllowlist)
+        );
     }
 
     #[test]
@@ -880,7 +984,12 @@ mod tests {
     #[test]
     fn bound_telemetry_is_published_only_for_active_matching_session() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
-        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        hub.register_worker_with_point_allowlist(
+            approval("bacnet"),
+            "bacnet",
+            vec!["ahu.supply_temp".to_owned()],
+        )
+        .unwrap();
         let mut runtime = StationRuntime::new("site-a", 42).unwrap();
         runtime.start().unwrap();
         activate_test_binding(&mut runtime);
@@ -911,7 +1020,12 @@ mod tests {
     #[test]
     fn bound_telemetry_is_rejected_after_lease_expiry() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
-        hub.register_worker(approval("bacnet"), "bacnet").unwrap();
+        hub.register_worker_with_point_allowlist(
+            approval("bacnet"),
+            "bacnet",
+            vec!["ahu.supply_temp".to_owned()],
+        )
+        .unwrap();
         let mut runtime = StationRuntime::new("site-a", 42).unwrap();
         runtime.start().unwrap();
         activate_test_binding(&mut runtime);

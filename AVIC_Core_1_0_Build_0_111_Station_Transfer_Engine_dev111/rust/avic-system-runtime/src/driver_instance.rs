@@ -5,7 +5,7 @@
 //! hardware resources. Those actions remain Host/Supervisor responsibilities.
 
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub const MAX_DRIVER_INSTANCE_CONFIG_BYTES: usize = 256 * 1024;
 pub const MAX_DRIVER_INSTANCE_CONFIG_DEPTH: usize = 16;

@@ -321,6 +321,38 @@ impl HostInstanceTable {
         })
     }
 
+    /// Attach a Station Runtime-issued Data Plane descriptor while the
+    /// instance is still Prepared. This is a Host-owned, single-threaded
+    /// mutation: active or quarantined Workers can never have their endpoint,
+    /// peer identity, or Station Generation rewritten in place.
+    pub fn attach_data_plane_provisioning(
+        &mut self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+        descriptor: serde_json::Value,
+        point_bindings: serde_json::Value,
+    ) -> Result<Vec<String>, InstanceTableError> {
+        let key = InstanceKey {
+            installation_id: installation_id.to_owned(),
+            project_id: project_id.to_owned(),
+            station_id: station_id.to_owned(),
+            driver_instance_id: driver_instance_id.to_owned(),
+        };
+        let record = self
+            .current
+            .get_mut(&key)
+            .ok_or(InstanceTableError::UnknownInstance)?;
+        if record.state != HostInstanceState::Prepared {
+            return Err(InstanceTableError::InvalidStateTransition);
+        }
+        record
+            .prepared
+            .inject_data_plane_provisioning(descriptor, point_bindings)
+            .map_err(|_| InstanceTableError::DescriptorEncoding)
+    }
+
     pub fn get(
         &self,
         installation_id: &str,
@@ -485,7 +517,7 @@ mod tests {
             driver_instance_id: "instance-a".into(),
             generation,
             config_schema_version: 1,
-            config: serde_json::json!({"endpoint": endpoint}),
+            config: serde_json::json!({"protocol":"modbus-tcp","host":endpoint,"port":502,"unit_id":1,"timeout":2.0}),
         }
     }
 
@@ -518,7 +550,9 @@ mod tests {
                         .collect::<BTreeSet<_>>(),
                 },
                 args: Vec::new(),
-                initial_config: Some(serde_json::json!({"endpoint":"127.0.0.1:502"})),
+                initial_config: Some(
+                    serde_json::json!({"protocol":"modbus-tcp","host":"127.0.0.1","port":502,"unit_id":1,"timeout":2.0}),
+                ),
                 restart: RestartPolicy {
                     max_restarts: 1,
                     initial_backoff: Duration::from_millis(10),
@@ -531,7 +565,7 @@ mod tests {
     #[test]
     fn exact_replay_is_idempotent_but_changed_same_generation_conflicts() {
         let mut table = HostInstanceTable::new();
-        let first = descriptor(7, "127.0.0.1:502");
+        let first = descriptor(7, "127.0.0.1");
         let digest = descriptor_digest(&first).unwrap();
         let result = table.insert_prepared(prepared(7), digest).unwrap();
         assert_eq!(result.disposition, RegistrationDisposition::Registered);
@@ -540,7 +574,7 @@ mod tests {
             replay.disposition,
             RegistrationDisposition::IdempotentReplay
         );
-        let changed = descriptor_digest(&descriptor(7, "10.0.0.5:502")).unwrap();
+        let changed = descriptor_digest(&descriptor(7, "10.0.0.5")).unwrap();
         assert_eq!(
             table.insert_prepared(prepared(7), changed),
             Err(InstanceTableError::SameGenerationConflict)
@@ -550,16 +584,16 @@ mod tests {
     #[test]
     fn stale_generation_is_rejected_and_higher_generation_requires_stopped() {
         let mut table = HostInstanceTable::new();
-        let seven = descriptor(7, "127.0.0.1:502");
+        let seven = descriptor(7, "127.0.0.1");
         table
             .insert_prepared(prepared(7), descriptor_digest(&seven).unwrap())
             .unwrap();
-        let six = descriptor(6, "127.0.0.1:502");
+        let six = descriptor(6, "127.0.0.1");
         assert_eq!(
             table.insert_prepared(prepared(6), descriptor_digest(&six).unwrap()),
             Err(InstanceTableError::StaleGeneration)
         );
-        let eight = descriptor(8, "127.0.0.1:502");
+        let eight = descriptor(8, "127.0.0.1");
         assert_eq!(
             table.insert_prepared(prepared(8), descriptor_digest(&eight).unwrap()),
             Err(InstanceTableError::PreviousGenerationNotStopped)
@@ -580,9 +614,82 @@ mod tests {
     }
 
     #[test]
+    fn data_plane_descriptor_can_only_be_attached_once_while_prepared() {
+        let mut table = HostInstanceTable::new();
+        let descriptor = descriptor(7, "127.0.0.1");
+        table
+            .insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap())
+            .unwrap();
+
+        let worker_id = "worker-7";
+        let data_plane = serde_json::json!({
+            "endpoint": "/run/avic/station/worker.sock",
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": worker_id,
+            "generation": 42,
+        });
+        let point_bindings = serde_json::json!([{
+            "unit_id": 1,
+            "function": 3,
+            "address": 100,
+            "point_id": "ahu.supply_temp"
+        }]);
+        let point_ids = table
+            .attach_data_plane_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                data_plane.clone(),
+                point_bindings.clone(),
+            )
+            .unwrap();
+        assert_eq!(point_ids, vec!["ahu.supply_temp"]);
+        let prepared = &table
+            .get("install-a", "project-a", "station-a", "instance-a")
+            .unwrap()
+            .prepared;
+        assert_eq!(
+            prepared.spec.initial_config.as_ref().unwrap()["data_plane"]["generation"],
+            42
+        );
+        assert_eq!(
+            table.attach_data_plane_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                data_plane.clone(),
+                point_bindings.clone(),
+            ),
+            Err(InstanceTableError::DescriptorEncoding),
+            "a descriptor cannot be replaced or attached twice"
+        );
+        table
+            .mark_active("install-a", "project-a", "station-a", "instance-a")
+            .unwrap();
+        assert_eq!(
+            table.attach_data_plane_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                data_plane,
+                point_bindings,
+            ),
+            Err(InstanceTableError::InvalidStateTransition),
+            "an active Worker cannot have its Data Plane authority rewritten"
+        );
+    }
+
+    #[test]
     fn project_id_is_part_of_instance_identity_and_generation_scope() {
         let mut table = HostInstanceTable::new();
-        let project_a = descriptor(7, "127.0.0.1:502");
+        let project_a = descriptor(7, "127.0.0.1");
         let digest_a = descriptor_digest(&project_a).unwrap();
         let mut worker_a = prepared(7);
         worker_a.spec.expected_scope.project_id = "project-a".into();
@@ -647,7 +754,7 @@ mod tests {
             "avic-host-generation-table-{}-{nonce}.log",
             std::process::id()
         ));
-        let descriptor = descriptor(12, "127.0.0.1:502");
+        let descriptor = descriptor(12, "127.0.0.1");
         let digest = descriptor_digest(&descriptor).unwrap();
         let key = LedgerInstanceKey {
             installation_id: "install-a".into(),
@@ -717,7 +824,7 @@ mod tests {
     #[test]
     fn unregister_retains_generation_tombstone_and_quarantine_cannot_be_removed() {
         let mut table = HostInstanceTable::new();
-        let seven = descriptor(7, "127.0.0.1:502");
+        let seven = descriptor(7, "127.0.0.1");
         table
             .insert_prepared(prepared(7), descriptor_digest(&seven).unwrap())
             .unwrap();
