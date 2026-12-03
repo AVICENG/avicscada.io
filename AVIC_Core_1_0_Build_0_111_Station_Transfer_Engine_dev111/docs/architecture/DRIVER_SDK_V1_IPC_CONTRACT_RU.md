@@ -198,3 +198,19 @@ RBAC, лицензия, staged publish, audit и разрешения на уп�
 Supervisor предоставляет `drain_events(max_items)` и `next_event(timeout_seconds)` с ограниченным timeout 0..30 секунд. Очередь bounded (256). Drop-newest допускается только для явно заменяемых sample/telemetry; критические discovery/fault/lifecycle events при переполнении приводят к fail-closed.
 
 Эта очередь не является Point Runtime интеграцией: consumer обязан валидировать schema, binding, identity/generation, timestamp и quality, а затем передавать значения через общий Point Runtime publish path.
+
+## DEV454 — Supervisor-owned serial handle handoff
+
+Для Modbus RTU и BACnet MS/TP serial endpoint открывает только Rust Supervisor через `SerialLease`. Путь устройства не является полномочием Worker и не передаётся ему для повторного открытия.
+
+**OS handoff contract:**
+- Linux/Unix: Supervisor передаёт уже открытый descriptor как FD `198`; переменная `AVIC_WORKER_SERIAL_FD=198`.
+- Windows: Supervisor создаёт duplicate COM HANDLE и включает его в точный `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`; переменная `AVIC_WORKER_SERIAL_HANDLE` содержит десятичное значение handle в дочернем процессе.
+- В обоих случаях это тот же kernel file/device object, который удерживает Supervisor lease. Worker не вызывает повторно `open()`, `CreateFile()`, `modbus_new_rtu()` или `modbus_connect()` по COM/tty path.
+- Worker валидирует наличие и тип handle до READY; отсутствие, некорректный handle или неподдерживаемая serial конфигурация означают fail-closed.
+- После принятия handle Worker отключает его дальнейшее наследование: Unix устанавливает `FD_CLOEXEC`; Windows снимает `HANDLE_FLAG_INHERIT`. Worker не передаёт serial authority дочерним процессам.
+- Worker настраивает baud/data/parity/stop bits и protocol-specific direction control на переданном handle; повторное открытие endpoint запрещено.
+- На STOP Worker завершает незаконченные операции, закрывает только свою копию handle, затем выдаёт ровно один correlated STOP v1 ACK и ждёт EOF. ACK не освобождает Supervisor lease.
+- Supervisor удерживает исходный lease до EOF, подтверждённого process reap и успешного завершения I/O threads. Любой timeout, invalid ACK, failed reap или quarantine сохраняет lease.
+
+**Статус:** Rust Supervisor имеет Unix FD mapping и Windows exact handle allowlist foundations; Linux PTY и Windows shared-file-object regression tests добавлены, но exact-head CI ещё не подтверждён. C Worker adoption, line configuration, RTS/DE/RE timing, физический RS-485/COM acceptance и Station Runtime ingress остаются отдельными незакрытыми gates.
