@@ -169,7 +169,7 @@ int avic_mstp_serial_open(avic_mstp_serial *serial, int baud_rate,
     serial->baud_rate = baud_rate;
     serial->rts_mode = rts;
     serial->configured = 1;
-    if (rts == RTS_ACTIVE_LOW && !avic_mstp_serial_set_tx(serial, 0)) {
+    if (rts != RTS_NONE && !avic_mstp_serial_set_tx(serial, 0)) {
         avic_mstp_serial_close(serial);
         return 0;
     }
