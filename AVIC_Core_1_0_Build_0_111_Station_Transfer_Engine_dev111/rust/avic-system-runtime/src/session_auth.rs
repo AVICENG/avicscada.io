@@ -115,6 +115,15 @@ pub struct VerifiedSession {
 }
 
 impl VerifiedSession {
+    #[cfg(test)]
+    pub(crate) fn for_test(context: SessionContext) -> Self {
+        Self {
+            key_id: "test-key".to_owned(),
+            context,
+            transcript_sha256: [0x5a; 32],
+        }
+    }
+
     pub fn key_id(&self) -> &str {
         &self.key_id
     }
