@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <jansson.h>
 #include <modbus.h>
+#include "modbus_rtu_handle.h"
 #include <stdint.h>
 #include <limits.h>
 #include <errno.h>
@@ -52,6 +53,7 @@ typedef struct {
     size_t unit_id_count;
     int baud_rate, data_bits, stop_bits;
     modbus_t *modbus;
+    avic_rtu_handle_t serial;
 } worker_t;
 
 static int read_exact(FILE *stream, uint8_t *buffer, size_t length) {
@@ -241,6 +243,7 @@ static int contains_secret_key(json_t *value) {
 
 static void close_modbus(worker_t *w) {
     if (w->modbus) { modbus_close(w->modbus); modbus_free(w->modbus); w->modbus = NULL; }
+    avic_rtu_handle_close(&w->serial);
 }
 #ifdef _WIN32
 static int ascii_prefix_equal(const char *value, const char *prefix) {
@@ -315,42 +318,26 @@ static int windows_com_port_normalizer_self_test(void) {
 #endif
 
 static int connect_modbus(worker_t *w) {
-    if (w->modbus) return 1;
-    if (strcmp(w->protocol, "modbus-tcp") == 0) {
-        w->modbus = modbus_new_tcp(w->host, w->port);
-    } else if (strcmp(w->protocol, "modbus-rtu") == 0) {
-        const char *port_name = w->serial_port;
-#ifdef _WIN32
-        char device[sizeof(w->serial_port) + 16];
-        port_name = normalize_windows_com_port(port_name, device, sizeof(device));
-#endif
-        w->modbus = modbus_new_rtu(port_name, w->baud_rate, w->parity,
-                                   w->data_bits, w->stop_bits);
-    } else {
-        return 0;
+    if (strcmp(w->protocol, "modbus-rtu") == 0) {
+        if (w->serial.configured) return 1;
+        return avic_rtu_handle_open(&w->serial, w->baud_rate, w->parity,
+                                    w->data_bits, w->stop_bits, w->timeout_ms,
+                                    w->rts_mode);
     }
+    if (w->modbus) return 1;
+    if (strcmp(w->protocol, "modbus-tcp") != 0) return 0;
+    w->modbus = modbus_new_tcp(w->host, w->port);
     if (!w->modbus) return 0;
-    /* Optional wire-level diagnostics are stderr-only; IPC stdout stays framed. */
     const char *debug_enabled = getenv("AVIC_C_MODBUS_DEBUG");
     if (debug_enabled && strcmp(debug_enabled, "1") == 0)
         modbus_set_debug(w->modbus, 1);
     uint32_t sec = (uint32_t)(w->timeout_ms / 1000);
     uint32_t usec = (uint32_t)(w->timeout_ms % 1000) * 1000u;
     if (modbus_set_slave(w->modbus, w->unit_id) == -1
-        || modbus_set_response_timeout(w->modbus, sec, usec) == -1) {
-        close_modbus(w); return 0;
-    }
-    if (modbus_connect(w->modbus) == -1) {
-        close_modbus(w); return 0;
-    }
-    /* libmodbus applies RTS through the already-open serial descriptor. */
-    if (strcmp(w->protocol, "modbus-rtu") == 0
-        && strcmp(w->rts_mode, "none") != 0) {
-        int mode = strcmp(w->rts_mode, "up") == 0
-            ? MODBUS_RTU_RTS_UP : MODBUS_RTU_RTS_DOWN;
-        if (modbus_rtu_set_rts(w->modbus, mode) == -1) {
-            close_modbus(w); return 0;
-        }
+        || modbus_set_response_timeout(w->modbus, sec, usec) == -1
+        || modbus_connect(w->modbus) == -1) {
+        close_modbus(w);
+        return 0;
     }
     return 1;
 }
@@ -402,39 +389,61 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
         return error_payload("READ_OUT_OF_RANGE", "Modbus function/address/count out of range");
     if (!connect_modbus(w)) {
         close_modbus(w); *kind = "read_error";
-        return error_payload("CONNECTION_FAILED", "libmodbus connection failed");
-    }
-    if (modbus_set_slave(w->modbus, (int)unit) == -1) {
-        close_modbus(w); *kind = "read_error";
-        return error_payload("UNIT_ID_FAILED", "libmodbus could not select requested Unit ID");
+        return error_payload("CONNECTION_FAILED", "Supervisor-inherited serial handle or Modbus TCP connection failed");
     }
     json_t *values = json_array();
     int rc = -1;
-    if (function == 1 || function == 2) {
-        uint8_t *bits = (uint8_t *)calloc((size_t)count, 1);
-        if (bits) {
-            rc = function == 1 ? modbus_read_bits(w->modbus, (int)address, (int)count, bits)
-                               : modbus_read_input_bits(w->modbus, (int)address, (int)count, bits);
-            if (rc == count) for (int i = 0; i < rc; ++i)
-                json_array_append_new(values, json_boolean(bits[i] != 0));
-            free(bits);
+    char rtu_error[192] = {0};
+    if (strcmp(w->protocol, "modbus-rtu") == 0) {
+        uint8_t *bits = function <= 2 ? (uint8_t *)calloc((size_t)count, 1) : NULL;
+        uint16_t *regs = function >= 3 ? (uint16_t *)calloc((size_t)count, sizeof(uint16_t)) : NULL;
+        if ((function <= 2 && bits) || (function >= 3 && regs)) {
+            if (avic_rtu_read(&w->serial, (int)unit, (int)function, (int)address,
+                              (int)count, regs, bits, rtu_error, sizeof(rtu_error))) {
+                rc = (int)count;
+                if (function <= 2) {
+                    for (int i = 0; i < rc; ++i)
+                        json_array_append_new(values, json_boolean(bits[i] != 0));
+                } else {
+                    for (int i = 0; i < rc; ++i)
+                        json_array_append_new(values, json_integer(regs[i]));
+                }
+            }
         }
+        free(bits);
+        free(regs);
     } else {
-        uint16_t *regs = (uint16_t *)calloc((size_t)count, sizeof(uint16_t));
-        if (regs) {
-            rc = function == 3 ? modbus_read_registers(w->modbus, (int)address, (int)count, regs)
-                               : modbus_read_input_registers(w->modbus, (int)address, (int)count, regs);
-            if (rc == count) for (int i = 0; i < rc; ++i)
-                json_array_append_new(values, json_integer(regs[i]));
-            free(regs);
+        if (modbus_set_slave(w->modbus, (int)unit) == 0) {
+            if (function == 1 || function == 2) {
+                uint8_t *bits = (uint8_t *)calloc((size_t)count, 1);
+                if (bits) {
+                    rc = function == 1 ? modbus_read_bits(w->modbus, (int)address, (int)count, bits)
+                                       : modbus_read_input_bits(w->modbus, (int)address, (int)count, bits);
+                    if (rc == count) for (int i = 0; i < rc; ++i)
+                        json_array_append_new(values, json_boolean(bits[i] != 0));
+                    free(bits);
+                }
+            } else {
+                uint16_t *regs = (uint16_t *)calloc((size_t)count, sizeof(uint16_t));
+                if (regs) {
+                    rc = function == 3 ? modbus_read_registers(w->modbus, (int)address, (int)count, regs)
+                                       : modbus_read_input_registers(w->modbus, (int)address, (int)count, regs);
+                    if (rc == count) for (int i = 0; i < rc; ++i)
+                        json_array_append_new(values, json_integer(regs[i]));
+                    free(regs);
+                }
+            }
         }
     }
     if (rc != count) {
         int err = errno;
-        close_modbus(w);
+        if (strcmp(w->protocol, "modbus-tcp") == 0) close_modbus(w);
         json_decref(values);
         char message[256];
-        snprintf(message, sizeof(message), "libmodbus read failed (errno=%d)", err);
+        if (rtu_error[0])
+            snprintf(message, sizeof(message), "%s", rtu_error);
+        else
+            snprintf(message, sizeof(message), "Modbus read failed (errno=%d)", err);
         *kind = "read_error";
         return error_payload("MODBUS_READ_FAILED", message);
     }
@@ -618,7 +627,10 @@ configure_done:
         ;
     } else if (strcmp(kind, "start") == 0) {
         if (!w->configured) response_payload = error_payload("CONFIGURE_REQUIRED", "Configure worker first");
-        else { w->started = 1; response_kind = "status";
+        else if (strcmp(w->protocol, "modbus-rtu") == 0 && !connect_modbus(w)) {
+            response_payload = error_payload("SERIAL_HANDLE_REQUIRED",
+                "RTU Worker requires the Supervisor-inherited serial FD/HANDLE; endpoint path opening is forbidden");
+        } else { w->started = 1; response_kind = "status";
                response_payload = json_pack("{s:s,s:b}", "state", "RUNNING", "write_supported", 0); }
     } else if (strcmp(kind, "read") == 0) {
         if (!w->started) response_payload = error_payload("DRIVER_NOT_RUNNING", "Worker is not running");
