@@ -160,6 +160,17 @@ static int valid_uuid(const char *s) {
         else if(!((s[i]>='0'&&s[i]<='9')||(s[i]>='a'&&s[i]<='f')||(s[i]>='A'&&s[i]<='F'))) return 0;
     } return 1;
 }
+static int valid_stop_payload(json_t *payload, const char **attempt_id) {
+    json_t *version;
+    const char *attempt;
+    if (!json_is_object(payload) || json_object_size(payload) != 2u) return 0;
+    version = json_object_get(payload, "stop_version");
+    attempt = js(payload, "lifecycle_attempt_id");
+    if (!json_is_integer(version) || json_integer_value(version) != 1
+        || !valid_uuid(attempt)) return 0;
+    *attempt_id = attempt;
+    return 1;
+}
 static int contains_secret_key(json_t *v) {
     if (json_is_object(v)) {
         const char *k; json_t *child;
@@ -509,7 +520,15 @@ static int process(worker_t *w,json_t *r,int *quit) {
             }
         }
     } else if(!strcmp(kind,"stop")) {
-        w->started=0;close_client(w);reply="status";out=json_pack("{s:s,s:b}","state","STOPPED","write_supported",0);
+        const char *attempt_id = NULL;
+        if (!valid_stop_payload(p, &attempt_id)) {
+            out=err_payload("INVALID_STOP","STOP v1 requires exactly stop_version=1 and a UUID lifecycle_attempt_id");
+        } else {
+            w->started=0;
+            close_client(w);
+            *quit=2;
+            return 2;
+        }
     } else if(!strcmp(kind,"get_status")) {
         reply="status";out=json_pack("{s:s,s:b,s:b,s:b}","state",w->started?"RUNNING":"STOPPED","configured",w->configured,"connected",get_connected(w),"write_supported",0);
     } else if(!strcmp(kind,"shutdown")) {
@@ -538,7 +557,30 @@ int main(void) {
         json_t *r=NULL;int status=read_frame(&r);
         if (status == 0) { break; }
         if (status < 0) { fprintf(stderr,"MQTT C Worker: invalid IPC frame\n"); exit_code=2; break; }
-        int quit=0,ok=process(&w,r,&quit);json_decref(r);
+        int quit=0,ok=process(&w,r,&quit);
+        if(ok==2 && quit==2) {
+            const char *attempt_id=js(json_object_get(r,"payload"),"lifecycle_attempt_id");
+            pthread_mutex_lock(&w.queue_lock);
+            w.stopping=1;
+            pthread_cond_broadcast(&w.queue_cond);
+            pthread_mutex_unlock(&w.queue_lock);
+#ifdef _WIN32
+            if(w.writer_started) { WaitForSingleObject(w.writer_thread,INFINITE); CloseHandle(w.writer_thread); w.writer_started=0; }
+#else
+            if(w.writer_started) { pthread_join(w.writer_thread,NULL); w.writer_started=0; }
+#endif
+            if(!attempt_id || !send_response(&w,r,"stop_ack",json_pack("{s:i,s:s}","stop_version",1,"lifecycle_attempt_id",attempt_id))) {
+                fprintf(stderr,"MQTT C Worker: failed to send STOP v1 acknowledgement\n");
+                exit_code=4;
+            }
+            json_decref(r);
+            if(exit_code==0 && fgetc(stdin)!=EOF) {
+                fprintf(stderr,"MQTT C Worker: trailing IPC data after STOP v1 acknowledgement\n");
+                exit_code=2;
+            }
+            break;
+        }
+        json_decref(r);
         if(!ok){fprintf(stderr,"MQTT C Worker: rejected IPC command or failed response\n");exit_code=4;break;}
         if(quit)break;
     }
