@@ -750,13 +750,39 @@ fn run_owner(
                 let _ = response.send(result);
             }
             Command::RevokeBinding { session_id, response } => {
-                let result = runtime.control_bindings_mut().revoke(&session_id).map_err(StationDataPlaneError::Binding);
+                // Revoke is deliberately idempotent for rollback after an
+                // ambiguous PrepareBinding timeout. Since this command is
+                // serialized by the Runtime owner, an absent session means
+                // Prepare was not applied (or has already been fully removed).
+                let result = match runtime.control_bindings_mut().snapshot(&session_id) {
+                    None => Ok(()),
+                    Some(snapshot) if matches!(
+                        snapshot.state,
+                        crate::control_sync::BindingState::Revoking
+                            | crate::control_sync::BindingState::Revoked
+                    ) => Ok(()),
+                    Some(_) => runtime.control_bindings_mut()
+                        .revoke(&session_id)
+                        .map_err(StationDataPlaneError::Binding),
+                };
                 let _ = response.send(result);
             }
             Command::ConfirmProcessReaped { session_id, process_identity, response } => {
-                let result = runtime.control_bindings_mut()
-                    .confirm_process_reaped(&session_id, &process_identity)
-                    .map_err(StationDataPlaneError::Binding);
+                // A repeated confirmation is safe only for the same measured
+                // process identity. Never turn a mismatched PID/start token into
+                // successful cleanup evidence.
+                let result = match runtime.control_bindings_mut().snapshot(&session_id) {
+                    None => Ok(()),
+                    Some(snapshot)
+                        if snapshot.state == crate::control_sync::BindingState::Revoked
+                            && snapshot.process_identity.as_ref() == Some(&process_identity) =>
+                    {
+                        Ok(())
+                    }
+                    Some(_) => runtime.control_bindings_mut()
+                        .confirm_process_reaped(&session_id, &process_identity)
+                        .map_err(StationDataPlaneError::Binding),
+                };
                 let _ = response.send(result);
             }
             Command::GetActiveBinding { worker_id, response } => {
