@@ -346,24 +346,19 @@ fn deferred_worker_can_withhold_ready_and_still_complete_stop_v1_reap() {
     let mut supervisor = WorkerSupervisor::new();
     let started = supervisor.start_deferred(spec).expect("deferred spawn");
     assert_eq!(started.state, WorkerState::Starting);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
+    let observation_deadline = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < observation_deadline {
         supervisor.watchdog_tick();
-        let status = supervisor.status(worker_id).expect("worker status");
-        assert_ne!(status.state, WorkerState::Running, "silent Worker must never reach RUNNING");
-        assert_ne!(status.state, WorkerState::Quarantined, "silent Worker must remain alive until STOP");
-        assert!(Instant::now() < deadline, "silent Worker exited before STOP");
-        if status.state == WorkerState::Starting {
-            // Give the child time to consume INITIALIZE and demonstrate that
-            // it does not produce READY. Repeated observation is intentional.
-            thread::sleep(Duration::from_millis(10));
-            if Instant::now() + Duration::from_millis(100) >= deadline {
-                break;
-            }
-        }
-        if Instant::now() + Duration::from_millis(100) >= deadline {
-            break;
-        }
+        assert_eq!(
+            supervisor.lifecycle_state(worker_id).unwrap(),
+            avic_system_runtime::WorkerLifecycleState::Starting,
+            "silent Worker must not publish authenticated READY"
+        );
+        assert!(
+            supervisor.ready_process_identity(worker_id).is_err(),
+            "READY process identity must not be available before READY"
+        );
+        thread::sleep(Duration::from_millis(10));
     }
 
     let stopped = supervisor.stop(worker_id).expect("STOP v1 and OS reap");
