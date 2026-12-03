@@ -1520,8 +1520,13 @@ jobs:
                   missing_runtime_source.append(f"{source_path}: file missing")
                   continue
               source_text = source_path.read_text(encoding="utf-8", errors="replace")
+              # Rust formatting may split a method call across lines. Compare
+              # whitespace-normalized source and markers so the gate checks
+              # semantics without depending on rustfmt's line wrapping.
+              normalized_source_text = re.sub(r"\\s+", " ", source_text)
               for token in required_tokens:
-                  if token not in source_text:
+                  normalized_token = re.sub(r"\\s+", " ", token)
+                  if normalized_token not in normalized_source_text:
                       missing_runtime_source.append(f"{source_path}: missing {token}")
 
           # Production UDS/Named Pipe paths must be bound to a current Station
