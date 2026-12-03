@@ -818,6 +818,74 @@ impl WorkerUdsEndpointManager {
             .collect()
     }
 
+    /// Initial arm: only an untouched Disarmed registration can be armed.
+    /// The binding is minted by Station Runtime only after READY and ACTIVE lease.
+    pub fn arm(
+        &mut self,
+        worker_id: &str,
+        binding: &TrustedWorkerIngressBinding,
+    ) -> Result<WorkerUdsReconcileOutcome, WorkerUdsError> {
+        if !matches!(
+            self.arm_states.get(worker_id),
+            Some(EndpointArmState::Disarmed { last_binding: None })
+        ) {
+            return Err(WorkerUdsError::EndpointArm(EndpointArmError::RequiresExplicitRearm));
+        }
+        if !crate::process_host::verify_process_identity(binding.process_identity()).unwrap_or(false) {
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        self.reconcile_active(worker_id, binding)
+    }
+
+    /// Restart arm: requires a different session/process and a strictly newer epoch.
+    pub fn rearm_for_new_session(
+        &mut self,
+        worker_id: &str,
+        binding: &TrustedWorkerIngressBinding,
+    ) -> Result<WorkerUdsReconcileOutcome, WorkerUdsError> {
+        if !matches!(
+            self.arm_states.get(worker_id),
+            Some(EndpointArmState::Revoked(_))
+                | Some(EndpointArmState::Disarmed { last_binding: Some(_) })
+        ) {
+            return Err(WorkerUdsError::EndpointArm(EndpointArmError::RequiresExplicitRearm));
+        }
+        if !crate::process_host::verify_process_identity(binding.process_identity()).unwrap_or(false) {
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        self.reconcile_active(worker_id, binding)
+    }
+
+    /// Disarm closes the listener immediately but preserves the previous
+    /// identity; the same epoch cannot be armed again.
+    pub fn disarm(&mut self, worker_id: &str) -> bool {
+        let removed = self.endpoints.remove(worker_id).is_some();
+        if let Some(state) = self.arm_states.get_mut(worker_id) {
+            state.disarm();
+        }
+        removed
+    }
+
+    /// Revoke only the exact armed endpoint identity.
+    pub fn revoke(
+        &mut self,
+        worker_id: &str,
+        identity: &EndpointBindingIdentity,
+    ) -> Result<bool, WorkerUdsError> {
+        let state = self.arm_states.get_mut(worker_id).ok_or_else(|| {
+            WorkerUdsError::UnknownWorker(worker_id.to_owned())
+        })?;
+        match state {
+            EndpointArmState::Armed(current) if current == identity => {
+                let removed = self.endpoints.remove(worker_id).is_some();
+                state.revoke();
+                Ok(removed)
+            }
+            EndpointArmState::Revoked(current) if current == identity => Ok(false),
+            _ => Err(WorkerUdsError::BindingNotAdmitted),
+        }
+    }
+
     fn reconcile_active(
         &mut self,
         worker_id: &str,
@@ -845,7 +913,11 @@ impl WorkerUdsEndpointManager {
             state.revoke();
         }
         let previous_state = state.clone();
-        state.rearm_for_new_session(binding).map_err(WorkerUdsError::EndpointArm)?;
+        let arm_result = match state {
+            EndpointArmState::Disarmed { last_binding: None } => state.arm(binding),
+            _ => state.rearm_for_new_session(binding),
+        };
+        arm_result.map_err(WorkerUdsError::EndpointArm)?;
         let expected_peer = PeerIdentity {
             pid,
             uid: unsafe { libc::geteuid() },
