@@ -16,6 +16,7 @@ int main(void)
 {
     avic_mstp_serial serial;
     (void)_putenv_s("AVIC_WORKER_SERIAL_HANDLE", "");
+    assert(!avic_mstp_serial_open(&serial, 38400, "kernel_rs485"));
     assert(!avic_mstp_serial_open(&serial, 38400, "none"));
     assert(!serial.configured);
     puts("BACnet MS/TP inherited serial handle fail-closed test passed");
@@ -45,6 +46,8 @@ int main(void)
     assert(slave >= 0);
     assert(dup2(slave, 198) == 198);
     assert(setenv("AVIC_WORKER_SERIAL_FD", "198", 1) == 0);
+    assert(!avic_mstp_serial_open(&serial, 38400, "kernel_rs485"));
+    assert(!serial.configured);
 
     assert(avic_mstp_serial_open(&serial, 38400, "none"));
     assert(serial.configured);
