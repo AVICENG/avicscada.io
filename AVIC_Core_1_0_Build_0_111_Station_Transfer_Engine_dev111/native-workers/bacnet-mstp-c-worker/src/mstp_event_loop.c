@@ -154,7 +154,7 @@ avic_mstp_event_loop_status avic_mstp_event_loop_step(
         uint64_t bad_before;
 
         if (!monotonic_ms(&now)) return AVIC_MSTP_LOOP_CLOCK_FAILED;
-        remaining = elapsed_ms(started, now);
+        remaining = elapsed_ms(now, started);
         if (remaining >= wait_ms) break;
         remaining = wait_ms - remaining;
         read_timeout = remaining;
