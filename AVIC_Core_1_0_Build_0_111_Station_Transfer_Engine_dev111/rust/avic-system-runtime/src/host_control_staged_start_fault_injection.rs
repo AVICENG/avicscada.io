@@ -136,7 +136,10 @@ fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_s
     );
 
     let calls = calls.lock().unwrap();
-    assert_eq!(calls.prepare, 0, "Runtime PrepareBinding must not be reached");
+    assert_eq!(
+        calls.prepare, 0,
+        "Runtime PrepareBinding must not be reached"
+    );
     assert_eq!(calls.create, 0, "endpoint activation must not be reached");
     assert_eq!(calls.commit, 0, "no endpoint lease may be committed");
     assert_eq!(calls.cleanup, 0, "no endpoint lease may exist");
@@ -148,7 +151,10 @@ fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_s
     assert!(record.provisioned_manifest.is_some());
     assert!(record.active_session.is_none());
     assert!(!table.endpoint_descriptor_attached(INSTALL, PROJECT, STATION, INSTANCE));
-    assert_eq!(ledger.state(&ledger_key), Some(LedgerInstanceState::Prepared));
+    assert_eq!(
+        ledger.state(&ledger_key),
+        Some(LedgerInstanceState::Prepared)
+    );
 
     // Same live Host can retry from Prepared. A cold Host must fail closed:
     // opening the previous Host epoch's ledger fences Prepared to Quarantined.
@@ -161,7 +167,6 @@ fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_s
     drop(reopened);
     let _ = std::fs::remove_file(ledger_path);
 }
-
 
 struct Dev568HandshakeAuthority;
 
@@ -226,9 +231,7 @@ impl SessionHandshakeAuthority for Dev568HandshakeAuthority {
 /// Uses two real Host adapters over the same live owner: PrepareBinding gets
 /// a 2 ms reply deadline while rollback commands get 100 ms. The barrier holds
 /// the actual owner thread after authenticated READY and before Prepare applies.
-struct Dev568OwnerReleaseGuard(
-    Arc<Mutex<Option<std::sync::mpsc::SyncSender<()>>>>,
-);
+struct Dev568OwnerReleaseGuard(Arc<Mutex<Option<std::sync::mpsc::SyncSender<()>>>>);
 
 impl Drop for Dev568OwnerReleaseGuard {
     fn drop(&mut self) {
@@ -255,7 +258,10 @@ impl StationRuntimeControlClient for Dev568OwnerTimeoutClient {
         allowed_point_ids: Vec<String>,
     ) -> Result<(), &'static str> {
         StationRuntimeControlClient::register_worker_lane(
-            &self.normal, approval, source_id, allowed_point_ids,
+            &self.normal,
+            approval,
+            source_id,
+            allowed_point_ids,
         )
     }
 
@@ -327,7 +333,9 @@ impl StationRuntimeControlClient for Dev568OwnerTimeoutClient {
         process_identity: ProcessIdentity,
     ) -> Result<(), &'static str> {
         StationRuntimeControlClient::confirm_process_reaped(
-            &self.normal, session_id, process_identity,
+            &self.normal,
+            session_id,
+            process_identity,
         )
     }
 }
@@ -458,9 +466,7 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
     let ready_deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         supervisor.watchdog_tick();
-        if supervisor.lifecycle_state(&worker_id()).unwrap()
-            == crate::WorkerLifecycleState::Ready
-        {
+        if supervisor.lifecycle_state(&worker_id()).unwrap() == crate::WorkerLifecycleState::Ready {
             break;
         }
         assert!(
@@ -505,7 +511,10 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
     assert!(transaction.binding_prepare_attempted);
     assert!(transaction.binding_prepare_uncertain);
     assert_eq!(
-        table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
+        table
+            .get(INSTALL, PROJECT, STATION, INSTANCE)
+            .unwrap()
+            .state,
         if release_after_prepare_timeout {
             HostInstanceState::Prepared
         } else {
@@ -533,7 +542,10 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
         assert_eq!(endpoint_state.commit, 0);
         assert_eq!(endpoint_state.cleanup, 0);
         assert_eq!(endpoint_state.disarm, 0);
-        assert!(!endpoint_state.endpoint_armed, "HostPlatformEndpointAdapter must remain Disarmed");
+        assert!(
+            !endpoint_state.endpoint_armed,
+            "HostPlatformEndpointAdapter must remain Disarmed"
+        );
     }
 
     let recovery_adapter =
@@ -565,8 +577,7 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
         .expect("late prepared session must release only after exact OS reap confirmation");
     } else {
         assert!(
-            StationRuntimeControlClient::activate_binding(&recovery_adapter, &session_id)
-                .is_err(),
+            StationRuntimeControlClient::activate_binding(&recovery_adapter, &session_id).is_err(),
             "a fully compensated session must not be re-activated"
         );
     }
@@ -575,7 +586,10 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
         .unwrap()
         .is_none());
     assert_eq!(
-        table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
+        table
+            .get(INSTALL, PROJECT, STATION, INSTANCE)
+            .unwrap()
+            .state,
         if release_after_prepare_timeout {
             HostInstanceState::Prepared
         } else {
@@ -594,7 +608,6 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
     drop(reopened);
     let _ = std::fs::remove_file(ledger_path);
 }
-
 
 #[test]
 fn dev568_ambiguous_prepare_timeout_compensates_to_prepared_with_live_runtime_owner() {

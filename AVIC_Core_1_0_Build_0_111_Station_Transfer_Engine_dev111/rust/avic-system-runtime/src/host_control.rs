@@ -2782,9 +2782,13 @@ mod provisioning_fault_injection_tests {
                     executable_sha256,
                     ipc_contract_version: "1.0".into(),
                     capabilities: if configured_worker.is_some() {
-                        ["test.lifecycle".to_owned()].into_iter().collect::<BTreeSet<_>>()
+                        ["test.lifecycle".to_owned()]
+                            .into_iter()
+                            .collect::<BTreeSet<_>>()
                     } else {
-                        ["telemetry".to_owned()].into_iter().collect::<BTreeSet<_>>()
+                        ["telemetry".to_owned()]
+                            .into_iter()
+                            .collect::<BTreeSet<_>>()
                     },
                 },
                 args: if configured_worker.is_some() {
@@ -3532,7 +3536,6 @@ mod provisioning_fault_injection_tests {
         let _ = std::fs::remove_file(path);
     }
 
-
     #[derive(Clone, Default)]
     struct RuntimeRollbackTrace(Arc<Mutex<Vec<&'static str>>>);
 
@@ -3558,7 +3561,8 @@ mod provisioning_fault_injection_tests {
             source_id: &str,
             allowed_point_ids: Vec<String>,
         ) -> Result<(), &'static str> {
-            self.inner.register_worker_lane(approval, source_id, allowed_point_ids)
+            self.inner
+                .register_worker_lane(approval, source_id, allowed_point_ids)
         }
         fn unregister_worker_lane(&self, worker_id: &str) -> Result<(), &'static str> {
             self.inner.unregister_worker_lane(worker_id)
@@ -3600,14 +3604,13 @@ mod provisioning_fault_injection_tests {
             process_identity: ProcessIdentity,
         ) -> Result<(), &'static str> {
             self.trace.push("B2:confirm_process_reaped");
-            self.inner.confirm_process_reaped(session_id, process_identity)
+            self.inner
+                .confirm_process_reaped(session_id, process_identity)
         }
         fn revoke_worker_binding(&self, worker_id: &str) -> Result<(), &'static str> {
             self.inner.revoke_worker_binding(worker_id)
         }
     }
-
-
 
     #[cfg(windows)]
     struct TracingNamedPipeEndpointLease {
@@ -3622,7 +3625,8 @@ mod provisioning_fault_injection_tests {
             self.inner.descriptor()
         }
         fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
-            self.cleanup_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.cleanup_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.trace.push("C1:lease_cleanup");
             self.inner.cleanup()
         }
@@ -3673,14 +3677,18 @@ mod provisioning_fault_injection_tests {
             binding: &TrustedWorkerIngressBinding,
             now_monotonic_ms: u64,
         ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str> {
-            self.create_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.create_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let lease = self.inner.create_and_arm_endpoint(
                 prepared,
                 runtime_generation,
                 binding,
                 now_monotonic_ms,
             )?;
-            if self.fail_after_partial_bind.load(std::sync::atomic::Ordering::SeqCst) {
+            if self
+                .fail_after_partial_bind
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
                 let armed = matches!(
                     self.manager
                         .lock()
@@ -3701,7 +3709,8 @@ mod provisioning_fault_injection_tests {
         }
 
         fn disarm(&self, worker_id: &str) -> Result<(), &'static str> {
-            self.disarm_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.disarm_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.trace.push("C1:disarm");
             if self.fail_disarm.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err("injected_named_pipe_disarm_failure");
@@ -3738,7 +3747,8 @@ mod provisioning_fault_injection_tests {
             self.inner.descriptor()
         }
         fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
-            self.cleanup_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.cleanup_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.trace.push("C1:lease_cleanup");
             self.inner.cleanup()
         }
@@ -3789,14 +3799,18 @@ mod provisioning_fault_injection_tests {
             binding: &TrustedWorkerIngressBinding,
             now_monotonic_ms: u64,
         ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str> {
-            self.create_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.create_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let lease = self.inner.create_and_arm_endpoint(
                 prepared,
                 runtime_generation,
                 binding,
                 now_monotonic_ms,
             )?;
-            if self.fail_after_partial_bind.load(std::sync::atomic::Ordering::SeqCst) {
+            if self
+                .fail_after_partial_bind
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
                 let armed = matches!(
                     self.uds_manager
                         .lock()
@@ -3817,7 +3831,8 @@ mod provisioning_fault_injection_tests {
         }
 
         fn disarm(&self, worker_id: &str) -> Result<(), &'static str> {
-            self.disarm_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.disarm_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.trace.push("C1:disarm");
             if self.fail_disarm.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err("injected_endpoint_disarm_failure");
@@ -3837,7 +3852,6 @@ mod provisioning_fault_injection_tests {
             self.inner.commit(worker_id, lease);
         }
     }
-
 
     impl SessionHandshakeAuthority for RealRuntimeHandshakeAuthority {
         fn attest_ready_session(
@@ -4058,13 +4072,11 @@ mod provisioning_fault_injection_tests {
         let _ = std::fs::remove_file(ledger_path);
     }
 
-
     #[test]
     fn staged_start_activate_binding_failure_uses_real_runtime_owner_and_worker() {
         use crate::host_generation_ledger::{LedgerInstanceKey, LedgerInstanceState};
         use crate::station_control_service::{
-            HostStationRuntimeControlAdapter, StationMonotonicClock,
-            StationRuntimeControlService,
+            HostStationRuntimeControlAdapter, StationMonotonicClock, StationRuntimeControlService,
         };
         use crate::station_runtime::StationRuntime;
         use std::ffi::OsString;
@@ -4080,7 +4092,11 @@ mod provisioning_fault_injection_tests {
         } else {
             "avic-host-test-worker"
         });
-        assert!(worker_path.is_file(), "missing real test Worker: {}", worker_path.display());
+        assert!(
+            worker_path.is_file(),
+            "missing real test Worker: {}",
+            worker_path.display()
+        );
         let worker_sha256 = format!(
             "{:x}",
             Sha256::digest(std::fs::read(&worker_path).expect("read test Worker"))
@@ -4096,14 +4112,19 @@ mod provisioning_fault_injection_tests {
             ["test.lifecycle".to_owned()].into_iter().collect();
         actual_prepared.spec.args = Vec::<OsString>::new();
 
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let ledger_path = std::env::temp_dir().join(format!(
             "avic-staged-activate-failure-{}-{nonce}.jsonl",
             std::process::id()
         ));
         let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
         let mut table = HostInstanceTable::new();
-        table.insert_prepared_for_test(actual_prepared, descriptor_digest).unwrap();
+        table
+            .insert_prepared_for_test(actual_prepared, descriptor_digest)
+            .unwrap();
         let ledger_key = LedgerInstanceKey {
             installation_id: INSTALL.into(),
             project_id: PROJECT.into(),
@@ -4111,20 +4132,17 @@ mod provisioning_fault_injection_tests {
             driver_instance_id: INSTANCE.into(),
         };
         let mut ledger = HostGenerationLedger::open(&ledger_path).unwrap();
-        ledger.register(ledger_key.clone(), 12, descriptor_digest).unwrap();
+        ledger
+            .register(ledger_key.clone(), 12, descriptor_digest)
+            .unwrap();
 
         let mut runtime = StationRuntime::new(STATION, 12).unwrap();
         runtime.start().unwrap();
-        let service = StationRuntimeControlService::start(
-            runtime,
-            StationMonotonicClock::new(),
-        )
-        .unwrap();
-        let adapter = HostStationRuntimeControlAdapter::new(
-            service.client(),
-            Duration::from_secs(2),
-        )
-        .unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let adapter =
+            HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(2))
+                .unwrap();
         let trace = RuntimeRollbackTrace::default();
         let runtime_adapter: Arc<dyn StationRuntimeControlClient> = Arc::new(adapter);
 
@@ -4199,7 +4217,10 @@ mod provisioning_fault_injection_tests {
             None
         );
         assert_eq!(
-            table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
+            table
+                .get(INSTALL, PROJECT, STATION, INSTANCE)
+                .unwrap()
+                .state,
             HostInstanceState::Prepared
         );
         assert!(table
@@ -4211,24 +4232,24 @@ mod provisioning_fault_injection_tests {
 
         drop(ledger);
         let reopened = HostGenerationLedger::open(&ledger_path).unwrap();
-        assert_eq!(reopened.state(&ledger_key), Some(LedgerInstanceState::Quarantined));
+        assert_eq!(
+            reopened.state(&ledger_key),
+            Some(LedgerInstanceState::Quarantined)
+        );
         drop(reopened);
         service.shutdown().unwrap();
         let _ = std::fs::remove_file(ledger_path);
     }
 
-
     #[path = "../../host_control_staged_start_fault_injection.rs"]
     mod staged_start_fault_injection;
-
 
     #[cfg(target_os = "linux")]
     #[test]
     fn staged_start_partial_real_uds_bind_disarm_and_quarantine_matrix() {
         use crate::host_generation_ledger::{LedgerInstanceKey, LedgerInstanceState};
         use crate::station_control_service::{
-            HostStationRuntimeControlAdapter, StationMonotonicClock,
-            StationRuntimeControlService,
+            HostStationRuntimeControlAdapter, StationMonotonicClock, StationRuntimeControlService,
         };
         use crate::station_runtime::StationRuntime;
         use crate::worker_ingress::EndpointArmState;
@@ -4241,7 +4262,11 @@ mod provisioning_fault_injection_tests {
                 .and_then(std::path::Path::parent)
                 .expect("Cargo target/debug directory");
             let worker_path = debug_dir.join("avic-host-test-worker");
-            assert!(worker_path.is_file(), "missing real test Worker: {}", worker_path.display());
+            assert!(
+                worker_path.is_file(),
+                "missing real test Worker: {}",
+                worker_path.display()
+            );
             let worker_sha256 = format!(
                 "{:x}",
                 Sha256::digest(std::fs::read(&worker_path).expect("read test Worker"))
@@ -4256,28 +4281,28 @@ mod provisioning_fault_injection_tests {
             actual_prepared.spec.expected_identity.capabilities =
                 ["test.lifecycle".to_owned()].into_iter().collect();
 
-            let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
             let ledger_path = std::env::temp_dir().join(format!(
                 "avic-staged-partial-uds-{}-{nonce}.jsonl",
                 std::process::id()
             ));
-            let endpoint_dir = std::env::temp_dir().join(format!(
-                "avuds-{}-{nonce:x}",
-                std::process::id()
-            ));
+            let endpoint_dir =
+                std::env::temp_dir().join(format!("avuds-{}-{nonce:x}", std::process::id()));
             std::fs::create_dir(&endpoint_dir).unwrap();
             {
                 use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(
-                    &endpoint_dir,
-                    std::fs::Permissions::from_mode(0o700),
-                )
-                .unwrap();
+                std::fs::set_permissions(&endpoint_dir, std::fs::Permissions::from_mode(0o700))
+                    .unwrap();
             }
             let socket_path = endpoint_dir.join("worker.sock");
             let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
             let mut table = HostInstanceTable::new();
-            table.insert_prepared_for_test(actual_prepared, descriptor_digest).unwrap();
+            table
+                .insert_prepared_for_test(actual_prepared, descriptor_digest)
+                .unwrap();
             let ledger_key = LedgerInstanceKey {
                 installation_id: INSTALL.into(),
                 project_id: PROJECT.into(),
@@ -4285,23 +4310,22 @@ mod provisioning_fault_injection_tests {
                 driver_instance_id: INSTANCE.into(),
             };
             let mut ledger = HostGenerationLedger::open(&ledger_path).unwrap();
-            ledger.register(ledger_key.clone(), 12, descriptor_digest).unwrap();
+            ledger
+                .register(ledger_key.clone(), 12, descriptor_digest)
+                .unwrap();
 
             let mut runtime = StationRuntime::new(STATION, 12).unwrap();
             runtime.start().unwrap();
-            let service = StationRuntimeControlService::start(
-                runtime,
-                StationMonotonicClock::new(),
-            )
-            .unwrap();
-            let adapter = HostStationRuntimeControlAdapter::new(
-                service.client(),
-                Duration::from_secs(2),
-            )
-            .unwrap();
+            let service =
+                StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+            let adapter =
+                HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(2))
+                    .unwrap();
             let clock = adapter.monotonic_clock();
 
-            let manager = Arc::new(Mutex::new(crate::worker_uds::WorkerUdsEndpointManager::new()));
+            let manager = Arc::new(Mutex::new(
+                crate::worker_uds::WorkerUdsEndpointManager::new(),
+            ));
 
             let endpoint_base = Arc::new(HostPlatformEndpointAdapter::unix_uds(
                 manager.clone(),
@@ -4377,7 +4401,10 @@ mod provisioning_fault_injection_tests {
                 {
                     break response;
                 }
-                assert!(Instant::now() < deadline, "real Worker did not reach endpoint activation");
+                assert!(
+                    Instant::now() < deadline,
+                    "real Worker did not reach endpoint activation"
+                );
                 std::thread::sleep(Duration::from_millis(10));
             };
             let response: Value = serde_json::from_slice(&response).unwrap();
@@ -4409,7 +4436,11 @@ mod provisioning_fault_injection_tests {
             assert!(held_partial_lease.lock().unwrap().is_some());
             assert_eq!(socket_path.exists(), fail_disarm);
             assert_eq!(
-                manager.lock().unwrap().active_binding(&worker_id()).is_some(),
+                manager
+                    .lock()
+                    .unwrap()
+                    .active_binding(&worker_id())
+                    .is_some(),
                 fail_disarm
             );
             match manager.lock().unwrap().endpoint_arm_state(&worker_id()) {
@@ -4458,14 +4489,12 @@ mod provisioning_fault_injection_tests {
         }
     }
 
-
     #[cfg(windows)]
     #[test]
     fn staged_start_partial_real_named_pipe_bind_disarm_and_quarantine_matrix() {
         use crate::host_generation_ledger::{LedgerInstanceKey, LedgerInstanceState};
         use crate::station_control_service::{
-            HostStationRuntimeControlAdapter, StationMonotonicClock,
-            StationRuntimeControlService,
+            HostStationRuntimeControlAdapter, StationMonotonicClock, StationRuntimeControlService,
         };
         use crate::station_runtime::StationRuntime;
         use crate::worker_ingress::EndpointArmState;
@@ -4479,7 +4508,11 @@ mod provisioning_fault_injection_tests {
                 .and_then(std::path::Path::parent)
                 .expect("Cargo target/debug directory");
             let worker_path = debug_dir.join("avic-host-test-worker.exe");
-            assert!(worker_path.is_file(), "missing real test Worker: {}", worker_path.display());
+            assert!(
+                worker_path.is_file(),
+                "missing real test Worker: {}",
+                worker_path.display()
+            );
             let worker_sha256 = format!(
                 "{:x}",
                 Sha256::digest(std::fs::read(&worker_path).expect("read test Worker"))
@@ -4494,14 +4527,19 @@ mod provisioning_fault_injection_tests {
             actual_prepared.spec.expected_identity.capabilities =
                 ["test.lifecycle".to_owned()].into_iter().collect();
 
-            let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
             let ledger_path = std::env::temp_dir().join(format!(
                 "avic-staged-partial-pipe-{}-{nonce}.jsonl",
                 std::process::id()
             ));
             let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
             let mut table = HostInstanceTable::new();
-            table.insert_prepared_for_test(actual_prepared, descriptor_digest).unwrap();
+            table
+                .insert_prepared_for_test(actual_prepared, descriptor_digest)
+                .unwrap();
             let ledger_key = LedgerInstanceKey {
                 installation_id: INSTALL.into(),
                 project_id: PROJECT.into(),
@@ -4509,20 +4547,17 @@ mod provisioning_fault_injection_tests {
                 driver_instance_id: INSTANCE.into(),
             };
             let mut ledger = HostGenerationLedger::open(&ledger_path).unwrap();
-            ledger.register(ledger_key.clone(), 12, descriptor_digest).unwrap();
+            ledger
+                .register(ledger_key.clone(), 12, descriptor_digest)
+                .unwrap();
 
             let mut runtime = StationRuntime::new(STATION, 12).unwrap();
             runtime.start().unwrap();
-            let service = StationRuntimeControlService::start(
-                runtime,
-                StationMonotonicClock::new(),
-            )
-            .unwrap();
-            let adapter = HostStationRuntimeControlAdapter::new(
-                service.client(),
-                Duration::from_secs(2),
-            )
-            .unwrap();
+            let service =
+                StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+            let adapter =
+                HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(2))
+                    .unwrap();
             let clock = adapter.monotonic_clock();
 
             let manager = Arc::new(Mutex::new(
@@ -4642,7 +4677,11 @@ mod provisioning_fault_injection_tests {
             assert_eq!(cleanup_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
             assert!(held_partial_lease.lock().unwrap().is_some());
             assert_eq!(
-                manager.lock().unwrap().active_binding(&worker_id()).is_some(),
+                manager
+                    .lock()
+                    .unwrap()
+                    .active_binding(&worker_id())
+                    .is_some(),
                 fail_disarm
             );
             match manager.lock().unwrap().endpoint_arm_state(&worker_id()) {
@@ -4680,10 +4719,13 @@ mod provisioning_fault_injection_tests {
                 endpoint_base.cleanup(&worker_id()).unwrap();
             }
             held_partial_lease.lock().unwrap().take();
-            assert!(manager.lock().unwrap().active_binding(&worker_id()).is_none());
+            assert!(manager
+                .lock()
+                .unwrap()
+                .active_binding(&worker_id())
+                .is_none());
             service.shutdown().unwrap();
             let _ = std::fs::remove_file(ledger_path);
         }
     }
-
 }
