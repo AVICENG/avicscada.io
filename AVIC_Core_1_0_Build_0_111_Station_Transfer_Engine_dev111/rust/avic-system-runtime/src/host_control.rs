@@ -1768,7 +1768,7 @@ mod provisioning_fault_injection_tests {
                 source_id: "source-fi".into(),
                 point_ids: vec!["holding.10".into()],
                 point_bindings: if invalid {
-                    serde_json::json!([{"unit_id": 1, "function": 9, "address": 10, "point_id": "holding.10"}])
+                    serde_json::json!([{"unit_id": 1, "function": 3, "address": 10, "point_id": "holding.11"}])
                 } else {
                     serde_json::json!([{"unit_id": 1, "function": 3, "address": 10, "point_id": "holding.10"}])
                 },
@@ -1959,7 +1959,8 @@ mod provisioning_fault_injection_tests {
     }
 
     #[test]
-    fn register_lane_failure_cleans_endpoint_and_keeps_prepared_instance() {
+    #[test]
+    fn register_lane_failure_leaves_manifest_unattached_and_creates_no_endpoint() {
         let (mut table, mut ledger, path) = fixture("register");
         let calls = Arc::new(Mutex::new(Calls { fail_register: true, ..Calls::default() }));
         let dependencies = deps(calls.clone());
@@ -1967,7 +1968,8 @@ mod provisioning_fault_injection_tests {
         let calls = calls.lock().unwrap();
         assert_eq!(calls.register, 1);
         assert_eq!(calls.unregister, 0);
-        assert_eq!(calls.cleanup, 1);
+        assert_eq!(calls.create, 0);
+        assert_eq!(calls.cleanup, 0);
         assert_eq!(calls.commit, 0);
         assert_eq!(table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state, HostInstanceState::Prepared);
         assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
@@ -1975,14 +1977,16 @@ mod provisioning_fault_injection_tests {
     }
 
     #[test]
-    fn attach_failure_runs_both_compensators_and_keeps_prepared_instance() {
-        let (mut table, mut ledger, path) = fixture("attach-clean");
+    fn malformed_manifest_point_bindings_are_rejected_before_runtime_registration() {
+        let (mut table, mut ledger, path) = fixture("malformed-manifest");
         let calls = Arc::new(Mutex::new(Calls { invalid_bindings: true, ..Calls::default() }));
         let dependencies = deps(calls.clone());
-        assert_eq!(provision(&mut table, &mut ledger, &dependencies), Err("driver_instance_data_plane_attach_failed"));
+        assert_eq!(provision(&mut table, &mut ledger, &dependencies), Err("driver_instance_manifest_rejected"));
         let calls = calls.lock().unwrap();
-        assert_eq!(calls.unregister, 1);
-        assert_eq!(calls.cleanup, 1);
+        assert_eq!(calls.register, 0);
+        assert_eq!(calls.unregister, 0);
+        assert_eq!(calls.create, 0);
+        assert_eq!(calls.cleanup, 0);
         assert_eq!(calls.commit, 0);
         assert_eq!(table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state, HostInstanceState::Prepared);
         assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
@@ -1990,117 +1994,43 @@ mod provisioning_fault_injection_tests {
     }
 
     #[test]
-    fn failed_compensation_durably_quarantines_instance() {
-        let (mut table, mut ledger, path) = fixture("rollback-fail");
-        let calls = Arc::new(Mutex::new(Calls {
-            invalid_bindings: true,
-            fail_unregister: true,
-            ..Calls::default()
-        }));
+    fn Provision_no_endpoint_rollback_quarantine_is_not_claimed_before_side_effects() {
+        let (mut table, mut ledger, path) = fixture("provision-no-side-effects");
+        let calls = Arc::new(Mutex::new(Calls { invalid_bindings: true, fail_unregister: true, ..Calls::default() }));
         let dependencies = deps(calls.clone());
-        assert_eq!(provision(&mut table, &mut ledger, &dependencies), Err("driver_instance_rollback_quarantined"));
-        assert_eq!(table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state, HostInstanceState::Quarantined);
-        assert_eq!(
-            ledger.state(&LedgerInstanceKey {
-                installation_id: INSTALL.into(), project_id: PROJECT.into(),
-                station_id: STATION.into(), driver_instance_id: INSTANCE.into()
-            }),
-            Some(LedgerInstanceState::Quarantined)
-        );
-        {
-            let calls = calls.lock().unwrap();
-            assert_eq!(calls.register, 1);
-            assert_eq!(calls.unregister, 1);
-            assert_eq!(calls.create, 1);
-            assert_eq!(calls.cleanup, 1);
-            assert_eq!(calls.commit, 0);
-        }
-        assert_eq!(
-            provision(&mut table, &mut ledger, &dependencies),
-            Err("driver_instance_not_prepared")
-        );
-        let start_request = HostControlRequest {
-            version: HOST_CONTROL_MUTATION_VERSION,
-            request_id: "start-quarantined".into(),
-            operation: HostControlOperation::StartDriverInstance {
-                installation_id: INSTALL.into(),
-                project_id: PROJECT.into(),
-                station_id: STATION.into(),
-                driver_instance_id: INSTANCE.into(),
-            },
-        };
-        let mut supervisor = crate::WorkerSupervisor::new();
-        let start: Value = serde_json::from_slice(&start_request.dispatch_with_provisioning(
-            &mut supervisor,
-            &WorkerRegistry::empty(),
-            &mut table,
-            &mut ledger,
-            &dependencies,
-        )).unwrap();
-        assert_eq!(start["ok"], false);
-        assert_eq!(supervisor.worker_count(), 0);
-        drop(ledger);
-        let recovered = HostGenerationLedger::open(&path).unwrap();
-        assert_eq!(
-            recovered.state(&LedgerInstanceKey {
-                installation_id: INSTALL.into(),
-                project_id: PROJECT.into(),
-                station_id: STATION.into(),
-                driver_instance_id: INSTANCE.into(),
-            }),
-            Some(LedgerInstanceState::Quarantined)
-        );
-        drop(recovered);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn endpoint_cleanup_failure_also_durably_quarantines_instance() {
-        let (mut table, mut ledger, path) = fixture("cleanup-fail");
-        let calls = Arc::new(Mutex::new(Calls {
-            invalid_bindings: true,
-            fail_cleanup: true,
-            ..Calls::default()
-        }));
-        let dependencies = deps(calls.clone());
-        assert_eq!(
-            provision(&mut table, &mut ledger, &dependencies),
-            Err("driver_instance_rollback_quarantined")
-        );
+        assert_eq!(provision(&mut table, &mut ledger, &dependencies), Err("driver_instance_manifest_rejected"));
+        assert_eq!(table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state, HostInstanceState::Prepared);
+        assert_eq!(ledger.state(&LedgerInstanceKey {
+            installation_id: INSTALL.into(), project_id: PROJECT.into(),
+            station_id: STATION.into(), driver_instance_id: INSTANCE.into()
+        }), Some(LedgerInstanceState::Prepared));
         let calls = calls.lock().unwrap();
-        assert_eq!(calls.unregister, 1);
-        assert_eq!(calls.cleanup, 1);
+        assert_eq!(calls.register, 0);
+        assert_eq!(calls.unregister, 0);
+        assert_eq!(calls.create, 0);
+        assert_eq!(calls.cleanup, 0);
         assert_eq!(calls.commit, 0);
-        assert_eq!(
-            table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
-            HostInstanceState::Quarantined
-        );
-        assert_eq!(
-            ledger.state(&LedgerInstanceKey {
-                installation_id: INSTALL.into(),
-                project_id: PROJECT.into(),
-                station_id: STATION.into(),
-                driver_instance_id: INSTANCE.into(),
-            }),
-            Some(LedgerInstanceState::Quarantined)
-        );
-        drop(calls);
-        drop(ledger);
-        let recovered = HostGenerationLedger::open(&path).unwrap();
-        assert_eq!(
-            recovered.state(&LedgerInstanceKey {
-                installation_id: INSTALL.into(),
-                project_id: PROJECT.into(),
-                station_id: STATION.into(),
-                driver_instance_id: INSTANCE.into(),
-            }),
-            Some(LedgerInstanceState::Quarantined)
-        );
-        drop(recovered);
-        let _ = std::fs::remove_file(path);
+        drop(calls); drop(ledger); let _ = std::fs::remove_file(path);
     }
 
     #[test]
+    fn provision_never_arms_or_commits_an_endpoint() {
+        let (mut table, mut ledger, path) = fixture("no-endpoint");
+        let calls = Arc::new(Mutex::new(Calls::default()));
+        let dependencies = deps(calls.clone());
+        provision(&mut table, &mut ledger, &dependencies).unwrap();
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.register, 1);
+        assert_eq!(calls.create, 0);
+        assert_eq!(calls.commit, 0);
+        assert_eq!(calls.cleanup, 0);
+        let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
+        assert!(record.provisioned_manifest.is_some());
+        assert!(record.active_session.is_none());
+        assert_eq!(record.state, HostInstanceState::Prepared);
+        drop(calls); drop(ledger); let _ = std::fs::remove_file(path);
+    }
+
     fn manifest_artifact_generation_must_match_prepared_instance_before_side_effects() {
         let (mut table, mut ledger, path) = fixture("generation-mismatch");
         let calls = Arc::new(Mutex::new(Calls {
@@ -2145,7 +2075,7 @@ mod provisioning_fault_injection_tests {
     }
 
     #[test]
-    fn successful_provision_commits_endpoint_without_cleanup() {
+    fn successful_provision_stores_manifest_without_creating_endpoint() {
         let (mut table, mut ledger, path) = fixture("commit");
         let calls = Arc::new(Mutex::new(Calls::default()));
         let dependencies = deps(calls.clone());
@@ -2153,10 +2083,13 @@ mod provisioning_fault_injection_tests {
         assert_eq!(result["disposition"], "provisioned");
         let calls = calls.lock().unwrap();
         assert_eq!(calls.register, 1);
-        assert_eq!(calls.create, 1);
-        assert_eq!(calls.commit, 1);
+        assert_eq!(calls.create, 0);
+        assert_eq!(calls.commit, 0);
         assert_eq!(calls.cleanup, 0);
         assert!(table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
+        let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
+        assert_eq!(record.provisioned_manifest.as_ref().unwrap().manifest_id, MANIFEST);
+        assert!(record.active_session.is_none());
         drop(calls);
 
         let replay_request = HostControlRequest {
