@@ -144,7 +144,6 @@ fn unix_validate_directory_fd(
     fd: std::os::fd::RawFd,
     require_service_owner: bool,
 ) -> Result<(), ArtifactResolveError> {
-    use std::os::unix::fs::MetadataExt;
     let mut stat = unsafe { std::mem::zeroed::<libc::stat>() };
     if unsafe { libc::fstat(fd, &mut stat) } != 0
         || (stat.st_mode & libc::S_IFMT) != libc::S_IFDIR
@@ -241,7 +240,6 @@ fn unix_read_file_at(
 ) -> Result<Vec<u8>, ArtifactResolveError> {
     use std::io::Read;
     use std::os::fd::{AsRawFd, FromRawFd};
-    use std::os::unix::fs::MetadataExt;
     let name = std::ffi::CString::new(name)
         .map_err(|_| ArtifactResolveError::InvalidIdentifier("invalid_artifact_file_name"))?;
     let fd = unsafe {
@@ -267,8 +265,7 @@ fn unix_read_file_at(
     }
     let mut file = std::fs::File::from(owned);
     let mut bytes = Vec::with_capacity((before.st_size as usize).min(max_bytes));
-    file.by_ref()
-        .take(max_bytes as u64 + 1)
+    std::io::Read::take(&mut file, max_bytes as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| ArtifactResolveError::InvalidTrustConfig("station_artifact_file_read_failed"))?;
     if bytes.len() > max_bytes || bytes.len() as u64 != before.st_size as u64 {
