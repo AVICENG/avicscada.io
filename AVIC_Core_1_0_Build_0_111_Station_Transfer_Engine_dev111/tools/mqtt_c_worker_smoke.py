@@ -149,7 +149,7 @@ def main() -> int:
             "keepalive": 30,
             "mqtt_version": "3.1.1",
             "tls_ca_file": ca_path,
-            "bindings": [{"point_id": "p1", "topic": "site/ahu/temperature", "qos": 1}],
+            "bindings": [{"point_id": "p1", "topic": "site/ahu/temperature", "qos": 1, "decoder": "json-number"}],
             "password": "must-not-be-accepted",
         }
         rejected_secret = exchange(process, scope, 4, "configure", secret_config)
