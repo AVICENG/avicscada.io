@@ -882,9 +882,11 @@ mod tests {
     fn station_issued_opaque_binding_controls_trusted_batch_admission() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         hub.register_worker_with_point_allowlist(
-            approval("bacnet"), "bacnet",
+            approval("bacnet"),
+            "bacnet",
             vec!["ahu.supply_temp".to_owned(), "ahu.return_temp".to_owned()],
-        ).unwrap();
+        )
+        .unwrap();
         let mut runtime = StationRuntime::new("site-a", 42).unwrap();
         runtime.start().unwrap();
         activate_test_binding(&mut runtime);
@@ -930,7 +932,9 @@ mod tests {
         }];
         assert_eq!(
             hub.enqueue_trusted_batch(&binding, unauthorized_point),
-            Err(WorkerIngressError::PointNotAllowed("ahu.exhaust_temp".into()))
+            Err(WorkerIngressError::PointNotAllowed(
+                "ahu.exhaust_temp".into()
+            ))
         );
         assert_eq!(hub.stats().queued_items, 0);
     }
@@ -980,8 +984,11 @@ mod tests {
     fn bound_telemetry_is_published_only_for_active_matching_session() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         hub.register_worker_with_point_allowlist(
-            approval("bacnet"), "bacnet", vec!["ahu.supply_temp".to_owned()],
-        ).unwrap();
+            approval("bacnet"),
+            "bacnet",
+            vec!["ahu.supply_temp".to_owned()],
+        )
+        .unwrap();
         let mut runtime = StationRuntime::new("site-a", 42).unwrap();
         runtime.start().unwrap();
         activate_test_binding(&mut runtime);
@@ -1013,8 +1020,11 @@ mod tests {
     fn bound_telemetry_is_rejected_after_lease_expiry() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         hub.register_worker_with_point_allowlist(
-            approval("bacnet"), "bacnet", vec!["ahu.supply_temp".to_owned()],
-        ).unwrap();
+            approval("bacnet"),
+            "bacnet",
+            vec!["ahu.supply_temp".to_owned()],
+        )
+        .unwrap();
         let mut runtime = StationRuntime::new("site-a", 42).unwrap();
         runtime.start().unwrap();
         activate_test_binding(&mut runtime);
