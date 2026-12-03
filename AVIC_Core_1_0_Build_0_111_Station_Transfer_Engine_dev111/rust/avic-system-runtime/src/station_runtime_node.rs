@@ -4,17 +4,19 @@
 //! transport. It does not launch protocol Workers (Supervisor-only), read
 //! SecretStore, or claim that the Runtime Artifact/keys are production trusted.
 
+use crate::session_auth::SessionReplayGuard;
 use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
 use crate::station_runtime::StationRuntime;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 pub struct StationRuntimeNode {
     shutdown: Arc<AtomicBool>,
     endpoint_join: Option<JoinHandle<io::Result<()>>>,
     service: Option<StationRuntimeControlService>,
+    _replay_guard: Arc<Mutex<SessionReplayGuard>>,
 }
 
 impl StationRuntimeNode {
@@ -25,8 +27,8 @@ impl StationRuntimeNode {
         config: crate::station_control_uds::StationControlUdsConfig,
     ) -> io::Result<Self> {
         let server = crate::station_control_uds::StationControlUdsServer::bind(config)?;
-        Self::start_endpoint(runtime, clock, move |client, shutdown| {
-            server.run(client, shutdown)
+        Self::start_endpoint(runtime, clock, move |client, shutdown, replay_guard| {
+            server.run(client, shutdown, replay_guard)
         })
     }
 
@@ -38,8 +40,8 @@ impl StationRuntimeNode {
     ) -> io::Result<Self> {
         let server =
             crate::station_control_named_pipe::StationControlNamedPipeServer::bind(config)?;
-        Self::start_endpoint(runtime, clock, move |client, shutdown| {
-            server.run(client, shutdown)
+        Self::start_endpoint(runtime, clock, move |client, shutdown, replay_guard| {
+            server.run(client, shutdown, replay_guard)
         })
     }
 
@@ -52,17 +54,25 @@ impl StationRuntimeNode {
         F: FnOnce(
                 crate::station_control_service::StationRuntimeControlClient,
                 Arc<AtomicBool>,
+                Arc<Mutex<SessionReplayGuard>>,
             ) -> io::Result<()>
             + Send
             + 'static,
     {
         let service = StationRuntimeControlService::start(runtime, clock)?;
         let client = service.client();
+        let replay_guard = Arc::new(Mutex::new(SessionReplayGuard::new(4096).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "cannot initialize Station Runtime replay guard",
+            )
+        })?));
+        let thread_replay_guard = Arc::clone(&replay_guard);
         let shutdown = Arc::new(AtomicBool::new(false));
         let thread_shutdown = Arc::clone(&shutdown);
         let endpoint_join = match thread::Builder::new()
             .name("avic-station-runtime-endpoint".to_owned())
-            .spawn(move || serve(client, thread_shutdown))
+            .spawn(move || serve(client, thread_shutdown, thread_replay_guard))
         {
             Ok(join) => join,
             Err(error) => {
@@ -74,6 +84,7 @@ impl StationRuntimeNode {
             shutdown,
             endpoint_join: Some(endpoint_join),
             service: Some(service),
+            _replay_guard: replay_guard,
         })
     }
 
@@ -114,7 +125,25 @@ impl Drop for StationRuntimeNode {
 #[cfg(all(test, target_os = "linux"))]
 mod linux_tests {
     use super::*;
-    use crate::station_control_uds::{StationControlUdsConfig, StationUdsPeerCredentials};
+    use crate::session_auth::SessionContext;
+    use crate::station_control_handshake::{
+        StationControlCredential, StationControlCredentialProvider,
+    };
+    use crate::station_control_uds::{StationControlUdsConfig, StationUdsPeerPolicy};
+    use std::sync::Arc;
+    struct RejectAllCredentials;
+    impl StationControlCredentialProvider for RejectAllCredentials {
+        fn resolve(
+            &self,
+            _key_id: &str,
+            _requested: &SessionContext,
+        ) -> io::Result<StationControlCredential> {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "no provisioned test credential",
+            ))
+        }
+    }
     use std::os::unix::fs::PermissionsExt;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -135,7 +164,12 @@ mod linux_tests {
         let config = StationControlUdsConfig {
             socket_path: directory.join("station-control.sock"),
             host_uid: uid,
-            allowed_peers: vec![StationUdsPeerCredentials { uid, gid }],
+            allowed_peers: vec![StationUdsPeerPolicy {
+                uid,
+                gid,
+                expected_pid: None,
+            }],
+            credentials: Arc::new(RejectAllCredentials),
             connection_workers: 1,
             request_timeout: std::time::Duration::from_secs(2),
         };
@@ -152,7 +186,27 @@ mod linux_tests {
 #[cfg(all(test, windows))]
 mod windows_tests {
     use super::*;
-    use crate::station_control_named_pipe::StationControlNamedPipeConfig;
+    use crate::session_auth::SessionContext;
+    use crate::station_control_handshake::{
+        StationControlCredential, StationControlCredentialProvider,
+    };
+    use crate::station_control_named_pipe::{
+        StationControlNamedPipeConfig, StationNamedPipePeerPolicy,
+    };
+
+    struct RejectAllCredentials;
+    impl StationControlCredentialProvider for RejectAllCredentials {
+        fn resolve(
+            &self,
+            _key_id: &str,
+            _requested: &SessionContext,
+        ) -> io::Result<StationControlCredential> {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "no provisioned test credential",
+            ))
+        }
+    }
 
     #[test]
     fn node_starts_and_stops_separate_named_pipe_endpoint_and_runtime_owner() {
@@ -163,7 +217,11 @@ mod windows_tests {
                 std::process::id()
             ),
             host_sid: sid.clone(),
-            allowed_client_sids: vec![sid],
+            peer_policy: StationNamedPipePeerPolicy {
+                expected_client_sid: sid,
+                expected_client_pid: None,
+            },
+            credentials: Arc::new(RejectAllCredentials),
             connection_workers: 1,
             request_timeout: std::time::Duration::from_secs(2),
         };

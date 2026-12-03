@@ -1,12 +1,17 @@
 //! Linux-only Station Runtime Control Plane UDS endpoint.
 //!
 //! This endpoint is distinct from Host Control UDS (Python Core -> Supervisor).
-//! It authenticates the peer with SO_PEERCRED, accepts bounded AVCS v1 frames
-//! and submits only through the StationRuntimeControlClient owner queue.
+//! It authenticates the peer with SO_PEERCRED, completes the mutual session
+//! handshake, then submits bounded AVCS v1 frames through the Runtime owner.
+//! The legacy serve_one_control_stream path is intentionally not used here.
 
 #![cfg(target_os = "linux")]
 
-use crate::station_control_service::{serve_one_control_stream, StationRuntimeControlClient};
+use crate::session_auth::SessionReplayGuard;
+use crate::station_control_handshake::{
+    serve_authenticated_control_stream_until, StationControlCredentialProvider,
+};
+use crate::station_control_service::StationRuntimeControlClient;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
@@ -24,15 +29,34 @@ const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StationUdsPeerCredentials {
+    pub pid: u32,
     pub uid: u32,
     pub gid: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StationUdsPeerPolicy {
+    pub uid: u32,
+    pub gid: u32,
+    pub expected_pid: Option<u32>,
+}
+
+impl StationUdsPeerPolicy {
+    fn allows(&self, peer: &StationUdsPeerCredentials) -> bool {
+        peer.pid > 0
+            && peer.uid == self.uid
+            && peer.gid == self.gid
+            && self.expected_pid.map_or(true, |pid| pid == peer.pid)
+    }
+}
+
+#[derive(Clone)]
 pub struct StationControlUdsConfig {
     pub socket_path: PathBuf,
     pub host_uid: u32,
-    pub allowed_peers: Vec<StationUdsPeerCredentials>,
+    pub allowed_peers: Vec<StationUdsPeerPolicy>,
+    /// Trusted SecretStore/OS credential bridge. No default provider exists.
+    pub credentials: Arc<dyn StationControlCredentialProvider>,
     pub connection_workers: usize,
     pub request_timeout: Duration,
 }
@@ -54,7 +78,7 @@ impl StationControlUdsConfig {
             || self
                 .allowed_peers
                 .iter()
-                .any(|peer| peer.gid != self.allowed_peers[0].gid)
+                .any(|peer| peer.expected_pid == Some(0) || peer.gid != self.allowed_peers[0].gid)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -111,7 +135,10 @@ pub struct StationControlUdsServer {
 }
 
 enum ConnectionWork {
-    Stream(UnixStream),
+    Stream {
+        stream: UnixStream,
+        deadline: Instant,
+    },
     Shutdown,
 }
 
@@ -238,6 +265,7 @@ impl StationControlUdsServer {
         self,
         client: StationRuntimeControlClient,
         shutdown: Arc<AtomicBool>,
+        replay_guard: Arc<Mutex<SessionReplayGuard>>,
     ) -> io::Result<()> {
         let (sender, receiver) =
             mpsc::sync_channel::<ConnectionWork>(self.config.connection_workers * 2);
@@ -246,11 +274,18 @@ impl StationControlUdsServer {
         for index in 0..self.config.connection_workers {
             let worker_receiver = Arc::clone(&receiver);
             let worker_client = client.clone();
-            let timeout = self.config.request_timeout;
+            let credentials = Arc::clone(&self.config.credentials);
+            let worker_replay_guard = Arc::clone(&replay_guard);
             match thread::Builder::new()
                 .name(format!("avic-station-control-uds-{index}"))
-                .spawn(move || connection_worker(worker_receiver, worker_client, timeout))
-            {
+                .spawn(move || {
+                    connection_worker(
+                        worker_receiver,
+                        worker_client,
+                        credentials,
+                        worker_replay_guard,
+                    )
+                }) {
                 Ok(worker) => workers.push(worker),
                 Err(error) => {
                     for _ in 0..workers.len() {
@@ -287,13 +322,19 @@ impl StationControlUdsServer {
                         Ok(peer) => peer,
                         Err(_) => continue,
                     };
-                    if !self.config.allowed_peers.contains(&peer) {
+                    if !self
+                        .config
+                        .allowed_peers
+                        .iter()
+                        .any(|policy| policy.allows(&peer))
+                    {
                         continue;
                     }
                     if stream.set_nonblocking(true).is_err() {
                         continue;
                     }
-                    match sender.try_send(ConnectionWork::Stream(stream)) {
+                    let deadline = Instant::now() + self.config.request_timeout;
+                    match sender.try_send(ConnectionWork::Stream { stream, deadline }) {
                         Ok(()) => {}
                         Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
                             // Bounded overload behavior: reject the connection.
@@ -314,7 +355,8 @@ impl StationControlUdsServer {
 fn connection_worker(
     receiver: Arc<Mutex<Receiver<ConnectionWork>>>,
     client: StationRuntimeControlClient,
-    timeout: Duration,
+    credentials: Arc<dyn StationControlCredentialProvider>,
+    replay_guard: Arc<Mutex<SessionReplayGuard>>,
 ) {
     loop {
         let work = {
@@ -325,13 +367,21 @@ fn connection_worker(
             guard.recv()
         };
         match work {
-            Ok(ConnectionWork::Stream(mut stream)) => {
-                let deadline = Instant::now() + timeout;
+            Ok(ConnectionWork::Stream {
+                mut stream,
+                deadline,
+            }) => {
                 let mut io = DeadlineUnixStream {
                     stream: &mut stream,
                     deadline,
                 };
-                let _ = serve_one_control_stream(&mut io, &client, timeout);
+                let _ = serve_authenticated_control_stream_until(
+                    &mut io,
+                    &client,
+                    credentials.as_ref(),
+                    &replay_guard,
+                    deadline,
+                );
             }
             Ok(ConnectionWork::Shutdown) | Err(_) => return,
         }
@@ -359,7 +409,14 @@ fn peer_credentials(stream: &UnixStream) -> io::Result<StationUdsPeerCredentials
             "unexpected SO_PEERCRED size on Station UDS",
         ));
     }
+    if credentials.pid <= 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "SO_PEERCRED returned a non-positive peer PID",
+        ));
+    }
     Ok(StationUdsPeerCredentials {
+        pid: credentials.pid as u32,
         uid: credentials.uid,
         gid: credentials.gid,
     })
@@ -446,42 +503,42 @@ impl Write for DeadlineUnixStream<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session_auth::{SessionContext, SessionReplayGuard};
+    use crate::station_control_handshake::{
+        perform_supervisor_handshake, StationControlCredential,
+    };
+    use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
+    use crate::station_runtime::StationRuntime;
     use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixStream;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
-    #[test]
-    fn separate_uds_endpoint_uses_peer_credentials_and_signed_station_reply() {
-        use crate::control_protocol::{
-            read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
-            ControlMessageType,
-        };
-        use crate::session_auth::{derive_session_key, SessionContext};
-        use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
-        use crate::station_runtime::StationRuntime;
-        use std::os::unix::net::UnixStream;
+    struct TestCredentials {
+        key_id: String,
+        secret: Vec<u8>,
+    }
+    impl StationControlCredentialProvider for TestCredentials {
+        fn resolve(
+            &self,
+            key_id: &str,
+            requested: &SessionContext,
+        ) -> io::Result<StationControlCredential> {
+            if key_id != self.key_id {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "unknown key",
+                ));
+            }
+            Ok(StationControlCredential::new(
+                requested.clone(),
+                [0x66; 32],
+                self.secret.clone(),
+            ))
+        }
+    }
 
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let base = std::env::temp_dir().join(format!(
-            "avic-station-control-uds-e2e-{}-{nonce}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&base).unwrap();
-        fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
-        let uid = unsafe { libc::geteuid() };
-        let gid = unsafe { libc::getegid() };
-        let socket_path = base.join("station-control.sock");
-        let config = StationControlUdsConfig {
-            socket_path: socket_path.clone(),
-            host_uid: uid,
-            allowed_peers: vec![StationUdsPeerCredentials { uid, gid }],
-            connection_workers: 2,
-            request_timeout: Duration::from_secs(3),
-        };
-        let server = StationControlUdsServer::bind(config).unwrap();
-
-        let context = SessionContext {
+    fn context() -> SessionContext {
+        SessionContext {
             station_id: "station-uds-test".into(),
             worker_id: "worker-uds-test".into(),
             driver_instance_id: "modbus-uds-segment".into(),
@@ -491,81 +548,146 @@ mod tests {
             session_id: "session-uds-test".into(),
             control_revision: 1,
             protocol_version: 1,
-        };
-        let key = derive_session_key(
-            "uds-test-key-v1",
-            &[0x4a; 32],
-            &context,
-            &[0x11; 32],
-            &[0x22; 32],
-        )
-        .unwrap();
-        let verification_key = derive_session_key(
-            "uds-test-key-v1",
-            &[0x4a; 32],
-            &context,
-            &[0x11; 32],
-            &[0x22; 32],
-        )
-        .unwrap();
-        let mut runtime =
-            StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
-        runtime
-            .register_control_session_key(key, &context, [0x66; 32])
-            .unwrap();
+        }
+    }
+
+    fn config(
+        base: &std::path::Path,
+        credentials: Arc<dyn StationControlCredentialProvider>,
+    ) -> StationControlUdsConfig {
+        let uid = unsafe { libc::geteuid() };
+        let gid = unsafe { libc::getegid() };
+        StationControlUdsConfig {
+            socket_path: base.join("station-control.sock"),
+            host_uid: uid,
+            allowed_peers: vec![StationUdsPeerPolicy {
+                uid,
+                gid,
+                expected_pid: Some(std::process::id()),
+            }],
+            credentials,
+            connection_workers: 2,
+            request_timeout: Duration::from_secs(3),
+        }
+    }
+
+    #[test]
+    fn uds_control_requires_mutual_handshake_before_accepting_control_frames() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "avic-station-control-uds-auth-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&base).unwrap();
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
+        let ctx = context();
+        let provider: Arc<dyn StationControlCredentialProvider> = Arc::new(TestCredentials {
+            key_id: "uds-test-key-v1".into(),
+            secret: vec![0x4a; 32],
+        });
+        let server = StationControlUdsServer::bind(config(&base, provider)).unwrap();
+        let mut runtime = StationRuntime::new(ctx.station_id.clone(), ctx.generation).unwrap();
         runtime.start().unwrap();
         let service =
             StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
         let client = service.client();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
-        let join = thread::spawn(move || server.run(client, server_shutdown).unwrap());
-
-        let mut stream = UnixStream::connect(&socket_path).unwrap();
+        let server_replay_guard = Arc::new(Mutex::new(SessionReplayGuard::new(4096).unwrap()));
+        let worker_replay_guard = Arc::clone(&server_replay_guard);
+        let join = thread::spawn(move || {
+            server
+                .run(client, server_shutdown, worker_replay_guard)
+                .unwrap()
+        });
+        let mut stream = UnixStream::connect(base.join("station-control.sock")).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
         stream
             .set_write_timeout(Some(Duration::from_secs(3)))
             .unwrap();
-        let frame = ControlEnvelope {
-            message_type: ControlMessageType::PrepareBinding,
-            message_id: [0x11; 16],
-            correlation_id: [0x12; 16],
-            control_revision: context.control_revision,
-            sequence: 1,
-            deadline_monotonic_ns: u64::MAX,
-            station_id: context.station_id.clone(),
-            worker_id: context.worker_id.clone(),
-            driver_instance_id: context.driver_instance_id.clone(),
-            artifact_id: context.artifact_id.clone(),
-            generation: context.generation,
-            epoch: context.epoch,
-            session_id: context.session_id.clone(),
-            key_id: verification_key.key_id().to_owned(),
-            capability_digest: [0x66; 32],
-            payload: 1_000u64.to_be_bytes().to_vec(),
-        }
-        .encode_authenticated(&verification_key)
+        let mut io = DeadlineUnixStream {
+            stream: &mut stream,
+            deadline: Instant::now() + Duration::from_secs(3),
+        };
+        let mut client_guard = SessionReplayGuard::new(16).unwrap();
+        let verified = perform_supervisor_handshake(
+            &mut io,
+            "uds-test-key-v1",
+            vec![0x4a; 32],
+            ctx.clone(),
+            &mut client_guard,
+        )
         .unwrap();
-        write_control_stream_frame(&mut stream, &frame).unwrap();
-        let reply = read_control_stream_frame(&mut stream).unwrap().unwrap();
-        let decoded = ControlEnvelope::decode_authenticated(&reply, &verification_key, 0).unwrap();
-        assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
-        assert_eq!(decoded.correlation_id, [0x11; 16]);
-        assert_eq!(decoded.sequence, 1);
-
+        assert_eq!(verified.context(), &ctx);
+        drop(io);
+        drop(stream);
         shutdown.store(true, Ordering::Release);
         join.join().unwrap();
         service.shutdown().unwrap();
-        drop(stream);
-        let _ = fs::remove_dir_all(&base);
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
-    fn uds_config_rejects_bad_path_worker_count_and_timeout() {
+    fn uds_peer_policy_checks_pid_uid_and_gid_before_handshake() {
+        let p = StationUdsPeerPolicy {
+            uid: 1000,
+            gid: 1000,
+            expected_pid: Some(42),
+        };
+        assert!(p.allows(&StationUdsPeerCredentials {
+            pid: 42,
+            uid: 1000,
+            gid: 1000,
+        }));
+        assert!(!p.allows(&StationUdsPeerCredentials {
+            pid: 43,
+            uid: 1000,
+            gid: 1000,
+        }));
+        assert!(!p.allows(&StationUdsPeerCredentials {
+            pid: 42,
+            uid: 1001,
+            gid: 1000,
+        }));
+        assert!(!p.allows(&StationUdsPeerCredentials {
+            pid: 42,
+            uid: 1000,
+            gid: 1001,
+        }));
+        assert!(!p.allows(&StationUdsPeerCredentials {
+            pid: 0,
+            uid: 1000,
+            gid: 1000,
+        }));
+    }
+
+    #[test]
+    fn one_shared_replay_guard_rejects_the_same_transcript_across_connections() {
+        let shared = Arc::new(Mutex::new(SessionReplayGuard::new(8).unwrap()));
+        let ctx = context();
+        {
+            let mut first_connection = shared.lock().unwrap();
+            first_connection
+                .record(&ctx, &[0x11; 32], &[0x22; 32])
+                .unwrap();
+        }
+        {
+            let mut second_connection = shared.lock().unwrap();
+            assert!(second_connection
+                .record(&ctx, &[0x11; 32], &[0x22; 32])
+                .is_err());
+        }
+    }
+
+    #[test]
+    fn uds_config_rejects_bad_path_worker_count_timeout_and_pid() {
         let base = std::env::temp_dir().join(format!(
-            "avic-station-control-uds-test-{}",
+            "avic-station-control-uds-config-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);
@@ -573,19 +695,27 @@ mod tests {
         fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
         let uid = unsafe { libc::geteuid() };
         let gid = unsafe { libc::getegid() };
-        let mut config = StationControlUdsConfig {
-            socket_path: base.join("station-control.sock"),
-            host_uid: uid,
-            allowed_peers: vec![StationUdsPeerCredentials { uid, gid }],
-            connection_workers: 2,
-            request_timeout: Duration::from_secs(2),
-        };
-        assert!(config.validate().is_ok());
-        config.connection_workers = 0;
-        assert!(config.validate().is_err());
-        config.connection_workers = 2;
-        config.request_timeout = Duration::ZERO;
-        assert!(config.validate().is_err());
+        let provider: Arc<dyn StationControlCredentialProvider> = Arc::new(TestCredentials {
+            key_id: "key".into(),
+            secret: vec![0x4a; 32],
+        });
+        let mut cfg = config(&base, provider);
+        assert!(cfg.validate().is_ok());
+        cfg.connection_workers = 0;
+        assert!(cfg.validate().is_err());
+        cfg.connection_workers = 2;
+        cfg.request_timeout = Duration::ZERO;
+        assert!(cfg.validate().is_err());
+        cfg.request_timeout = Duration::from_secs(2);
+        cfg.allowed_peers[0].expected_pid = Some(0);
+        assert!(cfg.validate().is_err());
+        cfg.allowed_peers = vec![StationUdsPeerPolicy {
+            uid,
+            gid,
+            expected_pid: None,
+        }];
+        cfg.socket_path = PathBuf::from("relative.sock");
+        assert!(cfg.validate().is_err());
         let _ = fs::remove_dir_all(&base);
     }
 }

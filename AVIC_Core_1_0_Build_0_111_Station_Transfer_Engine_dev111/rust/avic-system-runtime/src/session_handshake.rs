@@ -513,6 +513,7 @@ impl SupervisorHandshake {
 pub struct PendingSupervisorSession {
     key: SessionKeyMaterial,
     transcript_sha256: [u8; PROOF_BYTES],
+    /// Runtime identity proof retained until the final Confirm MAC succeeds.
     verified_session: VerifiedSession,
 }
 
@@ -660,7 +661,7 @@ mod tests {
     fn full_mutual_handshake_round_trips_over_binary_frames() {
         let ctx = context();
         let (supervisor, hello) =
-            SupervisorHandshake::begin_with_nonce("key-7", secret(), ctx.clone(), [0x11; NONCE_BYTES])
+            SupervisorHandshake::begin_with_nonce("key-7", secret(), ctx, [0x11; NONCE_BYTES])
                 .unwrap();
         let hello = HandshakeHello::decode(&hello.encode().unwrap()).unwrap();
 
@@ -682,7 +683,8 @@ mod tests {
         let (confirm, runtime_key) = runtime.accept_finish(finish, &mut runtime_replay).unwrap();
         let confirm = HandshakeConfirm::decode(&confirm.encode().unwrap()).unwrap();
         let (supervisor_key, verified_session) = pending.accept_confirm(confirm).unwrap();
-        assert_eq!(verified_session.context(), &ctx);
+        assert_eq!(verified_session.context(), &context());
+        assert_eq!(verified_session.key_id(), "key-7");
 
         let frame = b"same authenticated control message";
         let mac = supervisor_key.authenticate_frame(frame).unwrap();
