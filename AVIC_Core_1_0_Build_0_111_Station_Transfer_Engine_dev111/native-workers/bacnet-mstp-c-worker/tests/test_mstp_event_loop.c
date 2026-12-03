@@ -143,6 +143,32 @@ int main(void)
     avic_mstp_event_loop_request_stop(&loop);
     assert(avic_mstp_event_loop_step(&loop, 1u) == AVIC_MSTP_LOOP_STOPPED);
     avic_mstp_event_loop_finish(&loop);
+
+    /*
+     * External-mux contract: caller supplies RX bytes directly; this API
+     * must not perform another serial read or wait. STOP then blocks all
+     * further RX/timer work before the caller closes its Worker handle.
+     */
+    assert(avic_mstp_event_loop_init(&loop, &serial, 5u, 127u, 4u,
+        35u, 10u, 100u, on_frame, &capture) == AVIC_MSTP_LOOP_OK);
+    incoming_length = encode_frame(incoming,
+        AVIC_MSTP_FRAME_POLL_FOR_MASTER, 5u, 9u);
+    assert(avic_mstp_event_loop_on_serial_rx(
+        &loop, incoming, incoming_length, 1000u) == AVIC_MSTP_LOOP_OK);
+    assert(capture.count == 4u);
+    assert(avic_mstp_event_loop_next_deadline_ms(&loop) > 0u);
+    outgoing_length = read(master, outgoing, sizeof(outgoing));
+    assert(outgoing_length > 0);
+    assert(avic_mstp_frame_decode(outgoing, (size_t)outgoing_length,
+        &decoded, payload, sizeof(payload)) == AVIC_MSTP_FRAME_OK);
+    assert(decoded.type == AVIC_MSTP_FRAME_REPLY_TO_POLL_FOR_MASTER);
+    avic_mstp_event_loop_request_stop(&loop);
+    assert(avic_mstp_event_loop_on_serial_rx(
+        &loop, incoming, incoming_length, 1001u) == AVIC_MSTP_LOOP_STOPPED);
+    assert(avic_mstp_event_loop_on_timer_tick(
+        &loop, 1001u) == AVIC_MSTP_LOOP_STOPPED);
+    avic_mstp_event_loop_finish(&loop);
+
     avic_mstp_serial_close(&serial);
     assert(fcntl(198, F_GETFD) >= 0); /* Supervisor retains descriptor ownership. */
     close(198);
