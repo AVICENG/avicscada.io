@@ -1268,7 +1268,11 @@ impl StagedStartDriverInstance {
         host_control_error_response_bytes(
             &self.request_id,
             self.version,
-            "driver_instance_start_rollback_quarantined",
+            if self.binding_prepare_uncertain {
+                "driver_instance_runtime_binding_prepare_timeout_quarantined"
+            } else {
+                "driver_instance_start_rollback_quarantined"
+            },
         )
     }
 }
