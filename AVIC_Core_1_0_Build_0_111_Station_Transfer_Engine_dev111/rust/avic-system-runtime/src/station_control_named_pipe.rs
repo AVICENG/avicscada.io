@@ -832,9 +832,8 @@ pub(crate) fn current_process_sid() -> io::Result<String> {
 }
 
 #[cfg(test)]
-static AUTHENTICATED_RESPONSE_SENT_HOOK: std::sync::OnceLock<
-    Mutex<Option<mpsc::Sender<()>>>,
-> = std::sync::OnceLock::new();
+static AUTHENTICATED_RESPONSE_SENT_HOOK: std::sync::OnceLock<Mutex<Option<mpsc::Sender<()>>>> =
+    std::sync::OnceLock::new();
 
 #[cfg(test)]
 fn notify_authenticated_response_sent() {
