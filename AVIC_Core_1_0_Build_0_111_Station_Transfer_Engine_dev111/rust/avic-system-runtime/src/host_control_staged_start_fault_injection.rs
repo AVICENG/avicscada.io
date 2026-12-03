@@ -2,10 +2,10 @@
 //! Nested under host_control::provisioning_fault_injection_tests so the tests
 //! can exercise the crate-private transaction without widening production APIs.
 
-use crate::host_control::provisioning_fault_injection_tests::*;
-use crate::host_control::*;
 use crate::control_sync::{BindingDescriptor, ProcessIdentity};
 use crate::driver_admission::DriverAdmissionApproval;
+use crate::host_control::provisioning_fault_injection_tests::*;
+use crate::host_control::*;
 use crate::host_generation_ledger::{HostGenerationLedger, LedgerInstanceKey, LedgerInstanceState};
 use crate::host_instance_table::{HostInstanceState, HostInstanceTable};
 use crate::ipc::WorkerScope;
