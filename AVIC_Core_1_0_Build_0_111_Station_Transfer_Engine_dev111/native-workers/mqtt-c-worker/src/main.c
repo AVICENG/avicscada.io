@@ -2,6 +2,7 @@
 #include <MQTTAsync.h>
 #include "mqtt_config.h"
 #include "mqtt_payload.h"
+#include "mqtt_telemetry_publisher.h"
 #include <jansson.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -64,6 +65,7 @@ typedef struct worker {
     size_t binding_count;
     MQTTAsync client;
     MQTTAsync_SSLOptions ssl_options;
+    avic_mqtt_telemetry_publisher *telemetry_publisher;
     pthread_mutex_t queue_lock, output_lock, state_lock;
     pthread_cond_t queue_cond;
     event_node_t *queue_head, *queue_tail;
@@ -277,7 +279,26 @@ static void *writer_main(void *arg) {
         if(!w->queue_head)w->queue_tail=NULL;
         w->queue_count--; w->queue_bytes-=n->bytes;
         pthread_mutex_unlock(&w->queue_lock);
-        if(!send_event(w,n->kind,n->payload)){free(n);worker_fail_fast(4);}
+        if (strcmp(n->kind, "sample") == 0) {
+            const char *point_id = js(n->payload, "point_id");
+            json_t *typed_value = json_object_get(n->payload, "typed_value");
+            int delivered = avic_mqtt_telemetry_publish(
+                w->telemetry_publisher, point_id, typed_value);
+            json_decref(n->payload);
+            if (delivered != 1) {
+                json_t *diagnostic = json_pack(
+                    "{s:s,s:s}",
+                    "message", "MQTT sample was not admitted by Station Runtime Data Plane",
+                    "point_id", point_id ? point_id : "unknown");
+                if (!send_event(w, "fault", diagnostic)) {
+                    free(n);
+                    worker_fail_fast(4);
+                }
+            }
+        } else if (!send_event(w, n->kind, n->payload)) {
+            free(n);
+            worker_fail_fast(4);
+        }
         free(n);
     }
 }
@@ -421,7 +442,7 @@ static int configure(worker_t *w,json_t *p) {
     json_int_t port,keepalive;
     json_t *arr=json_object_get(p,"bindings");
     static const char *const allowed[] = {
-        "host", "client_id", "port", "keepalive", "mqtt_version", "tls_ca_file", "bindings"
+        "host", "client_id", "port", "keepalive", "mqtt_version", "tls_ca_file", "bindings", "data_plane"
     };
     if(contains_secret_key(p) || !json_is_object(p))return 0;
     const char *key; json_t *value;
@@ -455,6 +476,9 @@ static int configure(worker_t *w,json_t *p) {
         w->bindings[i].qos=(int)qos;
         w->bindings[i].worker=w;
     }
+    if (avic_mqtt_telemetry_publisher_configure(
+            &w->telemetry_publisher, p, w->worker_id, w->generation) != 1)
+        return 0;
     return 1;
 }
 static int send_response(worker_t *w,json_t *request,const char *kind,json_t *payload) {
@@ -533,7 +557,7 @@ static int process(worker_t *w,json_t *r,int *quit) {
         else{reply="heartbeat_ack";out=json_pack("{s:i,s:s}","heartbeat_version",1,"nonce",nonce_value);}
     }
     else if(!strcmp(kind,"configure")) {
-        if(w->started||!configure(w,p))out=err_payload("INVALID_CONFIGURATION","MQTT C Worker requires MQTT 3.1.1, an absolute trusted CA file, TLS 1.2+ and hostname verification; credentials remain disabled pending SecretStore handoff");
+        if(w->started||w->configured||!configure(w,p))out=err_payload("INVALID_CONFIGURATION","MQTT C Worker requires MQTT 3.1.1, TLS hostname verification, strict bindings and an activated authenticated Station Runtime Data Plane descriptor; credentials remain disabled pending SecretStore handoff");
         else {w->configured=1;reply="configured";out=json_pack("{s:b,s:s,s:b}","configured",1,"protocol","mqtt","write_supported",0);}
     } else if(!strcmp(kind,"start")) {
         if(!w->configured)out=err_payload("CONFIGURE_REQUIRED","Configure worker first");
@@ -622,6 +646,7 @@ int main(void) {
     if (w.writer_started) { pthread_join(w.writer_thread,NULL); }
 #endif
     event_node_t *n=w.queue_head;while(n){event_node_t *next=n->next;json_decref(n->payload);free(n);n=next;}
+    avic_mqtt_telemetry_publisher_destroy(w.telemetry_publisher);
     pthread_cond_destroy(&w.queue_cond);pthread_mutex_destroy(&w.queue_lock);pthread_mutex_destroy(&w.output_lock);pthread_mutex_destroy(&w.state_lock);
     return exit_code;
 }
