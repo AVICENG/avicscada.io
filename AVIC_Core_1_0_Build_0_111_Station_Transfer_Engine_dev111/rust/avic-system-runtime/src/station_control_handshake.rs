@@ -293,3 +293,147 @@ fn write_handshake_frame<W: Write>(writer: &mut W, frame: &[u8]) -> io::Result<(
     write_control_stream_frame(writer, frame)?;
     writer.flush()
 }
+
+
+#[cfg(all(test, unix))]
+mod supervisor_client_tests {
+    use super::*;
+    use crate::session_handshake::{HandshakeChallenge, HandshakeFinish};
+    use std::net::Shutdown;
+    use std::os::unix::net::UnixStream;
+    use std::thread;
+
+    fn context() -> SessionContext {
+        SessionContext {
+            station_id: "station-handshake-test".into(),
+            worker_id: "worker-handshake-test".into(),
+            driver_instance_id: "driver-handshake-test".into(),
+            artifact_id: "artifact-handshake-test".into(),
+            generation: 19,
+            epoch: 0x1_0000_0007,
+            session_id: "session-handshake-test-7".into(),
+            control_revision: 23,
+            protocol_version: 1,
+        }
+    }
+
+    #[test]
+    fn supervisor_client_completes_mutual_handshake_over_authenticated_stream() {
+        let (mut supervisor_stream, mut runtime_stream) = UnixStream::pair().unwrap();
+        let runtime_context = context();
+        let runtime_thread = thread::spawn(move || -> io::Result<()> {
+            let hello_frame = read_handshake_frame(&mut runtime_stream)?
+                .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Hello"))?;
+            let hello = HandshakeHello::decode(&hello_frame)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Hello"))?;
+            let (runtime, challenge) = RuntimeHandshake::accept_hello(
+                hello,
+                &runtime_context,
+                vec![0x5a; 32],
+            )
+            .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Hello rejected"))?;
+            write_handshake_frame(&mut runtime_stream, &challenge.encode().map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "invalid Challenge")
+            })?)?;
+
+            let finish_frame = read_handshake_frame(&mut runtime_stream)?
+                .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Finish"))?;
+            let finish = HandshakeFinish::decode(&finish_frame)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Finish"))?;
+            let mut replay = SessionReplayGuard::new(16)
+                .map_err(|_| io::Error::new(io::ErrorKind::Other, "replay guard"))?;
+            let (confirm, _runtime_key) = runtime
+                .accept_finish(finish, &mut replay)
+                .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Finish rejected"))?;
+            write_handshake_frame(&mut runtime_stream, &confirm.encode().map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "invalid Confirm")
+            })?)?;
+            Ok(())
+        });
+
+        let mut replay = SessionReplayGuard::new(16).unwrap();
+        let verified = perform_supervisor_handshake(
+            &mut supervisor_stream,
+            "station-control-key",
+            vec![0x5a; 32],
+            context(),
+            &mut replay,
+        )
+        .unwrap();
+        assert_eq!(verified.context(), &context());
+        assert_eq!(verified.key_id(), "station-control-key");
+        supervisor_stream.shutdown(Shutdown::Both).unwrap();
+        runtime_thread.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn supervisor_client_rejects_runtime_proof_tampering() {
+        let (mut supervisor_stream, mut runtime_stream) = UnixStream::pair().unwrap();
+        let runtime_context = context();
+        let runtime_thread = thread::spawn(move || -> io::Result<()> {
+            let hello_frame = read_handshake_frame(&mut runtime_stream)?
+                .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Hello"))?;
+            let hello = HandshakeHello::decode(&hello_frame)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Hello"))?;
+            let (_runtime, mut challenge) = RuntimeHandshake::accept_hello(
+                hello,
+                &runtime_context,
+                vec![0x5a; 32],
+            )
+            .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Hello rejected"))?;
+            challenge.runtime_proof[0] ^= 0x80;
+            write_handshake_frame(&mut runtime_stream, &challenge.encode().map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "invalid Challenge")
+            })?)?;
+            Ok(())
+        });
+
+        let mut replay = SessionReplayGuard::new(16).unwrap();
+        let result = perform_supervisor_handshake(
+            &mut supervisor_stream,
+            "station-control-key",
+            vec![0x5a; 32],
+            context(),
+            &mut replay,
+        );
+        assert!(result.is_err());
+        supervisor_stream.shutdown(Shutdown::Both).unwrap();
+        runtime_thread.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn supervisor_client_rejects_runtime_context_mismatch() {
+        let (mut supervisor_stream, mut runtime_stream) = UnixStream::pair().unwrap();
+        let mut wrong_context = context();
+        wrong_context.epoch += 1;
+        let runtime_thread = thread::spawn(move || -> io::Result<()> {
+            let hello_frame = read_handshake_frame(&mut runtime_stream)?
+                .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Hello"))?;
+            let hello = HandshakeHello::decode(&hello_frame)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Hello"))?;
+            let (runtime, challenge) = RuntimeHandshake::accept_hello(
+                hello,
+                &wrong_context,
+                vec![0x5a; 32],
+            )
+            .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "context mismatch"))?;
+            write_handshake_frame(&mut runtime_stream, &challenge.encode().map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "invalid Challenge")
+            })?)?;
+            let _ = runtime;
+            Ok(())
+        });
+
+        let mut replay = SessionReplayGuard::new(16).unwrap();
+        let result = perform_supervisor_handshake(
+            &mut supervisor_stream,
+            "station-control-key",
+            vec![0x5a; 32],
+            context(),
+            &mut replay,
+        );
+        assert!(result.is_err());
+        supervisor_stream.shutdown(Shutdown::Both).unwrap();
+        runtime_thread.join().unwrap().unwrap();
+    }
+}
