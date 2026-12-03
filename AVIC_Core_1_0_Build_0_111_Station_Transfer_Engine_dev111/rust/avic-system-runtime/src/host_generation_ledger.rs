@@ -661,7 +661,7 @@ pub(crate) fn test_ledger_path(label: &str) -> PathBuf {
 #[cfg(test)]
 pub(crate) fn remove_test_ledger(path: impl AsRef<Path>) {
     let path = path.as_ref();
-    super::remove_test_ledger(&path);
+    let _ = fs::remove_file(path);
     if let Some(parent) = path.parent() {
         let _ = fs::remove_dir(parent);
     }
