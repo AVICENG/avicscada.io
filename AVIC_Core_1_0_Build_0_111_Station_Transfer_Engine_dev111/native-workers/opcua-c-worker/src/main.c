@@ -220,7 +220,12 @@ static int process(worker_t *w, json_t *r, int *stop_after_ack) {
             !get_string(p, "endpoint") || strncmp(get_string(p, "endpoint"), "opc.tcp://", 10) != 0 ||
             !get_string(p, "application_uri") || strncmp(get_string(p, "application_uri"), "urn:", 4) != 0 ||
             !get_string(p, "security_policy_uri") ||
-            strcmp(get_string(p, "security_policy_uri"), "http://opcfoundation.org/UA/SecurityPolicy#None") == 0 ||
+            (strcmp(get_string(p, "security_policy_uri"),
+                    "http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256") != 0 &&
+             strcmp(get_string(p, "security_policy_uri"),
+                    "http://opcfoundation.org/UA/SecurityPolicy#Aes128_Sha256_RsaOaep") != 0 &&
+             strcmp(get_string(p, "security_policy_uri"),
+                    "http://opcfoundation.org/UA/SecurityPolicy#Aes256_Sha256_RsaPss") != 0) ||
             !get_string(p, "security_mode") ||
             (strcmp(get_string(p, "security_mode"), "Sign") != 0 &&
              strcmp(get_string(p, "security_mode"), "SignAndEncrypt") != 0) ||
