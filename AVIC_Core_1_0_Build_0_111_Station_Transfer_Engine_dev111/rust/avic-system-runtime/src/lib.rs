@@ -2054,6 +2054,9 @@ impl WorkerSupervisor {
         worker.containment.take();
         worker.stopped = true;
         worker.transition_to(WorkerLifecycleState::Stopped)?;
+        // STOP v1 ACK alone is not enough: release only after EOF, bounded
+        // process reap, and successful I/O thread joins above.
+        worker.serial_lease.take();
         Ok(status_from(
             id,
             WorkerState::Stopped,
