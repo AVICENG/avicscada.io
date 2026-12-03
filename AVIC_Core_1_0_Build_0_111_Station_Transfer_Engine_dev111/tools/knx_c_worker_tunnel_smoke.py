@@ -58,13 +58,13 @@ def main() -> int:
         try:
             while not disconnected.is_set():
                 packet, peer = server.recvfrom(65535)
-                if len(packet) < 6 or packet[0:2] != b"\x06\x10":
+                if len(packet) < 6 or packet[0:2] != b"\\x06\\x10":
                     continue
                 service = struct.unpack(">H", packet[2:4])[0]
                 body = packet[6:]
                 if service == 0x0205:
                     connect_count += 1
-                    if len(body) != 12 or body[0:2] != b"\x08\x01":
+                    if len(body) != 12 or body[0:2] != b"\\x08\\x01":
                         raise RuntimeError("invalid KNX CONNECT_REQUEST HPAI/CRI")
                     address = socket.inet_ntoa(body[2:6])
                     port = struct.unpack(">H", body[6:8])[0]
@@ -74,7 +74,7 @@ def main() -> int:
                         + struct.pack(">H", server_port)
                         + bytes([4, 4, 2, 0])
                     )
-                    response = b"\x06\x10\x02\x06" + struct.pack(">H", 6 + len(response_body)) + response_body
+                    response = b"\\x06\\x10\\x02\\x06" + struct.pack(">H", 6 + len(response_body)) + response_body
                     server.sendto(response, peer)
                     connected.set()
                     if connect_count > 1:
@@ -87,11 +87,11 @@ def main() -> int:
                         drop_next_keepalive.clear()
                         continue
                     response_body = bytes([7, 0])
-                    response = b"\x06\x10\x02\x08" + struct.pack(">H", 8) + response_body
+                    response = b"\\x06\\x10\\x02\\x08" + struct.pack(">H", 8) + response_body
                     server.sendto(response, peer)
                 elif service == 0x0209:
                     response_body = bytes([7, 0])
-                    response = b"\x06\x10\x02\x0a" + struct.pack(">H", 8) + response_body
+                    response = b"\\x06\\x10\\x02\\x0a" + struct.pack(">H", 8) + response_body
                     server.sendto(response, peer)
                     disconnected.set()
                     return
@@ -132,7 +132,7 @@ def main() -> int:
 
         cemi = bytes([0x29, 0x00, 0xBC, 0xE0, 0x11, 0x01, 0x00, 0x02, 0x01, 0x00, 0x81])
         body = bytes([4, 7, 0, 0]) + cemi
-        packet = b"\x06\x10\x04\x20" + struct.pack(">H", 6 + len(body)) + body
+        packet = b"\\x06\\x10\\x04\\x20" + struct.pack(">H", 6 + len(body)) + body
         server.sendto(packet, client_endpoint["value"])
         telegram = exchange(process, 4, "poll", {"timeout_ms": 1500}, scope)
         payload = telegram.get("payload") or {}
@@ -153,7 +153,7 @@ def main() -> int:
 
         # Preserve a telegram that arrives while connection-state keepalive is in flight.
         body_next = bytes([4, 7, 1, 0]) + cemi
-        packet_next = b"\x06\x10\x04\x20" + struct.pack(">H", 6 + len(body_next)) + body_next
+        packet_next = b"\\x06\\x10\\x04\\x20" + struct.pack(">H", 6 + len(body_next)) + body_next
         server.sendto(packet_next, client_endpoint["value"])
         keepalive = exchange(process, 6, "keepalive", {"timeout_ms": 1000}, scope)
         if keepalive.get("kind") != "keepalive_ack":
@@ -189,17 +189,45 @@ def main() -> int:
                 or payload_after_reconnect.get("value") is not True):
             raise RuntimeError(f"KNX telemetry did not resume after reconnect: {after_reconnect!r}")
 
-        stopped = exchange(process, 12, "stop", {}, scope)
-        if stopped.get("kind") != "status" or not disconnected.wait(2):
-            raise RuntimeError(f"KNX DISCONNECT_REQUEST/RESPONSE failed: {stopped!r}")
-        exchange(process, 13, "shutdown", {}, scope)
+        # STOP v1 is terminal: the Worker sends STOP_ACK, waits for Supervisor EOF,
+        # and must not receive a second, legacy "shutdown" command.
+        lifecycle_attempt_id = str(uuid.uuid4())
+        stop_message_id = str(uuid.uuid4())
+        stop_request = {
+            "contract": "avic.driver.ipc", "version": 1,
+            "message_id": stop_message_id, "sequence": 12, **scope,
+            "kind": "stop",
+            "payload": {"stop_version": 1, "lifecycle_attempt_id": lifecycle_attempt_id},
+        }
+        stop_body = json.dumps(stop_request, separators=(",", ":")).encode()
+        process.stdin.write(struct.pack(">I", len(stop_body)) + stop_body)
+        process.stdin.flush()
+        stop_size = struct.unpack(">I", read_exact(process.stdout, 4))[0]
+        if not 0 < stop_size <= 1024 * 1024:
+            raise RuntimeError(f"invalid STOP_ACK frame size: {stop_size}")
+        stopped = json.loads(read_exact(process.stdout, stop_size))
+        stop_payload = stopped.get("payload") or {}
+        if (stopped.get("kind") != "stop_ack"
+                or stopped.get("correlation_id") != stop_message_id
+                or stop_payload != {
+                    "stop_version": 1,
+                    "lifecycle_attempt_id": lifecycle_attempt_id,
+                }):
+            raise RuntimeError(f"KNX STOP v1 ACK was not exact/correlated: {stopped!r}")
+        if not disconnected.wait(2):
+            raise RuntimeError("KNX DISCONNECT_REQUEST/RESPONSE was not completed before STOP_ACK")
+        if process.poll() is not None:
+            raise RuntimeError("KNX Worker exited before Supervisor closed stdin after STOP_ACK")
+
+        # Closing stdin is the Supervisor's EOF/drain signal and completes exit.
         process.stdin.close()
         code = process.wait(timeout=5)
         if code != 0:
-            raise RuntimeError(f"KNX Worker exited with {code}: {process.stderr.read().decode(errors='replace')}")
+            stderr = process.stderr.read().decode(errors="replace") if process.stderr else ""
+            raise RuntimeError(f"KNX Worker exited with {code}: {stderr}")
         if server_errors:
             raise RuntimeError("; ".join(server_errors))
-        print("KNX C Worker tunneling CONNECT/READY/telegram/ACK/duplicate-fence/keepalive/reconnect/DISCONNECT passed")
+        print("KNX C Worker tunneling CONNECT/READY/telegram/ACK/duplicate-fence/keepalive/reconnect/DISCONNECT/STOP-v1-EOF passed")
         return 0
     finally:
         if process.poll() is None:
