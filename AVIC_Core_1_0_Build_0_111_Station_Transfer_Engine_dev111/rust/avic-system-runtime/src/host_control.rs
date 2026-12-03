@@ -1650,7 +1650,7 @@ mod provisioning_fault_injection_tests {
             manifest_id: &str,
             manifest_sha256: &str,
         ) -> Result<ResolvedPointManifest, &'static str> {
-            if manifest_id != MANIFEST || manifest_sha256 != manifest_sha() {
+            if manifest_id != MANIFEST || manifest_sha256 != manifest_sha().as_str() {
                 return Err("wrong manifest");
             }
             let invalid = self.0.lock().unwrap().invalid_bindings;
@@ -1892,6 +1892,26 @@ mod provisioning_fault_injection_tests {
             provision(&mut table, &mut ledger, &dependencies),
             Err("driver_instance_not_prepared")
         );
+        let start_request = HostControlRequest {
+            version: HOST_CONTROL_MUTATION_VERSION,
+            request_id: "start-quarantined".into(),
+            operation: HostControlOperation::StartDriverInstance {
+                installation_id: INSTALL.into(),
+                project_id: PROJECT.into(),
+                station_id: STATION.into(),
+                driver_instance_id: INSTANCE.into(),
+            },
+        };
+        let mut supervisor = crate::WorkerSupervisor::new();
+        let start: Value = serde_json::from_slice(&start_request.dispatch_with_provisioning(
+            &mut supervisor,
+            &WorkerRegistry::empty(),
+            &mut table,
+            &mut ledger,
+            &dependencies,
+        )).unwrap();
+        assert_eq!(start["ok"], false);
+        assert_eq!(supervisor.worker_count(), 0);
         drop(ledger); let _ = std::fs::remove_file(path);
     }
 
