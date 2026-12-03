@@ -4,17 +4,18 @@
 //! StationRuntime lifecycle/control-frame application and never starts/stops C
 //! Workers, proxies telemetry, or accepts physical command payloads.
 
-use crate::driver_admission::{DriverAdmissionApproval, DriverAdmissionError};
-use crate::worker_ingress::{
-    WorkerIngressError, WorkerIngressHub, WorkerIngressLimits, WorkerIngressStats, WorkerPoint,
-    WorkerPublishOutcome,
-};
 use crate::control_protocol::{
-    read_control_stream_frame, write_control_stream_frame, ControlEnvelope, MAX_CONTROL_FRAME_BYTES,
+    read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
+    MAX_CONTROL_FRAME_BYTES,
 };
+use crate::driver_admission::DriverAdmissionApproval;
 use crate::session_auth::{SessionContext, SessionKeyMaterial};
 use crate::station_runtime::{
     RuntimeControlError, RuntimeControlOutcome, StationRuntime, StationRuntimeState,
+};
+use crate::worker_ingress::{
+    WorkerIngressError, WorkerIngressHub, WorkerIngressLimits, WorkerIngressStats, WorkerPoint,
+    WorkerPublishOutcome,
 };
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
@@ -113,7 +114,6 @@ pub enum StationDataPlaneError {
     Stopped,
     Timeout,
     NoActiveBinding,
-    Admission(DriverAdmissionError),
     Ingress(WorkerIngressError),
 }
 
@@ -134,7 +134,10 @@ impl From<RuntimeControlError> for StationControlServiceError {
 
 impl StationRuntimeControlClient {
     fn enqueue_command(&self, command: Command) -> Result<(), StationDataPlaneError> {
-        let accepting = self.accepting.lock().map_err(|_| StationDataPlaneError::Stopped)?;
+        let accepting = self
+            .accepting
+            .lock()
+            .map_err(|_| StationDataPlaneError::Stopped)?;
         if !*accepting {
             return Err(StationDataPlaneError::Stopped);
         }
@@ -209,7 +212,10 @@ impl StationRuntimeControlClient {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let (response_tx, response_rx) = mpsc::sync_channel(1);
-        self.enqueue_command(Command::DrainTelemetry { max_items, response: response_tx })?;
+        self.enqueue_command(Command::DrainTelemetry {
+            max_items,
+            response: response_tx,
+        })?;
         response_rx.recv_timeout(timeout).map_err(|error| match error {
             RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
             RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
@@ -360,8 +366,9 @@ impl StationRuntimeControlService {
                 "Station Runtime must be running before control service startup",
             ));
         }
-        let ingress = WorkerIngressHub::new(DEFAULT_WORKER_INGRESS_LIMITS)
-            .map_err(|error| io::Error::other(format!("Worker ingress initialization failed: {error:?}")))?;
+        let ingress = WorkerIngressHub::new(DEFAULT_WORKER_INGRESS_LIMITS).map_err(|error| {
+            io::Error::other(format!("Worker ingress initialization failed: {error:?}"))
+        })?;
         let (sender, receiver) = mpsc::sync_channel(STATION_CONTROL_QUEUE_CAPACITY);
         let thread_clock = clock.clone();
         let accepting = Arc::new(Mutex::new(true));
@@ -456,14 +463,25 @@ fn run_owner(
 ) {
     while let Ok(command) = receiver.recv() {
         match command {
-            Command::RegisterWorkerLane { approval, source_id, allowed_point_ids, response } => {
+            Command::RegisterWorkerLane {
+                approval,
+                source_id,
+                allowed_point_ids,
+                response,
+            } => {
                 let result = ingress
                     .register_worker_with_point_allowlist(approval, source_id, allowed_point_ids)
                     .map_err(StationDataPlaneError::Ingress);
                 let _ = response.send(result);
             }
-            Command::EnqueueActiveBatch { worker_id, items, response } => {
-                let result = match runtime.active_worker_ingress_binding(&worker_id, clock.now_ms()) {
+            Command::EnqueueActiveBatch {
+                worker_id,
+                items,
+                response,
+            } => {
+                let result = match runtime
+                    .active_worker_ingress_binding(&worker_id, clock.now_ms())
+                {
                     Some(binding) => ingress
                         .enqueue_trusted_batch(&binding, items)
                         .map_err(StationDataPlaneError::Ingress),
@@ -471,7 +489,10 @@ fn run_owner(
                 };
                 let _ = response.send(result);
             }
-            Command::DrainTelemetry { max_items, response } => {
+            Command::DrainTelemetry {
+                max_items,
+                response,
+            } => {
                 let mut outcomes = Vec::with_capacity(max_items);
                 for _ in 0..max_items {
                     let outcome = ingress.publish_next(&mut runtime, clock.now_ms());
@@ -725,6 +746,7 @@ mod tests {
         );
         service.shutdown().unwrap();
     }
+
     #[test]
     fn data_plane_owner_rejects_telemetry_without_live_runtime_binding() {
         use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
