@@ -32,6 +32,8 @@ typedef struct avic_mstp_event_loop {
     void *callback_context;
     uint64_t last_bus_activity_ms;
     uint64_t last_rx_byte_ms;
+    uint64_t state_entered_ms;
+    uint64_t current_event_time_ms;
     uint32_t inter_octet_timeout_ms;
     uint32_t tx_timeout_ms;
     uint16_t event_count;
