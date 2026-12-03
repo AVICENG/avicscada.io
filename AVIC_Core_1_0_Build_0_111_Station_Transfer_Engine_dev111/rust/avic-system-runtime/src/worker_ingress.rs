@@ -146,6 +146,7 @@ pub enum WorkerIngressError {
     DuplicateWorker(String),
     UnknownWorker(String),
     WorkerActive(String),
+    QueueAccountingCorrupt,
     WorkerLimitReached,
     InvalidPointId,
     EmptyBatch,
@@ -314,10 +315,25 @@ impl WorkerIngressHub {
     pub fn unregister_worker(&mut self, worker_id: &str) -> Result<(), WorkerIngressError> {
         let lane = self
             .lanes
-            .remove(worker_id)
+            .get(worker_id)
             .ok_or_else(|| WorkerIngressError::UnknownWorker(worker_id.to_owned()))?;
-        self.total_items = self.total_items.saturating_sub(lane.queue.len());
-        self.total_bytes = self.total_bytes.saturating_sub(lane.stats.queued_bytes);
+        let lane_items = lane.queue.len();
+        let lane_bytes = lane.queue.iter().try_fold(0usize, |total, queued| {
+            total.checked_add(queued.bytes)
+        }).ok_or(WorkerIngressError::QueueAccountingCorrupt)?;
+        if lane_items != lane.stats.queued_items
+            || lane_bytes != lane.stats.queued_bytes
+        {
+            return Err(WorkerIngressError::QueueAccountingCorrupt);
+        }
+        let next_items = self.total_items.checked_sub(lane_items)
+            .ok_or(WorkerIngressError::QueueAccountingCorrupt)?;
+        let next_bytes = self.total_bytes.checked_sub(lane_bytes)
+            .ok_or(WorkerIngressError::QueueAccountingCorrupt)?;
+
+        self.lanes.remove(worker_id);
+        self.total_items = next_items;
+        self.total_bytes = next_bytes;
         self.round_robin.retain(|scheduled| scheduled != worker_id);
         Ok(())
     }
