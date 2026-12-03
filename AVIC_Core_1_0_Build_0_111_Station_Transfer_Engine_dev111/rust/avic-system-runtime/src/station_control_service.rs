@@ -684,9 +684,16 @@ fn run_owner(
             }
             Command::PrepareBinding { descriptor, verified_session, response } => {
                 let session_id = descriptor.session_id.clone();
-                let result = runtime.control_bindings_mut().prepare(descriptor)
-                    .and_then(|_| runtime.control_bindings_mut().authenticate_session(&session_id, verified_session))
-                    .map(|_| ()).map_err(StationDataPlaneError::Binding);
+                let result = if runtime.state() != StationRuntimeState::Running
+                    || descriptor.station_id != runtime.station_id()
+                    || descriptor.generation != runtime.generation()
+                {
+                    Err(StationDataPlaneError::InvalidRequest)
+                } else {
+                    runtime.control_bindings_mut().prepare(descriptor)
+                        .and_then(|_| runtime.control_bindings_mut().authenticate_session(&session_id, verified_session))
+                        .map(|_| ()).map_err(StationDataPlaneError::Binding)
+                };
                 let _ = response.send(result);
             }
             Command::WorkerReady { session_id, process_identity, response } => {
