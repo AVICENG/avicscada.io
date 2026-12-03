@@ -3513,6 +3513,164 @@ mod provisioning_fault_injection_tests {
         let _ = std::fs::remove_file(path);
     }
 
+
+    #[derive(Clone, Default)]
+    struct RuntimeRollbackTrace(Arc<Mutex<Vec<&'static str>>>);
+
+    impl RuntimeRollbackTrace {
+        fn push(&self, event: &'static str) {
+            self.0.lock().unwrap().push(event);
+        }
+        fn snapshot(&self) -> Vec<&'static str> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    struct TracingRuntimeClient {
+        inner: Arc<dyn StationRuntimeControlClient>,
+        trace: RuntimeRollbackTrace,
+        fail_activate: bool,
+    }
+
+    impl StationRuntimeControlClient for TracingRuntimeClient {
+        fn register_worker_lane(
+            &self,
+            approval: DriverAdmissionApproval,
+            source_id: &str,
+            allowed_point_ids: Vec<String>,
+        ) -> Result<(), &'static str> {
+            self.inner.register_worker_lane(approval, source_id, allowed_point_ids)
+        }
+        fn unregister_worker_lane(&self, worker_id: &str) -> Result<(), &'static str> {
+            self.inner.unregister_worker_lane(worker_id)
+        }
+        fn prepare_binding(
+            &self,
+            descriptor: BindingDescriptor,
+            verified_session: VerifiedSession,
+        ) -> Result<(), &'static str> {
+            self.inner.prepare_binding(descriptor, verified_session)
+        }
+        fn worker_ready(
+            &self,
+            session_id: &str,
+            process_identity: ProcessIdentity,
+        ) -> Result<(), &'static str> {
+            self.trace.push("B0:worker_ready");
+            self.inner.worker_ready(session_id, process_identity)
+        }
+        fn activate_binding(
+            &self,
+            session_id: &str,
+        ) -> Result<TrustedWorkerIngressBinding, &'static str> {
+            if self.fail_activate {
+                return Err("injected_activate_binding_failure");
+            }
+            self.inner.activate_binding(session_id)
+        }
+        fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str> {
+            self.trace.push("B:revoke_binding");
+            self.inner.revoke_binding(session_id)
+        }
+        fn monotonic_now_ms(&self) -> Result<u64, &'static str> {
+            self.inner.monotonic_now_ms()
+        }
+        fn confirm_process_reaped(
+            &self,
+            session_id: &str,
+            process_identity: ProcessIdentity,
+        ) -> Result<(), &'static str> {
+            self.trace.push("B2:confirm_process_reaped");
+            self.inner.confirm_process_reaped(session_id, process_identity)
+        }
+        fn revoke_worker_binding(&self, worker_id: &str) -> Result<(), &'static str> {
+            self.inner.revoke_worker_binding(worker_id)
+        }
+    }
+
+    struct RealRuntimeHandshakeAuthority {
+        client: crate::station_control_service::StationRuntimeControlClient,
+    }
+
+    impl SessionHandshakeAuthority for RealRuntimeHandshakeAuthority {
+        fn attest_ready_session(
+            &self,
+            scope: &WorkerScope,
+            prepared: &PreparedWorkerInstance,
+            runtime_epoch: u64,
+            _process_identity: &ProcessIdentity,
+        ) -> Result<RuntimeHandshakeAttestation, &'static str> {
+            use crate::session_auth::{
+                create_runtime_proof, derive_session_key, verify_runtime_proof, SessionContext,
+            };
+
+            let context = SessionContext {
+                station_id: scope.station_id.clone(),
+                worker_id: prepared.spec.id.clone(),
+                driver_instance_id: prepared.driver_instance_id.clone(),
+                artifact_id: "artifact-fi".into(),
+                generation: prepared.artifact_generation,
+                epoch: runtime_epoch,
+                session_id: format!("session-{}-{runtime_epoch}", prepared.spec.id),
+                control_revision: 1,
+                protocol_version: 1,
+            };
+            let secret = [0x5a; 32];
+            let host_nonce = [0x11; 32];
+            let runtime_nonce = [0x22; 32];
+            let capability_digest = [0x33; 32];
+            let key = derive_session_key(
+                "host-control-staged-test-v1",
+                &secret,
+                &context,
+                &host_nonce,
+                &runtime_nonce,
+            )
+            .map_err(|_| "test_session_key_derivation_failed")?;
+            self.client
+                .register_session_key(
+                    key,
+                    context.clone(),
+                    capability_digest,
+                    Duration::from_secs(2),
+                )
+                .map_err(|_| "test_session_key_registration_failed")?;
+            let proof = create_runtime_proof(
+                "host-control-staged-test-v1",
+                &secret,
+                &context,
+                &host_nonce,
+                &runtime_nonce,
+            )
+            .map_err(|_| "test_runtime_proof_creation_failed")?;
+            let verified_session = verify_runtime_proof(
+                "host-control-staged-test-v1",
+                &secret,
+                &context,
+                &host_nonce,
+                &runtime_nonce,
+                &proof,
+            )
+            .map_err(|_| "test_runtime_proof_verification_failed")?;
+            Ok(RuntimeHandshakeAttestation {
+                descriptor: BindingDescriptor {
+                    station_id: context.station_id.clone(),
+                    worker_id: context.worker_id.clone(),
+                    driver_instance_id: context.driver_instance_id.clone(),
+                    artifact_id: context.artifact_id.clone(),
+                    capability_digest,
+                    generation: context.generation,
+                    epoch: context.epoch,
+                    session_id: context.session_id.clone(),
+                    control_revision: context.control_revision,
+                    protocol_version: context.protocol_version,
+                    lease_duration_ms: 30_000,
+                },
+                verified_session,
+            })
+        }
+    }
+
     #[test]
     fn staged_start_real_silent_worker_ready_timeout_reaps_and_preserves_manifest() {
         use crate::host_generation_ledger::{LedgerInstanceKey, LedgerInstanceState};
@@ -3647,6 +3805,162 @@ mod provisioning_fault_injection_tests {
             Some(LedgerInstanceState::Quarantined)
         );
         drop(reopened);
+        let _ = std::fs::remove_file(ledger_path);
+    }
+
+
+    #[test]
+    fn staged_start_activate_binding_failure_uses_real_runtime_owner_and_worker() {
+        use crate::host_generation_ledger::{LedgerInstanceKey, LedgerInstanceState};
+        use crate::session_auth::SessionContext;
+        use crate::station_control_service::{
+            HostStationRuntimeControlAdapter, StationMonotonicClock,
+            StationRuntimeControlService,
+        };
+        use crate::station_runtime::StationRuntime;
+        use std::ffi::OsString;
+        use std::time::Instant;
+
+        let current_test = std::env::current_exe().expect("test executable path");
+        let debug_dir = current_test
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("Cargo target/debug directory");
+        let worker_path = debug_dir.join(if cfg!(windows) {
+            "avic-host-test-worker.exe"
+        } else {
+            "avic-host-test-worker"
+        });
+        assert!(worker_path.is_file(), "missing real test Worker: {}", worker_path.display());
+        let worker_sha256 = format!(
+            "{:x}",
+            Sha256::digest(std::fs::read(&worker_path).expect("read test Worker"))
+        );
+        let mut actual_prepared = prepared();
+        actual_prepared.spec.executable = worker_path;
+        actual_prepared.spec.expected_executable_sha256 = worker_sha256.clone();
+        actual_prepared.spec.expected_identity.executable_sha256 = worker_sha256;
+        actual_prepared.spec.args = Vec::<OsString>::new();
+
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let ledger_path = std::env::temp_dir().join(format!(
+            "avic-staged-activate-failure-{}-{nonce}.jsonl",
+            std::process::id()
+        ));
+        let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
+        let mut table = HostInstanceTable::new();
+        table.insert_prepared_for_test(actual_prepared, descriptor_digest).unwrap();
+        let ledger_key = LedgerInstanceKey {
+            installation_id: INSTALL.into(),
+            project_id: PROJECT.into(),
+            station_id: STATION.into(),
+            driver_instance_id: INSTANCE.into(),
+        };
+        let mut ledger = HostGenerationLedger::open(&ledger_path).unwrap();
+        ledger.register(ledger_key.clone(), 12, descriptor_digest).unwrap();
+
+        let runtime = StationRuntime::new(STATION, 12).unwrap();
+        let mut runtime = runtime;
+        runtime.start().unwrap();
+        let service = StationRuntimeControlService::start(
+            runtime,
+            StationMonotonicClock::new(),
+        )
+        .unwrap();
+        let adapter = HostStationRuntimeControlAdapter::new(
+            service.client(),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        let trace = RuntimeRollbackTrace::default();
+        let traced_client = Arc::new(TracingRuntimeClient {
+            inner: Arc::new(adapter),
+            trace: trace.clone(),
+            fail_activate: true,
+        });
+
+        let calls = Arc::new(Mutex::new(Calls::default()));
+        let dependencies = HostControlProvisioningDeps {
+            manifest_resolver: Box::new(Resolver(calls.clone())),
+            admission_authority: Box::new(Admission),
+            handshake_authority: Arc::new(RealRuntimeHandshakeAuthority {
+                client: service.client(),
+            }),
+            endpoint_manager: Box::new(EndpointManager {
+                calls: calls.clone(),
+                committed: Mutex::new(Vec::new()),
+            }),
+            runtime_client: Box::new(TracingRuntimeClient {
+                inner: traced_client.inner.clone(),
+                trace: trace.clone(),
+                fail_activate: true,
+            }),
+        };
+        provision(&mut table, &mut ledger, &dependencies).unwrap();
+
+        let mut supervisor = crate::WorkerSupervisor::new();
+        let mut transaction = StagedStartDriverInstance::begin(
+            &mut supervisor,
+            &mut table,
+            INSTALL.into(),
+            PROJECT.into(),
+            STATION.into(),
+            INSTANCE.into(),
+            "staged-real-activate-failure".into(),
+            HOST_CONTROL_MUTATION_VERSION,
+            &dependencies,
+            &mut ledger,
+        )
+        .expect("real Worker must enter deferred startup");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let response = loop {
+            supervisor.watchdog_tick();
+            if let Some(response) =
+                transaction.advance(&mut supervisor, &mut table, &mut ledger, &dependencies)
+            {
+                break response;
+            }
+            assert!(Instant::now() < deadline, "real Worker did not reach READY");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let response: Value = serde_json::from_slice(&response).unwrap();
+        assert_eq!(response["ok"], false);
+        assert_eq!(
+            response["error"]["code"],
+            "driver_instance_runtime_binding_activation_failed"
+        );
+        assert_eq!(
+            trace.snapshot(),
+            vec![
+                "B0:worker_ready",
+                "B:revoke_binding",
+                "B2:confirm_process_reaped"
+            ]
+        );
+        assert_eq!(
+            supervisor.status(&worker_id()).unwrap().state,
+            crate::WorkerState::Stopped
+        );
+        assert_eq!(
+            service
+                .client()
+                .active_ingress_binding(worker_id(), Duration::from_secs(2))
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
+            HostInstanceState::Prepared
+        );
+        assert!(table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().provisioned_manifest.is_some());
+        assert_eq!(calls.lock().unwrap().create, 0);
+
+        drop(ledger);
+        let reopened = HostGenerationLedger::open(&ledger_path).unwrap();
+        assert_eq!(reopened.state(&ledger_key), Some(LedgerInstanceState::Quarantined));
+        drop(reopened);
+        service.shutdown().unwrap();
         let _ = std::fs::remove_file(ledger_path);
     }
 
