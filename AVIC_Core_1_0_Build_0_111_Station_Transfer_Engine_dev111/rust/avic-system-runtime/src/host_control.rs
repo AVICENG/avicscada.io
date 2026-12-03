@@ -1042,6 +1042,9 @@ pub fn staged_start_driver_instance_transaction(
     let mut active_session_attached = false;
     let mut session_id: Option<String> = None;
     let mut process_identity: Option<ProcessIdentity> = None;
+    // A platform bind can fail after partial OS resource creation. Remember
+    // the attempt so rollback disarms even when no lease was returned.
+    let mut endpoint_activation_attempted = false;
     let mut endpoint_lease: Option<Box<dyn DataPlaneEndpointLease>> = None;
 
     let forward: Result<Value, &'static str> = (|| {
@@ -1115,6 +1118,7 @@ pub fn staged_start_driver_instance_transaction(
         let now_ms = deps.runtime_client
             .monotonic_now_ms()
             .map_err(|_| "driver_instance_runtime_clock_unavailable")?;
+        endpoint_activation_attempted = true;
         let lease = deps.endpoint_manager
             .create_and_arm_endpoint(&prepared, runtime_generation, &binding, now_ms)
             .map_err(|_| "driver_instance_endpoint_arm_failed")?;
@@ -1196,6 +1200,13 @@ pub fn staged_start_driver_instance_transaction(
                 if lease.cleanup().is_err() {
                     compensation_ok = false;
                 }
+            } else if endpoint_activation_attempted
+                && deps.endpoint_manager.disarm(&worker_id).is_err()
+            {
+                // No lease was returned, but partial listener creation is an
+                // uncertain side effect. Require platform disarm before rollback
+                // can be considered compensated.
+                compensation_ok = false;
             }
 
             // B — move the exact prepared/active Runtime binding to Revoking.
