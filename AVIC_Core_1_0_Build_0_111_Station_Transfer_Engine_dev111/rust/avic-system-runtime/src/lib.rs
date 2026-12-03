@@ -53,6 +53,7 @@ pub mod worker_stop;
 pub mod worker_uds;
 use crate::control_sync::ProcessIdentity;
 use crate::worker_stop::{validate_stop_ack, StopAckExpectation};
+use crate::serial_lease::SerialLease;
 use epoch::SupervisorEpochLock;
 use ipc::{IpcEnvelope, WorkerScope};
 use lifecycle::{
@@ -239,6 +240,7 @@ pub enum SupervisorError {
     DuplicateWorker(String),
     UnknownWorker(String),
     Spawn(io::Error),
+    SerialLease(io::Error),
     Wait(io::Error),
     Stop(io::Error),
     Ipc(String),
@@ -259,6 +261,7 @@ impl std::fmt::Display for SupervisorError {
             Self::DuplicateWorker(id) => write!(f, "worker already registered: {id}"),
             Self::UnknownWorker(id) => write!(f, "worker is not registered: {id}"),
             Self::Spawn(e) => write!(f, "worker spawn failed: {e}"),
+            Self::SerialLease(e) => write!(f, "worker serial lease acquisition failed: {e}"),
             Self::Wait(e) => write!(f, "worker wait failed: {e}"),
             Self::Stop(e) => write!(f, "worker stop failed: {e}"),
             Self::Ipc(detail) => write!(f, "worker IPC failed: {detail}"),
@@ -348,6 +351,8 @@ enum StartupPhase {
 
 struct ManagedWorker {
     spec: WorkerSpec,
+    /// Retained through STOP/reap; failures and quarantine never release the port.
+    serial_lease: Option<SerialLease>,
     child: WorkerProcess,
     containment: Option<Arc<ProcessContainment>>,
     restart_count: u32,
@@ -387,12 +392,14 @@ impl ManagedWorker {
     fn spawn(
         spec: WorkerSpec,
         initial_generation: WorkerGeneration,
+        serial_lease: Option<SerialLease>,
     ) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
         let startup_enabled = spec.initial_config.is_some();
-        let io = spawn_child_io(&spec)?;
+        let io = spawn_child_io(&spec, serial_lease.as_ref())?;
         let mut worker = Self {
             spec,
+            serial_lease,
             child: io.child,
             containment: Some(io.containment),
             restart_count: 0,
@@ -957,6 +964,9 @@ impl ManagedWorker {
         self.close_io_threads()?;
         self.stopped = true;
         self.transition_to(WorkerLifecycleState::Stopped)?;
+        // The child is confirmed reaped and all pipe threads are joined above.
+        // Only now may the exclusive serial lease be released.
+        self.serial_lease.take();
         Ok(())
     }
 
@@ -1067,7 +1077,7 @@ impl ManagedWorker {
         };
         self.restart_count += 1;
 
-        match spawn_child_io(&self.spec) {
+        match spawn_child_io(&self.spec, self.serial_lease.as_ref()) {
             Ok(io) => {
                 self.child = io.child;
                 self.containment = Some(io.containment);
@@ -1222,11 +1232,21 @@ fn utc_rfc3339_now() -> String {
 /// Spawn a worker and immediately service both output pipes. stdout is parsed
 /// as framed IPC and delivered through a bounded queue; stderr is drained so
 /// diagnostics can never deadlock the protocol stream.
-fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError> {
+fn spawn_child_io(
+    spec: &WorkerSpec,
+    serial_lease: Option<&SerialLease>,
+) -> Result<SpawnedWorkerIo, SupervisorError> {
     let verified = VerifiedExecutable::verify(&spec.executable, &spec.expected_executable_sha256)
         .map_err(|_| SupervisorError::InvalidExecutable)?;
-    let (mut child, containment) =
-        WorkerProcess::spawn(verified.path(), &spec.args).map_err(SupervisorError::Spawn)?;
+    let spawned = match serial_lease {
+        Some(lease) => WorkerProcess::spawn_with_serial_handle(
+            verified.path(),
+            &spec.args,
+            lease.worker_handle(),
+        ),
+        None => WorkerProcess::spawn(verified.path(), &spec.args),
+    };
+    let (mut child, containment) = spawned.map_err(SupervisorError::Spawn)?;
     let containment = Arc::new(containment);
     let mut stdin = match child.take_stdin() {
         Some(pipe) => pipe,
@@ -1595,6 +1615,29 @@ impl WorkerSupervisor {
     }
 
     pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
+        self.start_with_lease(spec, None)
+    }
+
+    /// Start a serial Worker with an exclusive Supervisor-owned endpoint lease.
+    /// On Linux the existing descriptor is inherited as AVIC_WORKER_SERIAL_FD;
+    /// unsupported platform handoff fails closed. The lease remains owned by
+    /// ManagedWorker through restart/quarantine and is released only after reap.
+    pub fn start_with_serial_endpoint(
+        &mut self,
+        spec: WorkerSpec,
+        endpoint: &str,
+    ) -> Result<WorkerStatus, SupervisorError> {
+        validate_spec(&spec)?;
+        let lease = SerialLease::acquire(&spec.id, endpoint)
+            .map_err(SupervisorError::SerialLease)?;
+        self.start_with_lease(spec, Some(lease))
+    }
+
+    fn start_with_lease(
+        &mut self,
+        spec: WorkerSpec,
+        serial_lease: Option<SerialLease>,
+    ) -> Result<WorkerStatus, SupervisorError> {
         validate_spec(&spec)?;
         let id = spec.id.clone();
         let previous_generation = match self.workers.get(&id) {
@@ -1618,7 +1661,7 @@ impl WorkerSupervisor {
                 .ok_or_else(|| {
                     SupervisorError::Ipc("invalid initial worker generation".to_owned())
                 })?;
-        let worker = ManagedWorker::spawn(spec, initial_generation)?;
+        let worker = ManagedWorker::spawn(spec, initial_generation, serial_lease)?;
         if previous_generation > 0 {
             // Replace the prior record only after the new process has spawned
             // successfully; a failed spawn leaves the final STOPPED status queryable.
