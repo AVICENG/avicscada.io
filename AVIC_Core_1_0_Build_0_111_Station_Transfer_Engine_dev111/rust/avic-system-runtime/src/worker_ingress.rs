@@ -1150,6 +1150,10 @@ mod tests {
         assert!(!state.is_armed_for(&first.endpoint_identity()));
 
         state.disarm();
+        assert_eq!(
+            state.arm(&next, 101),
+            Err(EndpointArmError::RequiresExplicitRearm)
+        );
         state.revoke();
         let mut reused_session = next.clone();
         reused_session.epoch += 1;
