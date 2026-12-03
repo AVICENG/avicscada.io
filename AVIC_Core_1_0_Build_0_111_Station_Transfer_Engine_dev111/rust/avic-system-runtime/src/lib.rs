@@ -1623,17 +1623,14 @@ impl WorkerSupervisor {
     }
 
     pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
-        self.start_with_lease(spec, None)
+        self.start_with_lease(spec, None, false)
     }
 
     /// Spawn and send INITIALIZE, then hold at authenticated READY for Host provisioning.
+    /// The pause flag is installed before INITIALIZE is sent, so a fast Worker
+    /// cannot race through CONFIGURE while the caller is still returning from spawn.
     pub fn start_deferred(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
-        let id = spec.id.clone();
-        let status = self.start_with_lease(spec, None)?;
-        self.workers.get_mut(&id)
-            .ok_or_else(|| SupervisorError::UnknownWorker(id))?
-            .startup_paused_after_ready = true;
-        Ok(status)
+        self.start_with_lease(spec, None, true)
     }
 
     /// Inject the final endpoint descriptor and point manifest only at READY.
@@ -1704,13 +1701,14 @@ impl WorkerSupervisor {
         validate_spec(&spec)?;
         let lease =
             SerialLease::acquire(&spec.id, endpoint).map_err(SupervisorError::SerialLease)?;
-        self.start_with_lease(spec, Some(lease))
+        self.start_with_lease(spec, Some(lease), false)
     }
 
     fn start_with_lease(
         &mut self,
         spec: WorkerSpec,
         serial_lease: Option<SerialLease>,
+        deferred_start: bool,
     ) -> Result<WorkerStatus, SupervisorError> {
         validate_spec(&spec)?;
         let id = spec.id.clone();
@@ -1735,7 +1733,7 @@ impl WorkerSupervisor {
                 .ok_or_else(|| {
                     SupervisorError::Ipc("invalid initial worker generation".to_owned())
                 })?;
-        let worker = match ManagedWorker::spawn(spec, initial_generation, &mut serial_lease) {
+        let mut worker = match ManagedWorker::spawn(spec, initial_generation, &mut serial_lease) {
             Ok(worker) => worker,
             Err(error) => {
                 // Spawn/pipe setup did not produce a ManagedWorker record. Keep
@@ -1747,6 +1745,10 @@ impl WorkerSupervisor {
                 return Err(error);
             }
         };
+        // Install the deferred-start barrier before the Worker is published to
+        // the Supervisor and before INITIALIZE can be sent. This closes the
+        // READY/CONFIGURE race for fast local Workers.
+        worker.startup_paused_after_ready = deferred_start;
         if previous_generation > 0 {
             // Replace the prior record only after the new process has spawned
             // successfully; a failed spawn leaves the final STOPPED status queryable.
