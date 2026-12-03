@@ -707,6 +707,13 @@ impl StagedStartDriverInstance {
         ledger: &mut HostGenerationLedger,
         deps: &HostControlProvisioningDeps,
     ) -> Option<Vec<u8>> {
+        match supervisor.generation(self.worker_id()) {
+            Ok(epoch) if epoch == self.runtime_epoch => {}
+            _ => return Some(self.rollback(
+                supervisor, table, ledger, deps,
+                "driver_instance_runtime_epoch_changed_during_start",
+            )),
+        }
         match self.phase {
             StagedStartPhase::AwaitReady => {
                 let state = match supervisor.lifecycle_state(self.worker_id()) {
@@ -722,7 +729,8 @@ impl StagedStartDriverInstance {
                     }
                     crate::WorkerLifecycleState::Quarantined
                     | crate::WorkerLifecycleState::Stopped
-                    | crate::WorkerLifecycleState::Exited => {
+                    | crate::WorkerLifecycleState::Exited
+                    | crate::WorkerLifecycleState::Backoff => {
                         Some(self.rollback(supervisor, table, ledger, deps, "driver_instance_authenticated_ready_failed"))
                     }
                     _ => None,
