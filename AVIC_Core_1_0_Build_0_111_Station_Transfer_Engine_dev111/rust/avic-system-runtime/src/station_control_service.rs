@@ -85,6 +85,10 @@ enum Command {
         worker_id: String,
         response: SyncSender<Option<TrustedWorkerIngressBinding>>,
     },
+    RevokeActiveBinding {
+        worker_id: String,
+        response: SyncSender<Result<bool, StationDataPlaneError>>,
+    },
     EnqueueActiveBatch {
         worker_id: String,
         binding: TrustedWorkerIngressBinding,
@@ -155,6 +159,13 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .unregister_worker_lane(worker_id.to_owned(), self.timeout)
             .map_err(|_| "station_runtime_lane_unregister_failed")
     }
+
+    fn revoke_worker_binding(&self, worker_id: &str) -> Result<(), &'static str> {
+        self.client
+            .revoke_active_binding(worker_id.to_owned(), self.timeout)
+            .map(|_| ())
+            .map_err(|_| "station_runtime_binding_revoke_failed")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,6 +177,7 @@ pub enum StationDataPlaneError {
     Timeout,
     NoActiveBinding,
     ProcessIdentityMismatch,
+    BindingRevokeFailed,
     Ingress(WorkerIngressError),
 }
 
@@ -267,6 +279,28 @@ impl StationRuntimeControlClient {
             RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
             RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
         })
+    }
+
+    /// Revoke the current ACTIVE session before Supervisor stop/restart.
+    /// The Runtime owner serializes this with telemetry enqueue and publication.
+    pub(crate) fn revoke_active_binding(
+        &self,
+        worker_id: impl Into<String>,
+        timeout: Duration,
+    ) -> Result<bool, StationDataPlaneError> {
+        let worker_id = worker_id.into();
+        if worker_id.trim().is_empty() || worker_id.len() > 128 || timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::RevokeActiveBinding {
+            worker_id,
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(|error| match error {
+            RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
+            RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
+        })?
     }
 
     /// Internal transport handoff. Only the authenticated UDS/Named Pipe
@@ -590,6 +624,17 @@ fn run_owner(
             Command::GetActiveBinding { worker_id, response } => {
                 let binding = runtime.active_worker_ingress_binding(&worker_id, clock.now_ms());
                 let _ = response.send(binding);
+            }
+            Command::RevokeActiveBinding { worker_id, response } => {
+                let result = match runtime.active_worker_ingress_binding(&worker_id, clock.now_ms()) {
+                    Some(binding) => runtime
+                        .control_bindings_mut()
+                        .revoke(binding.session_id())
+                        .map(|_| true)
+                        .map_err(|_| StationDataPlaneError::BindingRevokeFailed),
+                    None => Ok(false),
+                };
+                let _ = response.send(result);
             }
             Command::EnqueueActiveBatch {
                 worker_id,
