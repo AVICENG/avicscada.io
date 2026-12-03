@@ -276,7 +276,7 @@ jobs:
               "durable_lifecycle_commits_before_table_transition_and_preserves_tombstone",
               ".register(key.clone(), descriptor.generation, digest)",
               ".transition(&ledger_key, ledger_state)",
-              "ledger.unregister(&key)",
+              ".unregister(&key)",
               "RegistrationDisposition::IdempotentReplay",
               "SameGenerationConflict",
               "StaleGeneration",
