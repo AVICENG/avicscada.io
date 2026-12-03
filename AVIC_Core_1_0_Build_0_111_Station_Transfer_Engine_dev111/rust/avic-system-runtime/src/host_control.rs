@@ -1830,6 +1830,9 @@ mod provisioning_fault_injection_tests {
             self.calls.lock().unwrap().create += 1;
             Ok(Box::new(Lease(self.calls.clone())))
         }
+        fn disarm(&self, _worker_id: &str) -> Result<(), &'static str> {
+            Ok(())
+        }
         fn commit(&self, _worker_id: &str, lease: Box<dyn DataPlaneEndpointLease>) {
             self.calls.lock().unwrap().commit += 1;
             self.committed.lock().unwrap().push(lease);
@@ -1852,6 +1855,9 @@ mod provisioning_fault_injection_tests {
             let mut calls = self.0.lock().unwrap();
             calls.unregister += 1;
             if calls.fail_unregister { Err("unregister failed") } else { Ok(()) }
+        }
+        fn revoke_worker_binding(&self, _worker_id: &str) -> Result<(), &'static str> {
+            Ok(())
         }
     }
 
