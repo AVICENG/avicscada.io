@@ -872,6 +872,10 @@ impl WorkerNamedPipeEndpointManager {
                 Ok(removed)
             }
             EndpointArmState::Revoked(current) if current == identity => Ok(false),
+            EndpointArmState::Disarmed { last_binding: Some(current) } if current == identity => {
+                state.revoke();
+                Ok(false)
+            }
             _ => Err(io::Error::new(io::ErrorKind::PermissionDenied, "endpoint binding identity mismatch")),
         }
     }
@@ -901,7 +905,9 @@ impl WorkerNamedPipeEndpointManager {
         }
         let was_active = self.endpoints.remove(worker_id).is_some();
         let state = self.arm_states.entry(worker_id.to_owned()).or_insert_with(EndpointArmState::disarmed);
-        if was_active {
+        if was_active
+            || matches!(state, EndpointArmState::Armed(current) if current != &identity)
+        {
             state.revoke();
         }
         let previous_state = state.clone();
