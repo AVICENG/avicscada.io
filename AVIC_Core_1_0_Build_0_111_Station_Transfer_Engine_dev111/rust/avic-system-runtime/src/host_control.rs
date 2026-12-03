@@ -88,7 +88,8 @@ pub trait DataPlaneEndpointManager: Send + Sync {
     }
 
     /// Close the listener/connection path before Supervisor stop or restart.
-    /// The last identity must be retained so the same epoch cannot be revived.
+    /// This operation must be idempotent for an unknown/already-disarmed Worker;
+    /// the last identity must be retained so the same epoch cannot be revived.
     fn disarm(&self, _worker_id: &str) -> Result<(), &'static str> {
         Err("endpoint_disarm_not_implemented")
     }
