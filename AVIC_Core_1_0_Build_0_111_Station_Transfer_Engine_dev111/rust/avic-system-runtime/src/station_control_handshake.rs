@@ -13,9 +13,10 @@ use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     CONTROL_STREAM_LENGTH_PREFIX_BYTES,
 };
-use crate::session_auth::{SessionContext, SessionReplayGuard};
+use crate::session_auth::{SessionContext, SessionReplayGuard, VerifiedSession};
 use crate::session_handshake::{
-    HandshakeFinish, HandshakeHello, RuntimeHandshake, MAX_HANDSHAKE_FRAME_BYTES,
+    HandshakeChallenge, HandshakeConfirm, HandshakeFinish, HandshakeHello,
+    RuntimeHandshake, SupervisorHandshake, MAX_HANDSHAKE_FRAME_BYTES,
 };
 use crate::station_control_service::StationRuntimeControlClient;
 use std::io::{self, Read, Write};
@@ -66,6 +67,57 @@ pub trait StationControlCredentialProvider: Send + Sync {
         key_id: &str,
         requested: &SessionContext,
     ) -> io::Result<StationControlCredential>;
+}
+
+/// Run the Supervisor side of the mutual Station Runtime handshake.
+///
+/// The stream must already be connected to an OS-peer-authenticated Runtime
+/// endpoint and configured with an absolute read/write deadline. The replay
+/// guard must be retained for the lifetime of the Supervisor owner. The
+/// returned proof is released only after the Runtime Confirm MAC is verified;
+/// derived session key material is zeroized when this function returns.
+pub fn perform_supervisor_handshake<S: Read + Write>(
+    stream: &mut S,
+    key_id: &str,
+    secret: Vec<u8>,
+    context: SessionContext,
+    replay_guard: &mut SessionReplayGuard,
+) -> io::Result<VerifiedSession> {
+    if key_id.trim().is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty control key id"));
+    }
+    let expected_context = context.clone();
+    let (handshake, hello) = SupervisorHandshake::begin(key_id, secret, context)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "cannot initialize Supervisor handshake"))?;
+    write_handshake_frame(stream, &hello.encode().map_err(|_| {
+        io::Error::new(io::ErrorKind::InvalidData, "cannot encode Supervisor Hello")
+    })?)?;
+
+    let challenge_frame = read_handshake_frame(stream)?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime Challenge"))?;
+    let challenge = HandshakeChallenge::decode(&challenge_frame).map_err(|_| {
+        io::Error::new(io::ErrorKind::PermissionDenied, "invalid Runtime Challenge")
+    })?;
+    let (finish, pending) = handshake.accept_challenge(challenge, replay_guard).map_err(|_| {
+        io::Error::new(io::ErrorKind::PermissionDenied, "Runtime proof rejected or replayed")
+    })?;
+    write_handshake_frame(stream, &finish.encode().map_err(|_| {
+        io::Error::new(io::ErrorKind::InvalidData, "cannot encode Supervisor Finish")
+    })?)?;
+
+    let confirm_frame = read_handshake_frame(stream)?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime Confirm"))?;
+    let confirm = HandshakeConfirm::decode(&confirm_frame).map_err(|_| {
+        io::Error::new(io::ErrorKind::PermissionDenied, "invalid Runtime Confirm")
+    })?;
+    let (session_key, verified_session) = pending.accept_confirm(confirm).map_err(|_| {
+        io::Error::new(io::ErrorKind::PermissionDenied, "Runtime Confirm MAC rejected")
+    })?;
+    if verified_session.context() != &expected_context || session_key.context() != &expected_context {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "handshake context mismatch"));
+    }
+    drop(session_key);
+    Ok(verified_session)
 }
 
 /// Perform the mutual handshake and then process exactly one control frame.
