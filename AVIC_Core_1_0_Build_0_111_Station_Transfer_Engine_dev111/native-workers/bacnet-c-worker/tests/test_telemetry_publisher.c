@@ -1,5 +1,8 @@
 #include "telemetry_publisher.h"
 
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <assert.h>
 #include <string.h>
 
