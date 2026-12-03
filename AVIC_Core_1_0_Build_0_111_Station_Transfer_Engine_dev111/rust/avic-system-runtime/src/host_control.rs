@@ -3812,7 +3812,6 @@ mod provisioning_fault_injection_tests {
     #[test]
     fn staged_start_activate_binding_failure_uses_real_runtime_owner_and_worker() {
         use crate::host_generation_ledger::{LedgerInstanceKey, LedgerInstanceState};
-        use crate::session_auth::SessionContext;
         use crate::station_control_service::{
             HostStationRuntimeControlAdapter, StationMonotonicClock,
             StationRuntimeControlService,
@@ -3840,6 +3839,11 @@ mod provisioning_fault_injection_tests {
         actual_prepared.spec.executable = worker_path;
         actual_prepared.spec.expected_executable_sha256 = worker_sha256.clone();
         actual_prepared.spec.expected_identity.executable_sha256 = worker_sha256;
+        actual_prepared.spec.expected_identity.driver_id = "test-native-worker".into();
+        actual_prepared.spec.expected_identity.package_version = "test-fixture-1.0".into();
+        actual_prepared.spec.expected_identity.ipc_contract_version = "1.0".into();
+        actual_prepared.spec.expected_identity.capabilities =
+            ["test.lifecycle".to_owned()].into_iter().collect();
         actual_prepared.spec.args = Vec::<OsString>::new();
 
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -3873,11 +3877,7 @@ mod provisioning_fault_injection_tests {
         )
         .unwrap();
         let trace = RuntimeRollbackTrace::default();
-        let traced_client = Arc::new(TracingRuntimeClient {
-            inner: Arc::new(adapter),
-            trace: trace.clone(),
-            fail_activate: true,
-        });
+        let runtime_adapter: Arc<dyn StationRuntimeControlClient> = Arc::new(adapter);
 
         let calls = Arc::new(Mutex::new(Calls::default()));
         let dependencies = HostControlProvisioningDeps {
@@ -3891,7 +3891,7 @@ mod provisioning_fault_injection_tests {
                 committed: Mutex::new(Vec::new()),
             }),
             runtime_client: Box::new(TracingRuntimeClient {
-                inner: traced_client.inner.clone(),
+                inner: runtime_adapter,
                 trace: trace.clone(),
                 fail_activate: true,
             }),
