@@ -1627,10 +1627,22 @@ impl WorkerSupervisor {
         spec: WorkerSpec,
         endpoint: &str,
     ) -> Result<WorkerStatus, SupervisorError> {
-        validate_spec(&spec)?;
-        let lease = SerialLease::acquire(&spec.id, endpoint)
-            .map_err(SupervisorError::SerialLease)?;
-        self.start_with_lease(spec, Some(lease))
+        #[cfg(unix)]
+        {
+            validate_spec(&spec)?;
+            let lease = SerialLease::acquire(&spec.id, endpoint)
+                .map_err(SupervisorError::SerialLease)?;
+            self.start_with_lease(spec, Some(lease))
+        }
+
+        #[cfg(windows)]
+        {
+            let _ = (spec, endpoint);
+            Err(SupervisorError::SerialLease(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Windows COM HANDLE allowlist handoff is not implemented",
+            )))
+        }
     }
 
     fn start_with_lease(
