@@ -14,6 +14,8 @@
 #endif
 
 #define STOP_VERSION 1u
+
+static int create_uuid(char output[37]);
 #define IPC_REQUIRED_FIELDS 14u
 
 static const char *const envelope_fields[] = {
@@ -281,14 +283,12 @@ avic_mstp_ipc_status avic_mstp_ipc_accept_configure(
 avic_mstp_ipc_status avic_mstp_ipc_accept_start(
     avic_mstp_ipc_context *context, json_t *envelope)
 {
-    static const char *const empty_fields[] = { NULL };
     json_t *payload;
     if (context == NULL || envelope == NULL)
         return AVIC_MSTP_IPC_INVALID_ARGUMENT;
     if (!validate_next_control(context, envelope, "start", 3u))
         return AVIC_MSTP_IPC_INVALID_ENVELOPE;
     payload = json_object_get(envelope, "payload");
-    (void)empty_fields;
     if (!json_is_object(payload) || json_object_size(payload) != 0u)
         return AVIC_MSTP_IPC_INVALID_ENVELOPE;
     context->incoming_sequence = 3u;
