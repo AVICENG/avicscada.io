@@ -582,6 +582,19 @@ impl HostInstanceTable {
         record.provisioned_manifest.as_ref().map(|m| m.manifest_sha256 == manifest_sha256)
     }
 
+    /// True only when the endpoint descriptor has been attached to the
+    /// PreparedWorkerInstance config. This is distinct from manifest Provision.
+    pub fn endpoint_descriptor_attached(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+    ) -> bool {
+        self.get(installation_id, project_id, station_id, driver_instance_id)
+            .is_some_and(|record| record.data_plane_provisioned)
+    }
+
     /// True only after the immutable endpoint descriptor and exact point
     /// manifest have both been attached to this Prepared instance.
     pub fn data_plane_provisioned(
