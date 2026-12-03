@@ -999,6 +999,19 @@ impl StagedStartDriverInstance {
             true
         };
         let endpoint_cleanup_ok = lease_cleanup_ok && endpoint_disarm_ok;
+        // If PrepareBinding timed out after enqueue, the owner may have
+        // applied it while the Host saw no ACK. Queue WorkerReady before
+        // Revoke: when Prepare exists this records the exact measured process
+        // identity so ConfirmProcessReaped can release the reservation; when
+        // Prepare was never applied this command is a harmless UnknownSession.
+        if self.binding_prepare_attempted {
+            if let (Some(session_id), Some(identity)) =
+                (self.session_id.as_deref(), self.process_identity.clone())
+            {
+                let _ = deps.runtime_client.worker_ready(session_id, identity);
+            }
+        }
+
         // B: revoke the exact prepared/active binding.
         let binding_revoke_ok = if self.binding_prepare_attempted {
             self.session_id.as_deref()
