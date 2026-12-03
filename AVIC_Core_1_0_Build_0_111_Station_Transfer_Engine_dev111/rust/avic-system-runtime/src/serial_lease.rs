@@ -182,6 +182,13 @@ mod tests {
             second_open.is_err(),
             "TIOCEXCL lease must reject a second process opening the same TTY"
         );
+
+        drop(lease);
+        let reopened = OpenOptions::new().read(true).write(true).open(endpoint);
+        assert!(
+            reopened.is_ok(),
+            "dropping the final Supervisor lease handle must release TTY exclusivity"
+        );
     }
 
     #[cfg(unix)]
