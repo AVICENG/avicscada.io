@@ -3693,8 +3693,11 @@ mod provisioning_fault_injection_tests {
             scope: &WorkerScope,
             prepared: &PreparedWorkerInstance,
             runtime_epoch: u64,
-            _process_identity: &ProcessIdentity,
+            process_identity: &ProcessIdentity,
         ) -> Result<RuntimeHandshakeAttestation, &'static str> {
+            if !crate::process_host::verify_process_identity(process_identity).unwrap_or(false) {
+                return Err("test_handshake_process_identity_not_live");
+            }
             use crate::session_auth::{
                 create_runtime_proof, derive_session_key, verify_runtime_proof, SessionContext,
             };
@@ -4105,9 +4108,20 @@ mod provisioning_fault_injection_tests {
                 "avic-staged-partial-uds-{}-{nonce}.jsonl",
                 std::process::id()
             ));
-            let socket_path = std::env::temp_dir().join(format!(
-                "av{nonce:x}.sock"
+            let endpoint_dir = std::env::temp_dir().join(format!(
+                "avuds-{}-{nonce:x}",
+                std::process::id()
             ));
+            std::fs::create_dir(&endpoint_dir).unwrap();
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(
+                    &endpoint_dir,
+                    std::fs::Permissions::from_mode(0o700),
+                )
+                .unwrap();
+            }
+            let socket_path = endpoint_dir.join("worker.sock");
             let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
             let mut table = HostInstanceTable::new();
             table.insert_prepared_for_test(actual_prepared, descriptor_digest).unwrap();
@@ -4300,6 +4314,7 @@ mod provisioning_fault_injection_tests {
             assert!(!socket_path.exists());
             service.shutdown().unwrap();
             let _ = std::fs::remove_file(ledger_path);
+            let _ = std::fs::remove_dir_all(endpoint_dir);
         }
     }
 
