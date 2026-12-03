@@ -1,4 +1,5 @@
 #include "mstp_ipc_stop.h"
+#include "mstp_worker_session.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -118,6 +119,34 @@ static void test_initialize_configure_start_sequence(void)
     json_decref(start);
 }
 
+static void test_invalid_inherited_serial_endpoint_fails_configure(void)
+{
+    avic_mstp_worker_session session;
+    avic_mstp_config config;
+    uint32_t inter_octet = 0u, tx_timeout = 0u;
+    avic_mstp_ipc_context context = initialized_context();
+    json_t *configure = configure_envelope(SCOPE_FIELDS, VALID_CONFIG, 2u);
+    assert(configure != NULL);
+    assert(avic_mstp_ipc_accept_configure(&context, configure, &config,
+        &inter_octet, &tx_timeout) == AVIC_MSTP_IPC_OK);
+#ifdef _WIN32
+    assert(_putenv_s("AVIC_WORKER_SERIAL_HANDLE", "0") == 0);
+#else
+    assert(setenv("AVIC_WORKER_SERIAL_FD", "-1", 1) == 0);
+#endif
+    memset(&session, 0, sizeof(session));
+    assert(avic_mstp_worker_initialize(&session, 42u) == AVIC_MSTP_SESSION_OK);
+    assert(avic_mstp_worker_configure(&session, 42u, &config,
+        inter_octet, tx_timeout, NULL, NULL) ==
+        AVIC_MSTP_SESSION_SERIAL_ADOPTION_FAILED);
+#ifdef _WIN32
+    assert(_putenv_s("AVIC_WORKER_SERIAL_HANDLE", "") == 0);
+#else
+    assert(unsetenv("AVIC_WORKER_SERIAL_FD") == 0);
+#endif
+    json_decref(configure);
+}
+
 static void test_start_before_configure_is_rejected(void)
 {
     avic_mstp_ipc_context context = initialized_context();
@@ -164,6 +193,7 @@ int main(void)
 {
     test_initialize_and_correlated_responses();
     test_initialize_configure_start_sequence();
+    test_invalid_inherited_serial_endpoint_fails_configure();
     test_start_before_configure_is_rejected();
     test_wrong_scope_and_non_8n1_are_rejected_without_sequence_commit();
     puts("MS/TP IPC lifecycle tests passed");
