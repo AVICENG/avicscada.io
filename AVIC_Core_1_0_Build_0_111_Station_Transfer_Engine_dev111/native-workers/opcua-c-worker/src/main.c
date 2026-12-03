@@ -216,6 +216,96 @@ static int valid_envelope(json_t *r) {
         sent_at && strlen(sent_at) >= 20 && sent_at[strlen(sent_at)-1] == 'Z' &&
         json_is_object(json_object_get(r, "payload"));
 }
+
+static int bounded_text(const char *value, size_t max_length) {
+    if (!value || !*value || strlen(value) > max_length) return 0;
+    for (const unsigned char *p = (const unsigned char *)value; *p; ++p)
+        if (*p < 0x20 || *p == 0x7f) return 0;
+    return 1;
+}
+static int valid_point_id(const char *value) {
+    if (!bounded_text(value, 128)) return 0;
+    for (const unsigned char *p = (const unsigned char *)value; *p; ++p) {
+        if (!( (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+               (*p >= '0' && *p <= '9') || *p == '_' || *p == '-' ||
+               *p == '.' || *p == ':' ))
+            return 0;
+    }
+    return 1;
+}
+static int valid_binding(json_t *binding) {
+    static const char *const keys[] = {
+        "point_id", "namespace_uri", "identifier_type",
+        "identifier_value", "attribute_id"
+    };
+    json_int_t attribute_id;
+    const char *ns, *type, *value;
+    if (!only_keys(binding, keys, sizeof(keys) / sizeof(keys[0])) ||
+        !valid_point_id(get_string(binding, "point_id")) ||
+        !(ns = get_string(binding, "namespace_uri")) ||
+        !bounded_text(ns, 512) ||
+        !(strncmp(ns, "urn:", 4) == 0 || strncmp(ns, "http://", 7) == 0 ||
+          strncmp(ns, "https://", 8) == 0) ||
+        !(type = get_string(binding, "identifier_type")) ||
+        !(value = get_string(binding, "identifier_value")) ||
+        !bounded_text(value, 512) ||
+        !get_integer(binding, "attribute_id", &attribute_id) || attribute_id != 13)
+        return 0;
+    if (strcmp(type, "numeric") == 0) {
+        if (!*value) return 0;
+        unsigned long long number = 0;
+        for (const unsigned char *p = (const unsigned char *)value; *p; ++p) {
+            if (*p < '0' || *p > '9') return 0;
+            unsigned digit = (unsigned)(*p - '0');
+            if (number > (4294967295ULL - digit) / 10ULL) return 0;
+            number = number * 10ULL + digit;
+        }
+        return 1;
+    }
+    if (strcmp(type, "string") == 0) return 1;
+    if (strcmp(type, "guid") == 0) return valid_uuid(value);
+    if (strcmp(type, "opaque") == 0) {
+        /* Canonical padded Base64 is validated by the UA binding layer in DEV4. */
+        return strlen(value) <= 512;
+    }
+    return 0;
+}
+static int valid_bindings(json_t *bindings) {
+    if (!json_is_array(bindings) || json_array_size(bindings) > 4096) return 0;
+    size_t count = json_array_size(bindings);
+    for (size_t i = 0; i < count; ++i) {
+        json_t *current = json_array_get(bindings, i);
+        if (!valid_binding(current)) return 0;
+        const char *point = get_string(current, "point_id");
+        for (size_t j = 0; j < i; ++j) {
+            const char *previous = get_string(json_array_get(bindings, j), "point_id");
+            if (previous && strcmp(previous, point) == 0) return 0;
+        }
+    }
+    return 1;
+}
+static int bounded_integer(json_t *object, const char *key,
+                           json_int_t minimum, json_int_t maximum) {
+    json_int_t value;
+    return get_integer(object, key, &value) && value >= minimum && value <= maximum;
+}
+static int valid_limits(json_t *limits) {
+    static const char *const keys[] = {
+        "connect_timeout_ms", "request_timeout_ms", "max_bindings",
+        "max_notifications", "max_payload_bytes", "publishing_interval_ms",
+        "queue_size", "reconnect_max_ms"
+    };
+    return only_keys(limits, keys, sizeof(keys) / sizeof(keys[0])) &&
+        bounded_integer(limits, "connect_timeout_ms", 100, 60000) &&
+        bounded_integer(limits, "request_timeout_ms", 100, 120000) &&
+        bounded_integer(limits, "max_bindings", 1, 4096) &&
+        bounded_integer(limits, "max_notifications", 1, 100000) &&
+        bounded_integer(limits, "max_payload_bytes", 1024, 1048576) &&
+        bounded_integer(limits, "publishing_interval_ms", 100, 3600000) &&
+        bounded_integer(limits, "queue_size", 1, 10000) &&
+        bounded_integer(limits, "reconnect_max_ms", 1000, 300000);
+}
+
 static int process(worker_t *w, json_t *r, int *stop_after_ack) {
     const char *kind = get_string(r, "kind");
     json_t *p = json_object_get(r, "payload");
@@ -263,8 +353,10 @@ static int process(worker_t *w, json_t *r, int *stop_after_ack) {
             (strcmp(get_string(p, "security_mode"), "Sign") != 0 &&
              strcmp(get_string(p, "security_mode"), "SignAndEncrypt") != 0) ||
             !get_string(p, "server_trust_ref") || !get_string(p, "client_identity_ref") ||
-            !json_is_array(json_object_get(p, "bindings")) ||
-            !json_is_object(json_object_get(p, "limits")))
+            !valid_bindings(json_object_get(p, "bindings")) ||
+            !valid_limits(json_object_get(p, "limits")) ||
+            json_array_size(json_object_get(p, "bindings")) >
+                (size_t)json_integer_value(json_object_get(json_object_get(p, "limits"), "max_bindings")))
             return send_response(w, r, "error", json_pack("{s:s}",
                 "code", "INVALID_CONFIGURATION"));
         w->configured = 1;
