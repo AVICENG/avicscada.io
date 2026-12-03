@@ -64,8 +64,7 @@ int main(void)
     assert(errno == ETIMEDOUT);
 
     const uint8_t outbound[] = {0x55, 0xFF, 0x03};
-    assert(avic_mstp_serial_write(&serial, outbound, sizeof(outbound), 100) ==
-           (long)sizeof(outbound));
+    assert(avic_mstp_serial_write_frame(&serial, outbound, sizeof(outbound), 100));
     uint8_t echoed[sizeof(outbound)] = {0};
     assert(read(master, echoed, sizeof(echoed)) == (ssize_t)sizeof(echoed));
     assert(memcmp(outbound, echoed, sizeof(outbound)) == 0);
