@@ -13,7 +13,8 @@ use crate::worker_contract::{
     WORKER_HEADER_SIZE, WORKER_MAX_PAYLOAD_BYTES,
 };
 use crate::worker_ingress::{
-    TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerPoint,
+    EndpointArmError, EndpointArmState, EndpointBindingIdentity, TrustedWorkerIngressBinding,
+    WorkerIngressError, WorkerIngressHub, WorkerPoint,
 };
 use crate::worker_payload::{decode_telemetry_batch, WorkerPayloadError};
 use crate::worker_session::{
@@ -65,6 +66,7 @@ pub enum WorkerUdsError {
     Payload(WorkerPayloadError),
     Ingress(WorkerIngressError),
     RuntimeOwnerRejected,
+    EndpointArm(EndpointArmError),
 }
 
 impl From<io::Error> for WorkerUdsError {
@@ -530,6 +532,7 @@ struct ActiveWorkerUdsEndpoint {
     endpoint: WorkerUdsEndpoint,
     pid: u32,
     generation: u64,
+    binding_identity: Option<EndpointBindingIdentity>,
 }
 
 /// Single-owner registry that binds telemetry endpoints only to the exact
@@ -538,6 +541,7 @@ struct ActiveWorkerUdsEndpoint {
 pub struct WorkerUdsEndpointManager {
     registrations: std::collections::BTreeMap<String, WorkerUdsRegistration>,
     endpoints: std::collections::BTreeMap<String, ActiveWorkerUdsEndpoint>,
+    arm_states: std::collections::BTreeMap<String, EndpointArmState>,
 }
 
 impl WorkerUdsEndpointManager {
@@ -545,6 +549,7 @@ impl WorkerUdsEndpointManager {
         Self {
             registrations: std::collections::BTreeMap::new(),
             endpoints: std::collections::BTreeMap::new(),
+            arm_states: std::collections::BTreeMap::new(),
         }
     }
 
@@ -581,6 +586,8 @@ impl WorkerUdsEndpointManager {
         }
         hub.register_worker_with_point_allowlist(approval, source_id.clone(), allowed_point_ids)
             .map_err(WorkerUdsError::Ingress)?;
+        self.arm_states.insert(worker_id.clone(), EndpointArmState::disarmed());
+        self.arm_states.insert(worker_id.clone(), EndpointArmState::disarmed());
         self.registrations.insert(
             worker_id,
             WorkerUdsRegistration {
@@ -727,6 +734,7 @@ impl WorkerUdsEndpointManager {
                 endpoint,
                 pid,
                 generation: binding.generation,
+                binding_identity: None,
             },
         );
         Ok(if was_active {
@@ -758,11 +766,7 @@ impl WorkerUdsEndpointManager {
                             self.deactivate(&worker_id);
                             Err(WorkerUdsError::BindingNotAdmitted)
                         } else {
-                            self.reconcile_active(
-                                &worker_id,
-                                binding.process_identity().pid,
-                                binding.generation(),
-                            )
+                            self.reconcile_active(&worker_id, &binding)
                         }
                     }
                     None => {
@@ -819,42 +823,57 @@ impl WorkerUdsEndpointManager {
     fn reconcile_active(
         &mut self,
         worker_id: &str,
-        pid: u32,
-        generation: u64,
+        binding: &TrustedWorkerIngressBinding,
     ) -> Result<WorkerUdsReconcileOutcome, WorkerUdsError> {
         let registration = self
             .registrations
             .get(worker_id)
             .ok_or_else(|| WorkerUdsError::UnknownWorker(worker_id.to_owned()))?;
-        if pid == 0 || generation == 0 {
+        let identity = binding.endpoint_identity();
+        let pid = binding.process_identity().pid;
+        let generation = binding.generation();
+        if pid == 0 || generation == 0 || identity.epoch() == 0 {
             self.deactivate(worker_id);
             return Ok(WorkerUdsReconcileOutcome::Inactive);
         }
         if let Some(current) = self.endpoints.get(worker_id) {
-            if current.pid == pid && current.generation == generation {
+            if current.binding_identity.as_ref() == Some(&identity) {
                 return Ok(WorkerUdsReconcileOutcome::Unchanged);
             }
         }
         let was_active = self.endpoints.remove(worker_id).is_some();
+        let state = self.arm_states.entry(worker_id.to_owned()).or_insert_with(EndpointArmState::disarmed);
+        if was_active {
+            state.revoke();
+        }
+        let previous_state = state.clone();
+        state.rearm_for_new_session(binding).map_err(WorkerUdsError::EndpointArm)?;
         let expected_peer = PeerIdentity {
             pid,
             uid: unsafe { libc::geteuid() },
             gid: unsafe { libc::getegid() },
         };
-        let endpoint = WorkerUdsEndpoint::bind(
+        let endpoint = match WorkerUdsEndpoint::bind(
             &registration.path,
             worker_id.to_owned(),
             registration.source_id.clone(),
             expected_peer,
             generation,
             registration.io_timeout,
-        )?;
+        ) {
+            Ok(endpoint) => endpoint,
+            Err(error) => {
+                *state = previous_state;
+                return Err(error);
+            }
+        };
         self.endpoints.insert(
             worker_id.to_owned(),
             ActiveWorkerUdsEndpoint {
                 endpoint,
                 pid,
                 generation,
+                binding_identity: Some(identity),
             },
         );
         Ok(if was_active {
@@ -904,7 +923,9 @@ impl WorkerUdsEndpointManager {
         let binding = runtime
             .active_worker_ingress_binding(worker_id, now_monotonic_ms)
             .ok_or(WorkerUdsError::BindingNotAdmitted)?;
-        if binding.process_identity().pid != active.pid || binding.generation() != active.generation
+        if binding.process_identity().pid != active.pid
+            || binding.generation() != active.generation
+            || active.binding_identity.as_ref() != Some(&binding.endpoint_identity())
         {
             return Err(WorkerUdsError::BindingNotAdmitted);
         }
@@ -920,11 +941,22 @@ impl WorkerUdsEndpointManager {
 
     /// Synchronously remove one endpoint before a Worker stop/restart operation.
     pub fn deactivate(&mut self, worker_id: &str) -> bool {
-        self.endpoints.remove(worker_id).is_some()
+        let removed = self.endpoints.remove(worker_id).is_some();
+        if let Some(state) = self.arm_states.get_mut(worker_id) {
+            state.revoke();
+        }
+        removed
     }
 
     pub fn deactivate_all(&mut self) {
         self.endpoints.clear();
+        for state in self.arm_states.values_mut() {
+            state.revoke();
+        }
+    }
+
+    pub fn endpoint_arm_state(&self, worker_id: &str) -> Option<&EndpointArmState> {
+        self.arm_states.get(worker_id)
     }
 
     pub fn active_binding(&self, worker_id: &str) -> Option<(u32, u64)> {
