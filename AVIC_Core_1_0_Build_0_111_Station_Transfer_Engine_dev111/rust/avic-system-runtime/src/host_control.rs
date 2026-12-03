@@ -2795,6 +2795,31 @@ mod provisioning_fault_injection_tests {
     }
 
     #[test]
+    fn staged_start_requires_provisioned_manifest_before_spawning() {
+        let (mut table, mut ledger, path) = fixture("staged-start-no-manifest");
+        let mut supervisor = crate::WorkerSupervisor::new();
+        let result = StagedStartDriverInstance::begin(
+            &mut supervisor,
+            &mut table,
+            INSTALL.into(),
+            PROJECT.into(),
+            STATION.into(),
+            INSTANCE.into(),
+            "staged-start-no-manifest".into(),
+            HOST_CONTROL_MUTATION_VERSION,
+            &mut ledger,
+        );
+        assert!(matches!(result, Err("driver_instance_manifest_not_provisioned")));
+        assert_eq!(supervisor.worker_count(), 0);
+        assert_eq!(
+            table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
+            HostInstanceState::Prepared,
+        );
+        drop(ledger);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn host_platform_endpoint_adapter_uses_station_clock_and_explicit_cleanup() {
         let calls = Arc::new(Mutex::new(Calls::default()));
         let clock = StationMonotonicClock::new();
