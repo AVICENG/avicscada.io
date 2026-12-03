@@ -143,10 +143,15 @@ def main() -> int:
         assert r["kind"] == "status" and r["payload"]["write_supported"] is False
         r = exchange(process, scope, 7, "write", {})
         assert r["kind"] == "error" and r["payload"]["code"] == "WRITE_DISABLED"
-        r = exchange(process, scope, 8, "stop", {})
-        assert r["kind"] == "status" and r["payload"]["state"] == "STOPPED"
-        r = exchange(process, scope, 9, "shutdown", {})
-        assert r["payload"]["shutdown"] is True
+        stop_attempt_id = "7c7f5b2e-6f7a-4f5d-9f7b-4c8f4c9d2a10"
+        r = exchange(process, scope, 8, "stop", {
+            "stop_version": 1,
+            "lifecycle_attempt_id": stop_attempt_id,
+        })
+        assert r["kind"] == "stop_ack"
+        assert r["payload"]["stop_version"] == 1
+        assert r["payload"]["lifecycle_attempt_id"] == stop_attempt_id
+        assert r["correlation_id"] == "8"
         process.stdin.close()
         code = process.wait(timeout=5)
         if code != 0:
