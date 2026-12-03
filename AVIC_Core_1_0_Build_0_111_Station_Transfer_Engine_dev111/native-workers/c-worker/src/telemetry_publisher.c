@@ -6,7 +6,11 @@
 #include <string.h>
 
 #define MAX_BINDINGS 4096u
+#ifdef _WIN32
 #define MAX_ENDPOINT 240u
+#else
+#define MAX_ENDPOINT 100u
+#endif
 #define MAX_POINT_ID 128u
 typedef struct { uint32_t unit_id,function,address; char point_id[MAX_POINT_ID+1u]; } binding_t;
 struct avic_modbus_telemetry_publisher {
@@ -61,6 +65,7 @@ int avic_modbus_telemetry_publisher_configure(
     ||!u32(dp,"io_timeout_ms",&io)||io==0||io>60000||!json_is_integer(gen)
     ||json_integer_value(gen)<=0||(uint64_t)json_integer_value(gen)!=generation)return -1;
 #ifndef _WIN32
+ if(pid>(uint32_t)INT_MAX)return -1;
  uint32_t uid,gid; if(!u32(dp,"expected_server_uid",&uid)||!u32(dp,"expected_server_gid",&gid))return -1;
 #endif
  avic_modbus_telemetry_publisher *p=calloc(1,sizeof(*p)); if(!p)return -1;
