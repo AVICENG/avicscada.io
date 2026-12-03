@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aviceng.com/schemas/opcua-worker-config-v1.json",
+  "title": "AVIC OPC UA C Worker configuration v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "endpoint", "application_uri", "security_policy_uri", "security_mode",
+    "server_trust_ref", "client_identity_ref", "bindings", "limits"
+  ],
+  "properties": {
+    "endpoint": {
+      "type": "string", "minLength": 15, "maxLength": 512,
+      "pattern": "^opc\\.tcp://[^/@?#:]+(:[0-9]{1,5})(/[^?#]*)?$"
+    },
+    "application_uri": {
+      "type": "string", "minLength": 5, "maxLength": 512, "pattern": "^urn:"
+    },
+    "security_policy_uri": {
+      "enum": [
+        "http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256",
+        "http://opcfoundation.org/UA/SecurityPolicy#Aes128_Sha256_RsaOaep",
+        "http://opcfoundation.org/UA/SecurityPolicy#Aes256_Sha256_RsaPss"
+      ]
+    },
+    "security_mode": { "enum": ["Sign", "SignAndEncrypt"] },
+    "server_trust_ref": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "client_identity_ref": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "bindings": {
+      "type": "array", "maxItems": 4096,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["point_id", "namespace_uri", "identifier_type", "identifier_value", "attribute_id"],
+        "properties": {
+          "point_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+          "namespace_uri": { "type": "string", "minLength": 4, "maxLength": 512, "pattern": "^(urn:|https?://)" },
+          "identifier_type": { "enum": ["numeric", "string", "guid", "opaque"] },
+          "identifier_value": { "type": "string", "minLength": 1, "maxLength": 512 },
+          "attribute_id": { "const": 13 }
+        }
+      }
+    },
+    "limits": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "connect_timeout_ms", "request_timeout_ms", "max_bindings",
+        "max_notifications", "max_payload_bytes", "publishing_interval_ms",
+        "queue_size", "reconnect_max_ms"
+      ],
+      "properties": {
+        "connect_timeout_ms": { "type": "integer", "minimum": 100, "maximum": 60000 },
+        "request_timeout_ms": { "type": "integer", "minimum": 100, "maximum": 120000 },
+        "max_bindings": { "type": "integer", "minimum": 1, "maximum": 4096 },
+        "max_notifications": { "type": "integer", "minimum": 1, "maximum": 100000 },
+        "max_payload_bytes": { "type": "integer", "minimum": 1024, "maximum": 1048576 },
+        "publishing_interval_ms": { "type": "integer", "minimum": 100, "maximum": 3600000 },
+        "queue_size": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "reconnect_max_ms": { "type": "integer", "minimum": 1000, "maximum": 300000 }
+      }
+    }
+  }
+}
