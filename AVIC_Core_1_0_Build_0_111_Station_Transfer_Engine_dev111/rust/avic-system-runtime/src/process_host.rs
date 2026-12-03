@@ -136,52 +136,35 @@ impl WorkerProcess {
     ) -> io::Result<(Self, ProcessContainment)> {
         #[cfg(unix)]
         {
-            use std::os::unix::process::CommandExt;
-            use std::process::{Command, Stdio};
-
-            let mut command = Command::new(path);
-            command.env_clear().envs(safe_environment());
-            command
-                .args(args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-            command.process_group(0);
-
-            let mut child = command.spawn()?;
-            let pid = child.id();
-            let containment = ProcessContainment {
-                process_group_id: pid as i32,
-            };
-
-            let stdin = child
-                .stdin
-                .take()
-                .ok_or_else(|| io::Error::other("worker stdin pipe missing"))?;
-            let stdout = child
-                .stdout
-                .take()
-                .ok_or_else(|| io::Error::other("worker stdout pipe missing"))?;
-            let stderr = child
-                .stderr
-                .take()
-                .ok_or_else(|| io::Error::other("worker stderr pipe missing"))?;
-
-            Ok((
-                Self {
-                    child,
-                    pid,
-                    stdin: Some(Box::new(stdin)),
-                    stdout: Some(Box::new(stdout)),
-                    stderr: Some(Box::new(stderr)),
-                },
-                containment,
-            ))
+            spawn_unix(path, args, None)
         }
 
         #[cfg(windows)]
         {
             windows_spawn(path, args)
+        }
+    }
+
+    /// Spawn a Worker with the Supervisor-owned serial descriptor mapped to
+    /// AVIC_WORKER_SERIAL_FD. The parent retains its original lease descriptor.
+    /// Windows handle-list parity is deliberately fail-closed until implemented.
+    pub(crate) fn spawn_with_serial_handle(
+        path: &Path,
+        args: &[std::ffi::OsString],
+        serial_handle: &File,
+    ) -> io::Result<(Self, ProcessContainment)> {
+        #[cfg(unix)]
+        {
+            spawn_unix(path, args, Some(serial_handle))
+        }
+
+        #[cfg(windows)]
+        {
+            let _ = (path, args, serial_handle);
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Windows serial HANDLE allowlist handoff is not implemented",
+            ))
         }
     }
 
@@ -428,6 +411,87 @@ impl Drop for ProcessContainment {
             windows_sys::Win32::Foundation::CloseHandle(self.job);
         }
     }
+}
+
+#[cfg(unix)]
+const WORKER_SERIAL_FD: i32 = 198;
+
+#[cfg(unix)]
+fn spawn_unix(
+    path: &Path,
+    args: &[std::ffi::OsString],
+    serial_handle: Option<&File>,
+) -> io::Result<(WorkerProcess, ProcessContainment)> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    let mut command = Command::new(path);
+    command.env_clear().envs(safe_environment());
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command.process_group(0);
+
+    if let Some(handle) = serial_handle {
+        let source_fd = handle.as_raw_fd();
+        if source_fd < 3 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Supervisor serial descriptor must not alias standard streams",
+            ));
+        }
+        command.env("AVIC_WORKER_SERIAL_FD", WORKER_SERIAL_FD.to_string());
+        // SAFETY: the child-side hook uses only async-signal-safe dup2/fcntl
+        // operations. The source remains CLOEXEC in the parent; only the
+        // dedicated target descriptor is made inheritable in the child.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::dup2(source_fd, WORKER_SERIAL_FD) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                let flags = libc::fcntl(WORKER_SERIAL_FD, libc::F_GETFD);
+                if flags == -1
+                    || libc::fcntl(WORKER_SERIAL_FD, libc::F_SETFD, flags & !libc::FD_CLOEXEC)
+                        == -1
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+
+    let mut child = command.spawn()?;
+    let pid = child.id();
+    let containment = ProcessContainment {
+        process_group_id: pid as i32,
+    };
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::other("worker stdin pipe missing"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("worker stdout pipe missing"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| io::Error::other("worker stderr pipe missing"))?;
+
+    Ok((
+        WorkerProcess {
+            child,
+            pid,
+            stdin: Some(Box::new(stdin)),
+            stdout: Some(Box::new(stdout)),
+            stderr: Some(Box::new(stderr)),
+        },
+        containment,
+    ))
 }
 
 #[cfg(windows)]
