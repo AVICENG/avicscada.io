@@ -29,7 +29,11 @@ pub enum ArtifactResolveError {
     InvalidPointBindings(&'static str),
     DuplicatePointId,
     DuplicateBindingTuple,
-}
+    UntrustedSigningKey,
+    InvalidSignatureEnvelope,
+    InvalidPublicKey,
+    SignatureVerificationFailed,
+    DigestMismatch,}
 
 impl ArtifactResolveError {
     pub fn as_code(&self) -> &'static str {
@@ -45,6 +49,11 @@ impl ArtifactResolveError {
             Self::UnsupportedProtocol => "station_manifest_unsupported_protocol",
             Self::DuplicatePointId => "station_manifest_duplicate_point_id",
             Self::DuplicateBindingTuple => "station_manifest_duplicate_binding_tuple",
+            Self::UntrustedSigningKey => "station_manifest_untrusted_signing_key",
+            Self::InvalidSignatureEnvelope => "station_manifest_signature_envelope_invalid",
+            Self::InvalidPublicKey => "station_manifest_public_key_invalid",
+            Self::SignatureVerificationFailed => "station_manifest_signature_invalid",
+            Self::DigestMismatch => "station_manifest_sha256_mismatch",
         }
     }
 }
@@ -624,6 +633,133 @@ mod tests {
         let config = TrustStoreConfig::new(&root, vec!["release-key-1".into()]).unwrap();
         assert!(config.is_key_trusted("release-key-1"));
         assert!(!config.is_key_trusted("other-key"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DetachedSignatureEnvelope { key_id: String, signature_hex: String }
+
+fn decode_fixed_hex<const N: usize>(input: &str) -> Result<[u8; N], ArtifactResolveError> {
+    if input.len() != N * 2 || !input.is_ascii() { return Err(ArtifactResolveError::InvalidSignatureEnvelope); }
+    let mut output = [0u8; N];
+    for index in 0..N {
+        let high = hex_nibble(input.as_bytes()[index * 2]).ok_or(ArtifactResolveError::InvalidSignatureEnvelope)?;
+        let low = hex_nibble(input.as_bytes()[index * 2 + 1]).ok_or(ArtifactResolveError::InvalidSignatureEnvelope)?;
+        output[index] = (high << 4) | low;
+    }
+    Ok(output)
+}
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte { b'0'..=b'9' => Some(byte-b'0'), b'a'..=b'f' => Some(byte-b'a'+10), b'A'..=b'F' => Some(byte-b'A'+10), _ => None }
+}
+fn constant_time_eq_32(left: &[u8;32], right: &[u8;32]) -> bool {
+    left.iter().zip(right.iter()).fold(0u8, |d,(a,b)| d | (a ^ b)) == 0
+}
+
+/// Crypto boundary for exact manifest bytes. The public key must be read only
+/// from the service-owned trust store by the forthcoming secure file reader.
+pub fn authenticate_and_parse_station_manifest_v1(
+    raw_manifest_bytes: &[u8],
+    raw_signature_envelope: &[u8],
+    expected_sha256_hex: &str,
+    config: &TrustStoreConfig,
+    trusted_public_key_bytes: &[u8],
+    expected_scope: &WorkerScope,
+    expected_profile_id: &str,
+    expected_artifact_generation: u64,
+) -> Result<ResolvedPointManifest, ArtifactResolveError> {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    use sha2::{Digest, Sha256};
+    config.validate_trust_root()?;
+    if raw_manifest_bytes.is_empty() || raw_manifest_bytes.len() > MAX_STATION_MANIFEST_BYTES {
+        return Err(ArtifactResolveError::ManifestTooLarge);
+    }
+    let expected_digest = decode_fixed_hex::<32>(expected_sha256_hex).map_err(|_| ArtifactResolveError::DigestMismatch)?;
+    let actual_digest: [u8;32] = Sha256::digest(raw_manifest_bytes).into();
+    if !constant_time_eq_32(&actual_digest, &expected_digest) { return Err(ArtifactResolveError::DigestMismatch); }
+
+    let envelope: DetachedSignatureEnvelope = serde_json::from_slice(raw_signature_envelope)
+        .map_err(|_| ArtifactResolveError::InvalidSignatureEnvelope)?;
+    validate_artifact_identifier(&envelope.key_id, "invalid_signature_key_id")?;
+    if !config.is_key_trusted(&envelope.key_id) { return Err(ArtifactResolveError::UntrustedSigningKey); }
+
+    let public_key: [u8;32] = trusted_public_key_bytes.try_into().map_err(|_| ArtifactResolveError::InvalidPublicKey)?;
+    let verifying_key = VerifyingKey::from_bytes(&public_key).map_err(|_| ArtifactResolveError::InvalidPublicKey)?;
+    let signature_bytes = decode_fixed_hex::<64>(&envelope.signature_hex)?;
+    let signature = Signature::from_bytes(&signature_bytes);
+    verifying_key.verify_strict(raw_manifest_bytes, &signature)
+        .map_err(|_| ArtifactResolveError::SignatureVerificationFailed)?;
+
+    // JSON parsing is reachable only after digest and signature verification.
+    parse_and_validate_station_manifest_v1(raw_manifest_bytes, expected_scope, expected_profile_id, expected_artifact_generation)
+}
+
+#[cfg(test)]
+mod crypto_tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+
+    #[cfg(unix)]
+    fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("avic-crypto-trust-{}-{}",
+            std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let ids = if trusted { vec!["release-key-1".to_owned()] } else { vec!["other-key".to_owned()] };
+        (TrustStoreConfig::new(&root, ids).unwrap(), root)
+    }
+    fn scope() -> WorkerScope {
+        WorkerScope { installation_id:"install-a".into(), project_id:"project-a".into(), station_id:"station-a".into(),
+            driver_instance_id:"driver-a".into(), worker_id:"00000000-0000-4000-8000-000000000001".into() }
+    }
+    fn signed_fixture() -> (Vec<u8>, Vec<u8>, [u8;32], [u8;32]) {
+        let manifest = json!({"manifest_version":1,"installation_id":"install-a","project_id":"project-a",
+            "station_id":"station-a","driver_instance_id":"driver-a","profile_id":"profile-a","protocol":"modbus-tcp",
+            "artifact_generation":7,"source_id":"source-a","point_bindings":[{"unit_id":1,"function":3,"address":100,"point_id":"p1"}]})
+            .to_string().into_bytes();
+        let key = SigningKey::from_bytes(&[7u8;32]);
+        let sig = key.sign(&manifest);
+        let envelope = json!({"key_id":"release-key-1","signature_hex":sig.to_bytes().iter().map(|b|format!("{b:02x}")).collect::<String>()}).to_string().into_bytes();
+        let digest: [u8;32] = Sha256::digest(&manifest).into();
+        (manifest,envelope,digest,key.verifying_key().to_bytes())
+    }
+    fn hex(bytes:&[u8])->String { bytes.iter().map(|b|format!("{b:02x}")).collect() }
+
+    #[cfg(unix)]
+    #[test] fn crypto_accepts_exact_signed_manifest_and_digest() {
+        let (cfg,root)=config(true); let (m,s,d,k)=signed_fixture();
+        let parsed=authenticate_and_parse_station_manifest_v1(&m,&s,&hex(&d),&cfg,&k,&scope(),"profile-a",7).unwrap();
+        assert_eq!(parsed.artifact_generation,7); std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(unix)]
+    #[test] fn crypto_rejects_modified_manifest_before_json_parse() {
+        let (cfg,root)=config(true); let (mut m,s,d,k)=signed_fixture(); m[0]^=1;
+        assert_eq!(authenticate_and_parse_station_manifest_v1(&m,&s,&hex(&d),&cfg,&k,&scope(),"profile-a",7).unwrap_err(),ArtifactResolveError::DigestMismatch);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(unix)]
+    #[test] fn crypto_rejects_untrusted_key_id() {
+        let (cfg,root)=config(false); let (m,s,d,k)=signed_fixture();
+        assert_eq!(authenticate_and_parse_station_manifest_v1(&m,&s,&hex(&d),&cfg,&k,&scope(),"profile-a",7).unwrap_err(),ArtifactResolveError::UntrustedSigningKey);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(unix)]
+    #[test] fn crypto_rejects_wrong_expected_digest() {
+        let (cfg,root)=config(true); let (m,s,_d,k)=signed_fixture();
+        assert_eq!(authenticate_and_parse_station_manifest_v1(&m,&s,&"00".repeat(32),&cfg,&k,&scope(),"profile-a",7).unwrap_err(),ArtifactResolveError::DigestMismatch);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(unix)]
+    #[test] fn crypto_rejects_bad_signature_and_public_key_lengths() {
+        let (cfg,root)=config(true); let (m,s,d,k)=signed_fixture();
+        let bad=br#"{"key_id":"release-key-1","signature_hex":"abcd"}"#;
+        assert_eq!(authenticate_and_parse_station_manifest_v1(&m,bad,&hex(&d),&cfg,&k,&scope(),"profile-a",7).unwrap_err(),ArtifactResolveError::InvalidSignatureEnvelope);
+        assert_eq!(authenticate_and_parse_station_manifest_v1(&m,&s,&hex(&d),&cfg,&[1,2,3],&scope(),"profile-a",7).unwrap_err(),ArtifactResolveError::InvalidPublicKey);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
