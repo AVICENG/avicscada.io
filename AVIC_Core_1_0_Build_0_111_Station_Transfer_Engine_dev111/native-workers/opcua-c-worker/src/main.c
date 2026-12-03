@@ -139,6 +139,39 @@ static int scope_matches(worker_t *w, json_t *r) {
         get_string(r, "driver_instance_id") && strcmp(get_string(r, "driver_instance_id"), w->driver_instance_id) == 0 &&
         get_string(r, "worker_id") && strcmp(get_string(r, "worker_id"), w->worker_id) == 0;
 }
+static int endpoint_allowed(const char *endpoint) {
+    if (!endpoint || strncmp(endpoint, "opc.tcp://", 10) != 0 ||
+        strchr(endpoint, '?') || strchr(endpoint, '#')) return 0;
+    const char *authority = endpoint + 10;
+    const char *end = strpbrk(authority, "/?#");
+    size_t length = end ? (size_t)(end - authority) : strlen(authority);
+    if (!length || length > 255 || memchr(authority, '@', length)) return 0;
+    for (size_t i = 0; i < length; ++i) {
+        unsigned char ch = (unsigned char)authority[i];
+        if (ch <= 0x20 || ch == 0x7f) return 0;
+    }
+    const char *port_text = NULL;
+    if (authority[0] == '[') {
+        const char *close = (const char *)memchr(authority, ']', length);
+        if (!close || close + 1 >= authority + length || close[1] != ':') return 0;
+        port_text = close + 2;
+    } else {
+        const char *colon = (const char *)memchr(authority, ':', length);
+        if (!colon || colon == authority ||
+            memchr(colon + 1, ':', (size_t)((authority + length) - (colon + 1)))) return 0;
+        port_text = colon + 1;
+    }
+    if (!port_text || port_text >= authority + length) return 0;
+    size_t n = (size_t)((authority + length) - port_text);
+    if (!n || n >= 8) return 0;
+    char port[8]; memcpy(port, port_text, n); port[n] = '\0';
+    for (size_t i = 0; i < n; ++i)
+        if (port[i] < '0' || port[i] > '9') return 0;
+    char *tail = NULL;
+    unsigned long value = strtoul(port, &tail, 10);
+    return tail != port && *tail == '\0' && value >= 1 && value <= 65535;
+}
+
 static int only_keys(json_t *o, const char *const *keys, size_t count) {
     if (!json_is_object(o)) return 0;
     const char *key; json_t *value;
@@ -217,7 +250,7 @@ static int process(worker_t *w, json_t *r, int *stop_after_ack) {
         };
         /* References are opaque Host-issued IDs; secrets and filesystem paths are forbidden. */
         if (w->started || !only_keys(p, allowed, sizeof(allowed)/sizeof(allowed[0])) ||
-            !get_string(p, "endpoint") || strncmp(get_string(p, "endpoint"), "opc.tcp://", 10) != 0 ||
+            !endpoint_allowed(get_string(p, "endpoint")) ||
             !get_string(p, "application_uri") || strncmp(get_string(p, "application_uri"), "urn:", 4) != 0 ||
             !get_string(p, "security_policy_uri") ||
             (strcmp(get_string(p, "security_policy_uri"),
