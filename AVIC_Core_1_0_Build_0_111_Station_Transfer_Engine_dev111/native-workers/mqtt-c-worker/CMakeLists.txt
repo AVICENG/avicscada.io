@@ -103,7 +103,9 @@ if(BUILD_TESTING)
     src/mqtt_telemetry_publisher.c)
   target_include_directories(avic-mqtt-telemetry-publisher-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1/transport")
+    "${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1/transport"
+    "${jansson_BINARY_DIR}/include"
+    "${jansson_SOURCE_DIR}/src")
   target_link_libraries(avic-mqtt-telemetry-publisher-tests PRIVATE
     jansson avic_worker_data_v1 avic_worker_retry)
   if(WIN32)
