@@ -179,7 +179,10 @@ jobs:
               "project_id: String",
               "station_id: String",
               "driver_instance_id: String",
-              "driver_instance_start_requires_verified_process_lifecycle",
+              "crate::WorkerState::Running",
+              "HostInstanceState::Active",
+              "HostInstanceState::Quarantined",
+              "supervisor.stop(&prepared.spec.id)",
               "parses_driver_instance_start_scope_but_does_not_accept_caller_launch_data",
           ]:
               if marker not in host_control:
