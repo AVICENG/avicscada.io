@@ -59,20 +59,47 @@ static int copy_json_string(char *target, size_t capacity,
     return 1;
 }
 
+static unsigned decimal_pair(const char *value, size_t offset)
+{
+    return (unsigned)(value[offset] - '0') * 10u +
+           (unsigned)(value[offset + 1u] - '0');
+}
+
 static int valid_timestamp(const char *value)
 {
     size_t n;
+    unsigned month, day, hour, minute, second, days_in_month;
+    unsigned year;
     if (value == NULL) return 0;
     n = strlen(value);
-    if (n < 20u || value[n - 1u] != 'Z' ||
+    if ((n != 20u && n < 22u) || value[n - 1u] != 'Z' ||
         value[4] != '-' || value[7] != '-' || value[10] != 'T' ||
         value[13] != ':' || value[16] != ':') return 0;
     for (size_t i = 0; i < n - 1u; ++i) {
         if (i == 4u || i == 7u || i == 10u || i == 13u || i == 16u) continue;
-        if (i == 19u && value[i] == '.') continue;
+        if (i == 19u && value[i] == '.' && n >= 22u) continue;
         if (value[i] < '0' || value[i] > '9') return 0;
     }
-    return 1;
+    if (n > 20u && value[19] != '.') return 0;
+    year = (unsigned)(value[0] - '0') * 1000u +
+           (unsigned)(value[1] - '0') * 100u +
+           (unsigned)(value[2] - '0') * 10u +
+           (unsigned)(value[3] - '0');
+    month = decimal_pair(value, 5u);
+    day = decimal_pair(value, 8u);
+    hour = decimal_pair(value, 11u);
+    minute = decimal_pair(value, 14u);
+    second = decimal_pair(value, 17u);
+    if (month < 1u || month > 12u || hour > 23u ||
+        minute > 59u || second > 59u) return 0;
+    days_in_month = (month == 4u || month == 6u || month == 9u || month == 11u)
+        ? 30u : 31u;
+    if (month == 2u) {
+        const int leap = (year % 4u == 0u && year % 100u != 0u) ||
+                         year % 400u == 0u;
+        days_in_month = leap ? 29u : 28u;
+    }
+    return day >= 1u && day <= days_in_month;
 }
 
 static int validate_common(json_t *envelope, const char *expected_kind,
@@ -154,17 +181,21 @@ avic_mstp_ipc_status avic_mstp_ipc_accept_stop(
         return AVIC_MSTP_IPC_GENERATION_MISMATCH;
     if (sequence <= context->incoming_sequence)
         return AVIC_MSTP_IPC_SEQUENCE_REJECTED;
-    if (strcmp(json_string_value(json_object_get(envelope, "installation_id")),
-               context->scope.installation_id) != 0 ||
-        strcmp(json_string_value(json_object_get(envelope, "project_id")),
-               context->scope.project_id) != 0 ||
-        strcmp(json_string_value(json_object_get(envelope, "station_id")),
-               context->scope.station_id) != 0 ||
-        strcmp(json_string_value(json_object_get(envelope, "driver_instance_id")),
-               context->scope.driver_instance_id) != 0 ||
-        strcmp(json_string_value(json_object_get(envelope, "worker_id")),
-               context->scope.worker_id) != 0)
-        return AVIC_MSTP_IPC_SCOPE_MISMATCH;
+    {
+        const char *installation_id = json_string_value(json_object_get(envelope, "installation_id"));
+        const char *project_id = json_string_value(json_object_get(envelope, "project_id"));
+        const char *station_id = json_string_value(json_object_get(envelope, "station_id"));
+        const char *driver_instance_id = json_string_value(json_object_get(envelope, "driver_instance_id"));
+        const char *worker_id = json_string_value(json_object_get(envelope, "worker_id"));
+        if (installation_id == NULL || project_id == NULL || station_id == NULL ||
+            driver_instance_id == NULL || worker_id == NULL ||
+            strcmp(installation_id, context->scope.installation_id) != 0 ||
+            strcmp(project_id, context->scope.project_id) != 0 ||
+            strcmp(station_id, context->scope.station_id) != 0 ||
+            strcmp(driver_instance_id, context->scope.driver_instance_id) != 0 ||
+            strcmp(worker_id, context->scope.worker_id) != 0)
+            return AVIC_MSTP_IPC_SCOPE_MISMATCH;
+    }
 
     payload = json_object_get(envelope, "payload");
     if (!exact_keys(payload, stop_fields, 2u))
@@ -172,7 +203,7 @@ avic_mstp_ipc_status avic_mstp_ipc_accept_stop(
     version = json_object_get(payload, "stop_version");
     attempt = json_object_get(payload, "lifecycle_attempt_id");
     if (!json_is_integer(version) || json_integer_value(version) != STOP_VERSION ||
-        !json_is_string(attempt) ||
+        !json_is_string(attempt) || json_string_length(attempt) != 36u ||
         !avic_mstp_ipc_uuid_valid(json_string_value(attempt)))
         return AVIC_MSTP_IPC_INVALID_STOP_PAYLOAD;
     message_id = json_string_value(json_object_get(envelope, "message_id"));
