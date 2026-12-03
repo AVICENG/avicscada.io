@@ -834,7 +834,16 @@ impl WorkerUdsEndpointManager {
         binding
             .validate_endpoint_activation(worker_id, artifact_generation, runtime_generation, now_monotonic_ms)
             .map_err(WorkerUdsError::EndpointArm)?;
-        self.arm(worker_id, binding, now_monotonic_ms)
+        let restart = matches!(
+            self.arm_states.get(worker_id),
+            Some(EndpointArmState::Revoked(_))
+                | Some(EndpointArmState::Disarmed { last_binding: Some(_) })
+        );
+        if restart {
+            self.rearm_for_new_session(worker_id, binding, now_monotonic_ms)
+        } else {
+            self.arm(worker_id, binding, now_monotonic_ms)
+        }
     }
 
     /// Restart path. The endpoint manager retains the previous identity and
