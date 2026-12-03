@@ -529,6 +529,15 @@ pub fn provision_driver_instance_transaction(
     }))
 }
 
+fn rollback_compensators_confirmed(
+    endpoint_cleanup_ok: bool,
+    binding_revoke_ok: bool,
+    os_reap_confirmed: bool,
+    binding_reaped: bool,
+) -> bool {
+    endpoint_cleanup_ok && binding_revoke_ok && os_reap_confirmed && binding_reaped
+}
+
 fn quarantine_after_rollback_failure(
     table: &mut HostInstanceTable,
     ledger: &mut HostGenerationLedger,
@@ -1042,8 +1051,12 @@ impl StagedStartDriverInstance {
         // compensator has positively completed. This prevents a failed
         // disarm/revoke/STOP/Runtime reap from even attempting to erase the
         // in-memory evidence needed for quarantine and recovery.
-        let prior_compensation_confirmed =
-            endpoint_cleanup_ok && binding_revoke_ok && os_reap_confirmed && binding_reaped;
+        let prior_compensation_confirmed = rollback_compensators_confirmed(
+            endpoint_cleanup_ok,
+            binding_revoke_ok,
+            os_reap_confirmed,
+            binding_reaped,
+        );
         let mut table_cleanup_ok = true;
         if self.active_session_attached {
             if prior_compensation_confirmed {
@@ -2596,6 +2609,17 @@ mod provisioning_fault_injection_tests {
         provision_driver_instance_transaction(
             table, ledger, deps, INSTALL, PROJECT, STATION, INSTANCE, MANIFEST, &manifest_sha(),
         )
+    }
+
+    #[test]
+    fn rollback_table_clear_gate_requires_every_external_compensator() {
+        assert!(rollback_compensators_confirmed(true, true, true, true));
+        assert!(!rollback_compensators_confirmed(false, true, true, true));
+        assert!(!rollback_compensators_confirmed(true, false, true, true));
+        assert!(!rollback_compensators_confirmed(true, true, false, true));
+        assert!(!rollback_compensators_confirmed(true, true, true, false));
+        // A C1 disarm failure cannot be hidden by successful Runtime/OS cleanup.
+        assert!(!rollback_compensators_confirmed(false, true, true, true));
     }
 
     #[test]
