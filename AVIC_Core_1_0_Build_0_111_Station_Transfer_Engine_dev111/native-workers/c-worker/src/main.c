@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include <jansson.h>
+#include "telemetry_publisher.h"
 #include <modbus.h>
 #include <stdint.h>
 #include <limits.h>
@@ -52,6 +53,7 @@ typedef struct {
     size_t unit_id_count;
     int baud_rate, data_bits, stop_bits;
     modbus_t *modbus;
+    avic_modbus_telemetry_publisher *telemetry;
 } worker_t;
 
 static int read_exact(FILE *stream, uint8_t *buffer, size_t length) {
@@ -201,7 +203,7 @@ static int object_has_only_keys(json_t *object,
 
 static int valid_config_keys(json_t *payload, const char *protocol) {
     static const char *const tcp_keys[] = {
-        "protocol", "host", "port", "unit_id", "timeout"
+        "protocol", "host", "port", "unit_id", "timeout", "data_plane", "point_bindings"
     };
     static const char *const rtu_keys[] = {
         "protocol", "serial_port", "baud_rate", "unit_id", "timeout",
@@ -429,6 +431,20 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
             free(regs);
         }
     }
+    if (rc == count && strcmp(w->protocol, "modbus-tcp") == 0) {
+        for (int i = 0; i < rc; ++i) {
+            int delivered = avic_modbus_telemetry_publish_read(
+                w->telemetry, (uint32_t)unit, (uint32_t)function,
+                (uint32_t)(address + i), json_array_get(values, (size_t)i));
+            if (delivered < 0 || delivered == 2) {
+                close_modbus(w);
+                json_decref(values);
+                *kind = "read_error";
+                return error_payload("TELEMETRY_PUBLISH_FAILED",
+                    "Runtime rejected or did not admit the approved Modbus point");
+            }
+        }
+    }
     if (rc != count) {
         int err = errno;
         close_modbus(w);
@@ -607,6 +623,19 @@ static int process(worker_t *w, json_t *request) {
                 }
             }
             if (valid) {
+                avic_modbus_telemetry_publisher_destroy(w->telemetry);
+                w->telemetry = NULL;
+                if (strcmp(protocol, "modbus-tcp") == 0) {
+                    int publisher_status = avic_modbus_telemetry_publisher_configure(
+                        &w->telemetry, payload, w->worker_id, w->generation);
+                    if (publisher_status < 0) {
+                        response_payload = error_payload("INVALID_DATA_PLANE",
+                            "Modbus Data Plane descriptor or point bindings are invalid");
+                        valid = 0;
+                    }
+                }
+            }
+            if (valid) {
                 memcpy(w->protocol, protocol, strlen(protocol) + 1); w->configured = 1;
                 response_kind = "configured";
                 response_payload = json_pack("{s:b,s:s}", "configured", 1, "protocol", protocol);
@@ -725,5 +754,6 @@ int main(int argc, char **argv) {
         if (!ok) { close_modbus(&worker); return 3; }
     }
     close_modbus(&worker);
+    avic_modbus_telemetry_publisher_destroy(worker.telemetry);
     return 0;
 }
