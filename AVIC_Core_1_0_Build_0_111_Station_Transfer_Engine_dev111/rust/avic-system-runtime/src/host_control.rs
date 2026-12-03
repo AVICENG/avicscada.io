@@ -13,6 +13,7 @@ use crate::host_instance_table::{HostInstanceState, HostInstanceTable};
 use crate::ipc::WorkerScope;
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use serde_json::Value;
+use std::sync::Arc;
 
 
 pub const HOST_CONTROL_CONTRACT: &str = "avic.runtime.host";
@@ -55,6 +56,67 @@ pub trait DriverAdmissionAuthority: Send + Sync {
         prepared: &PreparedWorkerInstance,
         protocol: &DriverProtocol,
     ) -> Result<DriverAdmissionApproval, &'static str>;
+}
+
+/// A mutually authenticated Supervisor <-> Station Runtime session. The
+/// descriptor and VerifiedSession are returned as one indivisible attestation.
+#[derive(Debug)]
+pub struct RuntimeHandshakeAttestation {
+    pub descriptor: BindingDescriptor,
+    pub verified_session: VerifiedSession,
+}
+
+impl RuntimeHandshakeAttestation {
+    /// Re-check the cryptographic session context at the Host boundary. This
+    /// does not replace the authority's OS ProcessIdentity verification.
+    pub fn validate_against(
+        &self,
+        scope: &WorkerScope,
+        prepared: &PreparedWorkerInstance,
+        expected_runtime_epoch: u64,
+    ) -> Result<(), &'static str> {
+        let ctx = self.verified_session.context();
+        if expected_runtime_epoch == 0
+            || self.descriptor.station_id != scope.station_id
+            || self.descriptor.worker_id != prepared.spec.id
+            || self.descriptor.worker_id != scope.worker_id
+            || self.descriptor.driver_instance_id != scope.driver_instance_id
+            || self.descriptor.driver_instance_id != prepared.driver_instance_id
+            || self.descriptor.generation != prepared.artifact_generation
+            || self.descriptor.epoch != expected_runtime_epoch
+            || self.descriptor.session_id.trim().is_empty()
+            || self.descriptor.control_revision == 0
+        {
+            return Err("handshake_attestation_descriptor_mismatch");
+        }
+
+        if ctx.station_id != self.descriptor.station_id
+            || ctx.worker_id != self.descriptor.worker_id
+            || ctx.driver_instance_id != self.descriptor.driver_instance_id
+            || ctx.artifact_id != self.descriptor.artifact_id
+            || ctx.generation != self.descriptor.generation
+            || ctx.epoch != self.descriptor.epoch
+            || ctx.session_id != self.descriptor.session_id
+            || ctx.control_revision != self.descriptor.control_revision
+            || ctx.protocol_version != self.descriptor.protocol_version
+        {
+            return Err("handshake_attestation_context_mismatch");
+        }
+        Ok(())
+    }
+}
+
+/// Production authority backed by service-pinned SecretStore material and a
+/// mutually authenticated Hello/Challenge/Finish/Confirm exchange. It must
+/// validate the live OS ProcessIdentity before issuing an attestation.
+pub trait SessionHandshakeAuthority: Send + Sync {
+    fn attest_ready_session(
+        &self,
+        scope: &WorkerScope,
+        prepared: &PreparedWorkerInstance,
+        runtime_epoch: u64,
+        process_identity: &ProcessIdentity,
+    ) -> Result<RuntimeHandshakeAttestation, &'static str>;
 }
 
 /// A lease owns a bound platform endpoint. Explicit cleanup reports failure;
@@ -136,6 +198,8 @@ pub trait StationRuntimeControlClient: Send + Sync {
 pub struct HostControlProvisioningDeps {
     pub manifest_resolver: Box<dyn TrustedManifestResolver>,
     pub admission_authority: Box<dyn DriverAdmissionAuthority>,
+    /// Required production authority; absence is a construction-time failure.
+    pub handshake_authority: Arc<dyn SessionHandshakeAuthority>,
     pub endpoint_manager: Box<dyn DataPlaneEndpointManager>,
     pub runtime_client: Box<dyn StationRuntimeControlClient>,
 }
@@ -147,6 +211,7 @@ impl HostControlProvisioningDeps {
     pub fn with_filesystem_manifest_trust(
         trust_store: crate::station_artifact_resolver::TrustStoreConfig,
         admission_authority: Box<dyn DriverAdmissionAuthority>,
+        handshake_authority: Arc<dyn SessionHandshakeAuthority>,
         endpoint_manager: Box<dyn DataPlaneEndpointManager>,
         runtime_client: Box<dyn StationRuntimeControlClient>,
     ) -> Result<Self, crate::station_artifact_resolver::ArtifactResolveError> {
@@ -154,6 +219,7 @@ impl HostControlProvisioningDeps {
         Ok(Self {
             manifest_resolver: Box::new(manifest_resolver),
             admission_authority,
+            handshake_authority,
             endpoint_manager,
             runtime_client,
         })
@@ -1787,6 +1853,19 @@ mod provisioning_fault_injection_tests {
         }
     }
 
+    struct RejectingHandshakeAuthority;
+    impl SessionHandshakeAuthority for RejectingHandshakeAuthority {
+        fn attest_ready_session(
+            &self,
+            _scope: &WorkerScope,
+            _prepared: &PreparedWorkerInstance,
+            _runtime_epoch: u64,
+            _process_identity: &ProcessIdentity,
+        ) -> Result<RuntimeHandshakeAttestation, &'static str> {
+            Err("test_handshake_authority_not_configured")
+        }
+    }
+
     struct Admission;
     impl DriverAdmissionAuthority for Admission {
         fn approve(
@@ -1953,6 +2032,7 @@ mod provisioning_fault_injection_tests {
         HostControlProvisioningDeps {
             manifest_resolver: Box::new(Resolver(calls.clone())),
             admission_authority: Box::new(Admission),
+            handshake_authority: Arc::new(RejectingHandshakeAuthority),
             endpoint_manager: Box::new(EndpointManager {
                 calls: calls.clone(),
                 committed: Mutex::new(Vec::new()),
