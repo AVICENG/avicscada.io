@@ -770,7 +770,7 @@ impl HostControlRequest {
                                 ) {
                                     Some(true) => Ok(serde_json::json!({
                                         "disposition": "idempotent_replay",
-                                        "worker_id": record.prepared.spec.id,
+                                        "worker_id": record.prepared.spec.id.clone(),
                                         "manifest_id": manifest_id,
                                         "manifest_sha256": manifest_sha256
                                     })),
