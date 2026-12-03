@@ -1,11 +1,11 @@
-//! DEV567–DEV568 staged-start fault-injection tests.
+//! DEV571-1 staged-start READY-timeout fault-injection test.
 //! Nested under host_control::provisioning_fault_injection_tests so the tests
 //! can exercise the crate-private transaction without widening production APIs.
 
 use super::*;
 
 #[test]
-fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_state() {
+fn dev571_1_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_state() {
     // Resolve the package binary built by Cargo. The lib unit-test executable
     // lives under target/<profile>/deps; the companion binary is one directory up.
     let current_test = std::env::current_exe().expect("test executable path");
