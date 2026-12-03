@@ -226,3 +226,18 @@ DEV465–DEV468:
 - Reader сигнализирует wakeup event и имеет join/destroy API. Добавлен Windows pipe test: framed hello → EOF → drain → clean close status. На POSIX добавлен явный platform-guard test.
 
 **Ограничения:** Windows reader/queue пока не подключены к main.c и не прошли exact-head Windows CI. Main остаётся fail-closed; Supervisor handshake, `initialize/configure/start`, Runtime admission и STOP/ACK/EOF orchestration ещё не интегрированы. Не считать этот этап сквозным Worker и не повышать готовность BACnet MS/TP.
+
+
+## DEV470–DEV480 — MS/TP IPC lifecycle bridge: initialize/configure/start
+
+Добавлен первый проверяемый слой lifecycle bridge поверх DEV437–DEV468:
+
+- `avic_mstp_ipc_accept_configure()` принимает только `configure` с точным следующим входящим sequence (`2` после `initialize`), совпадающими WorkerScope и Generation.
+- Payload конфигурации имеет закрытый набор полей: `protocol=bacnet-mstp`, `baud_rate`, `node_role`, `station_mac`, `remote_station_mac`, `max_master`, `max_info_frames`, `data_bits=8`, `stop_bits=1`, `parity=N`, `direction_control`, `inter_octet_timeout_ms`, `tx_timeout_ms`.
+- Все числовые поля проверяются до преобразования; конфигурация проходит `avic_mstp_config_validate()`. Некорректный профиль не меняет входящий sequence.
+- `avic_mstp_ipc_accept_start()` принимает пустой payload `start` только с sequence `3`, после успешно принятого `configure`.
+- `avic_mstp_ipc_build_response()` формирует correlated response с отдельным исходящим sequence, точным WorkerScope/Generation и копией payload. Это позволяет отправить `ready`, `configured`, затем `status` без смешения входящей и исходящей последовательностей.
+- CTest `avic_bacnet_mstp_ipc_lifecycle_tests`: проверяет initialize→ready correlation, configure→start sequence, отказ start до configure, чужой scope, нарушение 8N1 и fail-closed при невалидном унаследованном serial endpoint на Linux/Windows.
+- `avic_bacnet_mstp_ipc_stop` теперь явно линкуется с config validator; новый lifecycle CTest зарегистрирован и включён в sanitizer target.
+
+**Граница готовности:** это Step 1 bridge и его unit tests, а не подключённый production `main.c`. `main.c` всё ещё fail-closed; реальный Rust Supervisor пока не подтверждён как источник именно этого MS/TP configure payload. До интеграции обеих сторон, общего Mux Loop, STOP/ACK/EOF и Station Runtime Data Plane admission нельзя снимать `exit 78` и нельзя повышать readiness MS/TP. Результаты CI фиксируются только для exact HEAD после завершения workflow.
