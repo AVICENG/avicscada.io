@@ -505,6 +505,15 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
             HostInstanceState::Quarantined
         }
     );
+    if !release_after_prepare_timeout {
+        release_owner
+            .lock()
+            .unwrap()
+            .take()
+            .expect("quarantined compensation must release the Runtime owner")
+            .send(())
+            .expect("release owner before recovery-phase checks");
+    }
     assert!(table
         .get(INSTALL, PROJECT, STATION, INSTANCE)
         .unwrap()
@@ -543,22 +552,43 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
             &process_identity,
         )
         .expect("recreate the same authenticated session context");
+    let expected_session_id = duplicate_attestation.descriptor.session_id.clone();
+    let worker_status = supervisor.status(&worker_id());
+    let late_prepare_result = StationRuntimeControlClient::prepare_binding(
+        &recovery_adapter,
+        duplicate_attestation.descriptor,
+        duplicate_attestation.verified_session,
+    );
     assert!(
-        StationRuntimeControlClient::prepare_binding(
-            &recovery_adapter,
-            duplicate_attestation.descriptor,
-            duplicate_attestation.verified_session,
-        )
-        .is_err(),
-        "the late Prepare must have been applied and retained by the owner until reap confirmation"
+        late_prepare_result.is_err(),
+        "the late Prepare must have been applied and retained by the owner until reap confirmation; \
+         result={late_prepare_result:?}; \
+         expected_session_id={expected_session_id:?}; \
+         actual_session_id={session_id:?}; \
+         process_identity={process_identity:?}; \
+         runtime_epoch={}; \
+         staged_start_phase={:?}; \
+         worker_status={worker_status:?}",
+        transaction.runtime_epoch_for_test(),
+        transaction.staged_start_phase_for_test()
     );
     if !release_after_prepare_timeout {
-        StationRuntimeControlClient::confirm_process_reaped(
+        let reap_worker_status = supervisor.status(&worker_id());
+        let reap_confirmation_result = StationRuntimeControlClient::confirm_process_reaped(
             &recovery_adapter,
             &session_id,
-            process_identity,
-        )
-        .expect("late prepared session must release only after exact OS reap confirmation");
+            process_identity.clone(),
+        );
+        assert!(
+            reap_confirmation_result.is_ok(),
+            "late prepared session must release only after exact OS reap confirmation; \
+             result={reap_confirmation_result:?}; \
+             session_id={session_id:?}; \
+             process_identity={process_identity:?}; \
+             runtime_epoch={}; \
+             worker_status={reap_worker_status:?}",
+            transaction.runtime_epoch_for_test()
+        );
     } else {
         assert!(
             StationRuntimeControlClient::activate_binding(&recovery_adapter, &session_id).is_err(),

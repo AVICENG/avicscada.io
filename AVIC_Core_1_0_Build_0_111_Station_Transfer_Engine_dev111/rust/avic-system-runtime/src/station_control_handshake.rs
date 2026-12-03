@@ -13,14 +13,15 @@ use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     CONTROL_STREAM_LENGTH_PREFIX_BYTES,
 };
-use crate::session_auth::{SessionContext, SessionReplayGuard};
+use crate::session_auth::{SessionContext, SessionReplayGuard, VerifiedSession};
 use crate::session_handshake::{
-    HandshakeFinish, HandshakeHello, RuntimeHandshake, MAX_HANDSHAKE_FRAME_BYTES,
+    HandshakeChallenge, HandshakeConfirm, HandshakeFinish, HandshakeHello, RuntimeHandshake,
+    SupervisorHandshake, MAX_HANDSHAKE_FRAME_BYTES,
 };
 use crate::station_control_service::StationRuntimeControlClient;
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zeroize::Zeroize;
 
 /// Secret material and the exact expected session scope supplied by a trusted
@@ -68,6 +69,84 @@ pub trait StationControlCredentialProvider: Send + Sync {
     ) -> io::Result<StationControlCredential>;
 }
 
+/// Run the Supervisor side of the mutual Station Runtime handshake.
+///
+/// The stream must already be connected to an OS-peer-authenticated Runtime
+/// endpoint and configured with an absolute read/write deadline. The replay
+/// guard must be retained for the lifetime of the Supervisor owner. The
+/// returned proof is released only after the Runtime Confirm MAC is verified;
+/// derived session key material is zeroized when this function returns.
+pub fn perform_supervisor_handshake<S: Read + Write>(
+    stream: &mut S,
+    key_id: &str,
+    secret: Vec<u8>,
+    context: SessionContext,
+    replay_guard: &mut SessionReplayGuard,
+) -> io::Result<VerifiedSession> {
+    if key_id.trim().is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "empty control key id",
+        ));
+    }
+    let expected_context = context.clone();
+    let (handshake, hello) = SupervisorHandshake::begin(key_id, secret, context).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "cannot initialize Supervisor handshake",
+        )
+    })?;
+    write_handshake_frame(
+        stream,
+        &hello.encode().map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "cannot encode Supervisor Hello")
+        })?,
+    )?;
+
+    let challenge_frame = read_handshake_frame(stream)?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime Challenge"))?;
+    let challenge = HandshakeChallenge::decode(&challenge_frame).map_err(|_| {
+        io::Error::new(io::ErrorKind::PermissionDenied, "invalid Runtime Challenge")
+    })?;
+    let (finish, pending) = handshake
+        .accept_challenge(challenge, replay_guard)
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Runtime proof rejected or replayed",
+            )
+        })?;
+    write_handshake_frame(
+        stream,
+        &finish.encode().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "cannot encode Supervisor Finish",
+            )
+        })?,
+    )?;
+
+    let confirm_frame = read_handshake_frame(stream)?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Runtime Confirm"))?;
+    let confirm = HandshakeConfirm::decode(&confirm_frame)
+        .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "invalid Runtime Confirm"))?;
+    let (session_key, verified_session) = pending.accept_confirm(confirm).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Runtime Confirm MAC rejected",
+        )
+    })?;
+    if verified_session.context() != &expected_context || session_key.context() != &expected_context
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "handshake context mismatch",
+        ));
+    }
+    drop(session_key);
+    Ok(verified_session)
+}
+
 /// Perform the mutual handshake and then process exactly one control frame.
 /// The stream must already be OS-peer-authenticated and protected by an
 /// absolute I/O deadline. ReplayGuard must be shared by all endpoint workers
@@ -83,6 +162,31 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "handshake timeout is zero",
+        ));
+    }
+    serve_authenticated_control_stream_until(
+        stream,
+        client,
+        credentials,
+        replay_guard,
+        Instant::now() + timeout,
+    )
+}
+
+/// Same handshake path with a caller-owned absolute deadline. This allows
+/// platform transports to include accept/queue/OS-peer authentication time in
+/// the exact same budget as handshake, key registration and control admission.
+pub fn serve_authenticated_control_stream_until<S: Read + Write>(
+    stream: &mut S,
+    client: &StationRuntimeControlClient,
+    credentials: &dyn StationControlCredentialProvider,
+    replay_guard: &Arc<Mutex<SessionReplayGuard>>,
+    deadline: Instant,
+) -> io::Result<()> {
+    if deadline <= Instant::now() {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Station Control deadline expired",
         ));
     }
 
@@ -150,22 +254,23 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
             })?
     };
 
-    // Confirm is sent only after the Supervisor proof and replay check pass.
-    // The server does not read a lifecycle frame until the owner queue has
-    // installed the matching key and immutable context.
-    write_handshake_frame(
-        stream,
-        &confirm.encode().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, "cannot encode Runtime Confirm")
-        })?,
-    )?;
+    // Install the session in the single Runtime owner before confirming it
+    // to the Supervisor. If registration fails, the peer never receives a
+    // successful Confirm and no control frame can be admitted.
     let expected_context = session_key.context().clone();
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Station Control deadline expired before session registration",
+        ));
+    }
     client
         .register_session_key(
             session_key,
             expected_context,
             credential.capability_digest,
-            timeout,
+            remaining,
         )
         .map_err(|_| {
             io::Error::new(
@@ -173,6 +278,12 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
                 "Station Runtime refused session registration",
             )
         })?;
+    write_handshake_frame(
+        stream,
+        &confirm.encode().map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "cannot encode Runtime Confirm")
+        })?,
+    )?;
 
     let Some(control_frame) = read_control_stream_frame(stream)? else {
         return Ok(());
@@ -185,7 +296,14 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
             "control frame session does not match authenticated handshake",
         ));
     }
-    let (_, reply) = client.submit_frame(control_frame, timeout).map_err(|_| {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Station Control deadline expired before control admission",
+        ));
+    }
+    let (_, reply) = client.submit_frame(control_frame, remaining).map_err(|_| {
         io::Error::new(
             io::ErrorKind::PermissionDenied,
             "Station Runtime rejected control frame",
@@ -240,4 +358,143 @@ fn write_handshake_frame<W: Write>(writer: &mut W, frame: &[u8]) -> io::Result<(
     }
     write_control_stream_frame(writer, frame)?;
     writer.flush()
+}
+
+#[cfg(all(test, unix))]
+mod supervisor_client_tests {
+    use super::*;
+    use std::net::Shutdown;
+    use std::os::unix::net::UnixStream;
+    use std::thread;
+
+    fn context() -> SessionContext {
+        SessionContext {
+            station_id: "station-handshake-test".into(),
+            worker_id: "worker-handshake-test".into(),
+            driver_instance_id: "driver-handshake-test".into(),
+            artifact_id: "artifact-handshake-test".into(),
+            generation: 19,
+            epoch: 0x1_0000_0007,
+            session_id: "session-handshake-test-7".into(),
+            control_revision: 23,
+            protocol_version: 1,
+        }
+    }
+
+    #[test]
+    fn supervisor_client_completes_mutual_handshake_over_authenticated_stream() {
+        let (mut supervisor_stream, mut runtime_stream) = UnixStream::pair().unwrap();
+        let runtime_context = context();
+        let runtime_thread = thread::spawn(move || -> io::Result<()> {
+            let hello_frame = read_handshake_frame(&mut runtime_stream)?
+                .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Hello"))?;
+            let hello = HandshakeHello::decode(&hello_frame)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Hello"))?;
+            let (runtime, challenge) =
+                RuntimeHandshake::accept_hello(hello, &runtime_context, vec![0x5a; 32]).map_err(
+                    |_| io::Error::new(io::ErrorKind::PermissionDenied, "Hello rejected"),
+                )?;
+            write_handshake_frame(
+                &mut runtime_stream,
+                &challenge
+                    .encode()
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Challenge"))?,
+            )?;
+
+            let finish_frame = read_handshake_frame(&mut runtime_stream)?
+                .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Finish"))?;
+            let finish = HandshakeFinish::decode(&finish_frame)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Finish"))?;
+            let mut replay = SessionReplayGuard::new(16)
+                .map_err(|_| io::Error::new(io::ErrorKind::Other, "replay guard"))?;
+            let (confirm, _runtime_key) = runtime
+                .accept_finish(finish, &mut replay)
+                .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Finish rejected"))?;
+            write_handshake_frame(
+                &mut runtime_stream,
+                &confirm
+                    .encode()
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Confirm"))?,
+            )?;
+            Ok(())
+        });
+
+        let mut replay = SessionReplayGuard::new(16).unwrap();
+        let verified = perform_supervisor_handshake(
+            &mut supervisor_stream,
+            "station-control-key",
+            vec![0x5a; 32],
+            context(),
+            &mut replay,
+        )
+        .unwrap();
+        assert_eq!(verified.context(), &context());
+        assert_eq!(verified.key_id(), "station-control-key");
+        supervisor_stream.shutdown(Shutdown::Both).unwrap();
+        runtime_thread.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn supervisor_client_rejects_runtime_proof_tampering() {
+        let (mut supervisor_stream, mut runtime_stream) = UnixStream::pair().unwrap();
+        let runtime_context = context();
+        let runtime_thread = thread::spawn(move || -> io::Result<()> {
+            let hello_frame = read_handshake_frame(&mut runtime_stream)?
+                .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Hello"))?;
+            let hello = HandshakeHello::decode(&hello_frame)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Hello"))?;
+            let (_runtime, mut challenge) =
+                RuntimeHandshake::accept_hello(hello, &runtime_context, vec![0x5a; 32]).map_err(
+                    |_| io::Error::new(io::ErrorKind::PermissionDenied, "Hello rejected"),
+                )?;
+            challenge.runtime_proof[0] ^= 0x80;
+            write_handshake_frame(
+                &mut runtime_stream,
+                &challenge
+                    .encode()
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Challenge"))?,
+            )?;
+            Ok(())
+        });
+
+        let mut replay = SessionReplayGuard::new(16).unwrap();
+        let result = perform_supervisor_handshake(
+            &mut supervisor_stream,
+            "station-control-key",
+            vec![0x5a; 32],
+            context(),
+            &mut replay,
+        );
+        assert!(result.is_err());
+        supervisor_stream.shutdown(Shutdown::Both).unwrap();
+        runtime_thread.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn supervisor_client_rejects_runtime_context_mismatch() {
+        let (mut supervisor_stream, mut runtime_stream) = UnixStream::pair().unwrap();
+        let mut wrong_context = context();
+        wrong_context.epoch += 1;
+        let runtime_thread = thread::spawn(move || -> io::Result<()> {
+            let hello_frame = read_handshake_frame(&mut runtime_stream)?
+                .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Hello"))?;
+            let hello = HandshakeHello::decode(&hello_frame)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Hello"))?;
+            RuntimeHandshake::accept_hello(hello, &wrong_context, vec![0x5a; 32])
+                .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "context mismatch"))?;
+            Ok(())
+        });
+
+        let mut replay = SessionReplayGuard::new(16).unwrap();
+        let result = perform_supervisor_handshake(
+            &mut supervisor_stream,
+            "station-control-key",
+            vec![0x5a; 32],
+            context(),
+            &mut replay,
+        );
+        assert!(result.is_err());
+        supervisor_stream.shutdown(Shutdown::Both).unwrap();
+        assert!(runtime_thread.join().unwrap().is_err());
+    }
 }

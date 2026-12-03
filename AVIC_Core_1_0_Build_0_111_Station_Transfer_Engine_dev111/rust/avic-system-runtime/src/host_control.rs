@@ -652,6 +652,11 @@ impl StagedStartDriverInstance {
         self.runtime_epoch
     }
 
+    #[cfg(test)]
+    pub(crate) fn staged_start_phase_for_test(&self) -> String {
+        format!("{:?}", self.phase)
+    }
+
     pub(crate) fn begin(
         supervisor: &mut crate::WorkerSupervisor,
         table: &mut HostInstanceTable,
@@ -3428,10 +3433,25 @@ pub(crate) mod provisioning_fault_injection_tests {
             &dependencies,
             &mut ledger,
         );
-        assert!(matches!(
-            result,
-            Err("driver_instance_deferred_spawn_failed")
-        ));
+        if result.as_ref().err().copied() != Some("driver_instance_deferred_spawn_failed") {
+            let record_summary = table.get(INSTALL, PROJECT, STATION, INSTANCE).map(|r| {
+                format!(
+                    "state={:?}, manifest_id={:?}, artifact_gen={}",
+                    r.state,
+                    r.provisioned_manifest
+                        .as_ref()
+                        .map(|m| m.manifest_id.as_str()),
+                    r.prepared.artifact_generation,
+                )
+            });
+            panic!(
+                "unexpected deferred spawn result={:?}; worker_count={}; lifecycle={:?}; \
+                 record={record_summary:?}",
+                result.err(),
+                supervisor.worker_count(),
+                supervisor.lifecycle_state(&worker_id()),
+            );
+        }
         assert_eq!(supervisor.worker_count(), 0);
         let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
         assert_eq!(record.state, HostInstanceState::Prepared);
@@ -4112,7 +4132,6 @@ pub(crate) mod provisioning_fault_injection_tests {
         actual_prepared.spec.executable = worker_path;
         actual_prepared.spec.expected_executable_sha256 = worker_sha256.clone();
         actual_prepared.spec.expected_identity.executable_sha256 = worker_sha256;
-        actual_prepared.spec.expected_identity.driver_id = "test-native-worker".into();
         actual_prepared.spec.expected_identity.package_version = "test-fixture-1.0".into();
         actual_prepared.spec.expected_identity.ipc_contract_version = "1.0".into();
         actual_prepared.spec.expected_identity.capabilities =
@@ -4272,7 +4291,6 @@ pub(crate) mod provisioning_fault_injection_tests {
             actual_prepared.spec.executable = worker_path;
             actual_prepared.spec.expected_executable_sha256 = worker_sha256.clone();
             actual_prepared.spec.expected_identity.executable_sha256 = worker_sha256;
-            actual_prepared.spec.expected_identity.driver_id = "test-native-worker".into();
             actual_prepared.spec.expected_identity.package_version = "test-fixture-1.0".into();
             actual_prepared.spec.expected_identity.ipc_contract_version = "1.0".into();
             actual_prepared.spec.expected_identity.capabilities =
@@ -4395,10 +4413,17 @@ pub(crate) mod provisioning_fault_injection_tests {
                 {
                     break response;
                 }
-                assert!(
-                    Instant::now() < deadline,
-                    "real Worker did not reach endpoint activation"
-                );
+                if Instant::now() >= deadline {
+                    let worker_status = supervisor.status(&worker_id());
+                    let lifecycle_state = supervisor.lifecycle_state(&worker_id());
+                    panic!(
+                        "real Worker did not reach endpoint activation; \
+                         worker_status={worker_status:?}; \
+                         lifecycle_state={lifecycle_state:?}; \
+                         staged_start_phase={:?}",
+                        transaction.phase
+                    );
+                }
                 std::thread::sleep(Duration::from_millis(10));
             };
             let response: Value = serde_json::from_slice(&response).unwrap();
@@ -4510,7 +4535,6 @@ pub(crate) mod provisioning_fault_injection_tests {
             actual_prepared.spec.executable = worker_path;
             actual_prepared.spec.expected_executable_sha256 = worker_sha256.clone();
             actual_prepared.spec.expected_identity.executable_sha256 = worker_sha256;
-            actual_prepared.spec.expected_identity.driver_id = "test-native-worker".into();
             actual_prepared.spec.expected_identity.package_version = "test-fixture-1.0".into();
             actual_prepared.spec.expected_identity.ipc_contract_version = "1.0".into();
             actual_prepared.spec.expected_identity.capabilities =
@@ -4633,10 +4657,17 @@ pub(crate) mod provisioning_fault_injection_tests {
                 {
                     break response;
                 }
-                assert!(
-                    Instant::now() < deadline,
-                    "real Worker did not reach Named Pipe activation"
-                );
+                if Instant::now() >= deadline {
+                    let worker_status = supervisor.status(&worker_id());
+                    let lifecycle_state = supervisor.lifecycle_state(&worker_id());
+                    panic!(
+                        "real Worker did not reach Named Pipe activation; \
+                         worker_status={worker_status:?}; \
+                         lifecycle_state={lifecycle_state:?}; \
+                         staged_start_phase={:?}",
+                        transaction.phase
+                    );
+                }
                 std::thread::sleep(Duration::from_millis(10));
             };
             let response: Value = serde_json::from_slice(&response).unwrap();
