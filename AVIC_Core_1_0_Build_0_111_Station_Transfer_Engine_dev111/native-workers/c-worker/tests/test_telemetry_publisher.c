@@ -79,6 +79,18 @@ static void test_binding_validation(void)
     json_decref(config);
 
     config = load_valid();
+    json_t *dp = json_object_get(config, "data_plane");
+    assert(json_object_set_new(dp, "runtime_generation", json_integer(100)) == 0);
+    assert_rejected(config);
+    json_decref(config);
+
+    config = load_valid();
+    dp = json_object_get(config, "data_plane");
+    assert(json_object_set_new(dp, "session_id", json_string("")) == 0);
+    assert_rejected(config);
+    json_decref(config);
+
+    config = load_valid();
     json_t *bindings = json_object_get(config, "point_bindings");
     json_t *duplicate = json_deep_copy(json_array_get(bindings, 0));
     assert(duplicate != NULL);
