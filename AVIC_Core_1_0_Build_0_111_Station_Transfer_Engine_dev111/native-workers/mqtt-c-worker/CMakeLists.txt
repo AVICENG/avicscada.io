@@ -4,6 +4,10 @@ project(avic_mqtt_paho_c_worker VERSION 0.1.0 LANGUAGES C)
 include(FetchContent)
 include(CTest)
 
+# Reuse the single shared C framing and OS-authenticated transport SDK.
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1
+  ${CMAKE_CURRENT_BINARY_DIR}/worker-data-plane-v1)
+
 # Jansson 2.14.1 uses the legacy cmake_minimum_required(VERSION 2.8).
 # CMake 4.x removed that compatibility level; keep the dependency buildable
 # without modifying upstream source.
@@ -38,8 +42,20 @@ if(NOT WIN32)
   find_library(UUID_LIBRARY NAMES uuid REQUIRED)
 endif()
 
-add_executable(avic-mqtt-paho-c-worker src/main.c src/mqtt_config.c src/mqtt_payload.c)
-target_link_libraries(avic-mqtt-paho-c-worker PRIVATE paho-mqtt3a-static jansson OpenSSL::SSL OpenSSL::Crypto)
+add_executable(avic-mqtt-paho-c-worker
+  src/main.c src/mqtt_config.c src/mqtt_payload.c src/mqtt_telemetry_publisher.c)
+target_include_directories(avic-mqtt-paho-c-worker PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1/transport")
+target_link_libraries(avic-mqtt-paho-c-worker PRIVATE
+  paho-mqtt3a-static jansson OpenSSL::SSL OpenSSL::Crypto
+  avic_worker_data_v1 avic_worker_retry)
+if(WIN32)
+  target_link_libraries(avic-mqtt-paho-c-worker PRIVATE avic_worker_named_pipe_client)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_libraries(avic-mqtt-paho-c-worker PRIVATE avic_worker_uds_client)
+else()
+  message(FATAL_ERROR "MQTT Worker Data Plane v1 supports Linux and Windows only")
+endif()
 target_include_directories(avic-mqtt-paho-c-worker PRIVATE
   "${jansson_BINARY_DIR}/include"
   "${jansson_SOURCE_DIR}/src")
@@ -81,6 +97,23 @@ if(BUILD_TESTING)
     target_compile_options(avic-mqtt-payload-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
   endif()
   add_test(NAME avic_mqtt_payload_tests COMMAND avic-mqtt-payload-tests)
+
+  add_executable(avic-mqtt-telemetry-publisher-tests
+    tests/mqtt_telemetry_publisher_tests.c
+    src/mqtt_telemetry_publisher.c)
+  target_include_directories(avic-mqtt-telemetry-publisher-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1/transport")
+  target_link_libraries(avic-mqtt-telemetry-publisher-tests PRIVATE
+    jansson avic_worker_data_v1 avic_worker_retry)
+  if(WIN32)
+    target_link_libraries(avic-mqtt-telemetry-publisher-tests PRIVATE avic_worker_named_pipe_client)
+    target_compile_options(avic-mqtt-telemetry-publisher-tests PRIVATE /W4 /WX)
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(avic-mqtt-telemetry-publisher-tests PRIVATE avic_worker_uds_client)
+    target_compile_options(avic-mqtt-telemetry-publisher-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME avic_mqtt_telemetry_publisher_tests COMMAND avic-mqtt-telemetry-publisher-tests)
 
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_test(
