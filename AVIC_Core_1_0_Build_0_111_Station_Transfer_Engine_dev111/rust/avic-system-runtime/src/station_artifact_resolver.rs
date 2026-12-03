@@ -145,10 +145,11 @@ fn unix_validate_directory_fd(
     require_service_owner: bool,
 ) -> Result<(), ArtifactResolveError> {
     let mut stat = unsafe { std::mem::zeroed::<libc::stat>() };
-    if unsafe { libc::fstat(fd, &mut stat) } != 0
-        || (stat.st_mode & libc::S_IFMT) != libc::S_IFDIR
+    if unsafe { libc::fstat(fd, &mut stat) } != 0 || (stat.st_mode & libc::S_IFMT) != libc::S_IFDIR
     {
-        return Err(ArtifactResolveError::InvalidTrustConfig("trust_directory_metadata_invalid"));
+        return Err(ArtifactResolveError::InvalidTrustConfig(
+            "trust_directory_metadata_invalid",
+        ));
     }
     let euid = unsafe { libc::geteuid() };
     // Every opened directory, including ancestors of the configured root,
@@ -158,7 +159,9 @@ fn unix_validate_directory_fd(
         || (require_service_owner && stat.st_uid != euid)
         || (!require_service_owner && stat.st_uid != euid && stat.st_uid != 0)
     {
-        return Err(ArtifactResolveError::InvalidTrustConfig("trust_directory_owner_invalid"));
+        return Err(ArtifactResolveError::InvalidTrustConfig(
+            "trust_directory_owner_invalid",
+        ));
     }
     Ok(())
 }
@@ -181,7 +184,9 @@ fn unix_open_dir_at(
         )
     };
     if fd < 0 {
-        return Err(ArtifactResolveError::InvalidTrustConfig("trust_directory_open_failed"));
+        return Err(ArtifactResolveError::InvalidTrustConfig(
+            "trust_directory_open_failed",
+        ));
     }
     let owned = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
     unix_validate_directory_fd(owned.as_raw_fd(), require_service_owner)?;
@@ -189,13 +194,13 @@ fn unix_open_dir_at(
 }
 
 #[cfg(unix)]
-fn unix_secure_open_trust_root(
-    path: &Path,
-) -> Result<std::os::fd::OwnedFd, ArtifactResolveError> {
+fn unix_secure_open_trust_root(path: &Path) -> Result<std::os::fd::OwnedFd, ArtifactResolveError> {
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::path::Component;
     if !path.is_absolute() {
-        return Err(ArtifactResolveError::InvalidTrustConfig("trust_root_must_be_absolute"));
+        return Err(ArtifactResolveError::InvalidTrustConfig(
+            "trust_root_must_be_absolute",
+        ));
     }
     let root_name = std::ffi::CString::new("/").expect("static path");
     let root_fd = unsafe {
@@ -205,25 +210,37 @@ fn unix_secure_open_trust_root(
         )
     };
     if root_fd < 0 {
-        return Err(ArtifactResolveError::InvalidTrustConfig("trust_root_unavailable"));
+        return Err(ArtifactResolveError::InvalidTrustConfig(
+            "trust_root_unavailable",
+        ));
     }
     let mut current = unsafe { std::os::fd::OwnedFd::from_raw_fd(root_fd) };
     unix_validate_directory_fd(current.as_raw_fd(), false)?;
     let components = path.components().collect::<Vec<_>>();
-    let normal_count = components.iter().filter(|part| matches!(part, Component::Normal(_))).count();
+    let normal_count = components
+        .iter()
+        .filter(|part| matches!(part, Component::Normal(_)))
+        .count();
     let mut seen_normal = 0usize;
     for component in components {
         match component {
             Component::RootDir => {}
             Component::Normal(segment) => {
                 seen_normal += 1;
-                current = unix_open_dir_at(current.as_raw_fd(), segment, seen_normal == normal_count)?;
+                current =
+                    unix_open_dir_at(current.as_raw_fd(), segment, seen_normal == normal_count)?;
             }
-            _ => return Err(ArtifactResolveError::InvalidTrustConfig("trust_root_path_component_invalid")),
+            _ => {
+                return Err(ArtifactResolveError::InvalidTrustConfig(
+                    "trust_root_path_component_invalid",
+                ))
+            }
         }
     }
     if normal_count == 0 {
-        return Err(ArtifactResolveError::InvalidTrustConfig("trust_root_is_filesystem_root"));
+        return Err(ArtifactResolveError::InvalidTrustConfig(
+            "trust_root_is_filesystem_root",
+        ));
     }
     Ok(current)
 }
@@ -246,7 +263,9 @@ fn unix_read_file_at(
         )
     };
     if fd < 0 {
-        return Err(ArtifactResolveError::InvalidTrustConfig("station_artifact_file_open_failed"));
+        return Err(ArtifactResolveError::InvalidTrustConfig(
+            "station_artifact_file_open_failed",
+        ));
     }
     let owned = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
     let mut before = unsafe { std::mem::zeroed::<libc::stat>() };
@@ -257,13 +276,17 @@ fn unix_read_file_at(
         || before.st_size < 0
         || before.st_size as u128 > max_bytes as u128
     {
-        return Err(ArtifactResolveError::InvalidTrustConfig("station_artifact_file_metadata_invalid"));
+        return Err(ArtifactResolveError::InvalidTrustConfig(
+            "station_artifact_file_metadata_invalid",
+        ));
     }
     let mut file = std::fs::File::from(owned);
     let mut bytes = Vec::with_capacity((before.st_size as usize).min(max_bytes));
     std::io::Read::take(&mut file, max_bytes as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| ArtifactResolveError::InvalidTrustConfig("station_artifact_file_read_failed"))?;
+        .map_err(|_| {
+            ArtifactResolveError::InvalidTrustConfig("station_artifact_file_read_failed")
+        })?;
     if bytes.len() > max_bytes || bytes.len() as u64 != before.st_size as u64 {
         return Err(ArtifactResolveError::ManifestTooLarge);
     }
@@ -275,7 +298,9 @@ fn unix_read_file_at(
         || after.st_mtime != before.st_mtime
         || after.st_ctime != before.st_ctime
     {
-        return Err(ArtifactResolveError::InvalidTrustConfig("station_artifact_file_changed_during_read"));
+        return Err(ArtifactResolveError::InvalidTrustConfig(
+            "station_artifact_file_changed_during_read",
+        ));
     }
     Ok(bytes)
 }
@@ -446,12 +471,7 @@ mod windows_trust_io {
         fn IsValidSid(sid: Sid) -> i32;
         fn GetLengthSid(sid: Sid) -> u32;
         fn EqualSid(left: Sid, right: Sid) -> i32;
-        fn CreateWellKnownSid(
-            sid_type: u32,
-            domain_sid: Sid,
-            sid: Sid,
-            sid_size: *mut u32,
-        ) -> i32;
+        fn CreateWellKnownSid(sid_type: u32, domain_sid: Sid, sid: Sid, sid_size: *mut u32) -> i32;
         fn GetSecurityInfo(
             handle: Handle,
             object_type: u32,
@@ -471,12 +491,7 @@ mod windows_trust_io {
         fn GetAce(acl: AclPtr, ace_index: u32, ace: *mut *mut c_void) -> i32;
         fn MapGenericMask(access_mask: *mut u32, mapping: *const GenericMapping);
         fn InitializeAcl(acl: AclPtr, acl_length: u32, acl_revision: u32) -> i32;
-        fn AddAccessAllowedAce(
-            acl: AclPtr,
-            acl_revision: u32,
-            access_mask: u32,
-            sid: Sid,
-        ) -> i32;
+        fn AddAccessAllowedAce(acl: AclPtr, acl_revision: u32, access_mask: u32, sid: Sid) -> i32;
     }
 
     pub(super) struct OwnedNtHandle(Handle);
@@ -499,7 +514,9 @@ mod windows_trust_io {
     impl Drop for OwnedNtHandle {
         fn drop(&mut self) {
             if !self.0.is_null() && self.0 as isize != -1 {
-                unsafe { let _ = CloseHandle(self.0); }
+                unsafe {
+                    let _ = CloseHandle(self.0);
+                }
             }
         }
     }
@@ -509,7 +526,9 @@ mod windows_trust_io {
     impl Drop for OwnedWin32Handle {
         fn drop(&mut self) {
             if !self.0.is_null() && self.0 as isize != -1 {
-                unsafe { let _ = CloseHandle(self.0); }
+                unsafe {
+                    let _ = CloseHandle(self.0);
+                }
             }
         }
     }
@@ -519,7 +538,9 @@ mod windows_trust_io {
     impl Drop for OwnedSecurityDescriptor {
         fn drop(&mut self) {
             if !self.0.is_null() {
-                unsafe { let _ = LocalFree(self.0); }
+                unsafe {
+                    let _ = LocalFree(self.0);
+                }
             }
         }
     }
@@ -578,13 +599,14 @@ mod windows_trust_io {
                 "windows_sid_sub_authority_count_invalid",
             ));
         }
-        let required = MIN_SID_HEADER_BYTES
-            .checked_add(count.checked_mul(4).ok_or(
-                ArtifactResolveError::InvalidTrustConfig("windows_sid_length_overflow"),
-            )?)
-            .ok_or(ArtifactResolveError::InvalidTrustConfig(
-                "windows_sid_length_overflow",
-            ))?;
+        let required =
+            MIN_SID_HEADER_BYTES
+                .checked_add(count.checked_mul(4).ok_or(
+                    ArtifactResolveError::InvalidTrustConfig("windows_sid_length_overflow"),
+                )?)
+                .ok_or(ArtifactResolveError::InvalidTrustConfig(
+                    "windows_sid_length_overflow",
+                ))?;
         if required > bytes.len() {
             return Err(ArtifactResolveError::InvalidTrustConfig(
                 "windows_sid_truncated",
@@ -605,13 +627,7 @@ mod windows_trust_io {
         let token = OwnedWin32Handle(token);
         let mut needed = 0u32;
         unsafe {
-            let _ = GetTokenInformation(
-                token.0,
-                TOKEN_USER_CLASS,
-                ptr::null_mut(),
-                0,
-                &mut needed,
-            );
+            let _ = GetTokenInformation(token.0, TOKEN_USER_CLASS, ptr::null_mut(), 0, &mut needed);
         }
         let minimum = std::mem::size_of::<TokenUser>() + MIN_SID_HEADER_BYTES;
         if (needed as usize) < minimum || needed > 4096 {
@@ -701,9 +717,7 @@ mod windows_trust_io {
         buffer.byte_len = size as usize;
         let bytes = unsafe { std::slice::from_raw_parts(buffer.as_ptr(), buffer.byte_len) };
         let expected = validate_sid_bytes(bytes)?;
-        if expected != buffer.byte_len
-            || unsafe { IsValidSid(buffer.as_mut_ptr().cast()) } == 0
-        {
+        if expected != buffer.byte_len || unsafe { IsValidSid(buffer.as_mut_ptr().cast()) } == 0 {
             return Err(ArtifactResolveError::InvalidTrustConfig(
                 "windows_well_known_sid_invalid",
             ));
@@ -720,9 +734,8 @@ mod windows_trust_io {
         // GetSecurityInfo returns owner inside its allocated descriptor. Read
         // the fixed SID header first, bound the complete sub-authority extent,
         // and only then call the native SID routines.
-        let header = unsafe {
-            std::slice::from_raw_parts(owner.cast::<u8>(), MIN_SID_HEADER_BYTES)
-        };
+        let header =
+            unsafe { std::slice::from_raw_parts(owner.cast::<u8>(), MIN_SID_HEADER_BYTES) };
         let count = header[1] as usize;
         if header[0] != SID_REVISION || count > MAX_SID_SUB_AUTHORITIES {
             return Err(ArtifactResolveError::InvalidTrustConfig(
@@ -758,7 +771,9 @@ mod windows_trust_io {
 
     fn map_file_rights(mask: u32) -> u32 {
         let mut mapped = mask;
-        unsafe { MapGenericMask(&mut mapped, &FILE_GENERIC_MAPPING); }
+        unsafe {
+            MapGenericMask(&mut mapped, &FILE_GENERIC_MAPPING);
+        }
         mapped
     }
 
@@ -849,9 +864,11 @@ mod windows_trust_io {
                 ));
             }
             let ace_addr = raw_ace as usize;
-            let header_end = ace_addr.checked_add(std::mem::size_of::<AceHeader>()).ok_or(
-                ArtifactResolveError::InvalidTrustConfig("windows_ace_bounds_overflow"),
-            )?;
+            let header_end = ace_addr
+                .checked_add(std::mem::size_of::<AceHeader>())
+                .ok_or(ArtifactResolveError::InvalidTrustConfig(
+                    "windows_ace_bounds_overflow",
+                ))?;
             if ace_addr < acl_base + ACL_HEADER_BYTES || header_end > acl_end {
                 return Err(ArtifactResolveError::InvalidTrustConfig(
                     "windows_ace_header_out_of_bounds",
@@ -859,9 +876,12 @@ mod windows_trust_io {
             }
             let header = unsafe { ptr::read_unaligned(raw_ace.cast::<AceHeader>()) };
             let ace_size = header.ace_size as usize;
-            let ace_end = ace_addr.checked_add(ace_size).ok_or(
-                ArtifactResolveError::InvalidTrustConfig("windows_ace_bounds_overflow"),
-            )?;
+            let ace_end =
+                ace_addr
+                    .checked_add(ace_size)
+                    .ok_or(ArtifactResolveError::InvalidTrustConfig(
+                        "windows_ace_bounds_overflow",
+                    ))?;
             if ace_end > acl_end {
                 return Err(ArtifactResolveError::InvalidTrustConfig(
                     "windows_ace_out_of_bounds",
@@ -877,9 +897,8 @@ mod windows_trust_io {
             let mask = unsafe { ptr::read_unaligned((raw_ace as *const u8).add(4).cast::<u32>()) };
             let sid_ptr = unsafe { (raw_ace as *mut u8).add(ACE_SID_OFFSET).cast::<c_void>() };
             let sid_available = ace_size - ACE_SID_OFFSET;
-            let sid_header = unsafe {
-                std::slice::from_raw_parts(sid_ptr.cast::<u8>(), sid_available)
-            };
+            let sid_header =
+                unsafe { std::slice::from_raw_parts(sid_ptr.cast::<u8>(), sid_available) };
             let sid_len = validate_sid_bytes(sid_header)?;
             if unsafe { IsValidSid(sid_ptr) } == 0
                 || unsafe { GetLengthSid(sid_ptr) } as usize != sid_len
@@ -889,8 +908,8 @@ mod windows_trust_io {
                 ));
             }
             if header.ace_type == ACCESS_ALLOWED_ACE_TYPE {
-                let broad = sid_equal_bounded(sid_ptr, users_sid)
-                    || sid_equal_bounded(sid_ptr, world_sid);
+                let broad =
+                    sid_equal_bounded(sid_ptr, users_sid) || sid_equal_bounded(sid_ptr, world_sid);
                 if is_forbidden_broad_principal(mask, broad) {
                     return Err(ArtifactResolveError::InvalidTrustConfig(
                         "windows_acl_broad_principal_write_access",
@@ -959,22 +978,24 @@ mod windows_trust_io {
         #[test]
         fn rejects_noncanonical_deny_after_allow() {
             let mut rank = None;
-            validate_ace_bounds_and_order(ACCESS_ALLOWED_ACE_TYPE, 0, 16, 16, &mut rank)
-                .unwrap();
-            assert!(validate_ace_bounds_and_order(
-                ACCESS_DENIED_ACE_TYPE, 0, 16, 16, &mut rank
-            ).is_err());
+            validate_ace_bounds_and_order(ACCESS_ALLOWED_ACE_TYPE, 0, 16, 16, &mut rank).unwrap();
+            assert!(
+                validate_ace_bounds_and_order(ACCESS_DENIED_ACE_TYPE, 0, 16, 16, &mut rank)
+                    .is_err()
+            );
         }
 
         #[test]
         fn rejects_truncated_ace_size() {
             let mut rank = None;
-            assert!(validate_ace_bounds_and_order(
-                ACCESS_ALLOWED_ACE_TYPE, 0, 12, 12, &mut rank
-            ).is_err());
-            assert!(validate_ace_bounds_and_order(
-                ACCESS_ALLOWED_ACE_TYPE, 0, 16, 12, &mut rank
-            ).is_err());
+            assert!(
+                validate_ace_bounds_and_order(ACCESS_ALLOWED_ACE_TYPE, 0, 12, 12, &mut rank)
+                    .is_err()
+            );
+            assert!(
+                validate_ace_bounds_and_order(ACCESS_ALLOWED_ACE_TYPE, 0, 16, 12, &mut rank)
+                    .is_err()
+            );
         }
 
         #[test]
@@ -1042,7 +1063,6 @@ fn validate_trust_root_metadata(_path: &Path) -> Result<(), ArtifactResolveError
     ))
 }
 
-
 #[cfg(not(any(unix, windows)))]
 fn validate_trust_root_metadata(_path: &Path) -> Result<(), ArtifactResolveError> {
     Err(ArtifactResolveError::InvalidTrustConfig(
@@ -1059,9 +1079,9 @@ fn object_with_exact_keys<'a>(
         .as_object()
         .ok_or(ArtifactResolveError::ManifestParseFailed)?;
     if required.iter().any(|key| !object.contains_key(*key))
-        || object.keys().any(|key| {
-            !required.contains(&key.as_str()) && !optional.contains(&key.as_str())
-        })
+        || object
+            .keys()
+            .any(|key| !required.contains(&key.as_str()) && !optional.contains(&key.as_str()))
     {
         return Err(ArtifactResolveError::ManifestParseFailed);
     }
@@ -1078,10 +1098,7 @@ fn required_string<'a>(
         .ok_or(ArtifactResolveError::ManifestParseFailed)
 }
 
-fn required_u64(
-    object: &Map<String, Value>,
-    key: &str,
-) -> Result<u64, ArtifactResolveError> {
+fn required_u64(object: &Map<String, Value>, key: &str) -> Result<u64, ArtifactResolveError> {
     object
         .get(key)
         .and_then(Value::as_u64)
@@ -1089,9 +1106,7 @@ fn required_u64(
 }
 
 fn validate_point_id(point_id: &str) -> Result<(), ArtifactResolveError> {
-    if point_id.trim().is_empty()
-        || point_id.len() > 128
-        || point_id.chars().any(char::is_control)
+    if point_id.trim().is_empty() || point_id.len() > 128 || point_id.chars().any(char::is_control)
     {
         return Err(ArtifactResolveError::InvalidPointBindings(
             "invalid_manifest_point_id",
@@ -1103,11 +1118,8 @@ fn validate_point_id(point_id: &str) -> Result<(), ArtifactResolveError> {
 fn parse_modbus_binding(
     value: &Value,
 ) -> Result<(String, Value, (u64, u64, u64)), ArtifactResolveError> {
-    let object = object_with_exact_keys(
-        value,
-        &["unit_id", "function", "address", "point_id"],
-        &[],
-    )?;
+    let object =
+        object_with_exact_keys(value, &["unit_id", "function", "address", "point_id"], &[])?;
     let unit_id = required_u64(object, "unit_id")?;
     let function = required_u64(object, "function")?;
     let address = required_u64(object, "address")?;
@@ -1164,10 +1176,7 @@ fn parse_bacnet_binding(
     // uniqueness key uses UINT32_MAX, matching the C publisher and Registry.
     let mut normalized = serde_json::Map::new();
     normalized.insert("object_type".into(), serde_json::json!(object_type));
-    normalized.insert(
-        "object_instance".into(),
-        serde_json::json!(object_instance),
-    );
+    normalized.insert("object_instance".into(), serde_json::json!(object_instance));
     normalized.insert("property_id".into(), serde_json::json!(property_id));
     if object.contains_key("array_index") {
         normalized.insert("array_index".into(), serde_json::json!(array_index));
@@ -1196,8 +1205,8 @@ pub fn parse_and_validate_station_manifest_v1(
         .validate()
         .map_err(|_| ArtifactResolveError::ScopeMismatch)?;
 
-    let value: Value = serde_json::from_slice(raw_bytes)
-        .map_err(|_| ArtifactResolveError::ManifestParseFailed)?;
+    let value: Value =
+        serde_json::from_slice(raw_bytes).map_err(|_| ArtifactResolveError::ManifestParseFailed)?;
     let root = object_with_exact_keys(
         &value,
         &[
@@ -1239,7 +1248,8 @@ pub fn parse_and_validate_station_manifest_v1(
 
     let artifact_generation = required_u64(root, "artifact_generation")?;
     if artifact_generation == 0
-        || (expected_artifact_generation != 0 && artifact_generation != expected_artifact_generation)
+        || (expected_artifact_generation != 0
+            && artifact_generation != expected_artifact_generation)
     {
         return Err(ArtifactResolveError::GenerationMismatch);
     }
@@ -1396,7 +1406,8 @@ mod tests {
                 &scope(),
                 "bacnet-profile-v1",
                 12,
-            ).unwrap_err(),
+            )
+            .unwrap_err(),
             ArtifactResolveError::ManifestParseFailed
         );
 
@@ -1411,7 +1422,8 @@ mod tests {
                 &scope(),
                 "bacnet-profile-v1",
                 12,
-            ).unwrap_err(),
+            )
+            .unwrap_err(),
             ArtifactResolveError::UnsupportedSchemaVersion
         );
     }
@@ -1430,7 +1442,8 @@ mod tests {
                 &wrong_scope,
                 "bacnet-profile-v1",
                 12,
-            ).unwrap_err(),
+            )
+            .unwrap_err(),
             ArtifactResolveError::ScopeMismatch
         );
         assert_eq!(
@@ -1439,7 +1452,8 @@ mod tests {
                 &scope(),
                 "bacnet-profile-v1",
                 13,
-            ).unwrap_err(),
+            )
+            .unwrap_err(),
             ArtifactResolveError::GenerationMismatch
         );
     }
@@ -1459,7 +1473,8 @@ mod tests {
                 &scope(),
                 "bacnet-profile-v1",
                 12,
-            ).unwrap_err(),
+            )
+            .unwrap_err(),
             ArtifactResolveError::DuplicatePointId
         );
 
@@ -1476,7 +1491,8 @@ mod tests {
                 &scope(),
                 "bacnet-profile-v1",
                 12,
-            ).unwrap_err(),
+            )
+            .unwrap_err(),
             ArtifactResolveError::DuplicateBindingTuple
         );
     }
@@ -1484,7 +1500,10 @@ mod tests {
     #[test]
     fn artifact_identifier_rejects_traversal_and_non_ascii() {
         for value in ["", ".", "..", "a..b", "a/../b", r"a\b", "é", "a\u{0000}b"] {
-            assert!(validate_artifact_identifier(value, "bad_id").is_err(), "{value:?}");
+            assert!(
+                validate_artifact_identifier(value, "bad_id").is_err(),
+                "{value:?}"
+            );
         }
         assert!(validate_artifact_identifier("valid-1.a_b", "bad_id").is_ok());
     }
@@ -1516,23 +1535,38 @@ mod tests {
 
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DetachedSignatureEnvelope { key_id: String, signature_hex: String }
+struct DetachedSignatureEnvelope {
+    key_id: String,
+    signature_hex: String,
+}
 
 fn decode_fixed_hex<const N: usize>(input: &str) -> Result<[u8; N], ArtifactResolveError> {
-    if input.len() != N * 2 || !input.is_ascii() { return Err(ArtifactResolveError::InvalidSignatureEnvelope); }
+    if input.len() != N * 2 || !input.is_ascii() {
+        return Err(ArtifactResolveError::InvalidSignatureEnvelope);
+    }
     let mut output = [0u8; N];
     for index in 0..N {
-        let high = hex_nibble(input.as_bytes()[index * 2]).ok_or(ArtifactResolveError::InvalidSignatureEnvelope)?;
-        let low = hex_nibble(input.as_bytes()[index * 2 + 1]).ok_or(ArtifactResolveError::InvalidSignatureEnvelope)?;
+        let high = hex_nibble(input.as_bytes()[index * 2])
+            .ok_or(ArtifactResolveError::InvalidSignatureEnvelope)?;
+        let low = hex_nibble(input.as_bytes()[index * 2 + 1])
+            .ok_or(ArtifactResolveError::InvalidSignatureEnvelope)?;
         output[index] = (high << 4) | low;
     }
     Ok(output)
 }
 fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte { b'0'..=b'9' => Some(byte-b'0'), b'a'..=b'f' => Some(byte-b'a'+10), b'A'..=b'F' => Some(byte-b'A'+10), _ => None }
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
-fn constant_time_eq_32(left: &[u8;32], right: &[u8;32]) -> bool {
-    left.iter().zip(right.iter()).fold(0u8, |d,(a,b)| d | (a ^ b)) == 0
+fn constant_time_eq_32(left: &[u8; 32], right: &[u8; 32]) -> bool {
+    left.iter()
+        .zip(right.iter())
+        .fold(0u8, |d, (a, b)| d | (a ^ b))
+        == 0
 }
 
 /// Crypto boundary for exact manifest bytes. The public key must be read only
@@ -1553,24 +1587,38 @@ pub fn authenticate_and_parse_station_manifest_v1(
     if raw_manifest_bytes.is_empty() || raw_manifest_bytes.len() > MAX_STATION_MANIFEST_BYTES {
         return Err(ArtifactResolveError::ManifestTooLarge);
     }
-    let expected_digest = decode_fixed_hex::<32>(expected_sha256_hex).map_err(|_| ArtifactResolveError::DigestMismatch)?;
-    let actual_digest: [u8;32] = Sha256::digest(raw_manifest_bytes).into();
-    if !constant_time_eq_32(&actual_digest, &expected_digest) { return Err(ArtifactResolveError::DigestMismatch); }
+    let expected_digest = decode_fixed_hex::<32>(expected_sha256_hex)
+        .map_err(|_| ArtifactResolveError::DigestMismatch)?;
+    let actual_digest: [u8; 32] = Sha256::digest(raw_manifest_bytes).into();
+    if !constant_time_eq_32(&actual_digest, &expected_digest) {
+        return Err(ArtifactResolveError::DigestMismatch);
+    }
 
     let envelope: DetachedSignatureEnvelope = serde_json::from_slice(raw_signature_envelope)
         .map_err(|_| ArtifactResolveError::InvalidSignatureEnvelope)?;
     validate_artifact_identifier(&envelope.key_id, "invalid_signature_key_id")?;
-    if !config.is_key_trusted(&envelope.key_id) { return Err(ArtifactResolveError::UntrustedSigningKey); }
+    if !config.is_key_trusted(&envelope.key_id) {
+        return Err(ArtifactResolveError::UntrustedSigningKey);
+    }
 
-    let public_key: [u8;32] = trusted_public_key_bytes.try_into().map_err(|_| ArtifactResolveError::InvalidPublicKey)?;
-    let verifying_key = VerifyingKey::from_bytes(&public_key).map_err(|_| ArtifactResolveError::InvalidPublicKey)?;
+    let public_key: [u8; 32] = trusted_public_key_bytes
+        .try_into()
+        .map_err(|_| ArtifactResolveError::InvalidPublicKey)?;
+    let verifying_key = VerifyingKey::from_bytes(&public_key)
+        .map_err(|_| ArtifactResolveError::InvalidPublicKey)?;
     let signature_bytes = decode_fixed_hex::<64>(&envelope.signature_hex)?;
     let signature = Signature::from_bytes(&signature_bytes);
-    verifying_key.verify_strict(raw_manifest_bytes, &signature)
+    verifying_key
+        .verify_strict(raw_manifest_bytes, &signature)
         .map_err(|_| ArtifactResolveError::SignatureVerificationFailed)?;
 
     // JSON parsing is reachable only after digest and signature verification.
-    parse_and_validate_station_manifest_v1(raw_manifest_bytes, expected_scope, expected_profile_id, expected_artifact_generation)
+    parse_and_validate_station_manifest_v1(
+        raw_manifest_bytes,
+        expected_scope,
+        expected_profile_id,
+        expected_artifact_generation,
+    )
 }
 
 #[cfg(all(test, unix))]
@@ -1584,7 +1632,10 @@ mod unix_reader_tests {
             "avic-fs-reader-{}-{}-{}",
             label,
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         std::fs::create_dir(&path).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -1643,52 +1694,128 @@ mod crypto_tests {
     #[cfg(unix)]
     fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::current_dir().unwrap().join(format!("avic-crypto-trust-{}-{}",
-            std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let root = std::env::current_dir().unwrap().join(format!(
+            "avic-crypto-trust-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         std::fs::create_dir(&root).unwrap();
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let ids = if trusted { vec!["release-key-1".to_owned()] } else { vec!["other-key".to_owned()] };
+        let ids = if trusted {
+            vec!["release-key-1".to_owned()]
+        } else {
+            vec!["other-key".to_owned()]
+        };
         (TrustStoreConfig::new(&root, ids).unwrap(), root)
     }
     fn scope() -> WorkerScope {
-        WorkerScope { installation_id:"install-a".into(), project_id:"project-a".into(), station_id:"station-a".into(),
-            driver_instance_id:"driver-a".into(), worker_id:"00000000-0000-4000-8000-000000000001".into() }
+        WorkerScope {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "driver-a".into(),
+            worker_id: "00000000-0000-4000-8000-000000000001".into(),
+        }
     }
-    fn signed_fixture() -> (Vec<u8>, Vec<u8>, [u8;32], [u8;32]) {
+    fn signed_fixture() -> (Vec<u8>, Vec<u8>, [u8; 32], [u8; 32]) {
         let manifest = json!({"manifest_version":1,"installation_id":"install-a","project_id":"project-a",
             "station_id":"station-a","driver_instance_id":"driver-a","profile_id":"profile-a","protocol":"modbus-tcp",
             "artifact_generation":7,"source_id":"source-a","point_bindings":[{"unit_id":1,"function":3,"address":100,"point_id":"p1"}]})
             .to_string().into_bytes();
-        let key = SigningKey::from_bytes(&[7u8;32]);
+        let key = SigningKey::from_bytes(&[7u8; 32]);
         let sig = key.sign(&manifest);
         let envelope = json!({"key_id":"release-key-1","signature_hex":sig.to_bytes().iter().map(|b|format!("{b:02x}")).collect::<String>()}).to_string().into_bytes();
-        let digest: [u8;32] = Sha256::digest(&manifest).into();
-        (manifest,envelope,digest,key.verifying_key().to_bytes())
+        let digest: [u8; 32] = Sha256::digest(&manifest).into();
+        (manifest, envelope, digest, key.verifying_key().to_bytes())
     }
-    fn hex(bytes:&[u8])->String { bytes.iter().map(|b|format!("{b:02x}")).collect() }
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
 
     #[cfg(unix)]
-    #[test] fn crypto_accepts_exact_signed_manifest_and_digest() {
-        let (cfg,root)=config(true); let (m,s,d,k)=signed_fixture();
-        let parsed=authenticate_and_parse_station_manifest_v1(&m,&s,&hex(&d),&cfg,&k,&scope(),"profile-a",7).unwrap();
-        assert_eq!(parsed.artifact_generation,7); std::fs::remove_dir_all(root).unwrap();
-    }
-    #[cfg(unix)]
-    #[test] fn crypto_rejects_modified_manifest_before_json_parse() {
-        let (cfg,root)=config(true); let (mut m,s,d,k)=signed_fixture(); m[0]^=1;
-        assert_eq!(authenticate_and_parse_station_manifest_v1(&m,&s,&hex(&d),&cfg,&k,&scope(),"profile-a",7).unwrap_err(),ArtifactResolveError::DigestMismatch);
+    #[test]
+    fn crypto_accepts_exact_signed_manifest_and_digest() {
+        let (cfg, root) = config(true);
+        let (m, s, d, k) = signed_fixture();
+        let parsed = authenticate_and_parse_station_manifest_v1(
+            &m,
+            &s,
+            &hex(&d),
+            &cfg,
+            &k,
+            &scope(),
+            "profile-a",
+            7,
+        )
+        .unwrap();
+        assert_eq!(parsed.artifact_generation, 7);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[cfg(unix)]
-    #[test] fn crypto_rejects_untrusted_key_id() {
-        let (cfg,root)=config(false); let (m,s,d,k)=signed_fixture();
-        assert_eq!(authenticate_and_parse_station_manifest_v1(&m,&s,&hex(&d),&cfg,&k,&scope(),"profile-a",7).unwrap_err(),ArtifactResolveError::UntrustedSigningKey);
+    #[test]
+    fn crypto_rejects_modified_manifest_before_json_parse() {
+        let (cfg, root) = config(true);
+        let (mut m, s, d, k) = signed_fixture();
+        m[0] ^= 1;
+        assert_eq!(
+            authenticate_and_parse_station_manifest_v1(
+                &m,
+                &s,
+                &hex(&d),
+                &cfg,
+                &k,
+                &scope(),
+                "profile-a",
+                7
+            )
+            .unwrap_err(),
+            ArtifactResolveError::DigestMismatch
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
     #[cfg(unix)]
-    #[test] fn crypto_rejects_wrong_expected_digest() {
-        let (cfg,root)=config(true); let (m,s,_d,k)=signed_fixture();
-        assert_eq!(authenticate_and_parse_station_manifest_v1(&m,&s,&"00".repeat(32),&cfg,&k,&scope(),"profile-a",7).unwrap_err(),ArtifactResolveError::DigestMismatch);
+    #[test]
+    fn crypto_rejects_untrusted_key_id() {
+        let (cfg, root) = config(false);
+        let (m, s, d, k) = signed_fixture();
+        assert_eq!(
+            authenticate_and_parse_station_manifest_v1(
+                &m,
+                &s,
+                &hex(&d),
+                &cfg,
+                &k,
+                &scope(),
+                "profile-a",
+                7
+            )
+            .unwrap_err(),
+            ArtifactResolveError::UntrustedSigningKey
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn crypto_rejects_wrong_expected_digest() {
+        let (cfg, root) = config(true);
+        let (m, s, _d, k) = signed_fixture();
+        assert_eq!(
+            authenticate_and_parse_station_manifest_v1(
+                &m,
+                &s,
+                &"00".repeat(32),
+                &cfg,
+                &k,
+                &scope(),
+                "profile-a",
+                7
+            )
+            .unwrap_err(),
+            ArtifactResolveError::DigestMismatch
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
     #[cfg(unix)]
@@ -1700,24 +1827,58 @@ mod crypto_tests {
         let changed_digest: [u8; 32] = Sha256::digest(&manifest).into();
         assert_eq!(
             authenticate_and_parse_station_manifest_v1(
-                &manifest, &envelope, &hex(&changed_digest), &cfg, &public_key,
-                &scope(), "profile-a", 7,
-            ).unwrap_err(),
+                &manifest,
+                &envelope,
+                &hex(&changed_digest),
+                &cfg,
+                &public_key,
+                &scope(),
+                "profile-a",
+                7,
+            )
+            .unwrap_err(),
             ArtifactResolveError::SignatureVerificationFailed
         );
         std::fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(unix)]
-    #[test] fn crypto_rejects_bad_signature_and_public_key_lengths() {
-        let (cfg,root)=config(true); let (m,s,d,k)=signed_fixture();
-        let bad=br#"{"key_id":"release-key-1","signature_hex":"abcd"}"#;
-        assert_eq!(authenticate_and_parse_station_manifest_v1(&m,bad,&hex(&d),&cfg,&k,&scope(),"profile-a",7).unwrap_err(),ArtifactResolveError::InvalidSignatureEnvelope);
-        assert_eq!(authenticate_and_parse_station_manifest_v1(&m,&s,&hex(&d),&cfg,&[1,2,3],&scope(),"profile-a",7).unwrap_err(),ArtifactResolveError::InvalidPublicKey);
+    #[test]
+    fn crypto_rejects_bad_signature_and_public_key_lengths() {
+        let (cfg, root) = config(true);
+        let (m, s, d, k) = signed_fixture();
+        let bad = br#"{"key_id":"release-key-1","signature_hex":"abcd"}"#;
+        assert_eq!(
+            authenticate_and_parse_station_manifest_v1(
+                &m,
+                bad,
+                &hex(&d),
+                &cfg,
+                &k,
+                &scope(),
+                "profile-a",
+                7
+            )
+            .unwrap_err(),
+            ArtifactResolveError::InvalidSignatureEnvelope
+        );
+        assert_eq!(
+            authenticate_and_parse_station_manifest_v1(
+                &m,
+                &s,
+                &hex(&d),
+                &cfg,
+                &[1, 2, 3],
+                &scope(),
+                "profile-a",
+                7
+            )
+            .unwrap_err(),
+            ArtifactResolveError::InvalidPublicKey
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }
-
 
 /// Filesystem-backed production resolver. The trust root is pinned at Host
 /// startup and is never supplied through Host Control IPC.
@@ -1755,12 +1916,12 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
         if !self.config.is_key_trusted(&envelope.key_id) {
             return Err("station_manifest_untrusted_signing_key");
         }
-        let root = unix_secure_open_trust_root(self.config.trust_root())
-            .map_err(|e| e.as_code())?;
+        let root =
+            unix_secure_open_trust_root(self.config.trust_root()).map_err(|e| e.as_code())?;
         let keys = unix_open_child_dir(root.as_raw_fd(), "keys").map_err(|e| e.as_code())?;
         let key_name = format!("{}.pub", envelope.key_id);
-        let public_key_hex = unix_read_file_at(keys.as_raw_fd(), &key_name, 64)
-            .map_err(|e| e.as_code())?;
+        let public_key_hex =
+            unix_read_file_at(keys.as_raw_fd(), &key_name, 64).map_err(|e| e.as_code())?;
         if public_key_hex.len() != 64 || !public_key_hex.is_ascii() {
             return Err("station_manifest_public_key_invalid");
         }
@@ -1775,7 +1936,8 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
             directory.as_raw_fd(),
             "manifest.json",
             MAX_STATION_MANIFEST_BYTES,
-        ).map_err(|e| e.as_code())?;
+        )
+        .map_err(|e| e.as_code())?;
         // Zero means "validate nonzero here"; Host Control compares the
         // authenticated generation with PreparedWorkerInstance before effects.
         authenticate_and_parse_station_manifest_v1(
@@ -1787,7 +1949,8 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
             scope,
             profile_id,
             0,
-        ).map_err(|e| e.as_code())
+        )
+        .map_err(|e| e.as_code())
     }
 }
 

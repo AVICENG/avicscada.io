@@ -7,11 +7,11 @@
 //! These helpers are not production registration until wired into the owner dispatcher.
 use crate::control_sync::ProcessIdentity;
 use crate::driver_instance::DriverInstanceDescriptor;
-use serde_json::Value;
 use crate::host_generation_ledger::{
     GenerationLedgerError, HostGenerationLedger, LedgerInstanceKey, LedgerInstanceState,
 };
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io;
@@ -191,9 +191,7 @@ impl HostInstanceTable {
                 // without re-establishing process identity and Data Plane ingress.
                 ledger
                     .transition(&key, LedgerInstanceState::Quarantined)
-                    .map_err(|error| {
-                        Box::new(error) as Box<dyn std::error::Error + Send + Sync>
-                    })?;
+                    .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
                 HostInstanceState::Quarantined
             }
             LedgerInstanceState::Stopped => HostInstanceState::Stopped,
@@ -243,10 +241,15 @@ impl HostInstanceTable {
             .current
             .get(&key)
             .ok_or(InstanceTableError::UnknownInstance)?;
-        if next == HostInstanceState::Active && (record.provisioned_manifest.is_none() || record.active_session.is_none()) {
+        if next == HostInstanceState::Active
+            && (record.provisioned_manifest.is_none() || record.active_session.is_none())
+        {
             return Err(InstanceTableError::InvalidStateTransition);
         }
-        if next == HostInstanceState::Stopped && record.state == HostInstanceState::Active && record.active_session.is_some() {
+        if next == HostInstanceState::Stopped
+            && record.state == HostInstanceState::Active
+            && record.active_session.is_some()
+        {
             return Err(InstanceTableError::UncertainSessionCleanup);
         }
         let allowed = matches!(
@@ -392,25 +395,55 @@ impl HostInstanceTable {
     /// Attach the verified manifest without creating a Runtime session.
     /// This state is in-memory only until HostGenerationLedger v3.
     pub fn attach_manifest_provisioning(
-        &mut self, installation_id: &str, project_id: &str, station_id: &str,
-        driver_instance_id: &str, manifest: ProvisionedManifestState,
+        &mut self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+        manifest: ProvisionedManifestState,
     ) -> Result<(), InstanceTableError> {
-        if manifest.manifest_id.trim().is_empty() || manifest.manifest_sha256.len() != 64
-            || !manifest.manifest_sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            || manifest.point_ids.is_empty() || manifest.point_ids.len() > 4096
+        if manifest.manifest_id.trim().is_empty()
+            || manifest.manifest_sha256.len() != 64
+            || !manifest
+                .manifest_sha256
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            || manifest.point_ids.is_empty()
+            || manifest.point_ids.len() > 4096
             || manifest.point_bindings.as_array().is_none()
-        { return Err(InstanceTableError::InvalidManifest); }
-        let mut ids = manifest.point_ids.clone(); ids.sort();
-        if ids.windows(2).any(|p| p[0] == p[1]) { return Err(InstanceTableError::InvalidManifest); }
-        let mut binding_ids = manifest.point_bindings.as_array().unwrap().iter()
+        {
+            return Err(InstanceTableError::InvalidManifest);
+        }
+        let mut ids = manifest.point_ids.clone();
+        ids.sort();
+        if ids.windows(2).any(|p| p[0] == p[1]) {
+            return Err(InstanceTableError::InvalidManifest);
+        }
+        let mut binding_ids = manifest
+            .point_bindings
+            .as_array()
+            .unwrap()
+            .iter()
             .map(|v| v.get("point_id").and_then(Value::as_str).map(str::to_owned))
-            .collect::<Option<Vec<_>>>().ok_or(InstanceTableError::InvalidManifest)?;
+            .collect::<Option<Vec<_>>>()
+            .ok_or(InstanceTableError::InvalidManifest)?;
         binding_ids.sort();
-        if ids != binding_ids { return Err(InstanceTableError::InvalidManifest); }
-        let key = InstanceKey { installation_id: installation_id.into(), project_id: project_id.into(),
-            station_id: station_id.into(), driver_instance_id: driver_instance_id.into() };
-        let record = self.current.get_mut(&key).ok_or(InstanceTableError::UnknownInstance)?;
-        if record.state != HostInstanceState::Prepared { return Err(InstanceTableError::InvalidStateTransition); }
+        if ids != binding_ids {
+            return Err(InstanceTableError::InvalidManifest);
+        }
+        let key = InstanceKey {
+            installation_id: installation_id.into(),
+            project_id: project_id.into(),
+            station_id: station_id.into(),
+            driver_instance_id: driver_instance_id.into(),
+        };
+        let record = self
+            .current
+            .get_mut(&key)
+            .ok_or(InstanceTableError::UnknownInstance)?;
+        if record.state != HostInstanceState::Prepared {
+            return Err(InstanceTableError::InvalidStateTransition);
+        }
         if record.provisioned_manifest.is_some() || record.active_session.is_some() {
             return Err(InstanceTableError::DescriptorEncoding);
         }
@@ -420,18 +453,35 @@ impl HostInstanceTable {
 
     /// Attach only after authenticated READY and Station Runtime ActivateBinding.
     pub fn attach_active_runtime_session(
-        &mut self, installation_id: &str, project_id: &str, station_id: &str,
-        driver_instance_id: &str, session: ActiveRuntimeSession,
+        &mut self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+        session: ActiveRuntimeSession,
     ) -> Result<(), InstanceTableError> {
-        let key = InstanceKey { installation_id: installation_id.into(), project_id: project_id.into(),
-            station_id: station_id.into(), driver_instance_id: driver_instance_id.into() };
-        let record = self.current.get_mut(&key).ok_or(InstanceTableError::UnknownInstance)?;
-        if record.state != HostInstanceState::Prepared { return Err(InstanceTableError::InvalidStateTransition); }
-        if record.provisioned_manifest.is_none() { return Err(InstanceTableError::ManifestNotProvisioned); }
+        let key = InstanceKey {
+            installation_id: installation_id.into(),
+            project_id: project_id.into(),
+            station_id: station_id.into(),
+            driver_instance_id: driver_instance_id.into(),
+        };
+        let record = self
+            .current
+            .get_mut(&key)
+            .ok_or(InstanceTableError::UnknownInstance)?;
+        if record.state != HostInstanceState::Prepared {
+            return Err(InstanceTableError::InvalidStateTransition);
+        }
+        if record.provisioned_manifest.is_none() {
+            return Err(InstanceTableError::ManifestNotProvisioned);
+        }
         if !record.data_plane_provisioned {
             return Err(InstanceTableError::DescriptorEncoding);
         }
-        if record.active_session.is_some() { return Err(InstanceTableError::SessionAlreadyActive); }
+        if record.active_session.is_some() {
+            return Err(InstanceTableError::SessionAlreadyActive);
+        }
         if session.runtime_generation == 0
             || session.epoch == 0
             || session.runtime_generation != session.epoch
@@ -447,15 +497,33 @@ impl HostInstanceTable {
 
     /// Clear session only after both Runtime revoke and OS process reap are confirmed.
     pub fn clear_active_runtime_session(
-        &mut self, installation_id: &str, project_id: &str, station_id: &str,
-        driver_instance_id: &str, binding_revoked: bool, os_reap_confirmed: bool,
+        &mut self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+        binding_revoked: bool,
+        os_reap_confirmed: bool,
     ) -> Result<(), InstanceTableError> {
-        if !binding_revoked || !os_reap_confirmed { return Err(InstanceTableError::UncertainSessionCleanup); }
-        let key = InstanceKey { installation_id: installation_id.into(), project_id: project_id.into(),
-            station_id: station_id.into(), driver_instance_id: driver_instance_id.into() };
-        let record = self.current.get_mut(&key).ok_or(InstanceTableError::UnknownInstance)?;
-        if record.state == HostInstanceState::Quarantined { return Err(InstanceTableError::InvalidStateTransition); }
-        if record.active_session.is_none() { return Err(InstanceTableError::SessionAlreadyActive); }
+        if !binding_revoked || !os_reap_confirmed {
+            return Err(InstanceTableError::UncertainSessionCleanup);
+        }
+        let key = InstanceKey {
+            installation_id: installation_id.into(),
+            project_id: project_id.into(),
+            station_id: station_id.into(),
+            driver_instance_id: driver_instance_id.into(),
+        };
+        let record = self
+            .current
+            .get_mut(&key)
+            .ok_or(InstanceTableError::UnknownInstance)?;
+        if record.state == HostInstanceState::Quarantined {
+            return Err(InstanceTableError::InvalidStateTransition);
+        }
+        if record.active_session.is_none() {
+            return Err(InstanceTableError::SessionAlreadyActive);
+        }
         record.active_session = None;
         Ok(())
     }
@@ -481,11 +549,20 @@ impl HostInstanceTable {
             station_id: station_id.to_owned(),
             driver_instance_id: driver_instance_id.to_owned(),
         };
-        let record = self.current.get_mut(&key).ok_or(InstanceTableError::UnknownInstance)?;
+        let record = self
+            .current
+            .get_mut(&key)
+            .ok_or(InstanceTableError::UnknownInstance)?;
         if record.state != HostInstanceState::Prepared || record.active_session.is_some() {
             return Err(InstanceTableError::InvalidStateTransition);
         }
-        if let Some(config) = record.prepared.spec.initial_config.as_mut().and_then(Value::as_object_mut) {
+        if let Some(config) = record
+            .prepared
+            .spec
+            .initial_config
+            .as_mut()
+            .and_then(Value::as_object_mut)
+        {
             config.remove("data_plane");
             config.remove("point_bindings");
         }
@@ -582,7 +659,10 @@ impl HostInstanceTable {
         manifest_sha256: &str,
     ) -> Option<bool> {
         let record = self.get(installation_id, project_id, station_id, driver_instance_id)?;
-        record.provisioned_manifest.as_ref().map(|m| m.manifest_sha256 == manifest_sha256)
+        record
+            .provisioned_manifest
+            .as_ref()
+            .map(|m| m.manifest_sha256 == manifest_sha256)
     }
 
     /// True only when the endpoint descriptor has been attached to the
@@ -607,13 +687,8 @@ impl HostInstanceTable {
         station_id: &str,
         driver_instance_id: &str,
     ) -> bool {
-        self.get(
-            installation_id,
-            project_id,
-            station_id,
-            driver_instance_id,
-        )
-        .is_some_and(|record| record.provisioned_manifest.is_some())
+        self.get(installation_id, project_id, station_id, driver_instance_id)
+            .is_some_and(|record| record.provisioned_manifest.is_some())
     }
 
     pub fn get(
@@ -697,10 +772,15 @@ impl HostInstanceTable {
             .current
             .get_mut(&key)
             .ok_or(InstanceTableError::UnknownInstance)?;
-        if next == HostInstanceState::Active && (record.provisioned_manifest.is_none() || record.active_session.is_none()) {
+        if next == HostInstanceState::Active
+            && (record.provisioned_manifest.is_none() || record.active_session.is_none())
+        {
             return Err(InstanceTableError::InvalidStateTransition);
         }
-        if next == HostInstanceState::Stopped && record.state == HostInstanceState::Active && record.active_session.is_some() {
+        if next == HostInstanceState::Stopped
+            && record.state == HostInstanceState::Active
+            && record.active_session.is_some()
+        {
             return Err(InstanceTableError::UncertainSessionCleanup);
         }
         let allowed = matches!(
@@ -976,24 +1056,34 @@ mod tests {
             "unit_id": 1, "function": 3, "address": 10, "point_id": "holding.10"
         }]);
         let digest = "a".repeat(64);
-        table.attach_data_plane_provisioning_for_manifest(
-            "install-a",
-            "project-a",
-            "station-a",
-            "instance-a",
-            &digest,
-            endpoint,
-            bindings
-        ).unwrap();
+        table
+            .attach_data_plane_provisioning_for_manifest(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                &digest,
+                endpoint,
+                bindings,
+            )
+            .unwrap();
         assert_eq!(
             table.provisioning_manifest_matches(
-                "install-a", "project-a", "station-a", "instance-a", &digest
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                &digest
             ),
             Some(true)
         );
         assert_eq!(
             table.provisioning_manifest_matches(
-                "install-a", "project-a", "station-a", "instance-a", &"b".repeat(64)
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                &"b".repeat(64)
             ),
             Some(false)
         );

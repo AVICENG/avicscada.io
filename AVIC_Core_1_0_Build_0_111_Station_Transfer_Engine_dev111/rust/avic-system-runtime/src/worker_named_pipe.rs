@@ -7,6 +7,7 @@
 #![cfg(windows)]
 
 use crate::driver_admission::DriverAdmissionApproval;
+use crate::host_control::{DataPlaneEndpointLease, DataPlaneEndpointManager};
 #[cfg(test)]
 use crate::lifecycle::WorkerLifecycleState;
 use crate::station_control_service::StationRuntimeControlClient;
@@ -16,10 +17,11 @@ use crate::worker_contract::{
     WORKER_MAX_PAYLOAD_BYTES,
 };
 use crate::worker_ingress::{
-    EndpointArmState, EndpointBindingIdentity, TrustedWorkerIngressBinding,
-    WorkerIngressError, WorkerIngressHub, WorkerPoint,
+    EndpointArmState, EndpointBindingIdentity, TrustedWorkerIngressBinding, WorkerIngressError,
+    WorkerIngressHub, WorkerPoint,
 };
 use crate::worker_payload::decode_telemetry_batch;
+use crate::worker_registry::PreparedWorkerInstance;
 use crate::worker_session::{SequenceAcceptance, WorkerSequenceDiagnostics, WorkerSessionGuard};
 #[cfg(test)]
 use crate::WorkerRuntimeBinding;
@@ -28,8 +30,6 @@ use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::ptr;
 use std::sync::{Arc, Mutex};
-use crate::host_control::{DataPlaneEndpointLease, DataPlaneEndpointManager};
-use crate::worker_registry::PreparedWorkerInstance;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING,
@@ -184,8 +184,9 @@ impl WorkerNamedPipeEndpoint {
                 ));
             }
 
-            let parsed = validate_worker_frame(&frame)
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+            let parsed = validate_worker_frame(&frame).map_err(|error| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+            })?;
             if parsed.worker_id != self.config.worker_id
                 || parsed.kind != WorkerFrameKind::TelemetryBatch
             {
@@ -201,9 +202,12 @@ impl WorkerNamedPipeEndpoint {
                 .lock()
                 .map_err(|_| io::Error::other("Worker session guard poisoned"))?
                 .preview_with_payload(&parsed, payload)
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+                .map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                })?;
 
-            let binding = match client.active_ingress_binding(&self.config.worker_id, owner_timeout) {
+            let binding = match client.active_ingress_binding(&self.config.worker_id, owner_timeout)
+            {
                 Ok(Some(binding)) => binding,
                 _ => {
                     write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
@@ -244,7 +248,10 @@ impl WorkerNamedPipeEndpoint {
                 Ok(items) => items,
                 Err(error) => {
                     write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 2, deadline)?;
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("{error:?}"),
+                    ));
                 }
             };
             let count = decoded.len();
@@ -272,7 +279,9 @@ impl WorkerNamedPipeEndpoint {
                 .lock()
                 .map_err(|_| io::Error::other("Worker session guard poisoned"))?
                 .commit_with_payload(&parsed, payload)
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+                .map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                })?;
             write_delivery_reply(pipe, &parsed, WorkerFrameKind::Ack, 0, deadline)?;
             Ok((actual_pid, parsed, acceptance, count))
         })();
@@ -506,7 +515,6 @@ pub struct WorkerNamedPipeEndpointManager {
     arm_states: BTreeMap<String, EndpointArmState>,
 }
 
-
 /// Host Control adapter over the single-owner Named Pipe endpoint registry.
 /// The registry must be pre-registered by the Station Runtime owner.
 pub struct WorkerNamedPipeDataPlaneEndpointAdapter {
@@ -527,15 +535,23 @@ impl DataPlaneEndpointLease for WorkerNamedPipeDataPlaneEndpointLease {
     }
 
     fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
-        let mut manager = self.manager.lock().map_err(|_| "named_pipe_endpoint_manager_poisoned")?;
-        manager.revoke(&self.worker_id, &self.identity).map_err(|_| "named_pipe_endpoint_revoke_failed")?;
+        let mut manager = self
+            .manager
+            .lock()
+            .map_err(|_| "named_pipe_endpoint_manager_poisoned")?;
+        manager
+            .revoke(&self.worker_id, &self.identity)
+            .map_err(|_| "named_pipe_endpoint_revoke_failed")?;
         Ok(())
     }
 }
 
 impl WorkerNamedPipeDataPlaneEndpointAdapter {
     pub fn new(manager: Arc<Mutex<WorkerNamedPipeEndpointManager>>) -> Self {
-        Self { manager, committed: Mutex::new(BTreeMap::new()) }
+        Self {
+            manager,
+            committed: Mutex::new(BTreeMap::new()),
+        }
     }
 }
 
@@ -547,17 +563,27 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
         binding: &TrustedWorkerIngressBinding,
         now_monotonic_ms: u64,
     ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str> {
-        if self.committed.lock().map_err(|_| "named_pipe_endpoint_lease_map_poisoned")?.contains_key(&prepared.spec.id) {
+        if self
+            .committed
+            .lock()
+            .map_err(|_| "named_pipe_endpoint_lease_map_poisoned")?
+            .contains_key(&prepared.spec.id)
+        {
             return Err("named_pipe_previous_endpoint_lease_not_released");
         }
-        let mut manager = self.manager.lock().map_err(|_| "named_pipe_endpoint_manager_poisoned")?;
-        manager.create_and_arm_endpoint(
-            &prepared.spec.id,
-            prepared.artifact_generation,
-            runtime_generation,
-            binding,
-            now_monotonic_ms,
-        ).map_err(|_| "named_pipe_endpoint_activation_failed")?;
+        let mut manager = self
+            .manager
+            .lock()
+            .map_err(|_| "named_pipe_endpoint_manager_poisoned")?;
+        manager
+            .create_and_arm_endpoint(
+                &prepared.spec.id,
+                prepared.artifact_generation,
+                runtime_generation,
+                binding,
+                now_monotonic_ms,
+            )
+            .map_err(|_| "named_pipe_endpoint_activation_failed")?;
         let descriptor = match manager.active_data_plane_descriptor(
             &prepared.spec.id,
             prepared.artifact_generation,
@@ -581,20 +607,38 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
     }
 
     fn disarm(&self, worker_id: &str) -> Result<(), &'static str> {
-        self.manager.lock().map_err(|_| "named_pipe_endpoint_manager_poisoned")?.disarm(worker_id);
-        self.committed.lock().map_err(|_| "named_pipe_endpoint_lease_map_poisoned")?.remove(worker_id);
+        self.manager
+            .lock()
+            .map_err(|_| "named_pipe_endpoint_manager_poisoned")?
+            .disarm(worker_id);
+        self.committed
+            .lock()
+            .map_err(|_| "named_pipe_endpoint_lease_map_poisoned")?
+            .remove(worker_id);
         Ok(())
     }
 
-    fn revoke(&self, worker_id: &str, identity: &EndpointBindingIdentity) -> Result<(), &'static str> {
-        self.manager.lock().map_err(|_| "named_pipe_endpoint_manager_poisoned")?
-            .revoke(worker_id, identity).map_err(|_| "named_pipe_endpoint_revoke_failed")?;
-        self.committed.lock().map_err(|_| "named_pipe_endpoint_lease_map_poisoned")?.remove(worker_id);
+    fn revoke(
+        &self,
+        worker_id: &str,
+        identity: &EndpointBindingIdentity,
+    ) -> Result<(), &'static str> {
+        self.manager
+            .lock()
+            .map_err(|_| "named_pipe_endpoint_manager_poisoned")?
+            .revoke(worker_id, identity)
+            .map_err(|_| "named_pipe_endpoint_revoke_failed")?;
+        self.committed
+            .lock()
+            .map_err(|_| "named_pipe_endpoint_lease_map_poisoned")?
+            .remove(worker_id);
         Ok(())
     }
 
     fn commit(&self, worker_id: &str, lease: Box<dyn DataPlaneEndpointLease>) {
-        self.committed.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.committed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(worker_id.to_owned(), lease);
     }
 }
@@ -645,7 +689,8 @@ impl WorkerNamedPipeEndpointManager {
         }
         hub.register_worker_with_point_allowlist(approval, source_id.clone(), allowed_point_ids)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, format!("{error:?}")))?;
-        self.arm_states.insert(worker_id.clone(), EndpointArmState::disarmed());
+        self.arm_states
+            .insert(worker_id.clone(), EndpointArmState::disarmed());
         self.registrations.insert(
             worker_id,
             WorkerNamedPipeRegistration {
@@ -658,7 +703,6 @@ impl WorkerNamedPipeEndpointManager {
         );
         Ok(())
     }
-
 
     /// Register the Worker lane through the Station Runtime owner. This
     /// endpoint manager does not receive a mutable WorkerIngressHub.
@@ -700,14 +744,20 @@ impl WorkerNamedPipeEndpointManager {
             ));
         }
         client
-            .register_worker_lane(approval, source_id.clone(), allowed_point_ids, owner_timeout)
+            .register_worker_lane(
+                approval,
+                source_id.clone(),
+                allowed_point_ids,
+                owner_timeout,
+            )
             .map_err(|error| {
                 io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     format!("Station Runtime rejected Worker lane registration: {error:?}"),
                 )
             })?;
-        self.arm_states.insert(worker_id.clone(), EndpointArmState::disarmed());
+        self.arm_states
+            .insert(worker_id.clone(), EndpointArmState::disarmed());
         self.registrations.insert(
             worker_id,
             WorkerNamedPipeRegistration {
@@ -860,7 +910,6 @@ impl WorkerNamedPipeEndpointManager {
             .collect()
     }
 
-
     /// Reconcile endpoints using only opaque ACTIVE snapshots from the
     /// Station Runtime owner; no mutable Runtime reference enters this manager.
     pub fn reconcile_from_owner(
@@ -917,12 +966,24 @@ impl WorkerNamedPipeEndpointManager {
         now_monotonic_ms: u64,
     ) -> io::Result<WorkerNamedPipeReconcileOutcome> {
         binding
-            .validate_endpoint_activation(worker_id, artifact_generation, runtime_generation, now_monotonic_ms)
-            .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, format!("endpoint activation rejected: {error:?}")))?;
+            .validate_endpoint_activation(
+                worker_id,
+                artifact_generation,
+                runtime_generation,
+                now_monotonic_ms,
+            )
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("endpoint activation rejected: {error:?}"),
+                )
+            })?;
         let restart = matches!(
             self.arm_states.get(worker_id),
             Some(EndpointArmState::Revoked(_))
-                | Some(EndpointArmState::Disarmed { last_binding: Some(_) })
+                | Some(EndpointArmState::Disarmed {
+                    last_binding: Some(_)
+                })
         );
         if restart {
             self.rearm_for_new_session(worker_id, binding, now_monotonic_ms)
@@ -942,8 +1003,18 @@ impl WorkerNamedPipeEndpointManager {
         now_monotonic_ms: u64,
     ) -> io::Result<WorkerNamedPipeReconcileOutcome> {
         binding
-            .validate_endpoint_activation(worker_id, artifact_generation, runtime_generation, now_monotonic_ms)
-            .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, format!("endpoint rearm rejected: {error:?}")))?;
+            .validate_endpoint_activation(
+                worker_id,
+                artifact_generation,
+                runtime_generation,
+                now_monotonic_ms,
+            )
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("endpoint rearm rejected: {error:?}"),
+                )
+            })?;
         self.rearm_for_new_session(worker_id, binding, now_monotonic_ms)
     }
 
@@ -957,10 +1028,18 @@ impl WorkerNamedPipeEndpointManager {
             self.arm_states.get(worker_id),
             Some(EndpointArmState::Disarmed { last_binding: None })
         ) {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "endpoint requires explicit new-session rearm"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "endpoint requires explicit new-session rearm",
+            ));
         }
-        if !crate::process_host::verify_process_identity(binding.process_identity()).unwrap_or(false) {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Worker process identity is not live"));
+        if !crate::process_host::verify_process_identity(binding.process_identity())
+            .unwrap_or(false)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Worker process identity is not live",
+            ));
         }
         self.reconcile_active(worker_id, binding, now_monotonic_ms)
     }
@@ -975,12 +1054,22 @@ impl WorkerNamedPipeEndpointManager {
         if !matches!(
             self.arm_states.get(worker_id),
             Some(EndpointArmState::Revoked(_))
-                | Some(EndpointArmState::Disarmed { last_binding: Some(_) })
+                | Some(EndpointArmState::Disarmed {
+                    last_binding: Some(_)
+                })
         ) {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "endpoint requires explicit new-session rearm"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "endpoint requires explicit new-session rearm",
+            ));
         }
-        if !crate::process_host::verify_process_identity(binding.process_identity()).unwrap_or(false) {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Worker process identity is not live"));
+        if !crate::process_host::verify_process_identity(binding.process_identity())
+            .unwrap_or(false)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Worker process identity is not live",
+            ));
         }
         self.reconcile_active(worker_id, binding, now_monotonic_ms)
     }
@@ -996,7 +1085,12 @@ impl WorkerNamedPipeEndpointManager {
         now_monotonic_ms: u64,
     ) -> Option<serde_json::Value> {
         binding
-            .validate_endpoint_activation(worker_id, artifact_generation, runtime_generation, now_monotonic_ms)
+            .validate_endpoint_activation(
+                worker_id,
+                artifact_generation,
+                runtime_generation,
+                now_monotonic_ms,
+            )
             .ok()?;
         let registration = self.registrations.get(worker_id)?;
         let active = self.endpoints.get(worker_id)?;
@@ -1006,7 +1100,9 @@ impl WorkerNamedPipeEndpointManager {
         {
             return None;
         }
-        let timeout_ms = u64::try_from(registration.io_timeout.as_millis()).ok()?.max(1);
+        let timeout_ms = u64::try_from(registration.io_timeout.as_millis())
+            .ok()?
+            .max(1);
         Some(serde_json::json!({
             "endpoint": registration.pipe_name,
             "expected_server_pid": std::process::id(),
@@ -1047,11 +1143,16 @@ impl WorkerNamedPipeEndpointManager {
                 Ok(removed)
             }
             EndpointArmState::Revoked(current) if current == identity => Ok(false),
-            EndpointArmState::Disarmed { last_binding: Some(current) } if current == identity => {
+            EndpointArmState::Disarmed {
+                last_binding: Some(current),
+            } if current == identity => {
                 state.revoke();
                 Ok(false)
             }
-            _ => Err(io::Error::new(io::ErrorKind::PermissionDenied, "endpoint binding identity mismatch")),
+            _ => Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "endpoint binding identity mismatch",
+            )),
         }
     }
 
@@ -1080,19 +1181,25 @@ impl WorkerNamedPipeEndpointManager {
             }
         }
         let was_active = self.endpoints.remove(worker_id).is_some();
-        let state = self.arm_states.entry(worker_id.to_owned()).or_insert_with(EndpointArmState::disarmed);
-        if was_active
-            || matches!(state, EndpointArmState::Armed(current) if current != &identity)
-        {
+        let state = self
+            .arm_states
+            .entry(worker_id.to_owned())
+            .or_insert_with(EndpointArmState::disarmed);
+        if was_active || matches!(state, EndpointArmState::Armed(current) if current != &identity) {
             state.revoke();
         }
         let previous_state = state.clone();
         let arm_result = match state {
-            EndpointArmState::Disarmed { last_binding: None } => state.arm(binding, now_monotonic_ms),
+            EndpointArmState::Disarmed { last_binding: None } => {
+                state.arm(binding, now_monotonic_ms)
+            }
             _ => state.rearm_for_new_session(binding, now_monotonic_ms),
         };
         arm_result.map_err(|error| {
-            io::Error::new(io::ErrorKind::PermissionDenied, format!("endpoint arm rejected: {error:?}"))
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("endpoint arm rejected: {error:?}"),
+            )
         })?;
         let endpoint = match WorkerNamedPipeEndpoint::bind(WorkerNamedPipeConfig {
             pipe_name: registration.pipe_name.clone(),
@@ -1157,9 +1264,10 @@ impl WorkerNamedPipeEndpointManager {
                 "Station Runtime binding does not match the endpoint process",
             ));
         }
-        let active = self.endpoints.get(worker_id).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotConnected, "Worker is not READY")
-        })?;
+        let active = self
+            .endpoints
+            .get(worker_id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Worker is not READY"))?;
         active.endpoint.receive_and_enqueue_trusted(
             hub,
             runtime,
@@ -1191,20 +1299,30 @@ impl WorkerNamedPipeEndpointManager {
             Ok(Some(binding)) => binding,
             Ok(None) => {
                 self.deactivate(worker_id);
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime binding is not ACTIVE"));
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station Runtime binding is not ACTIVE",
+                ));
             }
             Err(error) => {
-                return Err(io::Error::new(io::ErrorKind::BrokenPipe, format!("{error:?}")));
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    format!("{error:?}"),
+                ));
             }
         };
         let identity = binding.endpoint_identity();
         if self.active_endpoint_identity(worker_id) != Some(&identity) {
             self.deactivate(worker_id);
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "endpoint session tuple changed"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "endpoint session tuple changed",
+            ));
         }
-        let active = self.endpoints.get(worker_id).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotConnected, "Worker is not ACTIVE")
-        })?;
+        let active = self
+            .endpoints
+            .get(worker_id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Worker is not ACTIVE"))?;
         active.endpoint.receive_and_forward(
             client,
             &identity,
@@ -1746,25 +1864,29 @@ mod tests {
             test_complete_evidence(),
         )
         .unwrap();
-        manager.register_worker(
-            &mut hub,
-            approval,
-            WorkerNamedPipeRegistrationConfig {
-                source_id: "trusted:bacnet-site-a".into(),
-                pipe_name: pipe_name.clone(),
-                host_sid: sid.clone(),
-                worker_sid: sid,
-                io_timeout: Duration::from_secs(3),
-            },
-            vec!["ahu.supply_temp".to_owned()],
-        ).unwrap();
+        manager
+            .register_worker(
+                &mut hub,
+                approval,
+                WorkerNamedPipeRegistrationConfig {
+                    source_id: "trusted:bacnet-site-a".into(),
+                    pipe_name: pipe_name.clone(),
+                    host_sid: sid.clone(),
+                    worker_sid: sid,
+                    io_timeout: Duration::from_secs(3),
+                },
+                vec!["ahu.supply_temp".to_owned()],
+            )
+            .unwrap();
 
-        manager.reconcile(&WorkerRuntimeBinding {
-            worker_id: "bacnet-a".into(),
-            pid: Some(child_pid.saturating_add(1)),
-            generation: 1,
-            lifecycle_state: WorkerLifecycleState::Ready,
-        }).unwrap();
+        manager
+            .reconcile(&WorkerRuntimeBinding {
+                worker_id: "bacnet-a".into(),
+                pid: Some(child_pid.saturating_add(1)),
+                generation: 1,
+                lifecycle_state: WorkerLifecycleState::Ready,
+            })
+            .unwrap();
 
         writeln!(child.stdin.as_mut().unwrap(), "go").unwrap();
         drop(child.stdin.take());

@@ -6,11 +6,10 @@
 //! or accepts physical command payloads. Platform endpoint threads must submit
 //! bounded decoded telemetry events through this owner's client.
 
-use crate::control_sync::{BindingDescriptor, ControlSyncError, ProcessIdentity};
 use crate::control_protocol::{
-    read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
-    MAX_CONTROL_FRAME_BYTES,
+    read_control_stream_frame, write_control_stream_frame, ControlEnvelope, MAX_CONTROL_FRAME_BYTES,
 };
+use crate::control_sync::{BindingDescriptor, ControlSyncError, ProcessIdentity};
 use crate::driver_admission::DriverAdmissionApproval;
 use crate::session_auth::{SessionContext, SessionKeyMaterial, VerifiedSession};
 use crate::station_runtime::{
@@ -81,10 +80,24 @@ enum Command {
         worker_id: String,
         response: SyncSender<Result<(), StationDataPlaneError>>,
     },
-    PrepareBinding { descriptor: BindingDescriptor, verified_session: VerifiedSession, response: SyncSender<Result<(), StationDataPlaneError>> },
-    WorkerReady { session_id: String, process_identity: ProcessIdentity, response: SyncSender<Result<(), StationDataPlaneError>> },
-    ActivateBinding { session_id: String, response: SyncSender<Result<TrustedWorkerIngressBinding, StationDataPlaneError>> },
-    RevokeBinding { session_id: String, response: SyncSender<Result<(), StationDataPlaneError>> },
+    PrepareBinding {
+        descriptor: BindingDescriptor,
+        verified_session: VerifiedSession,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
+    WorkerReady {
+        session_id: String,
+        process_identity: ProcessIdentity,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
+    ActivateBinding {
+        session_id: String,
+        response: SyncSender<Result<TrustedWorkerIngressBinding, StationDataPlaneError>>,
+    },
+    RevokeBinding {
+        session_id: String,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
     ConfirmProcessReaped {
         session_id: String,
         process_identity: ProcessIdentity,
@@ -169,7 +182,12 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         allowed_point_ids: Vec<String>,
     ) -> Result<(), &'static str> {
         self.client
-            .register_worker_lane(approval, source_id.to_owned(), allowed_point_ids, self.timeout)
+            .register_worker_lane(
+                approval,
+                source_id.to_owned(),
+                allowed_point_ids,
+                self.timeout,
+            )
             .map_err(|_| "station_runtime_lane_register_failed")
     }
 
@@ -185,23 +203,47 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .map(|_| ())
             .map_err(|_| "station_runtime_binding_revoke_failed")
     }
-    fn prepare_binding(&self, descriptor: BindingDescriptor, verified_session: VerifiedSession) -> Result<(), &'static str> {
-        self.client.prepare_binding(descriptor, verified_session, self.timeout).map_err(|_| "station_runtime_binding_prepare_failed")
+    fn prepare_binding(
+        &self,
+        descriptor: BindingDescriptor,
+        verified_session: VerifiedSession,
+    ) -> Result<(), &'static str> {
+        self.client
+            .prepare_binding(descriptor, verified_session, self.timeout)
+            .map_err(|_| "station_runtime_binding_prepare_failed")
     }
-    fn worker_ready(&self, session_id: &str, process_identity: ProcessIdentity) -> Result<(), &'static str> {
-        self.client.worker_ready(session_id.to_owned(), process_identity, self.timeout).map_err(|_| "station_runtime_worker_ready_failed")
+    fn worker_ready(
+        &self,
+        session_id: &str,
+        process_identity: ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        self.client
+            .worker_ready(session_id.to_owned(), process_identity, self.timeout)
+            .map_err(|_| "station_runtime_worker_ready_failed")
     }
-    fn activate_binding(&self, session_id: &str) -> Result<TrustedWorkerIngressBinding, &'static str> {
-        self.client.activate_binding(session_id.to_owned(), self.timeout).map_err(|_| "station_runtime_binding_activate_failed")
+    fn activate_binding(
+        &self,
+        session_id: &str,
+    ) -> Result<TrustedWorkerIngressBinding, &'static str> {
+        self.client
+            .activate_binding(session_id.to_owned(), self.timeout)
+            .map_err(|_| "station_runtime_binding_activate_failed")
     }
     fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str> {
-        self.client.revoke_binding(session_id.to_owned(), self.timeout).map_err(|_| "station_runtime_binding_revoke_failed")
+        self.client
+            .revoke_binding(session_id.to_owned(), self.timeout)
+            .map_err(|_| "station_runtime_binding_revoke_failed")
     }
     fn monotonic_now_ms(&self) -> Result<u64, &'static str> {
         Ok(self.client.monotonic_clock().now_ms())
     }
-    fn confirm_process_reaped(&self, session_id: &str, process_identity: ProcessIdentity) -> Result<(), &'static str> {
-        self.client.confirm_process_reaped(session_id.to_owned(), process_identity, self.timeout)
+    fn confirm_process_reaped(
+        &self,
+        session_id: &str,
+        process_identity: ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        self.client
+            .confirm_process_reaped(session_id.to_owned(), process_identity, self.timeout)
             .map_err(|_| "station_runtime_process_reap_confirmation_failed")
     }
 }
@@ -221,7 +263,10 @@ pub enum StationDataPlaneError {
 }
 
 fn map_owner_timeout(error: RecvTimeoutError) -> StationDataPlaneError {
-    match error { RecvTimeoutError::Timeout => StationDataPlaneError::Timeout, RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped }
+    match error {
+        RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
+        RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -261,7 +306,8 @@ impl StationRuntimeControlClient {
         self.enqueue_command(Command::HoldOwnerForTest {
             entered: entered_tx,
             release: release_rx,
-        }).expect("test owner barrier must enqueue");
+        })
+        .expect("test owner barrier must enqueue");
         (entered_rx, release_tx)
     }
 
@@ -284,10 +330,12 @@ impl StationRuntimeControlClient {
             allowed_point_ids,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(|error| match error {
-            RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
-            RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
-        })?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(|error| match error {
+                RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
+                RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
+            })?
     }
 
     /// Revoke and remove an inactive Worker lane through the sole Runtime
@@ -306,49 +354,102 @@ impl StationRuntimeControlClient {
             worker_id,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(|error| match error {
-            RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
-            RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
-        })?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(|error| match error {
+                RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
+                RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
+            })?
     }
 
-
-    pub(crate) fn prepare_binding(&self, descriptor: BindingDescriptor, verified_session: VerifiedSession, timeout: Duration) -> Result<(), StationDataPlaneError> {
-        if timeout.is_zero() { return Err(StationDataPlaneError::InvalidRequest); }
-        let expected = SessionContext { station_id: descriptor.station_id.clone(), worker_id: descriptor.worker_id.clone(),
-            driver_instance_id: descriptor.driver_instance_id.clone(), artifact_id: descriptor.artifact_id.clone(),
-            generation: descriptor.generation, epoch: descriptor.epoch, session_id: descriptor.session_id.clone(),
-            control_revision: descriptor.control_revision, protocol_version: descriptor.protocol_version };
-        if verified_session.context() != &expected { return Err(StationDataPlaneError::InvalidRequest); }
-        let (tx, rx) = mpsc::sync_channel(1);
-        self.enqueue_command(Command::PrepareBinding { descriptor, verified_session, response: tx })?;
-        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
-    }
-
-    pub(crate) fn worker_ready(&self, session_id: impl Into<String>, process_identity: ProcessIdentity, timeout: Duration) -> Result<(), StationDataPlaneError> {
-        let session_id = session_id.into();
-        if session_id.trim().is_empty() || timeout.is_zero() || process_identity.pid == 0 || process_identity.start_token == 0 || process_identity.executable_sha256.len() != 64 {
+    pub(crate) fn prepare_binding(
+        &self,
+        descriptor: BindingDescriptor,
+        verified_session: VerifiedSession,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        if timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let expected = SessionContext {
+            station_id: descriptor.station_id.clone(),
+            worker_id: descriptor.worker_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(),
+            artifact_id: descriptor.artifact_id.clone(),
+            generation: descriptor.generation,
+            epoch: descriptor.epoch,
+            session_id: descriptor.session_id.clone(),
+            control_revision: descriptor.control_revision,
+            protocol_version: descriptor.protocol_version,
+        };
+        if verified_session.context() != &expected {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let (tx, rx) = mpsc::sync_channel(1);
-        self.enqueue_command(Command::WorkerReady { session_id, process_identity, response: tx })?;
+        self.enqueue_command(Command::PrepareBinding {
+            descriptor,
+            verified_session,
+            response: tx,
+        })?;
         rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
-    pub(crate) fn activate_binding(&self, session_id: impl Into<String>, timeout: Duration) -> Result<TrustedWorkerIngressBinding, StationDataPlaneError> {
+    pub(crate) fn worker_ready(
+        &self,
+        session_id: impl Into<String>,
+        process_identity: ProcessIdentity,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
         let session_id = session_id.into();
-        if session_id.trim().is_empty() || timeout.is_zero() { return Err(StationDataPlaneError::InvalidRequest); }
+        if session_id.trim().is_empty()
+            || timeout.is_zero()
+            || process_identity.pid == 0
+            || process_identity.start_token == 0
+            || process_identity.executable_sha256.len() != 64
+        {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
         let (tx, rx) = mpsc::sync_channel(1);
-        self.enqueue_command(Command::ActivateBinding { session_id, response: tx })?;
+        self.enqueue_command(Command::WorkerReady {
+            session_id,
+            process_identity,
+            response: tx,
+        })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    pub(crate) fn activate_binding(
+        &self,
+        session_id: impl Into<String>,
+        timeout: Duration,
+    ) -> Result<TrustedWorkerIngressBinding, StationDataPlaneError> {
+        let session_id = session_id.into();
+        if session_id.trim().is_empty() || timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::ActivateBinding {
+            session_id,
+            response: tx,
+        })?;
         rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
     /// Mark the binding Revoking; confirmation of OS process reap is separate.
-    pub(crate) fn revoke_binding(&self, session_id: impl Into<String>, timeout: Duration) -> Result<(), StationDataPlaneError> {
+    pub(crate) fn revoke_binding(
+        &self,
+        session_id: impl Into<String>,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
         let session_id = session_id.into();
-        if session_id.trim().is_empty() || timeout.is_zero() { return Err(StationDataPlaneError::InvalidRequest); }
+        if session_id.trim().is_empty() || timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
         let (tx, rx) = mpsc::sync_channel(1);
-        self.enqueue_command(Command::RevokeBinding { session_id, response: tx })?;
+        self.enqueue_command(Command::RevokeBinding {
+            session_id,
+            response: tx,
+        })?;
         rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
@@ -361,13 +462,25 @@ impl StationRuntimeControlClient {
         timeout: Duration,
     ) -> Result<(), StationDataPlaneError> {
         let session_id = session_id.into();
-        if session_id.trim().is_empty() || session_id.len() > 128 || timeout.is_zero()
-            || process_identity.pid == 0 || process_identity.start_token == 0
+        if session_id.trim().is_empty()
+            || session_id.len() > 128
+            || timeout.is_zero()
+            || process_identity.pid == 0
+            || process_identity.start_token == 0
             || process_identity.executable_sha256.len() != 64
-            || !process_identity.executable_sha256.bytes().all(|b| b.is_ascii_hexdigit())
-        { return Err(StationDataPlaneError::InvalidRequest); }
+            || !process_identity
+                .executable_sha256
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
         let (tx, rx) = mpsc::sync_channel(1);
-        self.enqueue_command(Command::ConfirmProcessReaped { session_id, process_identity, response: tx })?;
+        self.enqueue_command(Command::ConfirmProcessReaped {
+            session_id,
+            process_identity,
+            response: tx,
+        })?;
         rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
@@ -388,10 +501,12 @@ impl StationRuntimeControlClient {
             worker_id,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(|error| match error {
-            RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
-            RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
-        })
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(|error| match error {
+                RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
+                RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
+            })
     }
 
     /// Revoke the current ACTIVE session before Supervisor stop/restart.
@@ -410,10 +525,12 @@ impl StationRuntimeControlClient {
             worker_id,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(|error| match error {
-            RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
-            RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
-        })?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(|error| match error {
+                RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
+                RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
+            })?
     }
 
     /// Internal transport handoff. Only the authenticated UDS/Named Pipe
@@ -442,10 +559,12 @@ impl StationRuntimeControlClient {
             items,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(|error| match error {
-            RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
-            RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
-        })?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(|error| match error {
+                RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
+                RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
+            })?
     }
 
     /// Drain a bounded number of samples through StationRuntime's authoritative
@@ -463,10 +582,12 @@ impl StationRuntimeControlClient {
             max_items,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(|error| match error {
-            RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
-            RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
-        })
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(|error| match error {
+                RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
+                RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
+            })
     }
 
     pub fn ingress_stats(
@@ -477,11 +598,15 @@ impl StationRuntimeControlClient {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let (response_tx, response_rx) = mpsc::sync_channel(1);
-        self.enqueue_command(Command::IngressStats { response: response_tx })?;
-        response_rx.recv_timeout(timeout).map_err(|error| match error {
-            RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
-            RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
-        })
+        self.enqueue_command(Command::IngressStats {
+            response: response_tx,
+        })?;
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(|error| match error {
+                RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
+                RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
+            })
     }
 
     /// Obtain the exact monotonic clock shared by control, telemetry and Runtime
@@ -721,7 +846,10 @@ fn run_owner(
                     .map_err(StationDataPlaneError::Ingress);
                 let _ = response.send(result);
             }
-            Command::UnregisterWorkerLane { worker_id, response } => {
+            Command::UnregisterWorkerLane {
+                worker_id,
+                response,
+            } => {
                 let result = if runtime
                     .active_worker_ingress_binding(&worker_id, clock.now_ms())
                     .is_some()
@@ -734,7 +862,11 @@ fn run_owner(
                 };
                 let _ = response.send(result);
             }
-            Command::PrepareBinding { descriptor, verified_session, response } => {
+            Command::PrepareBinding {
+                descriptor,
+                verified_session,
+                response,
+            } => {
                 let session_id = descriptor.session_id.clone();
                 let result = if runtime.state() != StationRuntimeState::Running
                     || descriptor.station_id != runtime.station_id()
@@ -742,48 +874,90 @@ fn run_owner(
                 {
                     Err(StationDataPlaneError::InvalidRequest)
                 } else {
-                    runtime.control_bindings_mut().prepare(descriptor)
-                        .and_then(|_| runtime.control_bindings_mut().authenticate_session(&session_id, verified_session))
-                        .map(|_| ()).map_err(StationDataPlaneError::Binding)
+                    runtime
+                        .control_bindings_mut()
+                        .prepare(descriptor)
+                        .and_then(|_| {
+                            runtime
+                                .control_bindings_mut()
+                                .authenticate_session(&session_id, verified_session)
+                        })
+                        .map(|_| ())
+                        .map_err(StationDataPlaneError::Binding)
                 };
                 let _ = response.send(result);
             }
-            Command::WorkerReady { session_id, process_identity, response } => {
-                let result = runtime.control_bindings_mut().process_started(&session_id, process_identity.clone())
-                    .and_then(|_| runtime.control_bindings_mut().worker_ready(&session_id, &process_identity))
+            Command::WorkerReady {
+                session_id,
+                process_identity,
+                response,
+            } => {
+                let result = runtime
+                    .control_bindings_mut()
+                    .process_started(&session_id, process_identity.clone())
+                    .and_then(|_| {
+                        runtime
+                            .control_bindings_mut()
+                            .worker_ready(&session_id, &process_identity)
+                    })
                     .map_err(StationDataPlaneError::Binding);
                 let _ = response.send(result);
             }
-            Command::ActivateBinding { session_id, response } => {
-                let result = runtime.control_bindings_mut().activate(&session_id, clock.now_ms())
+            Command::ActivateBinding {
+                session_id,
+                response,
+            } => {
+                let result = runtime
+                    .control_bindings_mut()
+                    .activate(&session_id, clock.now_ms())
                     .map_err(StationDataPlaneError::Binding)
                     .and_then(|_| {
-                        let worker_id = runtime.control_bindings_mut().snapshot(&session_id)
+                        let worker_id = runtime
+                            .control_bindings_mut()
+                            .snapshot(&session_id)
                             .map(|snapshot| snapshot.descriptor.worker_id.clone())
-                            .ok_or_else(|| StationDataPlaneError::Binding(ControlSyncError::UnknownSession(session_id.clone())))?;
-                        runtime.active_worker_ingress_binding(&worker_id, clock.now_ms()).ok_or(StationDataPlaneError::NoActiveBinding)
+                            .ok_or_else(|| {
+                                StationDataPlaneError::Binding(ControlSyncError::UnknownSession(
+                                    session_id.clone(),
+                                ))
+                            })?;
+                        runtime
+                            .active_worker_ingress_binding(&worker_id, clock.now_ms())
+                            .ok_or(StationDataPlaneError::NoActiveBinding)
                     });
                 let _ = response.send(result);
             }
-            Command::RevokeBinding { session_id, response } => {
+            Command::RevokeBinding {
+                session_id,
+                response,
+            } => {
                 // Revoke is deliberately idempotent for rollback after an
                 // ambiguous PrepareBinding timeout. Since this command is
                 // serialized by the Runtime owner, an absent session means
                 // Prepare was not applied (or has already been fully removed).
                 let result = match runtime.control_bindings_mut().snapshot(&session_id) {
                     None => Ok(()),
-                    Some(snapshot) if matches!(
-                        snapshot.state,
-                        crate::control_sync::BindingState::Revoking
-                            | crate::control_sync::BindingState::Revoked
-                    ) => Ok(()),
-                    Some(_) => runtime.control_bindings_mut()
+                    Some(snapshot)
+                        if matches!(
+                            snapshot.state,
+                            crate::control_sync::BindingState::Revoking
+                                | crate::control_sync::BindingState::Revoked
+                        ) =>
+                    {
+                        Ok(())
+                    }
+                    Some(_) => runtime
+                        .control_bindings_mut()
                         .revoke(&session_id)
                         .map_err(StationDataPlaneError::Binding),
                 };
                 let _ = response.send(result);
             }
-            Command::ConfirmProcessReaped { session_id, process_identity, response } => {
+            Command::ConfirmProcessReaped {
+                session_id,
+                process_identity,
+                response,
+            } => {
                 // A repeated confirmation is safe only for the same measured
                 // process identity. Never turn a mismatched PID/start token into
                 // successful cleanup evidence.
@@ -795,18 +969,26 @@ fn run_owner(
                     {
                         Ok(())
                     }
-                    Some(_) => runtime.control_bindings_mut()
+                    Some(_) => runtime
+                        .control_bindings_mut()
                         .confirm_process_reaped(&session_id, &process_identity)
                         .map_err(StationDataPlaneError::Binding),
                 };
                 let _ = response.send(result);
             }
-            Command::GetActiveBinding { worker_id, response } => {
+            Command::GetActiveBinding {
+                worker_id,
+                response,
+            } => {
                 let binding = runtime.active_worker_ingress_binding(&worker_id, clock.now_ms());
                 let _ = response.send(binding);
             }
-            Command::RevokeActiveBinding { worker_id, response } => {
-                let result = match runtime.active_worker_ingress_binding(&worker_id, clock.now_ms()) {
+            Command::RevokeActiveBinding {
+                worker_id,
+                response,
+            } => {
+                let result = match runtime.active_worker_ingress_binding(&worker_id, clock.now_ms())
+                {
                     Some(binding) => runtime
                         .control_bindings_mut()
                         .revoke(binding.session_id())
@@ -822,8 +1004,7 @@ fn run_owner(
                 items,
                 response,
             } => {
-                let result = match runtime
-                    .active_worker_ingress_binding(&worker_id, clock.now_ms())
+                let result = match runtime.active_worker_ingress_binding(&worker_id, clock.now_ms())
                 {
                     Some(active) if active == binding => ingress
                         .enqueue_trusted_batch(&binding, items)
@@ -939,39 +1120,114 @@ mod tests {
             lease_duration_ms: 1_500,
         };
         let proof = create_runtime_proof(
-            "service-test-key-v1", &[0x6a; 32], &context, &[0x11; 32], &[0x22; 32],
-        ).unwrap();
+            "service-test-key-v1",
+            &[0x6a; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+        )
+        .unwrap();
         let verified = verify_runtime_proof(
-            "service-test-key-v1", &[0x6a; 32], &context, &[0x11; 32], &[0x22; 32], &proof,
-        ).unwrap();
+            "service-test-key-v1",
+            &[0x6a; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+            &proof,
+        )
+        .unwrap();
 
-        let mut runtime = StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        let mut runtime =
+            StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
         runtime.start().unwrap();
-        let service = StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
-        let adapter = HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(2)).unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let adapter =
+            HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(2))
+                .unwrap();
 
-        crate::host_control::StationRuntimeControlClient::prepare_binding(&adapter, descriptor, verified).unwrap();
-        let identity = ProcessIdentity { pid: 1234, start_token: 88, executable_sha256: "b".repeat(64) };
-        crate::host_control::StationRuntimeControlClient::worker_ready(&adapter, &context.session_id, identity.clone()).unwrap();
-        let binding = crate::host_control::StationRuntimeControlClient::activate_binding(&adapter, &context.session_id).unwrap();
+        crate::host_control::StationRuntimeControlClient::prepare_binding(
+            &adapter, descriptor, verified,
+        )
+        .unwrap();
+        let identity = ProcessIdentity {
+            pid: 1234,
+            start_token: 88,
+            executable_sha256: "b".repeat(64),
+        };
+        crate::host_control::StationRuntimeControlClient::worker_ready(
+            &adapter,
+            &context.session_id,
+            identity.clone(),
+        )
+        .unwrap();
+        let binding = crate::host_control::StationRuntimeControlClient::activate_binding(
+            &adapter,
+            &context.session_id,
+        )
+        .unwrap();
         assert_eq!(binding.worker_id(), context.worker_id);
 
-        crate::host_control::StationRuntimeControlClient::revoke_binding(&adapter, &context.session_id).unwrap();
-        assert!(service.client().active_ingress_binding(context.worker_id.clone(), Duration::from_secs(2)).unwrap().is_none());
+        crate::host_control::StationRuntimeControlClient::revoke_binding(
+            &adapter,
+            &context.session_id,
+        )
+        .unwrap();
+        assert!(service
+            .client()
+            .active_ingress_binding(context.worker_id.clone(), Duration::from_secs(2))
+            .unwrap()
+            .is_none());
         // Retrying rollback commands is safe after the owner has already
         // transitioned the binding to Revoking/Revoked.
-        crate::host_control::StationRuntimeControlClient::revoke_binding(&adapter, &context.session_id).unwrap();
-        assert!(crate::host_control::StationRuntimeControlClient::monotonic_now_ms(&adapter).is_ok());
-        let wrong_identity = ProcessIdentity { pid: identity.pid, start_token: identity.start_token + 1, executable_sha256: identity.executable_sha256.clone() };
-        assert!(crate::host_control::StationRuntimeControlClient::confirm_process_reaped(&adapter, &context.session_id, wrong_identity).is_err());
-        crate::host_control::StationRuntimeControlClient::confirm_process_reaped(&adapter, &context.session_id, identity.clone()).unwrap();
-        crate::host_control::StationRuntimeControlClient::confirm_process_reaped(&adapter, &context.session_id, identity).unwrap();
-        crate::host_control::StationRuntimeControlClient::revoke_binding(&adapter, "session-never-prepared").unwrap();
+        crate::host_control::StationRuntimeControlClient::revoke_binding(
+            &adapter,
+            &context.session_id,
+        )
+        .unwrap();
+        assert!(
+            crate::host_control::StationRuntimeControlClient::monotonic_now_ms(&adapter).is_ok()
+        );
+        let wrong_identity = ProcessIdentity {
+            pid: identity.pid,
+            start_token: identity.start_token + 1,
+            executable_sha256: identity.executable_sha256.clone(),
+        };
+        assert!(
+            crate::host_control::StationRuntimeControlClient::confirm_process_reaped(
+                &adapter,
+                &context.session_id,
+                wrong_identity
+            )
+            .is_err()
+        );
+        crate::host_control::StationRuntimeControlClient::confirm_process_reaped(
+            &adapter,
+            &context.session_id,
+            identity.clone(),
+        )
+        .unwrap();
+        crate::host_control::StationRuntimeControlClient::confirm_process_reaped(
+            &adapter,
+            &context.session_id,
+            identity,
+        )
+        .unwrap();
+        crate::host_control::StationRuntimeControlClient::revoke_binding(
+            &adapter,
+            "session-never-prepared",
+        )
+        .unwrap();
         crate::host_control::StationRuntimeControlClient::confirm_process_reaped(
             &adapter,
             "session-never-prepared",
-            ProcessIdentity { pid: 9876, start_token: 1, executable_sha256: "c".repeat(64) },
-        ).unwrap();
+            ProcessIdentity {
+                pid: 9876,
+                start_token: 1,
+                executable_sha256: "c".repeat(64),
+            },
+        )
+        .unwrap();
         service.shutdown().unwrap();
     }
 
@@ -996,14 +1252,27 @@ mod tests {
             lease_duration_ms: 30_000,
         };
         let proof = create_runtime_proof(
-            "service-test-key-v1", &[0x6a; 32], &context, &[0x11; 32], &[0x22; 32],
-        ).unwrap();
+            "service-test-key-v1",
+            &[0x6a; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+        )
+        .unwrap();
         let verified = verify_runtime_proof(
-            "service-test-key-v1", &[0x6a; 32], &context, &[0x11; 32], &[0x22; 32], &proof,
-        ).unwrap();
-        let mut runtime = StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+            "service-test-key-v1",
+            &[0x6a; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+            &proof,
+        )
+        .unwrap();
+        let mut runtime =
+            StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
         runtime.start().unwrap();
-        let service = StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
         let client = service.client();
 
         // Hold the real owner thread so PrepareBinding is definitely queued
@@ -1022,7 +1291,11 @@ mod tests {
         // Queue READY and Revoke behind the timed-out Prepare. The owner will
         // process all three in order after the barrier is released.
         assert_eq!(
-            client.worker_ready(context.session_id.clone(), identity.clone(), Duration::from_millis(2)),
+            client.worker_ready(
+                context.session_id.clone(),
+                identity.clone(),
+                Duration::from_millis(2)
+            ),
             Err(StationDataPlaneError::Timeout),
         );
         assert_eq!(
@@ -1033,13 +1306,16 @@ mod tests {
 
         // Retry through the same owner. Revoke/confirm are idempotent and
         // the exact process identity is required before reservation release.
-        client.revoke_binding(context.session_id.clone(), Duration::from_secs(2)).unwrap();
-        client.confirm_process_reaped(
-            context.session_id.clone(), identity, Duration::from_secs(2),
-        ).unwrap();
-        assert!(client.active_ingress_binding(
-            context.worker_id.clone(), Duration::from_secs(2),
-        ).unwrap().is_none());
+        client
+            .revoke_binding(context.session_id.clone(), Duration::from_secs(2))
+            .unwrap();
+        client
+            .confirm_process_reaped(context.session_id.clone(), identity, Duration::from_secs(2))
+            .unwrap();
+        assert!(client
+            .active_ingress_binding(context.worker_id.clone(), Duration::from_secs(2),)
+            .unwrap()
+            .is_none());
 
         // The exact Driver reservation must have been released: a newer
         // authenticated session for the same Worker/driver can now prepare.
@@ -1060,24 +1336,47 @@ mod tests {
             lease_duration_ms: 30_000,
         };
         let next_proof = create_runtime_proof(
-            "service-test-key-v1", &[0x6a; 32], &next_context, &[0x11; 32], &[0x22; 32],
-        ).unwrap();
+            "service-test-key-v1",
+            &[0x6a; 32],
+            &next_context,
+            &[0x11; 32],
+            &[0x22; 32],
+        )
+        .unwrap();
         let next_verified = verify_runtime_proof(
-            "service-test-key-v1", &[0x6a; 32], &next_context, &[0x11; 32], &[0x22; 32], &next_proof,
-        ).unwrap();
-        client.prepare_binding(next_descriptor, next_verified, Duration::from_secs(2)).unwrap();
+            "service-test-key-v1",
+            &[0x6a; 32],
+            &next_context,
+            &[0x11; 32],
+            &[0x22; 32],
+            &next_proof,
+        )
+        .unwrap();
+        client
+            .prepare_binding(next_descriptor, next_verified, Duration::from_secs(2))
+            .unwrap();
         let next_identity = ProcessIdentity {
             pid: 4322,
             start_token: 78,
             executable_sha256: "e".repeat(64),
         };
-        client.worker_ready(
-            next_context.session_id.clone(), next_identity.clone(), Duration::from_secs(2),
-        ).unwrap();
-        client.revoke_binding(next_context.session_id.clone(), Duration::from_secs(2)).unwrap();
-        client.confirm_process_reaped(
-            next_context.session_id, next_identity, Duration::from_secs(2),
-        ).unwrap();
+        client
+            .worker_ready(
+                next_context.session_id.clone(),
+                next_identity.clone(),
+                Duration::from_secs(2),
+            )
+            .unwrap();
+        client
+            .revoke_binding(next_context.session_id.clone(), Duration::from_secs(2))
+            .unwrap();
+        client
+            .confirm_process_reaped(
+                next_context.session_id,
+                next_identity,
+                Duration::from_secs(2),
+            )
+            .unwrap();
         service.shutdown().unwrap();
     }
 
@@ -1261,18 +1560,18 @@ mod tests {
 
     #[test]
     fn host_provisioning_adapter_registers_allowlist_and_revokes_through_runtime_owner() {
-        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::driver_admission::{
+            test_complete_evidence, DriverAdmissionGate, DriverProtocol,
+        };
         use crate::host_control::StationRuntimeControlClient as HostRuntimeClient;
 
         let mut runtime = StationRuntime::new("station-host-adapter-test", 5).unwrap();
         runtime.start().unwrap();
         let service =
             StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
-        let adapter = HostStationRuntimeControlAdapter::new(
-            service.client(),
-            Duration::from_secs(2),
-        )
-        .unwrap();
+        let adapter =
+            HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(2))
+                .unwrap();
 
         let invalid_approval = DriverAdmissionGate::evaluate(
             "worker-host-adapter-test",
@@ -1333,7 +1632,9 @@ mod tests {
 
     #[test]
     fn data_plane_owner_rejects_telemetry_without_live_runtime_binding() {
-        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::driver_admission::{
+            test_complete_evidence, DriverAdmissionGate, DriverProtocol,
+        };
         use crate::station_runtime::{PointQuality, PointValue, POINT_VALUE_SCHEMA_VERSION};
         use serde_json::Value;
         let mut runtime = StationRuntime::new("station-service-test", 5).unwrap();
@@ -1370,7 +1671,9 @@ mod tests {
 
     #[test]
     fn data_plane_owner_unregisters_lane_and_releases_queue_budget() {
-        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::driver_admission::{
+            test_complete_evidence, DriverAdmissionGate, DriverProtocol,
+        };
 
         let mut runtime = StationRuntime::new("station-service-test", 5).unwrap();
         runtime.start().unwrap();
@@ -1410,7 +1713,9 @@ mod tests {
     #[test]
     fn data_plane_owner_publishes_only_after_authenticated_active_binding() {
         use crate::control_protocol::ControlMessageType;
-        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::driver_admission::{
+            test_complete_evidence, DriverAdmissionGate, DriverProtocol,
+        };
         use crate::session_auth::SessionKeyMaterial;
         use crate::station_runtime::{PointQuality, PointValue, POINT_VALUE_SCHEMA_VERSION};
         use serde_json::Value;
@@ -1473,7 +1778,10 @@ mod tests {
             1_500u64.to_be_bytes().to_vec(),
         );
         assert_eq!(
-            client.submit(&context.session_id, prepared, Duration::from_secs(2)).unwrap().0,
+            client
+                .submit(&context.session_id, prepared, Duration::from_secs(2))
+                .unwrap()
+                .0,
             RuntimeControlOutcome::BindingPrepared
         );
 
@@ -1495,7 +1803,10 @@ mod tests {
             ready_payload,
         );
         assert_eq!(
-            client.submit(&context.session_id, ready, Duration::from_secs(2)).unwrap().0,
+            client
+                .submit(&context.session_id, ready, Duration::from_secs(2))
+                .unwrap()
+                .0,
             RuntimeControlOutcome::WorkerReady
         );
         let active = frame(
@@ -1507,7 +1818,10 @@ mod tests {
             Vec::new(),
         );
         assert_eq!(
-            client.submit(&context.session_id, active, Duration::from_secs(2)).unwrap().0,
+            client
+                .submit(&context.session_id, active, Duration::from_secs(2))
+                .unwrap()
+                .0,
             RuntimeControlOutcome::BindingActive
         );
 
@@ -1533,12 +1847,16 @@ mod tests {
             .active_ingress_binding(&context.worker_id, Duration::from_secs(2))
             .unwrap()
             .expect("active binding issued by Station Runtime");
-        let wrong_binding = active_binding.clone().with_test_process_identity(ProcessIdentity {
-            pid: identity.pid,
-            start_token: identity.start_token + 1,
-            executable_sha256: identity.executable_sha256.clone(),
-        });
-        let stale_epoch_binding = active_binding.clone().with_test_epoch(active_binding.epoch() + 1);
+        let wrong_binding = active_binding
+            .clone()
+            .with_test_process_identity(ProcessIdentity {
+                pid: identity.pid,
+                start_token: identity.start_token + 1,
+                executable_sha256: identity.executable_sha256.clone(),
+            });
+        let stale_epoch_binding = active_binding
+            .clone()
+            .with_test_epoch(active_binding.epoch() + 1);
         let sample = WorkerPoint {
             point_id: "space.temp".to_owned(),
             point: PointValue {
@@ -1588,7 +1906,13 @@ mod tests {
                 worker_id: context.worker_id.clone(),
             }]
         );
-        assert_eq!(client.ingress_stats(Duration::from_secs(2)).unwrap().queued_items, 0);
+        assert_eq!(
+            client
+                .ingress_stats(Duration::from_secs(2))
+                .unwrap()
+                .queued_items,
+            0
+        );
         assert_eq!(
             client.revoke_active_binding(&context.worker_id, Duration::from_secs(2)),
             Ok(true)
@@ -1622,5 +1946,4 @@ mod tests {
         );
         service.shutdown().unwrap();
     }
-
 }

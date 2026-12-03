@@ -1354,13 +1354,24 @@ mod registry_load_tests {
         let mut stale_runtime = registry.prepare_instance(&descriptor).unwrap();
         let mut stale_descriptor = data_plane_descriptor.clone();
         stale_descriptor["epoch"] = serde_json::json!(100);
-        assert!(stale_runtime.inject_data_plane_descriptor(stale_descriptor).is_err());
-        assert!(!stale_runtime.spec.initial_config.as_ref().unwrap().as_object().unwrap().contains_key("data_plane"));
+        assert!(stale_runtime
+            .inject_data_plane_descriptor(stale_descriptor)
+            .is_err());
+        assert!(!stale_runtime
+            .spec
+            .initial_config
+            .as_ref()
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("data_plane"));
 
         let mut empty_session = registry.prepare_instance(&descriptor).unwrap();
         let mut invalid_session_descriptor = data_plane_descriptor.clone();
         invalid_session_descriptor["session_id"] = serde_json::json!("");
-        assert!(empty_session.inject_data_plane_descriptor(invalid_session_descriptor).is_err());
+        assert!(empty_session
+            .inject_data_plane_descriptor(invalid_session_descriptor)
+            .is_err());
 
         let mut wrong_worker = registry.prepare_instance(&descriptor).unwrap();
         let mismatched_descriptor = serde_json::json!({

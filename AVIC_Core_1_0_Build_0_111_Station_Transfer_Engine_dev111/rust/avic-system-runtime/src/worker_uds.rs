@@ -6,6 +6,7 @@
 //! contract frames only; it does not dispatch commands or OWN operations.
 
 use crate::driver_admission::DriverAdmissionApproval;
+use crate::host_control::{DataPlaneEndpointLease, DataPlaneEndpointManager};
 use crate::station_control_service::StationRuntimeControlClient;
 use crate::station_runtime::StationRuntime;
 use crate::worker_contract::{
@@ -29,7 +30,6 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use crate::host_control::{DataPlaneEndpointLease, DataPlaneEndpointManager};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,7 +311,6 @@ impl WorkerUdsEndpoint {
         Ok((peer, header, sequence, count))
     }
 
-
     /// Production endpoint-thread path. Socket I/O and OS peer verification
     /// stay on this thread; decoded events are forwarded through the bounded
     /// Station Runtime owner queue. No mutable Runtime or ingress reference is
@@ -371,12 +370,7 @@ impl WorkerUdsEndpoint {
             .map(|(point_id, point)| WorkerPoint { point_id, point })
             .collect();
         if client
-            .enqueue_authenticated_batch(
-                &self.worker_id,
-                binding.clone(),
-                items,
-                owner_timeout,
-            )
+            .enqueue_authenticated_batch(&self.worker_id, binding.clone(), items, owner_timeout)
             .is_err()
         {
             self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
@@ -548,7 +542,6 @@ pub struct WorkerUdsEndpointManager {
     arm_states: std::collections::BTreeMap<String, EndpointArmState>,
 }
 
-
 /// Host Control adapter over the single-owner UDS endpoint registry.
 /// The registry must be pre-registered by the Station Runtime owner; this
 /// adapter never receives or mutates WorkerIngressHub directly.
@@ -570,15 +563,23 @@ impl DataPlaneEndpointLease for WorkerUdsDataPlaneEndpointLease {
     }
 
     fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
-        let mut manager = self.manager.lock().map_err(|_| "uds_endpoint_manager_poisoned")?;
-        manager.revoke(&self.worker_id, &self.identity).map_err(|_| "uds_endpoint_revoke_failed")?;
+        let mut manager = self
+            .manager
+            .lock()
+            .map_err(|_| "uds_endpoint_manager_poisoned")?;
+        manager
+            .revoke(&self.worker_id, &self.identity)
+            .map_err(|_| "uds_endpoint_revoke_failed")?;
         Ok(())
     }
 }
 
 impl WorkerUdsDataPlaneEndpointAdapter {
     pub fn new(manager: Arc<Mutex<WorkerUdsEndpointManager>>) -> Self {
-        Self { manager, committed: Mutex::new(std::collections::BTreeMap::new()) }
+        Self {
+            manager,
+            committed: Mutex::new(std::collections::BTreeMap::new()),
+        }
     }
 }
 
@@ -590,17 +591,27 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
         binding: &TrustedWorkerIngressBinding,
         now_monotonic_ms: u64,
     ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str> {
-        if self.committed.lock().map_err(|_| "uds_endpoint_lease_map_poisoned")?.contains_key(&prepared.spec.id) {
+        if self
+            .committed
+            .lock()
+            .map_err(|_| "uds_endpoint_lease_map_poisoned")?
+            .contains_key(&prepared.spec.id)
+        {
             return Err("uds_previous_endpoint_lease_not_released");
         }
-        let mut manager = self.manager.lock().map_err(|_| "uds_endpoint_manager_poisoned")?;
-        manager.create_and_arm_endpoint(
-            &prepared.spec.id,
-            prepared.artifact_generation,
-            runtime_generation,
-            binding,
-            now_monotonic_ms,
-        ).map_err(|_| "uds_endpoint_activation_failed")?;
+        let mut manager = self
+            .manager
+            .lock()
+            .map_err(|_| "uds_endpoint_manager_poisoned")?;
+        manager
+            .create_and_arm_endpoint(
+                &prepared.spec.id,
+                prepared.artifact_generation,
+                runtime_generation,
+                binding,
+                now_monotonic_ms,
+            )
+            .map_err(|_| "uds_endpoint_activation_failed")?;
         let descriptor = match manager.active_data_plane_descriptor(
             &prepared.spec.id,
             prepared.artifact_generation,
@@ -624,20 +635,38 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
     }
 
     fn disarm(&self, worker_id: &str) -> Result<(), &'static str> {
-        self.manager.lock().map_err(|_| "uds_endpoint_manager_poisoned")?.disarm(worker_id);
-        self.committed.lock().map_err(|_| "uds_endpoint_lease_map_poisoned")?.remove(worker_id);
+        self.manager
+            .lock()
+            .map_err(|_| "uds_endpoint_manager_poisoned")?
+            .disarm(worker_id);
+        self.committed
+            .lock()
+            .map_err(|_| "uds_endpoint_lease_map_poisoned")?
+            .remove(worker_id);
         Ok(())
     }
 
-    fn revoke(&self, worker_id: &str, identity: &EndpointBindingIdentity) -> Result<(), &'static str> {
-        self.manager.lock().map_err(|_| "uds_endpoint_manager_poisoned")?
-            .revoke(worker_id, identity).map_err(|_| "uds_endpoint_revoke_failed")?;
-        self.committed.lock().map_err(|_| "uds_endpoint_lease_map_poisoned")?.remove(worker_id);
+    fn revoke(
+        &self,
+        worker_id: &str,
+        identity: &EndpointBindingIdentity,
+    ) -> Result<(), &'static str> {
+        self.manager
+            .lock()
+            .map_err(|_| "uds_endpoint_manager_poisoned")?
+            .revoke(worker_id, identity)
+            .map_err(|_| "uds_endpoint_revoke_failed")?;
+        self.committed
+            .lock()
+            .map_err(|_| "uds_endpoint_lease_map_poisoned")?
+            .remove(worker_id);
         Ok(())
     }
 
     fn commit(&self, worker_id: &str, lease: Box<dyn DataPlaneEndpointLease>) {
-        self.committed.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.committed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(worker_id.to_owned(), lease);
     }
 }
@@ -684,7 +713,8 @@ impl WorkerUdsEndpointManager {
         }
         hub.register_worker_with_point_allowlist(approval, source_id.clone(), allowed_point_ids)
             .map_err(WorkerUdsError::Ingress)?;
-        self.arm_states.insert(worker_id.clone(), EndpointArmState::disarmed());
+        self.arm_states
+            .insert(worker_id.clone(), EndpointArmState::disarmed());
         self.registrations.insert(
             worker_id,
             WorkerUdsRegistration {
@@ -695,7 +725,6 @@ impl WorkerUdsEndpointManager {
         );
         Ok(())
     }
-
 
     /// Register the endpoint and its point allowlist through the Station owner.
     /// The endpoint manager does not receive or mutate WorkerIngressHub.
@@ -729,9 +758,15 @@ impl WorkerUdsEndpointManager {
             return Err(WorkerUdsError::DuplicateWorker(worker_id));
         }
         client
-            .register_worker_lane(approval, source_id.clone(), allowed_point_ids, owner_timeout)
+            .register_worker_lane(
+                approval,
+                source_id.clone(),
+                allowed_point_ids,
+                owner_timeout,
+            )
             .map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?;
-        self.arm_states.insert(worker_id.clone(), EndpointArmState::disarmed());
+        self.arm_states
+            .insert(worker_id.clone(), EndpointArmState::disarmed());
         self.registrations.insert(
             worker_id,
             WorkerUdsRegistration {
@@ -877,7 +912,6 @@ impl WorkerUdsEndpointManager {
             .collect()
     }
 
-
     /// Reconcile from opaque bindings issued by the Station Runtime owner.
     /// Endpoint lifecycle remains local; no mutable Runtime reference escapes.
     pub fn reconcile_from_owner(
@@ -928,12 +962,19 @@ impl WorkerUdsEndpointManager {
         now_monotonic_ms: u64,
     ) -> Result<WorkerUdsReconcileOutcome, WorkerUdsError> {
         binding
-            .validate_endpoint_activation(worker_id, artifact_generation, runtime_generation, now_monotonic_ms)
+            .validate_endpoint_activation(
+                worker_id,
+                artifact_generation,
+                runtime_generation,
+                now_monotonic_ms,
+            )
             .map_err(WorkerUdsError::EndpointArm)?;
         let restart = matches!(
             self.arm_states.get(worker_id),
             Some(EndpointArmState::Revoked(_))
-                | Some(EndpointArmState::Disarmed { last_binding: Some(_) })
+                | Some(EndpointArmState::Disarmed {
+                    last_binding: Some(_)
+                })
         );
         if restart {
             self.rearm_for_new_session(worker_id, binding, now_monotonic_ms)
@@ -953,7 +994,12 @@ impl WorkerUdsEndpointManager {
         now_monotonic_ms: u64,
     ) -> Result<WorkerUdsReconcileOutcome, WorkerUdsError> {
         binding
-            .validate_endpoint_activation(worker_id, artifact_generation, runtime_generation, now_monotonic_ms)
+            .validate_endpoint_activation(
+                worker_id,
+                artifact_generation,
+                runtime_generation,
+                now_monotonic_ms,
+            )
             .map_err(WorkerUdsError::EndpointArm)?;
         self.rearm_for_new_session(worker_id, binding, now_monotonic_ms)
     }
@@ -968,9 +1014,13 @@ impl WorkerUdsEndpointManager {
             self.arm_states.get(worker_id),
             Some(EndpointArmState::Disarmed { last_binding: None })
         ) {
-            return Err(WorkerUdsError::EndpointArm(EndpointArmError::RequiresExplicitRearm));
+            return Err(WorkerUdsError::EndpointArm(
+                EndpointArmError::RequiresExplicitRearm,
+            ));
         }
-        if !crate::process_host::verify_process_identity(binding.process_identity()).unwrap_or(false) {
+        if !crate::process_host::verify_process_identity(binding.process_identity())
+            .unwrap_or(false)
+        {
             return Err(WorkerUdsError::BindingNotAdmitted);
         }
         self.reconcile_active(worker_id, binding, now_monotonic_ms)
@@ -986,11 +1036,17 @@ impl WorkerUdsEndpointManager {
         if !matches!(
             self.arm_states.get(worker_id),
             Some(EndpointArmState::Revoked(_))
-                | Some(EndpointArmState::Disarmed { last_binding: Some(_) })
+                | Some(EndpointArmState::Disarmed {
+                    last_binding: Some(_)
+                })
         ) {
-            return Err(WorkerUdsError::EndpointArm(EndpointArmError::RequiresExplicitRearm));
+            return Err(WorkerUdsError::EndpointArm(
+                EndpointArmError::RequiresExplicitRearm,
+            ));
         }
-        if !crate::process_host::verify_process_identity(binding.process_identity()).unwrap_or(false) {
+        if !crate::process_host::verify_process_identity(binding.process_identity())
+            .unwrap_or(false)
+        {
             return Err(WorkerUdsError::BindingNotAdmitted);
         }
         self.reconcile_active(worker_id, binding, now_monotonic_ms)
@@ -1007,7 +1063,12 @@ impl WorkerUdsEndpointManager {
         now_monotonic_ms: u64,
     ) -> Option<serde_json::Value> {
         binding
-            .validate_endpoint_activation(worker_id, artifact_generation, runtime_generation, now_monotonic_ms)
+            .validate_endpoint_activation(
+                worker_id,
+                artifact_generation,
+                runtime_generation,
+                now_monotonic_ms,
+            )
             .ok()?;
         let registration = self.registrations.get(worker_id)?;
         let active = self.endpoints.get(worker_id)?;
@@ -1018,7 +1079,9 @@ impl WorkerUdsEndpointManager {
             return None;
         }
         let endpoint = active.endpoint.path().to_str()?;
-        let timeout_ms = u64::try_from(registration.io_timeout.as_millis()).ok()?.max(1);
+        let timeout_ms = u64::try_from(registration.io_timeout.as_millis())
+            .ok()?
+            .max(1);
         Some(serde_json::json!({
             "endpoint": endpoint,
             "expected_server_pid": std::process::id(),
@@ -1050,9 +1113,10 @@ impl WorkerUdsEndpointManager {
         worker_id: &str,
         identity: &EndpointBindingIdentity,
     ) -> Result<bool, WorkerUdsError> {
-        let state = self.arm_states.get_mut(worker_id).ok_or_else(|| {
-            WorkerUdsError::UnknownWorker(worker_id.to_owned())
-        })?;
+        let state = self
+            .arm_states
+            .get_mut(worker_id)
+            .ok_or_else(|| WorkerUdsError::UnknownWorker(worker_id.to_owned()))?;
         match state {
             EndpointArmState::Armed(current) if current == identity => {
                 let removed = self.endpoints.remove(worker_id).is_some();
@@ -1060,7 +1124,9 @@ impl WorkerUdsEndpointManager {
                 Ok(removed)
             }
             EndpointArmState::Revoked(current) if current == identity => Ok(false),
-            EndpointArmState::Disarmed { last_binding: Some(current) } if current == identity => {
+            EndpointArmState::Disarmed {
+                last_binding: Some(current),
+            } if current == identity => {
                 state.revoke();
                 Ok(false)
             }
@@ -1091,15 +1157,18 @@ impl WorkerUdsEndpointManager {
             }
         }
         let was_active = self.endpoints.remove(worker_id).is_some();
-        let state = self.arm_states.entry(worker_id.to_owned()).or_insert_with(EndpointArmState::disarmed);
-        if was_active
-            || matches!(state, EndpointArmState::Armed(current) if current != &identity)
-        {
+        let state = self
+            .arm_states
+            .entry(worker_id.to_owned())
+            .or_insert_with(EndpointArmState::disarmed);
+        if was_active || matches!(state, EndpointArmState::Armed(current) if current != &identity) {
             state.revoke();
         }
         let previous_state = state.clone();
         let arm_result = match state {
-            EndpointArmState::Disarmed { last_binding: None } => state.arm(binding, now_monotonic_ms),
+            EndpointArmState::Disarmed { last_binding: None } => {
+                state.arm(binding, now_monotonic_ms)
+            }
             _ => state.rearm_for_new_session(binding, now_monotonic_ms),
         };
         arm_result.map_err(WorkerUdsError::EndpointArm)?;
@@ -1138,7 +1207,6 @@ impl WorkerUdsEndpointManager {
         })
     }
 
-
     /// Receive one authenticated batch without borrowing StationRuntime or
     /// WorkerIngressHub. The owner client performs the final lease and identity
     /// revalidation before this endpoint sends ACK.
@@ -1165,7 +1233,10 @@ impl WorkerUdsEndpointManager {
             self.deactivate(worker_id);
             return Err(WorkerUdsError::BindingNotAdmitted);
         }
-        let active = self.endpoints.get(worker_id).ok_or(WorkerUdsError::WorkerNotReady)?;
+        let active = self
+            .endpoints
+            .get(worker_id)
+            .ok_or(WorkerUdsError::WorkerNotReady)?;
         active.endpoint.receive_and_forward(
             client,
             &identity,
@@ -1200,7 +1271,10 @@ impl WorkerUdsEndpointManager {
             self.deactivate(worker_id);
             return Err(WorkerUdsError::BindingNotAdmitted);
         }
-        let active = self.endpoints.get(worker_id).ok_or(WorkerUdsError::WorkerNotReady)?;
+        let active = self
+            .endpoints
+            .get(worker_id)
+            .ok_or(WorkerUdsError::WorkerNotReady)?;
         active.endpoint.receive_and_enqueue_trusted(
             hub,
             runtime,

@@ -3,19 +3,18 @@
 //! DEV340-B starts with read-only operations. Mutations are gated until the
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
-use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::control_sync::{BindingDescriptor, ProcessIdentity};
-use crate::session_auth::VerifiedSession;
+use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::driver_instance::DriverInstanceDescriptor;
 use crate::host_generation_ledger::HostGenerationLedger;
-use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::host_instance_table::{HostInstanceState, HostInstanceTable};
 use crate::ipc::WorkerScope;
+use crate::session_auth::VerifiedSession;
+use crate::station_control_service::StationMonotonicClock;
+use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use serde_json::Value;
 use std::sync::Arc;
-use crate::station_control_service::StationMonotonicClock;
-
 
 pub const HOST_CONTROL_CONTRACT: &str = "avic.runtime.host";
 pub const HOST_CONTROL_VERSION: u64 = 1;
@@ -118,7 +117,6 @@ pub trait SessionHandshakeAuthority: Send + Sync {
         runtime_epoch: u64,
         process_identity: &ProcessIdentity,
     ) -> Result<RuntimeHandshakeAttestation, &'static str>;
-
 }
 
 /// Non-overridable Host-side gate. Keep this outside the trait so a production
@@ -136,12 +134,8 @@ fn attest_ready_session_checked(
     process_identity
         .validate()
         .map_err(|_| "handshake_process_identity_invalid")?;
-    let attestation = authority.attest_ready_session(
-        scope,
-        prepared,
-        runtime_epoch,
-        process_identity,
-    )?;
+    let attestation =
+        authority.attest_ready_session(scope, prepared, runtime_epoch, process_identity)?;
     attestation.validate_against(scope, prepared, runtime_epoch)?;
     Ok(attestation)
 }
@@ -210,10 +204,7 @@ pub struct HostPlatformEndpointAdapter {
 }
 
 impl HostPlatformEndpointAdapter {
-    pub fn new(
-        inner: Box<dyn DataPlaneEndpointManager>,
-        clock: StationMonotonicClock,
-    ) -> Self {
+    pub fn new(inner: Box<dyn DataPlaneEndpointManager>, clock: StationMonotonicClock) -> Self {
         Self { inner, clock }
     }
 
@@ -233,7 +224,9 @@ impl HostPlatformEndpointAdapter {
         clock: StationMonotonicClock,
     ) -> Self {
         Self::new(
-            Box::new(crate::worker_uds::WorkerUdsDataPlaneEndpointAdapter::new(manager)),
+            Box::new(crate::worker_uds::WorkerUdsDataPlaneEndpointAdapter::new(
+                manager,
+            )),
             clock,
         )
     }
@@ -245,7 +238,9 @@ impl HostPlatformEndpointAdapter {
         clock: StationMonotonicClock,
     ) -> Self {
         Self::new(
-            Box::new(crate::worker_named_pipe::WorkerNamedPipeDataPlaneEndpointAdapter::new(manager)),
+            Box::new(
+                crate::worker_named_pipe::WorkerNamedPipeDataPlaneEndpointAdapter::new(manager),
+            ),
             clock,
         )
     }
@@ -281,12 +276,8 @@ impl DataPlaneEndpointManager for HostPlatformEndpointAdapter {
                 now_monotonic_ms,
             )
             .map_err(|_| "host_endpoint_binding_or_lease_invalid")?;
-        self.inner.create_and_arm_endpoint(
-            prepared,
-            runtime_generation,
-            binding,
-            now_monotonic_ms,
-        )
+        self.inner
+            .create_and_arm_endpoint(prepared, runtime_generation, binding, now_monotonic_ms)
     }
 
     fn disarm(&self, worker_id: &str) -> Result<(), &'static str> {
@@ -319,9 +310,20 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     fn unregister_worker_lane(&self, worker_id: &str) -> Result<(), &'static str>;
 
-    fn prepare_binding(&self, descriptor: BindingDescriptor, verified_session: VerifiedSession) -> Result<(), &'static str>;
-    fn worker_ready(&self, session_id: &str, process_identity: ProcessIdentity) -> Result<(), &'static str>;
-    fn activate_binding(&self, session_id: &str) -> Result<TrustedWorkerIngressBinding, &'static str>;
+    fn prepare_binding(
+        &self,
+        descriptor: BindingDescriptor,
+        verified_session: VerifiedSession,
+    ) -> Result<(), &'static str>;
+    fn worker_ready(
+        &self,
+        session_id: &str,
+        process_identity: ProcessIdentity,
+    ) -> Result<(), &'static str>;
+    fn activate_binding(
+        &self,
+        session_id: &str,
+    ) -> Result<TrustedWorkerIngressBinding, &'static str>;
     fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str>;
 
     /// Read the Station Runtime owner's monotonic clock used for lease deadlines.
@@ -330,7 +332,11 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Confirm Supervisor's completed OS process-tree reap against the exact
     /// ProcessIdentity previously accepted by WorkerReady.
-    fn confirm_process_reaped(&self, session_id: &str, process_identity: ProcessIdentity) -> Result<(), &'static str>;
+    fn confirm_process_reaped(
+        &self,
+        session_id: &str,
+        process_identity: ProcessIdentity,
+    ) -> Result<(), &'static str>;
 
     /// Revoke the current ACTIVE session before stopping or restarting its Worker.
     /// The Station owner must serialize this with enqueue and publication.
@@ -361,7 +367,8 @@ impl HostControlProvisioningDeps {
         endpoint_manager: Box<dyn DataPlaneEndpointManager>,
         runtime_client: Box<dyn StationRuntimeControlClient>,
     ) -> Result<Self, crate::station_artifact_resolver::ArtifactResolveError> {
-        let manifest_resolver = crate::station_artifact_resolver::FsStationArtifactManifestResolver::new(trust_store)?;
+        let manifest_resolver =
+            crate::station_artifact_resolver::FsStationArtifactManifestResolver::new(trust_store)?;
         Ok(Self {
             manifest_resolver: Box::new(manifest_resolver),
             admission_authority,
@@ -371,7 +378,6 @@ impl HostControlProvisioningDeps {
         })
     }
 }
-
 
 /// Revoke the Station session first, then close the OS endpoint. This ordering
 /// fences already queued batches before any process stop/restart is requested.
@@ -410,12 +416,8 @@ pub fn provision_driver_instance_transaction(
         if record.state != HostInstanceState::Prepared {
             return Err("driver_instance_not_prepared");
         }
-        if table.data_plane_provisioned(
-            installation_id,
-            project_id,
-            station_id,
-            driver_instance_id,
-        ) {
+        if table.data_plane_provisioned(installation_id, project_id, station_id, driver_instance_id)
+        {
             return Err("driver_instance_already_provisioned");
         }
         (
@@ -444,7 +446,9 @@ pub fn provision_driver_instance_transaction(
     // The signed Station Artifact must target the exact generation prepared
     // by the trusted WorkerRegistry. Reject stale/future artifacts before
     // admission authority or any endpoint/Runtime resource is touched.
-    if resolved.artifact_generation == 0 || resolved.artifact_generation != prepared.artifact_generation {
+    if resolved.artifact_generation == 0
+        || resolved.artifact_generation != prepared.artifact_generation
+    {
         return Err("driver_instance_artifact_generation_mismatch");
     }
 
@@ -477,9 +481,7 @@ pub fn provision_driver_instance_transaction(
         })
         .collect::<Result<Vec<_>, _>>()?;
     binding_ids.sort();
-    if resolved_ids != binding_ids
-        || resolved_ids.windows(2).any(|pair| pair[0] == pair[1])
-    {
+    if resolved_ids != binding_ids || resolved_ids.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err("driver_instance_manifest_rejected");
     }
 
@@ -495,9 +497,11 @@ pub fn provision_driver_instance_transaction(
 
     // Provision records the trusted manifest only. Endpoint activation and the
     // final descriptor are deferred until the staged READY/Runtime binding handshake.
-    if deps.runtime_client.register_worker_lane(
-        approval, &resolved.source_id, resolved.point_ids.clone()
-    ).is_err() {
+    if deps
+        .runtime_client
+        .register_worker_lane(approval, &resolved.source_id, resolved.point_ids.clone())
+        .is_err()
+    {
         return Err("driver_instance_runtime_lane_registration_failed");
     }
 
@@ -507,12 +511,28 @@ pub fn provision_driver_instance_transaction(
         point_bindings: resolved.point_bindings,
         point_ids: resolved.point_ids.clone(),
     };
-    if table.attach_manifest_provisioning(
-        installation_id, project_id, station_id, driver_instance_id, manifest
-    ).is_err() {
-        if deps.runtime_client.unregister_worker_lane(&prepared.spec.id).is_err() {
+    if table
+        .attach_manifest_provisioning(
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            manifest,
+        )
+        .is_err()
+    {
+        if deps
+            .runtime_client
+            .unregister_worker_lane(&prepared.spec.id)
+            .is_err()
+        {
             quarantine_after_rollback_failure(
-                table, ledger, installation_id, project_id, station_id, driver_instance_id,
+                table,
+                ledger,
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id,
             )?;
             return Err("driver_instance_rollback_quarantined");
         }
@@ -557,7 +577,6 @@ fn quarantine_after_rollback_failure(
         )
         .map_err(|_| "driver_instance_quarantine_persistence_failed")
 }
-
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StagedStartPhase {
@@ -605,7 +624,12 @@ impl StagedStartDriverInstance {
     ) -> Result<Self, &'static str> {
         let (prepared, manifest) = {
             let record = table
-                .get(&installation_id, &project_id, &station_id, &driver_instance_id)
+                .get(
+                    &installation_id,
+                    &project_id,
+                    &station_id,
+                    &driver_instance_id,
+                )
                 .ok_or("driver_instance_not_registered")?;
             if record.state != HostInstanceState::Prepared {
                 return Err("driver_instance_not_prepared");
@@ -615,16 +639,22 @@ impl StagedStartDriverInstance {
             }
             (
                 record.prepared.clone(),
-                record.provisioned_manifest.clone()
+                record
+                    .provisioned_manifest
+                    .clone()
                     .ok_or("driver_instance_manifest_not_provisioned")?,
             )
         };
         if table.endpoint_descriptor_attached(
-            &installation_id, &project_id, &station_id, &driver_instance_id,
+            &installation_id,
+            &project_id,
+            &station_id,
+            &driver_instance_id,
         ) {
             return Err("driver_instance_stale_endpoint_provisioning");
         }
-        if supervisor.lifecycle_state(&prepared.spec.id)
+        if supervisor
+            .lifecycle_state(&prepared.spec.id)
             .is_ok_and(|state| state != crate::WorkerLifecycleState::Stopped)
         {
             return Err("driver_instance_worker_already_started");
@@ -632,14 +662,25 @@ impl StagedStartDriverInstance {
         if prepared.artifact_generation == 0
             || manifest.manifest_id.trim().is_empty()
             || manifest.manifest_sha256.len() != 64
-            || !manifest.manifest_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !manifest
+                .manifest_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
             || manifest.point_ids.is_empty()
             || manifest.point_bindings.as_array().is_none()
-            || prepared.spec.initial_config.as_ref().and_then(Value::as_object).is_none()
+            || prepared
+                .spec
+                .initial_config
+                .as_ref()
+                .and_then(Value::as_object)
+                .is_none()
         {
             return Err("driver_instance_staged_start_input_invalid");
         }
-        let protocol = match prepared.spec.initial_config.as_ref()
+        let protocol = match prepared
+            .spec
+            .initial_config
+            .as_ref()
             .and_then(Value::as_object)
             .and_then(|config| config.get("protocol"))
             .and_then(Value::as_str)
@@ -648,12 +689,11 @@ impl StagedStartDriverInstance {
             Some("modbus-tcp") => DriverProtocol::ModbusTcp,
             _ => return Err("driver_instance_protocol_profile_mismatch"),
         };
-        let approval = deps.admission_authority
+        let approval = deps
+            .admission_authority
             .approve(&prepared, &protocol)
             .map_err(|_| "driver_instance_admission_rejected")?;
-        if approval.worker_id() != prepared.spec.id.as_str()
-            || approval.protocol() != &protocol
-        {
+        if approval.worker_id() != prepared.spec.id.as_str() || approval.protocol() != &protocol {
             return Err("driver_instance_admission_scope_mismatch");
         }
 
@@ -668,12 +708,22 @@ impl StagedStartDriverInstance {
                 Err(_) => false,
             };
             if !reaped {
-                if table.transition_durable(
-                    &installation_id, &project_id, &station_id, &driver_instance_id,
-                    HostInstanceState::Quarantined, ledger,
-                ).is_err() {
+                if table
+                    .transition_durable(
+                        &installation_id,
+                        &project_id,
+                        &station_id,
+                        &driver_instance_id,
+                        HostInstanceState::Quarantined,
+                        ledger,
+                    )
+                    .is_err()
+                {
                     let _ = table.mark_quarantined(
-                        &installation_id, &project_id, &station_id, &driver_instance_id,
+                        &installation_id,
+                        &project_id,
+                        &station_id,
+                        &driver_instance_id,
                     );
                     return Err("driver_instance_quarantine_persistence_failed");
                 }
@@ -689,12 +739,22 @@ impl StagedStartDriverInstance {
                     Ok(status) if status.state == crate::WorkerState::Stopped
                 );
                 if !reaped {
-                    if table.transition_durable(
-                        &installation_id, &project_id, &station_id, &driver_instance_id,
-                        HostInstanceState::Quarantined, ledger,
-                    ).is_err() {
+                    if table
+                        .transition_durable(
+                            &installation_id,
+                            &project_id,
+                            &station_id,
+                            &driver_instance_id,
+                            HostInstanceState::Quarantined,
+                            ledger,
+                        )
+                        .is_err()
+                    {
                         let _ = table.mark_quarantined(
-                            &installation_id, &project_id, &station_id, &driver_instance_id,
+                            &installation_id,
+                            &project_id,
+                            &station_id,
+                            &driver_instance_id,
                         );
                         return Err("driver_instance_quarantine_persistence_failed");
                     }
@@ -756,21 +816,38 @@ impl StagedStartDriverInstance {
     ) -> Option<Vec<u8>> {
         match supervisor.generation(self.worker_id()) {
             Ok(epoch) if epoch == self.runtime_epoch => {}
-            _ => return Some(self.rollback(
-                supervisor, table, ledger, deps,
-                "driver_instance_runtime_epoch_changed_during_start",
-            )),
+            _ => {
+                return Some(self.rollback(
+                    supervisor,
+                    table,
+                    ledger,
+                    deps,
+                    "driver_instance_runtime_epoch_changed_during_start",
+                ))
+            }
         }
         match self.phase {
             StagedStartPhase::AwaitReady => {
                 if std::time::Instant::now() >= self.ready_deadline {
                     return Some(self.rollback(
-                        supervisor, table, ledger, deps, "driver_instance_ready_timeout",
+                        supervisor,
+                        table,
+                        ledger,
+                        deps,
+                        "driver_instance_ready_timeout",
                     ));
                 }
                 let state = match supervisor.lifecycle_state(self.worker_id()) {
                     Ok(state) => state,
-                    Err(_) => return Some(self.rollback(supervisor, table, ledger, deps, "driver_instance_ready_state_unavailable")),
+                    Err(_) => {
+                        return Some(self.rollback(
+                            supervisor,
+                            table,
+                            ledger,
+                            deps,
+                            "driver_instance_ready_state_unavailable",
+                        ))
+                    }
                 };
                 match state {
                     crate::WorkerLifecycleState::Ready => {
@@ -782,21 +859,40 @@ impl StagedStartDriverInstance {
                     crate::WorkerLifecycleState::Quarantined
                     | crate::WorkerLifecycleState::Stopped
                     | crate::WorkerLifecycleState::Exited
-                    | crate::WorkerLifecycleState::Backoff => {
-                        Some(self.rollback(supervisor, table, ledger, deps, "driver_instance_authenticated_ready_failed"))
-                    }
+                    | crate::WorkerLifecycleState::Backoff => Some(self.rollback(
+                        supervisor,
+                        table,
+                        ledger,
+                        deps,
+                        "driver_instance_authenticated_ready_failed",
+                    )),
                     _ => None,
                 }
             }
             StagedStartPhase::AwaitRunning => {
-                if self.running_deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+                if self
+                    .running_deadline
+                    .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+                {
                     return Some(self.rollback(
-                        supervisor, table, ledger, deps, "driver_instance_running_timeout",
+                        supervisor,
+                        table,
+                        ledger,
+                        deps,
+                        "driver_instance_running_timeout",
                     ));
                 }
                 let status = match supervisor.status(self.worker_id()) {
                     Ok(status) => status,
-                    Err(_) => return Some(self.rollback(supervisor, table, ledger, deps, "driver_instance_running_state_unavailable")),
+                    Err(_) => {
+                        return Some(self.rollback(
+                            supervisor,
+                            table,
+                            ledger,
+                            deps,
+                            "driver_instance_running_state_unavailable",
+                        ))
+                    }
                 };
                 match status.state {
                     crate::WorkerState::Running => {
@@ -813,9 +909,13 @@ impl StagedStartDriverInstance {
                     | crate::WorkerState::Exited
                     | crate::WorkerState::RestartLimitReached
                     | crate::WorkerState::Stopped
-                    | crate::WorkerState::Backoff => {
-                        Some(self.rollback(supervisor, table, ledger, deps, "driver_instance_running_not_confirmed"))
-                    }
+                    | crate::WorkerState::Backoff => Some(self.rollback(
+                        supervisor,
+                        table,
+                        ledger,
+                        deps,
+                        "driver_instance_running_not_confirmed",
+                    )),
                     _ => None,
                 }
             }
@@ -855,7 +955,8 @@ impl StagedStartDriverInstance {
         deps.runtime_client
             .worker_ready(&session_id, process_identity.clone())
             .map_err(|_| "driver_instance_runtime_worker_ready_failed")?;
-        let binding = deps.runtime_client
+        let binding = deps
+            .runtime_client
             .activate_binding(&session_id)
             .map_err(|_| "driver_instance_runtime_binding_activation_failed")?;
         if binding.worker_id() != self.prepared.spec.id
@@ -866,11 +967,13 @@ impl StagedStartDriverInstance {
         {
             return Err("driver_instance_runtime_binding_identity_mismatch");
         }
-        let now_monotonic_ms = deps.runtime_client
+        let now_monotonic_ms = deps
+            .runtime_client
             .monotonic_now_ms()
             .map_err(|_| "driver_instance_runtime_clock_unavailable")?;
         self.endpoint_activation_attempted = true;
-        let lease = deps.endpoint_manager
+        let lease = deps
+            .endpoint_manager
             .create_and_arm_endpoint(
                 &self.prepared,
                 self.runtime_epoch,
@@ -882,7 +985,9 @@ impl StagedStartDriverInstance {
         self.endpoint_descriptor = Some(descriptor.clone());
         self.endpoint_lease = Some(lease);
         let descriptor_matches_binding = descriptor.as_object().is_some_and(|object| {
-            object.get("endpoint").and_then(Value::as_str)
+            object
+                .get("endpoint")
+                .and_then(Value::as_str)
                 .is_some_and(|value| !value.trim().is_empty())
                 && object.get("worker_id").and_then(Value::as_str)
                     == Some(self.prepared.spec.id.as_str())
@@ -890,10 +995,8 @@ impl StagedStartDriverInstance {
                     == Some(self.prepared.artifact_generation)
                 && object.get("runtime_generation").and_then(Value::as_u64)
                     == Some(self.runtime_epoch)
-                && object.get("epoch").and_then(Value::as_u64)
-                    == Some(self.runtime_epoch)
-                && object.get("session_id").and_then(Value::as_str)
-                    == Some(session_id.as_str())
+                && object.get("epoch").and_then(Value::as_u64) == Some(self.runtime_epoch)
+                && object.get("session_id").and_then(Value::as_str) == Some(session_id.as_str())
                 && object.get("expected_server_pid").and_then(Value::as_u64)
                     == Some(std::process::id() as u64)
         });
@@ -910,7 +1013,9 @@ impl StagedStartDriverInstance {
         if point_ids != expected_point_ids {
             return Err("driver_instance_configure_point_manifest_mismatch");
         }
-        let config = configured.spec.initial_config
+        let config = configured
+            .spec
+            .initial_config
             .ok_or("driver_instance_configure_payload_missing")?;
         supervisor
             .inject_config_before_configure(self.worker_id(), config)
@@ -918,9 +1023,8 @@ impl StagedStartDriverInstance {
         supervisor
             .resume_startup(self.worker_id())
             .map_err(|_| "driver_instance_startup_resume_failed")?;
-        self.running_deadline = Some(
-            std::time::Instant::now() + std::time::Duration::from_secs(10),
-        );
+        self.running_deadline =
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(10));
         self.phase = StagedStartPhase::AwaitRunning;
         Ok(())
     }
@@ -931,11 +1035,17 @@ impl StagedStartDriverInstance {
         ledger: &mut HostGenerationLedger,
         deps: &HostControlProvisioningDeps,
     ) -> Result<(), &'static str> {
-        let descriptor = self.endpoint_descriptor.clone()
+        let descriptor = self
+            .endpoint_descriptor
+            .clone()
             .ok_or("driver_instance_endpoint_descriptor_missing")?;
-        let session_id = self.session_id.clone()
+        let session_id = self
+            .session_id
+            .clone()
             .ok_or("driver_instance_session_id_missing")?;
-        let process_identity = self.process_identity.clone()
+        let process_identity = self
+            .process_identity
+            .clone()
             .ok_or("driver_instance_process_identity_missing")?;
 
         let point_ids = table
@@ -955,34 +1065,41 @@ impl StagedStartDriverInstance {
             return Err("driver_instance_table_point_manifest_mismatch");
         }
 
-        table.attach_active_runtime_session(
-            &self.installation_id,
-            &self.project_id,
-            &self.station_id,
-            &self.driver_instance_id,
-            crate::host_instance_table::ActiveRuntimeSession {
-                runtime_generation: self.runtime_epoch,
-                session_id,
-                epoch: self.runtime_epoch,
-                process_identity,
-                data_plane_descriptor: descriptor,
-            },
-        ).map_err(|_| "driver_instance_active_session_attach_failed")?;
+        table
+            .attach_active_runtime_session(
+                &self.installation_id,
+                &self.project_id,
+                &self.station_id,
+                &self.driver_instance_id,
+                crate::host_instance_table::ActiveRuntimeSession {
+                    runtime_generation: self.runtime_epoch,
+                    session_id,
+                    epoch: self.runtime_epoch,
+                    process_identity,
+                    data_plane_descriptor: descriptor,
+                },
+            )
+            .map_err(|_| "driver_instance_active_session_attach_failed")?;
         self.active_session_attached = true;
 
-        if table.transition_durable(
-            &self.installation_id,
-            &self.project_id,
-            &self.station_id,
-            &self.driver_instance_id,
-            HostInstanceState::Active,
-            ledger,
-        ).is_err() {
+        if table
+            .transition_durable(
+                &self.installation_id,
+                &self.project_id,
+                &self.station_id,
+                &self.driver_instance_id,
+                HostInstanceState::Active,
+                ledger,
+            )
+            .is_err()
+        {
             self.active_persistence_uncertain = true;
             return Err("driver_instance_active_persistence_failed");
         }
 
-        let lease = self.endpoint_lease.take()
+        let lease = self
+            .endpoint_lease
+            .take()
             .ok_or("driver_instance_endpoint_lease_missing")?;
         deps.endpoint_manager.commit(self.worker_id(), lease);
         Ok(())
@@ -1023,7 +1140,8 @@ impl StagedStartDriverInstance {
 
         // B: revoke the exact prepared/active binding.
         let binding_revoke_ok = if self.binding_prepare_attempted {
-            self.session_id.as_deref()
+            self.session_id
+                .as_deref()
                 .is_some_and(|session_id| deps.runtime_client.revoke_binding(session_id).is_ok())
         } else {
             true
@@ -1035,16 +1153,18 @@ impl StagedStartDriverInstance {
         );
         // Runtime owner separately acknowledges reap against the original
         // ProcessIdentity; PID reuse alone can never satisfy this gate.
-        let binding_reaped = if self.binding_prepare_attempted && binding_revoke_ok && os_reap_confirmed {
-            match (self.session_id.as_deref(), self.process_identity.clone()) {
-                (Some(session_id), Some(identity)) => deps.runtime_client
-                    .confirm_process_reaped(session_id, identity)
-                    .is_ok(),
-                _ => false,
-            }
-        } else {
-            !self.binding_prepare_attempted
-        };
+        let binding_reaped =
+            if self.binding_prepare_attempted && binding_revoke_ok && os_reap_confirmed {
+                match (self.session_id.as_deref(), self.process_identity.clone()) {
+                    (Some(session_id), Some(identity)) => deps
+                        .runtime_client
+                        .confirm_process_reaped(session_id, identity)
+                        .is_ok(),
+                    _ => false,
+                }
+            } else {
+                !self.binding_prepare_attempted
+            };
 
         // C2 is not merely guarded by booleans passed into the table API:
         // do not invoke either table-clear operation until every external
@@ -1060,14 +1180,16 @@ impl StagedStartDriverInstance {
         let mut table_cleanup_ok = true;
         if self.active_session_attached {
             if prior_compensation_confirmed {
-                table_cleanup_ok &= table.clear_active_runtime_session(
-                    &self.installation_id,
-                    &self.project_id,
-                    &self.station_id,
-                    &self.driver_instance_id,
-                    true,
-                    true,
-                ).is_ok();
+                table_cleanup_ok &= table
+                    .clear_active_runtime_session(
+                        &self.installation_id,
+                        &self.project_id,
+                        &self.station_id,
+                        &self.driver_instance_id,
+                        true,
+                        true,
+                    )
+                    .is_ok();
             } else {
                 table_cleanup_ok = false;
             }
@@ -1079,32 +1201,42 @@ impl StagedStartDriverInstance {
             &self.driver_instance_id,
         ) {
             if prior_compensation_confirmed && table_cleanup_ok {
-                table_cleanup_ok &= table.clear_data_plane_provisioning(
-                    &self.installation_id,
-                    &self.project_id,
-                    &self.station_id,
-                    &self.driver_instance_id,
-                    true,
-                    true,
-                ).is_ok();
+                table_cleanup_ok &= table
+                    .clear_data_plane_provisioning(
+                        &self.installation_id,
+                        &self.project_id,
+                        &self.station_id,
+                        &self.driver_instance_id,
+                        true,
+                        true,
+                    )
+                    .is_ok();
             } else {
                 table_cleanup_ok = false;
             }
         }
 
-        if endpoint_cleanup_ok && binding_revoke_ok && binding_reaped
-            && os_reap_confirmed && table_cleanup_ok && !self.active_persistence_uncertain {
+        if endpoint_cleanup_ok
+            && binding_revoke_ok
+            && binding_reaped
+            && os_reap_confirmed
+            && table_cleanup_ok
+            && !self.active_persistence_uncertain
+        {
             return host_control_error_response_bytes(&self.request_id, self.version, cause);
         }
 
-        if table.transition_durable(
-            &self.installation_id,
-            &self.project_id,
-            &self.station_id,
-            &self.driver_instance_id,
-            HostInstanceState::Quarantined,
-            ledger,
-        ).is_err() {
+        if table
+            .transition_durable(
+                &self.installation_id,
+                &self.project_id,
+                &self.station_id,
+                &self.driver_instance_id,
+                HostInstanceState::Quarantined,
+                ledger,
+            )
+            .is_err()
+        {
             let _ = table.mark_quarantined(
                 &self.installation_id,
                 &self.project_id,
@@ -1145,9 +1277,9 @@ pub(crate) fn host_control_success_response_bytes(
         "request_id": request_id,
         "ok": true,
         "result": value
-    })).unwrap_or_else(|_| b"{}".to_vec())
+    }))
+    .unwrap_or_else(|_| b"{}".to_vec())
 }
-
 
 /// Execute one fail-closed READY → Runtime binding → endpoint → CONFIGURE →
 /// RUNNING transaction. All rollback compensators are attempted in the fixed
@@ -1674,10 +1806,7 @@ mod tests {
         let mut supervisor = crate::WorkerSupervisor::new();
         let response: Value = serde_json::from_slice(&parsed.dispatch(&mut supervisor)).unwrap();
         assert_eq!(response["ok"], false);
-        assert_eq!(
-            response["error"]["code"],
-            "staged_start_dispatch_required"
-        );
+        assert_eq!(response["error"]["code"], "staged_start_dispatch_required");
         assert_eq!(
             supervisor.worker_count(),
             0,
@@ -1929,7 +2058,9 @@ impl HostControlRequest {
                                             &manifest_id,
                                             &manifest_sha256,
                                         ),
-                                        None => Err("driver_instance_provisioning_dependencies_unavailable"),
+                                        None => Err(
+                                            "driver_instance_provisioning_dependencies_unavailable",
+                                        ),
                                     }
                                 }
                             } else {
@@ -1993,12 +2124,20 @@ impl HostControlRequest {
                         .and_then(|deps| fence_worker_data_plane(deps, &worker_id));
                     if fence_result.is_err() {
                         let _ = table.transition_durable(
-                            &installation_id, &project_id, &station_id, &driver_instance_id,
-                            crate::host_instance_table::HostInstanceState::Quarantined, ledger,
+                            &installation_id,
+                            &project_id,
+                            &station_id,
+                            &driver_instance_id,
+                            crate::host_instance_table::HostInstanceState::Quarantined,
+                            ledger,
                         );
                         return host_control_error_response(
-                            &request_id, version, "driver_instance_endpoint_fence_failed",
-                        ).to_string().into_bytes();
+                            &request_id,
+                            version,
+                            "driver_instance_endpoint_fence_failed",
+                        )
+                        .to_string()
+                        .into_bytes();
                     }
                     match supervisor.stop(&worker_id) {
                         Ok(status) if status.state == crate::WorkerState::Stopped => table
@@ -2035,8 +2174,12 @@ impl HostControlRequest {
                     if let Some(deps) = provisioning_deps {
                         if fence_worker_data_plane(deps, &worker_id).is_err() {
                             return host_control_error_response(
-                                &request_id, version, "worker_endpoint_fence_failed",
-                            ).to_string().into_bytes();
+                                &request_id,
+                                version,
+                                "worker_endpoint_fence_failed",
+                            )
+                            .to_string()
+                            .into_bytes();
                         }
                     }
                     supervisor
@@ -2330,7 +2473,6 @@ mod lifecycle_v2_tests {
     }
 }
 
-
 #[cfg(test)]
 mod provisioning_fault_injection_tests {
     use super::*;
@@ -2351,7 +2493,9 @@ mod provisioning_fault_injection_tests {
     const STATION: &str = "station-fi";
     const INSTANCE: &str = "modbus-fi";
     const MANIFEST: &str = "manifest-fi";
-    fn manifest_sha() -> String { "a4".repeat(32) }
+    fn manifest_sha() -> String {
+        "a4".repeat(32)
+    }
 
     #[derive(Default)]
     struct Calls {
@@ -2466,7 +2610,11 @@ mod provisioning_fault_injection_tests {
         fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
             let mut calls = self.0.lock().unwrap();
             calls.cleanup += 1;
-            if calls.fail_cleanup { Err("cleanup failed") } else { Ok(()) }
+            if calls.fail_cleanup {
+                Err("cleanup failed")
+            } else {
+                Ok(())
+            }
         }
     }
 
@@ -2508,19 +2656,52 @@ mod provisioning_fault_injection_tests {
         ) -> Result<(), &'static str> {
             let mut calls = self.0.lock().unwrap();
             calls.register += 1;
-            if calls.fail_register { Err("register failed") } else { Ok(()) }
+            if calls.fail_register {
+                Err("register failed")
+            } else {
+                Ok(())
+            }
         }
         fn unregister_worker_lane(&self, _worker_id: &str) -> Result<(), &'static str> {
             let mut calls = self.0.lock().unwrap();
             calls.unregister += 1;
-            if calls.fail_unregister { Err("unregister failed") } else { Ok(()) }
+            if calls.fail_unregister {
+                Err("unregister failed")
+            } else {
+                Ok(())
+            }
         }
-        fn prepare_binding(&self, _descriptor: BindingDescriptor, _verified_session: VerifiedSession) -> Result<(), &'static str> { Err("runtime binding mock not configured") }
-        fn worker_ready(&self, _session_id: &str, _identity: ProcessIdentity) -> Result<(), &'static str> { Err("runtime binding mock not configured") }
-        fn activate_binding(&self, _session_id: &str) -> Result<TrustedWorkerIngressBinding, &'static str> { Err("runtime binding mock not configured") }
-        fn revoke_binding(&self, _session_id: &str) -> Result<(), &'static str> { Err("runtime binding mock not configured") }
-        fn monotonic_now_ms(&self) -> Result<u64, &'static str> { Ok(1_000) }
-        fn confirm_process_reaped(&self, _session_id: &str, _identity: ProcessIdentity) -> Result<(), &'static str> {
+        fn prepare_binding(
+            &self,
+            _descriptor: BindingDescriptor,
+            _verified_session: VerifiedSession,
+        ) -> Result<(), &'static str> {
+            Err("runtime binding mock not configured")
+        }
+        fn worker_ready(
+            &self,
+            _session_id: &str,
+            _identity: ProcessIdentity,
+        ) -> Result<(), &'static str> {
+            Err("runtime binding mock not configured")
+        }
+        fn activate_binding(
+            &self,
+            _session_id: &str,
+        ) -> Result<TrustedWorkerIngressBinding, &'static str> {
+            Err("runtime binding mock not configured")
+        }
+        fn revoke_binding(&self, _session_id: &str) -> Result<(), &'static str> {
+            Err("runtime binding mock not configured")
+        }
+        fn monotonic_now_ms(&self) -> Result<u64, &'static str> {
+            Ok(1_000)
+        }
+        fn confirm_process_reaped(
+            &self,
+            _session_id: &str,
+            _identity: ProcessIdentity,
+        ) -> Result<(), &'static str> {
             Err("runtime binding mock not configured")
         }
         fn revoke_worker_binding(&self, _worker_id: &str) -> Result<(), &'static str> {
@@ -2528,7 +2709,9 @@ mod provisioning_fault_injection_tests {
         }
     }
 
-    fn worker_id() -> String { "worker-fi".into() }
+    fn worker_id() -> String {
+        "worker-fi".into()
+    }
 
     fn prepared() -> PreparedWorkerInstance {
         PreparedWorkerInstance {
@@ -2553,7 +2736,9 @@ mod provisioning_fault_injection_tests {
                     package_sha256: "c".repeat(64),
                     executable_sha256: "b".repeat(64),
                     ipc_contract_version: "1".into(),
-                    capabilities: ["telemetry".to_owned()].into_iter().collect::<BTreeSet<_>>(),
+                    capabilities: ["telemetry".to_owned()]
+                        .into_iter()
+                        .collect::<BTreeSet<_>>(),
                 },
                 args: Vec::new(),
                 initial_config: Some(serde_json::json!({
@@ -2570,21 +2755,28 @@ mod provisioning_fault_injection_tests {
     }
 
     fn fixture(label: &str) -> (HostInstanceTable, HostGenerationLedger, std::path::PathBuf) {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let path = std::env::temp_dir().join(format!("avic-provision-{label}-{nonce}.jsonl"));
         let mut table = HostInstanceTable::new();
-        table.insert_prepared_for_test(prepared(), Sha256::digest(b"descriptor-fi").into()).unwrap();
+        table
+            .insert_prepared_for_test(prepared(), Sha256::digest(b"descriptor-fi").into())
+            .unwrap();
         let mut ledger = HostGenerationLedger::open(&path).unwrap();
-        ledger.register(
-            LedgerInstanceKey {
-                installation_id: INSTALL.into(),
-                project_id: PROJECT.into(),
-                station_id: STATION.into(),
-                driver_instance_id: INSTANCE.into(),
-            },
-            12,
-            Sha256::digest(b"descriptor-fi").into(),
-        ).unwrap();
+        ledger
+            .register(
+                LedgerInstanceKey {
+                    installation_id: INSTALL.into(),
+                    project_id: PROJECT.into(),
+                    station_id: STATION.into(),
+                    driver_instance_id: INSTANCE.into(),
+                },
+                12,
+                Sha256::digest(b"descriptor-fi").into(),
+            )
+            .unwrap();
         (table, ledger, path)
     }
 
@@ -2607,7 +2799,15 @@ mod provisioning_fault_injection_tests {
         deps: &HostControlProvisioningDeps,
     ) -> Result<Value, &'static str> {
         provision_driver_instance_transaction(
-            table, ledger, deps, INSTALL, PROJECT, STATION, INSTANCE, MANIFEST, &manifest_sha(),
+            table,
+            ledger,
+            deps,
+            INSTALL,
+            PROJECT,
+            STATION,
+            INSTANCE,
+            MANIFEST,
+            &manifest_sha(),
         )
     }
 
@@ -2639,10 +2839,16 @@ mod provisioning_fault_injection_tests {
             &dependencies,
             &mut ledger,
         );
-        assert!(matches!(result, Err("driver_instance_manifest_not_provisioned")));
+        assert!(matches!(
+            result,
+            Err("driver_instance_manifest_not_provisioned")
+        ));
         assert_eq!(supervisor.worker_count(), 0);
         assert_eq!(
-            table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
+            table
+                .get(INSTALL, PROJECT, STATION, INSTANCE)
+                .unwrap()
+                .state,
             HostInstanceState::Prepared,
         );
         drop(ledger);
@@ -2686,10 +2892,8 @@ mod provisioning_fault_injection_tests {
             authenticated_key_id: Some("service-key-v1".into()),
             authenticated_transcript_sha256: Some([0x22; 32]),
         };
-        let binding = TrustedWorkerIngressBinding::from_active_snapshot(
-            &snapshot,
-            clock.now_ms(),
-        ).unwrap();
+        let binding =
+            TrustedWorkerIngressBinding::from_active_snapshot(&snapshot, clock.now_ms()).unwrap();
         let prepared = prepared();
         let _lease = adapter
             .create_and_arm_endpoint(&prepared, 9, &binding, u64::MAX)
@@ -2706,55 +2910,103 @@ mod provisioning_fault_injection_tests {
     #[test]
     fn register_lane_failure_leaves_manifest_unattached_and_creates_no_endpoint() {
         let (mut table, mut ledger, path) = fixture("register");
-        let calls = Arc::new(Mutex::new(Calls { fail_register: true, ..Calls::default() }));
+        let calls = Arc::new(Mutex::new(Calls {
+            fail_register: true,
+            ..Calls::default()
+        }));
         let dependencies = deps(calls.clone());
-        assert_eq!(provision(&mut table, &mut ledger, &dependencies), Err("driver_instance_runtime_lane_registration_failed"));
+        assert_eq!(
+            provision(&mut table, &mut ledger, &dependencies),
+            Err("driver_instance_runtime_lane_registration_failed")
+        );
         let calls = calls.lock().unwrap();
         assert_eq!(calls.register, 1);
         assert_eq!(calls.unregister, 0);
         assert_eq!(calls.create, 0);
         assert_eq!(calls.cleanup, 0);
         assert_eq!(calls.commit, 0);
-        assert_eq!(table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state, HostInstanceState::Prepared);
+        assert_eq!(
+            table
+                .get(INSTALL, PROJECT, STATION, INSTANCE)
+                .unwrap()
+                .state,
+            HostInstanceState::Prepared
+        );
         assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
-        drop(calls); drop(ledger); let _ = std::fs::remove_file(path);
+        drop(calls);
+        drop(ledger);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn malformed_manifest_point_bindings_are_rejected_before_runtime_registration() {
         let (mut table, mut ledger, path) = fixture("malformed-manifest");
-        let calls = Arc::new(Mutex::new(Calls { invalid_bindings: true, ..Calls::default() }));
+        let calls = Arc::new(Mutex::new(Calls {
+            invalid_bindings: true,
+            ..Calls::default()
+        }));
         let dependencies = deps(calls.clone());
-        assert_eq!(provision(&mut table, &mut ledger, &dependencies), Err("driver_instance_manifest_rejected"));
+        assert_eq!(
+            provision(&mut table, &mut ledger, &dependencies),
+            Err("driver_instance_manifest_rejected")
+        );
         let calls = calls.lock().unwrap();
         assert_eq!(calls.register, 0);
         assert_eq!(calls.unregister, 0);
         assert_eq!(calls.create, 0);
         assert_eq!(calls.cleanup, 0);
         assert_eq!(calls.commit, 0);
-        assert_eq!(table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state, HostInstanceState::Prepared);
+        assert_eq!(
+            table
+                .get(INSTALL, PROJECT, STATION, INSTANCE)
+                .unwrap()
+                .state,
+            HostInstanceState::Prepared
+        );
         assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
-        drop(calls); drop(ledger); let _ = std::fs::remove_file(path);
+        drop(calls);
+        drop(ledger);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn provision_does_not_quarantine_before_any_runtime_side_effect() {
         let (mut table, mut ledger, path) = fixture("provision-no-side-effects");
-        let calls = Arc::new(Mutex::new(Calls { invalid_bindings: true, fail_unregister: true, ..Calls::default() }));
+        let calls = Arc::new(Mutex::new(Calls {
+            invalid_bindings: true,
+            fail_unregister: true,
+            ..Calls::default()
+        }));
         let dependencies = deps(calls.clone());
-        assert_eq!(provision(&mut table, &mut ledger, &dependencies), Err("driver_instance_manifest_rejected"));
-        assert_eq!(table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state, HostInstanceState::Prepared);
-        assert_eq!(ledger.state(&LedgerInstanceKey {
-            installation_id: INSTALL.into(), project_id: PROJECT.into(),
-            station_id: STATION.into(), driver_instance_id: INSTANCE.into()
-        }), Some(LedgerInstanceState::Prepared));
+        assert_eq!(
+            provision(&mut table, &mut ledger, &dependencies),
+            Err("driver_instance_manifest_rejected")
+        );
+        assert_eq!(
+            table
+                .get(INSTALL, PROJECT, STATION, INSTANCE)
+                .unwrap()
+                .state,
+            HostInstanceState::Prepared
+        );
+        assert_eq!(
+            ledger.state(&LedgerInstanceKey {
+                installation_id: INSTALL.into(),
+                project_id: PROJECT.into(),
+                station_id: STATION.into(),
+                driver_instance_id: INSTANCE.into()
+            }),
+            Some(LedgerInstanceState::Prepared)
+        );
         let calls = calls.lock().unwrap();
         assert_eq!(calls.register, 0);
         assert_eq!(calls.unregister, 0);
         assert_eq!(calls.create, 0);
         assert_eq!(calls.cleanup, 0);
         assert_eq!(calls.commit, 0);
-        drop(calls); drop(ledger); let _ = std::fs::remove_file(path);
+        drop(calls);
+        drop(ledger);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
@@ -2772,7 +3024,9 @@ mod provisioning_fault_injection_tests {
         assert!(record.provisioned_manifest.is_some());
         assert!(record.active_session.is_none());
         assert_eq!(record.state, HostInstanceState::Prepared);
-        drop(calls); drop(ledger); let _ = std::fs::remove_file(path);
+        drop(calls);
+        drop(ledger);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
@@ -2791,7 +3045,13 @@ mod provisioning_fault_injection_tests {
         assert_eq!(calls.register, 0);
         assert_eq!(calls.create, 0);
         assert_eq!(calls.commit, 0);
-        assert_eq!(table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state, HostInstanceState::Prepared);
+        assert_eq!(
+            table
+                .get(INSTALL, PROJECT, STATION, INSTANCE)
+                .unwrap()
+                .state,
+            HostInstanceState::Prepared
+        );
         assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
         drop(calls);
         drop(ledger);
@@ -2819,7 +3079,11 @@ mod provisioning_fault_injection_tests {
         let _ = std::fs::remove_file(path);
     }
 
-    fn attestation_fixture() -> (RuntimeHandshakeAttestation, WorkerScope, PreparedWorkerInstance) {
+    fn attestation_fixture() -> (
+        RuntimeHandshakeAttestation,
+        WorkerScope,
+        PreparedWorkerInstance,
+    ) {
         let prepared = prepared();
         let scope = prepared.spec.expected_scope.clone();
         let descriptor = BindingDescriptor {
@@ -2968,8 +3232,7 @@ mod provisioning_fault_injection_tests {
             executable_sha256: "ab".repeat(32),
         };
         assert_eq!(
-            attest_ready_session_checked(&authority, &scope, &prepared, 0, &valid_identity)
-                .err(),
+            attest_ready_session_checked(&authority, &scope, &prepared, 0, &valid_identity).err(),
             Some("handshake_runtime_epoch_invalid")
         );
 
@@ -2979,8 +3242,7 @@ mod provisioning_fault_injection_tests {
             executable_sha256: "ab".repeat(32),
         };
         assert_eq!(
-            attest_ready_session_checked(&authority, &scope, &prepared, 9, &invalid_identity)
-                .err(),
+            attest_ready_session_checked(&authority, &scope, &prepared, 9, &invalid_identity).err(),
             Some("handshake_process_identity_invalid")
         );
 
@@ -3001,8 +3263,7 @@ mod provisioning_fault_injection_tests {
             executable_sha256: "xyz".into(),
         };
         assert_eq!(
-            attest_ready_session_checked(&authority, &scope, &prepared, 9, &invalid_digest)
-                .err(),
+            attest_ready_session_checked(&authority, &scope, &prepared, 9, &invalid_digest).err(),
             Some("handshake_process_identity_invalid")
         );
     }
@@ -3053,7 +3314,10 @@ mod provisioning_fault_injection_tests {
         ));
         assert_eq!(supervisor.worker_count(), 0);
         assert_eq!(
-            table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
+            table
+                .get(INSTALL, PROJECT, STATION, INSTANCE)
+                .unwrap()
+                .state,
             HostInstanceState::Prepared,
         );
         assert_eq!(calls.lock().unwrap().create, 0);
@@ -3081,7 +3345,10 @@ mod provisioning_fault_injection_tests {
             &dependencies,
             &mut ledger,
         );
-        assert!(matches!(result, Err("driver_instance_deferred_spawn_failed")));
+        assert!(matches!(
+            result,
+            Err("driver_instance_deferred_spawn_failed")
+        ));
         assert_eq!(supervisor.worker_count(), 0);
         let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
         assert_eq!(record.state, HostInstanceState::Prepared);
@@ -3119,12 +3386,16 @@ mod provisioning_fault_injection_tests {
             &mut table,
             &mut ledger,
             &dependencies,
-        )).unwrap();
+        ))
+        .unwrap();
         assert_eq!(response["ok"], false);
         assert_eq!(response["error"]["code"], "staged_start_dispatch_required");
         assert_eq!(supervisor.worker_count(), 0);
         assert_eq!(
-            table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
+            table
+                .get(INSTALL, PROJECT, STATION, INSTANCE)
+                .unwrap()
+                .state,
             HostInstanceState::Prepared,
         );
         let calls = calls.lock().unwrap();
@@ -3150,7 +3421,10 @@ mod provisioning_fault_injection_tests {
         assert_eq!(calls.cleanup, 0);
         assert!(table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
         let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
-        assert_eq!(record.provisioned_manifest.as_ref().unwrap().manifest_id, MANIFEST);
+        assert_eq!(
+            record.provisioned_manifest.as_ref().unwrap().manifest_id,
+            MANIFEST
+        );
         assert!(record.active_session.is_none());
         drop(calls);
 
@@ -3173,7 +3447,8 @@ mod provisioning_fault_injection_tests {
             &mut table,
             &mut ledger,
             &dependencies,
-        )).unwrap();
+        ))
+        .unwrap();
         assert_eq!(replay["ok"], true);
         assert_eq!(replay["result"]["disposition"], "idempotent_replay");
 
@@ -3195,9 +3470,14 @@ mod provisioning_fault_injection_tests {
             &mut table,
             &mut ledger,
             &dependencies,
-        )).unwrap();
+        ))
+        .unwrap();
         assert_eq!(conflict["ok"], false);
-        assert_eq!(conflict["error"]["code"], "driver_instance_manifest_conflict");
-        drop(ledger); let _ = std::fs::remove_file(path);
+        assert_eq!(
+            conflict["error"]["code"],
+            "driver_instance_manifest_conflict"
+        );
+        drop(ledger);
+        let _ = std::fs::remove_file(path);
     }
 }

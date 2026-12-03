@@ -404,7 +404,10 @@ fn run_dispatcher_with_watchdog<F>(
 {
     let mut pending_starts: BTreeMap<
         String,
-        (StagedStartDriverInstance, SyncSender<Result<Vec<u8>, HostControlError>>),
+        (
+            StagedStartDriverInstance,
+            SyncSender<Result<Vec<u8>, HostControlError>>,
+        ),
     > = BTreeMap::new();
 
     'dispatcher: loop {
@@ -418,7 +421,9 @@ fn run_dispatcher_with_watchdog<F>(
                 {
                     continue;
                 }
-                if let Err(error) = crate::host_control::fence_worker_data_plane(deps, &event.worker_id) {
+                if let Err(error) =
+                    crate::host_control::fence_worker_data_plane(deps, &event.worker_id)
+                {
                     endpoint_fence_failure = Some((event.worker_id.clone(), error));
                     break;
                 }
@@ -451,7 +456,9 @@ fn run_dispatcher_with_watchdog<F>(
             }
         }
         if endpoint_fence_failure.is_some() {
-            eprintln!("AVIC Runtime Host endpoint/session fence failed; entering fail-closed shutdown");
+            eprintln!(
+                "AVIC Runtime Host endpoint/session fence failed; entering fail-closed shutdown"
+            );
             if let Some(signal) = shutdown_signal.as_ref() {
                 signal.store(true, Ordering::Release);
             }
@@ -483,7 +490,9 @@ fn run_dispatcher_with_watchdog<F>(
             .as_ref()
             .is_some_and(HostGenerationLedger::is_poisoned);
         if ledger_poisoned {
-            eprintln!("AVIC Runtime Host generation ledger is poisoned; entering fail-closed shutdown");
+            eprintln!(
+                "AVIC Runtime Host generation ledger is poisoned; entering fail-closed shutdown"
+            );
             if let Some(signal) = shutdown_signal.as_ref() {
                 signal.store(true, Ordering::Release);
             }
@@ -497,7 +506,11 @@ fn run_dispatcher_with_watchdog<F>(
                         let _ = response.send(Err(error));
                     }
                     Ok(request) => {
-                        let HostControlRequest { version, request_id, operation } = request;
+                        let HostControlRequest {
+                            version,
+                            request_id,
+                            operation,
+                        } = request;
                         match operation {
                             HostControlOperation::StartDriverInstance {
                                 installation_id,
@@ -506,16 +519,26 @@ fn run_dispatcher_with_watchdog<F>(
                                 driver_instance_id,
                             } => {
                                 let worker_id = instance_table
-                                    .get(&installation_id, &project_id, &station_id, &driver_instance_id)
+                                    .get(
+                                        &installation_id,
+                                        &project_id,
+                                        &station_id,
+                                        &driver_instance_id,
+                                    )
                                     .map(|record| record.prepared.spec.id.clone());
                                 if let Some(worker_id) = worker_id {
                                     if pending_starts.contains_key(&worker_id) {
                                         let bytes = host_control_error_response_bytes(
-                                            &request_id, version, "driver_instance_start_already_pending",
+                                            &request_id,
+                                            version,
+                                            "driver_instance_start_already_pending",
                                         );
                                         let _ = response.send(Ok(bytes));
                                     } else {
-                                        match (provisioning_deps.as_ref(), generation_ledger.as_mut()) {
+                                        match (
+                                            provisioning_deps.as_ref(),
+                                            generation_ledger.as_mut(),
+                                        ) {
                                             (Some(deps), Some(ledger)) => {
                                                 match StagedStartDriverInstance::begin(
                                                     &mut supervisor,
@@ -530,12 +553,18 @@ fn run_dispatcher_with_watchdog<F>(
                                                     ledger,
                                                 ) {
                                                     Ok(transaction) => {
-                                                        pending_starts.insert(worker_id, (transaction, response));
+                                                        pending_starts.insert(
+                                                            worker_id,
+                                                            (transaction, response),
+                                                        );
                                                     }
                                                     Err(code) => {
-                                                        let bytes = host_control_error_response_bytes(
-                                                            &request_id, version, code,
-                                                        );
+                                                        let bytes =
+                                                            host_control_error_response_bytes(
+                                                                &request_id,
+                                                                version,
+                                                                code,
+                                                            );
                                                         let _ = response.send(Ok(bytes));
                                                     }
                                                 }
@@ -552,13 +581,19 @@ fn run_dispatcher_with_watchdog<F>(
                                     }
                                 } else {
                                     let bytes = host_control_error_response_bytes(
-                                        &request_id, version, "driver_instance_not_registered",
+                                        &request_id,
+                                        version,
+                                        "driver_instance_not_registered",
                                     );
                                     let _ = response.send(Ok(bytes));
                                 }
                             }
                             operation => {
-                                let request = HostControlRequest { version, request_id, operation };
+                                let request = HostControlRequest {
+                                    version,
+                                    request_id,
+                                    operation,
+                                };
                                 let result = match provisioning_deps.as_ref() {
                                     Some(deps) => match generation_ledger.as_mut() {
                                         Some(ledger) => Ok(request.dispatch_with_provisioning(
@@ -614,7 +649,9 @@ fn run_dispatcher_with_watchdog<F>(
     } else {
         for (_worker_id, (_transaction, response)) in pending_starts {
             let _ = response.send(Ok(host_control_error_response_bytes(
-                "host-shutdown", 2, "driver_instance_start_aborted_without_cleanup_dependencies",
+                "host-shutdown",
+                2,
+                "driver_instance_start_aborted_without_cleanup_dependencies",
             )));
         }
     }

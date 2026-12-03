@@ -32,8 +32,8 @@ pub mod serial_lease;
 pub mod session_auth;
 pub mod session_handshake;
 pub mod startup_grace;
-pub mod station_control_handshake;
 pub mod station_artifact_resolver;
+pub mod station_control_handshake;
 #[cfg(windows)]
 pub mod station_control_named_pipe;
 pub mod station_control_service;
@@ -1640,7 +1640,9 @@ impl WorkerSupervisor {
         id: &str,
         config: serde_json::Value,
     ) -> Result<(), SupervisorError> {
-        let worker = self.workers.get_mut(id)
+        let worker = self
+            .workers
+            .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
         if !worker.startup_paused_after_ready
             || worker.startup_phase != StartupPhase::NeedConfigure
@@ -1658,7 +1660,9 @@ impl WorkerSupervisor {
 
     /// Resume CONFIGURE → START after Runtime binding and endpoint provisioning.
     pub fn resume_startup(&mut self, id: &str) -> Result<(), SupervisorError> {
-        let worker = self.workers.get_mut(id)
+        let worker = self
+            .workers
+            .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
         if !worker.startup_paused_after_ready
             || worker.startup_phase != StartupPhase::NeedConfigure
@@ -1675,7 +1679,9 @@ impl WorkerSupervisor {
 
     /// Return the Supervisor-verified process identity at authenticated READY.
     pub fn ready_process_identity(&mut self, id: &str) -> Result<ProcessIdentity, SupervisorError> {
-        let worker = self.workers.get_mut(id)
+        let worker = self
+            .workers
+            .get_mut(id)
             .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
         if worker.lifecycle_state != WorkerLifecycleState::Ready
             || worker.startup_phase != StartupPhase::NeedConfigure
@@ -1686,7 +1692,10 @@ impl WorkerSupervisor {
         }
         // Preserve the digest measured from the live OS process handle;
         // never replace runtime evidence with the expected catalog value.
-        worker.child.process_identity().map_err(SupervisorError::Wait)
+        worker
+            .child
+            .process_identity()
+            .map_err(SupervisorError::Wait)
     }
 
     /// Start a serial Worker with an exclusive Supervisor-owned endpoint lease.
@@ -1780,7 +1789,10 @@ impl WorkerSupervisor {
     fn advance_worker_startup(&mut self, id: &str) -> Result<(), SupervisorError> {
         if self.workers.get(id).is_some_and(|worker| {
             worker.startup_paused_after_ready
-                && matches!(worker.startup_phase, StartupPhase::NeedConfigure | StartupPhase::NeedStart)
+                && matches!(
+                    worker.startup_phase,
+                    StartupPhase::NeedConfigure | StartupPhase::NeedStart
+                )
         }) {
             return Ok(());
         }
@@ -4062,7 +4074,9 @@ mod tests {
         );
 
         let init_correlation = supervisor.workers["deferred-ready-barrier"]
-            .startup_correlation_id.clone().unwrap();
+            .startup_correlation_id
+            .clone()
+            .unwrap();
         let ready = ready_test_frame(
             &spec,
             1,
@@ -4075,8 +4089,12 @@ mod tests {
                 "capabilities": spec.expected_identity.capabilities,
             }),
         );
-        supervisor.workers.get_mut("deferred-ready-barrier").unwrap()
-            .accept_inbound_frame(&ready).unwrap();
+        supervisor
+            .workers
+            .get_mut("deferred-ready-barrier")
+            .unwrap()
+            .accept_inbound_frame(&ready)
+            .unwrap();
 
         // Watchdog must not configure the Worker before Runtime provisioning.
         supervisor.watchdog_tick();
@@ -4091,9 +4109,13 @@ mod tests {
             "data_plane":{"endpoint":"runtime-owned-endpoint"},
             "point_bindings":[{"object_type":0,"object_instance":1,"property_id":85,"point_id":"AI-1"}]
         });
-        supervisor.inject_config_before_configure("deferred-ready-barrier", injected.clone()).unwrap();
+        supervisor
+            .inject_config_before_configure("deferred-ready-barrier", injected.clone())
+            .unwrap();
         assert_eq!(
-            supervisor.workers["deferred-ready-barrier"].spec.initial_config,
+            supervisor.workers["deferred-ready-barrier"]
+                .spec
+                .initial_config,
             Some(injected)
         );
         supervisor.resume_startup("deferred-ready-barrier").unwrap();
@@ -4103,7 +4125,11 @@ mod tests {
         );
 
         // Test fixture is not a STOP-v1 peer; keep cleanup scoped to process reaping.
-        supervisor.workers.get_mut("deferred-ready-barrier").unwrap().stop().unwrap();
+        supervisor
+            .workers
+            .get_mut("deferred-ready-barrier")
+            .unwrap()
+            .stop()
+            .unwrap();
     }
-
 }

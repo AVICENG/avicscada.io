@@ -190,20 +190,34 @@ pub struct EndpointBindingIdentity {
 }
 
 impl EndpointBindingIdentity {
-    pub fn worker_id(&self) -> &str { &self.worker_id }
-    pub fn artifact_generation(&self) -> u64 { self.artifact_generation }
-    pub fn epoch(&self) -> u64 { self.epoch }
+    pub fn worker_id(&self) -> &str {
+        &self.worker_id
+    }
+    pub fn artifact_generation(&self) -> u64 {
+        self.artifact_generation
+    }
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
     /// Runtime process generation represented by this session's epoch.
-    pub fn runtime_generation(&self) -> u64 { self.epoch }
-    pub fn session_id(&self) -> &str { &self.session_id }
-    pub fn process_identity(&self) -> &ProcessIdentity { &self.process_identity }
+    pub fn runtime_generation(&self) -> u64 {
+        self.epoch
+    }
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+    pub fn process_identity(&self) -> &ProcessIdentity {
+        &self.process_identity
+    }
 }
 
 /// Endpoint lifecycle is separate from Worker process lifecycle. A revoked
 /// identity can only be replaced through the explicit new-session rearm path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EndpointArmState {
-    Disarmed { last_binding: Option<EndpointBindingIdentity> },
+    Disarmed {
+        last_binding: Option<EndpointBindingIdentity>,
+    },
     Armed(EndpointBindingIdentity),
     Revoked(EndpointBindingIdentity),
 }
@@ -228,7 +242,11 @@ impl EndpointArmState {
 
     /// Initial arm only. The caller must possess an opaque binding issued
     /// from a currently ACTIVE Runtime session with a live lease.
-    pub fn arm(&mut self, binding: &TrustedWorkerIngressBinding, now_monotonic_ms: u64) -> Result<bool, EndpointArmError> {
+    pub fn arm(
+        &mut self,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+    ) -> Result<bool, EndpointArmError> {
         if !binding.lease_is_live_at(now_monotonic_ms) {
             return Err(EndpointArmError::LeaseExpired);
         }
@@ -239,7 +257,9 @@ impl EndpointArmState {
                 Ok(true)
             }
             Self::Armed(current) if current == &identity => Ok(false),
-            Self::Disarmed { last_binding: Some(_) } => Err(EndpointArmError::RequiresExplicitRearm),
+            Self::Disarmed {
+                last_binding: Some(_),
+            } => Err(EndpointArmError::RequiresExplicitRearm),
             Self::Revoked(_) => Err(EndpointArmError::RequiresExplicitRearm),
             Self::Armed(_) => Err(EndpointArmError::RequiresDisarm),
         }
@@ -252,7 +272,9 @@ impl EndpointArmState {
             Self::Armed(identity) | Self::Revoked(identity) => Some(identity.clone()),
             Self::Disarmed { last_binding } => last_binding.clone(),
         };
-        *self = Self::Disarmed { last_binding: previous };
+        *self = Self::Disarmed {
+            last_binding: previous,
+        };
     }
 
     /// Permanently revoke the current session identity. A later process must
@@ -260,9 +282,9 @@ impl EndpointArmState {
     pub fn revoke(&mut self) {
         match self {
             Self::Armed(identity) => *self = Self::Revoked(identity.clone()),
-            Self::Disarmed { last_binding: Some(identity) } => {
-                *self = Self::Revoked(identity.clone())
-            }
+            Self::Disarmed {
+                last_binding: Some(identity),
+            } => *self = Self::Revoked(identity.clone()),
             Self::Disarmed { last_binding: None } | Self::Revoked(_) => {}
         }
     }
@@ -283,7 +305,10 @@ impl EndpointArmState {
                 *self = Self::Armed(identity);
                 return Ok(true);
             }
-            Self::Disarmed { last_binding: Some(previous) } | Self::Revoked(previous) => previous,
+            Self::Disarmed {
+                last_binding: Some(previous),
+            }
+            | Self::Revoked(previous) => previous,
             Self::Armed(current) if current == &identity => return Ok(false),
             Self::Armed(_) => return Err(EndpointArmError::RequiresDisarm),
         };
@@ -1141,10 +1166,15 @@ mod tests {
         let mut runtime = StationRuntime::new("site-a", 42).unwrap();
         runtime.start().unwrap();
         activate_test_binding(&mut runtime);
-        let first = runtime.active_worker_ingress_binding("bacnet", 101).unwrap();
+        let first = runtime
+            .active_worker_ingress_binding("bacnet", 101)
+            .unwrap();
 
         let mut state = EndpointArmState::disarmed();
-        assert_eq!(state.arm(&first, 1_100), Err(EndpointArmError::LeaseExpired));
+        assert_eq!(
+            state.arm(&first, 1_100),
+            Err(EndpointArmError::LeaseExpired)
+        );
         assert_eq!(state.arm(&first, 101), Ok(true));
         assert!(state.is_armed_for(&first.endpoint_identity()));
         assert_eq!(state.arm(&first, 101), Ok(false));
@@ -1165,7 +1195,9 @@ mod tests {
         let mut runtime = StationRuntime::new("site-a", 42).unwrap();
         runtime.start().unwrap();
         activate_test_binding(&mut runtime);
-        let first = runtime.active_worker_ingress_binding("bacnet", 101).unwrap();
+        let first = runtime
+            .active_worker_ingress_binding("bacnet", 101)
+            .unwrap();
         let mut state = EndpointArmState::disarmed();
         state.arm(&first, 101).unwrap();
         state.revoke();
@@ -1616,5 +1648,4 @@ mod tests {
             Err(EndpointArmError::LeaseExpired)
         );
     }
-
 }
