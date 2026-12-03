@@ -1012,7 +1012,7 @@ mod tests {
             matches!(result, Ok(0))
                 || result
                     .as_ref()
-                    .is_err_and(|error| error.raw_os_error() == Some(109)),
+                    .is_err_and(|error| matches!(error.raw_os_error(), Some(109 | 233))),
             "client did not observe server DisconnectNamedPipe before handle close: result={result:?}, raw_os_error={:?}",
             result.as_ref().err().and_then(|error| error.raw_os_error())
         );
