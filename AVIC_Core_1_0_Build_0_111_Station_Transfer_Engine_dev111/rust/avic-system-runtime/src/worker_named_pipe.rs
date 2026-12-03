@@ -1630,7 +1630,11 @@ mod tests {
         writeln!(child.stdin.as_mut().unwrap(), "go").unwrap();
         drop(child.stdin.take());
         let (actual_pid, header, acceptance, count) = manager
-            .receive_and_enqueue("bacnet-a", &mut hub, 100, 101)
+            .endpoints
+            .get("bacnet-a")
+            .expect("READY endpoint")
+            .endpoint
+            .receive_and_enqueue(&mut hub, 100, 101)
             .unwrap();
         let mut client_output = String::new();
         reader.read_to_string(&mut client_output).unwrap();
