@@ -27,7 +27,8 @@ int main(void)
     assert(master >= 0);
     assert(grantpt(master) == 0);
     assert(unlockpt(master) == 0);
-    slave = open(ptsname(master), O_RDWR | O_NOCTTY | O_CLOEXEC);
+    /* Open only the PTY slave endpoint in this test; no filesystem WAL/spool. */
+    slave = openat(AT_FDCWD, ptsname(master), O_RDWR | O_NOCTTY | O_CLOEXEC);
     assert(slave >= 0);
     { struct termios raw; assert(tcgetattr(slave, &raw) == 0); cfmakeraw(&raw); assert(tcsetattr(slave, TCSANOW, &raw) == 0); }
     mux.ipc_in_fd = ipc[0];
