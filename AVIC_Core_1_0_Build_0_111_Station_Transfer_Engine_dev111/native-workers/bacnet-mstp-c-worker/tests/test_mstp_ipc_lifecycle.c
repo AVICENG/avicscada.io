@@ -64,13 +64,14 @@ static const char *const VALID_CONFIG =
 
 static json_t *initialize_envelope(void)
 {
-    const char *buffer =
+    char buffer[1024];
+    int written = snprintf(buffer, sizeof(buffer),
         "{\"contract\":\"avic.driver.ipc\",\"version\":1,"
         "\"message_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\","
-        "\"kind\":\"initialize\"," SCOPE_FIELDS ","
-        "\"generation\":42,\"sequence\":1,"
+        "\"kind\":\"initialize\",%s,\"generation\":42,\"sequence\":1,"
         "\"sent_at\":\"2026-12-03T07:59:59.000Z\","
-        "\"correlation_id\":null,\"payload\":{}}";
+        "\"correlation_id\":null,\"payload\":{}}", SCOPE_FIELDS);
+    assert(written > 0 && (size_t)written < sizeof(buffer));
     return json_loads(buffer, JSON_REJECT_DUPLICATES, NULL);
 }
 
