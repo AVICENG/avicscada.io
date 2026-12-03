@@ -1045,6 +1045,52 @@ mod tests {
     }
 
     #[test]
+    fn queued_trusted_batch_is_quarantined_after_session_revoke() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker_with_point_allowlist(
+            approval("bacnet"),
+            "bacnet",
+            vec!["ahu.supply_temp".to_owned()],
+        )
+        .unwrap();
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+
+        let binding = runtime
+            .active_worker_ingress_binding("bacnet", 101)
+            .expect("active binding required");
+        hub.enqueue_trusted_batch(
+            &binding,
+            vec![WorkerPoint {
+                point_id: "ahu.supply_temp".into(),
+                point: point("bacnet", 42, 1),
+            }],
+        )
+        .unwrap();
+        assert_eq!(hub.stats().queued_items, 1);
+
+        // Model the restart fence winning the race after queue admission but
+        // before Station Runtime drains the old session's queued sample.
+        runtime.control_bindings_mut().revoke("session-7").unwrap();
+
+        assert_eq!(
+            hub.publish_next(&mut runtime, 102),
+            WorkerPublishOutcome::Quarantined {
+                worker_id: "bacnet".into(),
+                error: PointPublishError::SessionNotAdmitted,
+            }
+        );
+        assert!(runtime.point_snapshot("ahu.supply_temp").is_none());
+        assert_eq!(hub.stats().queued_items, 0);
+        assert_eq!(hub.stats().quarantined_items, 1);
+        let quarantined = hub.take_quarantined().expect("revoked sample quarantined");
+        assert_eq!(quarantined.worker_id, "bacnet");
+        assert_eq!(quarantined.item.point_id, "ahu.supply_temp");
+        assert_eq!(quarantined.reason, PointPublishError::SessionNotAdmitted);
+    }
+
+    #[test]
     fn bound_telemetry_is_published_only_for_active_matching_session() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         hub.register_worker_with_point_allowlist(
