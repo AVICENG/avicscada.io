@@ -564,6 +564,8 @@ pub(crate) struct StagedStartDriverInstance {
     process_identity: Option<ProcessIdentity>,
     binding_prepared: bool,
     active_session_attached: bool,
+    endpoint_activation_attempted: bool,
+    active_persistence_uncertain: bool,
     endpoint_lease: Option<Box<dyn DataPlaneEndpointLease>>,
     endpoint_descriptor: Option<Value>,
 }
@@ -578,6 +580,7 @@ impl StagedStartDriverInstance {
         driver_instance_id: String,
         request_id: String,
         version: u64,
+        deps: &HostControlProvisioningDeps,
         ledger: &mut HostGenerationLedger,
     ) -> Result<Self, &'static str> {
         let (prepared, manifest) = {
@@ -607,11 +610,31 @@ impl StagedStartDriverInstance {
             return Err("driver_instance_worker_already_started");
         }
         if prepared.artifact_generation == 0
+            || manifest.manifest_id.trim().is_empty()
+            || manifest.manifest_sha256.len() != 64
+            || !manifest.manifest_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
             || manifest.point_ids.is_empty()
             || manifest.point_bindings.as_array().is_none()
             || prepared.spec.initial_config.as_ref().and_then(Value::as_object).is_none()
         {
             return Err("driver_instance_staged_start_input_invalid");
+        }
+        let protocol = match prepared.spec.initial_config.as_ref()
+            .and_then(Value::as_object)
+            .and_then(|config| config.get("protocol"))
+            .and_then(Value::as_str)
+        {
+            Some("bacnet-ip") => DriverProtocol::BacnetIp,
+            Some("modbus-tcp") => DriverProtocol::ModbusTcp,
+            _ => return Err("driver_instance_protocol_profile_mismatch"),
+        };
+        let approval = deps.admission_authority
+            .approve(&prepared, &protocol)
+            .map_err(|_| "driver_instance_admission_rejected")?;
+        if approval.worker_id() != prepared.spec.id.as_str()
+            || approval.protocol() != &protocol
+        {
+            return Err("driver_instance_admission_scope_mismatch");
         }
 
         if supervisor.start_deferred(prepared.spec.clone()).is_err() {
@@ -675,6 +698,8 @@ impl StagedStartDriverInstance {
             process_identity: None,
             binding_prepared: false,
             active_session_attached: false,
+            endpoint_activation_attempted: false,
+            active_persistence_uncertain: false,
             endpoint_lease: None,
             endpoint_descriptor: None,
         })
@@ -771,7 +796,7 @@ impl StagedStartDriverInstance {
         deps: &HostControlProvisioningDeps,
     ) -> Result<(), &'static str> {
         let process_identity = supervisor
-            .ready_process_identity(self.worker_id())
+            .runtime_process_identity(self.worker_id())
             .map_err(|_| "driver_instance_ready_process_identity_unavailable")?;
         process_identity
             .validate()
@@ -787,11 +812,12 @@ impl StagedStartDriverInstance {
             )?;
         let session_id = attestation.descriptor.session_id.clone();
         self.session_id = Some(session_id.clone());
-
+        // A bounded owner IPC timeout makes the prepare result uncertain.
+        // Revoke the exact session even if prepare_binding returns an error.
+        self.binding_prepared = true;
         deps.runtime_client
             .prepare_binding(attestation.descriptor, attestation.verified_session)
             .map_err(|_| "driver_instance_runtime_binding_prepare_failed")?;
-        self.binding_prepared = true;
 
         deps.runtime_client
             .worker_ready(&session_id, process_identity.clone())
@@ -808,9 +834,10 @@ impl StagedStartDriverInstance {
             return Err("driver_instance_runtime_binding_identity_mismatch");
         }
         self.process_identity = Some(process_identity);
-        let now_monotonic_ms = deps.endpoint_manager
-            .now_monotonic_ms()
-            .map_err(|_| "driver_instance_endpoint_clock_unavailable")?;
+        let now_monotonic_ms = deps.runtime_client
+            .monotonic_now_ms()
+            .map_err(|_| "driver_instance_runtime_clock_unavailable")?;
+        self.endpoint_activation_attempted = true;
         let lease = deps.endpoint_manager
             .create_and_arm_endpoint(
                 &self.prepared,
@@ -889,14 +916,17 @@ impl StagedStartDriverInstance {
         ).map_err(|_| "driver_instance_active_session_attach_failed")?;
         self.active_session_attached = true;
 
-        table.transition_durable(
+        if table.transition_durable(
             &self.installation_id,
             &self.project_id,
             &self.station_id,
             &self.driver_instance_id,
             HostInstanceState::Active,
             ledger,
-        ).map_err(|_| "driver_instance_active_persistence_failed")?;
+        ).is_err() {
+            self.active_persistence_uncertain = true;
+            return Err("driver_instance_active_persistence_failed");
+        }
 
         let lease = self.endpoint_lease.take()
             .ok_or("driver_instance_endpoint_lease_missing")?;
@@ -912,27 +942,39 @@ impl StagedStartDriverInstance {
         deps: &HostControlProvisioningDeps,
         cause: &'static str,
     ) -> Vec<u8> {
-        // C: close the exact endpoint lease before touching Runtime or process state.
-        let lease_cleanup_ok = match self.endpoint_lease.take() {
+        // C: cleanup the exact lease; if creation was attempted but no lease
+        // returned, still disarm to cover partial platform resource creation.
+        let endpoint_cleanup_ok = match self.endpoint_lease.take() {
             Some(lease) => lease.cleanup().is_ok(),
+            None if self.endpoint_activation_attempted => {
+                deps.endpoint_manager.disarm(self.worker_id()).is_ok()
+            }
             None => true,
         };
-        // Idempotent disarm is a second close attempt even when lease cleanup
-        // failed; the failed first compensation still forces quarantine.
-        let endpoint_disarm_ok = deps.endpoint_manager.disarm(self.worker_id()).is_ok();
-        let endpoint_cleanup_ok = lease_cleanup_ok && endpoint_disarm_ok;
-        // B: revoke the prepared/active binding on the single Runtime owner.
+        // B: revoke the exact prepared/active binding.
         let binding_revoke_ok = if self.binding_prepared {
             self.session_id.as_deref()
                 .is_some_and(|session_id| deps.runtime_client.revoke_binding(session_id).is_ok())
         } else {
             true
         };
-        // A: stop and require the Supervisor's confirmed OS reap.
+        // A: STOP must confirm Supervisor's OS process-tree reap.
         let os_reap_confirmed = matches!(
             supervisor.stop(self.worker_id()),
             Ok(status) if status.state == crate::WorkerState::Stopped
         );
+        // Runtime owner separately acknowledges reap against the original
+        // ProcessIdentity; PID reuse alone can never satisfy this gate.
+        let binding_reaped = if self.binding_prepared && binding_revoke_ok && os_reap_confirmed {
+            match (self.session_id.as_deref(), self.process_identity.clone()) {
+                (Some(session_id), Some(identity)) => deps.runtime_client
+                    .confirm_process_reaped(session_id, identity)
+                    .is_ok(),
+                _ => false,
+            }
+        } else {
+            !self.binding_prepared
+        };
 
         let mut table_cleanup_ok = true;
         if self.active_session_attached {
@@ -941,7 +983,7 @@ impl StagedStartDriverInstance {
                 &self.project_id,
                 &self.station_id,
                 &self.driver_instance_id,
-                binding_revoke_ok,
+                binding_reaped,
                 os_reap_confirmed,
             ).is_ok();
         }
@@ -956,12 +998,13 @@ impl StagedStartDriverInstance {
                 &self.project_id,
                 &self.station_id,
                 &self.driver_instance_id,
-                binding_revoke_ok,
+                binding_reaped,
                 os_reap_confirmed,
             ).is_ok();
         }
 
-        if endpoint_cleanup_ok && binding_revoke_ok && os_reap_confirmed && table_cleanup_ok {
+        if endpoint_cleanup_ok && binding_revoke_ok && binding_reaped
+            && os_reap_confirmed && table_cleanup_ok && !self.active_persistence_uncertain {
             return host_control_error_response_bytes(&self.request_id, self.version, cause);
         }
 
