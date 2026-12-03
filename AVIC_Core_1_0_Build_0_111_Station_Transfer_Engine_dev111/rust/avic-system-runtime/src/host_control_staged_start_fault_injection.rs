@@ -564,12 +564,22 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
         transaction.phase
     );
     if !release_after_prepare_timeout {
-        StationRuntimeControlClient::confirm_process_reaped(
-            &recovery_adapter,
-            &session_id,
-            process_identity,
-        )
-        .expect("late prepared session must release only after exact OS reap confirmation");
+        let reap_confirmation_result =
+            StationRuntimeControlClient::confirm_process_reaped(
+                &recovery_adapter,
+                &session_id,
+                process_identity.clone(),
+            );
+        assert!(
+            reap_confirmation_result.is_ok(),
+            "late prepared session must release only after exact OS reap confirmation; \
+             result={reap_confirmation_result:?}; \
+             session_id={session_id:?}; \
+             process_identity={process_identity:?}; \
+             runtime_epoch={}; \
+             worker_status={worker_status:?}",
+            transaction.runtime_epoch_for_test()
+        );
     } else {
         assert!(
             StationRuntimeControlClient::activate_binding(&recovery_adapter, &session_id).is_err(),
