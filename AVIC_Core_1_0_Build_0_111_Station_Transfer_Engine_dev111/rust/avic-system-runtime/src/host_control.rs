@@ -1076,6 +1076,10 @@ pub fn staged_start_driver_instance_transaction(
     // the attempt so rollback disarms even when no lease was returned.
     let mut endpoint_activation_attempted = false;
     let mut endpoint_lease: Option<Box<dyn DataPlaneEndpointLease>> = None;
+    // A failed durable ACTIVE call may have committed the ledger record before
+    // an in-memory projection error. Such an outcome is uncertain and must
+    // quarantine even when the process/Runtime compensators all succeed.
+    let mut active_persistence_uncertain = false;
 
     let forward: Result<Value, &'static str> = (|| {
         supervisor
@@ -1208,10 +1212,13 @@ pub fn staged_start_driver_instance_transaction(
         if endpoint_lease.is_none() {
             return Err("driver_instance_endpoint_lease_missing");
         }
-        table.transition_durable(
+        if table.transition_durable(
             installation_id, project_id, station_id, driver_instance_id,
             HostInstanceState::Active, ledger,
-        ).map_err(|_| "driver_instance_active_persistence_failed")?;
+        ).is_err() {
+            active_persistence_uncertain = true;
+            return Err("driver_instance_active_persistence_failed");
+        }
 
         // The lease was checked before durable ACTIVE; ownership transfer is
         // infallible and therefore no fallible operation follows activation.
@@ -1294,7 +1301,7 @@ pub fn staged_start_driver_instance_transaction(
                 }
             }
 
-            if !compensation_ok {
+            if !compensation_ok || active_persistence_uncertain {
                 if quarantine_after_rollback_failure(
                     table, ledger, installation_id, project_id, station_id, driver_instance_id,
                 ).is_err() {
