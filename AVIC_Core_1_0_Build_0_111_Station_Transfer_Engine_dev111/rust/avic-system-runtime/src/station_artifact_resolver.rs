@@ -510,8 +510,8 @@ mod tests {
                 &scope(),
                 "bacnet-profile-v1",
                 12,
-            ),
-            Err(ArtifactResolveError::ManifestParseFailed)
+            ).unwrap_err(),
+            ArtifactResolveError::ManifestParseFailed
         );
 
         let mut wrong_version = manifest(
@@ -525,8 +525,8 @@ mod tests {
                 &scope(),
                 "bacnet-profile-v1",
                 12,
-            ),
-            Err(ArtifactResolveError::UnsupportedSchemaVersion)
+            ).unwrap_err(),
+            ArtifactResolveError::UnsupportedSchemaVersion
         );
     }
 
@@ -544,8 +544,8 @@ mod tests {
                 &wrong_scope,
                 "bacnet-profile-v1",
                 12,
-            ),
-            Err(ArtifactResolveError::ScopeMismatch)
+            ).unwrap_err(),
+            ArtifactResolveError::ScopeMismatch
         );
         assert_eq!(
             parse_and_validate_station_manifest_v1(
@@ -553,8 +553,8 @@ mod tests {
                 &scope(),
                 "bacnet-profile-v1",
                 13,
-            ),
-            Err(ArtifactResolveError::GenerationMismatch)
+            ).unwrap_err(),
+            ArtifactResolveError::GenerationMismatch
         );
     }
 
@@ -573,8 +573,8 @@ mod tests {
                 &scope(),
                 "bacnet-profile-v1",
                 12,
-            ),
-            Err(ArtifactResolveError::DuplicatePointId)
+            ).unwrap_err(),
+            ArtifactResolveError::DuplicatePointId
         );
 
         let duplicate_bacnet_tuple = manifest(
@@ -590,8 +590,8 @@ mod tests {
                 &scope(),
                 "bacnet-profile-v1",
                 12,
-            ),
-            Err(ArtifactResolveError::DuplicateBindingTuple)
+            ).unwrap_err(),
+            ArtifactResolveError::DuplicateBindingTuple
         );
     }
 
