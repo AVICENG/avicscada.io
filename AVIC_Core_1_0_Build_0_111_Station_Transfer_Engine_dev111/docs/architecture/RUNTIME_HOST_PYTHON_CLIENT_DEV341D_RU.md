@@ -1,43 +1,46 @@
-# DEV341-D — Python Core client для Host Control v1
+# DEV341-D — Python Core client для Host Control v1/v2
 
-## Архитектурная сверка
+## Архитектурная граница
 
-Проверено по действующим ADR в `main`:
-- `docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md`;
-- `docs/architecture/ARCHITECTURE_CHANGE_GATE_RU.md`;
-- DEV340-B Host Control API v1;
-- DEV341-A local IPC design;
-- DEV341-B framing;
-- DEV341-C Linux UDS listener.
+Python-клиенты являются Control Plane API для связи инженерного Core с отдельным AVIC Runtime Host. Они не запускают Host/Worker процессы, не владеют COM/TTY/RS-485, не выполняют протокольный I/O и не переносят Worker telemetry Data Plane.
 
-## Назначение и границы
+Доступны два транспорта:
+- Linux: AF_UNIX / UDS;
+- Windows: локальный Named Pipe с проверкой клиентской SID на стороне Host.
 
-Добавить явный Python-клиент для read-only Host Control API v1. Клиент — инструмент Control Plane для диагностики и inventory. Он не запускает Host, не владеет C Worker processes, не управляет точками и не участвует в Worker ↔ Station Runtime Data Plane.
+Одна команда на одно соединение; 4-byte big-endian length + UTF-8 JSON; frame limit 64 KiB; абсолютный deadline; строгая корреляция request_id; ошибки транспорта, протокола и Host разделяются.
 
-Клиент не интегрируется в CoreApplication startup автоматически. Подключение выполняется явно вызывающим кодом; рестарт Python Core не должен перезапускать Runtime Host или Workers.
+## Реализованные методы клиента
 
-## Контракт
+Host Control v1:
+- ping();
+- list_workers();
+- worker_status(worker_id).
 
-- Linux AF_UNIX stream endpoint.
-- Одна операция на одно соединение.
-- 4-byte big-endian length + UTF-8 JSON, 1..65536 bytes.
-- Contract `avic.runtime.host`, version 1.
-- Correlation через request_id; ответ с другим request_id отклоняется.
-- Строгая проверка response envelope и запрет неизвестных полей.
-- Timeout с единым абсолютным deadline на connect/send/receive.
-- Ошибки транспорта, протокола и удалённого Host различаются.
-- Никаких автоматических повторов: retry/reconnect policy принадлежит вызывающему слою и не может незаметно повторять будущие мутационные команды.
+Host Control v2:
+- start_worker(worker_id) / stop_worker(worker_id): только ID из заранее загруженного trusted Worker Registry;
+- register_driver_instance(descriptor): строго ограниченный DriverInstance descriptor, без executable path/args/process policy;
+- start_driver_instance(scope): запрос Host-owned lifecycle для уже зарегистрированного DriverInstance.
 
-## Доступные операции
+Регистрация использует trusted profile/schema и durable generation ledger. Клиент дополнительно проверяет точный набор полей, типы generation/schema version, размер JSON и отсутствие секретных ключей.
 
-- `ping()`;
-- `list_workers()`;
-- `worker_status(worker_id)`.
+## Важное ограничение запуска DriverInstance
 
-Start/Stop/SendRequest не добавляются. Никаких произвольных executable paths, shell commands, credentials или секретов в API.
+Метод start_driver_instance присутствует в обоих Python клиентах, но текущий Rust Host намеренно отвечает:
+driver_instance_start_requires_verified_process_lifecycle.
 
-## Ограничения
+Это fail-closed ограничение: Rust ещё не связал durable HostInstanceTable transition с доказанным Worker READY/process identity, а STOP — с точным STOP ACK + OS process reap и durable STOPPED/QUARANTINED transition. Клиент не маскирует этот отказ и не выполняет fallback через subprocess.
 
-- Реализован только Linux UDS backend; Windows Named Pipe client будет отдельным этапом.
-- Нет CoreApplication lifecycle integration, daemon/service manager, installation provisioning или reconnect/reconciliation loop.
-- Это клиентский transport foundation, не утверждение о полной готовности Runtime Host.
+start_worker по trusted registry ID — отдельная операция для заранее подготовленных статических Worker entries; она не заменяет динамический Artifact ID + Generation lifecycle.
+
+## Не выполнено
+
+- Нет интеграции DriverManager с Host Control client.
+- DriverManager всё ещё содержит Python subprocess launcher, polling/event sessions и Python serial lease; их нельзя считать выведенными из эксплуатации.
+- Нет полного динамического register → start → READY → Data Plane admission → stop → ACK/reap → durable state flow для всех C Worker profiles.
+- Нет автоматического retry/reconciliation loop; транспортные ошибки не повторяются автоматически.
+- Host Control API не является Worker ↔ Station Runtime telemetry transport.
+
+## Приёмка
+
+Наличие клиента и зелёные transport tests не означает завершённую миграцию Python runtime. Статус изменится только после полного lifecycle flow на Windows/Linux, fault-injection STOP/reap/fencing, интеграции DriverManager как клиента и запрета Python process/serial/protocol I/O в production.
