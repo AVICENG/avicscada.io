@@ -303,7 +303,7 @@ impl StationRuntimeControlClient {
     }
 
     #[cfg(test)]
-    fn hold_owner_for_test(&self) -> (Receiver<()>, SyncSender<()>) {
+    pub(crate) fn hold_owner_for_test(&self) -> (Receiver<()>, SyncSender<()>) {
         let (entered_tx, entered_rx) = mpsc::sync_channel(1);
         let (release_tx, release_rx) = mpsc::sync_channel(1);
         self.enqueue_command(Command::HoldOwnerForTest {
