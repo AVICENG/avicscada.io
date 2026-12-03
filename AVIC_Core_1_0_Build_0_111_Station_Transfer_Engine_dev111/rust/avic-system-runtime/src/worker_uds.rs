@@ -768,7 +768,7 @@ impl WorkerUdsEndpointManager {
                             self.deactivate(&worker_id);
                             Err(WorkerUdsError::BindingNotAdmitted)
                         } else {
-                            self.reconcile_active(&worker_id, &binding)
+                            self.reconcile_active(&worker_id, &binding, now_monotonic_ms)
                         }
                     }
                     None => {
@@ -788,6 +788,7 @@ impl WorkerUdsEndpointManager {
         &mut self,
         client: &StationRuntimeControlClient,
         owner_timeout: Duration,
+        now_monotonic_ms: u64,
     ) -> Vec<(String, Result<WorkerUdsReconcileOutcome, WorkerUdsError>)> {
         let worker_ids: Vec<String> = self.registrations.keys().cloned().collect();
         worker_ids
@@ -824,6 +825,7 @@ impl WorkerUdsEndpointManager {
         &mut self,
         worker_id: &str,
         binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
     ) -> Result<WorkerUdsReconcileOutcome, WorkerUdsError> {
         if !matches!(
             self.arm_states.get(worker_id),
@@ -834,7 +836,7 @@ impl WorkerUdsEndpointManager {
         if !crate::process_host::verify_process_identity(binding.process_identity()).unwrap_or(false) {
             return Err(WorkerUdsError::BindingNotAdmitted);
         }
-        self.reconcile_active(worker_id, binding)
+        self.reconcile_active(worker_id, binding, now_monotonic_ms)
     }
 
     /// Restart arm: requires a different session/process and a strictly newer epoch.
@@ -894,6 +896,7 @@ impl WorkerUdsEndpointManager {
         &mut self,
         worker_id: &str,
         binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
     ) -> Result<WorkerUdsReconcileOutcome, WorkerUdsError> {
         let registration = self
             .registrations
@@ -920,8 +923,8 @@ impl WorkerUdsEndpointManager {
         }
         let previous_state = state.clone();
         let arm_result = match state {
-            EndpointArmState::Disarmed { last_binding: None } => state.arm(binding),
-            _ => state.rearm_for_new_session(binding),
+            EndpointArmState::Disarmed { last_binding: None } => state.arm(binding, now_monotonic_ms),
+            _ => state.rearm_for_new_session(binding, now_monotonic_ms),
         };
         arm_result.map_err(WorkerUdsError::EndpointArm)?;
         let expected_peer = PeerIdentity {
