@@ -892,6 +892,35 @@ impl WorkerNamedPipeEndpointManager {
         )
     }
 
+    /// Receive one authenticated frame and forward it to the single
+    /// Station Runtime owner. Endpoint manager owns only OS endpoint handles;
+    /// mutable Runtime/ingress state never crosses this boundary.
+    pub fn receive_and_forward(
+        &self,
+        worker_id: &str,
+        client: &StationRuntimeControlClient,
+        receive_timestamp_ns: u64,
+        server_timestamp_ns: u64,
+        owner_timeout: Duration,
+    ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
+        let active = self
+            .endpoints
+            .get(worker_id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Worker is not ACTIVE"))?;
+        if owner_timeout.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station Runtime owner timeout must be non-zero",
+            ));
+        }
+        active.endpoint.receive_and_forward(
+            client,
+            receive_timestamp_ns,
+            server_timestamp_ns,
+            owner_timeout,
+        )
+    }
+
     pub fn deactivate(&mut self, worker_id: &str) -> bool {
         self.endpoints.remove(worker_id).is_some()
     }
