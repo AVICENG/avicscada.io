@@ -14,7 +14,7 @@ fn dev571_1_real_silent_worker_completes_stop_v1_and_os_reap() {
     // deliberately strips arbitrary inherited environment variables.
     let executable = PathBuf::from(env!("CARGO_BIN_EXE_avic-host-test-worker"));
     let executable_sha256 = format!("{:x}", Sha256::digest(std::fs::read(&executable).unwrap()));
-    let worker_id = "silent-ready-timeout-worker";
+    let worker_id = "a1111111-b222-4333-8444-555555555555";
     let scope = WorkerScope {
         installation_id: "test-installation".into(),
         project_id: "test-project".into(),
@@ -54,7 +54,7 @@ fn dev571_1_real_silent_worker_completes_stop_v1_and_os_reap() {
         supervisor.watchdog_tick();
         assert_eq!(
             supervisor.lifecycle_state(worker_id).unwrap(),
-            avic_system_runtime::WorkerLifecycleState::Starting,
+            avic_system_runtime::lifecycle::WorkerLifecycleState::Starting,
             "silent Worker must not publish authenticated READY"
         );
         assert!(
