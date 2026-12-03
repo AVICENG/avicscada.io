@@ -217,6 +217,15 @@ impl HostPlatformEndpointAdapter {
         Self { inner, clock }
     }
 
+    /// Bind the endpoint adapter to the exact monotonic clock owned by the
+    /// Station Runtime control client; do not create an independent clock origin.
+    pub fn with_runtime_client(
+        inner: Box<dyn DataPlaneEndpointManager>,
+        runtime_client: &crate::station_control_service::HostStationRuntimeControlAdapter,
+    ) -> Self {
+        Self::new(inner, runtime_client.monotonic_clock())
+    }
+
     /// Build the Unix adapter around the single-owner UDS endpoint manager.
     #[cfg(target_os = "linux")]
     pub fn unix_uds(
