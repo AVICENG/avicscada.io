@@ -376,6 +376,24 @@ impl HostInstanceTable {
         Ok(point_ids)
     }
 
+    /// True only after the immutable endpoint descriptor and exact point
+    /// manifest have both been attached to this Prepared instance.
+    pub fn data_plane_provisioned(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+    ) -> bool {
+        self.get(
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+        )
+        .is_some_and(|record| record.data_plane_provisioned)
+    }
+
     pub fn get(
         &self,
         installation_id: &str,
