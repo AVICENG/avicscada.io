@@ -113,6 +113,15 @@ fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_s
         .advance(&mut supervisor, &mut table, &mut ledger, &dependencies)
         .expect("READY timeout must complete rollback");
     let response: Value = serde_json::from_slice(&response).expect("Host Control response");
+    // The owner was held through the full Host rollback. It now applies the
+    // late Prepare, queued WorkerReady and queued Revoke in FIFO order.
+    release_owner
+        .lock()
+        .unwrap()
+        .take()
+        .expect("Prepare timeout must leave the owner barrier held")
+        .send(())
+        .unwrap();
     assert_eq!(response["ok"], false);
     assert_eq!(response["error"]["code"], "driver_instance_ready_timeout");
 
@@ -478,15 +487,6 @@ fn dev568_ambiguous_prepare_timeout_quarantines_full_host_start_with_live_runtim
         assert_eq!(endpoint_state.disarm, 0);
     }
 
-    // The owner was held through the full Host rollback. It now applies the
-    // late Prepare, queued WorkerReady and queued Revoke in FIFO order.
-    release_owner
-        .lock()
-        .unwrap()
-        .take()
-        .expect("Prepare timeout must leave the owner barrier held")
-        .send(())
-        .unwrap();
     let recovery_adapter =
         HostStationRuntimeControlAdapter::new(owner_client.clone(), Duration::from_secs(2))
             .unwrap();
