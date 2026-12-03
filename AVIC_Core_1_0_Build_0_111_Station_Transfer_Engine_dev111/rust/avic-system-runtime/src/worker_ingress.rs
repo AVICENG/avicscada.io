@@ -112,6 +112,136 @@ impl TrustedWorkerIngressBinding {
     pub fn process_identity(&self) -> &ProcessIdentity {
         &self.process_identity
     }
+
+    pub fn endpoint_identity(&self) -> EndpointBindingIdentity {
+        EndpointBindingIdentity {
+            worker_id: self.worker_id.clone(),
+            artifact_generation: self.generation,
+            epoch: self.epoch,
+            session_id: self.session_id.clone(),
+            process_identity: self.process_identity.clone(),
+        }
+    }
+}
+
+/// Immutable identity of one Station Runtime-authorized endpoint session.
+/// `artifact_generation` versions the compiled Worker configuration;
+/// `epoch` fences one concrete process/session across restart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndpointBindingIdentity {
+    worker_id: String,
+    artifact_generation: u64,
+    epoch: u64,
+    session_id: String,
+    process_identity: ProcessIdentity,
+}
+
+impl EndpointBindingIdentity {
+    pub fn worker_id(&self) -> &str { &self.worker_id }
+    pub fn artifact_generation(&self) -> u64 { self.artifact_generation }
+    pub fn epoch(&self) -> u64 { self.epoch }
+    pub fn session_id(&self) -> &str { &self.session_id }
+    pub fn process_identity(&self) -> &ProcessIdentity { &self.process_identity }
+}
+
+/// Endpoint lifecycle is separate from Worker process lifecycle. A revoked
+/// identity can only be replaced through the explicit new-session rearm path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EndpointArmState {
+    Disarmed { last_binding: Option<EndpointBindingIdentity> },
+    Armed(EndpointBindingIdentity),
+    Revoked(EndpointBindingIdentity),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndpointArmError {
+    RequiresDisarm,
+    RequiresExplicitRearm,
+    EpochNotAdvanced,
+    WorkerIdentityChanged,
+    SessionReused,
+    ProcessIdentityReused,
+}
+
+impl EndpointArmState {
+    pub fn disarmed() -> Self {
+        Self::Disarmed { last_binding: None }
+    }
+
+    /// Initial arm only. The caller must possess an opaque binding issued
+    /// from a currently ACTIVE Runtime session with a live lease.
+    pub fn arm(&mut self, binding: &TrustedWorkerIngressBinding) -> Result<bool, EndpointArmError> {
+        let identity = binding.endpoint_identity();
+        match self {
+            Self::Disarmed { last_binding: None } => {
+                *self = Self::Armed(identity);
+                Ok(true)
+            }
+            Self::Armed(current) if current == &identity => Ok(false),
+            Self::Disarmed { last_binding: Some(_) } => Err(EndpointArmError::RequiresExplicitRearm),
+            Self::Revoked(_) => Err(EndpointArmError::RequiresExplicitRearm),
+            Self::Armed(_) => Err(EndpointArmError::RequiresDisarm),
+        }
+    }
+
+    /// Close the current listener/connection path while retaining the last
+    /// identity so a stale or same-epoch session cannot be armed again.
+    pub fn disarm(&mut self) {
+        let previous = match self {
+            Self::Armed(identity) | Self::Revoked(identity) => Some(identity.clone()),
+            Self::Disarmed { last_binding } => last_binding.clone(),
+        };
+        *self = Self::Disarmed { last_binding: previous };
+    }
+
+    /// Permanently revoke the current session identity. A later process must
+    /// use rearm_for_new_session with a strictly newer epoch.
+    pub fn revoke(&mut self) {
+        match self {
+            Self::Armed(identity) => *self = Self::Revoked(identity.clone()),
+            Self::Disarmed { last_binding: Some(identity) } => {
+                *self = Self::Revoked(identity.clone())
+            }
+            Self::Disarmed { last_binding: None } | Self::Revoked(_) => {}
+        }
+    }
+
+    /// Restart-only transition. It refuses to revive the old session, even
+    /// when the artifact generation is unchanged.
+    pub fn rearm_for_new_session(
+        &mut self,
+        binding: &TrustedWorkerIngressBinding,
+    ) -> Result<bool, EndpointArmError> {
+        let identity = binding.endpoint_identity();
+        let previous = match self {
+            Self::Disarmed { last_binding: None } => {
+                *self = Self::Armed(identity);
+                return Ok(true);
+            }
+            Self::Disarmed { last_binding: Some(previous) } | Self::Revoked(previous) => previous,
+            Self::Armed(current) if current == &identity => return Ok(false),
+            Self::Armed(_) => return Err(EndpointArmError::RequiresDisarm),
+        };
+        if identity.worker_id != previous.worker_id {
+            return Err(EndpointArmError::WorkerIdentityChanged);
+        }
+        if identity.epoch <= previous.epoch {
+            return Err(EndpointArmError::EpochNotAdvanced);
+        }
+        if identity.session_id == previous.session_id {
+            return Err(EndpointArmError::SessionReused);
+        }
+        if identity.process_identity == previous.process_identity {
+            return Err(EndpointArmError::ProcessIdentityReused);
+        }
+        *self = Self::Armed(identity);
+        Ok(true)
+    }
+
+    pub fn is_armed_for(&self, identity: &EndpointBindingIdentity) -> bool {
+        matches!(self, Self::Armed(current) if current == identity)
+    }
+}
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
