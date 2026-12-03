@@ -6,10 +6,10 @@
 //! This is an in-process scheduling foundation, not an authenticated IPC
 //! transport or a claim that OS-level channels already exist.
 
-use std::collections::BTreeSet;
 use crate::control_sync::{BindingSnapshot, BindingState, ProcessIdentity};
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::station_runtime::{PointPublishError, PointValue, StationRuntime};
+use std::collections::BTreeSet;
 use std::collections::{BTreeMap, VecDeque};
 
 const ENVELOPE_OVERHEAD_BYTES: usize = 96;
