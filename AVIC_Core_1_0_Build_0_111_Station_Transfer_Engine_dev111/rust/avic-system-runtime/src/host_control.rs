@@ -2715,7 +2715,7 @@ mod provisioning_fault_injection_tests {
     }
 
     fn worker_id() -> String {
-        "worker-fi".into()
+        "a1111111-b222-4333-8444-555555555555".into()
     }
 
     fn prepared() -> PreparedWorkerInstance {
