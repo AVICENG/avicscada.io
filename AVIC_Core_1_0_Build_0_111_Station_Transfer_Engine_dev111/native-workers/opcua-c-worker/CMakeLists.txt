@@ -1,0 +1,39 @@
+cmake_minimum_required(VERSION 3.20)
+project(avic_opcua_c_worker VERSION 0.1.0 LANGUAGES C)
+include(FetchContent)
+include(CTest)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+
+set(JANSSON_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(JANSSON_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(JANSSON_WITHOUT_TESTS ON CACHE BOOL "" FORCE)
+FetchContent_Declare(jansson
+  GIT_REPOSITORY https://github.com/akheron/jansson.git
+  GIT_TAG v2.14.1
+  GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(jansson)
+
+if(NOT WIN32)
+  find_package(UUID REQUIRED)
+endif()
+
+add_executable(avic-opcua-c-worker src/main.c)
+target_link_libraries(avic-opcua-c-worker PRIVATE jansson)
+target_include_directories(avic-opcua-c-worker PRIVATE
+  "${jansson_BINARY_DIR}/include"
+  "${jansson_SOURCE_DIR}/src")
+if(WIN32)
+  target_link_libraries(avic-opcua-c-worker PRIVATE Rpcrt4)
+else()
+  target_link_libraries(avic-opcua-c-worker PRIVATE ${UUID_LIBRARIES})
+endif()
+if(MSVC)
+  target_compile_options(avic-opcua-c-worker PRIVATE /W4 /WX)
+else()
+  target_compile_options(avic-opcua-c-worker PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+install(TARGETS avic-opcua-c-worker RUNTIME DESTINATION bin)
