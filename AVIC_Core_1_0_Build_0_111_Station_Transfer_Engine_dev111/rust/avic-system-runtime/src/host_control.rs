@@ -1602,7 +1602,7 @@ mod provisioning_fault_injection_tests {
     const STATION: &str = "station-fi";
     const INSTANCE: &str = "modbus-fi";
     const MANIFEST: &str = "manifest-fi";
-    const MANIFEST_SHA: &str = "a4".repeat(32);
+    fn manifest_sha() -> String { "a4".repeat(32) }
 
     #[derive(Default)]
     struct Calls {
@@ -1626,7 +1626,7 @@ mod provisioning_fault_injection_tests {
             manifest_id: &str,
             manifest_sha256: &str,
         ) -> Result<ResolvedPointManifest, &'static str> {
-            if manifest_id != MANIFEST || manifest_sha256 != MANIFEST_SHA {
+            if manifest_id != MANIFEST || manifest_sha256 != manifest_sha() {
                 return Err("wrong manifest");
             }
             let invalid = self.0.lock().unwrap().invalid_bindings;
@@ -1811,7 +1811,7 @@ mod provisioning_fault_injection_tests {
         deps: &HostControlProvisioningDeps,
     ) -> Result<Value, &'static str> {
         provision_driver_instance_transaction(
-            table, ledger, deps, INSTALL, PROJECT, STATION, INSTANCE, MANIFEST, &MANIFEST_SHA,
+            table, ledger, deps, INSTALL, PROJECT, STATION, INSTANCE, MANIFEST, &manifest_sha(),
         )
     }
 
@@ -1895,7 +1895,7 @@ mod provisioning_fault_injection_tests {
                 station_id: STATION.into(),
                 driver_instance_id: INSTANCE.into(),
                 manifest_id: MANIFEST.into(),
-                manifest_sha256: MANIFEST_SHA.into(),
+                manifest_sha256: manifest_sha(),
             },
         };
         let mut supervisor = crate::WorkerSupervisor::new();
