@@ -1581,4 +1581,40 @@ mod tests {
             Err(WorkerIngressError::WorkerLimitReached)
         );
     }
+    #[test]
+    fn endpoint_activation_requires_exact_worker_artifact_runtime_and_live_lease() {
+        let binding = TrustedWorkerIngressBinding {
+            worker_id: "worker-test".into(),
+            session_id: "session-9".into(),
+            generation: 17,
+            epoch: 9,
+            process_identity: ProcessIdentity {
+                pid: 4321,
+                start_token: 99,
+                executable_sha256: "a".repeat(64),
+            },
+            lease_deadline_ms: 5_000,
+        };
+        assert_eq!(
+            binding.validate_endpoint_activation("worker-test", 17, 9, 4_999),
+            Ok(())
+        );
+        assert_eq!(
+            binding.validate_endpoint_activation("other-worker", 17, 9, 4_999),
+            Err(EndpointArmError::WorkerIdentityChanged)
+        );
+        assert_eq!(
+            binding.validate_endpoint_activation("worker-test", 18, 9, 4_999),
+            Err(EndpointArmError::ArtifactGenerationMismatch)
+        );
+        assert_eq!(
+            binding.validate_endpoint_activation("worker-test", 17, 10, 4_999),
+            Err(EndpointArmError::RuntimeGenerationMismatch)
+        );
+        assert_eq!(
+            binding.validate_endpoint_activation("worker-test", 17, 9, 5_000),
+            Err(EndpointArmError::LeaseExpired)
+        );
+    }
+
 }
