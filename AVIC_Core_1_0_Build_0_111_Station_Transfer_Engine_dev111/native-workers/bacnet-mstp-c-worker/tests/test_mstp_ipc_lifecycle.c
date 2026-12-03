@@ -62,6 +62,40 @@ static const char *const VALID_CONFIG =
     "\"stop_bits\":1,\"parity\":\"N\",\"direction_control\":\"none\","
     "\"inter_octet_timeout_ms\":20,\"tx_timeout_ms\":100}";
 
+static json_t *initialize_envelope(void)
+{
+    const char *buffer =
+        "{\"contract\":\"avic.driver.ipc\",\"version\":1,"
+        "\"message_id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\","
+        "\"kind\":\"initialize\"," SCOPE_FIELDS ","
+        "\"generation\":42,\"sequence\":1,"
+        "\"sent_at\":\"2026-12-03T07:59:59.000Z\","
+        "\"correlation_id\":null,\"payload\":{}}";
+    return json_loads(buffer, JSON_REJECT_DUPLICATES, NULL);
+}
+
+static void test_initialize_and_correlated_responses(void)
+{
+    avic_mstp_ipc_context context;
+    json_t *initialize = initialize_envelope();
+    json_t *payload = json_pack("{s:s}", "state", "READY");
+    json_t *response;
+    assert(initialize != NULL && payload != NULL);
+    memset(&context, 0, sizeof(context));
+    assert(avic_mstp_ipc_accept_initialize(&context, initialize) == AVIC_MSTP_IPC_OK);
+    response = avic_mstp_ipc_build_response(&context, initialize, "ready",
+        payload, "2026-12-03T08:00:00.000Z");
+    assert(response != NULL);
+    assert(strcmp(json_string_value(json_object_get(response, "kind")), "ready") == 0);
+    assert(json_integer_value(json_object_get(response, "sequence")) == 1);
+    assert(strcmp(json_string_value(json_object_get(response, "correlation_id")),
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa") == 0);
+    assert(context.outgoing_sequence == 1u);
+    json_decref(response);
+    json_decref(payload);
+    json_decref(initialize);
+}
+
 static void test_initialize_configure_start_sequence(void)
 {
     avic_mstp_ipc_context context = initialized_context();
@@ -127,6 +161,7 @@ static void test_wrong_scope_and_non_8n1_are_rejected_without_sequence_commit(vo
 
 int main(void)
 {
+    test_initialize_and_correlated_responses();
     test_initialize_configure_start_sequence();
     test_start_before_configure_is_rejected();
     test_wrong_scope_and_non_8n1_are_rejected_without_sequence_commit();
