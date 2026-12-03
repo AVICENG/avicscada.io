@@ -72,6 +72,7 @@ pub struct TrustedWorkerIngressBinding {
     generation: u64,
     epoch: u64,
     process_identity: ProcessIdentity,
+    lease_deadline_ms: u64,
 }
 
 impl TrustedWorkerIngressBinding {
@@ -79,11 +80,10 @@ impl TrustedWorkerIngressBinding {
         snapshot: &BindingSnapshot,
         now_monotonic_ms: u64,
     ) -> Option<Self> {
+        let lease_deadline_ms = snapshot.lease_deadline_ms?;
         if snapshot.state != BindingState::Active
             || snapshot.authenticated_key_id.is_none()
-            || !snapshot
-                .lease_deadline_ms
-                .is_some_and(|deadline| now_monotonic_ms < deadline)
+            || now_monotonic_ms >= lease_deadline_ms
         {
             return None;
         }
@@ -94,6 +94,7 @@ impl TrustedWorkerIngressBinding {
             generation: snapshot.descriptor.generation,
             epoch: snapshot.descriptor.epoch,
             process_identity,
+            lease_deadline_ms,
         })
     }
 
@@ -111,6 +112,14 @@ impl TrustedWorkerIngressBinding {
     }
     pub fn process_identity(&self) -> &ProcessIdentity {
         &self.process_identity
+    }
+
+    pub fn lease_deadline_ms(&self) -> u64 {
+        self.lease_deadline_ms
+    }
+
+    pub fn lease_is_live_at(&self, now_monotonic_ms: u64) -> bool {
+        now_monotonic_ms < self.lease_deadline_ms
     }
 
     #[cfg(test)]
@@ -173,6 +182,7 @@ pub enum EndpointArmError {
     WorkerIdentityChanged,
     SessionReused,
     ProcessIdentityReused,
+    LeaseExpired,
 }
 
 impl EndpointArmState {
@@ -182,7 +192,10 @@ impl EndpointArmState {
 
     /// Initial arm only. The caller must possess an opaque binding issued
     /// from a currently ACTIVE Runtime session with a live lease.
-    pub fn arm(&mut self, binding: &TrustedWorkerIngressBinding) -> Result<bool, EndpointArmError> {
+    pub fn arm(&mut self, binding: &TrustedWorkerIngressBinding, now_monotonic_ms: u64) -> Result<bool, EndpointArmError> {
+        if !binding.lease_is_live_at(now_monotonic_ms) {
+            return Err(EndpointArmError::LeaseExpired);
+        }
         let identity = binding.endpoint_identity();
         match self {
             Self::Disarmed { last_binding: None } => {
@@ -223,7 +236,11 @@ impl EndpointArmState {
     pub fn rearm_for_new_session(
         &mut self,
         binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
     ) -> Result<bool, EndpointArmError> {
+        if !binding.lease_is_live_at(now_monotonic_ms) {
+            return Err(EndpointArmError::LeaseExpired);
+        }
         let identity = binding.endpoint_identity();
         let previous = match self {
             Self::Disarmed { last_binding: None } => {
@@ -1091,7 +1108,7 @@ mod tests {
         let first = runtime.active_worker_ingress_binding("bacnet", 101).unwrap();
 
         let mut state = EndpointArmState::disarmed();
-        assert_eq!(state.arm(&first), Ok(true));
+        assert_eq!(state.arm(&first, 101), Ok(true));
         assert!(state.is_armed_for(&first.endpoint_identity()));
         assert_eq!(state.arm(&first), Ok(false));
 
@@ -1101,7 +1118,7 @@ mod tests {
             Err(EndpointArmError::RequiresExplicitRearm)
         );
         assert_eq!(
-            state.rearm_for_new_session(&first),
+            state.rearm_for_new_session(&first, 101),
             Err(EndpointArmError::EpochNotAdvanced)
         );
     }
@@ -1120,7 +1137,7 @@ mod tests {
         next.epoch = first.epoch() + 1;
         next.session_id = "session-8".to_owned();
         next.process_identity.start_token += 1;
-        assert_eq!(state.rearm_for_new_session(&next), Ok(true));
+        assert_eq!(state.rearm_for_new_session(&next, 101), Ok(true));
         assert!(state.is_armed_for(&next.endpoint_identity()));
         assert!(!state.is_armed_for(&first.endpoint_identity()));
 
@@ -1130,7 +1147,7 @@ mod tests {
         reused_session.epoch += 1;
         reused_session.process_identity.start_token += 1;
         assert_eq!(
-            state.rearm_for_new_session(&reused_session),
+            state.rearm_for_new_session(&reused_session, 101),
             Err(EndpointArmError::SessionReused)
         );
     }
