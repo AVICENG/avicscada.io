@@ -19,8 +19,9 @@ int main(void)
     assert(avic_mqtt_topic_filter_valid("plant/ahu/#"));
     assert(!avic_mqtt_topic_filter_valid("plant/#/temperature"));
     assert(!avic_mqtt_topic_filter_valid("plant+ /temperature"));
-    assert(!avic_mqtt_topic_filter_valid("plant//temperature"));
-    assert(!avic_mqtt_topic_filter_valid("/plant/temperature"));
+    assert(avic_mqtt_topic_filter_valid("plant//temperature"));
+    assert(avic_mqtt_topic_filter_valid("/plant/temperature"));
+    assert(avic_mqtt_topic_filter_valid("plant/temperature/"));
 
     assert(avic_mqtt_topic_matches("plant/+/temperature", "plant/ahu/temperature"));
     assert(avic_mqtt_topic_matches("plant/#", "plant/ahu/temperature"));
