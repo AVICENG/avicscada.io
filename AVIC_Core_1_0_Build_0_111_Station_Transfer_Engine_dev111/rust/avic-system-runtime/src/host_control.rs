@@ -128,6 +128,12 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<(), &'static str>;
 
     fn unregister_worker_lane(&self, worker_id: &str) -> Result<(), &'static str>;
+
+    /// Revoke the current ACTIVE session before stopping or restarting its Worker.
+    /// The Station owner must serialize this with enqueue and publication.
+    fn revoke_worker_binding(&self, _worker_id: &str) -> Result<(), &'static str> {
+        Err("station_runtime_binding_revoke_not_implemented")
+    }
 }
 
 /// Dependencies are constructed by the Runtime Host owner thread and never
