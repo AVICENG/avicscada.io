@@ -185,15 +185,21 @@ def main() -> int:
                 "expected_server_gid": os.getgid(),
             }
         valid_config["data_plane"] = data_plane
-        configured = exchange(process, scope, 5, "configure", valid_config)
+        invalid_host_config = dict(valid_config)
+        invalid_host_config["host"] = "broker.example/path"
+        invalid_host = exchange(process, scope, 5, "configure", invalid_host_config)
+        if invalid_host.get("kind") != "error" or invalid_host.get("payload", {}).get("code") != "INVALID_CONFIGURATION":
+            raise RuntimeError(f"MQTT broker URI injection was not rejected: {invalid_host!r}")
+
+        configured = exchange(process, scope, 6, "configure", valid_config)
         if configured.get("kind") != "configured" or configured.get("payload", {}).get("write_supported") is not False:
             raise RuntimeError(f"valid read-only MQTT configuration failed: {configured!r}")
 
-        write_rejected = exchange(process, scope, 6, "publish", {"topic": "site/command", "payload": "1"})
+        write_rejected = exchange(process, scope, 7, "publish", {"topic": "site/command", "payload": "1"})
         if write_rejected.get("kind") != "error" or write_rejected.get("payload", {}).get("code") != "WRITE_DISABLED":
             raise RuntimeError(f"MQTT publish/write bypass was not rejected: {write_rejected!r}")
 
-        invalid_stop = exchange(process, scope, 7, "stop", {
+        invalid_stop = exchange(process, scope, 8, "stop", {
             "stop_version": 1,
             "lifecycle_attempt_id": str(uuid.uuid4()),
             "unexpected": True,
@@ -201,7 +207,7 @@ def main() -> int:
         if invalid_stop.get("kind") != "error" or invalid_stop.get("payload", {}).get("code") != "INVALID_STOP":
             raise RuntimeError(f"non-exact STOP v1 payload was not rejected: {invalid_stop!r}")
 
-        stop_v1(process, scope, 8)
+        stop_v1(process, scope, 9)
 
         # A second process proves that bytes after STOP ACK are rejected rather than
         # interpreted as another lifecycle command.
