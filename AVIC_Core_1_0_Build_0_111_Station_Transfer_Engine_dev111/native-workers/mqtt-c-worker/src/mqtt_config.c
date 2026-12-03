@@ -74,6 +74,14 @@ int avic_mqtt_topic_matches(const char *filter, const char *topic)
     }
 }
 
+static int valid_json_text(const json_t *value, size_t max_bytes)
+{
+    if (!json_is_string(value)) return 0;
+    const char *text = json_string_value(value);
+    size_t length = json_string_length(value);
+    return text && length == strlen(text) && valid_topic_text(text, max_bytes);
+}
+
 static int exact_keys(const json_t *object, const char *const *keys, size_t count)
 {
     if (!json_is_object(object)) return 0;
@@ -106,8 +114,10 @@ int avic_mqtt_validate_bindings(const json_t *bindings)
         const char *point = json_is_string(point_value) ? json_string_value(point_value) : NULL;
         const char *topic = json_is_string(topic_value) ? json_string_value(topic_value) : NULL;
         if (!exact_keys(binding, allowed, sizeof(allowed) / sizeof(allowed[0]))
-            || !valid_topic_text(point, AVIC_MQTT_MAX_POINT_ID_BYTES)
+            || !valid_json_text(point_value, AVIC_MQTT_MAX_POINT_ID_BYTES)
+            || !valid_json_text(topic_value, AVIC_MQTT_MAX_TOPIC_BYTES)
             || !avic_mqtt_topic_filter_valid(topic)
+            || !valid_json_text(decoder_value, 31u)
             || !json_is_integer(qos_value)
             || json_integer_value(qos_value) < 0 || json_integer_value(qos_value) > 2
             || !decoder || (strcmp(decoder, "json-number") != 0
