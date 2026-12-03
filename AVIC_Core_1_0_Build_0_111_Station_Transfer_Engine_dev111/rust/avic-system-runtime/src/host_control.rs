@@ -159,8 +159,11 @@ pub(crate) fn fence_worker_data_plane(
     deps: &HostControlProvisioningDeps,
     worker_id: &str,
 ) -> Result<(), &'static str> {
-    deps.runtime_client.revoke_worker_binding(worker_id)?;
-    deps.endpoint_manager.disarm(worker_id)
+    let revoke_result = deps.runtime_client.revoke_worker_binding(worker_id);
+    // Always close the OS endpoint even if the Runtime owner is unavailable.
+    let disarm_result = deps.endpoint_manager.disarm(worker_id);
+    revoke_result?;
+    disarm_result
 }
 
 /// Run the provisioning transaction on the Host owner thread. Resolve and
