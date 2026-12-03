@@ -28,6 +28,23 @@ static bool addressed_here_or_broadcast(const avic_mstp_fsm *f,
 {
     return addressed_here(f, i) || i->destination_address == 255u;
 }
+static bool valid_frame_type(avic_mstp_fsm_frame_type type)
+{
+    switch (type) {
+    case AVIC_MSTP_FSM_TOKEN:
+    case AVIC_MSTP_FSM_POLL_FOR_MASTER:
+    case AVIC_MSTP_FSM_REPLY_TO_POLL:
+    case AVIC_MSTP_FSM_TEST_REQUEST:
+    case AVIC_MSTP_FSM_TEST_RESPONSE:
+    case AVIC_MSTP_FSM_DATA_EXPECTING_REPLY:
+    case AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY:
+    case AVIC_MSTP_FSM_REPLY_POSTPONED:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static bool no_reply_type(avic_mstp_fsm_frame_type t)
 {
     return t == AVIC_MSTP_FSM_TEST_RESPONSE ||
@@ -65,11 +82,11 @@ bool avic_mstp_fsm_step(
        state mutation. The parser must pass only a single validated frame. */
     if (i->received_valid_frame &&
         (i->received_invalid_frame ||
-         (unsigned)i->frame_type > (unsigned)AVIC_MSTP_FSM_REPLY_POSTPONED ||
+         !valid_frame_type(i->frame_type) ||
          i->source_address == 255u))
         return false;
     if (i->queued_frame_available &&
-        ((unsigned)i->queued_frame_type > (unsigned)AVIC_MSTP_FSM_REPLY_POSTPONED ||
+        (!valid_frame_type(i->queued_frame_type) ||
          i->queued_frame_type == AVIC_MSTP_FSM_UNKNOWN ||
          i->queued_frame_type == AVIC_MSTP_FSM_TOKEN ||
          i->queued_frame_type == AVIC_MSTP_FSM_POLL_FOR_MASTER ||
