@@ -117,6 +117,32 @@ pub trait SessionHandshakeAuthority: Send + Sync {
         runtime_epoch: u64,
         process_identity: &ProcessIdentity,
     ) -> Result<RuntimeHandshakeAttestation, &'static str>;
+
+    /// Mandatory Host-side gate: validate the Supervisor epoch and OS-measured
+    /// process identity before invoking cryptography, then revalidate the
+    /// returned descriptor/session pair before exposing it to Runtime.
+    fn attest_ready_session_checked(
+        &self,
+        scope: &WorkerScope,
+        prepared: &PreparedWorkerInstance,
+        runtime_epoch: u64,
+        process_identity: &ProcessIdentity,
+    ) -> Result<RuntimeHandshakeAttestation, &'static str> {
+        if runtime_epoch == 0 {
+            return Err("handshake_runtime_epoch_invalid");
+        }
+        process_identity
+            .validate()
+            .map_err(|_| "handshake_process_identity_invalid")?;
+        let attestation = self.attest_ready_session(
+            scope,
+            prepared,
+            runtime_epoch,
+            process_identity,
+        )?;
+        attestation.validate_against(scope, prepared, runtime_epoch)?;
+        Ok(attestation)
+    }
 }
 
 /// A lease owns a bound platform endpoint. Explicit cleanup reports failure;
@@ -2263,6 +2289,34 @@ mod provisioning_fault_injection_tests {
         assert_eq!(
             generation_attestation.validate_against(&scope, &prepared, 9),
             Err("handshake_attestation_context_mismatch")
+        );
+    }
+
+    #[test]
+    fn checked_handshake_rejects_invalid_epoch_and_process_identity_before_authority() {
+        let authority = RejectingHandshakeAuthority;
+        let (attestation, scope, prepared) = attestation_fixture();
+        let _ = attestation;
+        let valid_identity = ProcessIdentity {
+            pid: 42,
+            start_token: 99,
+            executable_sha256: "ab".repeat(32),
+        };
+        assert_eq!(
+            authority.attest_ready_session_checked(&scope, &prepared, 0, &valid_identity)
+                .err(),
+            Some("handshake_runtime_epoch_invalid")
+        );
+
+        let invalid_identity = ProcessIdentity {
+            pid: 0,
+            start_token: 99,
+            executable_sha256: "ab".repeat(32),
+        };
+        assert_eq!(
+            authority.attest_ready_session_checked(&scope, &prepared, 9, &invalid_identity)
+                .err(),
+            Some("handshake_process_identity_invalid")
         );
     }
 
