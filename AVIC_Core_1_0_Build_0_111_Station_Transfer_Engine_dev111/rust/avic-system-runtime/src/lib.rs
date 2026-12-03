@@ -392,14 +392,14 @@ impl ManagedWorker {
     fn spawn(
         spec: WorkerSpec,
         initial_generation: WorkerGeneration,
-        serial_lease: Option<SerialLease>,
+        serial_lease: &mut Option<SerialLease>,
     ) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
         let startup_enabled = spec.initial_config.is_some();
         let io = spawn_child_io(&spec, serial_lease.as_ref())?;
         let mut worker = Self {
             spec,
-            serial_lease,
+            serial_lease: serial_lease.take(),
             child: io.child,
             containment: Some(io.containment),
             restart_count: 0,
@@ -1580,6 +1580,9 @@ pub struct WatchdogEvent {
 /// Owns isolated child processes. It never interprets protocol payloads.
 pub struct WorkerSupervisor {
     workers: BTreeMap<String, ManagedWorker>,
+    // If spawn setup cannot prove a clean child reap, retain the lease rather
+    // than allowing another process to seize the serial endpoint.
+    quarantined_serial_leases: Vec<SerialLease>,
     supervisor_epoch: u32,
     _epoch_lock: Option<SupervisorEpochLock>,
 }
@@ -1591,6 +1594,7 @@ impl WorkerSupervisor {
     pub fn new() -> Self {
         Self {
             workers: BTreeMap::new(),
+            quarantined_serial_leases: Vec::new(),
             supervisor_epoch: 0,
             _epoch_lock: None,
         }
@@ -1605,6 +1609,7 @@ impl WorkerSupervisor {
         let supervisor_epoch = lock.epoch();
         Ok(Self {
             workers: BTreeMap::new(),
+            quarantined_serial_leases: Vec::new(),
             supervisor_epoch,
             _epoch_lock: Some(lock),
         })
@@ -1662,7 +1667,18 @@ impl WorkerSupervisor {
                 .ok_or_else(|| {
                     SupervisorError::Ipc("invalid initial worker generation".to_owned())
                 })?;
-        let worker = ManagedWorker::spawn(spec, initial_generation, serial_lease)?;
+        let worker = match ManagedWorker::spawn(spec, initial_generation, &mut serial_lease) {
+            Ok(worker) => worker,
+            Err(error) => {
+                // Spawn/pipe setup did not produce a ManagedWorker record. Keep
+                // the endpoint fenced conservatively; do not drop the lease on
+                // an error path that may have involved a partially created child.
+                if let Some(lease) = serial_lease.take() {
+                    self.quarantined_serial_leases.push(lease);
+                }
+                return Err(error);
+            }
+        };
         if previous_generation > 0 {
             // Replace the prior record only after the new process has spawned
             // successfully; a failed spawn leaves the final STOPPED status queryable.
@@ -1672,8 +1688,19 @@ impl WorkerSupervisor {
         self.workers.insert(id.clone(), worker);
         if startup_enabled {
             if let Err(error) = self.advance_worker_startup(&id) {
-                if let Some(mut worker) = self.workers.remove(&id) {
-                    let _ = worker.stop();
+                let cleanup = self
+                    .workers
+                    .get_mut(&id)
+                    .map(ManagedWorker::stop)
+                    .unwrap_or_else(|| {
+                        Err(SupervisorError::UnknownWorker(id.clone()))
+                    });
+                if cleanup.is_ok() {
+                    self.workers.remove(&id);
+                } else if let Some(worker) = self.workers.get_mut(&id) {
+                    // Retain the ManagedWorker (and its serial lease) if cleanup
+                    // failed; quarantine must never turn a failed STOP into release.
+                    let _ = worker.quarantine();
                 }
                 return Err(error);
             }
