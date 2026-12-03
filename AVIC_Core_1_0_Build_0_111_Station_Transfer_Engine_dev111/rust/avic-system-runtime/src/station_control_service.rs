@@ -955,9 +955,10 @@ mod tests {
             )
             .unwrap();
 
-        // Unbound legacy samples remain queued for diagnostics but cannot publish.
-        client.enqueue_authenticated_batch(
-            "worker-remove-test",
+        // Without an ACTIVE binding, the owner rejects ingress before queue admission.
+        client
+            .enqueue_authenticated_batch(
+                "worker-remove-test",
             ProcessIdentity {
                 pid: std::process::id(),
                 start_token: 1,
@@ -977,9 +978,10 @@ mod tests {
                     status_flags: 0,
                     schema_version: POINT_VALUE_SCHEMA_VERSION,
                 },
-            }],
-            Duration::from_secs(2),
-        ).unwrap_err();
+                }],
+                Duration::from_secs(2),
+            )
+            .unwrap_err();
 
         client
             .unregister_worker_lane("worker-remove-test", Duration::from_secs(2))
