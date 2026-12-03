@@ -1872,6 +1872,41 @@ mod provisioning_fault_injection_tests {
     }
 
     #[test]
+    fn endpoint_cleanup_failure_also_durably_quarantines_instance() {
+        let (mut table, mut ledger, path) = fixture("cleanup-fail");
+        let calls = Arc::new(Mutex::new(Calls {
+            invalid_bindings: true,
+            fail_cleanup: true,
+            ..Calls::default()
+        }));
+        let dependencies = deps(calls.clone());
+        assert_eq!(
+            provision(&mut table, &mut ledger, &dependencies),
+            Err("driver_instance_rollback_quarantined")
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.unregister, 1);
+        assert_eq!(calls.cleanup, 1);
+        assert_eq!(calls.commit, 0);
+        assert_eq!(
+            table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
+            HostInstanceState::Quarantined
+        );
+        assert_eq!(
+            ledger.state(&LedgerInstanceKey {
+                installation_id: INSTALL.into(),
+                project_id: PROJECT.into(),
+                station_id: STATION.into(),
+                driver_instance_id: INSTANCE.into(),
+            }),
+            Some(LedgerInstanceState::Quarantined)
+        );
+        drop(calls);
+        drop(ledger);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn successful_provision_commits_endpoint_without_cleanup() {
         let (mut table, mut ledger, path) = fixture("commit");
         let calls = Arc::new(Mutex::new(Calls::default()));
