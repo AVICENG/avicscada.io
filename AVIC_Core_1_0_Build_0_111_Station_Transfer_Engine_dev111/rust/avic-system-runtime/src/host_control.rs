@@ -1959,7 +1959,6 @@ mod provisioning_fault_injection_tests {
     }
 
     #[test]
-    #[test]
     fn register_lane_failure_leaves_manifest_unattached_and_creates_no_endpoint() {
         let (mut table, mut ledger, path) = fixture("register");
         let calls = Arc::new(Mutex::new(Calls { fail_register: true, ..Calls::default() }));
@@ -1994,7 +1993,7 @@ mod provisioning_fault_injection_tests {
     }
 
     #[test]
-    fn Provision_no_endpoint_rollback_quarantine_is_not_claimed_before_side_effects() {
+    fn provision_does_not_quarantine_before_any_runtime_side_effect() {
         let (mut table, mut ledger, path) = fixture("provision-no-side-effects");
         let calls = Arc::new(Mutex::new(Calls { invalid_bindings: true, fail_unregister: true, ..Calls::default() }));
         let dependencies = deps(calls.clone());
