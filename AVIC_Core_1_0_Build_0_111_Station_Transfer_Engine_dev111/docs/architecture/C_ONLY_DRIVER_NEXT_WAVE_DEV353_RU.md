@@ -9,7 +9,7 @@
 - Rust Supervisor — единственный владелец запуска, остановки, рестарта, fencing и process containment C Workers.
 - Python AVIC Core — control plane, каталог, binding/Point Runtime adapter и инженерный API; не содержит протокольный стек и не запускает legacy fallback.
 - C Worker передаёт измерения и события только по утверждённому IPC/Data Plane контракту. Никакого прямого доступа к Core DB, Historian, Alarm Engine или FBD.
-- C Worker не владеет дисковым WAL/spool. Долговременная доставка/буферизация принадлежит Rust Station Runtime согласно утверждённой архитектуре.
+- Ни один C Worker не владеет дисковым WAL/spool. Долговременная доставка/буферизация принадлежит Rust Station Runtime согласно утверждённой архитектуре.
 - До отдельного Command Gateway все полевые операции остаются read-only. Reconnect не повторяет команды.
 - Неизвестные manufacturer/model/firmware/units/quality не угадываются; discovery обязан сохранять source и confidence.
 - Windows и Linux build/CI обязательны. Hardware acceptance — отдельный gate, не заменяется simulator.
