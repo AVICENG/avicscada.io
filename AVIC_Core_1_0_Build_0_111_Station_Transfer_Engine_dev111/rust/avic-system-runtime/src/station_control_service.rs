@@ -144,6 +144,11 @@ impl HostStationRuntimeControlAdapter {
         }
         Ok(Self { client, timeout })
     }
+
+    /// The endpoint adapter must share this exact lease/freshness time base.
+    pub fn monotonic_clock(&self) -> StationMonotonicClock {
+        self.client.monotonic_clock()
+    }
 }
 
 impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeControlAdapter {
