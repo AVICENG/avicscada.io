@@ -66,3 +66,15 @@ Source audit выявил конфликт между текущей реали�
 До этого изменения не включать текущий TIOCEXCL/share_mode(0) lease в Modbus RTU spawn path. Не ослаблять эксклюзивность до advisory-only lock ради обхода проблемы.
 
 Статус: BLOCKER / source audit. Передача FD/HANDLE в C Worker и Linux/Windows acceptance ещё не реализованы.
+
+
+## DEV446 — OS-level regression test для эксклюзивного TTY lease
+
+Дата: 2026-12-03
+
+- В `serial_lease.rs` добавлен Linux PTY test: создаётся master/slave pseudo-terminal, Supervisor получает `SerialLease` на slave, затем второй независимый open того же slave должен завершиться ошибкой при удерживаемом lease.
+- Тест проверяет не только валидацию пути/типа файла, но и фактическое действие `TIOCEXCL` на уровне ядра.
+- Commit: `0238b7f1a570d051f7d85e15d02611f5bd1efbe3`.
+- Exact-HEAD CI для этого коммита пока не найден; тест не засчитывается как passed до Linux CI.
+- Windows parity остаётся отдельным обязательным acceptance: exclusive COM open, alias identity и конкурирующий CreateFile.
+- Это тестирует только lease primitive. DEV443 handoff blocker остаётся: C Worker ещё не использует переданный Rust handle и не должен запускаться с текущим lease wiring.
