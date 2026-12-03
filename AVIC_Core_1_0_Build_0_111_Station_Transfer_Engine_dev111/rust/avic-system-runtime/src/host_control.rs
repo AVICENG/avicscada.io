@@ -2554,21 +2554,21 @@ pub(crate) mod provisioning_fault_injection_tests {
 
     #[derive(Default)]
     pub(crate) struct Calls {
-        register: usize,
-        unregister: usize,
-        prepare: usize,
-        create: usize,
-        cleanup: usize,
-        commit: usize,
-        disarm: usize,
-        last_now_ms: Option<u64>,
-        endpoint_armed: bool,
-        fail_register: bool,
-        fail_unregister: bool,
-        fail_cleanup: bool,
-        invalid_bindings: bool,
-        wrong_protocol: bool,
-        stale_artifact_generation: bool,
+        pub(crate)  usize,
+        pub(crate)  usize,
+        pub(crate)  usize,
+        pub(crate)  usize,
+        pub(crate)  usize,
+        pub(crate)  usize,
+        pub(crate)  usize,
+        pub(crate)  Option<u64>,
+        pub(crate)  bool,
+        pub(crate)  bool,
+        pub(crate)  bool,
+        pub(crate)  bool,
+        pub(crate)  bool,
+        pub(crate)  bool,
+        pub(crate)  bool,
     }
 
     pub(crate) struct Resolver(pub(crate) Arc<Mutex<Calls>>);
