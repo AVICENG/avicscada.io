@@ -587,7 +587,6 @@ impl WorkerUdsEndpointManager {
         hub.register_worker_with_point_allowlist(approval, source_id.clone(), allowed_point_ids)
             .map_err(WorkerUdsError::Ingress)?;
         self.arm_states.insert(worker_id.clone(), EndpointArmState::disarmed());
-        self.arm_states.insert(worker_id.clone(), EndpointArmState::disarmed());
         self.registrations.insert(
             worker_id,
             WorkerUdsRegistration {
@@ -634,6 +633,7 @@ impl WorkerUdsEndpointManager {
         client
             .register_worker_lane(approval, source_id.clone(), allowed_point_ids, owner_timeout)
             .map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?;
+        self.arm_states.insert(worker_id.clone(), EndpointArmState::disarmed());
         self.registrations.insert(
             worker_id,
             WorkerUdsRegistration {
@@ -799,11 +799,7 @@ impl WorkerUdsEndpointManager {
                             self.deactivate(&worker_id);
                             Err(WorkerUdsError::BindingNotAdmitted)
                         } else {
-                            self.reconcile_active(
-                                &worker_id,
-                                binding.process_identity().pid,
-                                binding.generation(),
-                            )
+                            self.reconcile_active(&worker_id, &binding)
                         }
                     }
                     Ok(None) => {
