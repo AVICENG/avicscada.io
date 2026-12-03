@@ -226,6 +226,18 @@ impl SessionHandshakeAuthority for Dev568HandshakeAuthority {
 /// Uses two real Host adapters over the same live owner: PrepareBinding gets
 /// a 2 ms reply deadline while rollback commands get 100 ms. The barrier holds
 /// the actual owner thread after authenticated READY and before Prepare applies.
+struct Dev568OwnerReleaseGuard(
+    Arc<Mutex<Option<std::sync::mpsc::SyncSender<()>>>>,
+);
+
+impl Drop for Dev568OwnerReleaseGuard {
+    fn drop(&mut self) {
+        if let Some(release) = self.0.lock().unwrap().take() {
+            let _ = release.send(());
+        }
+    }
+}
+
 struct Dev568OwnerTimeoutClient {
     normal: crate::station_control_service::HostStationRuntimeControlAdapter,
     short: crate::station_control_service::HostStationRuntimeControlAdapter,
@@ -394,6 +406,7 @@ fn dev568_ambiguous_prepare_timeout_quarantines_full_host_start_with_live_runtim
             .unwrap();
     let activate_calls = Arc::new(AtomicUsize::new(0));
     let release_owner = Arc::new(Mutex::new(None));
+    let _release_guard = Dev568OwnerReleaseGuard(release_owner.clone());
     let endpoint_calls = Arc::new(Mutex::new(Calls::default()));
     let endpoint_adapter = HostPlatformEndpointAdapter::with_runtime_client(
         Box::new(EndpointManager {
