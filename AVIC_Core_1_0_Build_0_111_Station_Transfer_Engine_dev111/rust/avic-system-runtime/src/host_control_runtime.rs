@@ -523,7 +523,7 @@ fn run_dispatcher_with_watchdog<F>(
                                     continue;
                                 }
                                 match (provisioning_deps.as_ref(), generation_ledger.as_mut()) {
-                                    (Some(_deps), Some(ledger)) => {
+                                    (Some(deps), Some(ledger)) => {
                                         match StagedStartDriverInstance::begin(
                                             &mut supervisor,
                                             instance_table,
@@ -533,6 +533,7 @@ fn run_dispatcher_with_watchdog<F>(
                                             driver_instance_id,
                                             request_id.clone(),
                                             version,
+                                            deps,
                                             ledger,
                                         ) {
                                             Ok(transaction) => {
