@@ -123,4 +123,13 @@ if(BUILD_TESTING)
     COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/mqtt_c_worker_smoke.py
       $<TARGET_FILE:avic-mqtt-paho-c-worker>)
+
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(
+      NAME avic_mqtt_c_worker_broker_integration
+      COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/mqtt_c_worker_broker_integration.py
+        $<TARGET_FILE:avic-mqtt-paho-c-worker>)
+    set_tests_properties(avic_mqtt_c_worker_broker_integration PROPERTIES TIMEOUT 45)
+  endif()
 endif()
