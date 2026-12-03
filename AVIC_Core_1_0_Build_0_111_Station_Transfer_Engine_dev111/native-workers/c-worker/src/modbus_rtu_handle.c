@@ -309,7 +309,16 @@ int avic_rtu_read(avic_rtu_handle_t *serial, int unit_id, int function,
     }
     if (header[1] == (uint8_t)(function | 0x80u)) {
         uint8_t tail[2];
+        uint8_t exception_frame[5];
         if (!serial_read_exact(serial, tail, sizeof(tail))) return 0;
+        memcpy(exception_frame, header, sizeof(header));
+        memcpy(exception_frame + sizeof(header), tail, sizeof(tail));
+        uint16_t exception_crc = (uint16_t)tail[0] | (uint16_t)((uint16_t)tail[1] << 8);
+        if (rtu_crc16(exception_frame, 3) != exception_crc) {
+            errno = EBADMSG;
+            if (error && error_size) (void)snprintf(error, error_size, "RTU exception CRC mismatch");
+            return 0;
+        }
         errno = EPROTO;
         if (error && error_size) (void)snprintf(error, error_size, "Modbus exception code %u", (unsigned)header[2]);
         return 0;
