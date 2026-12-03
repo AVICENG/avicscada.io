@@ -420,7 +420,19 @@ fn serve_authenticated_request(
         credentials,
         replay_guard,
         deadline,
-    )
+    )?;
+
+    // Keep the connection alive until the client has consumed the single reply
+    // and closed its end. This prevents DisconnectNamedPipe from racing the
+    // client's read of a response that is already buffered by the pipe.
+    let mut trailing = [0u8; 1];
+    match read_pipe(pipe, shutdown_event, &mut trailing, deadline)? {
+        0 => Ok(()),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected trailing bytes on single-request Station Control pipe",
+        )),
+    }
 }
 
 fn authenticate_named_pipe_peer(
@@ -976,6 +988,7 @@ mod tests {
         .encode_authenticated(&session_key)
         .unwrap();
         write_control_stream_frame(&mut pipe, &frame).unwrap();
+        thread::sleep(Duration::from_millis(25));
         let reply = read_control_stream_frame(&mut pipe).unwrap().unwrap();
         let decoded = ControlEnvelope::decode_authenticated(&reply, &session_key, 0).unwrap();
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
