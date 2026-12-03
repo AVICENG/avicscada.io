@@ -118,6 +118,20 @@ static int configure_posix(int fd, int baud, char parity,
 }
 #endif
 
+static int monotonic_milliseconds(uint64_t *value) {
+    if (!value) return 0;
+#ifdef _WIN32
+    *value = (uint64_t)GetTickCount64();
+    return 1;
+#else
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+    *value = (uint64_t)now.tv_sec * 1000u
+        + (uint64_t)now.tv_nsec / 1000000u;
+    return 1;
+#endif
+}
+
 int avic_rtu_handle_open(avic_rtu_handle_t *serial, int baud_rate, char parity,
                          int data_bits, int stop_bits, int timeout_ms,
                          const char *rts_mode) {
@@ -186,15 +200,29 @@ static int serial_write_all(avic_rtu_handle_t *serial, const uint8_t *data, size
     }
     return FlushFileBuffers((HANDLE)serial->handle) != 0;
 }
-static int serial_read_exact(avic_rtu_handle_t *serial, uint8_t *data, size_t length) {
+static int serial_read_exact(avic_rtu_handle_t *serial, uint8_t *data,
+                             size_t length, uint64_t deadline_ms) {
     size_t offset = 0;
-    ULONGLONG deadline = GetTickCount64() + (ULONGLONG)serial->timeout_ms;
     while (offset < length) {
+        uint64_t now_ms = 0;
+        if (!monotonic_milliseconds(&now_ms)) return 0;
+        if (now_ms >= deadline_ms) { errno = ETIMEDOUT; return 0; }
+        uint64_t remaining_ms = deadline_ms - now_ms;
+        COMMTIMEOUTS timeouts;
+        if (!GetCommTimeouts((HANDLE)serial->handle, &timeouts)) return 0;
+        timeouts.ReadIntervalTimeout = 0;
+        timeouts.ReadTotalTimeoutMultiplier = 0;
+        timeouts.ReadTotalTimeoutConstant = (DWORD)(remaining_ms > MAXDWORD
+            ? MAXDWORD : remaining_ms);
+        if (!SetCommTimeouts((HANDLE)serial->handle, &timeouts)) return 0;
         DWORD got = 0;
         if (!ReadFile((HANDLE)serial->handle, data + offset,
                       (DWORD)(length - offset), &got, NULL)) return 0;
         if (got) offset += got;
-        else if (GetTickCount64() >= deadline) { errno = ETIMEDOUT; return 0; }
+        else {
+            if (!monotonic_milliseconds(&now_ms)) return 0;
+            if (now_ms >= deadline_ms) { errno = ETIMEDOUT; return 0; }
+        }
     }
     return 1;
 }
@@ -226,16 +254,17 @@ static int serial_write_all(avic_rtu_handle_t *serial, const uint8_t *data, size
     }
     return tcdrain(serial->fd) == 0;
 }
-static int serial_read_exact(avic_rtu_handle_t *serial, uint8_t *data, size_t length) {
+static int serial_read_exact(avic_rtu_handle_t *serial, uint8_t *data,
+                             size_t length, uint64_t deadline_ms) {
     size_t offset = 0;
-    struct timespec start, now;
-    if (clock_gettime(CLOCK_MONOTONIC, &start) != 0) return 0;
     while (offset < length) {
-        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
-        long elapsed = (long)((now.tv_sec - start.tv_sec) * 1000
-                    + (now.tv_nsec - start.tv_nsec) / 1000000);
-        int remaining = serial->timeout_ms - (int)elapsed;
-        if (remaining <= 0 || !serial_wait(serial->fd, POLLIN, remaining)) {
+        uint64_t now_ms = 0;
+        if (!monotonic_milliseconds(&now_ms)) return 0;
+        if (now_ms >= deadline_ms) { errno = ETIMEDOUT; return 0; }
+        uint64_t remaining_ms = deadline_ms - now_ms;
+        int remaining = remaining_ms > (uint64_t)INT_MAX
+            ? INT_MAX : (int)remaining_ms;
+        if (!serial_wait(serial->fd, POLLIN, remaining)) {
             errno = ETIMEDOUT;
             return 0;
         }
@@ -297,8 +326,14 @@ int avic_rtu_read(avic_rtu_handle_t *serial, int unit_id, int function,
         return 0;
     }
 
+    uint64_t response_deadline_ms = 0;
+    if (!monotonic_milliseconds(&response_deadline_ms)) {
+        if (error && error_size) (void)snprintf(error, error_size, "RTU monotonic clock unavailable");
+        return 0;
+    }
+    response_deadline_ms += (uint64_t)serial->timeout_ms;
     uint8_t header[3];
-    if (!serial_read_exact(serial, header, sizeof(header))) {
+    if (!serial_read_exact(serial, header, sizeof(header), response_deadline_ms)) {
         if (error && error_size) (void)snprintf(error, error_size, "RTU response header timeout/read failure");
         return 0;
     }
@@ -310,7 +345,7 @@ int avic_rtu_read(avic_rtu_handle_t *serial, int unit_id, int function,
     if (header[1] == (uint8_t)(function | 0x80u)) {
         uint8_t tail[2];
         uint8_t exception_frame[5];
-        if (!serial_read_exact(serial, tail, sizeof(tail))) return 0;
+        if (!serial_read_exact(serial, tail, sizeof(tail), response_deadline_ms)) return 0;
         memcpy(exception_frame, header, sizeof(header));
         memcpy(exception_frame + sizeof(header), tail, sizeof(tail));
         uint16_t exception_crc = (uint16_t)tail[0] | (uint16_t)((uint16_t)tail[1] << 8);
@@ -331,7 +366,7 @@ int avic_rtu_read(avic_rtu_handle_t *serial, int unit_id, int function,
     }
     uint8_t tail[252];
     if (expected_bytes + 2 > sizeof(tail)
-        || !serial_read_exact(serial, tail, expected_bytes + 2)) {
+        || !serial_read_exact(serial, tail, expected_bytes + 2, response_deadline_ms)) {
         if (error && error_size) (void)snprintf(error, error_size, "RTU response data timeout/read failure");
         return 0;
     }
