@@ -71,7 +71,7 @@ pub trait DataPlaneEndpointManager: Send + Sync {
     fn create_endpoint(
         &self,
         prepared: &PreparedWorkerInstance,
-        generation: u64,
+        artifact_generation: u64,
     ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str>;
 
     /// Initial arm is permitted only with an opaque Station-issued ACTIVE
@@ -151,7 +151,7 @@ pub fn provision_driver_instance_transaction(
     manifest_id: &str,
     manifest_sha256: &str,
 ) -> Result<Value, &'static str> {
-    let (prepared, profile_id, generation) = {
+    let (prepared, profile_id, artifact_generation) = {
         let record = table
             .get(installation_id, project_id, station_id, driver_instance_id)
             .ok_or("driver_instance_not_registered")?;
@@ -243,7 +243,7 @@ pub fn provision_driver_instance_transaction(
 
     let lease = deps
         .endpoint_manager
-        .create_endpoint(&prepared, generation)
+        .create_endpoint(&prepared, artifact_generation)
         .map_err(|_| "driver_instance_endpoint_failed")?;
     let endpoint_descriptor = lease.descriptor();
 
