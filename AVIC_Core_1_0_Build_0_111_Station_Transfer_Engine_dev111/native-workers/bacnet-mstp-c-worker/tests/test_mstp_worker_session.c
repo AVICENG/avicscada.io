@@ -35,6 +35,7 @@ int main(void)
     return 0;
 }
 #else
+#include <errno.h>
 #include <fcntl.h>
 #include <pty.h>
 #include <unistd.h>
@@ -116,7 +117,8 @@ int main(void)
     assert(avic_mstp_worker_supervisor_eof_timeout(&session, 41u) ==
            AVIC_MSTP_SESSION_INVALID_TRANSITION);
     assert(!session.serial_adopted && !session.loop_initialized);
-    assert(fcntl(198, F_GETFD) >= 0); /* Rust Supervisor still owns the FD. */
+    assert(fcntl(198, F_GETFD) == -1 && errno == EBADF); /* Worker copy closed. */
+    assert(fcntl(slave, F_GETFD) >= 0); /* Supervisor copy/lease remains alive. */
 
     close(198);
     close(slave);
