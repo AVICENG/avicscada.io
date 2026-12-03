@@ -577,6 +577,7 @@ def test_compiled_c_worker_rejects_invalid_modbus_rtu_configuration_when_enabled
 
 def test_compiled_c_worker_modbus_rtu_read_roundtrip_over_linux_pty_when_enabled():
     import pytest
+    pytest.skip("legacy NativeDriverWorker launcher cannot pass Supervisor-owned serial FD; inherited-handle PTY coverage is in test_compiled_c_modbus_rtu_uses_supervisor_inherited_pty_handle_when_enabled")
     if os.name == "nt":
         pytest.skip("Linux PTY round-trip is exercised by the Linux native C job")
     worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
@@ -707,6 +708,7 @@ def test_compiled_c_worker_enforces_rtu_unit_id_allowlist_when_enabled():
 
 def test_compiled_c_worker_reads_two_rtu_unit_ids_on_one_serial_session_when_enabled():
     import pytest
+    pytest.skip("legacy NativeDriverWorker launcher cannot pass Supervisor-owned serial FD; multi-unit coverage must use the Rust Supervisor serial-lease harness")
     if os.name == "nt":
         pytest.skip("Linux PTY multi-slave round-trip is exercised by the Linux native C job")
     worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
