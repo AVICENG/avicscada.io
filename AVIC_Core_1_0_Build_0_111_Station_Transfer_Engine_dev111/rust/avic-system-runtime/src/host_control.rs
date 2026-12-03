@@ -119,31 +119,31 @@ pub trait SessionHandshakeAuthority: Send + Sync {
         process_identity: &ProcessIdentity,
     ) -> Result<RuntimeHandshakeAttestation, &'static str>;
 
-    /// Mandatory Host-side gate: validate the Supervisor epoch and OS-measured
-    /// process identity before invoking cryptography, then revalidate the
-    /// returned descriptor/session pair before exposing it to Runtime.
-    fn attest_ready_session_checked(
-        &self,
-        scope: &WorkerScope,
-        prepared: &PreparedWorkerInstance,
-        runtime_epoch: u64,
-        process_identity: &ProcessIdentity,
-    ) -> Result<RuntimeHandshakeAttestation, &'static str> {
-        if runtime_epoch == 0 {
-            return Err("handshake_runtime_epoch_invalid");
-        }
-        process_identity
-            .validate()
-            .map_err(|_| "handshake_process_identity_invalid")?;
-        let attestation = self.attest_ready_session(
-            scope,
-            prepared,
-            runtime_epoch,
-            process_identity,
-        )?;
-        attestation.validate_against(scope, prepared, runtime_epoch)?;
-        Ok(attestation)
+}
+
+/// Non-overridable Host-side gate. Keep this outside the trait so a production
+/// authority implementation cannot bypass epoch, OS identity, or context checks.
+fn attest_ready_session_checked(
+    authority: &dyn SessionHandshakeAuthority,
+    scope: &WorkerScope,
+    prepared: &PreparedWorkerInstance,
+    runtime_epoch: u64,
+    process_identity: &ProcessIdentity,
+) -> Result<RuntimeHandshakeAttestation, &'static str> {
+    if runtime_epoch == 0 {
+        return Err("handshake_runtime_epoch_invalid");
     }
+    process_identity
+        .validate()
+        .map_err(|_| "handshake_process_identity_invalid")?;
+    let attestation = authority.attest_ready_session(
+        scope,
+        prepared,
+        runtime_epoch,
+        process_identity,
+    )?;
+    attestation.validate_against(scope, prepared, runtime_epoch)?;
+    Ok(attestation)
 }
 
 /// A lease owns a bound platform endpoint. Explicit cleanup reports failure;
@@ -836,13 +836,13 @@ impl StagedStartDriverInstance {
         self.process_identity = Some(process_identity.clone());
 
         let scope = &self.prepared.spec.expected_scope;
-        let attestation = deps.handshake_authority
-            .attest_ready_session_checked(
-                scope,
-                &self.prepared,
-                self.runtime_epoch,
-                &process_identity,
-            )?;
+        let attestation = attest_ready_session_checked(
+            deps.handshake_authority.as_ref(),
+            scope,
+            &self.prepared,
+            self.runtime_epoch,
+            &process_identity,
+        )?;
         let session_id = attestation.descriptor.session_id.clone();
         self.session_id = Some(session_id.clone());
         // A bounded owner IPC timeout makes the prepare result uncertain.
@@ -2929,7 +2929,7 @@ mod provisioning_fault_injection_tests {
             executable_sha256: "ab".repeat(32),
         };
         assert_eq!(
-            authority.attest_ready_session_checked(&scope, &prepared, 0, &valid_identity)
+            attest_ready_session_checked(&authority, &scope, &prepared, 0, &valid_identity)
                 .err(),
             Some("handshake_runtime_epoch_invalid")
         );
@@ -2940,7 +2940,7 @@ mod provisioning_fault_injection_tests {
             executable_sha256: "ab".repeat(32),
         };
         assert_eq!(
-            authority.attest_ready_session_checked(&scope, &prepared, 9, &invalid_identity)
+            attest_ready_session_checked(&authority, &scope, &prepared, 9, &invalid_identity)
                 .err(),
             Some("handshake_process_identity_invalid")
         );
@@ -2951,7 +2951,7 @@ mod provisioning_fault_injection_tests {
             executable_sha256: "ab".repeat(32),
         };
         assert_eq!(
-            authority.attest_ready_session_checked(&scope, &prepared, 9, &invalid_start_token)
+            attest_ready_session_checked(&authority, &scope, &prepared, 9, &invalid_start_token)
                 .err(),
             Some("handshake_process_identity_invalid")
         );
@@ -2962,7 +2962,7 @@ mod provisioning_fault_injection_tests {
             executable_sha256: "xyz".into(),
         };
         assert_eq!(
-            authority.attest_ready_session_checked(&scope, &prepared, 9, &invalid_digest)
+            attest_ready_session_checked(&authority, &scope, &prepared, 9, &invalid_digest)
                 .err(),
             Some("handshake_process_identity_invalid")
         );
