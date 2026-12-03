@@ -4548,7 +4548,7 @@ mod provisioning_fault_injection_tests {
                     endpoint_approval,
                     WorkerNamedPipeRegistrationConfig {
                         source_id: "source-fi".into(),
-                        pipe_name: format!(r"\.pipeavic-worker-{}", worker_id()),
+                        pipe_name: format!("\\\\.\\pipe\\avic-worker-{}", worker_id()),
                         host_sid: sid.clone(),
                         worker_sid: sid,
                         io_timeout: Duration::from_secs(2),
