@@ -549,7 +549,6 @@ impl WorkerNamedPipeEndpointManager {
         hub.register_worker_with_point_allowlist(approval, source_id.clone(), allowed_point_ids)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, format!("{error:?}")))?;
         self.arm_states.insert(worker_id.clone(), EndpointArmState::disarmed());
-        self.arm_states.insert(worker_id.clone(), EndpointArmState::disarmed());
         self.registrations.insert(
             worker_id,
             WorkerNamedPipeRegistration {
@@ -611,6 +610,7 @@ impl WorkerNamedPipeEndpointManager {
                     format!("Station Runtime rejected Worker lane registration: {error:?}"),
                 )
             })?;
+        self.arm_states.insert(worker_id.clone(), EndpointArmState::disarmed());
         self.registrations.insert(
             worker_id,
             WorkerNamedPipeRegistration {
@@ -786,11 +786,7 @@ impl WorkerNamedPipeEndpointManager {
                                 "Station Runtime process identity no longer matches the OS process",
                             ))
                         } else {
-                            self.reconcile_active(
-                                &worker_id,
-                                binding.process_identity().pid,
-                                binding.generation(),
-                            )
+                            self.reconcile_active(&worker_id, &binding)
                         }
                     }
                     Ok(None) => {
