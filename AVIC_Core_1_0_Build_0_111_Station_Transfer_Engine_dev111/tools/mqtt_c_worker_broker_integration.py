@@ -159,7 +159,13 @@ def wait_tcp(host: str, port: int, process: subprocess.Popen, timeout: float = 1
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            raise RuntimeError(f"mosquitto exited early with code {process.returncode}")
+            output = ""
+            if process.stdout is not None:
+                output = process.stdout.read()
+            raise RuntimeError(
+                f"mosquitto exited early with code {process.returncode}; "
+                f"broker output:\\n{output[-4000:]}"
+            )
         try:
             with socket.create_connection((host, port), timeout=0.2):
                 return
