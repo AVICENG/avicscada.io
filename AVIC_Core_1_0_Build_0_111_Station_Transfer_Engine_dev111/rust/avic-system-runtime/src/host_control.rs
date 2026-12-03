@@ -2527,6 +2527,7 @@ mod provisioning_fault_injection_tests {
         commit: usize,
         disarm: usize,
         last_now_ms: Option<u64>,
+        endpoint_armed: bool,
         fail_register: bool,
         fail_unregister: bool,
         fail_cleanup: bool,
@@ -2654,11 +2655,14 @@ mod provisioning_fault_injection_tests {
             let mut calls = self.calls.lock().unwrap();
             calls.create += 1;
             calls.last_now_ms = Some(now_monotonic_ms);
+            calls.endpoint_armed = true;
             drop(calls);
             Ok(Box::new(Lease(self.calls.clone())))
         }
         fn disarm(&self, _worker_id: &str) -> Result<(), &'static str> {
-            self.calls.lock().unwrap().disarm += 1;
+            let mut calls = self.calls.lock().unwrap();
+            calls.disarm += 1;
+            calls.endpoint_armed = false;
             Ok(())
         }
         fn commit(&self, _worker_id: &str, lease: Box<dyn DataPlaneEndpointLease>) {
