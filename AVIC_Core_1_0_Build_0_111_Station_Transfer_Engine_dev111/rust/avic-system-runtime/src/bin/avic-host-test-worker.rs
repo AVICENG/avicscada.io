@@ -55,8 +55,7 @@ fn main() -> io::Result<()> {
     // Keep the IPC reader alive so Supervisor can still deliver STOP v1 and
     // receive its authenticated stop_ack during staged-start rollback.
     let silent_before_ready = silent_before_ready_arg
-        || std::env::var("AVIC_TEST_WORKER_MODE")
-            .is_ok_and(|mode| mode == "silent_before_ready");
+        || std::env::var("AVIC_TEST_WORKER_MODE").is_ok_and(|mode| mode == "silent_before_ready");
 
     while let Some(frame) = read_frame(&mut input)? {
         let request: Value = serde_json::from_slice(&frame)

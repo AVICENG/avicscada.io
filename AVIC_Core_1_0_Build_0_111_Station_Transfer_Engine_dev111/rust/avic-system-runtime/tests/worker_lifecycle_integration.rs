@@ -303,7 +303,6 @@ fn standalone_host_autostarts_registered_worker_and_supports_stop_start_reconcil
     std::fs::remove_dir_all(root).unwrap();
 }
 
-
 #[test]
 fn deferred_worker_can_withhold_ready_and_still_complete_stop_v1_reap() {
     // This exercises the real child process and the production Supervisor
@@ -363,6 +362,12 @@ fn deferred_worker_can_withhold_ready_and_still_complete_stop_v1_reap() {
 
     let stopped = supervisor.stop(worker_id).expect("STOP v1 and OS reap");
     assert_eq!(stopped.state, WorkerState::Stopped);
-    assert_eq!(supervisor.lifecycle_state(worker_id).unwrap(), avic_system_runtime::WorkerLifecycleState::Stopped);
-    assert!(supervisor.ready_process_identity(worker_id).is_err(), "READY identity must never be published");
+    assert_eq!(
+        supervisor.lifecycle_state(worker_id).unwrap(),
+        avic_system_runtime::WorkerLifecycleState::Stopped
+    );
+    assert!(
+        supervisor.ready_process_identity(worker_id).is_err(),
+        "READY identity must never be published"
+    );
 }
