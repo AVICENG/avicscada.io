@@ -138,3 +138,14 @@ Source audit выявил конфликт между текущей реали�
 - PR #124 остаётся Draft; merge не выполнялся.
 
 **Текущий честный статус:** Supervisor serial lease ownership и OS handle handoff foundation — IMPLEMENTED на уровне Rust source; regression tests — ADDED, NOT YET TESTED by exact-head CI; C Modbus RTU и BACnet MS/TP serial HAL adoption — NOT IMPLEMENTED; физическая приёмка — NOT ACCEPTED.
+
+## DEV457–462 — quarantine/reap hardening и lifecycle regression
+
+- DEV457: Supervisor destructor теперь повторно пытается завершить/reap quarantined Worker; lease освобождается только если cleanup и join I/O завершились успешно. При неуспешном final cleanup handle намеренно удерживается до завершения Supervisor process, а не освобождается потенциально живому Worker.
+- DEV458–460: исправлены explicit drops lease после подтверждённого STOP/reap и Windows regression test import; это source-level corrections, не отдельные acceptance результаты.
+- DEV459: явный STOP quarantined Worker повторяет containment/reap; только после успешного reap снимает serial lease. Startup cleanup также повторяет quarantine cleanup, а не принимает один лишь stopped flag за доказательство завершения.
+- DEV461: добавлен Linux Supervisor-level PTY regression: start_with_serial_endpoint() удерживает эксклюзивный endpoint во время Worker process, второй open блокируется, а после успешного STOP/reap повторное открытие разрешается.
+- DEV462: Architecture Gate теперь требует этот lifecycle test и маркеры quarantine retry / fail-closed lease retention.
+- Exact-head CI для DEV457–462 пока pending/not confirmed. Новые Rust tests не засчитываются как passed до Linux и Windows Rust CI результатов; Linux-only PTY lifecycle test также требует фактического Linux job PASS.
+
+**Текущий статус:** Supervisor-side serial lease + cross-platform OS-handle inheritance + ManagedWorker lifecycle/restart/quarantine/drop policy — IMPLEMENTED в source; Linux PTY tests и Windows shared-handle test — ADDED, NOT YET TESTED by exact-head CI. C Modbus RTU adoption и BACnet MS/TP UART/RS-485 HAL по-прежнему NOT IMPLEMENTED; production acceptance не заявляется.
