@@ -541,6 +541,422 @@ fn quarantine_after_rollback_failure(
 }
 
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StagedStartPhase {
+    AwaitReady,
+    AwaitRunning,
+}
+
+/// One non-blocking staged Start transaction owned by HostControlRuntime.
+/// Each dispatcher tick advances at most one lifecycle boundary.
+pub(crate) struct StagedStartDriverInstance {
+    request_id: String,
+    version: u64,
+    installation_id: String,
+    project_id: String,
+    station_id: String,
+    driver_instance_id: String,
+    prepared: PreparedWorkerInstance,
+    manifest: crate::host_instance_table::ProvisionedManifestState,
+    runtime_epoch: u64,
+    phase: StagedStartPhase,
+    session_id: Option<String>,
+    process_identity: Option<ProcessIdentity>,
+    binding_prepared: bool,
+    active_session_attached: bool,
+    endpoint_lease: Option<Box<dyn DataPlaneEndpointLease>>,
+    endpoint_descriptor: Option<Value>,
+}
+
+impl StagedStartDriverInstance {
+    pub(crate) fn begin(
+        supervisor: &mut crate::WorkerSupervisor,
+        table: &HostInstanceTable,
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        request_id: String,
+        version: u64,
+        deps: &HostControlProvisioningDeps,
+        ledger: &mut HostGenerationLedger,
+    ) -> Result<Self, &'static str> {
+        let record = table
+            .get(&installation_id, &project_id, &station_id, &driver_instance_id)
+            .ok_or("driver_instance_not_registered")?;
+        if record.state != HostInstanceState::Prepared {
+            return Err("driver_instance_not_prepared");
+        }
+        if record.active_session.is_some() {
+            return Err("driver_instance_runtime_session_already_active");
+        }
+        if table.data_plane_provisioned(
+            &installation_id, &project_id, &station_id, &driver_instance_id,
+        ) {
+            return Err("driver_instance_stale_endpoint_provisioning");
+        }
+        let prepared = record.prepared.clone();
+        let manifest = record
+            .provisioned_manifest
+            .clone()
+            .ok_or("driver_instance_manifest_not_provisioned")?;
+        if prepared.artifact_generation == 0
+            || manifest.point_ids.is_empty()
+            || manifest.point_bindings.as_array().is_none()
+            || prepared.spec.initial_config.as_ref().and_then(Value::as_object).is_none()
+        {
+            return Err("driver_instance_staged_start_input_invalid");
+        }
+
+        supervisor
+            .start_deferred(prepared.spec.clone())
+            .map_err(|_| "driver_instance_deferred_spawn_failed")?;
+        let runtime_epoch = match supervisor.generation(&prepared.spec.id) {
+            Ok(epoch) if epoch > 0 => epoch,
+            _ => {
+                let reaped = matches!(
+                    supervisor.stop(&prepared.spec.id),
+                    Ok(status) if status.state == crate::WorkerState::Stopped
+                );
+                if !reaped {
+                    let _ = table;
+                    let _ = ledger;
+                    return Err("driver_instance_generation_unavailable_worker_quarantined");
+                }
+                return Err("driver_instance_runtime_epoch_unavailable");
+            }
+        };
+
+        // The checked authority is the only path from authenticated READY to a Runtime binding.
+        let _ = deps;
+        Ok(Self {
+            request_id,
+            version,
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            prepared,
+            manifest,
+            runtime_epoch,
+            phase: StagedStartPhase::AwaitReady,
+            session_id: None,
+            process_identity: None,
+            binding_prepared: false,
+            active_session_attached: false,
+            endpoint_lease: None,
+            endpoint_descriptor: None,
+        })
+    }
+
+    pub(crate) fn worker_id(&self) -> &str {
+        &self.prepared.spec.id
+    }
+
+    pub(crate) fn advance(
+        &mut self,
+        supervisor: &mut crate::WorkerSupervisor,
+        table: &mut HostInstanceTable,
+        ledger: &mut HostGenerationLedger,
+        deps: &HostControlProvisioningDeps,
+    ) -> Option<Vec<u8>> {
+        match self.phase {
+            StagedStartPhase::AwaitReady => {
+                let state = match supervisor.lifecycle_state(self.worker_id()) {
+                    Ok(state) => state,
+                    Err(_) => return Some(self.rollback(supervisor, table, ledger, deps, "driver_instance_ready_state_unavailable")),
+                };
+                match state {
+                    crate::WorkerLifecycleState::Ready => {
+                        if let Err(code) = self.provision_ready(supervisor, deps) {
+                            return Some(self.rollback(supervisor, table, ledger, deps, code));
+                        }
+                        None
+                    }
+                    crate::WorkerLifecycleState::Quarantined
+                    | crate::WorkerLifecycleState::Stopped
+                    | crate::WorkerLifecycleState::Exited => {
+                        Some(self.rollback(supervisor, table, ledger, deps, "driver_instance_authenticated_ready_failed"))
+                    }
+                    _ => None,
+                }
+            }
+            StagedStartPhase::AwaitRunning => {
+                let status = match supervisor.status(self.worker_id()) {
+                    Ok(status) => status,
+                    Err(_) => return Some(self.rollback(supervisor, table, ledger, deps, "driver_instance_running_state_unavailable")),
+                };
+                match status.state {
+                    crate::WorkerState::Running => {
+                        if let Err(code) = self.commit_active(table, ledger, deps) {
+                            return Some(self.rollback(supervisor, table, ledger, deps, code));
+                        }
+                        Some(host_control_success_response_bytes(
+                            &self.request_id,
+                            self.version,
+                            serde_json::json!({"worker_id": self.prepared.spec.id, "state": "running"}),
+                        ))
+                    }
+                    crate::WorkerState::Quarantined
+                    | crate::WorkerState::Exited
+                    | crate::WorkerState::RestartLimitReached
+                    | crate::WorkerState::Stopped
+                    | crate::WorkerState::Backoff => {
+                        Some(self.rollback(supervisor, table, ledger, deps, "driver_instance_running_not_confirmed"))
+                    }
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    fn provision_ready(
+        &mut self,
+        supervisor: &mut crate::WorkerSupervisor,
+        deps: &HostControlProvisioningDeps,
+    ) -> Result<(), &'static str> {
+        let process_identity = supervisor
+            .runtime_process_identity(self.worker_id())
+            .map_err(|_| "driver_instance_ready_process_identity_unavailable")?;
+        process_identity
+            .validate()
+            .map_err(|_| "driver_instance_ready_process_identity_invalid")?;
+
+        let scope = &self.prepared.spec.expected_scope;
+        let attestation = deps.handshake_authority
+            .attest_ready_session_checked(
+                scope,
+                &self.prepared,
+                self.runtime_epoch,
+                &process_identity,
+            )?;
+        let session_id = attestation.descriptor.session_id.clone();
+        self.session_id = Some(session_id.clone());
+
+        deps.runtime_client
+            .prepare_binding(attestation.descriptor, attestation.verified_session)
+            .map_err(|_| "driver_instance_runtime_binding_prepare_failed")?;
+        self.binding_prepared = true;
+
+        deps.runtime_client
+            .worker_ready(&session_id, process_identity.clone())
+            .map_err(|_| "driver_instance_runtime_worker_ready_failed")?;
+        let binding = deps.runtime_client
+            .activate_binding(&session_id)
+            .map_err(|_| "driver_instance_runtime_binding_activation_failed")?;
+        if binding.worker_id() != self.prepared.spec.id
+            || binding.session_id() != session_id
+            || binding.generation() != self.prepared.artifact_generation
+            || binding.epoch() != self.runtime_epoch
+            || binding.process_identity() != &process_identity
+        {
+            return Err("driver_instance_runtime_binding_identity_mismatch");
+        }
+        self.process_identity = Some(process_identity);
+        let now_monotonic_ms = deps.endpoint_manager
+            .now_monotonic_ms()
+            .map_err(|_| "driver_instance_endpoint_clock_unavailable")?;
+        let lease = deps.endpoint_manager
+            .create_and_arm_endpoint(
+                &self.prepared,
+                self.runtime_epoch,
+                &binding,
+                now_monotonic_ms,
+            )
+            .map_err(|_| "driver_instance_endpoint_activation_failed")?;
+        let descriptor = lease.descriptor();
+        self.endpoint_descriptor = Some(descriptor.clone());
+        self.endpoint_lease = Some(lease);
+
+        let mut configured = self.prepared.clone();
+        let point_ids = configured
+            .inject_data_plane_provisioning(descriptor, self.manifest.point_bindings.clone())
+            .map_err(|_| "driver_instance_configure_payload_rejected")?;
+        let mut expected_point_ids = self.manifest.point_ids.clone();
+        expected_point_ids.sort();
+        if point_ids != expected_point_ids {
+            return Err("driver_instance_configure_point_manifest_mismatch");
+        }
+        let config = configured.spec.initial_config
+            .ok_or("driver_instance_configure_payload_missing")?;
+        supervisor
+            .inject_config_before_configure(self.worker_id(), config)
+            .map_err(|_| "driver_instance_configure_injection_failed")?;
+        supervisor
+            .resume_startup(self.worker_id())
+            .map_err(|_| "driver_instance_startup_resume_failed")?;
+        self.phase = StagedStartPhase::AwaitRunning;
+        Ok(())
+    }
+
+    fn commit_active(
+        &mut self,
+        table: &mut HostInstanceTable,
+        ledger: &mut HostGenerationLedger,
+        deps: &HostControlProvisioningDeps,
+    ) -> Result<(), &'static str> {
+        let descriptor = self.endpoint_descriptor.clone()
+            .ok_or("driver_instance_endpoint_descriptor_missing")?;
+        let session_id = self.session_id.clone()
+            .ok_or("driver_instance_session_id_missing")?;
+        let process_identity = self.process_identity.clone()
+            .ok_or("driver_instance_process_identity_missing")?;
+
+        let point_ids = table
+            .attach_data_plane_provisioning_for_manifest(
+                &self.installation_id,
+                &self.project_id,
+                &self.station_id,
+                &self.driver_instance_id,
+                &self.manifest.manifest_sha256,
+                descriptor.clone(),
+                self.manifest.point_bindings.clone(),
+            )
+            .map_err(|_| "driver_instance_data_plane_table_attach_failed")?;
+        let mut expected_point_ids = self.manifest.point_ids.clone();
+        expected_point_ids.sort();
+        if point_ids != expected_point_ids {
+            return Err("driver_instance_table_point_manifest_mismatch");
+        }
+
+        table.attach_active_runtime_session(
+            &self.installation_id,
+            &self.project_id,
+            &self.station_id,
+            &self.driver_instance_id,
+            crate::host_instance_table::ActiveRuntimeSession {
+                runtime_generation: self.runtime_epoch,
+                session_id,
+                epoch: self.runtime_epoch,
+                process_identity,
+                data_plane_descriptor: descriptor,
+            },
+        ).map_err(|_| "driver_instance_active_session_attach_failed")?;
+        self.active_session_attached = true;
+
+        table.transition_durable(
+            &self.installation_id,
+            &self.project_id,
+            &self.station_id,
+            &self.driver_instance_id,
+            HostInstanceState::Active,
+            ledger,
+        ).map_err(|_| "driver_instance_active_persistence_failed")?;
+
+        let lease = self.endpoint_lease.take()
+            .ok_or("driver_instance_endpoint_lease_missing")?;
+        deps.endpoint_manager.commit(self.worker_id(), lease);
+        Ok(())
+    }
+
+    fn rollback(
+        &mut self,
+        supervisor: &mut crate::WorkerSupervisor,
+        table: &mut HostInstanceTable,
+        ledger: &mut HostGenerationLedger,
+        deps: &HostControlProvisioningDeps,
+        cause: &'static str,
+    ) -> Vec<u8> {
+        // C: close the exact endpoint lease before touching Runtime or process state.
+        let endpoint_cleanup_ok = match self.endpoint_lease.take() {
+            Some(lease) => lease.cleanup().is_ok(),
+            None => true,
+        };
+        // B: revoke the prepared/active binding on the single Runtime owner.
+        let binding_revoke_ok = if self.binding_prepared {
+            self.session_id.as_deref()
+                .is_some_and(|session_id| deps.runtime_client.revoke_binding(session_id).is_ok())
+        } else {
+            true
+        };
+        // A: stop and require the Supervisor's confirmed OS reap.
+        let os_reap_confirmed = matches!(
+            supervisor.stop(self.worker_id()),
+            Ok(status) if status.state == crate::WorkerState::Stopped
+        );
+
+        let mut table_cleanup_ok = true;
+        if self.active_session_attached {
+            table_cleanup_ok &= table.clear_active_runtime_session(
+                &self.installation_id,
+                &self.project_id,
+                &self.station_id,
+                &self.driver_instance_id,
+                binding_revoke_ok,
+                os_reap_confirmed,
+            ).is_ok();
+        }
+        if table.data_plane_provisioned(
+            &self.installation_id,
+            &self.project_id,
+            &self.station_id,
+            &self.driver_instance_id,
+        ) {
+            table_cleanup_ok &= table.clear_data_plane_provisioning(
+                &self.installation_id,
+                &self.project_id,
+                &self.station_id,
+                &self.driver_instance_id,
+                binding_revoke_ok,
+                os_reap_confirmed,
+            ).is_ok();
+        }
+
+        if endpoint_cleanup_ok && binding_revoke_ok && os_reap_confirmed && table_cleanup_ok {
+            return host_control_error_response_bytes(&self.request_id, self.version, cause);
+        }
+
+        if table.transition_durable(
+            &self.installation_id,
+            &self.project_id,
+            &self.station_id,
+            &self.driver_instance_id,
+            HostInstanceState::Quarantined,
+            ledger,
+        ).is_err() {
+            let _ = table.mark_quarantined(
+                &self.installation_id,
+                &self.project_id,
+                &self.station_id,
+                &self.driver_instance_id,
+            );
+            return host_control_error_response_bytes(
+                &self.request_id,
+                self.version,
+                "driver_instance_quarantine_persistence_failed",
+            );
+        }
+        host_control_error_response_bytes(
+            &self.request_id,
+            self.version,
+            "driver_instance_start_rollback_quarantined",
+        )
+    }
+}
+
+pub(crate) fn host_control_error_response_bytes(
+    request_id: &str,
+    version: u64,
+    code: &'static str,
+) -> Vec<u8> {
+    serde_json::to_vec(&host_control_error_response(request_id, version, code))
+        .unwrap_or_else(|_| b"{}".to_vec())
+}
+
+pub(crate) fn host_control_success_response_bytes(
+    request_id: &str,
+    version: u64,
+    value: Value,
+) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "contract": HOST_CONTROL_CONTRACT,
+        "version": version,
+        "request_id": request_id,
+        "ok": true,
+        "result": value
+    })).unwrap_or_else(|_| b"{}".to_vec())
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostControlOperation {
     Ping,
