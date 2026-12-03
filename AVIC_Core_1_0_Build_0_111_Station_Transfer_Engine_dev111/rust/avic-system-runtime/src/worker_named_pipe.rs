@@ -789,7 +789,7 @@ impl WorkerNamedPipeEndpointManager {
                                 "Station Runtime process identity no longer matches the OS process",
                             ))
                         } else {
-                            self.reconcile_active(&worker_id, &binding)
+                            self.reconcile_active(&worker_id, &binding, now_monotonic_ms)
                         }
                     }
                     Ok(None) => {
