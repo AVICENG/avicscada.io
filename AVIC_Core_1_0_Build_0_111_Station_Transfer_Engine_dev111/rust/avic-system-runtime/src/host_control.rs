@@ -4242,7 +4242,7 @@ mod provisioning_fault_injection_tests {
         let _ = std::fs::remove_file(ledger_path);
     }
 
-    #[path = "../host_control_staged_start_fault_injection.rs"]
+    #[path = "../../host_control_staged_start_fault_injection.rs"]
     mod staged_start_fault_injection;
 
     #[cfg(target_os = "linux")]
