@@ -157,6 +157,11 @@ jobs:
               "quarantined_serial_leases.push(lease)",
               "self.serial_lease.take()",
               "worker.serial_lease.take()",
+              "supervisor_serial_lease_is_held_until_worker_reap_then_released",
+              "if worker.lifecycle_state == WorkerLifecycleState::Quarantined",
+              "worker.quarantine()?",
+              "std::mem::forget(lease)",
+              "quarantined_serial_leases.drain(..)",
           ]:
               if marker not in driver_instance_lib:
                   print(f"Supervisor serial lease lifecycle integration is missing: {marker}")
