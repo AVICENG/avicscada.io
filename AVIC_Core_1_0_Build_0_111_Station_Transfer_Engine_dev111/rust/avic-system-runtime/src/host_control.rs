@@ -573,7 +573,7 @@ pub(crate) struct StagedStartDriverInstance {
     phase: StagedStartPhase,
     session_id: Option<String>,
     process_identity: Option<ProcessIdentity>,
-    binding_prepared: bool,
+    binding_prepare_attempted: bool,
     active_session_attached: bool,
     endpoint_activation_attempted: bool,
     active_persistence_uncertain: bool,
@@ -709,7 +709,7 @@ impl StagedStartDriverInstance {
             phase: StagedStartPhase::AwaitReady,
             session_id: None,
             process_identity: None,
-            binding_prepared: false,
+            binding_prepare_attempted: false,
             active_session_attached: false,
             endpoint_activation_attempted: false,
             active_persistence_uncertain: false,
@@ -819,7 +819,7 @@ impl StagedStartDriverInstance {
         deps: &HostControlProvisioningDeps,
     ) -> Result<(), &'static str> {
         let process_identity = supervisor
-            .runtime_process_identity(self.worker_id())
+            .ready_process_identity(self.worker_id())
             .map_err(|_| "driver_instance_ready_process_identity_unavailable")?;
         process_identity
             .validate()
@@ -838,7 +838,7 @@ impl StagedStartDriverInstance {
         self.session_id = Some(session_id.clone());
         // A bounded owner IPC timeout makes the prepare result uncertain.
         // Revoke the exact session even if prepare_binding returns an error.
-        self.binding_prepared = true;
+        self.binding_prepare_attempted = true;
         deps.runtime_client
             .prepare_binding(attestation.descriptor, attestation.verified_session)
             .map_err(|_| "driver_instance_runtime_binding_prepare_failed")?;
@@ -1000,7 +1000,7 @@ impl StagedStartDriverInstance {
         };
         let endpoint_cleanup_ok = lease_cleanup_ok && endpoint_disarm_ok;
         // B: revoke the exact prepared/active binding.
-        let binding_revoke_ok = if self.binding_prepared {
+        let binding_revoke_ok = if self.binding_prepare_attempted {
             self.session_id.as_deref()
                 .is_some_and(|session_id| deps.runtime_client.revoke_binding(session_id).is_ok())
         } else {
@@ -1013,7 +1013,7 @@ impl StagedStartDriverInstance {
         );
         // Runtime owner separately acknowledges reap against the original
         // ProcessIdentity; PID reuse alone can never satisfy this gate.
-        let binding_reaped = if self.binding_prepared && binding_revoke_ok && os_reap_confirmed {
+        let binding_reaped = if self.binding_prepare_attempted && binding_revoke_ok && os_reap_confirmed {
             match (self.session_id.as_deref(), self.process_identity.clone()) {
                 (Some(session_id), Some(identity)) => deps.runtime_client
                     .confirm_process_reaped(session_id, identity)
@@ -1021,7 +1021,7 @@ impl StagedStartDriverInstance {
                 _ => false,
             }
         } else {
-            !self.binding_prepared
+            !self.binding_prepare_attempted
         };
 
         let mut table_cleanup_ok = true;
