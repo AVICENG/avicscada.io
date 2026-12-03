@@ -191,3 +191,21 @@ DEV451–DEV452:
 - Исправлен сам regression test: после readiness проверки он теперь потребляет байты из pipe/PTy, иначе повторный poll корректно возвращал бы прежнюю готовность вместо ожидаемого timeout.
 
 **Ограничение:** main.c ещё не передаёт отключённый serial endpoint после STOP, поскольку управляющий IPC lifecycle пока не интегрирован. Windows reader thread/bounded queue и реальный EOF state также отсутствуют. Все новые тесты ожидают exact-head CI; PASS не заявляется.
+
+
+## DEV454–DEV458 — точные дедлайны внешнего MS/TP scheduler
+
+DEV454:
+- В event-loop state добавлены monotonic timestamps входа в MAC state и текущего события. Это устраняет зависимость внешнего scheduler от внутренних чтений COM и позволяет вычислять дедлайн относительно конкретного перехода FSM.
+
+DEV455–DEV456:
+- next_deadline_ms() переведён с одного общего no-token таймера на state-specific deadlines: IDLE/no-token, WAIT_FOR_REPLY, PASS_TOKEN, NO_TOKEN recovery slot, POLL_FOR_MASTER, ANSWER_DATA_REQUEST, а также немедленный tick для USE_TOKEN/DONE_WITH_TOKEN.
+- Timer Tick получает время вызывающего event mux; callback RX использует переданный timestamp, а не читает часы независимо.
+
+DEV457:
+- Исправлена совместимость legacy event_loop_step(): его RX callback также получает реальное monotonic время текущего чтения, а не старое время инициализации.
+
+DEV458:
+- Добавлен тест точной последовательности: IDLE deadline 1500 ms, до deadline FSM остаётся IDLE, в deadline переходит в NO_TOKEN, следующий recovery deadline становится 1550 ms.
+
+**Ограничения:** main.c всё ещё fail-closed. Новый scheduler не подключён к IPC framing/mux; STOP dispatch, ACK/EOF и Windows reader thread пока не реализованы. CI для exact HEAD ожидается; готовность драйвера не повышается.
