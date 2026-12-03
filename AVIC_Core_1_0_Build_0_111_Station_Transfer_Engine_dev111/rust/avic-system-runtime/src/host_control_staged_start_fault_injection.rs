@@ -565,12 +565,11 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
     );
     if !release_after_prepare_timeout {
         let reap_worker_status = supervisor.status(&worker_id());
-        let reap_confirmation_result =
-            StationRuntimeControlClient::confirm_process_reaped(
-                &recovery_adapter,
-                &session_id,
-                process_identity.clone(),
-            );
+        let reap_confirmation_result = StationRuntimeControlClient::confirm_process_reaped(
+            &recovery_adapter,
+            &session_id,
+            process_identity.clone(),
+        );
         assert!(
             reap_confirmation_result.is_ok(),
             "late prepared session must release only after exact OS reap confirmation; \
