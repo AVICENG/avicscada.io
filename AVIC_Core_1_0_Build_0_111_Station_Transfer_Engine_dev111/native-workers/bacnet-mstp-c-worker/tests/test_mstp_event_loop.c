@@ -101,6 +101,34 @@ int main(void)
     assert(decoded.type == AVIC_MSTP_FRAME_REPLY_TO_POLL_FOR_MASTER);
     assert(decoded.source == 5u && decoded.destination == 9u);
 
+    /* Token reception advances the MAC; an empty queue triggers PFM discovery. */
+    incoming_length = encode_frame(incoming, AVIC_MSTP_FRAME_TOKEN, 5u, 9u);
+    assert(write(master, incoming, incoming_length) == (ssize_t)incoming_length);
+    assert(avic_mstp_event_loop_step(&loop, 20u) == AVIC_MSTP_LOOP_OK);
+    assert(loop.bridge.fsm.state == AVIC_MSTP_MAC_DONE_WITH_TOKEN);
+    assert(avic_mstp_event_loop_step(&loop, 5u) == AVIC_MSTP_LOOP_IDLE);
+    outgoing_length = read(master, outgoing, sizeof(outgoing));
+    assert(outgoing_length > 0);
+    assert(avic_mstp_frame_decode(outgoing, (size_t)outgoing_length,
+        &decoded, payload, sizeof(payload)) == AVIC_MSTP_FRAME_OK);
+    assert(decoded.type == AVIC_MSTP_FRAME_POLL_FOR_MASTER);
+    assert(decoded.source == 5u && decoded.destination == 6u);
+
+    /* The matching Reply-To-Poll automatically causes token handoff. */
+    incoming_length = encode_frame(incoming,
+        AVIC_MSTP_FRAME_REPLY_TO_POLL_FOR_MASTER, 5u, 6u);
+    assert(write(master, incoming, incoming_length) == (ssize_t)incoming_length);
+    assert(avic_mstp_event_loop_step(&loop, 20u) == AVIC_MSTP_LOOP_OK);
+    outgoing_length = read(master, outgoing, sizeof(outgoing));
+    assert(outgoing_length > 0);
+    assert(avic_mstp_frame_decode(outgoing, (size_t)outgoing_length,
+        &decoded, payload, sizeof(payload)) == AVIC_MSTP_FRAME_OK);
+    assert(decoded.type == AVIC_MSTP_FRAME_TOKEN);
+    assert(decoded.source == 5u && decoded.destination == 6u);
+    assert(loop.bridge.fsm.state == AVIC_MSTP_MAC_PASS_TOKEN);
+    assert(capture.count == 3u);
+    assert(capture.action == AVIC_MSTP_FSM_ACTION_SEND_TOKEN);
+
     /* An inter-octet gap aborts an incomplete candidate; it is never dispatched. */
     incoming_length = encode_frame(incoming, AVIC_MSTP_FRAME_TOKEN, 5u, 9u);
     assert(write(master, incoming, 4u) == 4);
