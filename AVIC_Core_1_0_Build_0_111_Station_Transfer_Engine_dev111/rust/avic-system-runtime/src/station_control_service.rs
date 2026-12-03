@@ -1227,7 +1227,7 @@ mod tests {
         client
             .enqueue_authenticated_batch(
                 &context.worker_id,
-                active_binding,
+                active_binding.clone(),
                 vec![sample],
                 Duration::from_secs(2),
             )
@@ -1241,6 +1241,37 @@ mod tests {
             }]
         );
         assert_eq!(client.ingress_stats(Duration::from_secs(2)).unwrap().queued_items, 0);
+        assert_eq!(
+            client.revoke_active_binding(&context.worker_id, Duration::from_secs(2)),
+            Ok(true)
+        );
+        assert!(client
+            .active_ingress_binding(&context.worker_id, Duration::from_secs(2))
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            client.enqueue_authenticated_batch(
+                &context.worker_id,
+                active_binding,
+                vec![WorkerPoint {
+                    point_id: "space.temp".to_owned(),
+                    point: PointValue {
+                        value: Value::from(22),
+                        quality: PointQuality::Good,
+                        source_timestamp_ns: None,
+                        receive_timestamp_ns: 2,
+                        server_timestamp_ns: 2,
+                        source_id: "source-service-test".to_owned(),
+                        generation: context.generation,
+                        sequence: 2,
+                        status_flags: 0,
+                        schema_version: POINT_VALUE_SCHEMA_VERSION,
+                    },
+                }],
+                Duration::from_secs(2),
+            ),
+            Err(StationDataPlaneError::NoActiveBinding)
+        );
         service.shutdown().unwrap();
     }
 
