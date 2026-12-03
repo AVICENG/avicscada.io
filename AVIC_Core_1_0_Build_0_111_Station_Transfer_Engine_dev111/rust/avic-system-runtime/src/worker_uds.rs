@@ -821,6 +821,38 @@ impl WorkerUdsEndpointManager {
 
     /// Initial arm: only an untouched Disarmed registration can be armed.
     /// The binding is minted by Station Runtime only after READY and ACTIVE lease.
+    /// Create and arm the UDS listener only for the exact artifact and
+    /// Runtime generations activated by Station Runtime.
+    pub fn create_and_arm_endpoint(
+        &mut self,
+        worker_id: &str,
+        artifact_generation: u64,
+        runtime_generation: u64,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+    ) -> Result<WorkerUdsReconcileOutcome, WorkerUdsError> {
+        binding
+            .validate_endpoint_activation(worker_id, artifact_generation, runtime_generation, now_monotonic_ms)
+            .map_err(WorkerUdsError::EndpointArm)?;
+        self.arm(worker_id, binding, now_monotonic_ms)
+    }
+
+    /// Restart path. The endpoint manager retains the previous identity and
+    /// requires both a newer Runtime generation and a new process/session.
+    pub fn rearm_endpoint_for_new_session(
+        &mut self,
+        worker_id: &str,
+        artifact_generation: u64,
+        runtime_generation: u64,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+    ) -> Result<WorkerUdsReconcileOutcome, WorkerUdsError> {
+        binding
+            .validate_endpoint_activation(worker_id, artifact_generation, runtime_generation, now_monotonic_ms)
+            .map_err(WorkerUdsError::EndpointArm)?;
+        self.rearm_for_new_session(worker_id, binding, now_monotonic_ms)
+    }
+
     pub fn arm(
         &mut self,
         worker_id: &str,
