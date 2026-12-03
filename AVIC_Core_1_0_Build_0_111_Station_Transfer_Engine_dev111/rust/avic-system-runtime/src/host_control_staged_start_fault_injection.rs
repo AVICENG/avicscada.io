@@ -500,6 +500,23 @@ fn dev568_ambiguous_prepare_timeout_quarantines_full_host_start_with_live_runtim
     let recovery_adapter =
         HostStationRuntimeControlAdapter::new(owner_client.clone(), Duration::from_secs(2))
             .unwrap();
+    let duplicate_attestation = Dev568HandshakeAuthority
+        .attest_ready_session(
+            &transaction.prepared.spec.expected_scope,
+            &transaction.prepared,
+            transaction.runtime_epoch,
+            &process_identity,
+        )
+        .expect("recreate the same authenticated session context");
+    assert!(
+        StationRuntimeControlClient::prepare_binding(
+            &recovery_adapter,
+            duplicate_attestation.descriptor,
+            duplicate_attestation.verified_session,
+        )
+        .is_err(),
+        "the late Prepare must have been applied and retained by the owner until reap confirmation"
+    );
     StationRuntimeControlClient::confirm_process_reaped(
         &recovery_adapter,
         &session_id,
