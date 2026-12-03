@@ -971,20 +971,6 @@ mod tests {
                 &context.worker_id,
                 identity.clone(),
                 vec![sample],
-                    point_id: "space.temp".to_owned(),
-                    point: PointValue {
-                        value: Value::from(21),
-                        quality: PointQuality::Good,
-                        source_timestamp_ns: None,
-                        receive_timestamp_ns: 1,
-                        server_timestamp_ns: 1,
-                        source_id: "source-service-test".to_owned(),
-                        generation: context.generation,
-                        sequence: 1,
-                        status_flags: 0,
-                        schema_version: POINT_VALUE_SCHEMA_VERSION,
-                    },
-                }],
                 Duration::from_secs(2),
             )
             .unwrap();
