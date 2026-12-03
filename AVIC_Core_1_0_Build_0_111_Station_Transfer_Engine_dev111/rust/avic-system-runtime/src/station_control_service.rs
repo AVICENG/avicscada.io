@@ -6,6 +6,7 @@
 //! or accepts physical command payloads. Platform endpoint threads must submit
 //! bounded decoded telemetry events through this owner's client.
 
+use crate::control_sync::ProcessIdentity;
 use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     MAX_CONTROL_FRAME_BYTES,
@@ -78,6 +79,7 @@ enum Command {
     },
     EnqueueActiveBatch {
         worker_id: String,
+        process_identity: ProcessIdentity,
         items: Vec<WorkerPoint>,
         response: SyncSender<Result<(), StationDataPlaneError>>,
     },
@@ -116,6 +118,7 @@ pub enum StationDataPlaneError {
     Stopped,
     Timeout,
     NoActiveBinding,
+    ProcessIdentityMismatch,
     Ingress(WorkerIngressError),
 }
 
@@ -174,11 +177,13 @@ impl StationRuntimeControlClient {
         })?
     }
 
-    /// Enqueue a decoded batch only if this exact Worker has a live ACTIVE
-    /// binding. The opaque session/epoch token is minted inside the owner thread.
-    pub fn enqueue_active_batch(
+    /// Internal transport handoff. Only the authenticated UDS/Named Pipe
+    /// adapters may call this after kernel peer PID/SID verification. The
+    /// claimed process identity is compared with the active Runtime binding.
+    pub(crate) fn enqueue_authenticated_batch(
         &self,
         worker_id: impl Into<String>,
+        process_identity: ProcessIdentity,
         items: Vec<WorkerPoint>,
         timeout: Duration,
     ) -> Result<(), StationDataPlaneError> {
@@ -194,6 +199,7 @@ impl StationRuntimeControlClient {
         let (response_tx, response_rx) = mpsc::sync_channel(1);
         self.enqueue_command(Command::EnqueueActiveBatch {
             worker_id,
+            process_identity,
             items,
             response: response_tx,
         })?;
@@ -478,15 +484,17 @@ fn run_owner(
             }
             Command::EnqueueActiveBatch {
                 worker_id,
+                process_identity,
                 items,
                 response,
             } => {
                 let result = match runtime
                     .active_worker_ingress_binding(&worker_id, clock.now_ms())
                 {
-                    Some(binding) => ingress
+                    Some(binding) if binding.process_identity() == &process_identity => ingress
                         .enqueue_trusted_batch(&binding, items)
                         .map_err(StationDataPlaneError::Ingress),
+                    Some(_) => Err(StationDataPlaneError::ProcessIdentityMismatch),
                     None => Err(StationDataPlaneError::NoActiveBinding),
                 };
                 let _ = response.send(result);
@@ -792,8 +800,13 @@ mod tests {
             },
         };
         assert_eq!(
-            client.enqueue_active_batch(
+            client.enqueue_authenticated_batch(
                 "worker-service-test",
+                ProcessIdentity {
+                    pid: std::process::id(),
+                    start_token: 1,
+                    executable_sha256: "aa".repeat(32),
+                },
                 vec![sample],
                 Duration::from_secs(2),
             ),
@@ -809,7 +822,6 @@ mod tests {
     #[test]
     fn data_plane_owner_publishes_only_after_authenticated_active_binding() {
         use crate::control_protocol::ControlMessageType;
-        use crate::control_sync::ProcessIdentity;
         use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
         use crate::session_auth::SessionKeyMaterial;
         use crate::station_runtime::{PointQuality, PointValue, POINT_VALUE_SCHEMA_VERSION};
@@ -926,8 +938,9 @@ mod tests {
             )
             .unwrap();
         client
-            .enqueue_active_batch(
+            .enqueue_authenticated_batch(
                 &context.worker_id,
+                identity.clone(),
                 vec![WorkerPoint {
                     point_id: "space.temp".to_owned(),
                     point: PointValue {
