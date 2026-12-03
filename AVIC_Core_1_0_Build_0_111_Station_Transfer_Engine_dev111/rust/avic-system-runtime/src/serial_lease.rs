@@ -3,8 +3,10 @@
 //! A lease is an OS handle, not a lock-file or a string in a registry. The
 //! caller must retain the returned object for the complete Worker lifecycle,
 //! including STOPPING and QUARANTINED, and drop it only after confirmed reap.
-//! This module is deliberately not wired into spawn until lifecycle ownership
-//! and crash recovery are implemented by HostControlRuntime.
+//! The production Supervisor acquires this lease before serial Worker spawn,
+//! duplicates/inherits its OS handle into the child, and retains the parent
+//! lease through STOP/reap, restart and quarantine. HostControlRuntime owns
+//! the Supervisor; callers cannot transfer a serial path directly to a Worker.
 
 use std::fs::{File, OpenOptions};
 use std::io;
