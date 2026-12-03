@@ -957,6 +957,289 @@ pub(crate) fn host_control_success_response_bytes(
     })).unwrap_or_else(|_| b"{}".to_vec())
 }
 
+
+/// Execute one fail-closed READY → Runtime binding → endpoint → CONFIGURE →
+/// RUNNING transaction. All rollback compensators are attempted in the fixed
+/// C1 → B → A → B2 → C2 order; uncertain compensation durably quarantines.
+pub fn staged_start_driver_instance_transaction(
+    table: &mut HostInstanceTable,
+    ledger: &mut HostGenerationLedger,
+    deps: &HostControlProvisioningDeps,
+    supervisor: &mut crate::WorkerSupervisor,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+) -> Result<Value, &'static str> {
+    let (prepared, manifest) = {
+        let record = table
+            .get(installation_id, project_id, station_id, driver_instance_id)
+            .ok_or("driver_instance_not_registered")?;
+        if record.state != HostInstanceState::Prepared {
+            return Err("driver_instance_not_prepared");
+        }
+        if record.active_session.is_some() {
+            return Err("driver_instance_runtime_session_already_attached");
+        }
+        let manifest = record
+            .provisioned_manifest
+            .clone()
+            .ok_or("driver_instance_manifest_not_provisioned")?;
+        if manifest.manifest_id.trim().is_empty()
+            || manifest.manifest_sha256.len() != 64
+            || !manifest.manifest_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            || manifest.point_ids.is_empty()
+            || manifest.point_bindings.as_array().is_none()
+        {
+            return Err("driver_instance_manifest_rejected");
+        }
+        (record.prepared.clone(), manifest)
+    };
+
+    let protocol = match prepared.spec.initial_config.as_ref()
+        .and_then(Value::as_object)
+        .and_then(|config| config.get("protocol"))
+        .and_then(Value::as_str)
+    {
+        Some("bacnet-ip") => DriverProtocol::BacnetIp,
+        Some("modbus-tcp") => DriverProtocol::ModbusTcp,
+        _ => return Err("driver_instance_protocol_profile_mismatch"),
+    };
+    let approval = deps.admission_authority
+        .approve(&prepared, &protocol)
+        .map_err(|_| "driver_instance_admission_rejected")?;
+    if approval.worker_id() != prepared.spec.id.as_str()
+        || approval.protocol() != &protocol
+    {
+        return Err("driver_instance_admission_scope_mismatch");
+    }
+
+    let scope = prepared.spec.expected_scope.clone();
+    let worker_id = prepared.spec.id.clone();
+    let mut worker_started = false;
+    let mut binding_prepared = false;
+    let mut active_session_attached = false;
+    let mut session_id: Option<String> = None;
+    let mut process_identity: Option<ProcessIdentity> = None;
+    let mut endpoint_lease: Option<Box<dyn DataPlaneEndpointLease>> = None;
+
+    let forward: Result<Value, &'static str> = (|| {
+        supervisor
+            .start_deferred(prepared.spec.clone())
+            .map_err(|_| "driver_instance_start_deferred_failed")?;
+        worker_started = true;
+
+        let ready_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut ready = false;
+        while std::time::Instant::now() < ready_deadline {
+            let _ = supervisor.watchdog_tick();
+            match supervisor.status(&worker_id) {
+                Ok(status) if status.state == crate::WorkerState::Ready => {
+                    ready = true;
+                    break;
+                }
+                Ok(status) if matches!(
+                    status.state,
+                    crate::WorkerState::Quarantined
+                        | crate::WorkerState::Exited
+                        | crate::WorkerState::RestartLimitReached
+                        | crate::WorkerState::Stopped
+                ) => break,
+                Ok(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                Err(_) => break,
+            }
+        }
+        if !ready {
+            return Err("driver_instance_ready_not_confirmed");
+        }
+
+        let runtime_generation = supervisor
+            .generation(&worker_id)
+            .map_err(|_| "driver_instance_runtime_generation_unavailable")?;
+        if runtime_generation == 0 {
+            return Err("driver_instance_runtime_generation_invalid");
+        }
+        let identity = supervisor
+            .runtime_process_identity(&worker_id)
+            .map_err(|_| "driver_instance_process_identity_unavailable")?;
+        process_identity = Some(identity.clone());
+
+        let attestation = deps.handshake_authority
+            .attest_ready_session_checked(&scope, &prepared, runtime_generation, &identity)
+            .map_err(|_| "driver_instance_runtime_handshake_failed")?;
+        attestation
+            .validate_against(&scope, &prepared, runtime_generation)
+            .map_err(|_| "driver_instance_runtime_handshake_invalid")?;
+        let sid = attestation.descriptor.session_id.clone();
+        if sid.trim().is_empty() {
+            return Err("driver_instance_runtime_session_invalid");
+        }
+        deps.runtime_client
+            .prepare_binding(attestation.descriptor, attestation.verified_session)
+            .map_err(|_| "driver_instance_runtime_binding_prepare_failed")?;
+        binding_prepared = true;
+        session_id = Some(sid.clone());
+
+        deps.runtime_client
+            .worker_ready(&sid, identity.clone())
+            .map_err(|_| "driver_instance_runtime_worker_ready_failed")?;
+        let binding = deps.runtime_client
+            .activate_binding(&sid)
+            .map_err(|_| "driver_instance_runtime_binding_activate_failed")?;
+
+        let now_ms = deps.runtime_client
+            .monotonic_now_ms()
+            .map_err(|_| "driver_instance_runtime_clock_unavailable")?;
+        let lease = deps.endpoint_manager
+            .create_and_arm_endpoint(&prepared, runtime_generation, &binding, now_ms)
+            .map_err(|_| "driver_instance_endpoint_arm_failed")?;
+        let descriptor = lease.descriptor();
+        if descriptor.as_object().is_none() {
+            endpoint_lease = Some(lease);
+            return Err("driver_instance_endpoint_descriptor_invalid");
+        }
+        endpoint_lease = Some(lease);
+
+        let active = crate::host_instance_table::ActiveRuntimeSession {
+            runtime_generation,
+            session_id: sid,
+            epoch: runtime_generation,
+            process_identity: identity,
+            data_plane_descriptor: descriptor.clone(),
+        };
+        table.attach_active_runtime_session(
+            installation_id, project_id, station_id, driver_instance_id, active,
+        ).map_err(|_| "driver_instance_runtime_session_attach_failed")?;
+        active_session_attached = true;
+
+        let mut final_config = prepared.spec.initial_config.clone()
+            .and_then(|value| value.as_object().cloned())
+            .ok_or("driver_instance_initial_config_invalid")?;
+        final_config.insert("data_plane".to_owned(), descriptor);
+        final_config.insert("point_bindings".to_owned(), manifest.point_bindings.clone());
+        supervisor.inject_config_before_configure(
+            &worker_id, Value::Object(final_config),
+        ).map_err(|_| "driver_instance_configure_injection_failed")?;
+        supervisor.resume_startup(&worker_id)
+            .map_err(|_| "driver_instance_startup_resume_failed")?;
+
+        let running_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut running_status = None;
+        while std::time::Instant::now() < running_deadline {
+            let _ = supervisor.watchdog_tick();
+            match supervisor.status(&worker_id) {
+                Ok(status) if status.state == crate::WorkerState::Running => {
+                    running_status = Some(status);
+                    break;
+                }
+                Ok(status) if matches!(
+                    status.state,
+                    crate::WorkerState::Quarantined
+                        | crate::WorkerState::Exited
+                        | crate::WorkerState::RestartLimitReached
+                        | crate::WorkerState::Stopped
+                ) => break,
+                Ok(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                Err(_) => break,
+            }
+        }
+        let running_status = running_status.ok_or("driver_instance_running_not_confirmed")?;
+        let response = worker_status_value(&running_status);
+
+        table.transition_durable(
+            installation_id, project_id, station_id, driver_instance_id,
+            HostInstanceState::Active, ledger,
+        ).map_err(|_| "driver_instance_active_persistence_failed")?;
+
+        // commit is deliberately infallible and occurs only after durable ACTIVE.
+        if let Some(lease) = endpoint_lease.take() {
+            deps.endpoint_manager.commit(&worker_id, lease);
+        } else {
+            return Err("driver_instance_endpoint_lease_lost_after_activation");
+        }
+        Ok(response)
+    })();
+
+    match forward {
+        Ok(response) => Ok(response),
+        Err(original_error) => {
+            let mut compensation_ok = true;
+
+            // C1 — close the endpoint before revoking the Runtime binding.
+            if let Some(lease) = endpoint_lease.take() {
+                if lease.cleanup().is_err() {
+                    compensation_ok = false;
+                }
+            }
+
+            // B — move the exact prepared/active Runtime binding to Revoking.
+            let revoke_ok = if binding_prepared {
+                match session_id.as_deref() {
+                    Some(sid) => deps.runtime_client.revoke_binding(sid).is_ok(),
+                    None => false,
+                }
+            } else {
+                true
+            };
+            if !revoke_ok {
+                compensation_ok = false;
+            }
+
+            // A — Supervisor STOP and OS process-tree reap confirmation.
+            let reap_ok = if worker_started {
+                match supervisor.stop(&worker_id) {
+                    Ok(status) if status.state == crate::WorkerState::Stopped => {
+                        matches!(
+                            supervisor.status(&worker_id),
+                            Ok(status) if status.state == crate::WorkerState::Stopped
+                        )
+                    }
+                    _ => false,
+                }
+            } else {
+                true
+            };
+            if !reap_ok {
+                compensation_ok = false;
+            }
+
+            // B2 — only confirm Reaped after successful revoke and OS reap.
+            let binding_reaped = if binding_prepared && revoke_ok && reap_ok {
+                match (session_id.as_deref(), process_identity.clone()) {
+                    (Some(sid), Some(identity)) => deps.runtime_client
+                        .confirm_process_reaped(sid, identity)
+                        .is_ok(),
+                    _ => false,
+                }
+            } else {
+                !binding_prepared
+            };
+            if !binding_reaped {
+                compensation_ok = false;
+            }
+
+            // C2 — never clear the in-memory session if any earlier compensation failed.
+            if active_session_attached && compensation_ok {
+                if table.clear_active_runtime_session(
+                    installation_id, project_id, station_id, driver_instance_id, true, true,
+                ).is_err() {
+                    compensation_ok = false;
+                }
+            }
+
+            if !compensation_ok {
+                if quarantine_after_rollback_failure(
+                    table, ledger, installation_id, project_id, station_id, driver_instance_id,
+                ).is_err() {
+                    return Err("driver_instance_quarantine_persistence_failed");
+                }
+                return Err("driver_instance_rollback_quarantined");
+            }
+            Err(original_error)
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostControlOperation {
     Ping,
@@ -1754,195 +2037,18 @@ impl HostControlRequest {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
                 } else if let Some((table, Some(ledger))) = instance_state {
-                    let prepared = match table.get(
-                        &installation_id,
-                        &project_id,
-                        &station_id,
-                        &driver_instance_id,
-                    ) {
-                        Some(record)
-                            if record.state
-                                == crate::host_instance_table::HostInstanceState::Prepared =>
-                        {
-                            record.prepared.clone()
-                        }
-                        Some(_) => {
-                            return host_control_error_response(
-                                &request_id,
-                                version,
-                                "driver_instance_not_prepared",
-                            )
-                            .to_string()
-                            .into_bytes()
-                        }
-                        None => {
-                            return host_control_error_response(
-                                &request_id,
-                                version,
-                                "driver_instance_not_registered",
-                            )
-                            .to_string()
-                            .into_bytes()
-                        }
-                    };
-                    if !table.data_plane_provisioned(
-                        &installation_id,
-                        &project_id,
-                        &station_id,
-                        &driver_instance_id,
-                    ) {
-                        return host_control_error_response(
-                            &request_id,
-                            version,
-                            "driver_instance_data_plane_not_provisioned",
-                        )
-                        .to_string()
-                        .into_bytes();
-                    }
-                    let runtime_session_attached = table.get(
-                        &installation_id, &project_id, &station_id, &driver_instance_id
-                    ).is_some_and(|record| record.active_session.is_some());
-                    if !runtime_session_attached {
-                        return host_control_error_response(
-                            &request_id, version, "driver_instance_runtime_session_not_activated",
-                        ).to_string().into_bytes();
-                    }
-                    let fence_result = provisioning_deps
-                        .ok_or("driver_instance_endpoint_fence_unavailable")
-                        .and_then(|deps| fence_worker_data_plane(deps, &prepared.spec.id));
-                    if fence_result.is_err() {
-                        let _ = table.transition_durable(
-                            &installation_id, &project_id, &station_id, &driver_instance_id,
-                            crate::host_instance_table::HostInstanceState::Quarantined, ledger,
-                        );
-                        return host_control_error_response(
-                            &request_id, version, "driver_instance_endpoint_fence_failed",
-                        ).to_string().into_bytes();
-                    }
-                    match supervisor.start(prepared.spec.clone()) {
-                        Err(_) => {
-                            let _ = table.transition_durable(
-                                &installation_id,
-                                &project_id,
-                                &station_id,
-                                &driver_instance_id,
-                                crate::host_instance_table::HostInstanceState::Quarantined,
-                                ledger,
-                            );
-                            Err("driver_instance_start_failed")
-                        }
-                        Ok(_) => {
-                            let deadline =
-                                std::time::Instant::now() + std::time::Duration::from_secs(10);
-                            let mut running = false;
-                            while std::time::Instant::now() < deadline {
-                                let _ = supervisor.watchdog_tick();
-                                match supervisor.status(&prepared.spec.id) {
-                                    Ok(status) if status.state == crate::WorkerState::Running => {
-                                        running = true;
-                                        break;
-                                    }
-                                    Ok(status)
-                                        if matches!(
-                                            status.state,
-                                            crate::WorkerState::Quarantined
-                                                | crate::WorkerState::Exited
-                                                | crate::WorkerState::RestartLimitReached
-                                                | crate::WorkerState::Stopped
-                                        ) =>
-                                    {
-                                        break
-                                    }
-                                    Ok(_) => {
-                                        std::thread::sleep(std::time::Duration::from_millis(10))
-                                    }
-                                    Err(_) => break,
-                                }
-                            }
-                            if !running {
-                                match supervisor.stop(&prepared.spec.id) {
-                                    Ok(status) if status.state == crate::WorkerState::Stopped => {
-                                        let _ = table.transition_durable(
-                                            &installation_id,
-                                            &project_id,
-                                            &station_id,
-                                            &driver_instance_id,
-                                            crate::host_instance_table::HostInstanceState::Stopped,
-                                            ledger,
-                                        );
-                                    }
-                                    _ => {
-                                        let _ = table.transition_durable(
-                                            &installation_id, &project_id, &station_id, &driver_instance_id,
-                                            crate::host_instance_table::HostInstanceState::Quarantined, ledger,
-                                        );
-                                    }
-                                }
-                                Err("driver_instance_ready_not_confirmed")
-                            } else {
-                                match table.transition_durable(
-                                    &installation_id,
-                                    &project_id,
-                                    &station_id,
-                                    &driver_instance_id,
-                                    crate::host_instance_table::HostInstanceState::Active,
-                                    ledger,
-                                ) {
-                                    Ok(()) => supervisor
-                                        .status(&prepared.spec.id)
-                                        .map(|status| worker_status_value(&status))
-                                        .map_err(|_| "driver_instance_status_unavailable"),
-                                    Err(_) => {
-                                        match supervisor.stop(&prepared.spec.id) {
-                                            Ok(status)
-                                                if status.state == crate::WorkerState::Stopped =>
-                                            {
-                                                match table.transition_durable(
-                                                    &installation_id,
-                                                    &project_id,
-                                                    &station_id,
-                                                    &driver_instance_id,
-                                                    crate::host_instance_table::HostInstanceState::Stopped,
-                                                    ledger,
-                                                ) {
-                                                    Ok(()) => Err(
-                                                        "driver_instance_activation_failed_worker_stopped",
-                                                    ),
-                                                    Err(_) => {
-                                                        let _ = table.mark_quarantined(
-                                                            &installation_id,
-                                                            &project_id,
-                                                            &station_id,
-                                                            &driver_instance_id,
-                                                        );
-                                                        Err(
-                                                            "driver_instance_activation_persistence_failed",
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            _ => {
-                                                let _ = table.transition_durable(
-                                                    &installation_id,
-                                                    &project_id,
-                                                    &station_id,
-                                                    &driver_instance_id,
-                                                    crate::host_instance_table::HostInstanceState::Quarantined,
-                                                    ledger,
-                                                );
-                                                let _ = table.mark_quarantined(
-                                                    &installation_id,
-                                                    &project_id,
-                                                    &station_id,
-                                                    &driver_instance_id,
-                                                );
-                                                Err("driver_instance_activation_persistence_failed")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    match provisioning_deps {
+                        Some(deps) => staged_start_driver_instance_transaction(
+                            table,
+                            ledger,
+                            deps,
+                            supervisor,
+                            &installation_id,
+                            &project_id,
+                            &station_id,
+                            &driver_instance_id,
+                        ),
+                        None => Err("driver_instance_staged_start_dependencies_unavailable"),
                     }
                 } else {
                     Err("durable_instance_state_unavailable")
