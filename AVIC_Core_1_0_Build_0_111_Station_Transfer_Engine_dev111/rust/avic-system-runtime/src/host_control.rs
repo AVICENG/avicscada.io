@@ -24,6 +24,8 @@ pub const MAX_HOST_CONTROL_WORKERS_PER_RESPONSE: usize = 128;
 /// The client-provided Host Control request never carries point bindings.
 #[derive(Clone, Debug)]
 pub struct ResolvedPointManifest {
+    /// Immutable Station Artifact generation, distinct from process/runtime generation.
+    pub artifact_generation: u64,
     pub protocol: DriverProtocol,
     pub source_id: String,
     pub point_ids: Vec<String>,
@@ -185,6 +187,13 @@ pub fn provision_driver_instance_transaction(
         || resolved.point_ids.len() > 4_096
     {
         return Err("driver_instance_manifest_rejected");
+    }
+
+    // The signed Station Artifact must target the exact generation prepared
+    // by the trusted WorkerRegistry. Reject stale/future artifacts before
+    // admission authority or any endpoint/Runtime resource is touched.
+    if resolved.artifact_generation == 0 || resolved.artifact_generation != prepared.artifact_generation {
+        return Err("driver_instance_artifact_generation_mismatch");
     }
 
     // The artifact resolver is trusted, but its result must agree with the
@@ -1709,6 +1718,7 @@ mod provisioning_fault_injection_tests {
             };
             drop(calls);
             Ok(ResolvedPointManifest {
+                artifact_generation: 12,
                 protocol,
                 source_id: "source-fi".into(),
                 point_ids: vec!["holding.10".into()],
