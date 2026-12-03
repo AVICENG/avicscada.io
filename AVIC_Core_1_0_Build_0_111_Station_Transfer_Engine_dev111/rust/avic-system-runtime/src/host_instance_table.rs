@@ -1180,16 +1180,7 @@ mod tests {
 
     #[test]
     fn durable_activation_without_data_plane_provisioning_is_rejected_before_ledger_commit() {
-        use std::time::{SystemTime, UNIX_EPOCH};
-
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "avic-host-generation-gate-{}-{nonce}.log",
-            std::process::id()
-        ));
+        let path = crate::host_generation_ledger::test_ledger_path("host-generation-gate");
         let descriptor = descriptor(19, "127.0.0.1");
         let digest = descriptor_digest(&descriptor).unwrap();
         let key = LedgerInstanceKey {
@@ -1227,21 +1218,12 @@ mod tests {
         );
         assert_eq!(ledger.state(&key), Some(LedgerInstanceState::Prepared));
         drop(ledger);
-        let _ = std::fs::remove_file(path);
+        crate::host_generation_ledger::remove_test_ledger(&path);
     }
 
     #[test]
     fn durable_lifecycle_commits_before_table_transition_and_preserves_tombstone() {
-        use std::time::{SystemTime, UNIX_EPOCH};
-
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "avic-host-generation-table-{}-{nonce}.log",
-            std::process::id()
-        ));
+        let path = crate::host_generation_ledger::test_ledger_path("host-generation-table");
         let descriptor = descriptor(12, "127.0.0.1");
         let digest = descriptor_digest(&descriptor).unwrap();
         let key = LedgerInstanceKey {
@@ -1327,7 +1309,7 @@ mod tests {
             assert_eq!(ledger.high_water_generation(&key), Some(12));
             assert_eq!(ledger.state(&key), None);
         }
-        let _ = std::fs::remove_file(path);
+        crate::host_generation_ledger::remove_test_ledger(&path);
     }
 
     #[test]

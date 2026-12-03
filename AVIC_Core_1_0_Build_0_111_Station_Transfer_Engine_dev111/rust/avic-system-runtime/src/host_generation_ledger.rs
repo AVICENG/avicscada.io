@@ -618,20 +618,86 @@ fn hex_digest(bytes: &[u8]) -> String {
     out
 }
 
+
+/// Test-only helpers for resources that must satisfy the production ledger's
+/// private-parent directory requirements. Production validation is unchanged.
+#[cfg(test)]
+pub(crate) fn test_ledger_path(label: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(1);
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock before Unix epoch")
+        .as_nanos();
+    let sequence = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+    let safe_label = label
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '-' {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    let directory = std::env::temp_dir().join(format!(
+        "avic-ledger-test-{}-{nonce}-{sequence}",
+        std::process::id()
+    ));
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(&directory)
+        .expect("create private Host ledger test directory");
+    directory.join(format!("{safe_label}.jsonl"))
+}
+
+#[cfg(test)]
+pub(crate) fn remove_test_ledger(path: impl AsRef<Path>) {
+    let path = path.as_ref();
+    super::remove_test_ledger(&path);
+    if let Some(parent) = path.parent() {
+        let _ = fs::remove_dir(parent);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_worker_path() -> PathBuf {
+    let executable_name = if cfg!(windows) {
+        "avic-host-test-worker.exe"
+    } else {
+        "avic-host-test-worker"
+    };
+    let cargo_runtime =
+        std::env::var_os("CARGO_BIN_EXE_avic-host-test-worker").map(PathBuf::from);
+    let cargo_compile_time =
+        option_env!("CARGO_BIN_EXE_avic-host-test-worker").map(PathBuf::from);
+    let configured = std::env::var_os("AVIC_HOST_TEST_WORKER_PATH").map(PathBuf::from);
+    let fallback = std::env::current_exe()
+        .ok()
+        .and_then(|current| current.parent()?.parent().map(Path::to_path_buf))
+        .map(|profile_dir| profile_dir.join(executable_name));
+
+    [cargo_runtime, cargo_compile_time, configured, fallback]
+        .into_iter()
+        .flatten()
+        .find(|candidate| candidate.is_absolute() && candidate.is_file())
+        .unwrap_or_else(|| {
+            panic!("could not resolve real avic-host-test-worker from Cargo, CI, or target profile directory")
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
     fn temp_path(label: &str) -> PathBuf {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        std::env::temp_dir().join(format!(
-            "avic-ledger-{label}-{}-{nonce}.log",
-            std::process::id()
-        ))
+        super::test_ledger_path(&format!("ledger-{label}"))
     }
     fn key() -> LedgerInstanceKey {
         LedgerInstanceKey {
@@ -657,7 +723,7 @@ mod tests {
         assert_eq!(ledger.high_water_generation(&key()), Some(11));
         assert_eq!(ledger.state(&key()), Some(LedgerInstanceState::Quarantined));
         drop(ledger);
-        let _ = fs::remove_file(path);
+        super::remove_test_ledger(&path);
     }
 
     #[test]
@@ -675,7 +741,7 @@ mod tests {
             Err(GenerationLedgerError::StaleGeneration)
         );
         drop(ledger);
-        let _ = fs::remove_file(path);
+        super::remove_test_ledger(&path);
     }
 
     #[test]
@@ -701,7 +767,7 @@ mod tests {
             Err(GenerationLedgerError::StaleGeneration)
         );
         drop(ledger);
-        let _ = fs::remove_file(path);
+        super::remove_test_ledger(&path);
     }
 
     #[test]
@@ -716,7 +782,7 @@ mod tests {
             HostGenerationLedger::open(&path),
             Err(GenerationLedgerError::UnsupportedVersion)
         ));
-        let _ = fs::remove_file(path);
+        super::remove_test_ledger(&path);
     }
 
     #[test]
@@ -749,7 +815,7 @@ mod tests {
                 Some(LedgerInstanceState::Quarantined)
             );
         }
-        let _ = fs::remove_file(path);
+        super::remove_test_ledger(&path);
     }
 
     #[test]
@@ -768,7 +834,7 @@ mod tests {
         assert_eq!(ledger.high_water_generation(&project_a), Some(9));
         assert_eq!(ledger.high_water_generation(&project_b), Some(2));
         drop(ledger);
-        let _ = fs::remove_file(path);
+        super::remove_test_ledger(&path);
     }
 
     #[test]
@@ -786,7 +852,7 @@ mod tests {
             HostGenerationLedger::open(&path),
             Err(GenerationLedgerError::CorruptRecord)
         ));
-        let _ = fs::remove_file(path);
+        super::remove_test_ledger(&path);
     }
 
     #[test]
@@ -802,7 +868,7 @@ mod tests {
         let ledger = HostGenerationLedger::open(&path).unwrap();
         assert_eq!(ledger.high_water_generation(&key()), Some(1));
         drop(ledger);
-        let _ = fs::remove_file(path);
+        super::remove_test_ledger(&path);
     }
 
     #[test]
@@ -814,6 +880,6 @@ mod tests {
             Err(GenerationLedgerError::LockUnavailable)
         ));
         drop(first);
-        let _ = fs::remove_file(path);
+        super::remove_test_ledger(&path);
     }
 }

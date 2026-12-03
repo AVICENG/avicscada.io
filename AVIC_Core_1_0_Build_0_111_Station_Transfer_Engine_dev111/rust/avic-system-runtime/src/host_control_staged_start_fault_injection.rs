@@ -18,29 +18,13 @@ use crate::worker_ingress::TrustedWorkerIngressBinding;
 use crate::worker_registry::PreparedWorkerInstance;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[test]
 fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_state() {
-    // Resolve the package binary built by Cargo. The lib unit-test executable
-    // lives under target/<profile>/deps; the companion binary is one directory up.
-    let current_test = std::env::current_exe().expect("test executable path");
-    let debug_dir = current_test
-        .parent()
-        .and_then(std::path::Path::parent)
-        .expect("Cargo target/<profile> directory");
-    let default_worker = debug_dir.join(if cfg!(windows) {
-        "avic-host-test-worker.exe"
-    } else {
-        "avic-host-test-worker"
-    });
-    let worker_path = std::env::var_os("AVIC_HOST_TEST_WORKER_PATH")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute() && path.is_file())
-        .unwrap_or(default_worker);
+    let worker_path = crate::host_generation_ledger::test_worker_path();
     assert!(
         worker_path.is_file(),
         "cargo test must build avic-host-test-worker: {}",
@@ -65,10 +49,7 @@ fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_s
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let ledger_path = std::env::temp_dir().join(format!(
-        "avic-staged-ready-timeout-{}-{nonce}.jsonl",
-        std::process::id()
-    ));
+    let ledger_path = crate::host_generation_ledger::test_ledger_path("staged-ready-timeout-fault");
     let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
     let mut table = HostInstanceTable::new();
     table
@@ -177,7 +158,7 @@ fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_s
         Some(LedgerInstanceState::Quarantined)
     );
     drop(reopened);
-    let _ = std::fs::remove_file(ledger_path);
+    crate::host_generation_ledger::remove_test_ledger(&ledger_path);
 }
 
 struct Dev568HandshakeAuthority;
@@ -360,10 +341,7 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
     use crate::station_runtime::StationRuntime;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    let worker_path = std::env::var_os("AVIC_HOST_TEST_WORKER_PATH")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute() && path.is_file())
-        .expect("CI must build and expose the real avic-host-test-worker binary");
+    let worker_path = crate::host_generation_ledger::test_worker_path();
     let worker_sha256 = format!(
         "{:x}",
         Sha256::digest(std::fs::read(&worker_path).expect("read test Worker"))
@@ -382,10 +360,7 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let ledger_path = std::env::temp_dir().join(format!(
-        "avic-dev568-ambiguous-prepare-{}-{nonce}.jsonl",
-        std::process::id()
-    ));
+    let ledger_path = crate::host_generation_ledger::test_ledger_path("dev568-ambiguous-prepare");
     let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-dev568").into();
     let mut table = HostInstanceTable::new();
     table
@@ -615,7 +590,7 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
         Some(LedgerInstanceState::Quarantined)
     );
     drop(reopened);
-    let _ = std::fs::remove_file(ledger_path);
+    crate::host_generation_ledger::remove_test_ledger(&ledger_path);
 }
 
 #[test]

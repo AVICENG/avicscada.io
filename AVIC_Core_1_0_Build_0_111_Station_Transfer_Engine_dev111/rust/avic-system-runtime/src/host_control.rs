@@ -2338,11 +2338,7 @@ mod dispatch_tests {
     #[test]
     fn owner_dispatch_rejects_untrusted_profile_without_starting_a_worker() {
         use std::time::{SystemTime, UNIX_EPOCH};
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!("avic-host-control-register-{nonce}.log"));
+        let path = crate::host_generation_ledger::test_ledger_path("host-control-register");
         let mut ledger = HostGenerationLedger::open(&path).unwrap();
         let mut table = HostInstanceTable::new();
         let registry = WorkerRegistry::empty();
@@ -2381,7 +2377,7 @@ mod dispatch_tests {
         assert_eq!(supervisor.worker_count(), 0);
         assert!(table.is_empty());
         drop(ledger);
-        let _ = std::fs::remove_file(path);
+        crate::host_generation_ledger::remove_test_ledger(&path);
     }
 
     #[test]
@@ -2541,7 +2537,7 @@ pub(crate) mod provisioning_fault_injection_tests {
     use std::collections::BTreeSet;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::Duration;
 
     pub(crate) const INSTALL: &str = "install-fi";
     pub(crate) const PROJECT: &str = "project-fi";
@@ -2844,11 +2840,7 @@ pub(crate) mod provisioning_fault_injection_tests {
     }
 
     fn fixture(label: &str) -> (HostInstanceTable, HostGenerationLedger, std::path::PathBuf) {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!("avic-provision-{label}-{nonce}.jsonl"));
+        let path = crate::host_generation_ledger::test_ledger_path(&format!("provision-{label}"));
         let mut table = HostInstanceTable::new();
         table
             .insert_prepared_for_test(prepared(), Sha256::digest(b"descriptor-fi").into())
@@ -2941,7 +2933,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             HostInstanceState::Prepared,
         );
         drop(ledger);
-        let _ = std::fs::remove_file(path);
+        crate::host_generation_ledger::remove_test_ledger(&path);
     }
 
     #[test]
@@ -3024,7 +3016,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
         drop(calls);
         drop(ledger);
-        let _ = std::fs::remove_file(path);
+        crate::host_generation_ledger::remove_test_ledger(&path);
     }
 
     #[test]
@@ -3055,7 +3047,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
         drop(calls);
         drop(ledger);
-        let _ = std::fs::remove_file(path);
+        crate::host_generation_ledger::remove_test_ledger(&path);
     }
 
     #[test]
@@ -3095,7 +3087,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         assert_eq!(calls.commit, 0);
         drop(calls);
         drop(ledger);
-        let _ = std::fs::remove_file(path);
+        crate::host_generation_ledger::remove_test_ledger(&path);
     }
 
     #[test]
@@ -3115,7 +3107,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         assert_eq!(record.state, HostInstanceState::Prepared);
         drop(calls);
         drop(ledger);
-        let _ = std::fs::remove_file(path);
+        crate::host_generation_ledger::remove_test_ledger(&path);
     }
 
     #[test]
@@ -3144,7 +3136,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
         drop(calls);
         drop(ledger);
-        let _ = std::fs::remove_file(path);
+        crate::host_generation_ledger::remove_test_ledger(&path);
     }
 
     #[test]
@@ -3166,7 +3158,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
         drop(calls);
         drop(ledger);
-        let _ = std::fs::remove_file(path);
+        crate::host_generation_ledger::remove_test_ledger(&path);
     }
 
     fn attestation_fixture() -> (
@@ -3412,7 +3404,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         );
         assert_eq!(calls.lock().unwrap().create, 0);
         drop(ledger);
-        let _ = std::fs::remove_file(path);
+        crate::host_generation_ledger::remove_test_ledger(&path);
     }
 
     #[test]
@@ -3449,7 +3441,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         assert_eq!(calls.commit, 0);
         drop(calls);
         drop(ledger);
-        let _ = std::fs::remove_file(path);
+        crate::host_generation_ledger::remove_test_ledger(&path);
     }
 
     #[test]
@@ -3494,7 +3486,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         assert_eq!(calls.cleanup, 0);
         drop(calls);
         drop(ledger);
-        let _ = std::fs::remove_file(path);
+        crate::host_generation_ledger::remove_test_ledger(&path);
     }
 
     #[test]
@@ -3568,7 +3560,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             "driver_instance_manifest_conflict"
         );
         drop(ledger);
-        let _ = std::fs::remove_file(path);
+        crate::host_generation_ledger::remove_test_ledger(&path);
     }
 
     #[derive(Clone, Default)]
@@ -3976,16 +3968,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         use std::ffi::OsString;
         use std::time::Instant;
 
-        let current_test = std::env::current_exe().expect("test executable path");
-        let debug_dir = current_test
-            .parent()
-            .and_then(std::path::Path::parent)
-            .expect("Cargo target/debug directory");
-        let worker_path = debug_dir.join(if cfg!(windows) {
-            "avic-host-test-worker.exe"
-        } else {
-            "avic-host-test-worker"
-        });
+        let worker_path = crate::host_generation_ledger::test_worker_path();
         assert!(
             worker_path.is_file(),
             "real avic-host-test-worker must be built beside target/debug test artifacts: {}",
@@ -4006,10 +3989,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let ledger_path = std::env::temp_dir().join(format!(
-            "avic-staged-ready-timeout-{}-{nonce}.jsonl",
-            std::process::id()
-        ));
+        let ledger_path = crate::host_generation_ledger::test_ledger_path("staged-ready-timeout");
         let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
         let mut table = HostInstanceTable::new();
         table
@@ -4104,7 +4084,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             Some(LedgerInstanceState::Quarantined)
         );
         drop(reopened);
-        let _ = std::fs::remove_file(ledger_path);
+        crate::host_generation_ledger::remove_test_ledger(&ledger_path);
     }
 
     #[test]
@@ -4117,16 +4097,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         use std::ffi::OsString;
         use std::time::Instant;
 
-        let current_test = std::env::current_exe().expect("test executable path");
-        let debug_dir = current_test
-            .parent()
-            .and_then(std::path::Path::parent)
-            .expect("Cargo target/debug directory");
-        let worker_path = debug_dir.join(if cfg!(windows) {
-            "avic-host-test-worker.exe"
-        } else {
-            "avic-host-test-worker"
-        });
+        let worker_path = crate::host_generation_ledger::test_worker_path();
         assert!(
             worker_path.is_file(),
             "missing real test Worker: {}",
@@ -4151,10 +4122,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let ledger_path = std::env::temp_dir().join(format!(
-            "avic-staged-activate-failure-{}-{nonce}.jsonl",
-            std::process::id()
-        ));
+        let ledger_path = crate::host_generation_ledger::test_ledger_path("staged-activate-failure");
         let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
         let mut table = HostInstanceTable::new();
         table
@@ -4273,7 +4241,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         );
         drop(reopened);
         service.shutdown().unwrap();
-        let _ = std::fs::remove_file(ledger_path);
+        crate::host_generation_ledger::remove_test_ledger(&ledger_path);
     }
 
     #[cfg(target_os = "linux")]
@@ -4288,12 +4256,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         use std::time::Instant;
 
         for fail_disarm in [false, true] {
-            let current_test = std::env::current_exe().expect("test executable path");
-            let debug_dir = current_test
-                .parent()
-                .and_then(std::path::Path::parent)
-                .expect("Cargo target/debug directory");
-            let worker_path = debug_dir.join("avic-host-test-worker");
+            let worker_path = crate::host_generation_ledger::test_worker_path();
             assert!(
                 worker_path.is_file(),
                 "missing real test Worker: {}",
@@ -4317,10 +4280,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let ledger_path = std::env::temp_dir().join(format!(
-                "avic-staged-partial-uds-{}-{nonce}.jsonl",
-                std::process::id()
-            ));
+            let ledger_path = crate::host_generation_ledger::test_ledger_path("staged-partial-uds");
             let endpoint_dir =
                 std::env::temp_dir().join(format!("avuds-{}-{nonce:x}", std::process::id()));
             std::fs::create_dir(&endpoint_dir).unwrap();
@@ -4516,7 +4476,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             held_partial_lease.lock().unwrap().take();
             assert!(!socket_path.exists());
             service.shutdown().unwrap();
-            let _ = std::fs::remove_file(ledger_path);
+            crate::host_generation_ledger::remove_test_ledger(&ledger_path);
             let _ = std::fs::remove_dir_all(endpoint_dir);
         }
     }
@@ -4534,12 +4494,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         use std::time::Instant;
 
         for fail_disarm in [false, true] {
-            let current_test = std::env::current_exe().expect("test executable path");
-            let debug_dir = current_test
-                .parent()
-                .and_then(std::path::Path::parent)
-                .expect("Cargo target/debug directory");
-            let worker_path = debug_dir.join("avic-host-test-worker.exe");
+            let worker_path = crate::host_generation_ledger::test_worker_path();
             assert!(
                 worker_path.is_file(),
                 "missing real test Worker: {}",
@@ -4563,10 +4518,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let ledger_path = std::env::temp_dir().join(format!(
-                "avic-staged-partial-pipe-{}-{nonce}.jsonl",
-                std::process::id()
-            ));
+            let ledger_path = crate::host_generation_ledger::test_ledger_path("staged-partial-pipe");
             let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
             let mut table = HostInstanceTable::new();
             table
@@ -4757,7 +4709,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 .active_binding(&worker_id())
                 .is_none());
             service.shutdown().unwrap();
-            let _ = std::fs::remove_file(ledger_path);
+            crate::host_generation_ledger::remove_test_ledger(&ledger_path);
         }
     }
 }
