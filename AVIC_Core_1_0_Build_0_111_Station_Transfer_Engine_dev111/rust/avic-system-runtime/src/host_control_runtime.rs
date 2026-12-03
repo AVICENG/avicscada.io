@@ -241,6 +241,18 @@ impl HostControlRuntime {
                                 if event.action == crate::WatchdogAction::HeartbeatSent {
                                     continue;
                                 }
+                                if let Some(deps) = provisioning_deps.as_ref() {
+                                    if crate::host_control::fence_worker_data_plane(deps, &event.worker_id).is_err() {
+                                        eprintln!("AVIC Runtime Host could not fence endpoint/session after watchdog event: worker_id={}", event.worker_id);
+                                        if let Some(signal) = shutdown_signal.as_ref() {
+                                            signal.store(true, Ordering::Release);
+                                        }
+                                        let _ = ready_tx.send(Err(io::Error::other(
+                                            "startup watchdog endpoint/session fence failed",
+                                        )));
+                                        return;
+                                    }
+                                }
                                 if let Some(file) = journal.as_mut() {
                                     if let Err(error) =
                                         write_watchdog_event(file, supervisor.supervisor_epoch(), &event)
@@ -389,7 +401,26 @@ fn run_dispatcher_with_watchdog<F>(
     F: FnMut(&mut WorkerSupervisor) -> Vec<crate::WatchdogEvent>,
 {
     'dispatcher: loop {
-        let watchdog_events = watchdog_tick(&mut supervisor);
+        let mut watchdog_events = watchdog_tick(&mut supervisor);
+        let mut endpoint_fence_failure = None;
+        if let Some(deps) = provisioning_deps.as_ref() {
+            for event in &watchdog_events {
+                if event.action == crate::WatchdogAction::HeartbeatSent {
+                    continue;
+                }
+                if let Err(error) = crate::host_control::fence_worker_data_plane(deps, &event.worker_id) {
+                    endpoint_fence_failure = Some((event.worker_id.clone(), error));
+                    break;
+                }
+            }
+        }
+        if let Some((worker_id, error)) = endpoint_fence_failure.as_ref() {
+            watchdog_events.push(crate::WatchdogEvent {
+                worker_id: worker_id.clone(),
+                action: crate::WatchdogAction::Fault,
+                detail: Some(format!("endpoint/session fence failed: {error}")),
+            });
+        }
         if let Some(file) = journal.as_mut() {
             for event in watchdog_events {
                 if event.action == crate::WatchdogAction::HeartbeatSent {
@@ -408,6 +439,13 @@ fn run_dispatcher_with_watchdog<F>(
                     break 'dispatcher;
                 }
             }
+        }
+        if endpoint_fence_failure.is_some() {
+            eprintln!("AVIC Runtime Host endpoint/session fence failed; entering fail-closed shutdown");
+            if let Some(signal) = shutdown_signal.as_ref() {
+                signal.store(true, Ordering::Release);
+            }
+            break 'dispatcher;
         }
 
         match receiver.recv_timeout(SUPERVISOR_WATCHDOG_INTERVAL) {
