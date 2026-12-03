@@ -70,22 +70,18 @@ pub trait DataPlaneEndpointLease: Send {
 /// the matching Worker is stopped/reaped. Implementations derive Host PID and
 /// OS credentials internally; callers cannot supply peer/server identity.
 pub trait DataPlaneEndpointManager: Send + Sync {
-    fn create_endpoint(
+    /// Atomically create and arm the platform listener for one already-ACTIVE
+    /// Station Runtime binding. This is called only after activate_binding().
+    /// Implementations must validate worker id, artifact generation, runtime
+    /// generation (= binding epoch), process identity and live lease before
+    /// binding the OS endpoint. A failed bind must leave no listener behind.
+    fn create_and_arm_endpoint(
         &self,
         prepared: &PreparedWorkerInstance,
-        artifact_generation: u64,
+        runtime_generation: u64,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
     ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str>;
-
-    /// Initial arm is permitted only with an opaque Station-issued ACTIVE
-    /// binding carrying a live lease. Implementations must fail closed.
-    fn arm(
-        &self,
-        _worker_id: &str,
-        _binding: &TrustedWorkerIngressBinding,
-        _now_monotonic_ms: u64,
-    ) -> Result<(), &'static str> {
-        Err("endpoint_arm_not_implemented")
-    }
 
     /// Close the listener/connection path before Supervisor stop or restart.
     /// This operation must be idempotent for an unknown/already-disarmed Worker;
@@ -102,15 +98,6 @@ pub trait DataPlaneEndpointManager: Send + Sync {
         _identity: &EndpointBindingIdentity,
     ) -> Result<(), &'static str> {
         Err("endpoint_revoke_not_implemented")
-    }
-
-    fn rearm_for_new_session(
-        &self,
-        _worker_id: &str,
-        _binding: &TrustedWorkerIngressBinding,
-        _now_monotonic_ms: u64,
-    ) -> Result<(), &'static str> {
-        Err("endpoint_rearm_not_implemented")
     }
 
     /// Ownership transfer after durable table attach. This operation must be
@@ -1836,10 +1823,12 @@ mod provisioning_fault_injection_tests {
         committed: Mutex<Vec<Box<dyn DataPlaneEndpointLease>>>,
     }
     impl DataPlaneEndpointManager for EndpointManager {
-        fn create_endpoint(
+        fn create_and_arm_endpoint(
             &self,
             _prepared: &PreparedWorkerInstance,
-            _generation: u64,
+            _runtime_generation: u64,
+            _binding: &TrustedWorkerIngressBinding,
+            _now_monotonic_ms: u64,
         ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str> {
             self.calls.lock().unwrap().create += 1;
             Ok(Box::new(Lease(self.calls.clone())))
