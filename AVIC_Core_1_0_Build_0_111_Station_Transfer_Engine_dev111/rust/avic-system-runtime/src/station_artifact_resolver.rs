@@ -151,14 +151,10 @@ fn unix_validate_directory_fd(
         return Err(ArtifactResolveError::InvalidTrustConfig("trust_directory_metadata_invalid"));
     }
     let euid = unsafe { libc::geteuid() };
-    // A root-owned sticky ancestor such as /tmp is accepted: the sticky bit
-    // prevents another UID from replacing this service-owned child directory.
-    // The configured trust root and all descendants remain service-owned and
-    // must not be group/other writable.
-    let sticky_root_ancestor = !require_service_owner
-        && stat.st_uid == 0
-        && (stat.st_mode & 0o1000) != 0;
-    if ((stat.st_mode & 0o022) != 0 && !sticky_root_ancestor)
+    // Every opened directory, including ancestors of the configured root,
+    // must be non-group/non-other-writable. Ancestors may be root-owned;
+    // the configured trust root and its descendants must be service-owned.
+    if (stat.st_mode & 0o022) != 0
         || (require_service_owner && stat.st_uid != euid)
         || (!require_service_owner && stat.st_uid != euid && stat.st_uid != 0)
     {
@@ -778,7 +774,7 @@ mod tests {
         assert!(TrustStoreConfig::new("/tmp/avic-trust", vec!["../key".into()]).is_err());
 
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!(
+        let root = std::env::current_dir().unwrap().join(format!(
             "avic-trust-store-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -861,7 +857,7 @@ mod unix_reader_tests {
     use std::os::unix::fs::{symlink, PermissionsExt};
 
     fn temp_dir(label: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
+        let path = std::env::current_dir().unwrap().join(format!(
             "avic-fs-reader-{}-{}-{}",
             label,
             std::process::id(),
@@ -924,7 +920,7 @@ mod crypto_tests {
     #[cfg(unix)]
     fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("avic-crypto-trust-{}-{}",
+        let root = std::env::current_dir().unwrap().join(format!("avic-crypto-trust-{}-{}",
             std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir(&root).unwrap();
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
