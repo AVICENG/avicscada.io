@@ -176,3 +176,13 @@ HANDLE avic_mstp_ipc_queue_wakeup_event(avic_mstp_ipc_queue *queue)
     return queue == NULL ? NULL : queue->sync.wakeup_event;
 }
 #endif
+
+int avic_mstp_ipc_queue_get_close_status(avic_mstp_ipc_queue *queue)
+{
+    int status;
+    if (queue == NULL) return -2;
+    lock_queue(queue);
+    status = queue->closed ? queue->close_status : -1;
+    unlock_queue(queue);
+    return status;
+}
