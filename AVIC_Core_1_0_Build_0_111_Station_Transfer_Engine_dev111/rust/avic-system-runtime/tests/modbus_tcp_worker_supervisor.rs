@@ -104,7 +104,7 @@ fn modbus_ip_register_start_stop_is_owned_by_rust_host_control() {
                 "worker_id": worker_id
             },
             "identity": {
-                "driver_id": "modbus-ip",
+                "driver_id": "modbus-tcp",
                 "package_version": "0.1.0",
                 "package_sha256": "a".repeat(64),
                 "ipc_contract_version": "1.0",
@@ -119,7 +119,7 @@ fn modbus_ip_register_start_stop_is_owned_by_rust_host_control() {
         "profiles": [{
             "profile_id": "modbus-tcp-v1",
             "template_worker_id": template_id,
-            "driver_id": "modbus-ip",
+            "driver_id": "modbus-tcp",
             "config_schema_version": 1,
             "config_schema": {
                 "protocol": "string",
@@ -139,7 +139,7 @@ fn modbus_ip_register_start_stop_is_owned_by_rust_host_control() {
         .expect("load digest-pinned trusted Modbus profile");
 
     let descriptor = json!({
-        "profile_id": "modbus-ip-v1",
+        "profile_id": "modbus-tcp-v1",
         "installation_id": "install-modbus-tcp-rust-it",
         "project_id": "project-modbus-tcp-rust-it",
         "station_id": "station-modbus-tcp-rust-it",
@@ -147,7 +147,7 @@ fn modbus_ip_register_start_stop_is_owned_by_rust_host_control() {
         "generation": 1,
         "config_schema_version": 1,
         "config": {
-            "protocol": "modbus-ip",
+            "protocol": "modbus-tcp",
             "host": "127.0.0.1",
             "port": 502,
                 "unit_id": 7,

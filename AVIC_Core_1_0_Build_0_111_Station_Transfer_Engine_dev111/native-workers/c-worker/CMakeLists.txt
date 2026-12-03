@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(avic_modbus_c_workers VERSION 0.2.0 LANGUAGES C)
+include(CTest)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
