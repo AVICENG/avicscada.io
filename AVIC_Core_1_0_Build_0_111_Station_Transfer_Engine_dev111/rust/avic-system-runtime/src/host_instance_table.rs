@@ -851,6 +851,55 @@ fn descriptor_digest(descriptor: &DriverInstanceDescriptor) -> Result<[u8; 32], 
 mod tests {
     use super::*;
     use crate::ipc::WorkerScope;
+
+    #[cfg(unix)]
+    fn test_data_plane_descriptor(
+        worker_id: &str,
+        generation: u64,
+        runtime_generation: u64,
+        session_id: &str,
+    ) -> Value {
+        assert!(runtime_generation > 0);
+        assert!(!session_id.trim().is_empty());
+        serde_json::json!({
+            "endpoint": format!("/run/avic/station/{worker_id}.sock"),
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": worker_id,
+            "generation": generation,
+            "runtime_generation": runtime_generation,
+            "epoch": runtime_generation,
+            "session_id": session_id,
+        })
+    }
+
+    #[cfg(windows)]
+    fn test_data_plane_descriptor(
+        worker_id: &str,
+        generation: u64,
+        runtime_generation: u64,
+        session_id: &str,
+    ) -> Value {
+        assert!(runtime_generation > 0);
+        assert!(!session_id.trim().is_empty());
+        let sid = crate::worker_named_pipe::current_process_sid()
+            .expect("current Runtime process SID");
+        serde_json::json!({
+            "endpoint": format!(r"\\.\pipe\avic-worker-{worker_id}"),
+            "expected_server_pid": std::process::id(),
+            "expected_server_sid": sid,
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": worker_id,
+            "generation": generation,
+            "runtime_generation": runtime_generation,
+            "epoch": runtime_generation,
+            "session_id": session_id,
+        })
+    }
     use crate::lifecycle::WorkerIdentity;
     use crate::{RestartPolicy, WorkerSpec};
     use std::collections::BTreeSet;
@@ -971,16 +1020,12 @@ mod tests {
             .unwrap();
 
         let worker_id = "worker-7";
-        let data_plane = serde_json::json!({
-            "endpoint": "/run/avic/station/worker.sock",
-            "expected_server_pid": std::process::id(),
-            "expected_server_uid": unsafe { libc::geteuid() },
-            "expected_server_gid": unsafe { libc::getegid() },
-            "connect_timeout_ms": 1000,
-            "io_timeout_ms": 2000,
-            "worker_id": worker_id,
-            "generation": 42,
-        });
+        let data_plane = test_data_plane_descriptor(
+            worker_id,
+            42,
+            1,
+            "host-instance-table-worker-7-session",
+        );
         let point_bindings = serde_json::json!([{
             "unit_id": 1,
             "function": 3,
@@ -1042,16 +1087,12 @@ mod tests {
         table
             .insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap())
             .unwrap();
-        let endpoint = serde_json::json!({
-            "endpoint": "/run/avic/station/worker.sock",
-            "expected_server_pid": std::process::id(),
-            "expected_server_uid": unsafe { libc::geteuid() },
-            "expected_server_gid": unsafe { libc::getegid() },
-            "connect_timeout_ms": 1000,
-            "io_timeout_ms": 2000,
-            "worker_id": "worker-7",
-            "generation": 7
-        });
+        let endpoint = test_data_plane_descriptor(
+            "worker-7",
+            7,
+            1,
+            "host-instance-table-manifest-session",
+        );
         let bindings = serde_json::json!([{
             "unit_id": 1, "function": 3, "address": 10, "point_id": "holding.10"
         }]);
@@ -1230,16 +1271,12 @@ mod tests {
                     "project-a",
                     "station-a",
                     "instance-a",
-                    serde_json::json!({
-                        "endpoint": "/run/avic/station/worker-12.sock",
-                        "expected_server_pid": std::process::id(),
-                        "expected_server_uid": unsafe { libc::geteuid() },
-                        "expected_server_gid": unsafe { libc::getegid() },
-                        "connect_timeout_ms": 1000,
-                        "io_timeout_ms": 2000,
-                        "worker_id": worker_id,
-                        "generation": 12,
-                    }),
+                    test_data_plane_descriptor(
+                        worker_id,
+                        12,
+                        1,
+                        "host-instance-table-worker-12-session",
+                    ),
                     serde_json::json!([{
                         "unit_id": 1,
                         "function": 3,

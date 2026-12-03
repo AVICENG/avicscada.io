@@ -3116,15 +3116,16 @@ mod provisioning_fault_injection_tests {
     #[test]
     fn manifest_protocol_must_match_the_trusted_worker_profile_before_side_effects() {
         let (mut table, mut ledger, path) = fixture("protocol-mismatch");
-        let dependencies = deps(Calls {
+        let calls = Arc::new(Mutex::new(Calls {
             wrong_protocol: true,
             ..Calls::default()
-        });
+        }));
+        let dependencies = deps(calls.clone());
         assert_eq!(
             provision(&mut table, &mut ledger, &dependencies),
             Err("driver_instance_protocol_profile_mismatch")
         );
-        let calls = dependencies.0.lock().unwrap();
+        let calls = calls.lock().unwrap();
         assert_eq!(calls.register, 0);
         assert_eq!(calls.create, 0);
         assert_eq!(calls.commit, 0);
@@ -4241,7 +4242,7 @@ mod provisioning_fault_injection_tests {
         let _ = std::fs::remove_file(ledger_path);
     }
 
-    #[path = "../../host_control_staged_start_fault_injection.rs"]
+    #[path = "../host_control_staged_start_fault_injection.rs"]
     mod staged_start_fault_injection;
 
     #[cfg(target_os = "linux")]

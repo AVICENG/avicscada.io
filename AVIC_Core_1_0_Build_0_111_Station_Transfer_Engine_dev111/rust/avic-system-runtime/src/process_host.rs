@@ -1260,7 +1260,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let mut parent = OpenOptions::new()
+        let mut parent = std::fs::OpenOptions::new()
             .create_new(true)
             .read(true)
             .write(true)

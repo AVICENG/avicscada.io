@@ -33,7 +33,7 @@ fn standalone_supervisor_starts_real_child_through_initialize_configure_start() 
     let spec = WorkerSpec {
         id: "test-driver-instance".into(),
         executable,
-        expected_executable_sha256: executable_sha256,
+        expected_executable_sha256: executable_sha256.clone(),
         expected_scope: scope,
         expected_identity: identity,
         args: Vec::<OsString>::new(),

@@ -1021,10 +1021,10 @@ mod windows_trust_io {
         #[test]
         fn accepts_valid_owner_dacl_with_read_only_service_ace() {
             let process_sid = current_process_user_sid().unwrap();
-            let system = well_known_sid(22).unwrap();
-            let admins = well_known_sid(26).unwrap();
-            let users = well_known_sid(27).unwrap();
-            let world = well_known_sid(1).unwrap();
+            let mut system = well_known_sid(22).unwrap();
+            let mut admins = well_known_sid(26).unwrap();
+            let mut users = well_known_sid(27).unwrap();
+            let mut world = well_known_sid(1).unwrap();
             let mut acl_storage = AlignedBuffer::new(1024);
             let acl = acl_storage.as_mut_ptr().cast::<Acl>();
             assert_ne!(unsafe { InitializeAcl(acl, 1024, 2) }, 0);

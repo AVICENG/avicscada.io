@@ -113,15 +113,6 @@ fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_s
         .advance(&mut supervisor, &mut table, &mut ledger, &dependencies)
         .expect("READY timeout must complete rollback");
     let response: Value = serde_json::from_slice(&response).expect("Host Control response");
-    // The owner was held through the full Host rollback. It now applies the
-    // late Prepare, queued WorkerReady and queued Revoke in FIFO order.
-    release_owner
-        .lock()
-        .unwrap()
-        .take()
-        .expect("Prepare timeout must leave the owner barrier held")
-        .send(())
-        .unwrap();
     assert_eq!(response["ok"], false);
     assert_eq!(response["error"]["code"], "driver_instance_ready_timeout");
 
@@ -391,7 +382,7 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
         .register(ledger_key.clone(), 12, descriptor_digest)
         .unwrap();
 
-    let mut runtime = StationRuntime::new(STATION.into(), 12).unwrap();
+    let mut runtime = StationRuntime::new(STATION, 12).unwrap();
     runtime.start().unwrap();
     let service =
         StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
