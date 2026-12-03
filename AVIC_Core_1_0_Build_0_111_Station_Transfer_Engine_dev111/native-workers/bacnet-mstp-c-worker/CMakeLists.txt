@@ -54,7 +54,13 @@ target_include_directories(avic_bacnet_mstp_ipc_queue PUBLIC ${CMAKE_CURRENT_SOU
 target_include_directories(avic_bacnet_mstp_ipc_reader PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 add_executable(avic-bacnet-mstp-c-worker src/main.c)
-target_link_libraries(avic-bacnet-mstp-c-worker PRIVATE avic_bacnet_mstp_config)
+target_link_libraries(avic-bacnet-mstp-c-worker PRIVATE
+  avic_bacnet_mstp_worker_session
+  avic_bacnet_mstp_event_mux
+  avic_bacnet_mstp_ipc_stop
+  avic_bacnet_mstp_ipc_queue
+  avic_bacnet_mstp_ipc_reader
+)
 
 if(MSVC)
   target_compile_options(avic_bacnet_mstp_serial_hal PRIVATE /W4 /WX)
