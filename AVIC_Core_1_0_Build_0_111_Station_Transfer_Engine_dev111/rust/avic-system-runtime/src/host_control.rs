@@ -1037,16 +1037,27 @@ impl StagedStartDriverInstance {
             !self.binding_prepare_attempted
         };
 
+        // C2 is not merely guarded by booleans passed into the table API:
+        // do not invoke either table-clear operation until every external
+        // compensator has positively completed. This prevents a failed
+        // disarm/revoke/STOP/Runtime reap from even attempting to erase the
+        // in-memory evidence needed for quarantine and recovery.
+        let prior_compensation_confirmed =
+            endpoint_cleanup_ok && binding_revoke_ok && os_reap_confirmed && binding_reaped;
         let mut table_cleanup_ok = true;
         if self.active_session_attached {
-            table_cleanup_ok &= table.clear_active_runtime_session(
-                &self.installation_id,
-                &self.project_id,
-                &self.station_id,
-                &self.driver_instance_id,
-                binding_reaped,
-                os_reap_confirmed,
-            ).is_ok();
+            if prior_compensation_confirmed {
+                table_cleanup_ok &= table.clear_active_runtime_session(
+                    &self.installation_id,
+                    &self.project_id,
+                    &self.station_id,
+                    &self.driver_instance_id,
+                    true,
+                    true,
+                ).is_ok();
+            } else {
+                table_cleanup_ok = false;
+            }
         }
         if table.endpoint_descriptor_attached(
             &self.installation_id,
@@ -1054,14 +1065,18 @@ impl StagedStartDriverInstance {
             &self.station_id,
             &self.driver_instance_id,
         ) {
-            table_cleanup_ok &= table.clear_data_plane_provisioning(
-                &self.installation_id,
-                &self.project_id,
-                &self.station_id,
-                &self.driver_instance_id,
-                binding_reaped,
-                os_reap_confirmed,
-            ).is_ok();
+            if prior_compensation_confirmed && table_cleanup_ok {
+                table_cleanup_ok &= table.clear_data_plane_provisioning(
+                    &self.installation_id,
+                    &self.project_id,
+                    &self.station_id,
+                    &self.driver_instance_id,
+                    true,
+                    true,
+                ).is_ok();
+            } else {
+                table_cleanup_ok = false;
+            }
         }
 
         if endpoint_cleanup_ok && binding_revoke_ok && binding_reaped
