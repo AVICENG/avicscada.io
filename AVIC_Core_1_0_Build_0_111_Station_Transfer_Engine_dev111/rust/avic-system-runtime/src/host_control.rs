@@ -6,6 +6,7 @@
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::driver_instance::DriverInstanceDescriptor;
 use crate::host_generation_ledger::HostGenerationLedger;
+use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::host_instance_table::{HostInstanceState, HostInstanceTable};
 use crate::ipc::WorkerScope;
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
@@ -70,6 +71,40 @@ pub trait DataPlaneEndpointManager: Send + Sync {
         prepared: &PreparedWorkerInstance,
         generation: u64,
     ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str>;
+
+    /// Initial arm is permitted only with an opaque Station-issued ACTIVE
+    /// binding carrying a live lease. Implementations must fail closed.
+    fn arm(
+        &self,
+        _worker_id: &str,
+        _binding: &TrustedWorkerIngressBinding,
+    ) -> Result<(), &'static str> {
+        Err("endpoint_arm_not_implemented")
+    }
+
+    /// Close the listener/connection path before Supervisor stop or restart.
+    /// The last identity must be retained so the same epoch cannot be revived.
+    fn disarm(&self, _worker_id: &str) -> Result<(), &'static str> {
+        Err("endpoint_disarm_not_implemented")
+    }
+
+    /// Terminally revoke one exact endpoint session. A later process requires
+    /// rearm_for_new_session with a strictly newer epoch.
+    fn revoke(
+        &self,
+        _worker_id: &str,
+        _identity: &EndpointBindingIdentity,
+    ) -> Result<(), &'static str> {
+        Err("endpoint_revoke_not_implemented")
+    }
+
+    fn rearm_for_new_session(
+        &self,
+        _worker_id: &str,
+        _binding: &TrustedWorkerIngressBinding,
+    ) -> Result<(), &'static str> {
+        Err("endpoint_rearm_not_implemented")
+    }
 
     /// Ownership transfer after durable table attach. This operation must be
     /// infallible (e.g. insertion into an owner-thread map); it must not bind,
