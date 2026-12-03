@@ -132,3 +132,27 @@ Source audit четырёх приоритетных C Workers показал, �
 - Windows UCRT64 job: ещё выполняется; PASS не заявляется до завершения.
 - AVIC Core CI: pending.
 - `src/main.c` остаётся fail-closed: framer и lifecycle state machine ещё не подключены к реальному IPC transport/event multiplexer. Нет Linux poll integration, Windows pipe-reader/overlapped transport, ACK write/flush integration, bounded EOF wait или Rust Supervisor→C Worker end-to-end acceptance. Поэтому этот этап не делает MS/TP worker operational/production-ready и не повышает readiness до завершения интеграции и exact-head cross-platform CI.
+
+
+## DEV444–DEV445 — Worker serial-handle close и event mux foundation
+
+Дата: 2026-12-03
+
+DEV444:
+- Исправлен `avic_mstp_serial_close()`: закрывает унаследованную Worker-копию FD через `close()` на POSIX и HANDLE через `CloseHandle()` на Windows.
+- Rust Supervisor сохраняет собственную копию дескриптора и serial lease до OS process reap.
+- PTY lifecycle test проверяет одновременно: Worker FD 198 уже закрыт, исходный Supervisor-side FD остаётся открытым.
+- Это исправляет прежнее расхождение: старый HAL только обнулял поле serial и фактически не закрывал Worker-дескриптор.
+
+DEV445:
+- Добавлен `mstp_event_mux`: Linux backend ждёт IPC и serial FD одним `poll()`, возвращает раздельные флаги IPC readable/EOF, serial readable/error; timeout ограничивается ближайшим FSM или EOF absolute deadline.
+- Windows backend ждёт IPC wakeup event и serial OVERLAPPED event через `WaitForMultipleObjects`. Владение reader thread, создание/сброс событий и overlapped serial operation остаются за транспортным интегратором.
+- Добавлен PTY + pipe test на одновременную готовность IPC и serial.
+
+**Текущий статус:** модуль ожидания пока не подключён к `main.c` и существующий MS/TP event loop всё ещё сам читает serial через HAL. Windows reader thread / OVERLAPPED setup ещё не реализованы. Нет обработки STOP в основном цикле, приоритета STOP над serial RX в одном тике, ACK write/flush и EOF deadline transport integration. `main.c` остаётся fail-closed. Готовность MS/TP не повышается.
+
+**Exact HEAD:** `a67f4989d6e3ec74727930e1840023cf376a0304`.
+- BACnet MS/TP C Worker CI: queued.
+- Architecture Gate: queued.
+- AVIC Core CI: pending.
+- Ни один из этих прогонов пока не объявляется PASS на этом HEAD.
