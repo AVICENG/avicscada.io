@@ -7,7 +7,12 @@ use crate::driver_instance::DriverInstanceDescriptor;
 use crate::host_generation_ledger::HostGenerationLedger;
 use crate::host_instance_table::HostInstanceTable;
 use crate::worker_registry::WorkerRegistry;
+use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
+use crate::host_instance_table::{HostInstanceState, PreparedWorkerInstance};
+use crate::host_generation_ledger::HostGenerationLedger;
+use crate::ipc::WorkerScope;
 use serde_json::Value;
+
 
 pub const HOST_CONTROL_CONTRACT: &str = "avic.runtime.host";
 pub const HOST_CONTROL_VERSION: u64 = 1;
@@ -15,6 +20,218 @@ pub const HOST_CONTROL_MUTATION_VERSION: u64 = 2;
 pub const MAX_HOST_CONTROL_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_HOST_CONTROL_RESPONSE_BYTES: usize = 64 * 1024;
 pub const MAX_HOST_CONTROL_WORKERS_PER_RESPONSE: usize = 128;
+
+/// Verified point manifest returned only by the trusted Station Artifact resolver.
+/// The client-provided Host Control request never carries point bindings.
+#[derive(Clone, Debug)]
+pub struct ResolvedPointManifest {
+    pub protocol: DriverProtocol,
+    pub source_id: String,
+    pub point_ids: Vec<String>,
+    pub point_bindings: Value,
+}
+
+/// Resolves and verifies the exact immutable Station Artifact before any Host
+/// resource or Runtime lane is mutated.
+pub trait TrustedManifestResolver: Send + Sync {
+    fn resolve(
+        &self,
+        scope: &WorkerScope,
+        profile_id: &str,
+        manifest_id: &str,
+        manifest_sha256: &str,
+    ) -> Result<ResolvedPointManifest, &'static str>;
+}
+
+/// Production admission authority. Implementations must derive evidence from
+/// the trusted WorkerRegistry and current production CI/release evidence;
+/// test-only evidence constructors are not valid implementations.
+pub trait DriverAdmissionAuthority: Send + Sync {
+    fn approve(
+        &self,
+        prepared: &PreparedWorkerInstance,
+        protocol: &DriverProtocol,
+    ) -> Result<DriverAdmissionApproval, &'static str>;
+}
+
+/// A lease owns a bound platform endpoint. Explicit cleanup reports failure;
+/// Drop is only a best-effort last resort and is not the normal commit path.
+pub trait DataPlaneEndpointLease: Send {
+    fn descriptor(&self) -> Value;
+    fn cleanup(self: Box<Self>) -> Result<(), &'static str>;
+}
+
+/// Creates platform-authenticated endpoints and retains committed leases until
+/// the matching Worker is stopped/reaped. Implementations derive Host PID and
+/// OS credentials internally; callers cannot supply peer/server identity.
+pub trait DataPlaneEndpointManager: Send + Sync {
+    fn create_endpoint(
+        &self,
+        prepared: &PreparedWorkerInstance,
+        generation: u64,
+    ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str>;
+
+    /// Ownership transfer after durable table attach. This operation must be
+    /// infallible (e.g. insertion into an owner-thread map); it must not bind,
+    /// allocate, or perform I/O.
+    fn commit(&self, worker_id: &str, lease: Box<dyn DataPlaneEndpointLease>);
+}
+
+/// Narrow adapter over the single Station Runtime owner. No mutable Runtime or
+/// WorkerIngressHub reference is exposed to Host Control.
+pub trait StationRuntimeControlClient: Send + Sync {
+    fn register_worker_lane(
+        &self,
+        approval: DriverAdmissionApproval,
+        source_id: &str,
+        allowed_point_ids: Vec<String>,
+    ) -> Result<(), &'static str>;
+
+    fn unregister_worker_lane(&self, worker_id: &str) -> Result<(), &'static str>;
+}
+
+/// Dependencies are constructed by the Runtime Host owner thread and never
+/// supplied by a Host Control IPC caller.
+pub struct HostControlProvisioningDeps {
+    pub manifest_resolver: Box<dyn TrustedManifestResolver>,
+    pub admission_authority: Box<dyn DriverAdmissionAuthority>,
+    pub endpoint_manager: Box<dyn DataPlaneEndpointManager>,
+    pub runtime_client: Box<dyn StationRuntimeControlClient>,
+}
+
+/// Run the provisioning transaction on the Host owner thread. Resolve and
+/// admission are read-only; endpoint and lane resources are compensated in
+/// reverse order. A failed compensation durably quarantines the instance.
+pub fn provision_driver_instance_transaction(
+    table: &mut HostInstanceTable,
+    ledger: &mut HostGenerationLedger,
+    deps: &HostControlProvisioningDeps,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    manifest_id: &str,
+    manifest_sha256: &str,
+) -> Result<Value, &'static str> {
+    let (prepared, profile_id, generation) = {
+        let record = table
+            .get(installation_id, project_id, station_id, driver_instance_id)
+            .ok_or("driver_instance_not_registered")?;
+        if record.state != HostInstanceState::Prepared {
+            return Err("driver_instance_not_prepared");
+        }
+        if record.data_plane_provisioned {
+            return Err("driver_instance_already_provisioned");
+        }
+        (
+            record.prepared.clone(),
+            record.prepared.profile_id.clone(),
+            record.prepared.artifact_generation,
+        )
+    };
+
+    let resolved = deps
+        .manifest_resolver
+        .resolve(
+            &prepared.spec.expected_scope,
+            &profile_id,
+            manifest_id,
+            manifest_sha256,
+        )
+        .map_err(|_| "driver_instance_manifest_rejected")?;
+    if resolved.source_id.trim().is_empty()
+        || resolved.point_ids.is_empty()
+        || resolved.point_ids.len() > 4_096
+    {
+        return Err("driver_instance_manifest_rejected");
+    }
+
+    let approval = deps
+        .admission_authority
+        .approve(&prepared, &resolved.protocol)
+        .map_err(|_| "driver_instance_admission_rejected")?;
+
+    let lease = deps
+        .endpoint_manager
+        .create_endpoint(&prepared, generation)
+        .map_err(|_| "driver_instance_endpoint_failed")?;
+    let endpoint_descriptor = lease.descriptor();
+
+    if deps
+        .runtime_client
+        .register_worker_lane(
+            approval,
+            &resolved.source_id,
+            resolved.point_ids.clone(),
+        )
+        .is_err()
+    {
+        if lease.cleanup().is_err() {
+            quarantine_after_rollback_failure(
+                table, ledger, installation_id, project_id, station_id, driver_instance_id,
+            )?;
+            return Err("driver_instance_rollback_quarantined");
+        }
+        return Err("driver_instance_runtime_lane_registration_failed");
+    }
+
+    if table
+        .attach_data_plane_provisioning_for_manifest(
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            manifest_sha256,
+            endpoint_descriptor,
+            resolved.point_bindings,
+        )
+        .is_err()
+    {
+        let lane_rollback = deps
+            .runtime_client
+            .unregister_worker_lane(&prepared.spec.id);
+        let endpoint_rollback = lease.cleanup();
+        if lane_rollback.is_err() || endpoint_rollback.is_err() {
+            quarantine_after_rollback_failure(
+                table, ledger, installation_id, project_id, station_id, driver_instance_id,
+            )?;
+            return Err("driver_instance_rollback_quarantined");
+        }
+        return Err("driver_instance_data_plane_attach_failed");
+    }
+
+    deps.endpoint_manager
+        .commit(&prepared.spec.id, lease);
+    Ok(serde_json::json!({
+        "disposition": "provisioned",
+        "worker_id": prepared.spec.id,
+        "manifest_id": manifest_id,
+        "manifest_sha256": manifest_sha256,
+        "artifact_generation": generation,
+        "point_count": resolved.point_ids.len()
+    }))
+}
+
+fn quarantine_after_rollback_failure(
+    table: &mut HostInstanceTable,
+    ledger: &mut HostGenerationLedger,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+) -> Result<(), &'static str> {
+    table
+        .transition_durable(
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            HostInstanceState::Quarantined,
+            ledger,
+        )
+        .map_err(|_| "driver_instance_quarantine_persistence_failed")
+}
+
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostControlOperation {
