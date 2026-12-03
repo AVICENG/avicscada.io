@@ -1,4 +1,4 @@
-# MQTT C Worker — журнал разработки DEV042
+# MQTT C Worker — журнал разработки DEV045
 
 Дата контрольной точки: 2026-12-03  
 Ветка: `work/mqtt-c-worker-dev001`  
@@ -13,8 +13,10 @@
 - DEV040/041 добавили Mosquitto и mosquitto-clients в Linux CI jobs и включили новый harness в path filters обоих push/PR триггеров.
 - DEV042 исправил реальную ошибку компиляции в UDS endpoint validation: сравнение с NUL было записано как multi-character literal `'\\0'` вместо `'\0'`.
 - CI #46, run `47154645245`, SHA `f850a56dd4f5872d8f9857b785d115f5bb2cb549`: ASan/UBSan build FAILED на указанной ошибке `-Werror=multichar`; Linux job ещё устанавливал native dependencies, Windows job ещё устанавливал OpenSSL. Этот run не является PASS.
+- DEV044 удалил повторяющиеся строки path filter и повторную установку Mosquitto из workflow; проверены оба Linux install steps и оба trigger path lists.
 - CI #47, SHA `1d8f01290f377199d3716a66683da7cbe1afd5f2`, отменён новым push.
-- CI #48, run `47156405747`, SHA `196a3c62e7580f92280ed513dd27cb70102dc0ea`: отменён последующим push до старта job.\n- CI #51, run `47156731023`, SHA `a538b199d6d185272ba7ede88eec213dfb62d27b`: PENDING; ожидает освобождения concurrency group после CI #46.
+- CI #48, run `47156405747`, SHA `196a3c62e7580f92280ed513dd27cb70102dc0ea`: отменён последующим push до старта job.
+- CI #51, run `47156731023`, SHA `a538b199d6d185272ba7ede88eec213dfb62d27b`: PENDING; ожидает освобождения concurrency group после CI #46.
 - CI #38, SHA `9a6bec84e88f270b4f678cd099c9b912a2323938`: все три job завершились успешно — Linux build/CTest, Windows MSVC build/CTest и ASan/UBSan. Это подтверждает только предыдущий SHA.
 - CI PASS для DEV042 не заявляется.
 
