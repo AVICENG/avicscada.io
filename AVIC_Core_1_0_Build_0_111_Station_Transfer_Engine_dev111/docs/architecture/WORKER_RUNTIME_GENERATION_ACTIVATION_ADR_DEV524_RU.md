@@ -4,18 +4,20 @@
 
 ## Контекст
 
-AVIC использует два независимых поколения:
+AVIC использует ровно два независимых поколения:
 
 - `artifact_generation` — поколение скомпилированной конфигурации Station / Worker Artifact;
-- `runtime_generation` — монотонное поколение конкретного запуска Worker, назначаемое только Rust `WorkerSupervisor`.
+- `runtime_generation` — поколение конкретного процесса, назначаемое только Rust `WorkerSupervisor`.
 
-Эти значения не взаимозаменяемы. `runtime_generation` создаётся в `WorkerSupervisor::start_with_lease` из Supervisor epoch и счётчика запусков Worker. Он может отличаться от `artifact_generation` уже при первом старте и обязательно меняется при рестарте.
+**Каноническое представление `runtime_generation` в Control Binding — поле `BindingDescriptor.epoch`.** Это не третий счётчик: `epoch` обязан получать точное значение `WorkerGeneration::value()` из Supervisor. `BindingDescriptor.generation` несёт `artifact_generation`. Нельзя независимо инкрементировать ещё один счётчик в Control Registry или Endpoint Manager.
+
+`WorkerGeneration` формируется Supervisor из durable `supervisor_epoch` и монотонного счётчика запусков Worker. Он меняется при каждом новом процессе, включая watchdog restart. Значение `artifact_generation` при таком рестарте может оставаться прежним.
 
 ## Выявленный разрыв текущей интеграции
 
 1. `provision_driver_instance_transaction` передаёт `PreparedWorkerInstance.artifact_generation` в `DataPlaneEndpointManager::create_endpoint`.
-2. Текущий endpoint descriptor содержит поле `generation`, которое C Worker включает в Data Plane frames.
-3. `WorkerIngressHub` и Station Runtime проверяют активную Runtime binding по поколению, выданному Supervisor.
+2. Текущий endpoint descriptor содержит поле `generation`, которое C Worker включает в Data Plane frames; это поле должно означать `artifact_generation`, а не runtime process generation.
+3. `WorkerIngressHub` сверяет `PointValue.generation` с `artifact_generation`; `ControlBindingRegistry` сверяет `epoch` с runtime process generation.
 4. `HostControlOperation::StartDriverInstance` пока вызывает обычный `supervisor.start`, а не staged `start_deferred` → READY → provisioning barrier.
 5. Поэтому нельзя считать текущую выдачу endpoint descriptor завершённой интеграцией: descriptor, сформированный до запуска, не имеет доказанного соответствия фактическому `runtime_generation`.
 
@@ -37,10 +39,11 @@ AVIC использует два независимых поколения:
 
 1. Rust Supervisor запускает Worker через `start_deferred`: только INITIALIZE, затем ожидание аутентифицированного READY.
 2. После READY Host получает:
-   - `runtime_generation` из Supervisor;
+   - `epoch = WorkerGeneration::value()` из Supervisor (это канонический `runtime_generation`);
+   - `artifact_generation` из Prepared Worker / Station Artifact;
    - PID, start token и executable digest из живого OS process handle через `ready_process_identity`.
 3. Host/Station Runtime выполняют authenticated PrepareBinding → WorkerReady → ActivateBinding для точных Worker ID, process identity и runtime generation.
-4. Endpoint manager активирует зарезервированный endpoint с тем же `runtime_generation` и проверенной process identity. Linux использует kernel peer credentials; Windows — kernel PID и TokenUser SID.
+4. Endpoint manager активирует зарезервированный endpoint с полным tuple `worker_id + artifact_generation + epoch + session_id + ProcessIdentity` и проверенной process identity. Linux использует kernel peer credentials; Windows — kernel PID и TokenUser SID.
 5. Host строит финальный configure payload из сохранённых Artifact point bindings и свежего Runtime endpoint descriptor.
 6. Host вызывает `inject_config_before_configure`, затем `resume_startup`.
 7. Supervisor подтверждает CONFIGURED и RUNNING. Только после этого Host durable-переходом фиксирует ACTIVE.
@@ -56,7 +59,7 @@ AVIC использует два независимых поколения:
 ## Обязательные изменения реализации
 
 - Разделить хранение point manifest и финального endpoint descriptor в `HostInstanceTable`.
-- Изменить `DataPlaneEndpointManager`: резервирование endpoint отдельно от активации с `runtime_generation + ProcessIdentity`.
+- Изменить `DataPlaneEndpointManager`: резервирование endpoint отдельно от активации с `artifact_generation + epoch + session_id + ProcessIdentity`.
 - Расширить узкий Station Runtime owner client командами PrepareBinding / WorkerReady / ActivateBinding / RevokeBinding с bounded deadlines.
 - Перевести `StartDriverInstance` с `supervisor.start` на staged startup API.
 - Не допускать CONFIGURE до успешного Runtime binding и endpoint activation.
@@ -65,8 +68,8 @@ AVIC использует два независимых поколения:
 
 ## Acceptance / fault-injection
 
-1. `artifact_generation != runtime_generation`: descriptor и каждый Data Plane frame используют только runtime generation.
-2. Worker restart увеличивает runtime generation; старая сессия и старый endpoint не принимают данные.
+1. `artifact_generation != epoch`: Data Plane descriptor/frame несут artifact generation; Control Binding и endpoint fencing несут Supervisor epoch.
+2. Worker restart увеличивает epoch; старая сессия и старый endpoint не принимают данные.
 3. Подмена PID, start token, executable digest, UID/GID или SID отклоняется.
 4. Runtime binding timeout до CONFIGURE не запускает протокольный опрос.
 5. Endpoint activation failure не позволяет вызвать `resume_startup`.
@@ -76,7 +79,7 @@ AVIC использует два независимых поколения:
 
 ## Текущая реализация и ограничения
 
-- Supervisor API `start_deferred`, `ready_process_identity`, `inject_config_before_configure` и `resume_startup` уже существуют.
+- Supervisor API `start_deferred`, `ready_process_identity`, `inject_config_before_configure` и `resume_startup` уже существуют. `WorkerGeneration::value()` является источником `BindingDescriptor.epoch`; отдельный runtime counter запрещён.
 - Host Control staged startup и authenticated Runtime binding handshake ещё не подключены к `StartDriverInstance`.
 - Fault-injection тесты provisioning transaction добавлены, но их выполнение на точном HEAD пока не подтверждено CI.
 - Этот ADR не объявляет UDS / Named Pipe production-ready и не повышает readiness драйверов.
