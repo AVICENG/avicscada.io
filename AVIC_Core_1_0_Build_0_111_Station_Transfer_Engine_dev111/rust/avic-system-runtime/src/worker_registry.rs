@@ -89,6 +89,21 @@ impl PreparedWorkerInstance {
         descriptor: serde_json::Value,
         point_bindings: serde_json::Value,
     ) -> io::Result<Vec<String>> {
+        let config = self
+            .spec
+            .initial_config
+            .as_ref()
+            .and_then(serde_json::Value::as_object)
+            .ok_or_else(|| invalid("prepared Worker config must be an object"))?;
+        let protocol = config
+            .get("protocol")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| invalid("prepared Worker protocol is missing"))?;
+        let is_modbus_tcp = protocol == "modbus-tcp";
+        let is_bacnet_ip = protocol == "bacnet-ip";
+        if !is_modbus_tcp && !is_bacnet_ip {
+            return Err(invalid("Data Plane point manifest is unsupported for this protocol"));
+        }
         let bindings = point_bindings
             .as_array()
             .filter(|items| !items.is_empty() && items.len() <= 4096)
@@ -99,40 +114,20 @@ impl PreparedWorkerInstance {
             let object = binding
                 .as_object()
                 .ok_or_else(|| invalid("Data Plane point binding must be an object"))?;
-            let allowed = [
-                "object_type",
-                "object_instance",
-                "property_id",
-                "array_index",
-                "point_id",
-            ];
+            let allowed: &[&str] = if is_modbus_tcp {
+                &["unit_id", "function", "address", "point_id"]
+            } else {
+                &[
+                    "object_type",
+                    "object_instance",
+                    "property_id",
+                    "array_index",
+                    "point_id",
+                ]
+            };
             if object.is_empty() || object.keys().any(|key| !allowed.contains(&key.as_str())) {
                 return Err(invalid("Data Plane point binding has unknown fields"));
             }
-            let object_type = object
-                .get("object_type")
-                .and_then(serde_json::Value::as_u64)
-                .filter(|value| *value <= u32::MAX as u64)
-                .ok_or_else(|| invalid("Data Plane point binding object_type is invalid"))?;
-            let object_instance = object
-                .get("object_instance")
-                .and_then(serde_json::Value::as_u64)
-                .filter(|value| *value <= u32::MAX as u64)
-                .ok_or_else(|| invalid("Data Plane point binding object_instance is invalid"))?;
-            let property_id = object
-                .get("property_id")
-                .and_then(serde_json::Value::as_u64)
-                .filter(|value| *value <= u32::MAX as u64)
-                .ok_or_else(|| invalid("Data Plane point binding property_id is invalid"))?;
-            let array_index = object
-                .get("array_index")
-                .map(|value| {
-                    value
-                        .as_u64()
-                        .filter(|number| *number <= u32::MAX as u64)
-                        .ok_or_else(|| invalid("Data Plane point binding array_index is invalid"))
-                })
-                .transpose()?;
             let point_id = object
                 .get("point_id")
                 .and_then(serde_json::Value::as_str)
@@ -142,24 +137,57 @@ impl PreparedWorkerInstance {
                         && !value.chars().any(char::is_control)
                 })
                 .ok_or_else(|| invalid("Data Plane point binding point_id is invalid"))?;
-            let tuple = (
-                object_type,
-                object_instance,
-                property_id,
-                array_index.unwrap_or(u32::MAX as u64),
-            );
+            let tuple = if is_modbus_tcp {
+                let unit_id = object
+                    .get("unit_id")
+                    .and_then(serde_json::Value::as_u64)
+                    .filter(|value| *value <= 247)
+                    .ok_or_else(|| invalid("Modbus point binding unit_id is invalid"))?;
+                let function = object
+                    .get("function")
+                    .and_then(serde_json::Value::as_u64)
+                    .filter(|value| (1..=4).contains(value))
+                    .ok_or_else(|| invalid("Modbus point binding function is invalid"))?;
+                let address = object
+                    .get("address")
+                    .and_then(serde_json::Value::as_u64)
+                    .filter(|value| *value <= 65535)
+                    .ok_or_else(|| invalid("Modbus point binding address is invalid"))?;
+                (unit_id, function, address, 0)
+            } else {
+                let object_type = object
+                    .get("object_type")
+                    .and_then(serde_json::Value::as_u64)
+                    .filter(|value| *value <= u32::MAX as u64)
+                    .ok_or_else(|| invalid("Data Plane point binding object_type is invalid"))?;
+                let object_instance = object
+                    .get("object_instance")
+                    .and_then(serde_json::Value::as_u64)
+                    .filter(|value| *value <= u32::MAX as u64)
+                    .ok_or_else(|| invalid("Data Plane point binding object_instance is invalid"))?;
+                let property_id = object
+                    .get("property_id")
+                    .and_then(serde_json::Value::as_u64)
+                    .filter(|value| *value <= u32::MAX as u64)
+                    .ok_or_else(|| invalid("Data Plane point binding property_id is invalid"))?;
+                let array_index = object
+                    .get("array_index")
+                    .map(|value| {
+                        value
+                            .as_u64()
+                            .filter(|number| *number <= u32::MAX as u64)
+                            .ok_or_else(|| invalid("Data Plane point binding array_index is invalid"))
+                    })
+                    .transpose()?
+                    .unwrap_or(u32::MAX as u64);
+                (object_type, object_instance, property_id, array_index)
+            };
             if !tuples.insert(tuple) || !point_ids.insert(point_id.to_owned()) {
                 return Err(invalid(
                     "Data Plane point bindings must have unique tuples and point IDs",
                 ));
             }
         }
-        let config = self
-            .spec
-            .initial_config
-            .as_ref()
-            .and_then(serde_json::Value::as_object)
-            .ok_or_else(|| invalid("prepared Worker config must be an object"))?;
         if config.contains_key("point_bindings") {
             return Err(permission("Data Plane point manifest is already attached"));
         }
@@ -1119,9 +1147,11 @@ mod registry_load_tests {
     #[cfg(unix)]
     fn fixture_with_profiles() -> (PathBuf, String, PathBuf) {
         let (directory, _, config_path) = fixture(serde_json::json!({
-            "endpoint": "127.0.0.1:502",
-            "baud_rate": 19200,
-            "parity": "even"
+            "protocol": "modbus-tcp",
+            "host": "127.0.0.1",
+            "port": 502,
+            "unit_id": 1,
+            "timeout": 2.0
         }));
         let mut document: serde_json::Value =
             serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
@@ -1132,9 +1162,11 @@ mod registry_load_tests {
             "driver_id": "modbus-tcp",
             "config_schema_version": 1,
             "config_schema": {
-                "endpoint": "string",
-                "baud_rate": "unsigned_integer",
-                "parity": "string"
+                "protocol": "string",
+                "host": "string",
+                "port": "unsigned_integer",
+                "unit_id": "unsigned_integer",
+                "timeout": "number"
             }
         }]);
         let bytes = serde_json::to_vec(&document).unwrap();
@@ -1160,9 +1192,11 @@ mod registry_load_tests {
             "generation": 2,
             "config_schema_version": 1,
             "config": {
-                "endpoint": "127.0.0.1:502",
-                "baud_rate": 19200,
-                "parity": "even"
+                "protocol": "modbus-tcp",
+                "host": "127.0.0.1",
+                "port": 502,
+                "unit_id": 1,
+                "timeout": 2.0
             }
         }))
         .unwrap();
@@ -1229,9 +1263,11 @@ mod registry_load_tests {
             "generation": 44,
             "config_schema_version": 1,
             "config": {
-                "endpoint": "10.10.10.2:502",
-                "baud_rate": 19200,
-                "parity": "even"
+                "protocol": "modbus-tcp",
+                "host": "10.10.10.2",
+                "port": 502,
+                "unit_id": 1,
+                "timeout": 2.0
             }
         }))
         .unwrap();
@@ -1259,8 +1295,8 @@ mod registry_load_tests {
         assert_eq!(prepared.spec.expected_scope.worker_id, prepared.spec.id);
         assert_eq!(prepared.spec.expected_identity.worker_id, prepared.spec.id);
         assert_eq!(
-            prepared.spec.initial_config.as_ref().unwrap()["endpoint"],
-            "10.10.10.2:502"
+            prepared.spec.initial_config.as_ref().unwrap()["host"],
+            "10.10.10.2"
         );
         let data_plane_descriptor = serde_json::json!({
             "endpoint": "/run/avic/station/worker.sock",
@@ -1319,9 +1355,9 @@ mod registry_load_tests {
             "generation": 12,
         });
         let point_manifest = serde_json::json!([{
-            "object_type": 0,
-            "object_instance": 1234,
-            "property_id": 85,
+            "unit_id": 1,
+            "function": 3,
+            "address": 100,
             "point_id": "ahu.supply_temp"
         }]);
         let runtime_allowlist = provisioned
@@ -1335,8 +1371,8 @@ mod registry_load_tests {
 
         let mut duplicate_tuple = registry.prepare_instance(&descriptor).unwrap();
         let duplicate_manifest = serde_json::json!([
-            {"object_type":0,"object_instance":1234,"property_id":85,"point_id":"ahu.supply_temp"},
-            {"object_type":0,"object_instance":1234,"property_id":85,"point_id":"ahu.return_temp","array_index":4294967295u64}
+            {"unit_id":1,"function":3,"address":100,"point_id":"ahu.supply_temp"},
+            {"unit_id":1,"function":3,"address":100,"point_id":"ahu.return_temp"}
         ]);
         let duplicate_descriptor = serde_json::json!({
             "endpoint": "/run/avic/station/worker.sock",
@@ -1383,9 +1419,11 @@ mod registry_load_tests {
             "generation": 1,
             "config_schema_version": 1,
             "config": {
-                "endpoint": "127.0.0.1:502",
-                "baud_rate": 19200,
-                "parity": "even"
+                "protocol": "modbus-tcp",
+                "host": "127.0.0.1",
+                "port": 502,
+                "unit_id": 1,
+                "timeout": 2.0
             }
         }))
         .unwrap();
@@ -1522,9 +1560,11 @@ mod registry_load_tests {
             "generation": 2,
             "config_schema_version": 1,
             "config": {
-                "endpoint": "127.0.0.1:502",
-                "baud_rate": 19200,
-                "parity": "even"
+                "protocol": "modbus-tcp",
+                "host": "127.0.0.1",
+                "port": 502,
+                "unit_id": 1,
+                "timeout": 2.0
             }
         });
         let descriptor = DriverInstanceDescriptor::parse(&value).unwrap();
