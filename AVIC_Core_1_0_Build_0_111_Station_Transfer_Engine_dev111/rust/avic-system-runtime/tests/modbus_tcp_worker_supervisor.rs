@@ -39,7 +39,7 @@ fn permissions(path: &Path, mode: u32) {
 }
 
 #[test]
-fn modbus_tcp_register_start_stop_is_owned_by_rust_host_control() {
+fn modbus_tcp_activation_is_blocked_until_runtime_data_plane_is_provisioned() {
     let Some(executable) = std::env::var_os("AVIC_MODBUS_TCP_C_WORKER_PATH") else {
         eprintln!("skipped: AVIC_MODBUS_TCP_C_WORKER_PATH is not set (Modbus CI sets it)");
         return;
@@ -190,14 +190,14 @@ fn modbus_tcp_register_start_stop_is_owned_by_rust_host_control() {
         HostInstanceState::Prepared
     );
 
-    let started: Value = serde_json::from_slice(
+    let start_response: Value = serde_json::from_slice(
         &host_request(
             "start_driver_instance",
             json!({
-                "installation_id": "install-modbus-rust-it",
-                "project_id": "project-modbus-rust-it",
-                "station_id": "station-modbus-rust-it",
-                "driver_instance_id": "driver-modbus-rust-it"
+                "installation_id": "install-modbus-tcp-rust-it",
+                "project_id": "project-modbus-tcp-rust-it",
+                "station_id": "station-modbus-tcp-rust-it",
+                "driver_instance_id": "driver-modbus-tcp-rust-it"
             }),
             "modbus-tcp-start-001",
         )
@@ -209,53 +209,32 @@ fn modbus_tcp_register_start_stop_is_owned_by_rust_host_control() {
         ),
     )
     .unwrap();
-    assert_eq!(started["ok"], true, "start response: {started}");
-    assert_eq!(started["result"]["state"], "running");
-    assert_eq!(
-        table
-            .get(
-                "install-modbus-rust-it",
-                "project-modbus-rust-it",
-                "station-modbus-rust-it",
-                "driver-modbus-rust-it"
-            )
-            .unwrap()
-            .state,
-        HostInstanceState::Active
-    );
 
-    let stopped: Value = serde_json::from_slice(
-        &host_request(
-            "stop_driver_instance",
-            json!({
-                "installation_id": "install-modbus-rust-it",
-                "project_id": "project-modbus-rust-it",
-                "station_id": "station-modbus-rust-it",
-                "driver_instance_id": "driver-modbus-rust-it"
-            }),
-            "modbus-tcp-stop-001",
-        )
-        .dispatch_with_instance_state(
-            &mut supervisor,
-            &registry,
-            &mut table,
-            Some(&mut ledger),
-        ),
-    )
-    .unwrap();
-    assert_eq!(stopped["ok"], true, "stop response: {stopped}");
-    assert_eq!(stopped["result"]["state"], "stopped");
+    // Modbus TCP C Worker has not yet implemented the authenticated Station
+    // Runtime Data Plane publisher. Production Host must therefore reject
+    // activation instead of starting a worker that cannot publish points.
+    assert_eq!(start_response["ok"], false, "start response: {start_response}");
+    assert_eq!(
+        start_response["error"]["code"],
+        "driver_instance_data_plane_not_provisioned"
+    );
+    assert_eq!(
+        supervisor.worker_count(),
+        0,
+        "fail-closed Data Plane gate must not spawn the Modbus Worker"
+    );
     assert_eq!(
         table
             .get(
-                "install-modbus-rust-it",
-                "project-modbus-rust-it",
-                "station-modbus-rust-it",
-                "driver-modbus-rust-it"
+                "install-modbus-tcp-rust-it",
+                "project-modbus-tcp-rust-it",
+                "station-modbus-tcp-rust-it",
+                "driver-modbus-tcp-rust-it"
             )
             .unwrap()
             .state,
-        HostInstanceState::Stopped
+        HostInstanceState::Prepared,
+        "rejected activation must preserve Prepared state"
     );
 
     drop(supervisor);

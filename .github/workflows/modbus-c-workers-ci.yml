@@ -121,5 +121,5 @@ jobs:
       - name: Install stable Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run Modbus TCP C Worker through Rust Supervisor Host Control
+      - name: Verify Modbus TCP activation fails closed without Runtime Data Plane provisioning
         run: cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test modbus_tcp_worker_supervisor -- --nocapture
