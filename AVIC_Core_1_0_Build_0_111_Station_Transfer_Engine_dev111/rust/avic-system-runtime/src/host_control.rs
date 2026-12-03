@@ -3613,12 +3613,12 @@ mod provisioning_fault_injection_tests {
     struct TracingEndpointManager {
         inner: Arc<dyn DataPlaneEndpointManager>,
         trace: RuntimeRollbackTrace,
-        fail_after_partial_bind: std::sync::atomic::AtomicBool,
-        fail_disarm: std::sync::atomic::AtomicBool,
-        create_calls: std::sync::atomic::AtomicUsize,
-        disarm_calls: std::sync::atomic::AtomicUsize,
+        fail_after_partial_bind: Arc<std::sync::atomic::AtomicBool>,
+        fail_disarm: Arc<std::sync::atomic::AtomicBool>,
+        create_calls: Arc<std::sync::atomic::AtomicUsize>,
+        disarm_calls: Arc<std::sync::atomic::AtomicUsize>,
         cleanup_calls: Arc<std::sync::atomic::AtomicUsize>,
-        held_partial_lease: Mutex<Option<Box<dyn DataPlaneEndpointLease>>>,
+        held_partial_lease: Arc<Mutex<Option<Box<dyn DataPlaneEndpointLease>>>>,
     }
 
     #[cfg(target_os = "linux")]
@@ -3627,12 +3627,12 @@ mod provisioning_fault_injection_tests {
             Self {
                 inner,
                 trace,
-                fail_after_partial_bind: std::sync::atomic::AtomicBool::new(false),
-                fail_disarm: std::sync::atomic::AtomicBool::new(false),
-                create_calls: std::sync::atomic::AtomicUsize::new(0),
-                disarm_calls: std::sync::atomic::AtomicUsize::new(0),
+                fail_after_partial_bind: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                fail_disarm: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                create_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                disarm_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
                 cleanup_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-                held_partial_lease: Mutex::new(None),
+                held_partial_lease: Arc::new(Mutex::new(None)),
             }
         }
     }
