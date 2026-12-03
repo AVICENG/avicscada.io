@@ -18,38 +18,10 @@ static int supported_baud(uint32_t baud)
     }
 }
 
-static int valid_serial_path(const char *path)
-{
-    size_t length = 0u;
-    if (!path || path[0] == '\0') {
-        return 0;
-    }
-    while (path[length] != '\0') {
-        unsigned char ch = (unsigned char)path[length];
-        if (ch < 0x20u || ch == 0x7fu) {
-            return 0;
-        }
-        ++length;
-        if (length >= AVIC_MSTP_SERIAL_PATH_CAPACITY) {
-            return 0;
-        }
-    }
-    return length > 0u;
-}
-
 avic_mstp_config_status avic_mstp_config_validate(const avic_mstp_config *config)
 {
     if (!config) {
         return AVIC_MSTP_CONFIG_NULL;
-    }
-    if (config->serial_port[0] == '\0') {
-        return AVIC_MSTP_CONFIG_EMPTY_SERIAL_PATH;
-    }
-    if (memchr(config->serial_port, '\0', sizeof(config->serial_port)) == NULL) {
-        return AVIC_MSTP_CONFIG_SERIAL_PATH_TOO_LONG;
-    }
-    if (!valid_serial_path(config->serial_port)) {
-        return AVIC_MSTP_CONFIG_SERIAL_PATH_INVALID;
     }
     if (!supported_baud(config->baud_rate)) {
         return AVIC_MSTP_CONFIG_UNSUPPORTED_BAUD;
@@ -101,9 +73,6 @@ const char *avic_mstp_config_status_string(avic_mstp_config_status status)
     switch (status) {
     case AVIC_MSTP_CONFIG_OK: return "ok";
     case AVIC_MSTP_CONFIG_NULL: return "null_config";
-    case AVIC_MSTP_CONFIG_EMPTY_SERIAL_PATH: return "empty_serial_path";
-    case AVIC_MSTP_CONFIG_SERIAL_PATH_TOO_LONG: return "serial_path_too_long";
-    case AVIC_MSTP_CONFIG_SERIAL_PATH_INVALID: return "serial_path_invalid";
     case AVIC_MSTP_CONFIG_UNSUPPORTED_BAUD: return "unsupported_baud";
     case AVIC_MSTP_CONFIG_INVALID_STATION_MAC: return "invalid_station_mac";
     case AVIC_MSTP_CONFIG_INVALID_NODE_ROLE: return "invalid_node_role";
