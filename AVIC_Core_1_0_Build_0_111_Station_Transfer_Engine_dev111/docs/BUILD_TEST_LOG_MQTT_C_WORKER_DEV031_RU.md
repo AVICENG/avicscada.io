@@ -1,4 +1,4 @@
-# MQTT C Worker — журнал разработки DEV048
+# MQTT C Worker — журнал разработки DEV049
 
 Дата контрольной точки: 2026-12-03  
 Ветка: `work/mqtt-c-worker-dev001`  
@@ -12,7 +12,7 @@
 - DEV039 зарегистрировал broker integration test в CTest только на Linux.
 - DEV040/041 добавили Mosquitto и mosquitto-clients в Linux CI jobs и включили новый harness в path filters обоих push/PR триггеров.
 - DEV042 исправил реальную ошибку компиляции в UDS endpoint validation: сравнение с NUL было записано как multi-character literal `'\\0'` вместо `'\0'`.
-- CI #46, run `47154645245`, SHA `f850a56dd4f5872d8f9857b785d115f5bb2cb549`: ASan/UBSan build FAILED на указанной ошибке `-Werror=multichar`; Linux dependencies уже установлены, Linux build выполняется; Windows job остаётся на установке OpenSSL через vcpkg. Этот run не является PASS.
+- CI #46, run `47154645245`, SHA `f850a56dd4f5872d8f9857b785d115f5bb2cb549`: ASan/UBSan build FAILED на указанной ошибке `-Werror=multichar`; Linux dependencies установлены, но Linux build завершился FAILED на тех же двух multi-character literals; Windows OpenSSL dependency installation завершилась, Windows configure выполняется; ASan/UBSan также FAILED на старом SHA. Этот run не является PASS.
 - DEV044 удалил повторяющиеся строки path filter и повторную установку Mosquitto из workflow; проверены оба Linux install steps и оба trigger path lists.
 - CI #47, SHA `1d8f01290f377199d3716a66683da7cbe1afd5f2`, отменён новым push.
 - CI #48, run `47156405747`, SHA `196a3c62e7580f92280ed513dd27cb70102dc0ea`: отменён последующим push до старта job.
@@ -73,7 +73,7 @@
 
 ## Последняя проверка выполнения CI
 
-На повторной проверке CI #46 Linux dependency step завершился успешно и Linux build начал выполняться; Windows всё ещё выполняет `vcpkg install openssl:x64-windows`. ASan/UBSan на старом SHA завершился ошибкой компиляции из-за двух символов обратного слеша в C NUL literal. В текущем source branch в этих двух местах находится корректный `\\0` C escape; этот исправленный source ещё не принят CI. CI #51 остаётся pending, поэтому результат broker integration test пока отсутствует.
+На повторной проверке CI #46 Linux dependency step завершился успешно, но Linux build FAILED при компиляции `mqtt_telemetry_publisher.c` из-за двух символов обратного слеша в C NUL literal; CTest не запускался. Windows OpenSSL dependency installation завершилась, Windows configure выполняется. ASan/UBSan также FAILED на той же старой версии source. В текущем source branch в этих двух местах находится корректный `\\0` C escape; этот исправленный source ещё не принят CI. CI #51 остаётся pending, поэтому результат broker integration test пока отсутствует.
 
 ## Следующие обязательные шаги
 
