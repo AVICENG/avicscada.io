@@ -52,6 +52,7 @@ pub mod worker_stop;
 #[cfg(target_os = "linux")]
 pub mod worker_uds;
 use crate::control_sync::ProcessIdentity;
+use crate::serial_lease::SerialLease;
 use crate::worker_stop::{validate_stop_ack, StopAckExpectation};
 use epoch::SupervisorEpochLock;
 use ipc::{IpcEnvelope, WorkerScope};
@@ -239,6 +240,7 @@ pub enum SupervisorError {
     DuplicateWorker(String),
     UnknownWorker(String),
     Spawn(io::Error),
+    SerialLease(io::Error),
     Wait(io::Error),
     Stop(io::Error),
     Ipc(String),
@@ -259,6 +261,7 @@ impl std::fmt::Display for SupervisorError {
             Self::DuplicateWorker(id) => write!(f, "worker already registered: {id}"),
             Self::UnknownWorker(id) => write!(f, "worker is not registered: {id}"),
             Self::Spawn(e) => write!(f, "worker spawn failed: {e}"),
+            Self::SerialLease(e) => write!(f, "worker serial lease acquisition failed: {e}"),
             Self::Wait(e) => write!(f, "worker wait failed: {e}"),
             Self::Stop(e) => write!(f, "worker stop failed: {e}"),
             Self::Ipc(detail) => write!(f, "worker IPC failed: {detail}"),
@@ -348,6 +351,8 @@ enum StartupPhase {
 
 struct ManagedWorker {
     spec: WorkerSpec,
+    /// Retained through STOP/reap; failures and quarantine never release the port.
+    serial_lease: Option<SerialLease>,
     child: WorkerProcess,
     containment: Option<Arc<ProcessContainment>>,
     restart_count: u32,
@@ -387,12 +392,14 @@ impl ManagedWorker {
     fn spawn(
         spec: WorkerSpec,
         initial_generation: WorkerGeneration,
+        serial_lease: &mut Option<SerialLease>,
     ) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
         let startup_enabled = spec.initial_config.is_some();
-        let io = spawn_child_io(&spec)?;
+        let io = spawn_child_io(&spec, serial_lease.as_ref())?;
         let mut worker = Self {
             spec,
+            serial_lease: serial_lease.take(),
             child: io.child,
             containment: Some(io.containment),
             restart_count: 0,
@@ -957,6 +964,9 @@ impl ManagedWorker {
         self.close_io_threads()?;
         self.stopped = true;
         self.transition_to(WorkerLifecycleState::Stopped)?;
+        // The child is confirmed reaped and all pipe threads are joined above.
+        // Only now may the exclusive serial lease be released.
+        self.serial_lease.take();
         Ok(())
     }
 
@@ -1067,7 +1077,7 @@ impl ManagedWorker {
         };
         self.restart_count += 1;
 
-        match spawn_child_io(&self.spec) {
+        match spawn_child_io(&self.spec, self.serial_lease.as_ref()) {
             Ok(io) => {
                 self.child = io.child;
                 self.containment = Some(io.containment);
@@ -1222,11 +1232,21 @@ fn utc_rfc3339_now() -> String {
 /// Spawn a worker and immediately service both output pipes. stdout is parsed
 /// as framed IPC and delivered through a bounded queue; stderr is drained so
 /// diagnostics can never deadlock the protocol stream.
-fn spawn_child_io(spec: &WorkerSpec) -> Result<SpawnedWorkerIo, SupervisorError> {
+fn spawn_child_io(
+    spec: &WorkerSpec,
+    serial_lease: Option<&SerialLease>,
+) -> Result<SpawnedWorkerIo, SupervisorError> {
     let verified = VerifiedExecutable::verify(&spec.executable, &spec.expected_executable_sha256)
         .map_err(|_| SupervisorError::InvalidExecutable)?;
-    let (mut child, containment) =
-        WorkerProcess::spawn(verified.path(), &spec.args).map_err(SupervisorError::Spawn)?;
+    let spawned = match serial_lease {
+        Some(lease) => WorkerProcess::spawn_with_serial_handle(
+            verified.path(),
+            &spec.args,
+            lease.worker_handle(),
+        ),
+        None => WorkerProcess::spawn(verified.path(), &spec.args),
+    };
+    let (mut child, containment) = spawned.map_err(SupervisorError::Spawn)?;
     let containment = Arc::new(containment);
     let mut stdin = match child.take_stdin() {
         Some(pipe) => pipe,
@@ -1560,6 +1580,9 @@ pub struct WatchdogEvent {
 /// Owns isolated child processes. It never interprets protocol payloads.
 pub struct WorkerSupervisor {
     workers: BTreeMap<String, ManagedWorker>,
+    // If spawn setup cannot prove a clean child reap, retain the lease rather
+    // than allowing another process to seize the serial endpoint.
+    quarantined_serial_leases: Vec<SerialLease>,
     supervisor_epoch: u32,
     _epoch_lock: Option<SupervisorEpochLock>,
 }
@@ -1571,6 +1594,7 @@ impl WorkerSupervisor {
     pub fn new() -> Self {
         Self {
             workers: BTreeMap::new(),
+            quarantined_serial_leases: Vec::new(),
             supervisor_epoch: 0,
             _epoch_lock: None,
         }
@@ -1585,6 +1609,7 @@ impl WorkerSupervisor {
         let supervisor_epoch = lock.epoch();
         Ok(Self {
             workers: BTreeMap::new(),
+            quarantined_serial_leases: Vec::new(),
             supervisor_epoch,
             _epoch_lock: Some(lock),
         })
@@ -1595,6 +1620,30 @@ impl WorkerSupervisor {
     }
 
     pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
+        self.start_with_lease(spec, None)
+    }
+
+    /// Start a serial Worker with an exclusive Supervisor-owned endpoint lease.
+    /// Unix maps the existing FD as AVIC_WORKER_SERIAL_FD; Windows duplicates
+    /// the existing COM HANDLE into the exact process inheritance allowlist.
+    /// ManagedWorker retains the lease through restart/quarantine and releases
+    /// it only after successful STOP/reap and I/O thread cleanup.
+    pub fn start_with_serial_endpoint(
+        &mut self,
+        spec: WorkerSpec,
+        endpoint: &str,
+    ) -> Result<WorkerStatus, SupervisorError> {
+        validate_spec(&spec)?;
+        let lease =
+            SerialLease::acquire(&spec.id, endpoint).map_err(SupervisorError::SerialLease)?;
+        self.start_with_lease(spec, Some(lease))
+    }
+
+    fn start_with_lease(
+        &mut self,
+        spec: WorkerSpec,
+        serial_lease: Option<SerialLease>,
+    ) -> Result<WorkerStatus, SupervisorError> {
         validate_spec(&spec)?;
         let id = spec.id.clone();
         let previous_generation = match self.workers.get(&id) {
@@ -1618,7 +1667,18 @@ impl WorkerSupervisor {
                 .ok_or_else(|| {
                     SupervisorError::Ipc("invalid initial worker generation".to_owned())
                 })?;
-        let worker = ManagedWorker::spawn(spec, initial_generation)?;
+        let worker = match ManagedWorker::spawn(spec, initial_generation, &mut serial_lease) {
+            Ok(worker) => worker,
+            Err(error) => {
+                // Spawn/pipe setup did not produce a ManagedWorker record. Keep
+                // the endpoint fenced conservatively; do not drop the lease on
+                // an error path that may have involved a partially created child.
+                if let Some(lease) = serial_lease.take() {
+                    self.quarantined_serial_leases.push(lease);
+                }
+                return Err(error);
+            }
+        };
         if previous_generation > 0 {
             // Replace the prior record only after the new process has spawned
             // successfully; a failed spawn leaves the final STOPPED status queryable.
@@ -1628,8 +1688,17 @@ impl WorkerSupervisor {
         self.workers.insert(id.clone(), worker);
         if startup_enabled {
             if let Err(error) = self.advance_worker_startup(&id) {
-                if let Some(mut worker) = self.workers.remove(&id) {
-                    let _ = worker.stop();
+                let cleanup = self
+                    .workers
+                    .get_mut(&id)
+                    .map(ManagedWorker::stop)
+                    .unwrap_or_else(|| Err(SupervisorError::UnknownWorker(id.clone())));
+                if cleanup.is_ok() {
+                    self.workers.remove(&id);
+                } else if let Some(worker) = self.workers.get_mut(&id) {
+                    // Retain the ManagedWorker (and its serial lease) if cleanup
+                    // failed; quarantine must never turn a failed STOP into release.
+                    let _ = worker.quarantine();
                 }
                 return Err(error);
             }
@@ -2011,6 +2080,9 @@ impl WorkerSupervisor {
         worker.containment.take();
         worker.stopped = true;
         worker.transition_to(WorkerLifecycleState::Stopped)?;
+        // STOP v1 ACK alone is not enough: release only after EOF, bounded
+        // process reap, and successful I/O thread joins above.
+        worker.serial_lease.take();
         Ok(status_from(
             id,
             WorkerState::Stopped,
@@ -2605,7 +2677,27 @@ impl Default for WorkerSupervisor {
 impl Drop for WorkerSupervisor {
     fn drop(&mut self) {
         for worker in self.workers.values_mut() {
-            let _ = worker.stop();
+            // Quarantined workers have already crossed the STOP fence; retry
+            // containment/reap rather than letting the stopped flag bypass it.
+            let cleanup = if worker.lifecycle_state == WorkerLifecycleState::Quarantined {
+                worker.quarantine()
+            } else {
+                worker.stop()
+            };
+            if cleanup.is_ok() {
+                // Both paths have confirmed process exit and joined I/O.
+                worker.serial_lease.take();
+            } else if let Some(lease) = worker.serial_lease.take() {
+                // A failed final cleanup must not release the port while the
+                // process state is uncertain. Leak the OS handle until this
+                // Supervisor process exits; never hand it to another Worker.
+                std::mem::forget(lease);
+            }
+        }
+        // Spawn failures without a ManagedWorker record are also fail-closed:
+        // no owner remains that could prove a safe release.
+        for lease in self.quarantined_serial_leases.drain(..) {
+            std::mem::forget(lease);
         }
     }
 }
