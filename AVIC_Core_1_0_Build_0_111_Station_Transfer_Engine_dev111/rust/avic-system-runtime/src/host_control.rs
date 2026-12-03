@@ -305,6 +305,14 @@ pub trait StationRuntimeControlClient: Send + Sync {
     fn activate_binding(&self, session_id: &str) -> Result<TrustedWorkerIngressBinding, &'static str>;
     fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str>;
 
+    /// Read the Station Runtime owner's monotonic clock used for lease deadlines.
+    /// Host-local Instant origins are not interchangeable with this clock.
+    fn monotonic_now_ms(&self) -> Result<u64, &'static str>;
+
+    /// Confirm Supervisor's completed OS process-tree reap against the exact
+    /// ProcessIdentity previously accepted by WorkerReady.
+    fn confirm_process_reaped(&self, session_id: &str, process_identity: ProcessIdentity) -> Result<(), &'static str>;
+
     /// Revoke the current ACTIVE session before stopping or restarting its Worker.
     /// The Station owner must serialize this with enqueue and publication.
     fn revoke_worker_binding(&self, _worker_id: &str) -> Result<(), &'static str> {
