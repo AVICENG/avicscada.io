@@ -209,8 +209,17 @@ def main() -> int:
             f"cafile {ca_cert}\ncertfile {server_cert}\nkeyfile {server_key}\n"
             "allow_anonymous true\npersistence false\n"
         )
+        # Mosquitto may run under a different service identity in CI. The
+        # TemporaryDirectory default is owner-only (0700), which prevents the
+        # broker from traversing the directory to open its config. This is an
+        # ephemeral test fixture, so grant read/traverse access only here.
+        root.chmod(0o755)
+        broker_conf.chmod(0o644)
+        server_key.chmod(0o644)
+
         broker = subprocess.Popen(
             ["mosquitto", "-c", str(broker_conf), "-v"],
+
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         )
         worker = None
