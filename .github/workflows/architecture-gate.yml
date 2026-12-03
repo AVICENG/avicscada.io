@@ -1135,7 +1135,7 @@ jobs:
               if marker not in bacnet_dev415_text:
                   print(f"DEV415 BACnet/IP monotonic deadline log is missing: {marker}")
                   sys.exit(1)
-          for marker in ('exchange(worker_process, scope, 9, "stop"', 'message_id=stop_id', 'assert stopped["kind"] == "stop_ack"', 'assert stopped["correlation_id"] == stop_id', 'read_unknown_field_rejected=passed', 'discovery_unknown_field_rejected=passed', 'actual_c_worker_who_is_iam_discovery=passed'):
+          for marker in ('exchange(worker_process, scope, 17, "stop"', '"lifecycle_attempt_id": attempt_id', 'message_id=stop_id', 'assert stopped["kind"] == "stop_ack"', 'assert stopped["correlation_id"] == stop_id', 'read_unknown_field_rejected=passed', 'discovery_unknown_field_rejected=passed', 'actual_c_worker_who_is_iam_discovery=passed'):
               if marker not in bacnet_simulator_text:
                   print(f"BACnet/IP simulator STOP v1 acceptance is missing: {marker}")
                   sys.exit(1)
