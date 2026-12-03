@@ -4121,7 +4121,8 @@ pub(crate) mod provisioning_fault_injection_tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let ledger_path = crate::host_generation_ledger::test_ledger_path("staged-activate-failure");
+        let ledger_path =
+            crate::host_generation_ledger::test_ledger_path("staged-activate-failure");
         let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
         let mut table = HostInstanceTable::new();
         table
@@ -4517,7 +4518,8 @@ pub(crate) mod provisioning_fault_injection_tests {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let ledger_path = crate::host_generation_ledger::test_ledger_path("staged-partial-pipe");
+            let ledger_path =
+                crate::host_generation_ledger::test_ledger_path("staged-partial-pipe");
             let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
             let mut table = HostInstanceTable::new();
             table

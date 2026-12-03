@@ -618,7 +618,6 @@ fn hex_digest(bytes: &[u8]) -> String {
     out
 }
 
-
 /// Test-only helpers for resources that must satisfy the production ledger's
 /// private-parent directory requirements. Production validation is unchanged.
 #[cfg(test)]
@@ -674,10 +673,8 @@ pub(crate) fn test_worker_path() -> PathBuf {
     } else {
         "avic-host-test-worker"
     };
-    let cargo_runtime =
-        std::env::var_os("CARGO_BIN_EXE_avic-host-test-worker").map(PathBuf::from);
-    let cargo_compile_time =
-        option_env!("CARGO_BIN_EXE_avic-host-test-worker").map(PathBuf::from);
+    let cargo_runtime = std::env::var_os("CARGO_BIN_EXE_avic-host-test-worker").map(PathBuf::from);
+    let cargo_compile_time = option_env!("CARGO_BIN_EXE_avic-host-test-worker").map(PathBuf::from);
     let configured = std::env::var_os("AVIC_HOST_TEST_WORKER_PATH").map(PathBuf::from);
     let fallback = std::env::current_exe()
         .ok()

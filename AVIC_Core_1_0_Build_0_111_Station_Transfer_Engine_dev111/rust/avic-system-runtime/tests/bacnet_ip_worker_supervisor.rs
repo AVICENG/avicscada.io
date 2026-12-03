@@ -197,6 +197,7 @@ fn bacnet_ip_register_rejects_direct_start_without_staged_provisioning() {
             .unwrap()
             .state,
         HostInstanceState::Prepared
+    );
     // Direct Start is deliberately rejected: production activation must pass
     // through trusted manifest provisioning and the staged Runtime handshake.
     let started: Value = serde_json::from_slice(
