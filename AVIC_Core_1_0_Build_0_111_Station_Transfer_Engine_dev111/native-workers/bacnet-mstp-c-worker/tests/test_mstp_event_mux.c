@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <stdlib.h>
+#include <termios.h>
 #include <pty.h>
 #include <string.h>
 
@@ -27,6 +29,7 @@ int main(void)
     assert(unlockpt(master) == 0);
     slave = open(ptsname(master), O_RDWR | O_NOCTTY | O_CLOEXEC);
     assert(slave >= 0);
+    { struct termios raw; assert(tcgetattr(slave, &raw) == 0); cfmakeraw(&raw); assert(tcsetattr(slave, TCSANOW, &raw) == 0); }
     mux.ipc_in_fd = ipc[0];
     mux.serial_fd = slave;
 
