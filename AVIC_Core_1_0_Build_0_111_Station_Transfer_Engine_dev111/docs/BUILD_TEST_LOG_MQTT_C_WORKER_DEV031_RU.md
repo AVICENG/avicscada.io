@@ -1,4 +1,4 @@
-# MQTT C Worker — журнал разработки DEV031
+# MQTT C Worker — журнал разработки DEV042
 
 Дата контрольной точки: 2026-12-03  
 Ветка: `work/mqtt-c-worker-dev001`  
@@ -6,12 +6,17 @@
 
 ## Текущая контрольная точка
 
-Последний HEAD ветки на момент обновления: `f850a56dd4f5872d8f9857b785d115f5bb2cb549` (последующие изменения в этом документе не затрагивали runtime-код).
+Последний подтверждённый HEAD на момент обновления: `196a3c62e7580f92280ed513dd27cb70102dc0ea` (DEV042).
 
-- CI #38, SHA `9a6bec84e88f270b4f678cd099c9b912a2323938`: Linux build + CTest — PASS; ASan/UBSan — PASS; Windows job ещё выполняется на шаге установки OpenSSL.
-- CI #46, SHA `f850a56dd4f5872d8f9857b785d115f5bb2cb549`: pending; результатов по этому SHA ещё нет.
-- CI #38, SHA `9a6bec84e88f270b4f678cd099c9b912a2323938`: Linux и ASan/UBSan прошли; Windows job остаётся на установке OpenSSL, поэтому общий run не завершён.
-- CI PASS для последнего HEAD не заявляется.
+- DEV038 добавил Linux integration harness с реальным Mosquitto TLS broker и тестовым UDS ingress peer.
+- DEV039 зарегистрировал broker integration test в CTest только на Linux.
+- DEV040/041 добавили Mosquitto и mosquitto-clients в Linux CI jobs и включили новый harness в path filters обоих push/PR триггеров.
+- DEV042 исправил реальную ошибку компиляции в UDS endpoint validation: сравнение с NUL было записано как multi-character literal `'\\0'` вместо `'\0'`.
+- CI #46, run `47154645245`, SHA `f850a56dd4f5872d8f9857b785d115f5bb2cb549`: ASan/UBSan build FAILED на указанной ошибке `-Werror=multichar`; Linux job ещё устанавливал native dependencies, Windows job ещё устанавливал OpenSSL. Этот run не является PASS.
+- CI #47, SHA `1d8f01290f377199d3716a66683da7cbe1afd5f2`, отменён новым push.
+- CI #48, run `47156405747`, SHA `196a3c62e7580f92280ed513dd27cb70102dc0ea`: PENDING на момент фиксации.
+- CI #38, SHA `9a6bec84e88f270b4f678cd099c9b912a2323938`: все три job завершились успешно — Linux build/CTest, Windows MSVC build/CTest и ASan/UBSan. Это подтверждает только предыдущий SHA.
+- CI PASS для DEV042 не заявляется.
 
 ## Реализовано в ветке
 
@@ -31,6 +36,15 @@
 10. MQTT samples передаются из bounded callback queue отдельным writer thread напрямую в Station Runtime Data Plane. Supervisor stdout IPC остаётся для lifecycle/status/diagnostics; telemetry samples через него не проксируются.
 11. Configure требует Supervisor READY handshake и post-activation Data Plane descriptor. Без descriptor конфигурация закрывается fail-closed. Start без READY/configuration запрещён.
 12. Добавлены C tests для payload schema, type validation, descriptor binding, generation mismatch, отсутствующего descriptor и некорректного endpoint namespace.
+13. Добавлен отдельный Linux broker integration harness:
+    - поднимает локальный Mosquitto TLS listener;
+    - создаёт временный CA и server certificate с SAN `DNS:localhost`;
+    - публикует retained QoS 1 JSON number;
+    - запускает настоящий MQTT C Worker, выполняет READY → Configure → Start;
+    - принимает настоящий Worker Data Plane v1 frame через UDS, проверяет peer PID/UID/GID на стороне Worker и возвращает коррелированный ACK;
+    - проверяет Worker ID, generation и точный TELEMETRY_BATCH JSON item;
+    - завершает Worker через STOP v1.
+14. Тестовый UDS peer — только test harness. Это не Rust Station Runtime и не подтверждение Rust E2E.
 
 ## Архитектурные ограничения
 
@@ -39,13 +53,15 @@
 - MQTT C Worker не имеет command/publish path; `write` и `publish` запрещены.
 - MQTT callbacks не выполняют сетевую передачу Data Plane; они только формируют bounded events для writer thread.
 - ACK Data Plane означает только admission в bounded Runtime ingress lane, а не WAL commit, Historian commit или физический readback.
-- Descriptor должен поступать только после Runtime ActivateBinding. CI smoke использует синтетический descriptor исключительно для проверки IPC/config parsing и не является интеграционным тестом с настоящим Runtime endpoint.
+- Descriptor должен поступать только после Runtime ActivateBinding. Тест использует синтетический post-activation descriptor.
+- Integration test включён только в Linux CTest. Windows продолжает проверять сборку, C tests и IPC smoke; отдельный Named Pipe broker E2E ещё не реализован.
 
 ## Не реализовано / не принято
 
 - Настоящий Rust Supervisor → MQTT C Worker → Rust Station Runtime end-to-end запуск с реальным staged startup descriptor.
-- Реальный Rust UDS E2E и Windows Named Pipe E2E именно для MQTT Worker. Общий SDK E2E сам по себе не доказывает интеграцию MQTT Worker.
-- MQTT broker integration matrix: TLS hostname/CA failure, reconnect, broker restart, QoS 0/1/2, retained, duplicate, session persistence, subscription restore и LWT.
+- Реальный Rust UDS E2E и Windows Named Pipe E2E именно для MQTT Worker.
+- Отрицательные TLS проверки: неизвестный CA, hostname mismatch, просроченный сертификат.
+- Broker restart/reconnect acceptance, QoS 0/1/2 matrix, retained edge cases, duplicate delivery, session persistence, subscription restore и LWT.
 - SecretStore handoff, mTLS и ротация credentials/certificates.
 - Durable Store-and-Forward/WAL receipt. Текущая очередь Worker volatile и ограничена; нельзя заявлять гарантированную доставку при аварийном завершении.
 - Политика deduplication MQTT message identity; frame sequence/correlation защищают транспортный повтор, но не заменяют дедупликацию повторных MQTT публикаций.
@@ -55,9 +71,10 @@
 
 ## Следующие обязательные шаги
 
-1. Дождаться полного CI для SHA `8a68ad3` на Linux, Windows и ASan/UBSan; исправить все реальные ошибки, не ослабляя тесты.
-2. Провести C MQTT Worker ↔ реальный Rust endpoint E2E на Linux и Windows.
-3. Сверить staged startup wiring: endpoint создаётся после READY, descriptor инжектируется после ActivateBinding, старый generation не может продолжить публикацию.
-4. Добавить broker integration tests и QoS/reconnect/session/dedup matrix.
-5. Доказать callback isolation, bounded queues, backpressure и корректную деградацию quality.
-6. После этого отдельно оценивать readiness; до прохождения всех gates статус — PARTIAL / NOT PRODUCTION READY.
+1. Получить завершённые Linux, Windows и ASan/UBSan результаты CI для DEV042; разобрать все ошибки по логам.
+2. Подтвердить broker integration test отдельным успешным CTest логом, включая проверку TLS hostname и фактический UDS ACK.
+3. Добавить отрицательные TLS сценарии (wrong CA/hostname), затем broker restart/reconnect и QoS/session matrix.
+4. Провести C MQTT Worker ↔ реальный Rust endpoint E2E на Linux и Windows.
+5. Сверить staged startup wiring: endpoint создаётся после READY, descriptor инжектируется после ActivateBinding, старый generation не может продолжить публикацию.
+6. Доказать callback isolation, bounded queues, backpressure, duplicate semantics и корректную деградацию quality.
+7. После прохождения gates отдельно оценивать readiness; до этого статус — PARTIAL / NOT PRODUCTION READY.
