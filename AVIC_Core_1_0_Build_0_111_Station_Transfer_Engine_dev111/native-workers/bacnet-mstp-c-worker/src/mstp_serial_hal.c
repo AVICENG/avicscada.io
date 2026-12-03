@@ -360,6 +360,101 @@ static long posix_io(avic_mstp_serial *serial, void *buffer, size_t length,
 }
 #endif
 
+static int monotonic_ms(uint64_t *value)
+{
+    if (!value) return 0;
+#ifdef _WIN32
+    *value = (uint64_t)GetTickCount64();
+    return 1;
+#else
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+    *value = (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
+    return 1;
+#endif
+}
+
+static int wait_transmit_complete(avic_mstp_serial *serial, uint64_t deadline)
+{
+    for (;;) {
+        uint64_t now = 0;
+        if (!monotonic_ms(&now)) return 0;
+        if (now >= deadline) {
+            errno = ETIMEDOUT;
+            return 0;
+        }
+#ifdef _WIN32
+        DWORD errors = 0;
+        COMSTAT status;
+        memset(&status, 0, sizeof(status));
+        if (!ClearCommError((HANDLE)serial->handle, &errors, &status) || errors != 0) {
+            errno = EIO;
+            return 0;
+        }
+        if (status.cbOutQue == 0u) return 1;
+        Sleep(1);
+#else
+#if defined(TIOCOUTQ)
+        int queued = 0;
+        if (ioctl(serial->fd, TIOCOUTQ, &queued) != 0) return 0;
+        if (queued == 0) return 1;
+        struct timespec pause = {0, 1000000L};
+        while (nanosleep(&pause, &pause) != 0 && errno == EINTR) {}
+#else
+        (void)serial;
+        errno = ENOTSUP;
+        return 0;
+#endif
+#endif
+    }
+}
+
+int avic_mstp_serial_write_frame(avic_mstp_serial *serial,
+                                 const uint8_t *frame, size_t length,
+                                 int timeout_ms)
+{
+    if (!serial || !serial->configured || !frame || length == 0u ||
+        timeout_ms <= 0) {
+        errno = EINVAL;
+        return 0;
+    }
+    uint64_t start = 0;
+    if (!monotonic_ms(&start)) return 0;
+    const uint64_t deadline = start + (uint64_t)timeout_ms;
+    int success = 0;
+    if (!avic_mstp_serial_set_tx(serial, 1)) return 0;
+
+    size_t written = 0u;
+    while (written < length) {
+        uint64_t now = 0;
+        if (!monotonic_ms(&now) || now >= deadline) {
+            errno = ETIMEDOUT;
+            goto restore_receive;
+        }
+        long count = avic_mstp_serial_write(
+            serial, frame + written, length - written,
+            (int)(deadline - now));
+        if (count <= 0) {
+            if (count == 0) errno = EIO;
+            goto restore_receive;
+        }
+        written += (size_t)count;
+    }
+    if (!wait_transmit_complete(serial, deadline)) goto restore_receive;
+    success = 1;
+
+restore_receive:
+    {
+        int saved_errno = errno;
+        if (!avic_mstp_serial_set_tx(serial, 0)) {
+            success = 0;
+            saved_errno = errno;
+        }
+        if (!success) errno = saved_errno;
+    }
+    return success;
+}
+
 long avic_mstp_serial_read(avic_mstp_serial *serial, uint8_t *buffer,
                            size_t capacity, int timeout_ms)
 {
