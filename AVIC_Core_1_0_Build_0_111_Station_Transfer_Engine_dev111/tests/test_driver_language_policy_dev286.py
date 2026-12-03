@@ -32,13 +32,8 @@ def test_mqtt_dev267_prototype_is_not_activated_by_python_driver_manager():
     assert "mqtt" not in service._factories
 
 
-def test_knx_python_path_is_disabled_until_knxnet_ip_c_worker_exists():
-    service = DriverManagerService.__new__(DriverManagerService)
-    service._factories = {}
-    instance = SimpleNamespace(config={"engine": "python"})
-    with pytest.raises(RuntimeError, match="KNX C Worker"):
-        service._build_knx_adapter(None, instance)
-    assert "knxnet-ip" not in service._factories
+def test_driver_manager_has_no_knx_python_builder():
+    assert not hasattr(DriverManagerService, "_build_knx_adapter")
 
 
 def test_runtime_catalog_declares_c_only_and_does_not_claim_knx_ready():
