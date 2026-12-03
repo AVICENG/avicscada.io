@@ -1152,7 +1152,7 @@ pub(crate) fn host_control_success_response_bytes(
 /// Execute one fail-closed READY → Runtime binding → endpoint → CONFIGURE →
 /// RUNNING transaction. All rollback compensators are attempted in the fixed
 /// C1 → B → A → B2 → C2 order; uncertain compensation durably quarantines.
-pub #[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum HostControlOperation {
     Ping,
     ListWorkers,

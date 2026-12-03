@@ -41,8 +41,9 @@ fn permissions(path: &Path, mode: u32) {
 
 #[test]
 fn modbus_tcp_activation_is_blocked_until_runtime_data_plane_is_provisioned() {
-    let executable = std::env::var_os("AVIC_MODBUS_TCP_C_WORKER_PATH")
-        .expect("Modbus CI must provide the compiled TCP Worker path; silently skipping is forbidden");
+    let executable = std::env::var_os("AVIC_MODBUS_TCP_C_WORKER_PATH").expect(
+        "Modbus CI must provide the compiled TCP Worker path; silently skipping is forbidden",
+    );
     let executable = PathBuf::from(executable);
     assert!(
         executable.is_absolute(),
@@ -212,7 +213,10 @@ fn modbus_tcp_activation_is_blocked_until_runtime_data_plane_is_provisioned() {
     // Modbus TCP C Worker has not yet implemented the authenticated Station
     // Runtime Data Plane publisher. Production Host must therefore reject
     // activation instead of starting a worker that cannot publish points.
-    assert_eq!(start_response["ok"], false, "start response: {start_response}");
+    assert_eq!(
+        start_response["ok"], false,
+        "start response: {start_response}"
+    );
     assert_eq!(
         start_response["error"]["code"],
         "driver_instance_data_plane_not_provisioned"
