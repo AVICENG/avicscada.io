@@ -242,7 +242,6 @@ impl EndpointArmState {
         matches!(self, Self::Armed(current) if current == identity)
     }
 }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WorkerLaneStats {
