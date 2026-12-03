@@ -949,6 +949,9 @@ jobs:
               mstp_worker_root / "src/mstp_serial_hal.c",
               mstp_worker_root / "src/mstp_serial_hal.h",
               mstp_worker_root / "tests/test_mstp_serial_hal.c",
+              mstp_worker_root / "src/mstp_runtime.c",
+              mstp_worker_root / "src/mstp_runtime.h",
+              mstp_worker_root / "tests/test_mstp_runtime.c",
               mstp_worker_root / "src/mstp_frame.c",
               mstp_worker_root / "src/mstp_frame.h",
               mstp_worker_root / "tests/test_mstp_frame.c",
@@ -976,6 +979,19 @@ jobs:
               if marker not in mstp_cmake:
                   print(f"BACnet MS/TP CMake foundation is missing: {marker}")
                   sys.exit(1)
+          mstp_runtime_source = (mstp_worker_root / "src/mstp_runtime.c").read_text(encoding="utf-8")
+          mstp_runtime_header = (mstp_worker_root / "src/mstp_runtime.h").read_text(encoding="utf-8")
+          mstp_runtime_tests = (mstp_worker_root / "tests/test_mstp_runtime.c").read_text(encoding="utf-8")
+          for marker in ["avic_bacnet_mstp_runtime", "avic_bacnet_mstp_runtime_tests", "test_mstp_runtime.c", "avic_mstp_serial_write_frame"]:
+              if marker not in mstp_cmake:
+                  print(f"BACnet MS/TP runtime transport CMake integration is missing: {marker}")
+                  sys.exit(1)
+          if "avic_mstp_tx_encode_action" not in mstp_runtime_source or "avic_mstp_serial_write_frame" not in mstp_runtime_source:
+              print("BACnet MS/TP runtime transport must connect TX codec to inherited serial HAL")
+              sys.exit(1)
+          if "payload-bearing actions require caller-supplied application" not in mstp_runtime_header or "avic_mstp_frame_decode" not in mstp_runtime_tests:
+              print("BACnet MS/TP runtime transport payload boundary or wire-level integration test is missing")
+              sys.exit(1)
           for marker in ["avic_bacnet_mstp_frame", "avic_bacnet_mstp_frame_tests", "test_mstp_frame.c", "mstp_rx_parser.c", "avic_bacnet_mstp_rx_parser_tests"]:
               if marker not in mstp_cmake:
                   print(f"BACnet MS/TP frame codec CMake integration is missing: {marker}")
