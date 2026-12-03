@@ -18,11 +18,13 @@
 
 ## Проверки
 
-На CI commit `c42202080000387734b470df4c4c3dc2d8940e87`:
+На CI commit `c42202080000387734b470df4c4c3dc2d8940e87` (serial HAL only):
 - Linux C Worker job: 10/10 CTest passed.
 - Windows C Worker job: 10/10 CTest passed.
 - В обеих ОС отдельный `avic_bacnet_mstp_serial_hal_tests` прошёл.
 - Architecture Gate на том же HEAD: PASS.
+
+На последующем HEAD `0be9fad86127f3cc94c4a0bd964d760eaf1cbf8a` добавлены runtime transport + wire-level PTY test; их Linux/Windows CI и обновлённый Architecture Gate запущены отдельно, окончательный результат ещё не зафиксирован.
 
 PTY тест Linux проверяет inherited FD 198, передачу байтов в обоих направлениях через полную frame-write операцию, bounded read timeout, отказ на неподдерживаемой скорости, fail-closed для kernel RS-485 на PTY и то, что HAL close не закрывает Supervisor-owned descriptor.
 Windows тест проверяет fail-closed поведение при отсутствии inherited HANDLE и запрет kernel_rs485 режима; Windows реальный COM hardware acceptance не выполнен.
@@ -33,7 +35,7 @@ Windows тест проверяет fail-closed поведение при отс
 
 - `main.c` BACnet MS/TP остаётся fail-closed stub (exit 78); HAL ещё не подключён к Worker lifecycle.
 - Нет полного initialize/configure/start/READY/STOP ACK IPC lifecycle для MS/TP.
-- Нет связанного в runtime RX parser → MAC FSM → TX action → RS-485 HAL event loop.
+- Добавлен связующий TX transport API и его PTY wire-level тест, но полного runtime event loop RX parser → MAC FSM → TX action → RS-485 HAL пока нет.
 - Нет BACnet application layer, объектного чтения/записи, Who-Is/I-Am over MS/TP, Station Runtime Data Plane ingress.
 - Нет аппаратной приёмки на RS-485 адаптерах/реальной BACnet MS/TP линии.
 - Нет измерения межбайтового timing/jitter под нагрузкой и доказательства соответствия всем временным требованиям MS/TP.
