@@ -171,7 +171,7 @@ def main() -> int:
             stderr = process.stderr.read().decode("utf-8", errors="replace") if process.stderr else ""
             raise RuntimeError(f"worker exited with {code}: {stderr[-2000:]}")
         ready_handshake(executable, scope, env)
-        print("bacnet_c_worker_ipc_smoke=passed lifecycle=legacy+READY/configure/start/status/stop/shutdown secret_rejected=1 invalid_ipv4_rejected=1 write_disabled=1")
+        print("bacnet_c_worker_ipc_smoke=passed lifecycle=READY/configure/start/status/STOP-v1-ACK/EOF secret_rejected=1 invalid_ipv4_rejected=1 write_disabled=1")
         return 0
     finally:
         if process.poll() is None:
