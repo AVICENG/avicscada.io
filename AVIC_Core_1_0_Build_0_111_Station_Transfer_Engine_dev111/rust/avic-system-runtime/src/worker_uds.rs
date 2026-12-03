@@ -503,10 +503,8 @@ impl WorkerUdsEndpointManager {
         if self.registrations.contains_key(&worker_id) {
             return Err(WorkerUdsError::DuplicateWorker(worker_id));
         }
-        hub.register_worker_with_point_allowlist(
-            approval, source_id.clone(), allowed_point_ids,
-        )
-        .map_err(WorkerUdsError::Ingress)?;
+        hub.register_worker_with_point_allowlist(approval, source_id.clone(), allowed_point_ids)
+            .map_err(WorkerUdsError::Ingress)?;
         self.registrations.insert(
             worker_id,
             WorkerUdsRegistration {
@@ -535,9 +533,7 @@ impl WorkerUdsEndpointManager {
         if !valid_worker_id(worker_id) || generation == 0 {
             return Err(WorkerUdsError::BindingNotAdmitted);
         }
-        if connect_timeout.is_zero()
-            || connect_timeout > Duration::from_secs(60)
-        {
+        if connect_timeout.is_zero() || connect_timeout > Duration::from_secs(60) {
             return Err(WorkerUdsError::InvalidTimeout);
         }
         let endpoint = registration
@@ -918,9 +914,11 @@ mod tests {
         )
         .unwrap();
         hub.register_worker_with_point_allowlist(
-            approval, "trusted:bacnet-site-a", vec!["ahu.supply_temp".to_owned()],
+            approval,
+            "trusted:bacnet-site-a",
+            vec!["ahu.supply_temp".to_owned()],
         )
-            .unwrap();
+        .unwrap();
         let send_path = path.clone();
         let sender = thread::spawn(move || {
             let payload = br#"{"schema_version":1,"items":[{"point_id":"ahu.supply_temp","value":22.25,"quality":"GOOD","sequence":9}]}"#;
@@ -1024,9 +1022,11 @@ mod tests {
             )
             .unwrap();
             hub.register_worker_with_point_allowlist(
-                approval, "trusted:bacnet-site-a", vec!["ahu.supply_temp".to_owned()],
+                approval,
+                "trusted:bacnet-site-a",
+                vec!["ahu.supply_temp".to_owned()],
             )
-                .unwrap();
+            .unwrap();
             hub
         };
         let send = |bytes: Vec<u8>, socket: PathBuf| {
