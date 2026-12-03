@@ -2494,7 +2494,7 @@ mod lifecycle_v2_tests {
 }
 
 #[cfg(test)]
-mod provisioning_fault_injection_tests {
+pub(crate) mod provisioning_fault_injection_tests {
     use super::*;
     use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate};
     use crate::host_generation_ledger::{LedgerInstanceKey, LedgerInstanceState};
@@ -2508,17 +2508,17 @@ mod provisioning_fault_injection_tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    const INSTALL: &str = "install-fi";
-    const PROJECT: &str = "project-fi";
-    const STATION: &str = "station-fi";
-    const INSTANCE: &str = "modbus-fi";
+    pub(crate) const INSTALL: &str = "install-fi";
+    pub(crate) const PROJECT: &str = "project-fi";
+    pub(crate) const STATION: &str = "station-fi";
+    pub(crate) const INSTANCE: &str = "modbus-fi";
     const MANIFEST: &str = "manifest-fi";
     fn manifest_sha() -> String {
         "a4".repeat(32)
     }
 
     #[derive(Default)]
-    struct Calls {
+    pub(crate) struct Calls {
         register: usize,
         unregister: usize,
         prepare: usize,
@@ -2536,7 +2536,7 @@ mod provisioning_fault_injection_tests {
         stale_artifact_generation: bool,
     }
 
-    struct Resolver(Arc<Mutex<Calls>>);
+    pub(crate) struct Resolver(pub(crate) Arc<Mutex<Calls>>);
     impl TrustedManifestResolver for Resolver {
         fn resolve(
             &self,
@@ -2571,7 +2571,7 @@ mod provisioning_fault_injection_tests {
         }
     }
 
-    struct RejectingHandshakeAuthority;
+    pub(crate) struct RejectingHandshakeAuthority;
     impl SessionHandshakeAuthority for RejectingHandshakeAuthority {
         fn attest_ready_session(
             &self,
@@ -2584,7 +2584,7 @@ mod provisioning_fault_injection_tests {
         }
     }
 
-    struct Admission;
+    pub(crate) struct Admission;
     impl DriverAdmissionAuthority for Admission {
         fn approve(
             &self,
@@ -2640,9 +2640,9 @@ mod provisioning_fault_injection_tests {
         }
     }
 
-    struct EndpointManager {
-        calls: Arc<Mutex<Calls>>,
-        committed: Mutex<Vec<Box<dyn DataPlaneEndpointLease>>>,
+    pub(crate) struct EndpointManager {
+        pub(crate) calls: Arc<Mutex<Calls>>,
+        pub(crate) committed: Mutex<Vec<Box<dyn DataPlaneEndpointLease>>>,
     }
     impl DataPlaneEndpointManager for EndpointManager {
         fn create_and_arm_endpoint(
@@ -2671,7 +2671,7 @@ mod provisioning_fault_injection_tests {
         }
     }
 
-    struct RuntimeClient(Arc<Mutex<Calls>>);
+    pub(crate) struct RuntimeClient(pub(crate) Arc<Mutex<Calls>>);
     impl StationRuntimeControlClient for RuntimeClient {
         fn register_worker_lane(
             &self,
@@ -2735,11 +2735,11 @@ mod provisioning_fault_injection_tests {
         }
     }
 
-    fn worker_id() -> String {
+    pub(crate) fn worker_id() -> String {
         "a1111111-b222-4333-8444-555555555555".into()
     }
 
-    fn prepared() -> PreparedWorkerInstance {
+    pub(crate) fn prepared() -> PreparedWorkerInstance {
         let configured_worker = std::env::var_os("AVIC_HOST_TEST_WORKER_PATH")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute() && path.is_file());
@@ -2835,7 +2835,7 @@ mod provisioning_fault_injection_tests {
         (table, ledger, path)
     }
 
-    fn deps(calls: Arc<Mutex<Calls>>) -> HostControlProvisioningDeps {
+    pub(crate) fn deps(calls: Arc<Mutex<Calls>>) -> HostControlProvisioningDeps {
         HostControlProvisioningDeps {
             manifest_resolver: Box::new(Resolver(calls.clone())),
             admission_authority: Box::new(Admission),
@@ -2848,7 +2848,7 @@ mod provisioning_fault_injection_tests {
         }
     }
 
-    fn provision(
+    pub(crate) fn provision(
         table: &mut HostInstanceTable,
         ledger: &mut HostGenerationLedger,
         deps: &HostControlProvisioningDeps,
@@ -4242,8 +4242,6 @@ mod provisioning_fault_injection_tests {
         let _ = std::fs::remove_file(ledger_path);
     }
 
-    #[path = "../../host_control_staged_start_fault_injection.rs"]
-    mod staged_start_fault_injection;
 
     #[cfg(target_os = "linux")]
     #[test]

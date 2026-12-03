@@ -885,8 +885,8 @@ mod tests {
     ) -> Value {
         assert!(runtime_generation > 0);
         assert!(!session_id.trim().is_empty());
-        let sid = crate::worker_named_pipe::current_process_sid()
-            .expect("current Runtime process SID");
+        let sid =
+            crate::worker_named_pipe::current_process_sid().expect("current Runtime process SID");
         serde_json::json!({
             "endpoint": format!(r"\\.\pipe\avic-worker-{worker_id}"),
             "expected_server_pid": std::process::id(),
@@ -1020,12 +1020,8 @@ mod tests {
             .unwrap();
 
         let worker_id = "worker-7";
-        let data_plane = test_data_plane_descriptor(
-            worker_id,
-            42,
-            1,
-            "host-instance-table-worker-7-session",
-        );
+        let data_plane =
+            test_data_plane_descriptor(worker_id, 42, 1, "host-instance-table-worker-7-session");
         let point_bindings = serde_json::json!([{
             "unit_id": 1,
             "function": 3,
@@ -1087,12 +1083,8 @@ mod tests {
         table
             .insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap())
             .unwrap();
-        let endpoint = test_data_plane_descriptor(
-            "worker-7",
-            7,
-            1,
-            "host-instance-table-manifest-session",
-        );
+        let endpoint =
+            test_data_plane_descriptor("worker-7", 7, 1, "host-instance-table-manifest-session");
         let bindings = serde_json::json!([{
             "unit_id": 1, "function": 3, "address": 10, "point_id": "holding.10"
         }]);

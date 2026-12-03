@@ -2,7 +2,8 @@
 //! Nested under host_control::provisioning_fault_injection_tests so the tests
 //! can exercise the crate-private transaction without widening production APIs.
 
-use super::*;
+use crate::host_control::provisioning_fault_injection_tests::*;
+use crate::host_control::*;
 
 #[test]
 fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_state() {
