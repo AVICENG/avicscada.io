@@ -113,6 +113,18 @@ impl TrustedWorkerIngressBinding {
         &self.process_identity
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_test_process_identity(mut self, identity: ProcessIdentity) -> Self {
+        self.process_identity = identity;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_test_epoch(mut self, epoch: u64) -> Self {
+        self.epoch = epoch;
+        self
+    }
+
     pub fn endpoint_identity(&self) -> EndpointBindingIdentity {
         EndpointBindingIdentity {
             worker_id: self.worker_id.clone(),
