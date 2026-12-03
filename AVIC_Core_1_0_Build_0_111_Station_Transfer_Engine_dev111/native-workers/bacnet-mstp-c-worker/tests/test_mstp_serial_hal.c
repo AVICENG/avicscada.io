@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #define _DEFAULT_SOURCE
 #ifdef NDEBUG
 #undef NDEBUG
