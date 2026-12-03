@@ -119,6 +119,41 @@ pub struct StationRuntimeControlClient {
     accepting: Arc<Mutex<bool>>,
 }
 
+/// Adapter used by Rust Host provisioning. It exposes only bounded
+/// owner-thread commands and never grants access to mutable Runtime state.
+pub struct HostStationRuntimeControlAdapter {
+    client: StationRuntimeControlClient,
+    timeout: Duration,
+}
+
+impl HostStationRuntimeControlAdapter {
+    pub fn new(client: StationRuntimeControlClient, timeout: Duration) -> Result<Self, StationDataPlaneError> {
+        if timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        Ok(Self { client, timeout })
+    }
+}
+
+impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeControlAdapter {
+    fn register_worker_lane(
+        &self,
+        approval: DriverAdmissionApproval,
+        source_id: &str,
+        allowed_point_ids: Vec<String>,
+    ) -> Result<(), &'static str> {
+        self.client
+            .register_worker_lane(approval, source_id.to_owned(), allowed_point_ids, self.timeout)
+            .map_err(|_| "station_runtime_lane_register_failed")
+    }
+
+    fn unregister_worker_lane(&self, worker_id: &str) -> Result<(), &'static str> {
+        self.client
+            .unregister_worker_lane(worker_id.to_owned(), self.timeout)
+            .map_err(|_| "station_runtime_lane_unregister_failed")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StationDataPlaneError {
     InvalidRequest,
