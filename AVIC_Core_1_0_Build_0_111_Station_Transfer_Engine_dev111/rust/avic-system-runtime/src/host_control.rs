@@ -145,6 +145,16 @@ pub struct HostControlProvisioningDeps {
     pub runtime_client: Box<dyn StationRuntimeControlClient>,
 }
 
+/// Revoke the Station session first, then close the OS endpoint. This ordering
+/// fences already queued batches before any process stop/restart is requested.
+fn fence_worker_data_plane(
+    deps: &HostControlProvisioningDeps,
+    worker_id: &str,
+) -> Result<(), &'static str> {
+    deps.runtime_client.revoke_worker_binding(worker_id)?;
+    deps.endpoint_manager.disarm(worker_id)
+}
+
 /// Run the provisioning transaction on the Host owner thread. Resolve and
 /// admission are read-only; endpoint and lane resources are compensated in
 /// reverse order. A failed compensation durably quarantines the instance.
@@ -1156,6 +1166,18 @@ impl HostControlRequest {
                             &request_id, version, "driver_instance_runtime_session_not_activated",
                         ).to_string().into_bytes();
                     }
+                    let fence_result = provisioning_deps
+                        .ok_or("driver_instance_endpoint_fence_unavailable")
+                        .and_then(|deps| fence_worker_data_plane(deps, &prepared.spec.id));
+                    if fence_result.is_err() {
+                        let _ = table.transition_durable(
+                            &installation_id, &project_id, &station_id, &driver_instance_id,
+                            crate::host_instance_table::HostInstanceState::Quarantined, ledger,
+                        );
+                        return host_control_error_response(
+                            &request_id, version, "driver_instance_endpoint_fence_failed",
+                        ).to_string().into_bytes();
+                    }
                     match supervisor.start(prepared.spec.clone()) {
                         Err(_) => {
                             let _ = table.transition_durable(
@@ -1328,6 +1350,18 @@ impl HostControlRequest {
                             .into_bytes()
                         }
                     };
+                    let fence_result = provisioning_deps
+                        .ok_or("driver_instance_endpoint_fence_unavailable")
+                        .and_then(|deps| fence_worker_data_plane(deps, &worker_id));
+                    if fence_result.is_err() {
+                        let _ = table.transition_durable(
+                            &installation_id, &project_id, &station_id, &driver_instance_id,
+                            crate::host_instance_table::HostInstanceState::Quarantined, ledger,
+                        );
+                        return host_control_error_response(
+                            &request_id, version, "driver_instance_endpoint_fence_failed",
+                        ).to_string().into_bytes();
+                    }
                     match supervisor.stop(&worker_id) {
                         Ok(status) if status.state == crate::WorkerState::Stopped => table
                             .transition_durable(
@@ -1360,6 +1394,13 @@ impl HostControlRequest {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
                 } else {
+                    if let Some(deps) = provisioning_deps {
+                        if fence_worker_data_plane(deps, &worker_id).is_err() {
+                            return host_control_error_response(
+                                &request_id, version, "worker_endpoint_fence_failed",
+                            ).to_string().into_bytes();
+                        }
+                    }
                     supervisor
                         .stop(&worker_id)
                         .map(|status| worker_status_value(&status))
