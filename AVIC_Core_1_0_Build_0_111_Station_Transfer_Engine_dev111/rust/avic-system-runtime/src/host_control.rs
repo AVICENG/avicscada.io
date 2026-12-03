@@ -2626,6 +2626,7 @@ mod provisioning_fault_injection_tests {
     fn staged_start_requires_provisioned_manifest_before_spawning() {
         let (mut table, mut ledger, path) = fixture("staged-start-no-manifest");
         let mut supervisor = crate::WorkerSupervisor::new();
+        let dependencies = deps(Arc::new(Mutex::new(Calls::default())));
         let result = StagedStartDriverInstance::begin(
             &mut supervisor,
             &mut table,
@@ -2635,6 +2636,7 @@ mod provisioning_fault_injection_tests {
             INSTANCE.into(),
             "staged-start-no-manifest".into(),
             HOST_CONTROL_MUTATION_VERSION,
+            &dependencies,
             &mut ledger,
         );
         assert!(matches!(result, Err("driver_instance_manifest_not_provisioned")));
@@ -2939,6 +2941,28 @@ mod provisioning_fault_injection_tests {
         };
         assert_eq!(
             authority.attest_ready_session_checked(&scope, &prepared, 9, &invalid_identity)
+                .err(),
+            Some("handshake_process_identity_invalid")
+        );
+
+        let invalid_start_token = ProcessIdentity {
+            pid: 42,
+            start_token: 0,
+            executable_sha256: "ab".repeat(32),
+        };
+        assert_eq!(
+            authority.attest_ready_session_checked(&scope, &prepared, 9, &invalid_start_token)
+                .err(),
+            Some("handshake_process_identity_invalid")
+        );
+
+        let invalid_digest = ProcessIdentity {
+            pid: 42,
+            start_token: 99,
+            executable_sha256: "xyz".into(),
+        };
+        assert_eq!(
+            authority.attest_ready_session_checked(&scope, &prepared, 9, &invalid_digest)
                 .err(),
             Some("handshake_process_identity_invalid")
         );
