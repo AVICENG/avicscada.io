@@ -136,25 +136,180 @@ pub fn validate_artifact_identifier(
 
 #[cfg(unix)]
 fn validate_trust_root_metadata(path: &Path) -> Result<(), ArtifactResolveError> {
-    use std::os::unix::fs::MetadataExt;
+    let _root = unix_secure_open_trust_root(path)?;
+    Ok(())
+}
 
-    let metadata = std::fs::symlink_metadata(path).map_err(|_| {
-        ArtifactResolveError::InvalidTrustConfig("trust_root_unavailable")
-    })?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(ArtifactResolveError::InvalidTrustConfig(
-            "trust_root_not_real_directory",
-        ));
+#[cfg(unix)]
+fn unix_validate_directory_fd(
+    fd: std::os::fd::RawFd,
+    require_service_owner: bool,
+) -> Result<(), ArtifactResolveError> {
+    use std::os::unix::fs::MetadataExt;
+    let mut stat = unsafe { std::mem::zeroed::<libc::stat>() };
+    if unsafe { libc::fstat(fd, &mut stat) } != 0
+        || (stat.st_mode & libc::S_IFMT) != libc::S_IFDIR
+        || (stat.st_mode & 0o022) != 0
+    {
+        return Err(ArtifactResolveError::InvalidTrustConfig("trust_directory_metadata_invalid"));
     }
-    // The service account must own the trust root and group/other must not
-    // be able to modify it. Component-by-component FD validation follows
-    // in the secure filesystem slice.
-    if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o022 != 0 {
-        return Err(ArtifactResolveError::InvalidTrustConfig(
-            "trust_root_owner_or_mode_invalid",
-        ));
+    let euid = unsafe { libc::geteuid() };
+    // Ancestors such as / and /usr are normally root-owned. The configured
+    // trust root and every directory below it must be owned by the service.
+    if (require_service_owner && stat.st_uid != euid)
+        || (!require_service_owner && stat.st_uid != euid && stat.st_uid != 0)
+    {
+        return Err(ArtifactResolveError::InvalidTrustConfig("trust_directory_owner_invalid"));
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn unix_open_dir_at(
+    parent_fd: std::os::fd::RawFd,
+    segment: &std::ffi::OsStr,
+    require_service_owner: bool,
+) -> Result<std::os::fd::OwnedFd, ArtifactResolveError> {
+    use std::os::fd::FromRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(segment.as_bytes())
+        .map_err(|_| ArtifactResolveError::InvalidTrustConfig("trust_path_component_invalid"))?;
+    let fd = unsafe {
+        libc::openat(
+            parent_fd,
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(ArtifactResolveError::InvalidTrustConfig("trust_directory_open_failed"));
+    }
+    let owned = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+    unix_validate_directory_fd(owned.as_raw_fd(), require_service_owner)?;
+    Ok(owned)
+}
+
+#[cfg(unix)]
+fn unix_secure_open_trust_root(
+    path: &Path,
+) -> Result<std::os::fd::OwnedFd, ArtifactResolveError> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::path::Component;
+    if !path.is_absolute() {
+        return Err(ArtifactResolveError::InvalidTrustConfig("trust_root_must_be_absolute"));
+    }
+    let root_name = std::ffi::CString::new("/").expect("static path");
+    let root_fd = unsafe {
+        libc::open(
+            root_name.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if root_fd < 0 {
+        return Err(ArtifactResolveError::InvalidTrustConfig("trust_root_unavailable"));
+    }
+    let mut current = unsafe { std::os::fd::OwnedFd::from_raw_fd(root_fd) };
+    unix_validate_directory_fd(current.as_raw_fd(), false)?;
+    let mut saw_component = false;
+    for component in path.components() {
+        match component {
+            Component::RootDir => {}
+            Component::Normal(segment) => {
+                saw_component = true;
+                current = unix_open_dir_at(current.as_raw_fd(), segment, true)?;
+            }
+            _ => return Err(ArtifactResolveError::InvalidTrustConfig("trust_root_path_component_invalid")),
+        }
+    }
+    if !saw_component {
+        return Err(ArtifactResolveError::InvalidTrustConfig("trust_root_is_filesystem_root"));
+    }
+    Ok(current)
+}
+
+#[cfg(unix)]
+fn unix_read_file_at(
+    parent_fd: std::os::fd::RawFd,
+    name: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, ArtifactResolveError> {
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::fs::MetadataExt;
+    let name = std::ffi::CString::new(name)
+        .map_err(|_| ArtifactResolveError::InvalidIdentifier("invalid_artifact_file_name"))?;
+    let fd = unsafe {
+        libc::openat(
+            parent_fd,
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+        )
+    };
+    if fd < 0 {
+        return Err(ArtifactResolveError::InvalidTrustConfig("station_artifact_file_open_failed"));
+    }
+    let owned = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+    let mut before = unsafe { std::mem::zeroed::<libc::stat>() };
+    if unsafe { libc::fstat(owned.as_raw_fd(), &mut before) } != 0
+        || (before.st_mode & libc::S_IFMT) != libc::S_IFREG
+        || before.st_uid != unsafe { libc::geteuid() }
+        || (before.st_mode & 0o022) != 0
+        || before.st_size < 0
+        || before.st_size as u128 > max_bytes as u128
+    {
+        return Err(ArtifactResolveError::InvalidTrustConfig("station_artifact_file_metadata_invalid"));
+    }
+    let mut file = std::fs::File::from(owned);
+    let mut bytes = Vec::with_capacity((before.st_size as usize).min(max_bytes));
+    file.by_ref()
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ArtifactResolveError::InvalidTrustConfig("station_artifact_file_read_failed"))?;
+    if bytes.len() > max_bytes || bytes.len() as u64 != before.st_size as u64 {
+        return Err(ArtifactResolveError::ManifestTooLarge);
+    }
+    let mut after = unsafe { std::mem::zeroed::<libc::stat>() };
+    if unsafe { libc::fstat(file.as_raw_fd(), &mut after) } != 0
+        || after.st_dev != before.st_dev
+        || after.st_ino != before.st_ino
+        || after.st_size != before.st_size
+        || after.st_mtime != before.st_mtime
+        || after.st_ctime != before.st_ctime
+    {
+        return Err(ArtifactResolveError::InvalidTrustConfig("station_artifact_file_changed_during_read"));
+    }
+    Ok(bytes)
+}
+
+#[cfg(unix)]
+fn unix_open_child_dir(
+    parent_fd: std::os::fd::RawFd,
+    segment: &str,
+) -> Result<std::os::fd::OwnedFd, ArtifactResolveError> {
+    unix_open_dir_at(parent_fd, std::ffi::OsStr::new(segment), true)
+}
+
+#[cfg(unix)]
+fn unix_open_manifest_directory(
+    config: &TrustStoreConfig,
+    scope: &WorkerScope,
+    manifest_id: &str,
+) -> Result<std::os::fd::OwnedFd, ArtifactResolveError> {
+    use std::os::fd::AsRawFd;
+    for (value, code) in [
+        (scope.installation_id.as_str(), "invalid_installation_id"),
+        (scope.project_id.as_str(), "invalid_project_id"),
+        (scope.station_id.as_str(), "invalid_station_id"),
+        (manifest_id, "invalid_manifest_id"),
+    ] {
+        validate_artifact_identifier(value, code)?;
+    }
+    let root = unix_secure_open_trust_root(config.trust_root())?;
+    let artifacts = unix_open_child_dir(root.as_raw_fd(), "station-artifacts")?;
+    let installation = unix_open_child_dir(artifacts.as_raw_fd(), &scope.installation_id)?;
+    let project = unix_open_child_dir(installation.as_raw_fd(), &scope.project_id)?;
+    let station = unix_open_child_dir(project.as_raw_fd(), &scope.station_id)?;
+    unix_open_child_dir(station.as_raw_fd(), manifest_id)
 }
 
 #[cfg(windows)]
@@ -361,10 +516,9 @@ pub fn parse_and_validate_station_manifest_v1(
     validate_artifact_identifier(expected_profile_id, "invalid_expected_profile_id")?;
 
     let artifact_generation = required_u64(root, "artifact_generation")?;
-    if expected_artifact_generation == 0 || artifact_generation == 0 {
-        return Err(ArtifactResolveError::GenerationMismatch);
-    }
-    if artifact_generation != expected_artifact_generation {
+    if artifact_generation == 0
+        || (expected_artifact_generation != 0 && artifact_generation != expected_artifact_generation)
+    {
         return Err(ArtifactResolveError::GenerationMismatch);
     }
 
@@ -779,5 +933,98 @@ mod crypto_tests {
         assert_eq!(authenticate_and_parse_station_manifest_v1(&m,bad,&hex(&d),&cfg,&k,&scope(),"profile-a",7).unwrap_err(),ArtifactResolveError::InvalidSignatureEnvelope);
         assert_eq!(authenticate_and_parse_station_manifest_v1(&m,&s,&hex(&d),&cfg,&[1,2,3],&scope(),"profile-a",7).unwrap_err(),ArtifactResolveError::InvalidPublicKey);
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+
+/// Filesystem-backed production resolver. The trust root is pinned at Host
+/// startup and is never supplied through Host Control IPC.
+pub struct FsStationArtifactManifestResolver {
+    config: TrustStoreConfig,
+}
+
+impl FsStationArtifactManifestResolver {
+    pub fn new(config: TrustStoreConfig) -> Result<Self, ArtifactResolveError> {
+        config.validate_trust_root()?;
+        Ok(Self { config })
+    }
+}
+
+#[cfg(unix)]
+impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestResolver {
+    fn resolve(
+        &self,
+        scope: &WorkerScope,
+        profile_id: &str,
+        manifest_id: &str,
+        manifest_sha256: &str,
+    ) -> Result<ResolvedPointManifest, &'static str> {
+        use std::os::fd::AsRawFd;
+        self.config.validate_trust_root().map_err(|e| e.as_code())?;
+        validate_artifact_identifier(profile_id, "invalid_profile_id").map_err(|e| e.as_code())?;
+        let directory = unix_open_manifest_directory(&self.config, scope, manifest_id)
+            .map_err(|e| e.as_code())?;
+        let signature_bytes = unix_read_file_at(directory.as_raw_fd(), "manifest.sig", 4 * 1024)
+            .map_err(|e| e.as_code())?;
+        let envelope: DetachedSignatureEnvelope = serde_json::from_slice(&signature_bytes)
+            .map_err(|_| "station_manifest_signature_envelope_invalid")?;
+        validate_artifact_identifier(&envelope.key_id, "invalid_signature_key_id")
+            .map_err(|e| e.as_code())?;
+        if !self.config.is_key_trusted(&envelope.key_id) {
+            return Err("station_manifest_untrusted_signing_key");
+        }
+        let root = unix_secure_open_trust_root(self.config.trust_root())
+            .map_err(|e| e.as_code())?;
+        let keys = unix_open_child_dir(root.as_raw_fd(), "keys").map_err(|e| e.as_code())?;
+        let key_name = format!("{}.pub", envelope.key_id);
+        let public_key = unix_read_file_at(keys.as_raw_fd(), &key_name, 64)
+            .map_err(|e| e.as_code())?;
+        if public_key.len() != 32 {
+            return Err("station_manifest_public_key_invalid");
+        }
+        let manifest_bytes = unix_read_file_at(
+            directory.as_raw_fd(),
+            "manifest.json",
+            MAX_STATION_MANIFEST_BYTES,
+        ).map_err(|e| e.as_code())?;
+        // Zero means "validate nonzero here"; Host Control compares the
+        // authenticated generation with PreparedWorkerInstance before effects.
+        authenticate_and_parse_station_manifest_v1(
+            &manifest_bytes,
+            &signature_bytes,
+            manifest_sha256,
+            &self.config,
+            &public_key,
+            scope,
+            profile_id,
+            0,
+        ).map_err(|e| e.as_code())
+    }
+}
+
+#[cfg(windows)]
+impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestResolver {
+    fn resolve(
+        &self,
+        _scope: &WorkerScope,
+        _profile_id: &str,
+        _manifest_id: &str,
+        _manifest_sha256: &str,
+    ) -> Result<ResolvedPointManifest, &'static str> {
+        // Deliberately fail closed until the HANDLE/reparse/DACL reader exists.
+        Err("windows_trust_root_handle_validation_pending")
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestResolver {
+    fn resolve(
+        &self,
+        _scope: &WorkerScope,
+        _profile_id: &str,
+        _manifest_id: &str,
+        _manifest_sha256: &str,
+    ) -> Result<ResolvedPointManifest, &'static str> {
+        Err("trust_root_platform_validation_unsupported")
     }
 }
