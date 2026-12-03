@@ -763,7 +763,7 @@ impl StagedStartDriverInstance {
         deps: &HostControlProvisioningDeps,
     ) -> Result<(), &'static str> {
         let process_identity = supervisor
-            .runtime_process_identity(self.worker_id())
+            .ready_process_identity(self.worker_id())
             .map_err(|_| "driver_instance_ready_process_identity_unavailable")?;
         process_identity
             .validate()
@@ -1114,7 +1114,7 @@ pub fn staged_start_driver_instance_transaction(
             return Err("driver_instance_runtime_generation_invalid");
         }
         let identity = supervisor
-            .runtime_process_identity(&worker_id)
+            .ready_process_identity(&worker_id)
             .map_err(|_| "driver_instance_process_identity_unavailable")?;
         process_identity = Some(identity.clone());
 
