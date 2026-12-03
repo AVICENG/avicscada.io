@@ -40,7 +40,7 @@ fn permissions(path: &Path, mode: u32) {
 }
 
 #[test]
-fn bacnet_ip_register_start_stop_is_owned_by_rust_host_control() {
+fn bacnet_ip_register_rejects_direct_start_without_staged_provisioning() {
     let Some(executable) = std::env::var_os("AVIC_BACNET_C_WORKER_PATH") else {
         eprintln!("skipped: AVIC_BACNET_C_WORKER_PATH is not set (BACnet CI sets it)");
         return;
@@ -197,8 +197,8 @@ fn bacnet_ip_register_start_stop_is_owned_by_rust_host_control() {
             .unwrap()
             .state,
         HostInstanceState::Prepared
-    );
-
+    // Direct Start is deliberately rejected: production activation must pass
+    // through trusted manifest provisioning and the staged Runtime handshake.
     let started: Value = serde_json::from_slice(
         &host_request(
             "start_driver_instance",
@@ -218,8 +218,9 @@ fn bacnet_ip_register_start_stop_is_owned_by_rust_host_control() {
         ),
     )
     .unwrap();
-    assert_eq!(started["ok"], true, "start response: {started}");
-    assert_eq!(started["result"]["state"], "running");
+    assert_eq!(started["ok"], false, "unprovisioned direct start must fail: {started}");
+    assert_eq!(started["error"]["code"], "staged_start_dispatch_required");
+    assert_eq!(supervisor.worker_count(), 0, "direct Start must not spawn a Worker");
     assert_eq!(
         table
             .get(
@@ -230,43 +231,8 @@ fn bacnet_ip_register_start_stop_is_owned_by_rust_host_control() {
             )
             .unwrap()
             .state,
-        HostInstanceState::Active
+        HostInstanceState::Prepared
     );
-
-    let stopped: Value = serde_json::from_slice(
-        &host_request(
-            "stop_driver_instance",
-            json!({
-                "installation_id": "install-bacnet-rust-it",
-                "project_id": "project-bacnet-rust-it",
-                "station_id": "station-bacnet-rust-it",
-                "driver_instance_id": "driver-bacnet-rust-it"
-            }),
-            "bacnet-stop-001",
-        )
-        .dispatch_with_instance_state(
-            &mut supervisor,
-            &registry,
-            &mut table,
-            Some(&mut ledger),
-        ),
-    )
-    .unwrap();
-    assert_eq!(stopped["ok"], true, "stop response: {stopped}");
-    assert_eq!(stopped["result"]["state"], "stopped");
-    assert_eq!(
-        table
-            .get(
-                "install-bacnet-rust-it",
-                "project-bacnet-rust-it",
-                "station-bacnet-rust-it",
-                "driver-bacnet-rust-it"
-            )
-            .unwrap()
-            .state,
-        HostInstanceState::Stopped
-    );
-
     drop(supervisor);
     drop(ledger);
     permissions(&trusted_executable, 0o700);
