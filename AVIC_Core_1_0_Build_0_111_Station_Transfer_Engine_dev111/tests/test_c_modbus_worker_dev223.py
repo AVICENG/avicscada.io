@@ -1091,7 +1091,7 @@ def test_compiled_c_modbus_rtu_uses_supervisor_inherited_pty_handle_when_enabled
         configured = exchange("configure", {
             "protocol": "modbus-rtu", "serial_port": slave_path,
             "baud_rate": 9600, "parity": "N", "data_bits": 8,
-            "stop_bits": 1, "unit_id": 7, "timeout": 2.0,
+            "stop_bits": 1, "unit_id": 7, "timeout": 1.0,
             "rts_mode": "none",
         })
         assert configured.kind == "configured"
