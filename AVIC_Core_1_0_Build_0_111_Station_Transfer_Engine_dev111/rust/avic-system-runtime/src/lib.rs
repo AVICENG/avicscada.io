@@ -966,7 +966,7 @@ impl ManagedWorker {
         self.transition_to(WorkerLifecycleState::Stopped)?;
         // The child is confirmed reaped and all pipe threads are joined above.
         // Only now may the exclusive serial lease be released.
-        self.serial_lease.take();
+        drop(self.serial_lease.take());
         Ok(())
     }
 
@@ -2084,7 +2084,7 @@ impl WorkerSupervisor {
         worker.transition_to(WorkerLifecycleState::Stopped)?;
         // STOP v1 ACK alone is not enough: release only after EOF, bounded
         // process reap, and successful I/O thread joins above.
-        worker.serial_lease.take();
+        drop(worker.serial_lease.take());
         Ok(status_from(
             id,
             WorkerState::Stopped,
