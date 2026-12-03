@@ -602,6 +602,9 @@ pub(crate) struct StagedStartDriverInstance {
     session_id: Option<String>,
     process_identity: Option<ProcessIdentity>,
     binding_prepare_attempted: bool,
+    /// A bounded PrepareBinding reply timeout is ambiguous: the owner may still apply it.
+    /// Even after best-effort compensation, this Host epoch must remain quarantined.
+    binding_prepare_uncertain: bool,
     worker_ready_confirmed: bool,
     active_session_attached: bool,
     endpoint_activation_attempted: bool,
@@ -780,6 +783,7 @@ impl StagedStartDriverInstance {
             session_id: None,
             process_identity: None,
             binding_prepare_attempted: false,
+            binding_prepare_uncertain: false,
             worker_ready_confirmed: false,
             active_session_attached: false,
             endpoint_activation_attempted: false,
@@ -950,9 +954,17 @@ impl StagedStartDriverInstance {
         // A bounded owner IPC timeout makes the prepare result uncertain.
         // Revoke the exact session even if prepare_binding returns an error.
         self.binding_prepare_attempted = true;
-        deps.runtime_client
+        if let Err(error) = deps
+            .runtime_client
             .prepare_binding(attestation.descriptor, attestation.verified_session)
-            .map_err(|_| "driver_instance_runtime_binding_prepare_failed")?;
+        {
+            self.binding_prepare_uncertain = error == "station_runtime_binding_prepare_timeout";
+            return Err(if self.binding_prepare_uncertain {
+                "driver_instance_runtime_binding_prepare_timeout"
+            } else {
+                "driver_instance_runtime_binding_prepare_failed"
+            });
+        }
 
         deps.runtime_client
             .worker_ready(&session_id, process_identity.clone())
@@ -1225,6 +1237,7 @@ impl StagedStartDriverInstance {
             && os_reap_confirmed
             && table_cleanup_ok
             && !self.active_persistence_uncertain
+            && !self.binding_prepare_uncertain
         {
             return host_control_error_response_bytes(&self.request_id, self.version, cause);
         }
