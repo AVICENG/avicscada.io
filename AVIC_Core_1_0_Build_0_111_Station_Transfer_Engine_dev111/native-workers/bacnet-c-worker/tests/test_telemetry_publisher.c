@@ -39,6 +39,24 @@ static void test_configure_and_unmapped_read(void)
         &publisher, stale, "12345678-1234-4234-8234-123456789abc", 9) == -1);
     assert(publisher == NULL);
     json_decref(stale);
+
+    stale = json_loads(VALID_CONFIG, 0, &error);
+    assert(stale != NULL);
+    data_plane = json_object_get(stale, "data_plane");
+    assert(json_object_set_new(data_plane, "runtime_generation", json_integer(100)) == 0);
+    assert(avic_bacnet_telemetry_publisher_configure(
+        &publisher, stale, "12345678-1234-4234-8234-123456789abc", 9) == -1);
+    assert(publisher == NULL);
+    json_decref(stale);
+
+    stale = json_loads(VALID_CONFIG, 0, &error);
+    assert(stale != NULL);
+    data_plane = json_object_get(stale, "data_plane");
+    assert(json_object_set_new(data_plane, "session_id", json_string("")) == 0);
+    assert(avic_bacnet_telemetry_publisher_configure(
+        &publisher, stale, "12345678-1234-4234-8234-123456789abc", 9) == -1);
+    assert(publisher == NULL);
+    json_decref(stale);
     json_decref(config);
 }
 
