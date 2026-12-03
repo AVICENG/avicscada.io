@@ -69,7 +69,7 @@ SHA-256 запроса и Ed25519 — независимые обязатель�
 
 Modbus TCP binding: ровно `unit_id` (0..=247), `function` (1..=4), `address` (0..=65535), `point_id`. Ключ уникальности адреса: `(unit_id, function, address)`. Если binding описывает диапазон регистров, запрещать пересечение диапазонов одного unit/function, а не только совпадение начального адреса.
 
-BACnet/IP binding: `device_instance`, `object_type`, `object_instance`, `property_id`, `array_index` по согласованному C sentinel mapping, `point_id`. Ключ уникальности: `(device_instance, object_type, object_instance, property_id, array_index)`. Нормализация отсутствующего array index должна совпадать с C Worker publisher и Rust Host validator.
+BACnet/IP binding: `object_type`, `object_instance`, `property_id`, optional `array_index`, `point_id`. `device_instance` задаётся один раз на уровне Worker instance config (root configure field), как уже требует BACnet C Worker; его значение входит в scope/profile validation и не дублируется в каждой binding-записи. Ключ уникальности внутри одного Worker instance: `(object_type, object_instance, property_id, array_index)`. Нормализация отсутствующего `array_index` — `UINT32_MAX`, ровно как в C publisher и Rust Host validator. Если в будущем один Worker instance будет обслуживать несколько BACnet devices, это потребует отдельной версии схемы с явным device_instance в binding и одновременного изменения C publisher, Rust validator и Station Manifest.
 
 Protocol tuple и диапазоны проверяются по тем же типам/диапазонам, что C Worker decoder/publisher. Несовпадение protocol с trusted WorkerProfile или prepared expected identity запрещает provisioning до создания endpoint или Runtime lane.
 
