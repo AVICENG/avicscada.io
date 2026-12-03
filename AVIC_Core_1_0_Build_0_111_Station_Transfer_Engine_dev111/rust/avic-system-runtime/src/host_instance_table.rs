@@ -429,11 +429,15 @@ impl HostInstanceTable {
         if record.state != HostInstanceState::Prepared { return Err(InstanceTableError::InvalidStateTransition); }
         if record.provisioned_manifest.is_none() { return Err(InstanceTableError::ManifestNotProvisioned); }
         if record.active_session.is_some() { return Err(InstanceTableError::SessionAlreadyActive); }
-        if session.runtime_generation == 0 || session.epoch == 0 || session.session_id.trim().is_empty()
-            || session.process_identity.pid == 0 || session.process_identity.start_token == 0
-            || session.process_identity.executable_sha256.len() != 64
+        if session.runtime_generation == 0
+            || session.epoch == 0
+            || session.runtime_generation != session.epoch
+            || session.session_id.trim().is_empty()
+            || session.process_identity.validate().is_err()
             || session.data_plane_descriptor.as_object().is_none()
-        { return Err(InstanceTableError::InvalidSessionIdentity); }
+        {
+            return Err(InstanceTableError::InvalidSessionIdentity);
+        }
         record.active_session = Some(session);
         Ok(())
     }
