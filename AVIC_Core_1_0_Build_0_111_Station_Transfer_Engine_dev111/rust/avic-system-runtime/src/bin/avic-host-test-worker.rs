@@ -48,6 +48,11 @@ fn main() -> io::Result<()> {
     let args = std::env::args().collect::<Vec<_>>();
     let delay_exit = args.iter().any(|arg| arg == "--delay-exit-75ms");
     let duplicate_stop_ack = args.iter().any(|arg| arg == "--duplicate-stop-ack");
+    // Fault-injection mode: accept INITIALIZE but deliberately withhold READY.
+    // Keep the IPC reader alive so Supervisor can still deliver STOP v1 and
+    // receive its authenticated stop_ack during staged-start rollback.
+    let silent_before_ready = std::env::var("AVIC_TEST_WORKER_MODE")
+        .is_ok_and(|mode| mode == "silent_before_ready");
 
     while let Some(frame) = read_frame(&mut input)? {
         let request: Value = serde_json::from_slice(&frame)
@@ -61,6 +66,11 @@ fn main() -> io::Result<()> {
             ));
         }
         let operation = request.get("kind").and_then(Value::as_str).unwrap_or("");
+        if operation == "initialize" && silent_before_ready {
+            // No READY frame is emitted. Continue reading the control stream;
+            // the normal STOP v1 branch below remains fully operational.
+            continue;
+        }
         let payload = match operation {
             "initialize" => json!({
                 "driver_id":request["payload"]["driver_id"],
