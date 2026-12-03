@@ -45,11 +45,11 @@ int main(void)
     assert(!avic_mqtt_validate_bindings(unknown_key));
     json_decref(unknown_key);
 
-    json_t *missing_decoder = parse("[{\\"point_id\\":\\"p1\\",\\"topic\\":\\"a/1\\",\\"qos\\":0}]");
+    json_t *missing_decoder = parse("[{\"point_id\":\"p1\",\"topic\":\"a/1\",\"qos\":0}]");
     assert(!avic_mqtt_validate_bindings(missing_decoder));
     json_decref(missing_decoder);
 
-    json_t *unsupported_decoder = parse("[{\\"point_id\\":\\"p1\\",\\"topic\\":\\"a/1\\",\\"qos\\":0,\\"decoder\\":\\"raw-text\\"}]");
+    json_t *unsupported_decoder = parse("[{\"point_id\":\"p1\",\"topic\":\"a/1\",\"qos\":0,\"decoder\":\"raw-text\"}]");
     assert(!avic_mqtt_validate_bindings(unsupported_decoder));
     json_decref(unsupported_decoder);
 
