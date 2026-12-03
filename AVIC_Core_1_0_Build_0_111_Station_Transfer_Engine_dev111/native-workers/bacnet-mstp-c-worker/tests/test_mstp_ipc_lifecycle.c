@@ -1,8 +1,12 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "mstp_ipc_stop.h"
 #include "mstp_worker_session.h"
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char *const SCOPE_FIELDS =
