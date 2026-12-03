@@ -9,7 +9,11 @@
 
 #define MQTT_DP_MAX_BINDINGS 512u
 #define MQTT_DP_MAX_POINT_ID 128u
+#ifdef _WIN32
 #define MQTT_DP_MAX_ENDPOINT 240u
+#else
+#define MQTT_DP_MAX_ENDPOINT 100u
+#endif
 #define MQTT_DP_RETRY_ATTEMPTS 3u
 #define MQTT_DP_RETRY_INITIAL_MS 25u
 #define MQTT_DP_RETRY_MAX_MS 100u
@@ -118,11 +122,10 @@ int avic_mqtt_telemetry_build_batch(
     json_t *value_copy = json_deep_copy(value);
     if (!item || !items || !root || !value_copy) goto fail;
 
-    if (json_object_set_new(item, "point_id", json_string(point_id)) != 0
-        || json_object_set_new(item, "value", value_copy) != 0) {
-        value_copy = NULL;
-        goto fail;
-    }
+    json_t *point_value = json_string(point_id);
+    if (!point_value) goto fail;
+    if (json_object_set_new(item, "point_id", point_value) != 0) goto fail;
+    if (json_object_set_new(item, "value", value_copy) != 0) goto fail;
     value_copy = NULL;
     if (json_object_set_new(item, "quality", json_string("GOOD")) != 0
         || json_object_set_new(item, "sequence", json_integer((json_int_t)sequence)) != 0
