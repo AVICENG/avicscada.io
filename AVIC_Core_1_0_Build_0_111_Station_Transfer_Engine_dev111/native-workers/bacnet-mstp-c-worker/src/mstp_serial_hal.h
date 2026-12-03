@@ -34,6 +34,13 @@ long avic_mstp_serial_read(avic_mstp_serial *serial, uint8_t *buffer,
 long avic_mstp_serial_write(avic_mstp_serial *serial, const uint8_t *buffer,
                             size_t length, int timeout_ms);
 
+/* Write one complete frame, wait for the UART transmit queue to drain,
+ * and always restore receive direction. A single monotonic deadline bounds
+ * the complete operation. */
+int avic_mstp_serial_write_frame(avic_mstp_serial *serial,
+                                 const uint8_t *frame, size_t length,
+                                 int timeout_ms);
+
 /* Explicit half-duplex direction control; no implicit toggling in read(). */
 int avic_mstp_serial_set_tx(avic_mstp_serial *serial, int enabled);
 int avic_mstp_serial_flush_rx(avic_mstp_serial *serial);
