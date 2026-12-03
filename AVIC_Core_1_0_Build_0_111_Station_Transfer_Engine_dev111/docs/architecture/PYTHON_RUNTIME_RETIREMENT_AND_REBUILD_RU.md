@@ -35,18 +35,22 @@ Station Runtime, не через Python и не через Supervisor hot-path.
 - C Worker adapters используют Python launcher как транспортный IPC endpoint.
 
 Это архитектурно устаревший слой и он НЕ должен считаться целевой production-реализацией.
-Он пока оставлен, потому что в репозитории ещё нет завершённого Python↔Rust Host Control
-client/API, который заменит эти вызовы без потери STOP/ACK, fencing, generation,
-quarantine, serial-handle transfer и recovery semantics.
+Linux UDS и Windows Named Pipe Python Host Control clients уже существуют; добавлены
+v2 методы register_driver_instance/start_driver_instance. Однако Rust start_driver_instance
+пока fail-closed, DriverManager не переведён на эти клиенты, а полный lifecycle
+STOP/ACK, fencing, generation, quarantine, serial-handle transfer и recovery semantics
+ещё не собран в один production flow. Поэтому launcher и serial lease пока нельзя
+удалить без потери работающего пути управления.
 
 ## Обязательный порядок вывода legacy
 
-1. Реализовать и протестировать двунаправленный Host Control IPC client для Python
-   engineering plane ↔ Rust Supervisor. Он отправляет намерения/конфигурацию, но не
-   создаёт процессы и не открывает field transports.
-2. Перевести DriverManager на Rust Host Control API; Rust Supervisor должен принимать
-   start/stop/restart/deploy с Artifact ID + Generation и возвращать подтверждённое
-   состояние.
+1. Завершить Rust Host Control lifecycle: durable registration → start → READY +
+   verified process identity → Data Plane admission → STOP ACK + OS reap → durable
+   STOPPED/QUARANTINED. Serial profiles должны передавать только Supervisor-owned
+   inherited FD/HANDLE.
+2. Перевести DriverManager на уже созданные Linux UDS / Windows Named Pipe клиенты;
+   он отправляет намерения/конфигурацию с Artifact ID + Generation и получает только
+   подтверждённое состояние от Rust Host.
 3. Перенести serial lease и наследование FD/HANDLE целиком в Rust Supervisor.
 4. Перевести adapters на получение telemetry/events через Runtime ingress; Python не
    должен быть hot-path транспорта или scheduler.
