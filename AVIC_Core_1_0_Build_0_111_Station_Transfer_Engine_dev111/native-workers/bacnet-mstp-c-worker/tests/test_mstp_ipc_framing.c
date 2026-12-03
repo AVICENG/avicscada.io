@@ -26,7 +26,7 @@ static int on_frame(const uint8_t *body, size_t length, void *opaque)
 
 static void test_fragmented_header_and_body(void)
 {
-    const uint8_t frame[] = {0, 0, 0, 13,
+    const uint8_t frame[] = {0, 0, 0, 11,
         '{','"','o','k','"',':','t','r','u','e','}'};
     avic_mstp_ipc_framer framer;
     capture result = {0};
