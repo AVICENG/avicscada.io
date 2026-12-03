@@ -80,6 +80,7 @@ pub trait DataPlaneEndpointManager: Send + Sync {
         &self,
         _worker_id: &str,
         _binding: &TrustedWorkerIngressBinding,
+        _now_monotonic_ms: u64,
     ) -> Result<(), &'static str> {
         Err("endpoint_arm_not_implemented")
     }
@@ -104,6 +105,7 @@ pub trait DataPlaneEndpointManager: Send + Sync {
         &self,
         _worker_id: &str,
         _binding: &TrustedWorkerIngressBinding,
+        _now_monotonic_ms: u64,
     ) -> Result<(), &'static str> {
         Err("endpoint_rearm_not_implemented")
     }
