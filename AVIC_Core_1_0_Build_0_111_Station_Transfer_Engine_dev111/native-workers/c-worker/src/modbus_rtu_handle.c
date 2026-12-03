@@ -149,8 +149,12 @@ int avic_rtu_handle_open(avic_rtu_handle_t *serial, int baud_rate, char parity,
     if (!raw || strcmp(raw, "198") != 0) { errno = EBADF; return 0; }
     int fd = 198;
     int flags = fcntl(fd, F_GETFD);
-    if (flags < 0 || !isatty(fd)) { errno = EBADF; return 0; }
-    if (fcntl(fd, F_SETFD, flags | FD_CLOEXEC) != 0) return 0;
+    if (flags < 0) { errno = EBADF; return 0; }
+    if (!isatty(fd)) { close(fd); errno = EBADF; return 0; }
+    if (fcntl(fd, F_SETFD, flags | FD_CLOEXEC) != 0) {
+        close(fd);
+        return 0;
+    }
     int status_flags = fcntl(fd, F_GETFL);
     if (status_flags >= 0) (void)fcntl(fd, F_SETFL, status_flags | O_NONBLOCK);
     if (!configure_posix(fd, baud_rate, parity, data_bits, stop_bits)) {
@@ -316,13 +320,13 @@ int avic_rtu_read(avic_rtu_handle_t *serial, int unit_id, int function,
         if (error && error_size) (void)snprintf(error, error_size, "RTU response function/byte-count mismatch");
         return 0;
     }
-    uint8_t tail[250];
+    uint8_t tail[252];
     if (expected_bytes + 2 > sizeof(tail)
         || !serial_read_exact(serial, tail, expected_bytes + 2)) {
         if (error && error_size) (void)snprintf(error, error_size, "RTU response data timeout/read failure");
         return 0;
     }
-    uint8_t frame[253];
+    uint8_t frame[255];
     memcpy(frame, header, sizeof(header));
     memcpy(frame + sizeof(header), tail, expected_bytes + 2);
     size_t frame_length = sizeof(header) + expected_bytes + 2;
