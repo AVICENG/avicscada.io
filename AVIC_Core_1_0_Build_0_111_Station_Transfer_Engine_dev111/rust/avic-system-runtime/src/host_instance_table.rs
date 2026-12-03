@@ -939,12 +939,7 @@ mod tests {
                 start_token: 1,
                 executable_sha256: "a".repeat(64),
             },
-            data_plane_descriptor: test_data_plane_descriptor(
-                worker_id,
-                generation,
-                1,
-                session_id,
-            ),
+            data_plane_descriptor: test_data_plane_descriptor(worker_id, generation, 1, session_id),
         }
     }
 
