@@ -114,12 +114,12 @@ static int valid_endpoint(const char *endpoint)
         || path_length > MQTT_DP_MAX_ENDPOINT || endpoint[path_length - 1u] == '/') return 0;
     const char *segment = endpoint + 1;
     for (const char *p = segment;; ++p) {
-        if (*p == '/' || *p == '\\0') {
+        if (*p == '/' || *p == '\0') {
             size_t length = (size_t)(p - segment);
             if (length == 0u || (length == 1u && segment[0] == '.')
                 || (length == 2u && segment[0] == '.' && segment[1] == '.'))
                 return 0;
-            if (*p == '\\0') break;
+            if (*p == '\0') break;
             segment = p + 1;
         }
     }
