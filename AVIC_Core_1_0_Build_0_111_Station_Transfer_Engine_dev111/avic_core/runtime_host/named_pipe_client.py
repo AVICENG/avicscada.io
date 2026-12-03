@@ -69,6 +69,42 @@ class WindowsNamedPipeHostControlClient:
             raise HostControlProtocolError("stop_worker result must be an object")
         return result
 
+    def register_driver_instance(self, descriptor: dict[str, Any]) -> dict[str, Any]:
+        """Register a scoped instance against the Host's immutable trusted profile."""
+        from .uds_client import _validate_driver_instance_descriptor
+
+        _validate_driver_instance_descriptor(descriptor)
+        result = self._request(
+            "register_driver_instance", {"descriptor": descriptor}, version=2
+        )
+        if not isinstance(result, dict):
+            raise HostControlProtocolError("register_driver_instance result must be an object")
+        return result
+
+    def start_driver_instance(
+        self,
+        *,
+        installation_id: str,
+        project_id: str,
+        station_id: str,
+        driver_instance_id: str,
+    ) -> dict[str, Any]:
+        """Request Host-owned start; never falls back to a local process launch."""
+        from .uds_client import _validate_identifier
+
+        scope = {
+            "installation_id": installation_id,
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_instance_id": driver_instance_id,
+        }
+        for key, value in scope.items():
+            _validate_identifier(value, key)
+        result = self._request("start_driver_instance", scope, version=2)
+        if not isinstance(result, dict):
+            raise HostControlProtocolError("start_driver_instance result must be an object")
+        return result
+
     def _request(self, operation: str, payload: dict[str, Any], *, version: int) -> Any:
         if os.name != "nt":
             raise NotImplementedError("Windows Named Pipe transport is available only on Windows")
