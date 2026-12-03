@@ -2167,6 +2167,127 @@ mod provisioning_fault_injection_tests {
         let _ = std::fs::remove_file(path);
     }
 
+    fn attestation_fixture() -> (RuntimeHandshakeAttestation, WorkerScope, PreparedWorkerInstance) {
+        let prepared = prepared();
+        let scope = prepared.spec.expected_scope.clone();
+        let descriptor = BindingDescriptor {
+            station_id: scope.station_id.clone(),
+            worker_id: prepared.spec.id.clone(),
+            driver_instance_id: prepared.driver_instance_id.clone(),
+            artifact_id: "artifact-fi".into(),
+            capability_digest: [0x11; 32],
+            generation: prepared.artifact_generation,
+            epoch: 9,
+            session_id: "session-fi".into(),
+            control_revision: 7,
+            protocol_version: 1,
+            lease_duration_ms: 30_000,
+        };
+        let context = crate::session_auth::SessionContext {
+            station_id: descriptor.station_id.clone(),
+            worker_id: descriptor.worker_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(),
+            artifact_id: descriptor.artifact_id.clone(),
+            generation: descriptor.generation,
+            epoch: descriptor.epoch,
+            session_id: descriptor.session_id.clone(),
+            control_revision: descriptor.control_revision,
+            protocol_version: descriptor.protocol_version,
+        };
+        (
+            RuntimeHandshakeAttestation {
+                descriptor,
+                verified_session: crate::session_auth::VerifiedSession::for_test(context),
+            },
+            scope,
+            prepared,
+        )
+    }
+
+    #[test]
+    fn attestation_rejects_zero_or_mismatched_supervisor_runtime_epoch() {
+        let (mut attestation, scope, prepared) = attestation_fixture();
+        attestation.descriptor.epoch = 0;
+        assert_eq!(
+            attestation.validate_against(&scope, &prepared, 0),
+            Err("handshake_attestation_descriptor_mismatch")
+        );
+
+        let (attestation, scope, prepared) = attestation_fixture();
+        assert_eq!(
+            attestation.validate_against(&scope, &prepared, 10),
+            Err("handshake_attestation_descriptor_mismatch")
+        );
+    }
+
+    #[test]
+    fn attestation_rejects_station_worker_and_artifact_generation_context_mismatch() {
+        let (attestation, scope, prepared) = attestation_fixture();
+        let mut wrong_station = crate::session_auth::SessionContext {
+            station_id: "wrong-station".into(),
+            worker_id: attestation.descriptor.worker_id.clone(),
+            driver_instance_id: attestation.descriptor.driver_instance_id.clone(),
+            artifact_id: attestation.descriptor.artifact_id.clone(),
+            generation: attestation.descriptor.generation,
+            epoch: attestation.descriptor.epoch,
+            session_id: attestation.descriptor.session_id.clone(),
+            control_revision: attestation.descriptor.control_revision,
+            protocol_version: attestation.descriptor.protocol_version,
+        };
+        let station_attestation = RuntimeHandshakeAttestation {
+            descriptor: attestation.descriptor.clone(),
+            verified_session: crate::session_auth::VerifiedSession::for_test(wrong_station.clone()),
+        };
+        assert_eq!(
+            station_attestation.validate_against(&scope, &prepared, 9),
+            Err("handshake_attestation_context_mismatch")
+        );
+
+        wrong_station.station_id = attestation.descriptor.station_id.clone();
+        wrong_station.worker_id = "wrong-worker".into();
+        let worker_attestation = RuntimeHandshakeAttestation {
+            descriptor: attestation.descriptor.clone(),
+            verified_session: crate::session_auth::VerifiedSession::for_test(wrong_station.clone()),
+        };
+        assert_eq!(
+            worker_attestation.validate_against(&scope, &prepared, 9),
+            Err("handshake_attestation_context_mismatch")
+        );
+
+        wrong_station.worker_id = attestation.descriptor.worker_id.clone();
+        wrong_station.generation += 1;
+        let generation_attestation = RuntimeHandshakeAttestation {
+            descriptor: attestation.descriptor.clone(),
+            verified_session: crate::session_auth::VerifiedSession::for_test(wrong_station),
+        };
+        assert_eq!(
+            generation_attestation.validate_against(&scope, &prepared, 9),
+            Err("handshake_attestation_context_mismatch")
+        );
+    }
+
+    #[test]
+    fn process_identity_validation_rejects_zero_pid_start_token_and_bad_digest() {
+        let valid = ProcessIdentity {
+            pid: 42,
+            start_token: 99,
+            executable_sha256: "ab".repeat(32),
+        };
+        assert!(valid.validate().is_ok());
+
+        let mut invalid = valid.clone();
+        invalid.pid = 0;
+        assert!(invalid.validate().is_err());
+
+        let mut invalid = valid.clone();
+        invalid.start_token = 0;
+        assert!(invalid.validate().is_err());
+
+        let mut invalid = valid;
+        invalid.executable_sha256 = "abc".into();
+        assert!(invalid.validate().is_err());
+    }
+
     #[test]
     fn successful_provision_stores_manifest_without_creating_endpoint() {
         let (mut table, mut ledger, path) = fixture("commit");
