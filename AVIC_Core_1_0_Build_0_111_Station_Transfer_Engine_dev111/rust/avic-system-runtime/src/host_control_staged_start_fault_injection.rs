@@ -5,7 +5,7 @@
 use super::*;
 
 #[test]
-fn dev571_1_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_state() {
+fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_state() {
     // Resolve the package binary built by Cargo. The lib unit-test executable
     // lives under target/<profile>/deps; the companion binary is one directory up.
     let current_test = std::env::current_exe().expect("test executable path");
@@ -145,6 +145,370 @@ fn dev571_1_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory
     // opening the previous Host epoch's ledger fences Prepared to Quarantined.
     drop(ledger);
     let reopened = HostGenerationLedger::open(&ledger_path).expect("cold reopen ledger");
+    assert_eq!(
+        reopened.state(&ledger_key),
+        Some(LedgerInstanceState::Quarantined)
+    );
+    drop(reopened);
+    let _ = std::fs::remove_file(ledger_path);
+}
+
+
+struct Dev568HandshakeAuthority;
+
+impl SessionHandshakeAuthority for Dev568HandshakeAuthority {
+    fn attest_ready_session(
+        &self,
+        scope: &WorkerScope,
+        prepared: &PreparedWorkerInstance,
+        runtime_epoch: u64,
+        _process_identity: &ProcessIdentity,
+    ) -> Result<RuntimeHandshakeAttestation, &'static str> {
+        use crate::session_auth::{create_runtime_proof, verify_runtime_proof, SessionContext};
+
+        let context = SessionContext {
+            station_id: scope.station_id.clone(),
+            worker_id: scope.worker_id.clone(),
+            driver_instance_id: scope.driver_instance_id.clone(),
+            artifact_id: "artifact-dev568".into(),
+            generation: prepared.artifact_generation,
+            epoch: runtime_epoch,
+            session_id: format!("session-dev568-{runtime_epoch}"),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        let descriptor = BindingDescriptor {
+            station_id: context.station_id.clone(),
+            worker_id: context.worker_id.clone(),
+            driver_instance_id: context.driver_instance_id.clone(),
+            artifact_id: context.artifact_id.clone(),
+            capability_digest: [0x55; 32],
+            generation: context.generation,
+            epoch: context.epoch,
+            session_id: context.session_id.clone(),
+            control_revision: context.control_revision,
+            protocol_version: context.protocol_version,
+            lease_duration_ms: 30_000,
+        };
+        let proof = create_runtime_proof(
+            "dev568-test-key-v1",
+            &[0x6a; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+        )
+        .map_err(|_| "dev568_test_proof_creation_failed")?;
+        let verified_session = verify_runtime_proof(
+            "dev568-test-key-v1",
+            &[0x6a; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+            &proof,
+        )
+        .map_err(|_| "dev568_test_proof_verification_failed")?;
+        Ok(RuntimeHandshakeAttestation {
+            descriptor,
+            verified_session,
+        })
+    }
+}
+
+/// Uses two real Host adapters over the same live owner: PrepareBinding gets
+/// a 2 ms reply deadline while rollback commands get 100 ms. The barrier holds
+/// the actual owner thread after authenticated READY and before Prepare applies.
+struct Dev568OwnerTimeoutClient {
+    normal: crate::station_control_service::HostStationRuntimeControlAdapter,
+    short: crate::station_control_service::HostStationRuntimeControlAdapter,
+    owner_client: crate::station_control_service::StationRuntimeControlClient,
+    release_owner: Arc<Mutex<Option<std::sync::mpsc::SyncSender<()>>>>,
+    activate_calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl StationRuntimeControlClient for Dev568OwnerTimeoutClient {
+    fn register_worker_lane(
+        &self,
+        approval: DriverAdmissionApproval,
+        source_id: &str,
+        allowed_point_ids: Vec<String>,
+    ) -> Result<(), &'static str> {
+        StationRuntimeControlClient::register_worker_lane(
+            &self.normal, approval, source_id, allowed_point_ids,
+        )
+    }
+
+    fn unregister_worker_lane(&self, worker_id: &str) -> Result<(), &'static str> {
+        StationRuntimeControlClient::unregister_worker_lane(&self.normal, worker_id)
+    }
+
+    fn revoke_worker_binding(&self, worker_id: &str) -> Result<(), &'static str> {
+        StationRuntimeControlClient::revoke_worker_binding(&self.normal, worker_id)
+    }
+
+    fn prepare_binding(
+        &self,
+        descriptor: BindingDescriptor,
+        verified_session: VerifiedSession,
+    ) -> Result<(), &'static str> {
+        let (entered, release) = self.owner_client.hold_owner_for_test();
+        entered
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(|_| "dev568_owner_barrier_not_entered")?;
+        *self.release_owner.lock().unwrap() = Some(release);
+        StationRuntimeControlClient::prepare_binding(&self.short, descriptor, verified_session)
+    }
+
+    fn worker_ready(
+        &self,
+        session_id: &str,
+        process_identity: ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        StationRuntimeControlClient::worker_ready(&self.normal, session_id, process_identity)
+    }
+
+    fn activate_binding(
+        &self,
+        session_id: &str,
+    ) -> Result<TrustedWorkerIngressBinding, &'static str> {
+        self.activate_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        StationRuntimeControlClient::activate_binding(&self.normal, session_id)
+    }
+
+    fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str> {
+        StationRuntimeControlClient::revoke_binding(&self.normal, session_id)
+    }
+
+    fn monotonic_now_ms(&self) -> Result<u64, &'static str> {
+        StationRuntimeControlClient::monotonic_now_ms(&self.normal)
+    }
+
+    fn confirm_process_reaped(
+        &self,
+        session_id: &str,
+        process_identity: ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        StationRuntimeControlClient::confirm_process_reaped(
+            &self.normal, session_id, process_identity,
+        )
+    }
+}
+
+#[test]
+fn dev568_ambiguous_prepare_timeout_quarantines_full_host_start_with_live_runtime_owner() {
+    use crate::host_generation_ledger::{LedgerInstanceKey, LedgerInstanceState};
+    use crate::station_control_service::{
+        HostStationRuntimeControlAdapter, StationMonotonicClock, StationRuntimeControlService,
+    };
+    use crate::station_runtime::StationRuntime;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let worker_path = std::env::var_os("AVIC_HOST_TEST_WORKER_PATH")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute() && path.is_file())
+        .expect("CI must build and expose the real avic-host-test-worker binary");
+    let worker_sha256 = format!(
+        "{:x}",
+        Sha256::digest(std::fs::read(&worker_path).expect("read test Worker"))
+    );
+    let mut actual_prepared = prepared();
+    actual_prepared.spec.executable = worker_path;
+    actual_prepared.spec.expected_executable_sha256 = worker_sha256.clone();
+    actual_prepared.spec.expected_identity.executable_sha256 = worker_sha256;
+    actual_prepared.spec.expected_identity.package_version = "test-fixture-1.0".into();
+    actual_prepared.spec.expected_identity.ipc_contract_version = "1.0".into();
+    actual_prepared.spec.expected_identity.capabilities =
+        ["test.lifecycle".to_owned()].into_iter().collect();
+    actual_prepared.spec.args.clear();
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let ledger_path = std::env::temp_dir().join(format!(
+        "avic-dev568-ambiguous-prepare-{}-{nonce}.jsonl",
+        std::process::id()
+    ));
+    let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-dev568").into();
+    let mut table = HostInstanceTable::new();
+    table
+        .insert_prepared_for_test(actual_prepared, descriptor_digest)
+        .unwrap();
+    let ledger_key = LedgerInstanceKey {
+        installation_id: INSTALL.into(),
+        project_id: PROJECT.into(),
+        station_id: STATION.into(),
+        driver_instance_id: INSTANCE.into(),
+    };
+    let mut ledger = HostGenerationLedger::open(&ledger_path).unwrap();
+    ledger
+        .register(ledger_key.clone(), 12, descriptor_digest)
+        .unwrap();
+
+    let mut runtime = StationRuntime::new(STATION.into(), 12).unwrap();
+    runtime.start().unwrap();
+    let service =
+        StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+    let owner_client = service.client();
+    let provisioning_adapter =
+        HostStationRuntimeControlAdapter::new(owner_client.clone(), Duration::from_secs(2))
+            .unwrap();
+    let provision_calls = Arc::new(Mutex::new(Calls::default()));
+    let provision_dependencies = HostControlProvisioningDeps {
+        manifest_resolver: Box::new(Resolver(provision_calls.clone())),
+        admission_authority: Box::new(Admission),
+        handshake_authority: Arc::new(RejectingHandshakeAuthority),
+        endpoint_manager: Box::new(HostPlatformEndpointAdapter::with_runtime_client(
+            Box::new(EndpointManager {
+                calls: provision_calls.clone(),
+                committed: Mutex::new(Vec::new()),
+            }),
+            &provisioning_adapter,
+        )),
+        runtime_client: Box::new(provisioning_adapter),
+    };
+    provision(&mut table, &mut ledger, &provision_dependencies)
+        .expect("real owner must admit the immutable Worker lane");
+
+    let normal_adapter =
+        HostStationRuntimeControlAdapter::new(owner_client.clone(), Duration::from_millis(100))
+            .unwrap();
+    let short_adapter =
+        HostStationRuntimeControlAdapter::new(owner_client.clone(), Duration::from_millis(2))
+            .unwrap();
+    let activate_calls = Arc::new(AtomicUsize::new(0));
+    let release_owner = Arc::new(Mutex::new(None));
+    let endpoint_calls = Arc::new(Mutex::new(Calls::default()));
+    let endpoint_adapter = HostPlatformEndpointAdapter::with_runtime_client(
+        Box::new(EndpointManager {
+            calls: endpoint_calls.clone(),
+            committed: Mutex::new(Vec::new()),
+        }),
+        &normal_adapter,
+    );
+    let dependencies = HostControlProvisioningDeps {
+        manifest_resolver: Box::new(Resolver(Arc::new(Mutex::new(Calls::default())))),
+        admission_authority: Box::new(Admission),
+        handshake_authority: Arc::new(Dev568HandshakeAuthority),
+        endpoint_manager: Box::new(endpoint_adapter),
+        runtime_client: Box::new(Dev568OwnerTimeoutClient {
+            normal: normal_adapter,
+            short: short_adapter,
+            owner_client: owner_client.clone(),
+            release_owner: release_owner.clone(),
+            activate_calls: activate_calls.clone(),
+        }),
+    };
+
+    let mut supervisor = crate::WorkerSupervisor::new();
+    let mut transaction = StagedStartDriverInstance::begin(
+        &mut supervisor,
+        &mut table,
+        INSTALL.into(),
+        PROJECT.into(),
+        STATION.into(),
+        INSTANCE.into(),
+        "dev568-ambiguous-prepare".into(),
+        HOST_CONTROL_MUTATION_VERSION,
+        &dependencies,
+        &mut ledger,
+    )
+    .expect("start real test Worker with deferred READY barrier");
+
+    let ready_deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        supervisor.watchdog_tick();
+        if supervisor.lifecycle_state(&worker_id()).unwrap()
+            == crate::WorkerLifecycleState::Ready
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < ready_deadline,
+            "real test Worker did not reach authenticated READY"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let response = transaction
+        .advance(&mut supervisor, &mut table, &mut ledger, &dependencies)
+        .expect("ambiguous PrepareBinding timeout must complete rollback");
+    let response: Value = serde_json::from_slice(&response).expect("Host Control response");
+    assert_eq!(response["ok"], false);
+    assert_eq!(
+        response["error"]["code"],
+        "driver_instance_start_rollback_quarantined"
+    );
+    assert_eq!(
+        supervisor.status(&worker_id()).unwrap().state,
+        crate::WorkerState::Stopped,
+        "STOP v1 + EOF + OS reap must complete before Host quarantine"
+    );
+    assert_eq!(
+        activate_calls.load(Ordering::SeqCst),
+        0,
+        "activation must never run after ambiguous PrepareBinding timeout"
+    );
+
+    let process_identity = transaction
+        .process_identity
+        .clone()
+        .expect("authenticated READY process identity retained");
+    let session_id = transaction
+        .session_id
+        .clone()
+        .expect("ambiguous session identity retained");
+    assert_eq!(
+        table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
+        HostInstanceState::Quarantined
+    );
+    assert!(table
+        .get(INSTALL, PROJECT, STATION, INSTANCE)
+        .unwrap()
+        .active_session
+        .is_none());
+    assert!(!table.endpoint_descriptor_attached(INSTALL, PROJECT, STATION, INSTANCE));
+    assert_eq!(ledger.state(&ledger_key), Some(LedgerInstanceState::Quarantined));
+
+    {
+        let endpoint_state = endpoint_calls.lock().unwrap();
+        assert_eq!(endpoint_state.create, 0);
+        assert_eq!(endpoint_state.commit, 0);
+        assert_eq!(endpoint_state.cleanup, 0);
+        assert_eq!(endpoint_state.disarm, 0);
+    }
+
+    // The owner was held through the full Host rollback. It now applies the
+    // late Prepare, queued WorkerReady and queued Revoke in FIFO order.
+    release_owner
+        .lock()
+        .unwrap()
+        .take()
+        .expect("Prepare timeout must leave the owner barrier held")
+        .send(())
+        .unwrap();
+    let recovery_adapter =
+        HostStationRuntimeControlAdapter::new(owner_client.clone(), Duration::from_secs(2))
+            .unwrap();
+    StationRuntimeControlClient::confirm_process_reaped(
+        &recovery_adapter,
+        &session_id,
+        process_identity,
+    )
+    .expect("late prepared session must release only after exact OS reap confirmation");
+    assert!(owner_client
+        .active_ingress_binding(worker_id(), Duration::from_secs(2))
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
+        HostInstanceState::Quarantined,
+        "late Runtime cleanup must not downgrade Host quarantine"
+    );
+
+    service.shutdown().unwrap();
+    drop(ledger);
+    let reopened = HostGenerationLedger::open(&ledger_path).expect("cold reopen Host ledger");
     assert_eq!(
         reopened.state(&ledger_key),
         Some(LedgerInstanceState::Quarantined)
