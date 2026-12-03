@@ -4218,7 +4218,7 @@ mod provisioning_fault_injection_tests {
     }
 
 
-    #[path = "host_control_staged_start_fault_injection.rs"]
+    #[path = "../../host_control_staged_start_fault_injection.rs"]
     mod staged_start_fault_injection;
 
 
