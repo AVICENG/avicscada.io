@@ -106,12 +106,15 @@ static void test_initialize_and_correlated_responses(void)
 
 static void test_initialize_configure_start_sequence(void)
 {
-    avic_mstp_ipc_context context = initialized_context();
+    avic_mstp_ipc_context context;
     avic_mstp_config config;
     uint32_t inter_octet = 0u, tx_timeout = 0u;
+    json_t *initialize = initialize_envelope();
     json_t *configure = configure_envelope(SCOPE_FIELDS, VALID_CONFIG, 2u);
     json_t *start = start_envelope(3u);
-    assert(configure != NULL && start != NULL);
+    memset(&context, 0, sizeof(context));
+    assert(initialize != NULL && configure != NULL && start != NULL);
+    assert(avic_mstp_ipc_accept_initialize(&context, initialize) == AVIC_MSTP_IPC_OK);
     assert(avic_mstp_ipc_accept_configure(&context, configure, &config,
         &inter_octet, &tx_timeout) == AVIC_MSTP_IPC_OK);
     assert(context.incoming_sequence == 2u);
@@ -121,6 +124,7 @@ static void test_initialize_configure_start_sequence(void)
     assert(inter_octet == 20u && tx_timeout == 100u);
     assert(avic_mstp_ipc_accept_start(&context, start) == AVIC_MSTP_IPC_OK);
     assert(context.incoming_sequence == 3u);
+    json_decref(initialize);
     json_decref(configure);
     json_decref(start);
 }
