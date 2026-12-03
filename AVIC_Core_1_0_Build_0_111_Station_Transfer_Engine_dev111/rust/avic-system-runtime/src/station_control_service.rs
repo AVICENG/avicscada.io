@@ -1109,6 +1109,10 @@ mod tests {
                 Duration::from_secs(2),
             )
             .unwrap();
+        assert_eq!(
+            client.unregister_worker_lane(&context.worker_id, Duration::from_secs(2)),
+            Err(StationDataPlaneError::ActiveWorker)
+        );
         let wrong_identity = ProcessIdentity {
             pid: identity.pid,
             start_token: identity.start_token + 1,
