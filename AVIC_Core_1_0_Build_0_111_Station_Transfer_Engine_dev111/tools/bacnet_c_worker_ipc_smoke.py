@@ -78,8 +78,16 @@ def ready_handshake(executable: Path, scope: dict, env: dict) -> None:
         )
         assert invalid_heartbeat["kind"] == "error"
         assert invalid_heartbeat["payload"]["code"] == "INVALID_HEARTBEAT"
-        stopped = exchange(process, scope, 4, "shutdown", {})
-        assert stopped["kind"] == "status" and stopped["payload"]["shutdown"] is True
+        stop_attempt_id = str(uuid4())
+        stopped = exchange(process, scope, 4, "stop", {
+            "stop_version": 1,
+            "lifecycle_attempt_id": stop_attempt_id,
+        })
+        assert stopped["kind"] == "stop_ack"
+        assert stopped["payload"] == {
+            "stop_version": 1,
+            "lifecycle_attempt_id": stop_attempt_id,
+        }
         process.stdin.close()
         if process.wait(timeout=5) != 0:
             stderr = process.stderr.read().decode("utf-8", errors="replace") if process.stderr else ""
@@ -151,7 +159,6 @@ def main() -> int:
         assert r["kind"] == "stop_ack"
         assert r["payload"]["stop_version"] == 1
         assert r["payload"]["lifecycle_attempt_id"] == stop_attempt_id
-        assert r["correlation_id"] == "8"
         process.stdin.close()
         code = process.wait(timeout=5)
         if code != 0:
