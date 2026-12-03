@@ -296,6 +296,10 @@ static long windows_io(avic_mstp_serial *serial, void *buffer, size_t length,
             errno = EIO;
             return -1;
         }
+        if (errors != 0) {
+            errno = EIO;
+            return -1;
+        }
         if (status.cbInQue > 0) {
             DWORD request = status.cbInQue;
             if ((size_t)request > length) request = (DWORD)length;
