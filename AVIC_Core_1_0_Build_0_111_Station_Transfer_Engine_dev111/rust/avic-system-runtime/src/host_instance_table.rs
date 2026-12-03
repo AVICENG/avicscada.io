@@ -428,6 +428,9 @@ impl HostInstanceTable {
         let record = self.current.get_mut(&key).ok_or(InstanceTableError::UnknownInstance)?;
         if record.state != HostInstanceState::Prepared { return Err(InstanceTableError::InvalidStateTransition); }
         if record.provisioned_manifest.is_none() { return Err(InstanceTableError::ManifestNotProvisioned); }
+        if !record.data_plane_provisioned {
+            return Err(InstanceTableError::DescriptorEncoding);
+        }
         if record.active_session.is_some() { return Err(InstanceTableError::SessionAlreadyActive); }
         if session.runtime_generation == 0
             || session.epoch == 0
