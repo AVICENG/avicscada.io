@@ -691,8 +691,52 @@ impl HostControlRequest {
                                         .map(|status| worker_status_value(&status))
                                         .map_err(|_| "driver_instance_status_unavailable"),
                                     Err(_) => {
-                                        let _ = supervisor.stop(&prepared.spec.id);
-                                        Err("driver_instance_activation_persistence_failed")
+                                        match supervisor.stop(&prepared.spec.id) {
+                                            Ok(status)
+                                                if status.state == crate::WorkerState::Stopped =>
+                                            {
+                                                match table.transition_durable(
+                                                    &installation_id,
+                                                    &project_id,
+                                                    &station_id,
+                                                    &driver_instance_id,
+                                                    crate::host_instance_table::HostInstanceState::Stopped,
+                                                    ledger,
+                                                ) {
+                                                    Ok(()) => Err(
+                                                        "driver_instance_activation_failed_worker_stopped",
+                                                    ),
+                                                    Err(_) => {
+                                                        let _ = table.mark_quarantined(
+                                                            &installation_id,
+                                                            &project_id,
+                                                            &station_id,
+                                                            &driver_instance_id,
+                                                        );
+                                                        Err(
+                                                            "driver_instance_activation_persistence_failed",
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            _ => {
+                                                let _ = table.transition_durable(
+                                                    &installation_id,
+                                                    &project_id,
+                                                    &station_id,
+                                                    &driver_instance_id,
+                                                    crate::host_instance_table::HostInstanceState::Quarantined,
+                                                    ledger,
+                                                );
+                                                let _ = table.mark_quarantined(
+                                                    &installation_id,
+                                                    &project_id,
+                                                    &station_id,
+                                                    &driver_instance_id,
+                                                );
+                                                Err("driver_instance_activation_persistence_failed")
+                                            }
+                                        }
                                     }
                                 }
                             }
