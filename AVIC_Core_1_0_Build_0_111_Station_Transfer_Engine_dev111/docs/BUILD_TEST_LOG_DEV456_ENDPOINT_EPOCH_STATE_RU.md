@@ -32,6 +32,7 @@ PR: #145 (Draft; не объединён)
 - имеют явные `arm`, `disarm`, `revoke`, `rearm_for_new_session`;
 - требуют live lease при arm/rearm;
 - сверяют полный tuple с текущим Station Runtime binding перед enqueue и owner-forward;
+- при первом отсутствии Active binding, истечении lease или несовпадении tuple немедленно снимают listener/pipe и переводят endpoint в Revoked до следующей сессии;
 - сохраняют endpoint disarmed/revoked при отсутствии Active binding;
 - повторно проверяют ProcessIdentity на уровне ОС.
 
