@@ -48,11 +48,15 @@ fn main() -> io::Result<()> {
     let args = std::env::args().collect::<Vec<_>>();
     let delay_exit = args.iter().any(|arg| arg == "--delay-exit-75ms");
     let duplicate_stop_ack = args.iter().any(|arg| arg == "--duplicate-stop-ack");
+    // Supervisor clears the inherited environment and forwards only an explicit
+    // allowlist. Keep this test-only behavior selected by a trusted WorkerSpec arg.
+    let silent_before_ready_arg = args.iter().any(|arg| arg == "--silent-before-ready");
     // Fault-injection mode: accept INITIALIZE but deliberately withhold READY.
     // Keep the IPC reader alive so Supervisor can still deliver STOP v1 and
     // receive its authenticated stop_ack during staged-start rollback.
-    let silent_before_ready = std::env::var("AVIC_TEST_WORKER_MODE")
-        .is_ok_and(|mode| mode == "silent_before_ready");
+    let silent_before_ready = silent_before_ready_arg
+        || std::env::var("AVIC_TEST_WORKER_MODE")
+            .is_ok_and(|mode| mode == "silent_before_ready");
 
     while let Some(frame) = read_frame(&mut input)? {
         let request: Value = serde_json::from_slice(&frame)
