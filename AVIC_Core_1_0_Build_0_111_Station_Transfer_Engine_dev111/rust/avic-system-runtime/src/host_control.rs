@@ -4063,4 +4063,244 @@ mod provisioning_fault_injection_tests {
     #[path = "host_control_staged_start_fault_injection.rs"]
     mod staged_start_fault_injection;
 
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn staged_start_partial_real_uds_bind_disarm_and_quarantine_matrix() {
+        use crate::host_generation_ledger::{LedgerInstanceKey, LedgerInstanceState};
+        use crate::station_control_service::{
+            HostStationRuntimeControlAdapter, StationMonotonicClock,
+            StationRuntimeControlService,
+        };
+        use crate::station_runtime::StationRuntime;
+        use crate::worker_ingress::{
+            EndpointArmState, WorkerIngressHub, WorkerIngressLimits, WorkerLaneLimits,
+        };
+        use std::time::Instant;
+
+        for fail_disarm in [false, true] {
+            let current_test = std::env::current_exe().expect("test executable path");
+            let debug_dir = current_test
+                .parent()
+                .and_then(std::path::Path::parent)
+                .expect("Cargo target/debug directory");
+            let worker_path = debug_dir.join("avic-host-test-worker");
+            assert!(worker_path.is_file(), "missing real test Worker: {}", worker_path.display());
+            let worker_sha256 = format!(
+                "{:x}",
+                Sha256::digest(std::fs::read(&worker_path).expect("read test Worker"))
+            );
+            let mut actual_prepared = prepared();
+            actual_prepared.spec.executable = worker_path;
+            actual_prepared.spec.expected_executable_sha256 = worker_sha256.clone();
+            actual_prepared.spec.expected_identity.executable_sha256 = worker_sha256;
+            actual_prepared.spec.expected_identity.driver_id = "test-native-worker".into();
+            actual_prepared.spec.expected_identity.package_version = "test-fixture-1.0".into();
+            actual_prepared.spec.expected_identity.ipc_contract_version = "1.0".into();
+            actual_prepared.spec.expected_identity.capabilities =
+                ["test.lifecycle".to_owned()].into_iter().collect();
+
+            let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let ledger_path = std::env::temp_dir().join(format!(
+                "avic-staged-partial-uds-{}-{nonce}.jsonl",
+                std::process::id()
+            ));
+            let socket_path = std::env::temp_dir().join(format!(
+                "av{nonce:x}.sock"
+            ));
+            let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
+            let mut table = HostInstanceTable::new();
+            table.insert_prepared_for_test(actual_prepared, descriptor_digest).unwrap();
+            let ledger_key = LedgerInstanceKey {
+                installation_id: INSTALL.into(),
+                project_id: PROJECT.into(),
+                station_id: STATION.into(),
+                driver_instance_id: INSTANCE.into(),
+            };
+            let mut ledger = HostGenerationLedger::open(&ledger_path).unwrap();
+            ledger.register(ledger_key.clone(), 12, descriptor_digest).unwrap();
+
+            let mut runtime = StationRuntime::new(STATION, 12).unwrap();
+            runtime.start().unwrap();
+            let service = StationRuntimeControlService::start(
+                runtime,
+                StationMonotonicClock::new(),
+            )
+            .unwrap();
+            let adapter = HostStationRuntimeControlAdapter::new(
+                service.client(),
+                Duration::from_secs(2),
+            )
+            .unwrap();
+            let clock = adapter.monotonic_clock();
+
+            let manager = Arc::new(Mutex::new(crate::worker_uds::WorkerUdsEndpointManager::new()));
+            let mut registration_hub = WorkerIngressHub::new(WorkerIngressLimits {
+                max_workers: 4,
+                per_worker: WorkerLaneLimits {
+                    max_items: 2,
+                    max_bytes: 4096,
+                },
+                total_items: 4,
+                total_bytes: 8192,
+            })
+            .unwrap();
+            let endpoint_approval = DriverAdmissionGate::evaluate(
+                worker_id(),
+                DriverProtocol::ModbusTcp,
+                test_complete_evidence(),
+            )
+            .unwrap();
+            manager
+                .lock()
+                .unwrap()
+                .register_worker(
+                    &mut registration_hub,
+                    endpoint_approval,
+                    "source-fi",
+                    socket_path.clone(),
+                    Duration::from_secs(2),
+                    vec!["holding.10".into()],
+                )
+                .unwrap();
+
+            let endpoint_base = Arc::new(HostPlatformEndpointAdapter::unix_uds(
+                manager.clone(),
+                clock,
+            ));
+            let endpoint_inner: Arc<dyn DataPlaneEndpointManager> = endpoint_base.clone();
+            let trace = RuntimeRollbackTrace::default();
+            let mut tracing_endpoint =
+                TracingEndpointManager::new(endpoint_inner, trace.clone());
+            tracing_endpoint
+                .fail_after_partial_bind
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            tracing_endpoint
+                .fail_disarm
+                .store(fail_disarm, std::sync::atomic::Ordering::SeqCst);
+            let create_calls = tracing_endpoint.create_calls.clone();
+            let disarm_calls = tracing_endpoint.disarm_calls.clone();
+            let cleanup_calls = tracing_endpoint.cleanup_calls.clone();
+            let held_partial_lease = tracing_endpoint.held_partial_lease.clone();
+
+            let runtime_adapter: Arc<dyn StationRuntimeControlClient> = Arc::new(adapter);
+            let calls = Arc::new(Mutex::new(Calls::default()));
+            let dependencies = HostControlProvisioningDeps {
+                manifest_resolver: Box::new(Resolver(calls.clone())),
+                admission_authority: Box::new(Admission),
+                handshake_authority: Arc::new(RealRuntimeHandshakeAuthority {
+                    client: service.client(),
+                }),
+                endpoint_manager: Box::new(tracing_endpoint),
+                runtime_client: Box::new(TracingRuntimeClient {
+                    inner: runtime_adapter,
+                    trace: trace.clone(),
+                    fail_activate: false,
+                }),
+            };
+            provision(&mut table, &mut ledger, &dependencies).unwrap();
+
+            let mut supervisor = crate::WorkerSupervisor::new();
+            let mut transaction = StagedStartDriverInstance::begin(
+                &mut supervisor,
+                &mut table,
+                INSTALL.into(),
+                PROJECT.into(),
+                STATION.into(),
+                INSTANCE.into(),
+                if fail_disarm {
+                    "staged-partial-uds-disarm-failure".into()
+                } else {
+                    "staged-partial-uds-disarm-success".into()
+                },
+                HOST_CONTROL_MUTATION_VERSION,
+                &dependencies,
+                &mut ledger,
+            )
+            .expect("real Worker must enter deferred startup");
+
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let response = loop {
+                supervisor.watchdog_tick();
+                if let Some(response) =
+                    transaction.advance(&mut supervisor, &mut table, &mut ledger, &dependencies)
+                {
+                    break response;
+                }
+                assert!(Instant::now() < deadline, "real Worker did not reach endpoint activation");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            let response: Value = serde_json::from_slice(&response).unwrap();
+            assert_eq!(response["ok"], false);
+            assert_eq!(
+                response["error"]["code"],
+                "driver_instance_endpoint_activation_failed"
+            );
+            assert_eq!(
+                trace.snapshot(),
+                vec![
+                    "C1:disarm",
+                    "B0:worker_ready",
+                    "B:revoke_binding",
+                    "B2:confirm_process_reaped"
+                ]
+            );
+            assert_eq!(
+                supervisor.status(&worker_id()).unwrap().state,
+                crate::WorkerState::Stopped
+            );
+            assert_eq!(create_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert_eq!(disarm_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert_eq!(cleanup_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+            assert!(held_partial_lease.lock().unwrap().is_some());
+            assert!(socket_path.exists() == fail_disarm);
+            assert_eq!(
+                manager.lock().unwrap().active_binding(&worker_id()).is_some(),
+                fail_disarm
+            );
+            match manager.lock().unwrap().endpoint_arm_state(&worker_id()) {
+                Some(EndpointArmState::Armed(_)) => assert!(fail_disarm),
+                Some(EndpointArmState::Disarmed { .. }) => assert!(!fail_disarm),
+                state => panic!("unexpected endpoint arm state: {state:?}"),
+            }
+            assert!(service
+                .client()
+                .active_ingress_binding(worker_id(), Duration::from_secs(2))
+                .unwrap()
+                .is_none());
+
+            let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
+            assert_eq!(
+                record.state,
+                if fail_disarm {
+                    HostInstanceState::Quarantined
+                } else {
+                    HostInstanceState::Prepared
+                }
+            );
+            assert!(record.provisioned_manifest.is_some());
+            assert!(record.active_session.is_none());
+            assert!(!table.endpoint_descriptor_attached(INSTALL, PROJECT, STATION, INSTANCE));
+
+            drop(ledger);
+            let reopened = HostGenerationLedger::open(&ledger_path).unwrap();
+            assert_eq!(
+                reopened.state(&ledger_key),
+                Some(LedgerInstanceState::Quarantined)
+            );
+            drop(reopened);
+
+            // The failure case deliberately leaves the real socket Armed until
+            // this explicit test cleanup; dropping the diagnostic lease never
+            // substitutes for closing the OS listener.
+            if fail_disarm {
+                endpoint_base.cleanup(&worker_id()).unwrap();
+            }
+            held_partial_lease.lock().unwrap().take();
+            assert!(!socket_path.exists());
+            service.shutdown().unwrap();
+            let _ = std::fs::remove_file(ledger_path);
+        }
+    }
+
 }
