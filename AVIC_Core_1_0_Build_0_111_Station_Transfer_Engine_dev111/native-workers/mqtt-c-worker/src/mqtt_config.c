@@ -22,7 +22,6 @@ int avic_mqtt_topic_filter_valid(const char *filter)
     for (const char *p = filter;; ++p) {
         char ch = *p;
         if (ch == '/' || ch == '\0') {
-            if (segment_length == 0 && ch == '/') return 0;
             if (segment_length > 0) {
                 if (memchr(segment, '#', segment_length)
                     && !(segment_length == 1 && segment[0] == '#'
