@@ -342,11 +342,12 @@ static void on_connection_lost(void *context,char *cause) {
 }
 static int on_message(void *context,char *topic,int topic_len,MQTTAsync_message *message) {
     worker_t *w=context;
-    if (!topic || !message || message->payloadlen < 0 || (size_t)message->payloadlen > MAX_PAYLOAD) {
+    if (!topic || !message || topic_len < 0 || message->payloadlen < 0
+        || (size_t)message->payloadlen > MAX_PAYLOAD) {
         enqueue_event(w,"fault",json_pack("{s:s}","message","MQTT message exceeds worker payload limit"));
     } else {
         size_t tn=topic_len>0?(size_t)topic_len:strlen(topic);
-        if(tn>=MAX_TOPIC) {
+        if(tn>=MAX_TOPIC || memchr(topic, '\0', tn) != NULL) {
             enqueue_event(w,"fault",json_pack("{s:s}","message","MQTT topic exceeds worker topic limit"));
         } else {
             char topic_copy[MAX_TOPIC]; memcpy(topic_copy,topic,tn); topic_copy[tn]=0;
