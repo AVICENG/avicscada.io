@@ -1344,8 +1344,6 @@ pub enum HostControlError {
     InvalidRequestId,
     UnknownOperation,
     InvalidPayload,
-    #[path = "host_control_staged_start_fault_injection.rs"]
-    mod staged_start_fault_injection;
 }
 
 impl HostControlRequest {
@@ -3963,5 +3961,9 @@ mod provisioning_fault_injection_tests {
         service.shutdown().unwrap();
         let _ = std::fs::remove_file(ledger_path);
     }
+
+
+    #[path = "host_control_staged_start_fault_injection.rs"]
+    mod staged_start_fault_injection;
 
 }
