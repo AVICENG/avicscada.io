@@ -262,7 +262,8 @@ impl WorkerUdsEndpoint {
             .lock()
             .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
         let (mut stream, peer, header, sequence, frame) = self.receive_one_unlocked()?;
-        if binding.worker_id() != self.worker_id
+        if binding.endpoint_identity() != *expected_identity
+            || binding.worker_id() != self.worker_id
             || binding.generation() != header.station_generation
             || binding.process_identity().pid != peer.pid
             || !crate::process_host::verify_process_start_token(binding.process_identity())
@@ -317,6 +318,7 @@ impl WorkerUdsEndpoint {
     pub fn receive_and_forward(
         &self,
         client: &StationRuntimeControlClient,
+        expected_identity: &EndpointBindingIdentity,
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
         owner_timeout: Duration,
@@ -895,8 +897,17 @@ impl WorkerUdsEndpointManager {
             .endpoints
             .get(worker_id)
             .ok_or(WorkerUdsError::WorkerNotReady)?;
+        let binding = client
+            .active_ingress_binding(worker_id, owner_timeout)
+            .map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?
+            .ok_or(WorkerUdsError::BindingNotAdmitted)?;
+        let identity = binding.endpoint_identity();
+        if active.binding_identity.as_ref() != Some(&identity) {
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
         active.endpoint.receive_and_forward(
             client,
+            &identity,
             receive_timestamp_ns,
             server_timestamp_ns,
             owner_timeout,
