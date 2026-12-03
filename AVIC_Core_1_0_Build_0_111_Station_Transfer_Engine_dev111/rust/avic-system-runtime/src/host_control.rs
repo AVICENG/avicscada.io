@@ -1912,7 +1912,19 @@ mod provisioning_fault_injection_tests {
         )).unwrap();
         assert_eq!(start["ok"], false);
         assert_eq!(supervisor.worker_count(), 0);
-        drop(ledger); let _ = std::fs::remove_file(path);
+        drop(ledger);
+        let recovered = HostGenerationLedger::open(&path).unwrap();
+        assert_eq!(
+            recovered.state(&LedgerInstanceKey {
+                installation_id: INSTALL.into(),
+                project_id: PROJECT.into(),
+                station_id: STATION.into(),
+                driver_instance_id: INSTANCE.into(),
+            }),
+            Some(LedgerInstanceState::Quarantined)
+        );
+        drop(recovered);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
@@ -1947,6 +1959,17 @@ mod provisioning_fault_injection_tests {
         );
         drop(calls);
         drop(ledger);
+        let recovered = HostGenerationLedger::open(&path).unwrap();
+        assert_eq!(
+            recovered.state(&LedgerInstanceKey {
+                installation_id: INSTALL.into(),
+                project_id: PROJECT.into(),
+                station_id: STATION.into(),
+                driver_instance_id: INSTANCE.into(),
+            }),
+            Some(LedgerInstanceState::Quarantined)
+        );
+        drop(recovered);
         let _ = std::fs::remove_file(path);
     }
 
