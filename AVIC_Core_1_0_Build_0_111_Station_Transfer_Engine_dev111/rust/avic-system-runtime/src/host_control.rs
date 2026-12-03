@@ -1695,6 +1695,7 @@ mod provisioning_fault_injection_tests {
         fail_cleanup: bool,
         invalid_bindings: bool,
         wrong_protocol: bool,
+        stale_artifact_generation: bool,
     }
 
     struct Resolver(Arc<Mutex<Calls>>);
@@ -1711,6 +1712,7 @@ mod provisioning_fault_injection_tests {
             }
             let calls = self.0.lock().unwrap();
             let invalid = calls.invalid_bindings;
+            let stale_generation = calls.stale_artifact_generation;
             let protocol = if calls.wrong_protocol {
                 DriverProtocol::BacnetIp
             } else {
@@ -1718,7 +1720,7 @@ mod provisioning_fault_injection_tests {
             };
             drop(calls);
             Ok(ResolvedPointManifest {
-                artifact_generation: 12,
+                artifact_generation: if stale_generation { 11 } else { 12 },
                 protocol,
                 source_id: "source-fi".into(),
                 point_ids: vec!["holding.10".into()],
@@ -2042,6 +2044,29 @@ mod provisioning_fault_injection_tests {
             Some(LedgerInstanceState::Quarantined)
         );
         drop(recovered);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn manifest_artifact_generation_must_match_prepared_instance_before_side_effects() {
+        let (mut table, mut ledger, path) = fixture("generation-mismatch");
+        let calls = Arc::new(Mutex::new(Calls {
+            stale_artifact_generation: true,
+            ..Calls::default()
+        }));
+        let dependencies = deps(calls.clone());
+        assert_eq!(
+            provision(&mut table, &mut ledger, &dependencies),
+            Err("driver_instance_artifact_generation_mismatch")
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.register, 0);
+        assert_eq!(calls.create, 0);
+        assert_eq!(calls.commit, 0);
+        assert_eq!(table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state, HostInstanceState::Prepared);
+        assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
+        drop(calls);
+        drop(ledger);
         let _ = std::fs::remove_file(path);
     }
 
