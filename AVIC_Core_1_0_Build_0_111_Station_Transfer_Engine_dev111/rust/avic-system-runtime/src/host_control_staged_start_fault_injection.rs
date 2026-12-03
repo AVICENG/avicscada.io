@@ -264,7 +264,14 @@ impl StationRuntimeControlClient for Dev568OwnerTimeoutClient {
             .recv_timeout(Duration::from_secs(2))
             .map_err(|_| "dev568_owner_barrier_not_entered")?;
         *self.release_owner.lock().unwrap() = Some(release);
-        StationRuntimeControlClient::prepare_binding(&self.short, descriptor, verified_session)
+        let result =
+            StationRuntimeControlClient::prepare_binding(&self.short, descriptor, verified_session);
+        assert_eq!(
+            result,
+            Err("station_runtime_binding_prepare_timeout"),
+            "owner command must be enqueued before the bounded reply timeout"
+        );
+        result
     }
 
     fn worker_ready(
@@ -446,7 +453,7 @@ fn dev568_ambiguous_prepare_timeout_quarantines_full_host_start_with_live_runtim
     assert_eq!(response["ok"], false);
     assert_eq!(
         response["error"]["code"],
-        "driver_instance_start_rollback_quarantined"
+        "driver_instance_runtime_binding_prepare_timeout_quarantined"
     );
     assert_eq!(
         supervisor.status(&worker_id()).unwrap().state,
