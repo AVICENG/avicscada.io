@@ -2921,12 +2921,13 @@ mod provisioning_fault_injection_tests {
     #[test]
     fn attestation_rejects_descriptor_scope_and_artifact_mismatches() {
         let (attestation, scope, prepared) = attestation_fixture();
+        let context = attestation.verified_session.context().clone();
 
         let mut wrong_station = attestation.descriptor.clone();
         wrong_station.station_id = "wrong-station".into();
         let station_attestation = RuntimeHandshakeAttestation {
             descriptor: wrong_station,
-            verified_session: attestation.verified_session.clone(),
+            verified_session: crate::session_auth::VerifiedSession::for_test(context.clone()),
         };
         assert_eq!(
             station_attestation.validate_against(&scope, &prepared, 9),
@@ -2937,7 +2938,7 @@ mod provisioning_fault_injection_tests {
         wrong_worker.worker_id = "wrong-worker".into();
         let worker_attestation = RuntimeHandshakeAttestation {
             descriptor: wrong_worker,
-            verified_session: attestation.verified_session.clone(),
+            verified_session: crate::session_auth::VerifiedSession::for_test(context.clone()),
         };
         assert_eq!(
             worker_attestation.validate_against(&scope, &prepared, 9),
@@ -2948,7 +2949,7 @@ mod provisioning_fault_injection_tests {
         wrong_generation.generation += 1;
         let generation_attestation = RuntimeHandshakeAttestation {
             descriptor: wrong_generation,
-            verified_session: attestation.verified_session,
+            verified_session: crate::session_auth::VerifiedSession::for_test(context),
         };
         assert_eq!(
             generation_attestation.validate_against(&scope, &prepared, 9),
