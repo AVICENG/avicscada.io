@@ -3057,6 +3057,62 @@ mod provisioning_fault_injection_tests {
     }
 
     #[test]
+    fn staged_start_requires_manifest_before_any_supervisor_spawn() {
+        let (mut table, mut ledger, path) = fixture("staged-start-no-manifest");
+        let calls = Arc::new(Mutex::new(Calls::default()));
+        let dependencies = deps(calls.clone());
+        let mut supervisor = crate::WorkerSupervisor::new();
+
+        assert_eq!(
+            staged_start_driver_instance_transaction(
+                &mut table, &mut ledger, &dependencies, &mut supervisor,
+                INSTALL, PROJECT, STATION, INSTANCE,
+            ),
+            Err("driver_instance_manifest_not_provisioned"),
+        );
+        assert_eq!(supervisor.worker_count(), 0);
+        assert_eq!(
+            table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
+            HostInstanceState::Prepared,
+        );
+        assert_eq!(calls.lock().unwrap().create, 0);
+        drop(ledger);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn staged_start_uses_deferred_supervisor_entry_after_manifest_provision() {
+        let (mut table, mut ledger, path) = fixture("staged-start-deferred");
+        let calls = Arc::new(Mutex::new(Calls::default()));
+        let dependencies = deps(calls.clone());
+        provision(&mut table, &mut ledger, &dependencies).unwrap();
+        let mut supervisor = crate::WorkerSupervisor::new();
+
+        // The fixture deliberately points at a non-existent executable. This
+        // proves Host enters the deferred API and fails closed before it can
+        // create a Runtime binding or endpoint; it is not a positive E2E test.
+        assert_eq!(
+            staged_start_driver_instance_transaction(
+                &mut table, &mut ledger, &dependencies, &mut supervisor,
+                INSTALL, PROJECT, STATION, INSTANCE,
+            ),
+            Err("driver_instance_start_deferred_failed"),
+        );
+        assert_eq!(supervisor.worker_count(), 0);
+        assert_eq!(
+            table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
+            HostInstanceState::Prepared,
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.create, 0);
+        assert_eq!(calls.commit, 0);
+        assert_eq!(calls.cleanup, 0);
+        drop(calls);
+        drop(ledger);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn successful_provision_stores_manifest_without_creating_endpoint() {
         let (mut table, mut ledger, path) = fixture("commit");
         let calls = Arc::new(Mutex::new(Calls::default()));
