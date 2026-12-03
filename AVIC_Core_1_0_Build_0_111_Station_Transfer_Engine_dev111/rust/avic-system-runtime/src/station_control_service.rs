@@ -982,10 +982,16 @@ mod tests {
         assert_eq!(
             client.enqueue_authenticated_batch(
                 "worker-service-test",
-                ProcessIdentity {
-                    pid: std::process::id(),
-                    start_token: 1,
-                    executable_sha256: "aa".repeat(32),
+                TrustedWorkerIngressBinding {
+                    worker_id: "worker-service-test".to_owned(),
+                    session_id: "not-active-session".to_owned(),
+                    generation: 5,
+                    epoch: 1,
+                    process_identity: ProcessIdentity {
+                        pid: std::process::id(),
+                        start_token: 1,
+                        executable_sha256: "aa".repeat(32),
+                    },
                 },
                 vec![sample],
                 Duration::from_secs(2),
@@ -1160,11 +1166,12 @@ mod tests {
             client.unregister_worker_lane(&context.worker_id, Duration::from_secs(2)),
             Err(StationDataPlaneError::ActiveWorker)
         );
-        let wrong_identity = ProcessIdentity {
-            pid: identity.pid,
-            start_token: identity.start_token + 1,
-            executable_sha256: identity.executable_sha256.clone(),
-        };
+        let active_binding = client
+            .active_ingress_binding(&context.worker_id, Duration::from_secs(2))
+            .unwrap()
+            .expect("active binding issued by Station Runtime");
+        let mut wrong_binding = active_binding.clone();
+        wrong_binding.process_identity.start_token += 1;
         let sample = WorkerPoint {
             point_id: "space.temp".to_owned(),
             point: PointValue {
@@ -1183,7 +1190,7 @@ mod tests {
         assert_eq!(
             client.enqueue_authenticated_batch(
                 &context.worker_id,
-                wrong_identity,
+                wrong_binding,
                 vec![sample.clone()],
                 Duration::from_secs(2),
             ),
@@ -1192,7 +1199,7 @@ mod tests {
         client
             .enqueue_authenticated_batch(
                 &context.worker_id,
-                identity.clone(),
+                active_binding,
                 vec![sample],
                 Duration::from_secs(2),
             )
