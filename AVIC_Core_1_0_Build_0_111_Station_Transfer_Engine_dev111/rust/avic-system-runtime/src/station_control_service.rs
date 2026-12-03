@@ -111,6 +111,11 @@ enum Command {
     IngressStats {
         response: SyncSender<WorkerIngressStats>,
     },
+    #[cfg(test)]
+    HoldOwnerForTest {
+        entered: SyncSender<()>,
+        release: Receiver<()>,
+    },
     RegisterSession {
         key: SessionKeyMaterial,
         expected_context: SessionContext,
@@ -247,6 +252,17 @@ impl StationRuntimeControlClient {
             TrySendError::Full(_) => StationDataPlaneError::QueueFull,
             TrySendError::Disconnected(_) => StationDataPlaneError::Stopped,
         })
+    }
+
+    #[cfg(test)]
+    fn hold_owner_for_test(&self) -> (Receiver<()>, SyncSender<()>) {
+        let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::HoldOwnerForTest {
+            entered: entered_tx,
+            release: release_rx,
+        }).expect("test owner barrier must enqueue");
+        (entered_rx, release_tx)
     }
 
     /// Register a Worker lane with a Station-issued admission approval and the
@@ -858,6 +874,11 @@ fn run_owner(
                 );
                 let _ = response.send(result);
             }
+            #[cfg(test)]
+            Command::HoldOwnerForTest { entered, release } => {
+                let _ = entered.send(());
+                let _ = release.recv();
+            }
             Command::Shutdown => break,
         }
     }
@@ -951,6 +972,74 @@ mod tests {
             "session-never-prepared",
             ProcessIdentity { pid: 9876, start_token: 1, executable_sha256: "c".repeat(64) },
         ).unwrap();
+        service.shutdown().unwrap();
+    }
+
+    #[test]
+    fn prepare_timeout_after_enqueue_is_revoked_on_real_runtime_owner() {
+        use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+        use crate::session_auth::{create_runtime_proof, verify_runtime_proof};
+
+        let context = context();
+        let capability_digest = [0x55; 32];
+        let descriptor = BindingDescriptor {
+            station_id: context.station_id.clone(),
+            worker_id: context.worker_id.clone(),
+            driver_instance_id: context.driver_instance_id.clone(),
+            artifact_id: context.artifact_id.clone(),
+            capability_digest,
+            generation: context.generation,
+            epoch: context.epoch,
+            session_id: context.session_id.clone(),
+            control_revision: context.control_revision,
+            protocol_version: context.protocol_version,
+            lease_duration_ms: 30_000,
+        };
+        let proof = create_runtime_proof(
+            "service-test-key-v1", &[0x6a; 32], &context, &[0x11; 32], &[0x22; 32],
+        ).unwrap();
+        let verified = verify_runtime_proof(
+            "service-test-key-v1", &[0x6a; 32], &context, &[0x11; 32], &[0x22; 32], &proof,
+        ).unwrap();
+        let mut runtime = StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        runtime.start().unwrap();
+        let service = StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let client = service.client();
+
+        // Hold the real owner thread so PrepareBinding is definitely queued
+        // before its bounded reply timeout expires.
+        let (entered, release) = client.hold_owner_for_test();
+        entered.recv_timeout(Duration::from_secs(2)).unwrap();
+        let identity = ProcessIdentity {
+            pid: 4321,
+            start_token: 77,
+            executable_sha256: "d".repeat(64),
+        };
+        assert_eq!(
+            client.prepare_binding(descriptor, verified, Duration::from_millis(2)),
+            Err(StationDataPlaneError::Timeout),
+        );
+        // Queue READY and Revoke behind the timed-out Prepare. The owner will
+        // process all three in order after the barrier is released.
+        assert_eq!(
+            client.worker_ready(context.session_id.clone(), identity.clone(), Duration::from_millis(2)),
+            Err(StationDataPlaneError::Timeout),
+        );
+        assert_eq!(
+            client.revoke_binding(context.session_id.clone(), Duration::from_millis(2)),
+            Err(StationDataPlaneError::Timeout),
+        );
+        release.send(()).unwrap();
+
+        // Retry through the same owner. Revoke/confirm are idempotent and
+        // the exact process identity is required before reservation release.
+        client.revoke_binding(context.session_id.clone(), Duration::from_secs(2)).unwrap();
+        client.confirm_process_reaped(
+            context.session_id.clone(), identity, Duration::from_secs(2),
+        ).unwrap();
+        assert!(client.active_ingress_binding(
+            context.worker_id.clone(), Duration::from_secs(2),
+        ).unwrap().is_none());
         service.shutdown().unwrap();
     }
 
