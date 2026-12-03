@@ -968,25 +968,30 @@ impl WorkerUdsEndpointManager {
     /// WorkerIngressHub. The owner client performs the final lease and identity
     /// revalidation before this endpoint sends ACK.
     pub fn receive_and_forward(
-        &self,
+        &mut self,
         worker_id: &str,
         client: &StationRuntimeControlClient,
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
         owner_timeout: Duration,
     ) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, usize), WorkerUdsError> {
-        let active = self
-            .endpoints
-            .get(worker_id)
-            .ok_or(WorkerUdsError::WorkerNotReady)?;
-        let binding = client
-            .active_ingress_binding(worker_id, owner_timeout)
-            .map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?
-            .ok_or(WorkerUdsError::BindingNotAdmitted)?;
+        let binding = match client.active_ingress_binding(worker_id, owner_timeout) {
+            Ok(Some(binding)) => binding,
+            Ok(None) => {
+                self.deactivate(worker_id);
+                return Err(WorkerUdsError::BindingNotAdmitted);
+            }
+            Err(_) => {
+                self.deactivate(worker_id);
+                return Err(WorkerUdsError::RuntimeOwnerRejected);
+            }
+        };
         let identity = binding.endpoint_identity();
-        if active.binding_identity.as_ref() != Some(&identity) {
+        if self.active_endpoint_identity(worker_id) != Some(&identity) {
+            self.deactivate(worker_id);
             return Err(WorkerUdsError::BindingNotAdmitted);
         }
+        let active = self.endpoints.get(worker_id).ok_or(WorkerUdsError::WorkerNotReady)?;
         active.endpoint.receive_and_forward(
             client,
             &identity,
@@ -997,7 +1002,7 @@ impl WorkerUdsEndpointManager {
     }
 
     pub fn receive_and_enqueue(
-        &self,
+        &mut self,
         worker_id: &str,
         hub: &mut WorkerIngressHub,
         runtime: &mut StationRuntime,
@@ -1005,19 +1010,23 @@ impl WorkerUdsEndpointManager {
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
     ) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, usize), WorkerUdsError> {
-        let active = self
-            .endpoints
-            .get(worker_id)
-            .ok_or(WorkerUdsError::WorkerNotReady)?;
-        let binding = runtime
-            .active_worker_ingress_binding(worker_id, now_monotonic_ms)
-            .ok_or(WorkerUdsError::BindingNotAdmitted)?;
-        if binding.process_identity().pid != active.pid
-            || binding.generation() != active.generation
-            || active.binding_identity.as_ref() != Some(&binding.endpoint_identity())
-        {
+        let binding = match runtime.active_worker_ingress_binding(worker_id, now_monotonic_ms) {
+            Some(binding) => binding,
+            None => {
+                self.deactivate(worker_id);
+                return Err(WorkerUdsError::BindingNotAdmitted);
+            }
+        };
+        let matches = self.endpoints.get(worker_id).is_some_and(|active| {
+            binding.process_identity().pid == active.pid
+                && binding.generation() == active.generation
+                && active.binding_identity.as_ref() == Some(&binding.endpoint_identity())
+        });
+        if !matches {
+            self.deactivate(worker_id);
             return Err(WorkerUdsError::BindingNotAdmitted);
         }
+        let active = self.endpoints.get(worker_id).ok_or(WorkerUdsError::WorkerNotReady)?;
         active.endpoint.receive_and_enqueue_trusted(
             hub,
             runtime,
