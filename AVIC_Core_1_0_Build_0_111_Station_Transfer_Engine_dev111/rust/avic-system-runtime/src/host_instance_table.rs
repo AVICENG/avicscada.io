@@ -393,7 +393,9 @@ impl HostInstanceTable {
         point_bindings: serde_json::Value,
     ) -> Result<Vec<String>, InstanceTableError> {
         if manifest_sha256.len() != 64
-            || !manifest_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            || !manifest_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         {
             return Err(InstanceTableError::DescriptorEncoding);
         }
@@ -411,7 +413,10 @@ impl HostInstanceTable {
             station_id: station_id.to_owned(),
             driver_instance_id: driver_instance_id.to_owned(),
         };
-        let record = self.current.get_mut(&key).ok_or(InstanceTableError::UnknownInstance)?;
+        let record = self
+            .current
+            .get_mut(&key)
+            .ok_or(InstanceTableError::UnknownInstance)?;
         record.provisioning_manifest_sha256 = Some(manifest_sha256.to_owned());
         Ok(point_ids)
     }
@@ -430,7 +435,10 @@ impl HostInstanceTable {
         if !record.data_plane_provisioned {
             return None;
         }
-        record.provisioning_manifest_sha256.as_deref().map(|stored| stored == manifest_sha256)
+        record
+            .provisioning_manifest_sha256
+            .as_deref()
+            .map(|stored| stored == manifest_sha256)
     }
 
     /// True only after the immutable endpoint descriptor and exact point
@@ -791,7 +799,9 @@ mod tests {
     fn manifest_provisioning_replay_is_idempotent_and_conflicts_on_digest_change() {
         let mut table = HostInstanceTable::new();
         let descriptor = descriptor(7, "127.0.0.1");
-        table.insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap()).unwrap();
+        table
+            .insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap())
+            .unwrap();
         let endpoint = serde_json::json!({
             "endpoint": "/run/avic/station/worker.sock",
             "expected_server_pid": std::process::id(),
@@ -807,8 +817,13 @@ mod tests {
         }]);
         let digest = "a".repeat(64);
         table.attach_data_plane_provisioning_for_manifest(
-            "install-a", "project-a", "station-a", "instance-a",
-            &digest, endpoint, bindings
+            "install-a",
+            "project-a",
+            "station-a",
+            "instance-a",
+            &digest,
+            endpoint,
+            bindings
         ).unwrap();
         assert_eq!(
             table.provisioning_manifest_matches(
