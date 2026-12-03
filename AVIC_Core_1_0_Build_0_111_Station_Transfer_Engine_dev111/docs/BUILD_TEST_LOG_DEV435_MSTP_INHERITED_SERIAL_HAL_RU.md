@@ -18,16 +18,16 @@
 
 ## Проверки
 
-На CI commit `23b63c4baa964f826638f73a676fb4e459d89203`:
+На CI commit `c42202080000387734b470df4c4c3dc2d8940e87`:
 - Linux C Worker job: 10/10 CTest passed.
 - Windows C Worker job: 10/10 CTest passed.
 - В обеих ОС отдельный `avic_bacnet_mstp_serial_hal_tests` прошёл.
 - Architecture Gate на том же HEAD: PASS.
 
-PTY тест Linux проверяет inherited FD 198, передачу байтов в обоих направлениях, timeout при отсутствии данных, отказ на неподдерживаемой скорости, fail-closed для kernel RS-485 на PTY и то, что HAL close не закрывает Supervisor-owned descriptor.
+PTY тест Linux проверяет inherited FD 198, передачу байтов в обоих направлениях через полную frame-write операцию, bounded read timeout, отказ на неподдерживаемой скорости, fail-closed для kernel RS-485 на PTY и то, что HAL close не закрывает Supervisor-owned descriptor.
 Windows тест проверяет fail-closed поведение при отсутствии inherited HANDLE и запрет kernel_rs485 режима; Windows реальный COM hardware acceptance не выполнен.
 
-Текущий зафиксированный HEAD для этой приёмки: `23b63c4baa964f826638f73a676fb4e459d89203`. Source и тесты HAL прошли Linux/Windows CI на этом HEAD.
+Текущий зафиксированный HEAD для этой приёмки: `c42202080000387734b470df4c4c3dc2d8940e87`. Source и тесты HAL прошли Linux/Windows CI на этом HEAD.
 
 ## Что НЕ заявлено как готовое
 
