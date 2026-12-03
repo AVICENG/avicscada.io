@@ -14,6 +14,7 @@ use crate::ipc::WorkerScope;
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use serde_json::Value;
 use std::sync::Arc;
+use crate::station_control_service::StationMonotonicClock;
 
 
 pub const HOST_CONTROL_CONTRACT: &str = "avic.runtime.host";
@@ -192,6 +193,98 @@ pub trait DataPlaneEndpointManager: Send + Sync {
     /// infallible (e.g. insertion into an owner-thread map); it must not bind,
     /// allocate, or perform I/O.
     fn commit(&self, worker_id: &str, lease: Box<dyn DataPlaneEndpointLease>);
+}
+
+/// Platform-neutral Host adapter. It wraps the platform-specific UDS or
+/// Named Pipe manager while sharing the exact Station Runtime monotonic clock
+/// used to create and validate binding lease deadlines.
+pub struct HostPlatformEndpointAdapter {
+    inner: Box<dyn DataPlaneEndpointManager>,
+    clock: StationMonotonicClock,
+}
+
+impl HostPlatformEndpointAdapter {
+    pub fn new(
+        inner: Box<dyn DataPlaneEndpointManager>,
+        clock: StationMonotonicClock,
+    ) -> Self {
+        Self { inner, clock }
+    }
+
+    /// Build the Unix adapter around the single-owner UDS endpoint manager.
+    #[cfg(unix)]
+    pub fn unix_uds(
+        manager: Arc<std::sync::Mutex<crate::worker_uds::WorkerUdsEndpointManager>>,
+        clock: StationMonotonicClock,
+    ) -> Self {
+        Self::new(
+            Box::new(crate::worker_uds::WorkerUdsDataPlaneEndpointAdapter::new(manager)),
+            clock,
+        )
+    }
+
+    /// Build the Windows adapter around the single-owner Named Pipe manager.
+    #[cfg(windows)]
+    pub fn windows_named_pipe(
+        manager: Arc<std::sync::Mutex<crate::worker_named_pipe::WorkerNamedPipeEndpointManager>>,
+        clock: StationMonotonicClock,
+    ) -> Self {
+        Self::new(
+            Box::new(crate::worker_named_pipe::WorkerNamedPipeDataPlaneEndpointAdapter::new(manager)),
+            clock,
+        )
+    }
+
+    pub fn now_monotonic_ms(&self) -> u64 {
+        self.clock.now_ms()
+    }
+
+    /// Explicit cleanup closes the listener and releases the committed lease.
+    pub fn cleanup(&self, worker_id: &str) -> Result<(), &'static str> {
+        self.inner.disarm(worker_id)
+    }
+}
+
+impl DataPlaneEndpointManager for HostPlatformEndpointAdapter {
+    fn create_and_arm_endpoint(
+        &self,
+        prepared: &PreparedWorkerInstance,
+        runtime_generation: u64,
+        binding: &TrustedWorkerIngressBinding,
+        _caller_now_monotonic_ms: u64,
+    ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str> {
+        let now_monotonic_ms = self.clock.now_ms();
+        binding
+            .validate_endpoint_activation(
+                &prepared.spec.id,
+                prepared.artifact_generation,
+                runtime_generation,
+                now_monotonic_ms,
+            )
+            .map_err(|_| "host_endpoint_binding_or_lease_invalid")?;
+        self.inner.create_and_arm_endpoint(
+            prepared,
+            runtime_generation,
+            binding,
+            now_monotonic_ms,
+        )
+    }
+
+    fn disarm(&self, worker_id: &str) -> Result<(), &'static str> {
+        self.inner.disarm(worker_id)
+    }
+
+    fn revoke(
+        &self,
+        worker_id: &str,
+        identity: &EndpointBindingIdentity,
+    ) -> Result<(), &'static str> {
+        self.inner.revoke(worker_id, identity)
+    }
+
+    fn commit(&self, worker_id: &str, lease: Box<dyn DataPlaneEndpointLease>) {
+        self.inner.commit(worker_id, lease)
+    }
 }
 
 /// Narrow adapter over the single Station Runtime owner. No mutable Runtime or
