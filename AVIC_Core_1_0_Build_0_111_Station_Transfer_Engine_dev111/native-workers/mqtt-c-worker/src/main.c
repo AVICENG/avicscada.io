@@ -557,10 +557,10 @@ static int process(worker_t *w,json_t *r,int *quit) {
         else{reply="heartbeat_ack";out=json_pack("{s:i,s:s}","heartbeat_version",1,"nonce",nonce_value);}
     }
     else if(!strcmp(kind,"configure")) {
-        if(w->started||w->configured||!configure(w,p))out=err_payload("INVALID_CONFIGURATION","MQTT C Worker requires MQTT 3.1.1, TLS hostname verification, strict bindings and an activated authenticated Station Runtime Data Plane descriptor; credentials remain disabled pending SecretStore handoff");
+        if(!w->supervisor_handshake||w->started||w->configured||!configure(w,p))out=err_payload("INVALID_CONFIGURATION","MQTT C Worker requires MQTT 3.1.1, TLS hostname verification, strict bindings and an activated authenticated Station Runtime Data Plane descriptor; credentials remain disabled pending SecretStore handoff");
         else {w->configured=1;reply="configured";out=json_pack("{s:b,s:s,s:b}","configured",1,"protocol","mqtt","write_supported",0);}
     } else if(!strcmp(kind,"start")) {
-        if(!w->configured)out=err_payload("CONFIGURE_REQUIRED","Configure worker first");
+        if(!w->supervisor_handshake||!w->configured)out=err_payload("CONFIGURE_REQUIRED","Supervisor READY handshake and activated Data Plane configuration are required before Start");
         else {
             char uri[320]; snprintf(uri,sizeof(uri),"ssl://%s:%d",w->host,w->port);
             int rc=MQTTAsync_create(&w->client,uri,w->client_id,MQTTCLIENT_PERSISTENCE_NONE,NULL);
@@ -570,7 +570,7 @@ static int process(worker_t *w,json_t *r,int *quit) {
                 close_client(w);out=err_payload("MQTT_CALLBACK_FAILED","MQTT callback registration failed");
             } else {
                 w->started=1; connect_client(w); reply="status";
-                out=json_pack("{s:s,s:b,s:b}","state","RUNNING","connected",0,"write_supported",0);
+                out=json_pack("{s:s,s:b,s:b}","state","STARTING","connected",0,"write_supported",0);
             }
         }
     } else if(!strcmp(kind,"stop")) {
