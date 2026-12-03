@@ -43,6 +43,15 @@
 - Windows: NOT YET CI-ACCEPTED.
 - OPC UA hardware/server interoperability: не проверялась.
 
+## CI gate
+
+Добавлен `.github/workflows/opcua-c-worker-ci.yml`:
+- Linux + Windows CMake configure/build/CTest;
+- Linux + Windows Rust `cargo fmt -- --check`, `cargo test --all-targets`, `cargo clippy --all-targets -- -D warnings`;
+- workflow ограничен OPC UA Worker и Rust credential contract paths.
+
+После добавления workflow проверен Actions API для ветки: запусков **0**. Поэтому CI не считается запущенным и никаких PASS не заявляется. Требуется фактический Actions run с обоими OS jobs.
+
 ## Следующий этап DEV5
 
 1. Добавить generic one-shot inherited secret pipe в Rust `WorkerProcess` для Linux и Windows, не ломая существующий serial handle path.
