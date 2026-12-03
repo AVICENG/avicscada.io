@@ -15,6 +15,8 @@ use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use serde_json::Value;
 use std::sync::Arc;
+#[cfg(test)]
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const HOST_CONTROL_CONTRACT: &str = "avic.runtime.host";
 pub const HOST_CONTROL_VERSION: u64 = 1;
