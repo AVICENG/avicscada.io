@@ -147,7 +147,7 @@ pub struct HostControlProvisioningDeps {
 
 /// Revoke the Station session first, then close the OS endpoint. This ordering
 /// fences already queued batches before any process stop/restart is requested.
-fn fence_worker_data_plane(
+pub(crate) fn fence_worker_data_plane(
     deps: &HostControlProvisioningDeps,
     worker_id: &str,
 ) -> Result<(), &'static str> {
