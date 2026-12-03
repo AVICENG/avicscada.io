@@ -119,6 +119,59 @@ jobs:
                   print(f"Trusted Worker Profile registry is missing required marker: {marker}")
                   sys.exit(1)
           runtime_src = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src")
+          serial_lease_path = runtime_src / "serial_lease.rs"
+          process_host_path = runtime_src / "process_host.rs"
+          serial_sdk_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/DRIVER_SDK_V1_IPC_CONTRACT_RU.md")
+          if not serial_lease_path.is_file() or not process_host_path.is_file() or not serial_sdk_path.is_file():
+              print("Supervisor-owned serial lease/handle handoff sources or SDK contract are missing")
+              sys.exit(1)
+          serial_lease = serial_lease_path.read_text(encoding="utf-8")
+          process_host = process_host_path.read_text(encoding="utf-8")
+          serial_sdk = serial_sdk_path.read_text(encoding="utf-8")
+          for marker in [
+              "pub(crate) fn worker_handle(&self) -> &File",
+              "TIOCEXCL",
+              "share_mode(0)",
+              "retained_lease_excludes_a_second_tty_open",
+          ]:
+              if marker not in serial_lease:
+                  print(f"Supervisor serial lease foundation is missing: {marker}")
+                  sys.exit(1)
+          for marker in [
+              "pub(crate) fn spawn_with_serial_handle(",
+              "AVIC_WORKER_SERIAL_FD",
+              "WORKER_SERIAL_FD: i32 = 198",
+              "AVIC_WORKER_SERIAL_HANDLE",
+              "PROC_THREAD_ATTRIBUTE_HANDLE_LIST",
+              "DuplicateHandle(",
+              "serial_lease_handle_is_inherited_only_at_the_dedicated_worker_fd",
+              "windows_serial_handle_is_inherited_through_exact_handle_allowlist",
+          ]:
+              if marker not in process_host:
+                  print(f"Cross-platform serial handle handoff is missing: {marker}")
+                  sys.exit(1)
+          for marker in [
+              "pub fn start_with_serial_endpoint(",
+              "serial_lease: Option<SerialLease>",
+              "spawn_child_io(&self.spec, self.serial_lease.as_ref())",
+              "quarantined_serial_leases.push(lease)",
+              "self.serial_lease.take()",
+              "worker.serial_lease.take()",
+          ]:
+              if marker not in driver_instance_lib:
+                  print(f"Supervisor serial lease lifecycle integration is missing: {marker}")
+                  sys.exit(1)
+          for marker in [
+              "AVIC_WORKER_SERIAL_FD=198",
+              "AVIC_WORKER_SERIAL_HANDLE",
+              "PROC_THREAD_ATTRIBUTE_HANDLE_LIST",
+              "FD_CLOEXEC",
+              "HANDLE_FLAG_INHERIT",
+              "закрывает только свою копию handle",
+          ]:
+              if marker not in serial_sdk:
+                  print(f"Serial Worker SDK handoff contract is missing: {marker}")
+                  sys.exit(1)
           generation_ledger_path = runtime_src / "host_generation_ledger.rs"
           if not generation_ledger_path.is_file():
               print("DEV407 durable Host generation ledger is missing")
