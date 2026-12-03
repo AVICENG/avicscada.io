@@ -155,7 +155,17 @@ impl HostInstanceTable {
         let table_key = InstanceKey::from_descriptor(descriptor);
         let state = match restored_state {
             LedgerInstanceState::Prepared => HostInstanceState::Prepared,
-            LedgerInstanceState::Active => HostInstanceState::Active,
+            LedgerInstanceState::Active => {
+                // A Host restart invalidates the in-memory Runtime binding and
+                // endpoint authority. Never resurrect ACTIVE from the ledger
+                // without re-establishing process identity and Data Plane ingress.
+                ledger
+                    .transition(&key, LedgerInstanceState::Quarantined)
+                    .map_err(|error| {
+                        Box::new(error) as Box<dyn std::error::Error + Send + Sync>
+                    })?;
+                HostInstanceState::Quarantined
+            }
             LedgerInstanceState::Stopped => HostInstanceState::Stopped,
             LedgerInstanceState::Quarantined => HostInstanceState::Quarantined,
         };
