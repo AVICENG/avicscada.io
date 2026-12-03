@@ -186,6 +186,7 @@ avic_mstp_event_loop_status avic_mstp_event_loop_on_timer_tick(
         return AVIC_MSTP_LOOP_INVALID_ARGUMENT;
     if (loop->stop_requested || loop->stopped)
         return AVIC_MSTP_LOOP_STOPPED;
+    loop->current_event_time_ms = now_ms;
 
     if (loop->bridge.parser.state != AVIC_MSTP_RX_SEEK_PREAMBLE_FIRST &&
         elapsed_ms(now_ms, loop->last_rx_byte_ms) >=
