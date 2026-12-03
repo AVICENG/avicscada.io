@@ -869,6 +869,8 @@ mod tests {
     #[test]
     fn data_plane_owner_rejects_telemetry_without_live_runtime_binding() {
         use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::station_runtime::{PointQuality, PointValue, POINT_VALUE_SCHEMA_VERSION};
+        use serde_json::Value;
         let mut runtime = StationRuntime::new("station-service-test", 5).unwrap();
         runtime.start().unwrap();
         let service =
@@ -928,8 +930,6 @@ mod tests {
     #[test]
     fn data_plane_owner_unregisters_lane_and_releases_queue_budget() {
         use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
-        use crate::station_runtime::{PointQuality, PointValue, POINT_VALUE_SCHEMA_VERSION};
-        use serde_json::Value;
 
         let mut runtime = StationRuntime::new("station-service-test", 5).unwrap();
         runtime.start().unwrap();
