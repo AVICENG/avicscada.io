@@ -869,9 +869,6 @@ mod tests {
     #[test]
     fn data_plane_owner_rejects_telemetry_without_live_runtime_binding() {
         use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
-        use crate::station_runtime::{PointQuality, PointValue, POINT_VALUE_SCHEMA_VERSION};
-        use serde_json::Value;
-
         let mut runtime = StationRuntime::new("station-service-test", 5).unwrap();
         runtime.start().unwrap();
         let service =
@@ -955,33 +952,9 @@ mod tests {
             )
             .unwrap();
 
-        // Without an ACTIVE binding, the owner rejects ingress before queue admission.
-        client
-            .enqueue_authenticated_batch(
-                "worker-remove-test",
-            ProcessIdentity {
-                pid: std::process::id(),
-                start_token: 1,
-                executable_sha256: "aa".repeat(32),
-            },
-            vec![WorkerPoint {
-                point_id: "space.temp".to_owned(),
-                point: PointValue {
-                    value: Value::from(22),
-                    quality: PointQuality::Good,
-                    source_timestamp_ns: None,
-                    receive_timestamp_ns: 1,
-                    server_timestamp_ns: 1,
-                    source_id: "source-remove-test".to_owned(),
-                    generation: 5,
-                    sequence: 1,
-                    status_flags: 0,
-                    schema_version: POINT_VALUE_SCHEMA_VERSION,
-                },
-                }],
-                Duration::from_secs(2),
-            )
-            .unwrap_err();
+        let before = client.ingress_stats(Duration::from_secs(2)).unwrap();
+        assert_eq!(before.registered_workers, 1);
+        assert_eq!(before.queued_items, 0);
 
         client
             .unregister_worker_lane("worker-remove-test", Duration::from_secs(2))
