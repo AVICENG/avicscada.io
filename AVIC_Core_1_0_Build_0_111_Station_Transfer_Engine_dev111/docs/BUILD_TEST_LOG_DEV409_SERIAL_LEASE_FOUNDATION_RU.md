@@ -110,3 +110,20 @@ Source audit выявил конфликт между текущей реали�
 - BACnet MS/TP UART/RS-485 HAL, DE/RE timing, STOP/reap hardware acceptance и Station Runtime Data Plane ingress остаются открытыми.
 - DEV448–450 кодовые тесты ещё не подтверждены exact-head CI. Никакой PASS не заявляется.
 - До C HAL migration нельзя считать Modbus RTU или BACnet MS/TP operational/accepted.
+
+## DEV451–452 — Windows COM HANDLE handoff и общий Supervisor lifecycle
+
+- Windows `WorkerProcess::spawn_with_serial_handle()` теперь дублирует уже открытый COM HANDLE через `DuplicateHandle` с inheritance enabled.
+- Дубликат включается в точный `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` вместе с тремя stdio handles; широкое наследование произвольных родительских handles не используется.
+- Значение handle передаётся дочернему процессу через `AVIC_WORKER_SERIAL_HANDLE`; исходный Supervisor handle остаётся собственностью `SerialLease`.
+- `windows_environment_block()` добавляет только этот специально сформированный параметр к существующему allowlist окружения.
+- `WorkerSupervisor::start_with_serial_endpoint()` теперь использует один lifecycle API для Unix и Windows. Lease хранится в `ManagedWorker`, повторно используется при watchdog restart и не освобождается при quarantine.
+- Windows test использует временный файл как безопасный surrogate kernel handle: PowerShell пишет через унаследованный handle, а родитель проверяет содержимое того же file object. Это тест HANDLE inheritance primitive, не физический COM acceptance.
+- Linux PTY regression проверяет унаследованный FD 198, доступность tty и то, что второй независимый open всё ещё блокируется TIOCEXCL.
+
+**Оставшиеся ограничения:**
+- C Modbus RTU Worker ещё не переведён с `modbus_new_rtu()+modbus_connect()` на принятый `AVIC_WORKER_SERIAL_FD/HANDLE`; до этого end-to-end serial path не подключён.
+- BACnet MS/TP пока не имеет UART/RS-485 HAL, который бы конфигурировал уже открытый descriptor и реализовывал DE/RE turnaround timing.
+- C Worker обязан сразу после принятия handle отключить его дальнейшее наследование для собственных дочерних процессов; этот C-side contract и tests ещё впереди.
+- Exact-head Linux и Windows Rust CI для DEV448–452 не подтверждены. Ни один новый test не объявляется passed.
+- Это значимый Supervisor/OS-handle foundation, но не production acceptance четырёх Workers.
