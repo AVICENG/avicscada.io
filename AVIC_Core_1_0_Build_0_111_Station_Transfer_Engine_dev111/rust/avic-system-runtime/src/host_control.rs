@@ -4242,7 +4242,6 @@ pub(crate) mod provisioning_fault_injection_tests {
         let _ = std::fs::remove_file(ledger_path);
     }
 
-
     #[cfg(target_os = "linux")]
     #[test]
     fn staged_start_partial_real_uds_bind_disarm_and_quarantine_matrix() {
