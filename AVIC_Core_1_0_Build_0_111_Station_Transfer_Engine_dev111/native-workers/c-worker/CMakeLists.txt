@@ -36,7 +36,7 @@ else()
 endif()
 
 function(avic_add_modbus_worker target_name transport_definition)
-  add_executable(${target_name} src/main.c)
+  add_executable(${target_name} src/main.c src/modbus_rtu_handle.c)
   target_compile_definitions(${target_name} PRIVATE ${transport_definition}=1)
   target_link_libraries(${target_name} PRIVATE ${LIBMODBUS_TARGET} ${JANSSON_TARGET})
   if(WIN32)
