@@ -4207,9 +4207,7 @@ mod provisioning_fault_injection_tests {
             StationRuntimeControlService,
         };
         use crate::station_runtime::StationRuntime;
-        use crate::worker_ingress::{
-            EndpointArmState, WorkerIngressHub, WorkerIngressLimits, WorkerLaneLimits,
-        };
+        use crate::worker_ingress::EndpointArmState;
         use std::time::Instant;
 
         for fail_disarm in [false, true] {
@@ -4280,34 +4278,6 @@ mod provisioning_fault_injection_tests {
             let clock = adapter.monotonic_clock();
 
             let manager = Arc::new(Mutex::new(crate::worker_uds::WorkerUdsEndpointManager::new()));
-            let mut registration_hub = WorkerIngressHub::new(WorkerIngressLimits {
-                max_workers: 4,
-                per_worker: WorkerLaneLimits {
-                    max_items: 2,
-                    max_bytes: 4096,
-                },
-                total_items: 4,
-                total_bytes: 8192,
-            })
-            .unwrap();
-            let endpoint_approval = DriverAdmissionGate::evaluate(
-                worker_id(),
-                DriverProtocol::ModbusTcp,
-                test_complete_evidence(),
-            )
-            .unwrap();
-            manager
-                .lock()
-                .unwrap()
-                .register_worker(
-                    &mut registration_hub,
-                    endpoint_approval,
-                    "source-fi",
-                    socket_path.clone(),
-                    Duration::from_secs(2),
-                    vec!["holding.10".into()],
-                )
-                .unwrap();
 
             let endpoint_base = Arc::new(HostPlatformEndpointAdapter::unix_uds(
                 manager.clone(),
@@ -4345,6 +4315,16 @@ mod provisioning_fault_injection_tests {
                 }),
             };
             provision(&mut table, &mut ledger, &dependencies).unwrap();
+            manager
+                .lock()
+                .unwrap()
+                .register_endpoint_config(
+                    &worker_id(),
+                    "source-fi",
+                    socket_path.clone(),
+                    Duration::from_secs(2),
+                )
+                .unwrap();
 
             let mut supervisor = crate::WorkerSupervisor::new();
             let mut transaction = StagedStartDriverInstance::begin(
@@ -4461,9 +4441,7 @@ mod provisioning_fault_injection_tests {
             StationRuntimeControlService,
         };
         use crate::station_runtime::StationRuntime;
-        use crate::worker_ingress::{
-            EndpointArmState, WorkerIngressHub, WorkerIngressLimits, WorkerLaneLimits,
-        };
+        use crate::worker_ingress::EndpointArmState;
         use crate::worker_named_pipe::WorkerNamedPipeRegistrationConfig;
         use std::time::Instant;
 
@@ -4523,39 +4501,7 @@ mod provisioning_fault_injection_tests {
             let manager = Arc::new(Mutex::new(
                 crate::worker_named_pipe::WorkerNamedPipeEndpointManager::new(),
             ));
-            let mut registration_hub = WorkerIngressHub::new(WorkerIngressLimits {
-                max_workers: 4,
-                per_worker: WorkerLaneLimits {
-                    max_items: 2,
-                    max_bytes: 4096,
-                },
-                total_items: 4,
-                total_bytes: 8192,
-            })
-            .unwrap();
-            let endpoint_approval = DriverAdmissionGate::evaluate(
-                worker_id(),
-                DriverProtocol::ModbusTcp,
-                test_complete_evidence(),
-            )
-            .unwrap();
             let sid = crate::worker_named_pipe::current_process_sid().unwrap();
-            manager
-                .lock()
-                .unwrap()
-                .register_worker(
-                    &mut registration_hub,
-                    endpoint_approval,
-                    WorkerNamedPipeRegistrationConfig {
-                        source_id: "source-fi".into(),
-                        pipe_name: format!("\\\\.\\pipe\\avic-worker-{}", worker_id()),
-                        host_sid: sid.clone(),
-                        worker_sid: sid,
-                        io_timeout: Duration::from_secs(2),
-                    },
-                    vec!["holding.10".into()],
-                )
-                .unwrap();
 
             let endpoint_base = Arc::new(HostPlatformEndpointAdapter::windows_named_pipe(
                 manager.clone(),
@@ -4593,6 +4539,20 @@ mod provisioning_fault_injection_tests {
                 }),
             };
             provision(&mut table, &mut ledger, &dependencies).unwrap();
+            manager
+                .lock()
+                .unwrap()
+                .register_endpoint_config(
+                    &worker_id(),
+                    WorkerNamedPipeRegistrationConfig {
+                        source_id: "source-fi".into(),
+                        pipe_name: format!("\\\\.\\pipe\\avic-worker-{}", worker_id()),
+                        host_sid: sid.clone(),
+                        worker_sid: sid,
+                        io_timeout: Duration::from_secs(2),
+                    },
+                )
+                .unwrap();
 
             let mut supervisor = crate::WorkerSupervisor::new();
             let mut transaction = StagedStartDriverInstance::begin(
