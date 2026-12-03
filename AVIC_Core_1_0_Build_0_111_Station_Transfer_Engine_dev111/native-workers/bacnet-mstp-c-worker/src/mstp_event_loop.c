@@ -358,6 +358,7 @@ avic_mstp_event_loop_status avic_mstp_event_loop_step(
             frame_context.frame_type = AVIC_MSTP_FSM_UNKNOWN;
             frame_context.event_count = loop->event_count;
             loop->last_status = AVIC_MSTP_LOOP_OK;
+            loop->current_event_time_ms = now;
             (void)avic_mstp_rx_fsm_bridge_feed(
                 &loop->bridge, &byte, 1u, &frame_context,
                 on_decoded_frame, loop);
