@@ -19,7 +19,7 @@ pub struct ProcessIdentity {
 }
 
 impl ProcessIdentity {
-    fn validate(&self) -> Result<(), ControlSyncError> {
+    pub(crate) fn validate(&self) -> Result<(), ControlSyncError> {
         if self.pid == 0 || self.start_token == 0 {
             return Err(ControlSyncError::InvalidProcessIdentity);
         }
