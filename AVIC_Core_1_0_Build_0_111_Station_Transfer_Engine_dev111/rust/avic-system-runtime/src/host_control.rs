@@ -3586,6 +3586,120 @@ mod provisioning_fault_injection_tests {
         }
     }
 
+
+
+    #[cfg(windows)]
+    struct TracingNamedPipeEndpointLease {
+        inner: Box<dyn DataPlaneEndpointLease>,
+        cleanup_calls: Arc<std::sync::atomic::AtomicUsize>,
+        trace: RuntimeRollbackTrace,
+    }
+
+    #[cfg(windows)]
+    impl DataPlaneEndpointLease for TracingNamedPipeEndpointLease {
+        fn descriptor(&self) -> Value {
+            self.inner.descriptor()
+        }
+        fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
+            self.cleanup_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.trace.push("C1:lease_cleanup");
+            self.inner.cleanup()
+        }
+    }
+
+    #[cfg(windows)]
+    struct TracingNamedPipeEndpointManager {
+        inner: Arc<dyn DataPlaneEndpointManager>,
+        manager: Arc<Mutex<crate::worker_named_pipe::WorkerNamedPipeEndpointManager>>,
+        trace: RuntimeRollbackTrace,
+        armed_observed: Arc<std::sync::atomic::AtomicBool>,
+        fail_after_partial_bind: Arc<std::sync::atomic::AtomicBool>,
+        fail_disarm: Arc<std::sync::atomic::AtomicBool>,
+        create_calls: Arc<std::sync::atomic::AtomicUsize>,
+        disarm_calls: Arc<std::sync::atomic::AtomicUsize>,
+        cleanup_calls: Arc<std::sync::atomic::AtomicUsize>,
+        held_partial_lease: Arc<Mutex<Option<Box<dyn DataPlaneEndpointLease>>>>,
+    }
+
+    #[cfg(windows)]
+    impl TracingNamedPipeEndpointManager {
+        fn new(
+            inner: Arc<dyn DataPlaneEndpointManager>,
+            manager: Arc<Mutex<crate::worker_named_pipe::WorkerNamedPipeEndpointManager>>,
+            trace: RuntimeRollbackTrace,
+        ) -> Self {
+            Self {
+                inner,
+                manager,
+                trace,
+                armed_observed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                fail_after_partial_bind: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                fail_disarm: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                create_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                disarm_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                cleanup_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                held_partial_lease: Arc::new(Mutex::new(None)),
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    impl DataPlaneEndpointManager for TracingNamedPipeEndpointManager {
+        fn create_and_arm_endpoint(
+            &self,
+            prepared: &PreparedWorkerInstance,
+            runtime_generation: u64,
+            binding: &TrustedWorkerIngressBinding,
+            now_monotonic_ms: u64,
+        ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str> {
+            self.create_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let lease = self.inner.create_and_arm_endpoint(
+                prepared,
+                runtime_generation,
+                binding,
+                now_monotonic_ms,
+            )?;
+            if self.fail_after_partial_bind.load(std::sync::atomic::Ordering::SeqCst) {
+                let armed = matches!(
+                    self.manager
+                        .lock()
+                        .unwrap()
+                        .endpoint_arm_state(&prepared.spec.id),
+                    Some(crate::worker_ingress::EndpointArmState::Armed(_))
+                );
+                self.armed_observed
+                    .store(armed, std::sync::atomic::Ordering::SeqCst);
+                *self.held_partial_lease.lock().unwrap() = Some(lease);
+                return Err("injected_partial_named_pipe_arm_failure");
+            }
+            Ok(Box::new(TracingNamedPipeEndpointLease {
+                inner: lease,
+                cleanup_calls: self.cleanup_calls.clone(),
+                trace: self.trace.clone(),
+            }))
+        }
+
+        fn disarm(&self, worker_id: &str) -> Result<(), &'static str> {
+            self.disarm_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.trace.push("C1:disarm");
+            if self.fail_disarm.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("injected_named_pipe_disarm_failure");
+            }
+            self.inner.disarm(worker_id)
+        }
+
+        fn revoke(
+            &self,
+            worker_id: &str,
+            identity: &EndpointBindingIdentity,
+        ) -> Result<(), &'static str> {
+            self.inner.revoke(worker_id, identity)
+        }
+
+        fn commit(&self, worker_id: &str, lease: Box<dyn DataPlaneEndpointLease>) {
+            self.inner.commit(worker_id, lease);
+        }
+    }
     struct RealRuntimeHandshakeAuthority {
         client: crate::station_control_service::StationRuntimeControlClient,
     }
@@ -4334,6 +4448,248 @@ mod provisioning_fault_injection_tests {
             service.shutdown().unwrap();
             let _ = std::fs::remove_file(ledger_path);
             let _ = std::fs::remove_dir_all(endpoint_dir);
+        }
+    }
+
+
+    #[cfg(windows)]
+    #[test]
+    fn staged_start_partial_real_named_pipe_bind_disarm_and_quarantine_matrix() {
+        use crate::host_generation_ledger::{LedgerInstanceKey, LedgerInstanceState};
+        use crate::station_control_service::{
+            HostStationRuntimeControlAdapter, StationMonotonicClock,
+            StationRuntimeControlService,
+        };
+        use crate::station_runtime::StationRuntime;
+        use crate::worker_ingress::{
+            EndpointArmState, WorkerIngressHub, WorkerIngressLimits, WorkerLaneLimits,
+        };
+        use crate::worker_named_pipe::WorkerNamedPipeRegistrationConfig;
+        use std::time::Instant;
+
+        for fail_disarm in [false, true] {
+            let current_test = std::env::current_exe().expect("test executable path");
+            let debug_dir = current_test
+                .parent()
+                .and_then(std::path::Path::parent)
+                .expect("Cargo target/debug directory");
+            let worker_path = debug_dir.join("avic-host-test-worker.exe");
+            assert!(worker_path.is_file(), "missing real test Worker: {}", worker_path.display());
+            let worker_sha256 = format!(
+                "{:x}",
+                Sha256::digest(std::fs::read(&worker_path).expect("read test Worker"))
+            );
+            let mut actual_prepared = prepared();
+            actual_prepared.spec.executable = worker_path;
+            actual_prepared.spec.expected_executable_sha256 = worker_sha256.clone();
+            actual_prepared.spec.expected_identity.executable_sha256 = worker_sha256;
+            actual_prepared.spec.expected_identity.driver_id = "test-native-worker".into();
+            actual_prepared.spec.expected_identity.package_version = "test-fixture-1.0".into();
+            actual_prepared.spec.expected_identity.ipc_contract_version = "1.0".into();
+            actual_prepared.spec.expected_identity.capabilities =
+                ["test.lifecycle".to_owned()].into_iter().collect();
+
+            let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let ledger_path = std::env::temp_dir().join(format!(
+                "avic-staged-partial-pipe-{}-{nonce}.jsonl",
+                std::process::id()
+            ));
+            let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
+            let mut table = HostInstanceTable::new();
+            table.insert_prepared_for_test(actual_prepared, descriptor_digest).unwrap();
+            let ledger_key = LedgerInstanceKey {
+                installation_id: INSTALL.into(),
+                project_id: PROJECT.into(),
+                station_id: STATION.into(),
+                driver_instance_id: INSTANCE.into(),
+            };
+            let mut ledger = HostGenerationLedger::open(&ledger_path).unwrap();
+            ledger.register(ledger_key.clone(), 12, descriptor_digest).unwrap();
+
+            let mut runtime = StationRuntime::new(STATION, 12).unwrap();
+            runtime.start().unwrap();
+            let service = StationRuntimeControlService::start(
+                runtime,
+                StationMonotonicClock::new(),
+            )
+            .unwrap();
+            let adapter = HostStationRuntimeControlAdapter::new(
+                service.client(),
+                Duration::from_secs(2),
+            )
+            .unwrap();
+            let clock = adapter.monotonic_clock();
+
+            let manager = Arc::new(Mutex::new(
+                crate::worker_named_pipe::WorkerNamedPipeEndpointManager::new(),
+            ));
+            let mut registration_hub = WorkerIngressHub::new(WorkerIngressLimits {
+                max_workers: 4,
+                per_worker: WorkerLaneLimits {
+                    max_items: 2,
+                    max_bytes: 4096,
+                },
+                total_items: 4,
+                total_bytes: 8192,
+            })
+            .unwrap();
+            let endpoint_approval = DriverAdmissionGate::evaluate(
+                worker_id(),
+                DriverProtocol::ModbusTcp,
+                test_complete_evidence(),
+            )
+            .unwrap();
+            let sid = crate::worker_named_pipe::current_process_sid().unwrap();
+            manager
+                .lock()
+                .unwrap()
+                .register_worker(
+                    &mut registration_hub,
+                    endpoint_approval,
+                    WorkerNamedPipeRegistrationConfig {
+                        source_id: "source-fi".into(),
+                        pipe_name: format!(r"\.pipeavic-worker-{}", worker_id()),
+                        host_sid: sid.clone(),
+                        worker_sid: sid,
+                        io_timeout: Duration::from_secs(2),
+                    },
+                    vec!["holding.10".into()],
+                )
+                .unwrap();
+
+            let endpoint_base = Arc::new(HostPlatformEndpointAdapter::windows_named_pipe(
+                manager.clone(),
+                clock,
+            ));
+            let endpoint_inner: Arc<dyn DataPlaneEndpointManager> = endpoint_base.clone();
+            let trace = RuntimeRollbackTrace::default();
+            let mut tracing_endpoint =
+                TracingNamedPipeEndpointManager::new(endpoint_inner, manager.clone(), trace.clone());
+            tracing_endpoint
+                .fail_after_partial_bind
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            tracing_endpoint
+                .fail_disarm
+                .store(fail_disarm, std::sync::atomic::Ordering::SeqCst);
+            let create_calls = tracing_endpoint.create_calls.clone();
+            let armed_observed = tracing_endpoint.armed_observed.clone();
+            let disarm_calls = tracing_endpoint.disarm_calls.clone();
+            let cleanup_calls = tracing_endpoint.cleanup_calls.clone();
+            let held_partial_lease = tracing_endpoint.held_partial_lease.clone();
+
+            let runtime_adapter: Arc<dyn StationRuntimeControlClient> = Arc::new(adapter);
+            let calls = Arc::new(Mutex::new(Calls::default()));
+            let dependencies = HostControlProvisioningDeps {
+                manifest_resolver: Box::new(Resolver(calls.clone())),
+                admission_authority: Box::new(Admission),
+                handshake_authority: Arc::new(RealRuntimeHandshakeAuthority {
+                    client: service.client(),
+                }),
+                endpoint_manager: Box::new(tracing_endpoint),
+                runtime_client: Box::new(TracingRuntimeClient {
+                    inner: runtime_adapter,
+                    trace: trace.clone(),
+                    fail_activate: false,
+                }),
+            };
+            provision(&mut table, &mut ledger, &dependencies).unwrap();
+
+            let mut supervisor = crate::WorkerSupervisor::new();
+            let mut transaction = StagedStartDriverInstance::begin(
+                &mut supervisor,
+                &mut table,
+                INSTALL.into(),
+                PROJECT.into(),
+                STATION.into(),
+                INSTANCE.into(),
+                if fail_disarm {
+                    "staged-partial-pipe-disarm-failure".into()
+                } else {
+                    "staged-partial-pipe-disarm-success".into()
+                },
+                HOST_CONTROL_MUTATION_VERSION,
+                &dependencies,
+                &mut ledger,
+            )
+            .expect("real Worker must enter deferred startup");
+
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let response = loop {
+                supervisor.watchdog_tick();
+                if let Some(response) =
+                    transaction.advance(&mut supervisor, &mut table, &mut ledger, &dependencies)
+                {
+                    break response;
+                }
+                assert!(Instant::now() < deadline, "real Worker did not reach Named Pipe activation");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            let response: Value = serde_json::from_slice(&response).unwrap();
+            assert_eq!(response["ok"], false);
+            assert_eq!(
+                response["error"]["code"],
+                "driver_instance_endpoint_activation_failed"
+            );
+            assert_eq!(
+                trace.snapshot(),
+                vec![
+                    "C1:disarm",
+                    "B0:worker_ready",
+                    "B:revoke_binding",
+                    "B2:confirm_process_reaped"
+                ]
+            );
+            assert_eq!(
+                supervisor.status(&worker_id()).unwrap().state,
+                crate::WorkerState::Stopped
+            );
+            assert_eq!(create_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert!(armed_observed.load(std::sync::atomic::Ordering::SeqCst));
+            assert_eq!(disarm_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert_eq!(cleanup_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+            assert!(held_partial_lease.lock().unwrap().is_some());
+            assert_eq!(
+                manager.lock().unwrap().active_binding(&worker_id()).is_some(),
+                fail_disarm
+            );
+            match manager.lock().unwrap().endpoint_arm_state(&worker_id()) {
+                Some(EndpointArmState::Armed(_)) => assert!(fail_disarm),
+                Some(EndpointArmState::Disarmed { .. }) => assert!(!fail_disarm),
+                state => panic!("unexpected Named Pipe arm state: {state:?}"),
+            }
+            assert!(service
+                .client()
+                .active_ingress_binding(worker_id(), Duration::from_secs(2))
+                .unwrap()
+                .is_none());
+
+            let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
+            assert_eq!(
+                record.state,
+                if fail_disarm {
+                    HostInstanceState::Quarantined
+                } else {
+                    HostInstanceState::Prepared
+                }
+            );
+            assert!(record.provisioned_manifest.is_some());
+            assert!(record.active_session.is_none());
+            assert!(!table.endpoint_descriptor_attached(INSTALL, PROJECT, STATION, INSTANCE));
+
+            drop(ledger);
+            let reopened = HostGenerationLedger::open(&ledger_path).unwrap();
+            assert_eq!(
+                reopened.state(&ledger_key),
+                Some(LedgerInstanceState::Quarantined)
+            );
+            drop(reopened);
+            if fail_disarm {
+                endpoint_base.cleanup(&worker_id()).unwrap();
+            }
+            held_partial_lease.lock().unwrap().take();
+            assert!(manager.lock().unwrap().active_binding(&worker_id()).is_none());
+            service.shutdown().unwrap();
+            let _ = std::fs::remove_file(ledger_path);
         }
     }
 
