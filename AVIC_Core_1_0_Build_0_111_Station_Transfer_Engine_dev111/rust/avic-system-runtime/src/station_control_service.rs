@@ -87,7 +87,7 @@ enum Command {
     },
     EnqueueActiveBatch {
         worker_id: String,
-        process_identity: ProcessIdentity,
+        binding: TrustedWorkerIngressBinding,
         items: Vec<WorkerPoint>,
         response: SyncSender<Result<(), StationDataPlaneError>>,
     },
@@ -275,7 +275,7 @@ impl StationRuntimeControlClient {
     pub(crate) fn enqueue_authenticated_batch(
         &self,
         worker_id: impl Into<String>,
-        process_identity: ProcessIdentity,
+        binding: TrustedWorkerIngressBinding,
         items: Vec<WorkerPoint>,
         timeout: Duration,
     ) -> Result<(), StationDataPlaneError> {
@@ -291,7 +291,7 @@ impl StationRuntimeControlClient {
         let (response_tx, response_rx) = mpsc::sync_channel(1);
         self.enqueue_command(Command::EnqueueActiveBatch {
             worker_id,
-            process_identity,
+            binding,
             items,
             response: response_tx,
         })?;
@@ -593,14 +593,14 @@ fn run_owner(
             }
             Command::EnqueueActiveBatch {
                 worker_id,
-                process_identity,
+                binding,
                 items,
                 response,
             } => {
                 let result = match runtime
                     .active_worker_ingress_binding(&worker_id, clock.now_ms())
                 {
-                    Some(binding) if binding.process_identity() == &process_identity => ingress
+                    Some(active) if active == binding => ingress
                         .enqueue_trusted_batch(&binding, items)
                         .map_err(StationDataPlaneError::Ingress),
                     Some(_) => Err(StationDataPlaneError::ProcessIdentityMismatch),
