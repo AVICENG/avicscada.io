@@ -46,11 +46,11 @@ int main(void)
     assert(!avic_mqtt_validate_bindings(unknown_key));
     json_decref(unknown_key);
 
-    json_t *embedded_nul_point = parse("[{\\\"point_id\\\":\\\"p\\\\u0000x\\\",\\\"topic\\\":\\\"a/1\\\",\\\"qos\\\":0,\\\"decoder\\\":\\\"json-number\\\"}]");
+    json_t *embedded_nul_point = parse("[{\"point_id\":\"p\\u0000x\",\"topic\":\"a/1\",\"qos\":0,\"decoder\":\"json-number\"}]");
     assert(!avic_mqtt_validate_bindings(embedded_nul_point));
     json_decref(embedded_nul_point);
 
-    json_t *embedded_nul_topic = parse("[{\\\"point_id\\\":\\\"p1\\\",\\\"topic\\\":\\\"a/\\\\u0000x\\\",\\\"qos\\\":0,\\\"decoder\\\":\\\"json-number\\\"}]");
+    json_t *embedded_nul_topic = parse("[{\"point_id\":\"p1\",\"topic\":\"a/\\u0000x\",\"qos\":0,\"decoder\":\"json-number\"}]");
     assert(!avic_mqtt_validate_bindings(embedded_nul_topic));
     json_decref(embedded_nul_topic);
 
