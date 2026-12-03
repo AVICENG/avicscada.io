@@ -1,0 +1,50 @@
+#include "mqtt_config.h"
+
+#include <assert.h>
+#include <stdio.h>
+
+static json_t *parse(const char *text)
+{
+    json_error_t error;
+    json_t *value = json_loads(text, JSON_REJECT_DUPLICATES, &error);
+    assert(value != NULL);
+    return value;
+}
+
+int main(void)
+{
+    assert(avic_mqtt_topic_filter_valid("plant/ahu/temperature"));
+    assert(avic_mqtt_topic_filter_valid("plant/+/temperature"));
+    assert(avic_mqtt_topic_filter_valid("plant/#"));
+    assert(avic_mqtt_topic_filter_valid("plant/ahu/#"));
+    assert(!avic_mqtt_topic_filter_valid("plant/#/temperature"));
+    assert(!avic_mqtt_topic_filter_valid("plant+ /temperature"));
+    assert(!avic_mqtt_topic_filter_valid("plant//temperature"));
+    assert(!avic_mqtt_topic_filter_valid("/plant/temperature"));
+
+    assert(avic_mqtt_topic_matches("plant/+/temperature", "plant/ahu/temperature"));
+    assert(avic_mqtt_topic_matches("plant/#", "plant/ahu/temperature"));
+    assert(avic_mqtt_topic_matches("plant/#", "plant"));
+    assert(!avic_mqtt_topic_matches("plant/+/temperature", "plant/ahu/room/temperature"));
+    assert(!avic_mqtt_topic_matches("#", "$SYS/broker/uptime"));
+    assert(avic_mqtt_topic_matches("$SYS/#", "$SYS/broker/uptime"));
+
+    json_t *valid = parse("[{\"point_id\":\"ahu.temp\",\"topic\":\"plant/ahu/temp\",\"qos\":1}]");
+    assert(avic_mqtt_validate_bindings(valid));
+    json_decref(valid);
+
+    json_t *duplicate_point = parse("[{\"point_id\":\"p1\",\"topic\":\"a/1\",\"qos\":0},{\"point_id\":\"p1\",\"topic\":\"a/2\",\"qos\":1}]");
+    assert(!avic_mqtt_validate_bindings(duplicate_point));
+    json_decref(duplicate_point);
+
+    json_t *duplicate_topic = parse("[{\"point_id\":\"p1\",\"topic\":\"a/1\",\"qos\":0},{\"point_id\":\"p2\",\"topic\":\"a/1\",\"qos\":1}]");
+    assert(!avic_mqtt_validate_bindings(duplicate_topic));
+    json_decref(duplicate_topic);
+
+    json_t *unknown_key = parse("[{\"point_id\":\"p1\",\"topic\":\"a/1\",\"qos\":0,\"write\":true}]");
+    assert(!avic_mqtt_validate_bindings(unknown_key));
+    json_decref(unknown_key);
+
+    puts("mqtt_config_tests=passed");
+    return 0;
+}
