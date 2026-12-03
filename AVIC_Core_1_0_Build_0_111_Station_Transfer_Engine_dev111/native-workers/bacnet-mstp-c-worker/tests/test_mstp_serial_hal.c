@@ -1,7 +1,11 @@
 #define _DEFAULT_SOURCE
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include "mstp_serial_hal.h"
 
-#include <assert.h>\n#include <errno.h>
+#include <assert.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,7 +40,7 @@ int main(void)
     assert(unlockpt(master) == 0);
     char *slave_name = ptsname(master);
     assert(slave_name != NULL);
-    int slave = open(slave_name, O_RDWR | O_NOCTTY | O_CLOEXEC);
+    int slave = openat(AT_FDCWD, slave_name, O_RDWR | O_NOCTTY | O_CLOEXEC);
     assert(slave >= 0);
     assert(dup2(slave, 198) == 198);
     assert(setenv("AVIC_WORKER_SERIAL_FD", "198", 1) == 0);
