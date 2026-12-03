@@ -616,10 +616,7 @@ mod tests {
         let mut table = HostInstanceTable::new();
         let descriptor = descriptor(7, "127.0.0.1:502");
         table
-            .insert_prepared(
-                prepared(7),
-                descriptor_digest(&descriptor).unwrap(),
-            )
+            .insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap())
             .unwrap();
 
         let worker_id = "worker-7";
@@ -641,8 +638,12 @@ mod tests {
         }]);
         let point_ids = table
             .attach_data_plane_provisioning(
-                "install-a", "project-a", "station-a", "instance-a",
-                data_plane.clone(), point_bindings.clone(),
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                data_plane.clone(),
+                point_bindings.clone(),
             )
             .unwrap();
         assert_eq!(point_ids, vec!["ahu.supply_temp"]);
@@ -656,8 +657,12 @@ mod tests {
         );
         assert_eq!(
             table.attach_data_plane_provisioning(
-                "install-a", "project-a", "station-a", "instance-a",
-                data_plane.clone(), point_bindings.clone(),
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                data_plane.clone(),
+                point_bindings.clone(),
             ),
             Err(InstanceTableError::DescriptorEncoding),
             "a descriptor cannot be replaced or attached twice"
@@ -667,8 +672,12 @@ mod tests {
             .unwrap();
         assert_eq!(
             table.attach_data_plane_provisioning(
-                "install-a", "project-a", "station-a", "instance-a",
-                data_plane, point_bindings,
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                data_plane,
+                point_bindings,
             ),
             Err(InstanceTableError::InvalidStateTransition),
             "an active Worker cannot have its Data Plane authority rewritten"
