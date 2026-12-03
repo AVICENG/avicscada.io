@@ -1014,7 +1014,6 @@ impl WorkerUdsEndpointManager {
                 return Err(WorkerUdsError::BindingNotAdmitted);
             }
             Err(_) => {
-                self.deactivate(worker_id);
                 return Err(WorkerUdsError::RuntimeOwnerRejected);
             }
         };
