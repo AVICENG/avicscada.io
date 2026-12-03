@@ -216,10 +216,16 @@ int avic_mstp_serial_open(avic_mstp_serial *serial, int baud_rate,
 void avic_mstp_serial_close(avic_mstp_serial *serial)
 {
     if (!serial) return;
-    /* The inherited descriptor/handle remains owned by Supervisor. */
+    /*
+     * Close only this process's inherited duplicate. Rust Supervisor retains
+     * its independently owned handle and serial lease until OS reap.
+     */
 #ifdef _WIN32
+    if (serial->handle != NULL && serial->handle != INVALID_HANDLE_VALUE)
+        (void)CloseHandle((HANDLE)serial->handle);
     serial->handle = NULL;
 #else
+    if (serial->fd >= 0) (void)close(serial->fd);
     serial->fd = -1;
 #endif
     serial->configured = 0;
