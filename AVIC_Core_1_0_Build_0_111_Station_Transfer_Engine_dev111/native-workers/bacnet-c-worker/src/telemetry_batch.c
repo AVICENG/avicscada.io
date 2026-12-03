@@ -1,5 +1,6 @@
 #include "telemetry_batch.h"
 
+#include <stdint.h>
 #include <string.h>
 
 #define AVIC_BACNET_POINT_ID_MAX 128u
@@ -22,8 +23,8 @@ json_t *avic_bacnet_build_telemetry_batch(
     uint32_t status_flags)
 {
     if (!valid_point_id(point_id) || !json_is_object(typed_value)
-        || sequence == 0 || sequence > (uint64_t)JSON_INTEGER_MAX
-        || source_timestamp_ns > (uint64_t)JSON_INTEGER_MAX) {
+        || sequence == 0 || sequence > (uint64_t)INT64_MAX
+        || source_timestamp_ns > (uint64_t)INT64_MAX) {
         return NULL;
     }
 
