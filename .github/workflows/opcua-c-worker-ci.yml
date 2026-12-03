@@ -34,7 +34,6 @@ jobs:
         os: [ubuntu-latest, windows-2025]
     steps:
       - uses: actions/checkout@v4
-      - uses: lukka/get-cmake@latest
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
