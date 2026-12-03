@@ -155,10 +155,10 @@ static int valid_broker_host(const char *host) {
     const char *label = host;
     for (const char *p = host;; ++p) {
         unsigned char ch = (unsigned char)*p;
-        if (ch == '.' || ch == '\\0') {
+        if (ch == '.' || ch == '\0') {
             size_t length = (size_t)(p - label);
             if (length == 0 || length > 63u || label[0] == '-' || p[-1] == '-') return 0;
-            if (ch == '\\0') break;
+            if (ch == '\0') break;
             label = p + 1;
         } else if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
                      || (ch >= '0' && ch <= '9') || ch == '-')) {
