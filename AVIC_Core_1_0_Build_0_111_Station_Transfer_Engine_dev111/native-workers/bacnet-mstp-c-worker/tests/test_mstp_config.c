@@ -23,7 +23,6 @@ static avic_mstp_config valid_config(void)
 {
     avic_mstp_config config;
     memset(&config, 0, sizeof(config));
-    memcpy(config.serial_port, "/dev/ttyUSB0", sizeof("/dev/ttyUSB0"));
     config.baud_rate = 38400u;
     config.node_role = AVIC_MSTP_NODE_MASTER;
     config.station_mac = 10u;
@@ -40,18 +39,8 @@ static avic_mstp_config valid_config(void)
 int main(void)
 {
     avic_mstp_config config = valid_config();
-    if (!expect_status("valid_linux_path", &config, AVIC_MSTP_CONFIG_OK)) return 1;
-
-    memcpy(config.serial_port, "COM12", sizeof("COM12"));
-    if (!expect_status("valid_windows_com", &config, AVIC_MSTP_CONFIG_OK)) return 1;
+    if (!expect_status("valid_supervisor_serial_lease_config", &config, AVIC_MSTP_CONFIG_OK)) return 1;
     if (!expect_status("null_config", NULL, AVIC_MSTP_CONFIG_NULL)) return 1;
-
-    config = valid_config(); config.serial_port[0] = '\0';
-    if (!expect_status("empty_path", &config, AVIC_MSTP_CONFIG_EMPTY_SERIAL_PATH)) return 1;
-    config = valid_config(); memset(config.serial_port, 'A', sizeof(config.serial_port));
-    if (!expect_status("unterminated_path", &config, AVIC_MSTP_CONFIG_SERIAL_PATH_TOO_LONG)) return 1;
-    config = valid_config(); config.serial_port[2] = '\n';
-    if (!expect_status("control_character_path", &config, AVIC_MSTP_CONFIG_SERIAL_PATH_INVALID)) return 1;
 
     config = valid_config(); config.baud_rate = 230400u;
     if (!expect_status("unsupported_baud", &config, AVIC_MSTP_CONFIG_UNSUPPORTED_BAUD)) return 1;
