@@ -127,7 +127,10 @@ pub struct HostStationRuntimeControlAdapter {
 }
 
 impl HostStationRuntimeControlAdapter {
-    pub fn new(client: StationRuntimeControlClient, timeout: Duration) -> Result<Self, StationDataPlaneError> {
+    pub fn new(
+        client: StationRuntimeControlClient,
+        timeout: Duration,
+    ) -> Result<Self, StationDataPlaneError> {
         if timeout.is_zero() {
             return Err(StationDataPlaneError::InvalidRequest);
         }
