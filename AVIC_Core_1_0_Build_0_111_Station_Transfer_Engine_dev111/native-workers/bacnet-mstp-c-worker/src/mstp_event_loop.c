@@ -122,6 +122,117 @@ avic_mstp_event_loop_status avic_mstp_event_loop_init(
     return AVIC_MSTP_LOOP_OK;
 }
 
+avic_mstp_event_loop_status avic_mstp_event_loop_on_serial_rx(
+    avic_mstp_event_loop *loop, const uint8_t *bytes, size_t length,
+    uint64_t now_ms)
+{
+    size_t offset;
+    if (loop == NULL || !loop->initialized || loop->serial == NULL ||
+        (bytes == NULL && length != 0u))
+        return AVIC_MSTP_LOOP_INVALID_ARGUMENT;
+    if (loop->stop_requested || loop->stopped)
+        return AVIC_MSTP_LOOP_STOPPED;
+
+    for (offset = 0u; offset < length; ++offset) {
+        uint64_t bad_before;
+        avic_mstp_fsm_input frame_context;
+        if (loop->bridge.parser.state != AVIC_MSTP_RX_SEEK_PREAMBLE_FIRST &&
+            elapsed_ms(now_ms, loop->last_rx_byte_ms) >=
+                loop->inter_octet_timeout_ms) {
+            avic_mstp_rx_parser_abort_partial(&loop->bridge.parser);
+            loop->last_status = apply_invalid_frame(loop, now_ms);
+            if (loop->last_status != AVIC_MSTP_LOOP_OK)
+                return loop->last_status;
+        }
+
+        loop->last_bus_activity_ms = now_ms;
+        loop->last_rx_byte_ms = now_ms;
+        if (loop->event_count < UINT16_MAX) ++loop->event_count;
+        bad_before = loop->bridge.parser.bad_header_crc +
+                     loop->bridge.parser.bad_data_crc +
+                     loop->bridge.parser.malformed_frames;
+        memset(&frame_context, 0, sizeof(frame_context));
+        frame_context.frame_type = AVIC_MSTP_FSM_UNKNOWN;
+        frame_context.event_count = loop->event_count;
+        loop->last_status = AVIC_MSTP_LOOP_OK;
+        (void)avic_mstp_rx_fsm_bridge_feed(
+            &loop->bridge, &bytes[offset], 1u, &frame_context,
+            on_decoded_frame, loop);
+        if (loop->last_status != AVIC_MSTP_LOOP_OK)
+            return loop->last_status;
+        if (loop->bridge.parser.bad_header_crc +
+                loop->bridge.parser.bad_data_crc +
+                loop->bridge.parser.malformed_frames > bad_before) {
+            loop->last_status = apply_invalid_frame(loop, now_ms);
+            if (loop->last_status != AVIC_MSTP_LOOP_OK)
+                return loop->last_status;
+        }
+    }
+    return length == 0u ? AVIC_MSTP_LOOP_IDLE : AVIC_MSTP_LOOP_OK;
+}
+
+avic_mstp_event_loop_status avic_mstp_event_loop_on_timer_tick(
+    avic_mstp_event_loop *loop, uint64_t now_ms)
+{
+    avic_mstp_fsm_input input;
+    avic_mstp_fsm_output output;
+    avic_mstp_mac_state previous_state;
+    if (loop == NULL || !loop->initialized || loop->serial == NULL)
+        return AVIC_MSTP_LOOP_INVALID_ARGUMENT;
+    if (loop->stop_requested || loop->stopped)
+        return AVIC_MSTP_LOOP_STOPPED;
+
+    if (loop->bridge.parser.state != AVIC_MSTP_RX_SEEK_PREAMBLE_FIRST &&
+        elapsed_ms(now_ms, loop->last_rx_byte_ms) >=
+            loop->inter_octet_timeout_ms) {
+        avic_mstp_rx_parser_abort_partial(&loop->bridge.parser);
+        loop->last_status = apply_invalid_frame(loop, now_ms);
+        if (loop->last_status != AVIC_MSTP_LOOP_OK)
+            return loop->last_status;
+    }
+
+    memset(&input, 0, sizeof(input));
+    input.frame_type = AVIC_MSTP_FSM_UNKNOWN;
+    input.silence_ms = elapsed_ms(now_ms, loop->last_bus_activity_ms);
+    input.event_count = loop->event_count;
+    previous_state = loop->bridge.fsm.state;
+    if (!avic_mstp_fsm_step(&loop->bridge.fsm, &input, &output))
+        return AVIC_MSTP_LOOP_FSM_FAILED;
+    if (previous_state == AVIC_MSTP_MAC_IDLE &&
+        output.next_state == AVIC_MSTP_MAC_NO_TOKEN)
+        loop->event_count = 0u;
+
+    loop->last_status = dispatch_action(loop, &output, now_ms);
+    return loop->last_status;
+}
+
+uint64_t avic_mstp_event_loop_next_deadline_ms(
+    const avic_mstp_event_loop *loop)
+{
+    uint64_t deadline = UINT64_MAX;
+    uint64_t candidate;
+    uint32_t mac_timeout;
+    if (loop == NULL || !loop->initialized || loop->stopped)
+        return 0u;
+
+    if (loop->bridge.parser.state != AVIC_MSTP_RX_SEEK_PREAMBLE_FIRST) {
+        candidate = loop->last_rx_byte_ms +
+                    (uint64_t)loop->inter_octet_timeout_ms;
+        if (candidate < loop->last_rx_byte_ms) candidate = UINT64_MAX;
+        if (candidate < deadline) deadline = candidate;
+    }
+
+    mac_timeout = loop->bridge.fsm.timing.no_token_timeout_ms;
+    if (mac_timeout == 0u)
+        mac_timeout = loop->bridge.fsm.timing.usage_timeout_ms;
+    if (mac_timeout != 0u) {
+        candidate = loop->last_bus_activity_ms + (uint64_t)mac_timeout;
+        if (candidate < loop->last_bus_activity_ms) candidate = UINT64_MAX;
+        if (candidate < deadline) deadline = candidate;
+    }
+    return deadline == UINT64_MAX ? 0u : deadline;
+}
+
 avic_mstp_event_loop_status avic_mstp_event_loop_step(
     avic_mstp_event_loop *loop, uint32_t wait_ms)
 {
