@@ -621,6 +621,7 @@ mod tests {
                 Some(thread_signal),
                 &mut instance_table,
                 &mut generation_ledger,
+                None,
                 |_| {
                     vec![crate::WatchdogEvent {
                         worker_id: "dispatcher-failure-test".to_owned(),
