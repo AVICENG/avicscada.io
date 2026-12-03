@@ -1686,9 +1686,9 @@ impl WorkerSupervisor {
                 "process identity is available only at authenticated READY".to_owned(),
             ));
         }
-        let mut identity = worker.child.process_identity().map_err(SupervisorError::Wait)?;
-        identity.executable_sha256 = worker.spec.expected_executable_sha256.clone();
-        Ok(identity)
+        // Preserve the digest measured from the live OS process handle;
+        // never replace runtime evidence with the expected catalog value.
+        worker.child.process_identity().map_err(SupervisorError::Wait)
     }
 
     /// Start a serial Worker with an exclusive Supervisor-owned endpoint lease.
