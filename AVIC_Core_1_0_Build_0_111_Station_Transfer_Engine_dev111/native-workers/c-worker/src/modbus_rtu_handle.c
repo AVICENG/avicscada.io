@@ -1,3 +1,4 @@
+#define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "modbus_rtu_handle.h"
 
@@ -66,7 +67,7 @@ static int configure_windows(HANDLE handle, int baud, char parity,
     if (!SetCommState(handle, &dcb)) return 0;
     COMMTIMEOUTS timeouts;
     memset(&timeouts, 0, sizeof(timeouts));
-    timeouts.ReadIntervalTimeout = MAXDWORD;
+    timeouts.ReadIntervalTimeout = 0;
     timeouts.ReadTotalTimeoutConstant = (DWORD)timeout_ms;
     timeouts.WriteTotalTimeoutConstant = (DWORD)timeout_ms;
     if (!SetCommTimeouts(handle, &timeouts)) return 0;
@@ -137,6 +138,7 @@ int avic_rtu_handle_open(avic_rtu_handle_t *serial, int baud_rate, char parity,
     DWORD flags = 0;
     if (!GetHandleInformation(handle, &flags)) { errno = EBADF; return 0; }
     if (!configure_windows(handle, baud_rate, parity, data_bits, stop_bits, timeout_ms)) {
+        CloseHandle(handle);
         errno = EIO;
         return 0;
     }
@@ -152,6 +154,7 @@ int avic_rtu_handle_open(avic_rtu_handle_t *serial, int baud_rate, char parity,
     int status_flags = fcntl(fd, F_GETFL);
     if (status_flags >= 0) (void)fcntl(fd, F_SETFL, status_flags | O_NONBLOCK);
     if (!configure_posix(fd, baud_rate, parity, data_bits, stop_bits)) {
+        close(fd);
         errno = EIO;
         return 0;
     }
