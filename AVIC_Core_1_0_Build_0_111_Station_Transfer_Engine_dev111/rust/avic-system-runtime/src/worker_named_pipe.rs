@@ -421,9 +421,7 @@ impl WorkerNamedPipeEndpointManager {
             .registrations
             .get(worker_id)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Worker is not registered"))?;
-        if generation == 0
-            || connect_timeout.is_zero()
-            || connect_timeout > Duration::from_secs(60)
+        if generation == 0 || connect_timeout.is_zero() || connect_timeout > Duration::from_secs(60)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -440,7 +438,9 @@ impl WorkerNamedPipeEndpointManager {
         let connect_timeout_ms = u32::try_from(connect_timeout.as_millis())
             .ok()
             .filter(|value| *value > 0)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid connect timeout"))?;
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "invalid connect timeout")
+            })?;
         let io_timeout_ms = u32::try_from(registration.io_timeout.as_millis())
             .ok()
             .filter(|value| *value > 0)
@@ -1063,7 +1063,10 @@ mod tests {
         assert_eq!(descriptor["worker_id"], "bacnet-a");
         assert_eq!(descriptor["generation"], 1);
         assert_eq!(descriptor["expected_server_pid"], std::process::id());
-        assert_eq!(descriptor["expected_server_sid"], current_process_sid().unwrap());
+        assert_eq!(
+            descriptor["expected_server_sid"],
+            current_process_sid().unwrap()
+        );
 
         let stopped = WorkerRuntimeBinding {
             worker_id: "bacnet-a".into(),
