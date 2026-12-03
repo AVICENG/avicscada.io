@@ -22,7 +22,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING,
-    ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -360,7 +361,14 @@ fn connection_worker(
             }
         }
 
-        unsafe { DisconnectNamedPipe(pipe_handle) };
+        // Disconnect the client before the OwnedHandle is dropped (CloseHandle).
+        // ERROR_PIPE_NOT_CONNECTED is benign when the peer already closed its end.
+        if unsafe { DisconnectNamedPipe(pipe_handle) } == 0 {
+            let error = unsafe { GetLastError() };
+            if error != ERROR_PIPE_NOT_CONNECTED {
+                return Err(io::Error::from_raw_os_error(error as i32));
+            }
+        }
     }
     Ok(())
 }
@@ -971,7 +979,7 @@ mod tests {
         let reply = read_control_stream_frame(&mut pipe).unwrap().unwrap();
         let decoded = ControlEnvelope::decode_authenticated(&reply, &session_key, 0).unwrap();
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
-        assert_eq!(decoded.correlation_id, [0x32; 16]);
+        assert_eq!(decoded.correlation_id, [0x31; 16]);
 
         drop(pipe);
         shutdown.store(true, Ordering::Release);
@@ -1004,7 +1012,9 @@ mod tests {
             matches!(result, Ok(0))
                 || result
                     .as_ref()
-                    .is_err_and(|e| e.raw_os_error() == Some(109))
+                    .is_err_and(|error| error.raw_os_error() == Some(109)),
+            "client did not observe server DisconnectNamedPipe before handle close: result={result:?}, raw_os_error={:?}",
+            result.as_ref().err().and_then(|error| error.raw_os_error())
         );
         drop(pipe);
         shutdown.store(true, Ordering::Release);

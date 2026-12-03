@@ -14,7 +14,9 @@ use crate::station_control_handshake::{
 use crate::station_control_service::StationRuntimeControlClient;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
+use std::ffi::CString;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Component, PathBuf};
@@ -219,38 +221,107 @@ impl StationControlUdsServer {
                 gid: created.gid(),
             },
         };
-        // Change ownership and mode through the bound listener descriptor, not
-        // by re-opening the path (which could be replaced between checks).
-        if unsafe { libc::fchown(listener.as_raw_fd(), config.host_uid, allowed_gid) } != 0 {
+        // Pin the filesystem socket inode itself. A UnixListener descriptor is
+        // a socket endpoint, not a stable descriptor for chmod/chown of the
+        // directory entry. O_PATH + O_NOFOLLOW prevents following a swapped
+        // symlink, while openat keeps lookup relative to the verified parent.
+        let socket_name = config.socket_path.file_name().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station UDS socket filename is missing",
+            )
+        })?;
+        let socket_name = CString::new(socket_name.as_bytes()).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station UDS socket filename contains a NUL byte",
+            )
+        })?;
+        let socket_fd = unsafe {
+            libc::openat(
+                directory.as_raw_fd(),
+                socket_name.as_ptr(),
+                libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if socket_fd < 0 {
             return Err(io::Error::last_os_error());
         }
-        if unsafe { libc::fchmod(listener.as_raw_fd(), 0o660) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let metadata = fs::symlink_metadata(&config.socket_path)?;
-        if metadata.file_type().is_socket()
-            && metadata.dev() == created.dev()
-            && metadata.ino() == created.ino()
+        // SAFETY: openat returned a new descriptor owned by this scope.
+        let socket_inode = unsafe { std::fs::File::from_raw_fd(socket_fd) };
+        let opened = socket_inode.metadata()?;
+        if !opened.file_type().is_socket()
+            || opened.dev() != created.dev()
+            || opened.ino() != created.ino()
         {
-            // Refresh only the identity of the socket we just created; never
-            // adopt a replacement path into the cleanup guard.
-            guard.identity = SocketIdentity {
-                device: metadata.dev(),
-                inode: metadata.ino(),
-                uid: metadata.uid(),
-                gid: metadata.gid(),
-            };
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station UDS socket inode changed during secure open",
+            ));
         }
+
+        // AT_EMPTY_PATH applies both operations to the pinned inode, not to a
+        // path that an attacker could replace between verification and chmod.
+        let empty_path = b"\0".as_ptr().cast::<libc::c_char>();
+        if unsafe {
+            libc::fchownat(
+                socket_inode.as_raw_fd(),
+                empty_path,
+                config.host_uid,
+                allowed_gid,
+                libc::AT_EMPTY_PATH,
+            )
+        } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        if unsafe {
+            libc::fchmodat(
+                socket_inode.as_raw_fd(),
+                empty_path,
+                0o660,
+                libc::AT_EMPTY_PATH,
+            )
+        } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+
+        let secured_socket = socket_inode.metadata()?;
+        if !secured_socket.file_type().is_socket()
+            || secured_socket.dev() != created.dev()
+            || secured_socket.ino() != created.ino()
+            || secured_socket.uid() != config.host_uid
+            || secured_socket.gid() != allowed_gid
+            || secured_socket.mode() & 0o777 != 0o660
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station UDS pinned socket inode failed owner/group/mode verification",
+            ));
+        }
+        // Cleanup may unlink only this exact inode, and only if the path still
+        // names it when the guard is dropped.
+        guard.identity = SocketIdentity {
+            device: secured_socket.dev(),
+            inode: secured_socket.ino(),
+            uid: secured_socket.uid(),
+            gid: secured_socket.gid(),
+        };
+
+        // Final path verification detects replacement after the inode was
+        // secured; it never changes the identity adopted by the cleanup guard.
+        let metadata = fs::symlink_metadata(&config.socket_path)?;
         if !metadata.file_type().is_socket()
-            || metadata.dev() != created.dev()
-            || metadata.ino() != created.ino()
+            || metadata.dev() != secured_socket.dev()
+            || metadata.ino() != secured_socket.ino()
             || metadata.uid() != config.host_uid
             || metadata.gid() != allowed_gid
             || metadata.mode() & 0o777 != 0o660
         {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "Station UDS socket identity or permissions failed verification",
+                "Station UDS socket path no longer names the verified inode",
             ));
         }
         listener.set_nonblocking(true)?;
@@ -588,7 +659,13 @@ mod tests {
             key_id: "uds-test-key-v1".into(),
             secret: vec![0x4a; 32],
         });
+        let socket_path = base.join("station-control.sock");
         let server = StationControlUdsServer::bind(config(&base, provider)).unwrap();
+        let socket_metadata = fs::symlink_metadata(&socket_path).unwrap();
+        assert!(socket_metadata.file_type().is_socket());
+        assert_eq!(socket_metadata.uid(), unsafe { libc::geteuid() });
+        assert_eq!(socket_metadata.gid(), unsafe { libc::getegid() });
+        assert_eq!(socket_metadata.mode() & 0o777, 0o660);
         let mut runtime = StationRuntime::new(ctx.station_id.clone(), ctx.generation).unwrap();
         runtime.start().unwrap();
         let service =
