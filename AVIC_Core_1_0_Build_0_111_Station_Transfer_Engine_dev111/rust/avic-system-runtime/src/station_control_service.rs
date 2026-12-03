@@ -85,6 +85,11 @@ enum Command {
     WorkerReady { session_id: String, process_identity: ProcessIdentity, response: SyncSender<Result<(), StationDataPlaneError>> },
     ActivateBinding { session_id: String, response: SyncSender<Result<TrustedWorkerIngressBinding, StationDataPlaneError>> },
     RevokeBinding { session_id: String, response: SyncSender<Result<(), StationDataPlaneError>> },
+    ConfirmProcessReaped {
+        session_id: String,
+        process_identity: ProcessIdentity,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
     GetActiveBinding {
         worker_id: String,
         response: SyncSender<Option<TrustedWorkerIngressBinding>>,
@@ -186,6 +191,13 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
     }
     fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str> {
         self.client.revoke_binding(session_id.to_owned(), self.timeout).map_err(|_| "station_runtime_binding_revoke_failed")
+    }
+    fn monotonic_now_ms(&self) -> Result<u64, &'static str> {
+        Ok(self.client.monotonic_clock().now_ms())
+    }
+    fn confirm_process_reaped(&self, session_id: &str, process_identity: ProcessIdentity) -> Result<(), &'static str> {
+        self.client.confirm_process_reaped(session_id.to_owned(), process_identity, self.timeout)
+            .map_err(|_| "station_runtime_process_reap_confirmation_failed")
     }
 }
 
@@ -321,6 +333,25 @@ impl StationRuntimeControlClient {
         if session_id.trim().is_empty() || timeout.is_zero() { return Err(StationDataPlaneError::InvalidRequest); }
         let (tx, rx) = mpsc::sync_channel(1);
         self.enqueue_command(Command::RevokeBinding { session_id, response: tx })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    /// Confirm process-tree reap after Supervisor has completed STOP and OS wait/reap.
+    /// Runtime checks the exact identity recorded by WorkerReady before releasing ownership.
+    pub(crate) fn confirm_process_reaped(
+        &self,
+        session_id: impl Into<String>,
+        process_identity: ProcessIdentity,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        let session_id = session_id.into();
+        if session_id.trim().is_empty() || session_id.len() > 128 || timeout.is_zero()
+            || process_identity.pid == 0 || process_identity.start_token == 0
+            || process_identity.executable_sha256.len() != 64
+            || !process_identity.executable_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        { return Err(StationDataPlaneError::InvalidRequest); }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::ConfirmProcessReaped { session_id, process_identity, response: tx })?;
         rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
@@ -722,6 +753,12 @@ fn run_owner(
                 let result = runtime.control_bindings_mut().revoke(&session_id).map_err(StationDataPlaneError::Binding);
                 let _ = response.send(result);
             }
+            Command::ConfirmProcessReaped { session_id, process_identity, response } => {
+                let result = runtime.control_bindings_mut()
+                    .confirm_process_reaped(&session_id, &process_identity)
+                    .map_err(StationDataPlaneError::Binding);
+                let _ = response.send(result);
+            }
             Command::GetActiveBinding { worker_id, response } => {
                 let binding = runtime.active_worker_ingress_binding(&worker_id, clock.now_ms());
                 let _ = response.send(binding);
@@ -868,12 +905,14 @@ mod tests {
 
         crate::host_control::StationRuntimeControlClient::prepare_binding(&adapter, descriptor, verified).unwrap();
         let identity = ProcessIdentity { pid: 1234, start_token: 88, executable_sha256: "b".repeat(64) };
-        crate::host_control::StationRuntimeControlClient::worker_ready(&adapter, &context.session_id, identity).unwrap();
+        crate::host_control::StationRuntimeControlClient::worker_ready(&adapter, &context.session_id, identity.clone()).unwrap();
         let binding = crate::host_control::StationRuntimeControlClient::activate_binding(&adapter, &context.session_id).unwrap();
         assert_eq!(binding.worker_id(), context.worker_id);
 
         crate::host_control::StationRuntimeControlClient::revoke_binding(&adapter, &context.session_id).unwrap();
-        assert!(service.client().active_ingress_binding(context.worker_id, Duration::from_secs(2)).unwrap().is_none());
+        assert!(service.client().active_ingress_binding(context.worker_id.clone(), Duration::from_secs(2)).unwrap().is_none());
+        assert!(crate::host_control::StationRuntimeControlClient::monotonic_now_ms(&adapter).unwrap() > 0);
+        crate::host_control::StationRuntimeControlClient::confirm_process_reaped(&adapter, &context.session_id, identity).unwrap();
         service.shutdown().unwrap();
     }
 
