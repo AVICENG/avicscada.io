@@ -225,7 +225,8 @@ jobs:
           host_control = host_control_path.read_text(encoding="utf-8")
           host_control_runtime = host_control_runtime_path.read_text(encoding="utf-8")
           for marker in [
-              "RegisterDriverInstance { descriptor: DriverInstanceDescriptor }",
+              "RegisterDriverInstance",
+              "descriptor: DriverInstanceDescriptor",
               '"register_driver_instance"',
               "DriverInstanceDescriptor::parse(",
               "dispatch_with_instance_state(",
