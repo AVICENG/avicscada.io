@@ -464,7 +464,7 @@ jobs:
               "VOLATILE_ACCEPTED",
               "DURABLE_COMMITTED",
               "TRANSPORT_ACK",
-              "протокольный ACK источнику",
+              "Протокольный ACK источнику",
               "MS/TP token/service loop",
               "critical events имеют отдельную очередь",
               "MS/TP timing/jitter",
