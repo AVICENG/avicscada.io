@@ -946,6 +946,9 @@ jobs:
               mstp_worker_root / "src/mstp_config.c",
               mstp_worker_root / "src/mstp_config.h",
               mstp_worker_root / "tests/test_mstp_config.c",
+              mstp_worker_root / "src/mstp_serial_hal.c",
+              mstp_worker_root / "src/mstp_serial_hal.h",
+              mstp_worker_root / "tests/test_mstp_serial_hal.c",
               mstp_worker_root / "src/mstp_frame.c",
               mstp_worker_root / "src/mstp_frame.h",
               mstp_worker_root / "tests/test_mstp_frame.c",
@@ -1073,8 +1076,8 @@ jobs:
               if marker not in mstp_tests:
                   print(f"BACnet MS/TP config negative/positive test is missing: {marker}")
                   sys.exit(1)
-          mstp_serial_hal = (mstp_root / "src/mstp_serial_hal.c").read_text(encoding="utf-8")
-          mstp_serial_header = (mstp_root / "src/mstp_serial_hal.h").read_text(encoding="utf-8")
+          mstp_serial_hal = (mstp_worker_root / "src/mstp_serial_hal.c").read_text(encoding="utf-8")
+          mstp_serial_header = (mstp_worker_root / "src/mstp_serial_hal.h").read_text(encoding="utf-8")
           if "AVIC_WORKER_SERIAL_FD" not in mstp_serial_hal or "AVIC_WORKER_SERIAL_HANDLE" not in mstp_serial_hal or "serial_port" in mstp_config:
               print("BACnet MS/TP must adopt Supervisor-inherited serial handles and must not accept device paths")
               sys.exit(1)
