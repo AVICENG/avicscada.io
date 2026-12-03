@@ -453,6 +453,39 @@ impl HostInstanceTable {
         Ok(())
     }
 
+    /// Clear the staged endpoint descriptor after the exact Runtime session
+    /// has been revoked and Supervisor has confirmed OS process reap. This
+    /// returns a compensated start attempt to Prepared without recording Stopped.
+    pub fn clear_data_plane_provisioning(
+        &mut self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+        binding_revoked: bool,
+        os_reap_confirmed: bool,
+    ) -> Result<(), InstanceTableError> {
+        if !binding_revoked || !os_reap_confirmed {
+            return Err(InstanceTableError::UncertainSessionCleanup);
+        }
+        let key = InstanceKey {
+            installation_id: installation_id.to_owned(),
+            project_id: project_id.to_owned(),
+            station_id: station_id.to_owned(),
+            driver_instance_id: driver_instance_id.to_owned(),
+        };
+        let record = self.current.get_mut(&key).ok_or(InstanceTableError::UnknownInstance)?;
+        if record.state != HostInstanceState::Prepared || record.active_session.is_some() {
+            return Err(InstanceTableError::InvalidStateTransition);
+        }
+        if let Some(config) = record.prepared.spec.initial_config.as_mut().and_then(Value::as_object_mut) {
+            config.remove("data_plane");
+            config.remove("point_bindings");
+        }
+        record.data_plane_provisioned = false;
+        Ok(())
+    }
+
     /// Attach a Station Runtime-issued Data Plane descriptor while the
     /// instance is still Prepared. This is a Host-owned, single-threaded
     /// mutation: active or quarantined Workers can never have their endpoint,
