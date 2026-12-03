@@ -62,3 +62,19 @@ Implemented the first C-side UART/serial HAL layer for Linux and Windows. The HA
 Status: **IMPLEMENTED — CI TESTED ON LINUX/WINDOWS — NOT HARDWARE ACCEPTED**.
 
 No operational MS/TP Worker or physical RS-485 readiness is claimed. The two-platform CTest result validates the current compile and negative-handle test suite only; it does not replace PTY/COM loopback, unplug fault injection, DE/RE timing validation, or hardware acceptance.
+
+
+### Повторная проверка KNX / Data Plane на PR #147 HEAD `ebea5363607d227db651957653daf30c45da72a8`
+
+- **Architecture Gate #1844 — PASS** (run `47118989526`).
+- **BACnet MS/TP C Worker CI #632 — PASS** (run `47118989621`): Linux и Windows Build/Test.
+- **Worker Data Plane SDK CI #1562 — PASS** (run `47118989624`): Linux и Windows C codec/golden-vector tests; Linux ASan/UBSan.
+- **KNX C Worker CI #1334 — PASS** (run `47118989705`):
+  - Linux: build, CTest, routing multicast smoke и tunneling simulator acceptance — PASS.
+  - Windows: build, CTest, routing multicast smoke и tunneling simulator acceptance — PASS. Логи Windows подтверждают вывод `KNX C Worker tunneling CONNECT/READY/telegram/ACK/duplicate-fence/keepalive/reconnect/DISCONNECT passed`.
+  - Linux и Windows tunneling smoke на этом HEAD завершились успешно после bounded Condition-based ожидания UDP ACK в тестовом harness.
+  - KNX codec ASan/UBSan — PASS.
+- **AVIC Core CI #3484** (run `47118989723`) был отменён до создания job-ов (`conclusion=cancelled`; список jobs пуст). Это не PASS и не FAIL тестов: тестовые job-ы не исполнялись. Повторный запуск отменённого workflow через GitHub Actions API недоступен.
+- Все перечисленные результаты относятся к точному HEAD `ebea5363607d227db651957653daf30c45da72a8`; они не подтверждают ещё не запущенный AVIC Core CI и не заменяют hardware acceptance.
+
+**Вывод по DEV568:** подтверждены Linux/Windows compile + CTest на run #632, а также успешные независимые KNX/Data Plane проверки на PR #147 HEAD. PTY/COM virtual-pair I/O, unplug fault injection, DE/RE и физическая линия остаются NOT TESTED / NOT ACCEPTED. Runtime integration остаётся NOT IMPLEMENTED.
