@@ -1667,7 +1667,11 @@ mod provisioning_fault_injection_tests {
             }
             let calls = self.0.lock().unwrap();
             let invalid = calls.invalid_bindings;
-            let protocol = if calls.wrong_protocol { DriverProtocol::BacnetIp } else { DriverProtocol::ModbusTcp };
+            let protocol = if calls.wrong_protocol {
+                DriverProtocol::BacnetIp
+            } else {
+                DriverProtocol::ModbusTcp
+            };
             drop(calls);
             Ok(ResolvedPointManifest {
                 protocol,
@@ -1999,7 +2003,10 @@ mod provisioning_fault_injection_tests {
     #[test]
     fn manifest_protocol_must_match_the_trusted_worker_profile_before_side_effects() {
         let (mut table, mut ledger, path) = fixture("protocol-mismatch");
-        let dependencies = deps(Calls { wrong_protocol: true, ..Calls::default() });
+        let dependencies = deps(Calls {
+            wrong_protocol: true,
+            ..Calls::default()
+        });
         assert_eq!(
             provision(&mut table, &mut ledger, &dependencies),
             Err("driver_instance_protocol_profile_mismatch")
