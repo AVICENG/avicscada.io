@@ -1243,6 +1243,61 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn windows_serial_handle_is_inherited_through_exact_handle_allowlist() {
+        use std::ffi::OsString;
+        use std::io::{Seek, SeekFrom};
+        use std::os::windows::io::AsRawHandle;
+
+        let executable =
+            Path::new(r"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+        let path = std::env::temp_dir().join(format!(
+            "avic-serial-handle-{}-{}.tmp",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut parent = OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let original_handle = parent.as_raw_handle();
+        let script = concat!(
+            "$h = [IntPtr]::new([Int64]$env:AVIC_WORKER_SERIAL_HANDLE); ",
+            "$s = [System.IO.FileStream]::new($h, [System.IO.FileAccess]::Write); ",
+            "$b = [System.Text.Encoding]::UTF8.GetBytes('AVIC-SERIAL-HANDLE'); ",
+            "$s.Write($b, 0, $b.Length); $s.Flush(); $s.Dispose()"
+        );
+
+        let (mut worker, containment) = WorkerProcess::spawn_with_serial_handle(
+            executable,
+            &[
+                OsString::from("-NoProfile"),
+                OsString::from("-Command"),
+                OsString::from(script),
+            ],
+            &parent,
+        )
+        .expect("Windows Supervisor must duplicate and allowlist the serial HANDLE");
+        let exit = worker.wait().expect("Windows Worker must be reaped");
+        assert_eq!(exit.code(), Some(0), "PowerShell could not use inherited HANDLE");
+        drop(containment);
+
+        parent.seek(SeekFrom::Start(0)).unwrap();
+        let mut written = String::new();
+        parent.read_to_string(&mut written).unwrap();
+        assert_eq!(written, "AVIC-SERIAL-HANDLE");
+        assert!(!original_handle.is_null());
+
+        drop(parent);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn windows_terminate_job_kills_worker_descendants() {
         use std::ffi::OsString;
         use std::thread;
