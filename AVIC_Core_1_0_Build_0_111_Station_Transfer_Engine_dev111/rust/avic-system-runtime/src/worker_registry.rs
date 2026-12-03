@@ -224,6 +224,9 @@ impl PreparedWorkerInstance {
             "io_timeout_ms",
             "worker_id",
             "generation",
+            "runtime_generation",
+            "epoch",
+            "session_id",
         ];
         #[cfg(windows)]
         allowed.push("expected_server_sid");
@@ -293,6 +296,25 @@ impl PreparedWorkerInstance {
             .filter(|value| *value > 0)
             .ok_or_else(|| invalid("Data Plane Generation is invalid"))?;
         let _ = generation;
+        let runtime_generation = object
+            .get("runtime_generation")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|value| *value > 0)
+            .ok_or_else(|| invalid("Data Plane Runtime generation is invalid"))?;
+        let epoch = object
+            .get("epoch")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|value| *value > 0)
+            .ok_or_else(|| invalid("Data Plane epoch is invalid"))?;
+        if runtime_generation != epoch {
+            return Err(invalid("Data Plane Runtime generation and epoch disagree"));
+        }
+        let session_id = object
+            .get("session_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.trim().is_empty() && value.len() <= 128)
+            .ok_or_else(|| invalid("Data Plane session ID is invalid"))?;
+        let _ = session_id;
 
         let config = self
             .spec
@@ -1313,6 +1335,9 @@ mod registry_load_tests {
             "io_timeout_ms": 2000,
             "worker_id": prepared.spec.expected_scope.worker_id.clone(),
             "generation": 12,
+            "runtime_generation": 99,
+            "epoch": 99,
+            "session_id": "session-99",
         });
         prepared
             .inject_data_plane_descriptor(data_plane_descriptor)
@@ -1336,6 +1361,9 @@ mod registry_load_tests {
             "io_timeout_ms": 2000,
             "worker_id": "another-worker",
             "generation": 12,
+            "runtime_generation": 99,
+            "epoch": 99,
+            "session_id": "session-99",
         });
         assert!(wrong_worker
             .inject_data_plane_descriptor(mismatched_descriptor)
