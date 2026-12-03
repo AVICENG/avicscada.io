@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <MQTTAsync.h>
 #include "mqtt_config.h"
+#include "mqtt_payload.h"
 #include <jansson.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -40,7 +41,7 @@ static int pthread_cond_destroy(pthread_cond_t *c) { (void)c; return 0; }
 typedef struct worker worker_t;
 
 typedef struct {
-    char point_id[129], topic[MAX_TOPIC];
+    char point_id[129], topic[MAX_TOPIC], decoder[32];
     int qos;
     worker_t *worker;
 } binding_t;
@@ -363,27 +364,23 @@ static int on_message(void *context,char *topic,int topic_len,MQTTAsync_message 
                 enqueue_event(w,"fault",json_pack("{s:s,s:s}",
                     "message",ambiguous?"MQTT topic matched multiple point bindings":"MQTT message arrived for an unbound topic",
                     "topic",topic_copy));
-            } else if (payload_len > 0 && (!payload || memchr(payload,0,payload_len)!=NULL)) {
-                enqueue_event(w,"fault",json_pack("{s:s,s:s}",
-                    "message","Binary MQTT payload is unsupported; configured text decoder required",
-                    "point_id",matched->point_id));
             } else {
-                json_t *p=json_object();
-                char stamp[32]; utc_now(stamp);
-                json_object_set_new(p,"event_class",json_string("sample"));
-                json_object_set_new(p,"point_id",json_string(matched->point_id));
-                json_object_set_new(p,"topic",json_string(topic_copy));
-                json_object_set_new(p,"qos",json_integer(message->qos));
-                json_object_set_new(p,"retained",json_boolean(message->retained));
-                json_object_set_new(p,"duplicate",json_boolean(message->dup));
-                json_object_set_new(p,"payload",json_stringn(payload?payload:"",payload_len));
-                json_object_set_new(p,"received_at",json_string(stamp));
-                if (!json_is_string(json_object_get(p,"payload"))) {
-                    json_decref(p);
-                    enqueue_event(w,"fault",json_pack("{s:s,s:s}",
-                        "message","MQTT payload is not valid UTF-8 text",
-                        "point_id",matched->point_id));
+                json_t *typed_value=avic_mqtt_decode_payload(matched->decoder,payload,payload_len);
+                if(!typed_value) {
+                    enqueue_event(w,"fault",json_pack("{s:s,s:s,s:s}",
+                        "message","MQTT payload does not match the configured typed JSON decoder",
+                        "point_id",matched->point_id,"decoder",matched->decoder));
                 } else {
+                    json_t *p=json_object();
+                    char stamp[32]; utc_now(stamp);
+                    json_object_set_new(p,"event_class",json_string("sample"));
+                    json_object_set_new(p,"point_id",json_string(matched->point_id));
+                    json_object_set_new(p,"topic",json_string(topic_copy));
+                    json_object_set_new(p,"qos",json_integer(message->qos));
+                    json_object_set_new(p,"retained",json_boolean(message->retained));
+                    json_object_set_new(p,"duplicate",json_boolean(message->dup));
+                    json_object_set_new(p,"typed_value",typed_value);
+                    json_object_set_new(p,"received_at",json_string(stamp));
                     enqueue_event(w,"sample",p);
                 }
             }
@@ -449,9 +446,10 @@ static int configure(worker_t *w,json_t *p) {
     w->binding_count=json_array_size(arr);
     for(size_t i=0;i<w->binding_count;i++) {
         json_t *b=json_array_get(arr,i); json_int_t qos;
-        const char *point=js(b,"point_id"),*topic=js(b,"topic");
+        const char *point=js(b,"point_id"),*topic=js(b,"topic"),*decoder=js(b,"decoder");
         if(!point||!copy_string(w->bindings[i].point_id,sizeof(w->bindings[i].point_id),point)
           ||!topic||!copy_string(w->bindings[i].topic,sizeof(w->bindings[i].topic),topic)
+          ||!decoder||!copy_string(w->bindings[i].decoder,sizeof(w->bindings[i].decoder),decoder)
           ||!ji(b,"qos",&qos)||qos<0||qos>2)return 0;
         w->bindings[i].qos=(int)qos;
         w->bindings[i].worker=w;
