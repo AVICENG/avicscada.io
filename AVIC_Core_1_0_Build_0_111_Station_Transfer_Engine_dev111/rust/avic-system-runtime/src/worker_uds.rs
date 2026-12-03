@@ -891,6 +891,44 @@ impl WorkerUdsEndpointManager {
         self.reconcile_active(worker_id, binding, now_monotonic_ms)
     }
 
+    /// Build the exact Worker configure descriptor only for the endpoint
+    /// currently armed to this ACTIVE Runtime binding.
+    pub fn active_data_plane_descriptor(
+        &self,
+        worker_id: &str,
+        artifact_generation: u64,
+        runtime_generation: u64,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+    ) -> Option<serde_json::Value> {
+        binding
+            .validate_endpoint_activation(worker_id, artifact_generation, runtime_generation, now_monotonic_ms)
+            .ok()?;
+        let registration = self.registrations.get(worker_id)?;
+        let active = self.endpoints.get(worker_id)?;
+        if active.binding_identity.as_ref() != Some(&binding.endpoint_identity())
+            || active.pid != binding.process_identity().pid
+            || active.generation != binding.generation()
+        {
+            return None;
+        }
+        let endpoint = active.endpoint.path().to_str()?;
+        let timeout_ms = u64::try_from(registration.io_timeout.as_millis()).ok()?.max(1);
+        Some(serde_json::json!({
+            "endpoint": endpoint,
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": timeout_ms,
+            "io_timeout_ms": timeout_ms,
+            "worker_id": worker_id,
+            "generation": binding.generation(),
+            "runtime_generation": binding.runtime_generation(),
+            "epoch": binding.epoch(),
+            "session_id": binding.session_id(),
+        }))
+    }
+
     /// Disarm closes the listener immediately but preserves the previous
     /// identity; the same epoch cannot be armed again.
     pub fn disarm(&mut self, worker_id: &str) -> bool {
