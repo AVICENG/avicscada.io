@@ -1532,6 +1532,79 @@ mod tests {
     }
 
     #[test]
+    fn named_pipe_rejects_wrong_kernel_peer_pid() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::process::{Command, Stdio};
+
+        let helper = std::env::var("AVIC_WORKER_NAMED_PIPE_E2E_CLIENT")
+            .expect("Windows CI must build the C Named Pipe E2E helper");
+        let sid = current_process_sid().unwrap();
+        let pipe_name = format!(r"\\.\pipe\avic-worker-pid-fence-{}", std::process::id());
+        let mut child = Command::new(helper)
+            .arg(&pipe_name)
+            .arg(std::process::id().to_string())
+            .arg(&sid)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start the compiled C Named Pipe client");
+        let child_pid = child.id();
+        let stdout = child.stdout.take().unwrap();
+        let mut reader = BufReader::new(stdout);
+        let mut ready = String::new();
+        reader.read_line(&mut ready).unwrap();
+        assert_eq!(ready.trim(), "READY");
+
+        let mut manager = WorkerNamedPipeEndpointManager::new();
+        let mut hub = test_hub();
+        let approval = DriverAdmissionGate::evaluate(
+            "bacnet-a",
+            DriverProtocol::BacnetIp,
+            test_complete_evidence(),
+        )
+        .unwrap();
+        manager.register_worker(
+            &mut hub,
+            approval,
+            WorkerNamedPipeRegistrationConfig {
+                source_id: "trusted:bacnet-site-a".into(),
+                pipe_name: pipe_name.clone(),
+                host_sid: sid.clone(),
+                worker_sid: sid,
+                io_timeout: Duration::from_secs(3),
+            },
+            vec!["ahu.supply_temp".to_owned()],
+        ).unwrap();
+
+        manager.reconcile(&WorkerRuntimeBinding {
+            worker_id: "bacnet-a".into(),
+            pid: Some(child_pid.saturating_add(1)),
+            generation: 1,
+            lifecycle_state: WorkerLifecycleState::Ready,
+        }).unwrap();
+
+        writeln!(child.stdin.as_mut().unwrap(), "go").unwrap();
+        drop(child.stdin.take());
+        let result = manager
+            .endpoints
+            .get("bacnet-a")
+            .expect("test endpoint is bound")
+            .endpoint
+            .receive_and_enqueue(&mut hub, 100, 101);
+        assert!(matches!(
+            result,
+            Err(ref error) if error.kind() == io::ErrorKind::PermissionDenied
+        ));
+        let mut output = String::new();
+        reader.read_to_string(&mut output).unwrap();
+        let _ = child.wait().unwrap();
+        assert_ne!(output.trim(), "0 0", "foreign PID must never receive ACK");
+        assert_eq!(hub.stats().queued_items, 0);
+        manager.deactivate("bacnet-a");
+    }
+
+    #[test]
     fn manager_rejects_pipe_name_not_bound_to_registered_worker() {
         let sid = current_process_sid().unwrap();
         let mut manager = WorkerNamedPipeEndpointManager::new();
