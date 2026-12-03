@@ -449,6 +449,7 @@ mod tests {
         runtime.start().unwrap();
         let clock = StationMonotonicClock::new();
         let service = StationRuntimeControlService::start(runtime, clock).unwrap();
+        let verification_clock = StationMonotonicClock::new();
         let client = service.client();
 
         let request = ControlEnvelope {
@@ -480,7 +481,7 @@ mod tests {
         stream.set_position(request_end);
         let reply = read_control_stream_frame(&mut stream).unwrap().unwrap();
         let decoded =
-            ControlEnvelope::decode_authenticated(&reply, &verification_key, clock.now_ns())
+            ControlEnvelope::decode_authenticated(&reply, &verification_key, verification_clock.now_ns())
                 .unwrap();
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
         assert_eq!(decoded.correlation_id, [9; 16]);
