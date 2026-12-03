@@ -27,7 +27,8 @@ use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use crate::host_control::{DataPlaneEndpointLease, DataPlaneEndpointManager};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -544,6 +545,97 @@ pub struct WorkerUdsEndpointManager {
     registrations: std::collections::BTreeMap<String, WorkerUdsRegistration>,
     endpoints: std::collections::BTreeMap<String, ActiveWorkerUdsEndpoint>,
     arm_states: std::collections::BTreeMap<String, EndpointArmState>,
+}
+
+
+/// Host Control adapter over the single-owner UDS endpoint registry.
+/// The registry must be pre-registered by the Station Runtime owner; this
+/// adapter never receives or mutates WorkerIngressHub directly.
+pub struct WorkerUdsDataPlaneEndpointAdapter {
+    manager: Arc<Mutex<WorkerUdsEndpointManager>>,
+    committed: Mutex<std::collections::BTreeMap<String, Box<dyn DataPlaneEndpointLease>>>,
+}
+
+struct WorkerUdsDataPlaneEndpointLease {
+    manager: Arc<Mutex<WorkerUdsEndpointManager>>,
+    worker_id: String,
+    descriptor: serde_json::Value,
+}
+
+impl DataPlaneEndpointLease for WorkerUdsDataPlaneEndpointLease {
+    fn descriptor(&self) -> serde_json::Value {
+        self.descriptor.clone()
+    }
+
+    fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
+        let mut manager = self.manager.lock().map_err(|_| "uds_endpoint_manager_poisoned")?;
+        manager.disarm(&self.worker_id);
+        Ok(())
+    }
+}
+
+impl WorkerUdsDataPlaneEndpointAdapter {
+    pub fn new(manager: Arc<Mutex<WorkerUdsEndpointManager>>) -> Self {
+        Self { manager, committed: Mutex::new(std::collections::BTreeMap::new()) }
+    }
+}
+
+impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
+    fn create_and_arm_endpoint(
+        &self,
+        prepared: &PreparedWorkerInstance,
+        runtime_generation: u64,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+    ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str> {
+        if self.committed.lock().map_err(|_| "uds_endpoint_lease_map_poisoned")?.contains_key(&prepared.spec.id) {
+            return Err("uds_previous_endpoint_lease_not_released");
+        }
+        let mut manager = self.manager.lock().map_err(|_| "uds_endpoint_manager_poisoned")?;
+        manager.create_and_arm_endpoint(
+            &prepared.spec.id,
+            prepared.artifact_generation,
+            runtime_generation,
+            binding,
+            now_monotonic_ms,
+        ).map_err(|_| "uds_endpoint_activation_failed")?;
+        let descriptor = match manager.active_data_plane_descriptor(
+            &prepared.spec.id,
+            prepared.artifact_generation,
+            runtime_generation,
+            binding,
+            now_monotonic_ms,
+        ) {
+            Some(descriptor) => descriptor,
+            None => {
+                manager.disarm(&prepared.spec.id);
+                return Err("uds_endpoint_descriptor_unavailable");
+            }
+        };
+        Ok(Box::new(WorkerUdsDataPlaneEndpointLease {
+            manager: self.manager.clone(),
+            worker_id: prepared.spec.id.clone(),
+            descriptor,
+        }))
+    }
+
+    fn disarm(&self, worker_id: &str) -> Result<(), &'static str> {
+        self.manager.lock().map_err(|_| "uds_endpoint_manager_poisoned")?.disarm(worker_id);
+        self.committed.lock().map_err(|_| "uds_endpoint_lease_map_poisoned")?.remove(worker_id);
+        Ok(())
+    }
+
+    fn revoke(&self, worker_id: &str, identity: &EndpointBindingIdentity) -> Result<(), &'static str> {
+        self.manager.lock().map_err(|_| "uds_endpoint_manager_poisoned")?
+            .revoke(worker_id, identity).map_err(|_| "uds_endpoint_revoke_failed")?;
+        self.committed.lock().map_err(|_| "uds_endpoint_lease_map_poisoned")?.remove(worker_id);
+        Ok(())
+    }
+
+    fn commit(&self, worker_id: &str, lease: Box<dyn DataPlaneEndpointLease>) {
+        self.committed.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(worker_id.to_owned(), lease);
+    }
 }
 
 impl WorkerUdsEndpointManager {
