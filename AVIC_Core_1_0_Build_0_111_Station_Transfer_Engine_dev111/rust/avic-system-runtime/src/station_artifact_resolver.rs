@@ -33,7 +33,8 @@ pub enum ArtifactResolveError {
     InvalidSignatureEnvelope,
     InvalidPublicKey,
     SignatureVerificationFailed,
-    DigestMismatch,}
+    DigestMismatch,
+}
 
 impl ArtifactResolveError {
     pub fn as_code(&self) -> &'static str {
@@ -754,6 +755,23 @@ mod crypto_tests {
         assert_eq!(authenticate_and_parse_station_manifest_v1(&m,&s,&"00".repeat(32),&cfg,&k,&scope(),"profile-a",7).unwrap_err(),ArtifactResolveError::DigestMismatch);
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[cfg(unix)]
+    #[test]
+    fn crypto_rejects_modified_manifest_when_digest_is_recomputed_but_signature_is_stale() {
+        let (cfg, root) = config(true);
+        let (mut manifest, envelope, _digest, public_key) = signed_fixture();
+        manifest[0] ^= 1;
+        let changed_digest: [u8; 32] = Sha256::digest(&manifest).into();
+        assert_eq!(
+            authenticate_and_parse_station_manifest_v1(
+                &manifest, &envelope, &hex(&changed_digest), &cfg, &public_key,
+                &scope(), "profile-a", 7,
+            ).unwrap_err(),
+            ArtifactResolveError::SignatureVerificationFailed
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(unix)]
     #[test] fn crypto_rejects_bad_signature_and_public_key_lengths() {
         let (cfg,root)=config(true); let (m,s,d,k)=signed_fixture();
