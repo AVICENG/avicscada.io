@@ -2919,29 +2919,32 @@ mod provisioning_fault_injection_tests {
     }
 
     #[test]
-    fn staged_start_uses_deferred_supervisor_entry_after_manifest_provision() {
-        let (mut table, mut ledger, path) = fixture("staged-start-deferred");
+    fn staged_start_direct_dispatch_is_rejected_to_prevent_bypass() {
+        let (mut table, mut ledger, path) = fixture("staged-start-direct-dispatch");
         let calls = Arc::new(Mutex::new(Calls::default()));
         let dependencies = deps(calls.clone());
         provision(&mut table, &mut ledger, &dependencies).unwrap();
         let mut supervisor = crate::WorkerSupervisor::new();
 
-        // The fixture deliberately points at a non-existent executable. This
-        // exercises the deferred Supervisor entry and proves the failed spawn
-        // leaves no Runtime binding or endpoint side effect.
-        let result = StagedStartDriverInstance::begin(
+        let start_request = HostControlRequest {
+            version: HOST_CONTROL_MUTATION_VERSION,
+            request_id: "staged-start-direct-dispatch".into(),
+            operation: HostControlOperation::StartDriverInstance {
+                installation_id: INSTALL.into(),
+                project_id: PROJECT.into(),
+                station_id: STATION.into(),
+                driver_instance_id: INSTANCE.into(),
+            },
+        };
+        let response: Value = serde_json::from_slice(&start_request.dispatch_with_provisioning(
             &mut supervisor,
+            &WorkerRegistry::empty(),
             &mut table,
-            INSTALL.into(),
-            PROJECT.into(),
-            STATION.into(),
-            INSTANCE.into(),
-            "staged-start-deferred".into(),
-            HOST_CONTROL_MUTATION_VERSION,
-            &dependencies,
             &mut ledger,
-        );
-        assert!(matches!(result, Err("driver_instance_deferred_spawn_failed")));
+            &dependencies,
+        )).unwrap();
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["error"]["code"], "staged_start_dispatch_required");
         assert_eq!(supervisor.worker_count(), 0);
         assert_eq!(
             table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
