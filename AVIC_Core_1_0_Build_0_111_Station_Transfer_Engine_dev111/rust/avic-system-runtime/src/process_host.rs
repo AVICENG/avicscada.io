@@ -151,9 +151,9 @@ impl WorkerProcess {
         }
     }
 
-    /// Spawn a Worker with the Supervisor-owned serial descriptor mapped to
-    /// AVIC_WORKER_SERIAL_FD. The parent retains its original lease descriptor.
-    /// Windows handle-list parity is deliberately fail-closed until implemented.
+    /// Spawn a Worker with the Supervisor-owned serial handle explicitly
+    /// inherited through the Unix FD mapping or Windows handle allowlist.
+    /// The parent retains its original lease handle until confirmed process reap.
     pub(crate) fn spawn_with_serial_handle(
         path: &Path,
         args: &[std::ffi::OsString],
