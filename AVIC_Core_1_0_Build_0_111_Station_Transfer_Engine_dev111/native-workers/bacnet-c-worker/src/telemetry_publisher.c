@@ -112,7 +112,7 @@ int avic_bacnet_telemetry_publisher_configure(
 {
     static const char *const data_plane_keys[] = {
         "endpoint", "expected_server_pid", "connect_timeout_ms", "io_timeout_ms",
-        "worker_id", "generation",
+        "worker_id", "generation", "runtime_generation", "epoch", "session_id",
 #ifdef _WIN32
         "expected_server_sid"
 #else
@@ -153,8 +153,15 @@ int avic_bacnet_telemetry_publisher_configure(
     descriptor_worker_id = json_string_value(json_object_get(data_plane, "worker_id"));
     {
         json_t *generation_value = json_object_get(data_plane, "generation");
+        json_t *runtime_generation_value = json_object_get(data_plane, "runtime_generation");
+        json_t *epoch_value = json_object_get(data_plane, "epoch");
+        const char *session_id = json_string_value(json_object_get(data_plane, "session_id"));
         if (!valid_text(descriptor_worker_id, 36) || strcmp(descriptor_worker_id, worker_id) != 0
-            || !json_is_integer(generation_value) || json_integer_value(generation_value) <= 0)
+            || !json_is_integer(generation_value) || json_integer_value(generation_value) <= 0
+            || !json_is_integer(runtime_generation_value) || json_integer_value(runtime_generation_value) <= 0
+            || !json_is_integer(epoch_value) || json_integer_value(epoch_value) <= 0
+            || json_integer_value(runtime_generation_value) != json_integer_value(epoch_value)
+            || !valid_text(session_id, 128))
             return -1;
         descriptor_generation = (uint64_t)json_integer_value(generation_value);
         if (descriptor_generation != generation) return -1;
