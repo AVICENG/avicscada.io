@@ -35,7 +35,7 @@ from avic_core.commands import CommandManagerService, CommandRejected
 from avic_core.scheduling import ScheduleConflict, ScheduleError, ScheduleNotFound
 from fastapi.responses import HTMLResponse, Response
 from fastapi.encoders import jsonable_encoder
-from avic_core.network import (ModbusTcpClient, decode_registers, DeviceIdentityResolver)
+from avic_core.network import DeviceIdentityResolver
 from avic_core.network.interfaces import list_ipv4_interfaces, get_interface
 from avic_core.network import DiscoveryHistory, NetworkPlan, assess_deployment_binding, ping_ipv4
 
@@ -2029,46 +2029,21 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
 
     @app.post("/api/network/modbus/read")
     def modbus_read(payload: ModbusReadInput, request: Request) -> dict:
-        """One explicit read-only Modbus TCP request; no write function exists."""
+        """Field I/O is owned by the C Worker under Rust Supervisor/Station Runtime."""
         require_local_operator(request)
-        try:
-            client = ModbusTcpClient(payload.host, payload.port, unit_id=payload.unit_id,
-                                     timeout=payload.timeout_seconds)
-            if payload.function == 3:
-                registers = client.read_holding_registers(payload.address, payload.count)
-            else:
-                registers = client.read_input_registers(payload.address, payload.count)
-            decoded = None
-            if payload.data_type:
-                decoded = decode_registers(registers, payload.data_type,
-                    byte_order=payload.byte_order, word_order=payload.word_order)
-            return {"protocol": "Modbus TCP", "mode": "read_only", "write_enabled": False,
-                "host": payload.host, "port": payload.port, "unit_id": payload.unit_id,
-                "function": payload.function, "address": payload.address,
-                "registers": registers, "data_type": payload.data_type, "decoded_value": decoded}
-        except (ValueError, OSError, TimeoutError) as exc:
-            raise HTTPException(status_code=400, detail=f"Modbus read не выполнен: {exc}") from exc
+        raise HTTPException(
+            status_code=503,
+            detail="Modbus TCP field I/O is disabled in Python; use the C Worker through Rust Supervisor and Station Runtime.",
+        )
 
     @app.post("/api/network/modbus/identify")
     def modbus_identify(payload: ModbusReadInput, request: Request) -> dict:
-        """Explicit read-only Modbus MEI 0x0E identification request."""
+        """Device identification is performed by the C Worker discovery pipeline."""
         require_local_operator(request)
-        try:
-            client = ModbusTcpClient(payload.host, payload.port, unit_id=payload.unit_id,
-                                     timeout=payload.timeout_seconds)
-            raw = client.read_device_identification(read_code=1, max_objects=32)
-            identity = DeviceIdentityResolver().resolve(protocol="modbus/tcp",
-                vendor_name=raw.get("0"), model_name=raw.get("1"),
-                firmware_revision=raw.get("2"), device_type="Modbus device")
-            return {"protocol": "Modbus TCP", "mode": "read_only", "write_enabled": False,
-                "manufacturer": identity.manufacturer, "model": identity.model,
-                "firmware_revision": identity.firmware_revision,
-                "manufacturer_source": identity.manufacturer_source,
-                "model_source": identity.model_source,
-                "confidence": identity.confidence.value,
-                "objects": raw}
-        except (ValueError, OSError, TimeoutError) as exc:
-            raise HTTPException(status_code=400, detail=f"Modbus identification не выполнена: {exc}") from exc
+        raise HTTPException(
+            status_code=503,
+            detail="Modbus identification is disabled in Python; C Worker discovery through Rust Runtime is required.",
+        )
 
     @app.post("/api/stations/{station_id}/control/access-lease")
     def acquire_control_lease(station_id: str, payload: AccessLeaseInput, request: Request) -> dict:

@@ -1,5 +1,4 @@
 from fastapi.testclient import TestClient
-import avic_core.ui.app as ui_app
 from avic_core.ui import create_ui_app
 
 
@@ -26,23 +25,18 @@ def test_bacnet_inspection_and_point_polling_are_disabled_in_python_runtime(tmp_
     assert "disabled in Python" in refresh.json()["detail"]
 
 
-def test_modbus_api_performs_single_read_only_request(monkeypatch, tmp_path):
-    class FakeClient:
-        def __init__(self, host, port, unit_id, timeout):
-            assert host == "192.168.1.20"
-        def read_holding_registers(self, address, count):
-            assert (address, count) == (20, 1)
-            return [321]
-    monkeypatch.setattr(ui_app, "ModbusTcpClient", FakeClient)
+def test_modbus_python_field_io_and_identification_are_disabled(tmp_path):
     client = TestClient(create_ui_app(data_dir=str(tmp_path)))
-    response = client.post("/api/network/modbus/read", json={
+    payload = {
         "host": "192.168.1.20", "address": 20, "count": 1, "function": 3,
         "data_type": "uint16"
-    })
-    assert response.status_code == 200
-    assert response.json()["registers"] == [321]
-    assert response.json()["decoded_value"] == 321
-    assert response.json()["write_enabled"] is False
+    }
+    read = client.post("/api/network/modbus/read", json=payload)
+    identify = client.post("/api/network/modbus/identify", json=payload)
+    assert read.status_code == 503
+    assert identify.status_code == 503
+    assert "C Worker" in read.json()["detail"]
+    assert "C Worker" in identify.json()["detail"]
 
 
 def test_network_interfaces_endpoint_returns_detected_adapters(monkeypatch, tmp_path):

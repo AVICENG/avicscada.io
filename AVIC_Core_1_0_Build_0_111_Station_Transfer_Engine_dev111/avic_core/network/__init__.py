@@ -11,8 +11,6 @@ __all__ = [
 
 from .topology import PhysicalMedium, PhysicalNetwork, ProtocolChannel, DeviceNetworkBinding
 __all__ += ["PhysicalMedium", "PhysicalNetwork", "ProtocolChannel", "DeviceNetworkBinding"]
-from .modbus_tcp import ModbusTcpClient, ModbusProtocolError, decode_registers
-__all__ += ["ModbusTcpClient", "ModbusProtocolError", "decode_registers"]
 
 from .identity import (DeviceIdentity, DeviceIdentityResolver, IdentityConfidence,
                        IdentityEvidence, VendorRecord, VendorRegistry)

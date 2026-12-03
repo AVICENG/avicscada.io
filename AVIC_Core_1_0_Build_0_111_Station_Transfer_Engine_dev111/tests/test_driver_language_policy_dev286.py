@@ -83,9 +83,15 @@ def test_legacy_python_protocol_adapters_and_paho_dependency_are_absent():
         "avic_core.drivers.mqtt_adapter",
         "avic_core.drivers.rust_point_adapter",
         "avic_core.drivers.rust_worker",
+        "avic_core.drivers.knx_adapter",
+        "avic_core.network.knx_cemi",
+        "avic_core.network.knx_tunneling",
+        "avic_core.network.knxnet_ip",
+        "avic_core.network.modbus_tcp",
     ):
         assert find_spec(module_name) is None, module_name
 
     project_root = Path(__file__).parents[1]
     pyproject = (project_root / "pyproject.toml").read_text(encoding="utf-8")
     assert "paho-mqtt" not in pyproject
+    assert "xknx" not in pyproject
