@@ -1929,6 +1929,8 @@ mod provisioning_fault_injection_tests {
         create: usize,
         cleanup: usize,
         commit: usize,
+        disarm: usize,
+        last_now_ms: Option<u64>,
         fail_register: bool,
         fail_unregister: bool,
         fail_cleanup: bool,
@@ -2047,12 +2049,16 @@ mod provisioning_fault_injection_tests {
             _prepared: &PreparedWorkerInstance,
             _runtime_generation: u64,
             _binding: &TrustedWorkerIngressBinding,
-            _now_monotonic_ms: u64,
+            now_monotonic_ms: u64,
         ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str> {
-            self.calls.lock().unwrap().create += 1;
+            let mut calls = self.calls.lock().unwrap();
+            calls.create += 1;
+            calls.last_now_ms = Some(now_monotonic_ms);
+            drop(calls);
             Ok(Box::new(Lease(self.calls.clone())))
         }
         fn disarm(&self, _worker_id: &str) -> Result<(), &'static str> {
+            self.calls.lock().unwrap().disarm += 1;
             Ok(())
         }
         fn commit(&self, _worker_id: &str, lease: Box<dyn DataPlaneEndpointLease>) {
@@ -2168,6 +2174,60 @@ mod provisioning_fault_injection_tests {
         provision_driver_instance_transaction(
             table, ledger, deps, INSTALL, PROJECT, STATION, INSTANCE, MANIFEST, &manifest_sha(),
         )
+    }
+
+    #[test]
+    fn host_platform_endpoint_adapter_uses_station_clock_and_explicit_cleanup() {
+        let calls = Arc::new(Mutex::new(Calls::default()));
+        let clock = StationMonotonicClock::new();
+        let adapter = HostPlatformEndpointAdapter::new(
+            Box::new(EndpointManager {
+                calls: calls.clone(),
+                committed: Mutex::new(Vec::new()),
+            }),
+            clock.clone(),
+        );
+        let descriptor = BindingDescriptor {
+            station_id: STATION.into(),
+            worker_id: worker_id(),
+            driver_instance_id: INSTANCE.into(),
+            artifact_id: "artifact-fi".into(),
+            capability_digest: [0x11; 32],
+            generation: 12,
+            epoch: 9,
+            session_id: "session-fi".into(),
+            control_revision: 1,
+            protocol_version: 1,
+            lease_duration_ms: 30_000,
+        };
+        let snapshot = crate::control_sync::BindingSnapshot {
+            descriptor,
+            state: crate::control_sync::BindingState::Active,
+            process_identity: Some(ProcessIdentity {
+                pid: 42,
+                start_token: 99,
+                executable_sha256: "ab".repeat(32),
+            }),
+            lease_deadline_ms: Some(10_000),
+            lease_revision: 1,
+            authenticated_key_id: Some("service-key-v1".into()),
+            authenticated_transcript_sha256: Some([0x22; 32]),
+        };
+        let binding = TrustedWorkerIngressBinding::from_active_snapshot(
+            &snapshot,
+            clock.now_ms(),
+        ).unwrap();
+        let prepared = prepared();
+        let _lease = adapter
+            .create_and_arm_endpoint(&prepared, 9, &binding, u64::MAX)
+            .unwrap();
+        let calls_snapshot = calls.lock().unwrap();
+        assert_eq!(calls_snapshot.create, 1);
+        assert!(calls_snapshot.last_now_ms.is_some_and(|now| now < 10_000));
+        drop(calls_snapshot);
+
+        adapter.cleanup(&prepared.spec.id).unwrap();
+        assert_eq!(calls.lock().unwrap().disarm, 1);
     }
 
     #[test]
