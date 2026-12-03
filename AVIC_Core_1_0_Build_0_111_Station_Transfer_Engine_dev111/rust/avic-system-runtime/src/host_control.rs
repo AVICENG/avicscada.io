@@ -625,10 +625,15 @@ impl StagedStartDriverInstance {
                 Err(_) => false,
             };
             if !reaped {
-                let _ = table.transition_durable(
+                if table.transition_durable(
                     &installation_id, &project_id, &station_id, &driver_instance_id,
                     HostInstanceState::Quarantined, ledger,
-                );
+                ).is_err() {
+                    let _ = table.mark_quarantined(
+                        &installation_id, &project_id, &station_id, &driver_instance_id,
+                    );
+                    return Err("driver_instance_quarantine_persistence_failed");
+                }
                 return Err("driver_instance_deferred_spawn_quarantined");
             }
             return Err("driver_instance_deferred_spawn_failed");
@@ -641,10 +646,15 @@ impl StagedStartDriverInstance {
                     Ok(status) if status.state == crate::WorkerState::Stopped
                 );
                 if !reaped {
-                    let _ = table.transition_durable(
+                    if table.transition_durable(
                         &installation_id, &project_id, &station_id, &driver_instance_id,
                         HostInstanceState::Quarantined, ledger,
-                    );
+                    ).is_err() {
+                        let _ = table.mark_quarantined(
+                            &installation_id, &project_id, &station_id, &driver_instance_id,
+                        );
+                        return Err("driver_instance_quarantine_persistence_failed");
+                    }
                     return Err("driver_instance_generation_unavailable_worker_quarantined");
                 }
                 return Err("driver_instance_runtime_epoch_unavailable");
@@ -672,6 +682,22 @@ impl StagedStartDriverInstance {
 
     pub(crate) fn worker_id(&self) -> &str {
         &self.prepared.spec.id
+    }
+
+    pub(crate) fn abort(
+        &mut self,
+        supervisor: &mut crate::WorkerSupervisor,
+        table: &mut HostInstanceTable,
+        ledger: &mut HostGenerationLedger,
+        deps: &HostControlProvisioningDeps,
+    ) -> Vec<u8> {
+        self.rollback(
+            supervisor,
+            table,
+            ledger,
+            deps,
+            "driver_instance_start_aborted_by_host_shutdown",
+        )
     }
 
     pub(crate) fn advance(
@@ -879,10 +905,14 @@ impl StagedStartDriverInstance {
         cause: &'static str,
     ) -> Vec<u8> {
         // C: close the exact endpoint lease before touching Runtime or process state.
-        let endpoint_cleanup_ok = match self.endpoint_lease.take() {
+        let lease_cleanup_ok = match self.endpoint_lease.take() {
             Some(lease) => lease.cleanup().is_ok(),
             None => true,
         };
+        // Idempotent disarm is a second close attempt even when lease cleanup
+        // failed; the failed first compensation still forces quarantine.
+        let endpoint_disarm_ok = deps.endpoint_manager.disarm(self.worker_id()).is_ok();
+        let endpoint_cleanup_ok = lease_cleanup_ok && endpoint_disarm_ok;
         // B: revoke the prepared/active binding on the single Runtime owner.
         let binding_revoke_ok = if self.binding_prepared {
             self.session_id.as_deref()
