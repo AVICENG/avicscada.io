@@ -1,8 +1,10 @@
 //! Bounded in-process owner queue for the Station Runtime Control Plane.
 //!
-//! This service is intentionally separate from HostControlRuntime: it owns only
-//! StationRuntime lifecycle/control-frame application and never starts/stops C
-//! Workers, proxies telemetry, or accepts physical command payloads.
+//! This service is intentionally separate from HostControlRuntime. It is the
+//! sole mutable owner of StationRuntime and WorkerIngressHub; it never starts or
+//! stops C Workers, performs socket I/O, proxies telemetry through Supervisor,
+//! or accepts physical command payloads. Platform endpoint threads must submit
+//! bounded decoded telemetry events through this owner's client.
 
 use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
@@ -357,8 +359,8 @@ pub struct StationRuntimeControlService {
 }
 
 impl StationRuntimeControlService {
-    /// Transfer exclusive mutable ownership of a started StationRuntime to its
-    /// dedicated control thread. The queue is count- and frame-size-bounded.
+    /// Transfer exclusive mutable ownership of a started StationRuntime and
+    /// its bounded WorkerIngressHub to one dedicated owner thread.
     pub fn start(runtime: StationRuntime, clock: StationMonotonicClock) -> io::Result<Self> {
         if runtime.state() != StationRuntimeState::Running {
             return Err(io::Error::new(
