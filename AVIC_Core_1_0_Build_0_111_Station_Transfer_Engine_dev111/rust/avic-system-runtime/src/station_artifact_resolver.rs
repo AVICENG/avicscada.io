@@ -470,6 +470,13 @@ mod windows_trust_io {
         ) -> i32;
         fn GetAce(acl: AclPtr, ace_index: u32, ace: *mut *mut c_void) -> i32;
         fn MapGenericMask(access_mask: *mut u32, mapping: *const GenericMapping);
+        fn InitializeAcl(acl: AclPtr, acl_length: u32, acl_revision: u32) -> i32;
+        fn AddAccessAllowedAce(
+            acl: AclPtr,
+            acl_revision: u32,
+            access_mask: u32,
+            sid: Sid,
+        ) -> i32;
     }
 
     pub(super) struct OwnedNtHandle(Handle);
@@ -704,6 +711,42 @@ mod windows_trust_io {
         Ok(buffer)
     }
 
+    fn validate_owner_sid(owner: Sid, expected: Sid) -> Result<(), ArtifactResolveError> {
+        if owner.is_null() || expected.is_null() {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_owner_sid_invalid",
+            ));
+        }
+        // GetSecurityInfo returns owner inside its allocated descriptor. Read
+        // the fixed SID header first, bound the complete sub-authority extent,
+        // and only then call the native SID routines.
+        let header = unsafe {
+            std::slice::from_raw_parts(owner.cast::<u8>(), MIN_SID_HEADER_BYTES)
+        };
+        let count = header[1] as usize;
+        if header[0] != SID_REVISION || count > MAX_SID_SUB_AUTHORITIES {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_owner_sid_header_invalid",
+            ));
+        }
+        let length = MIN_SID_HEADER_BYTES + count * 4;
+        let bytes = unsafe { std::slice::from_raw_parts(owner.cast::<u8>(), length) };
+        if validate_sid_bytes(bytes)? != length
+            || unsafe { IsValidSid(owner) } == 0
+            || unsafe { GetLengthSid(owner) } as usize != length
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_owner_sid_invalid",
+            ));
+        }
+        if !sid_equal_bounded(owner, expected) {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_object_owner_mismatch",
+            ));
+        }
+        Ok(())
+    }
+
     fn sid_equal_bounded(left: Sid, right: Sid) -> bool {
         if left.is_null() || right.is_null() {
             return false;
@@ -898,40 +941,7 @@ mod windows_trust_io {
             ));
         }
         let _descriptor = OwnedSecurityDescriptor(descriptor);
-        if owner.is_null() {
-            return Err(ArtifactResolveError::InvalidTrustConfig(
-                "windows_owner_sid_invalid",
-            ));
-        }
-        // GetSecurityInfo returns the owner SID inside its allocated security
-        // descriptor. Validate the complete SID header/extent before calling
-        // native SID routines or EqualSid.
-        let owner_header = unsafe {
-            std::slice::from_raw_parts(owner.cast::<u8>(), MIN_SID_HEADER_BYTES)
-        };
-        let owner_count = owner_header[1] as usize;
-        if owner_header[0] != SID_REVISION || owner_count > MAX_SID_SUB_AUTHORITIES {
-            return Err(ArtifactResolveError::InvalidTrustConfig(
-                "windows_owner_sid_header_invalid",
-            ));
-        }
-        let owner_len = MIN_SID_HEADER_BYTES + owner_count * 4;
-        let owner_bytes = unsafe {
-            std::slice::from_raw_parts(owner.cast::<u8>(), owner_len)
-        };
-        if validate_sid_bytes(owner_bytes)? != owner_len
-            || unsafe { IsValidSid(owner) } == 0
-            || unsafe { GetLengthSid(owner) } as usize != owner_len
-        {
-            return Err(ArtifactResolveError::InvalidTrustConfig(
-                "windows_owner_sid_invalid",
-            ));
-        }
-        if !sid_equal_bounded(owner, process_sid.as_ptr()) {
-            return Err(ArtifactResolveError::InvalidTrustConfig(
-                "windows_trust_object_owner_mismatch",
-            ));
-        }
+        validate_owner_sid(owner, process_sid.as_ptr())?;
         validate_dacl(
             dacl,
             process_sid.as_ptr(),
@@ -979,6 +989,37 @@ mod windows_trust_io {
             assert!(is_forbidden_broad_principal(GENERIC_ALL, true));
             assert!(!is_forbidden_broad_principal(GENERIC_READ, true));
             assert!(!is_forbidden_broad_principal(GENERIC_WRITE, false));
+        }
+
+        #[test]
+        fn accepts_valid_service_owner_sid() {
+            let service_sid = current_process_user_sid().unwrap();
+            validate_owner_sid(service_sid.as_ptr(), service_sid.as_ptr()).unwrap();
+        }
+
+        #[test]
+        fn accepts_valid_owner_dacl_with_read_only_service_ace() {
+            let process_sid = current_process_user_sid().unwrap();
+            let system = well_known_sid(22).unwrap();
+            let admins = well_known_sid(26).unwrap();
+            let users = well_known_sid(27).unwrap();
+            let world = well_known_sid(1).unwrap();
+            let mut acl_storage = AlignedBuffer::new(1024);
+            let acl = acl_storage.as_mut_ptr().cast::<Acl>();
+            assert_ne!(unsafe { InitializeAcl(acl, 1024, 2) }, 0);
+            assert_ne!(
+                unsafe { AddAccessAllowedAce(acl, 2, FILE_GENERIC_READ, process_sid.as_ptr()) },
+                0
+            );
+            validate_dacl(
+                acl,
+                process_sid.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+                users.as_mut_ptr().cast(),
+                world.as_mut_ptr().cast(),
+            )
+            .unwrap();
         }
 
         #[test]
