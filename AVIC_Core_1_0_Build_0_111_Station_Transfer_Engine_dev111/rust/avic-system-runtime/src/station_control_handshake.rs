@@ -110,17 +110,13 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
 
     let expected_context = credential.expected_context.clone();
     let secret = credential.take_secret();
-    let (runtime_handshake, challenge) = RuntimeHandshake::accept_hello(
-        hello,
-        &expected_context,
-        secret,
-    )
-    .map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Supervisor authentication failed",
-        )
-    })?;
+    let (runtime_handshake, challenge) =
+        RuntimeHandshake::accept_hello(hello, &expected_context, secret).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Supervisor authentication failed",
+            )
+        })?;
     write_handshake_frame(
         stream,
         &challenge.encode().map_err(|_| {
