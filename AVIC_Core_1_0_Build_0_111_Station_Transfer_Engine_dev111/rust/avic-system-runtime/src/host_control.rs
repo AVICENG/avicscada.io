@@ -4365,8 +4365,8 @@ mod provisioning_fault_injection_tests {
             assert_eq!(
                 trace.snapshot(),
                 vec![
-                    "C1:disarm",
                     "B0:worker_ready",
+                    "C1:disarm",
                     "B:revoke_binding",
                     "B2:confirm_process_reaped"
                 ]
@@ -4593,8 +4593,8 @@ mod provisioning_fault_injection_tests {
             assert_eq!(
                 trace.snapshot(),
                 vec![
-                    "C1:disarm",
                     "B0:worker_ready",
+                    "C1:disarm",
                     "B:revoke_binding",
                     "B2:confirm_process_reaped"
                 ]
