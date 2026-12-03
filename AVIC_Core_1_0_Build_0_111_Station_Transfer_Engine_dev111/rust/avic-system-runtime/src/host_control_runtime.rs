@@ -508,53 +508,53 @@ fn run_dispatcher_with_watchdog<F>(
                                 let worker_id = instance_table
                                     .get(&installation_id, &project_id, &station_id, &driver_instance_id)
                                     .map(|record| record.prepared.spec.id.clone());
-                                let Some(worker_id) = worker_id else {
-                                    let bytes = host_control_error_response_bytes(
-                                        &request_id, version, "driver_instance_not_registered",
-                                    );
-                                    let _ = response.send(Ok(bytes));
-                                    continue;
-                                };
-                                if pending_starts.contains_key(&worker_id) {
-                                    let bytes = host_control_error_response_bytes(
-                                        &request_id, version, "driver_instance_start_already_pending",
-                                    );
-                                    let _ = response.send(Ok(bytes));
-                                    continue;
-                                }
-                                match (provisioning_deps.as_ref(), generation_ledger.as_mut()) {
-                                    (Some(deps), Some(ledger)) => {
-                                        match StagedStartDriverInstance::begin(
-                                            &mut supervisor,
-                                            instance_table,
-                                            installation_id,
-                                            project_id,
-                                            station_id,
-                                            driver_instance_id,
-                                            request_id.clone(),
-                                            version,
-                                            deps,
-                                            ledger,
-                                        ) {
-                                            Ok(transaction) => {
-                                                pending_starts.insert(worker_id, (transaction, response));
+                                if let Some(worker_id) = worker_id {
+                                    if pending_starts.contains_key(&worker_id) {
+                                        let bytes = host_control_error_response_bytes(
+                                            &request_id, version, "driver_instance_start_already_pending",
+                                        );
+                                        let _ = response.send(Ok(bytes));
+                                    } else {
+                                        match (provisioning_deps.as_ref(), generation_ledger.as_mut()) {
+                                            (Some(deps), Some(ledger)) => {
+                                                match StagedStartDriverInstance::begin(
+                                                    &mut supervisor,
+                                                    instance_table,
+                                                    installation_id,
+                                                    project_id,
+                                                    station_id,
+                                                    driver_instance_id,
+                                                    request_id.clone(),
+                                                    version,
+                                                    deps,
+                                                    ledger,
+                                                ) {
+                                                    Ok(transaction) => {
+                                                        pending_starts.insert(worker_id, (transaction, response));
+                                                    }
+                                                    Err(code) => {
+                                                        let bytes = host_control_error_response_bytes(
+                                                            &request_id, version, code,
+                                                        );
+                                                        let _ = response.send(Ok(bytes));
+                                                    }
+                                                }
                                             }
-                                            Err(code) => {
+                                            _ => {
                                                 let bytes = host_control_error_response_bytes(
-                                                    &request_id, version, code,
+                                                    &request_id,
+                                                    version,
+                                                    "driver_instance_provisioning_dependencies_unavailable",
                                                 );
                                                 let _ = response.send(Ok(bytes));
                                             }
                                         }
                                     }
-                                    _ => {
-                                        let bytes = host_control_error_response_bytes(
-                                            &request_id,
-                                            version,
-                                            "driver_instance_provisioning_dependencies_unavailable",
-                                        );
-                                        let _ = response.send(Ok(bytes));
-                                    }
+                                } else {
+                                    let bytes = host_control_error_response_bytes(
+                                        &request_id, version, "driver_instance_not_registered",
+                                    );
+                                    let _ = response.send(Ok(bytes));
                                 }
                             }
                             operation => {
