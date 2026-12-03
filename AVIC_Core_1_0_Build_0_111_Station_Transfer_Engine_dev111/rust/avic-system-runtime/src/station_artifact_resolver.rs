@@ -934,10 +934,10 @@ mod windows_trust_io {
         let process_sid = current_process_user_sid()?;
         // WELL_KNOWN_SID_TYPE: LocalSystem=22, BuiltinAdministrators=26,
         // BuiltinUsers=27, World=1.
-        let system = well_known_sid(22)?;
-        let admins = well_known_sid(26)?;
-        let users = well_known_sid(27)?;
-        let world = well_known_sid(1)?;
+        let mut system = well_known_sid(22)?;
+        let mut admins = well_known_sid(26)?;
+        let mut users = well_known_sid(27)?;
+        let mut world = well_known_sid(1)?;
 
         let mut owner: Sid = ptr::null_mut();
         let mut dacl: AclPtr = ptr::null_mut();
@@ -964,10 +964,10 @@ mod windows_trust_io {
         validate_dacl(
             dacl,
             process_sid.as_ptr(),
-            system.as_ptr(),
-            admins.as_ptr(),
-            users.as_ptr(),
-            world.as_ptr(),
+            system.as_mut_ptr().cast(),
+            admins.as_mut_ptr().cast(),
+            users.as_mut_ptr().cast(),
+            world.as_mut_ptr().cast(),
         )
     }
 

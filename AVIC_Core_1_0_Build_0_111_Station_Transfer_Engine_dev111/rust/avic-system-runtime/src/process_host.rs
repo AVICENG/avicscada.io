@@ -505,7 +505,9 @@ fn windows_spawn(
     use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
     use std::ptr::{null, null_mut};
 
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, DuplicateHandle, HANDLE, HANDLE_FLAG_INHERIT, DUPLICATE_SAME_ACCESS,
+    };
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
     use windows_sys::Win32::System::JobObjects::{
         CreateJobObjectW, IsProcessInJob, JobObjectExtendedLimitInformation,
@@ -514,10 +516,10 @@ fn windows_spawn(
     };
     use windows_sys::Win32::System::Pipes::CreatePipe;
     use windows_sys::Win32::System::Threading::{
-        CreateProcessW, DeleteProcThreadAttributeList, DuplicateHandle, GetCurrentProcess,
+        CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess,
         InitializeProcThreadAttributeList, ResumeThread, TerminateProcess,
         UpdateProcThreadAttribute, WaitForSingleObject, CREATE_SUSPENDED,
-        CREATE_UNICODE_ENVIRONMENT, DUPLICATE_SAME_ACCESS, EXTENDED_STARTUPINFO_PRESENT,
+        CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
         PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
         STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
     };
