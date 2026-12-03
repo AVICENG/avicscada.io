@@ -41,10 +41,8 @@ fn permissions(path: &Path, mode: u32) {
 
 #[test]
 fn modbus_tcp_activation_is_blocked_until_runtime_data_plane_is_provisioned() {
-    let Some(executable) = std::env::var_os("AVIC_MODBUS_TCP_C_WORKER_PATH") else {
-        eprintln!("skipped: AVIC_MODBUS_TCP_C_WORKER_PATH is not set (Modbus CI sets it)");
-        return;
-    };
+    let executable = std::env::var_os("AVIC_MODBUS_TCP_C_WORKER_PATH")
+        .expect("Modbus CI must provide the compiled TCP Worker path; silently skipping is forbidden");
     let executable = PathBuf::from(executable);
     assert!(
         executable.is_absolute(),
@@ -94,8 +92,8 @@ fn modbus_tcp_activation_is_blocked_until_runtime_data_plane_is_provisioned() {
                 "protocol": "modbus-tcp",
                 "host": "127.0.0.1",
                 "port": 502,
-                "unit_id": 7,
-                "timeout": 2.0
+            "unit_id": 7,
+            "timeout": 2.0
             },
             "scope": {
                 "installation_id": "template-install",
@@ -181,10 +179,10 @@ fn modbus_tcp_activation_is_blocked_until_runtime_data_plane_is_provisioned() {
     assert_eq!(
         table
             .get(
-                "install-modbus-rust-it",
-                "project-modbus-rust-it",
-                "station-modbus-rust-it",
-                "driver-modbus-rust-it"
+                "install-modbus-tcp-rust-it",
+                "project-modbus-tcp-rust-it",
+                "station-modbus-tcp-rust-it",
+                "driver-modbus-tcp-rust-it"
             )
             .unwrap()
             .state,
