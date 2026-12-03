@@ -99,7 +99,13 @@ impl PreparedWorkerInstance {
             let object = binding
                 .as_object()
                 .ok_or_else(|| invalid("Data Plane point binding must be an object"))?;
-            let allowed = ["object_type", "object_instance", "property_id", "array_index", "point_id"];
+            let allowed = [
+                "object_type",
+                "object_instance",
+                "property_id",
+                "array_index",
+                "point_id",
+            ];
             if object.is_empty() || object.keys().any(|key| !allowed.contains(&key.as_str())) {
                 return Err(invalid("Data Plane point binding has unknown fields"));
             }
@@ -127,7 +133,8 @@ impl PreparedWorkerInstance {
                         .ok_or_else(|| invalid("Data Plane point binding array_index is invalid"))
                 })
                 .transpose()?;
-            let point_id = object.get("point_id")
+            let point_id = object
+                .get("point_id")
                 .and_then(serde_json::Value::as_str)
                 .filter(|value| {
                     !value.trim().is_empty()
@@ -142,17 +149,24 @@ impl PreparedWorkerInstance {
                 array_index.unwrap_or(u32::MAX as u64),
             );
             if !tuples.insert(tuple) || !point_ids.insert(point_id.to_owned()) {
-                return Err(invalid("Data Plane point bindings must have unique tuples and point IDs"));
+                return Err(invalid(
+                    "Data Plane point bindings must have unique tuples and point IDs",
+                ));
             }
         }
-        let config = self.spec.initial_config.as_ref()
+        let config = self
+            .spec
+            .initial_config
+            .as_ref()
             .and_then(serde_json::Value::as_object)
             .ok_or_else(|| invalid("prepared Worker config must be an object"))?;
         if config.contains_key("point_bindings") {
             return Err(permission("Data Plane point manifest is already attached"));
         }
         self.inject_data_plane_descriptor(descriptor)?;
-        self.spec.initial_config.as_mut()
+        self.spec
+            .initial_config
+            .as_mut()
             .and_then(serde_json::Value::as_object_mut)
             .ok_or_else(|| invalid("prepared Worker config must be an object"))?
             .insert("point_bindings".to_owned(), point_bindings);
@@ -187,14 +201,15 @@ impl PreparedWorkerInstance {
         if object.len() != allowed.len()
             || object.keys().any(|key| !allowed.contains(&key.as_str()))
         {
-            return Err(invalid("Data Plane descriptor has missing or unknown fields"));
+            return Err(invalid(
+                "Data Plane descriptor has missing or unknown fields",
+            ));
         }
         let endpoint = object
             .get("endpoint")
             .and_then(serde_json::Value::as_str)
             .filter(|value| {
-                !value.is_empty()
-                    && value.len() <= (if cfg!(windows) { 240 } else { 100 })
+                !value.is_empty() && value.len() <= (if cfg!(windows) { 240 } else { 100 })
             })
             .ok_or_else(|| invalid("Data Plane endpoint is invalid"))?;
         let _ = endpoint;
@@ -1337,8 +1352,13 @@ mod registry_load_tests {
             .inject_data_plane_provisioning(duplicate_descriptor, duplicate_manifest)
             .is_err());
         assert!(!duplicate_tuple
-            .spec.initial_config.as_ref().unwrap()
-            .as_object().unwrap().contains_key("data_plane"));
+            .spec
+            .initial_config
+            .as_ref()
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("data_plane"));
 
         let repeated = registry.prepare_instance(&descriptor).unwrap();
         assert_eq!(prepared.spec.id, repeated.spec.id);
