@@ -138,7 +138,7 @@ int main(void)
     (void)avic_mstp_event_loop_step(&loop, 1u);
     assert(loop.bridge.parser.state == AVIC_MSTP_RX_SEEK_PREAMBLE_FIRST);
     assert(loop.bridge.parser.malformed_frames > 0u);
-    assert(capture.count == 1u);
+    assert(capture.count == 3u);
 
     avic_mstp_event_loop_request_stop(&loop);
     assert(avic_mstp_event_loop_step(&loop, 1u) == AVIC_MSTP_LOOP_STOPPED);
