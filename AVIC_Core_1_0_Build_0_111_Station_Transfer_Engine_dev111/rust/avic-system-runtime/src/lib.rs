@@ -2675,7 +2675,27 @@ impl Default for WorkerSupervisor {
 impl Drop for WorkerSupervisor {
     fn drop(&mut self) {
         for worker in self.workers.values_mut() {
-            let _ = worker.stop();
+            // Quarantined workers have already crossed the STOP fence; retry
+            // containment/reap rather than letting the stopped flag bypass it.
+            let cleanup = if worker.lifecycle_state == WorkerLifecycleState::Quarantined {
+                worker.quarantine()
+            } else {
+                worker.stop()
+            };
+            if cleanup.is_ok() {
+                // Both paths have confirmed process exit and joined I/O.
+                worker.serial_lease.take();
+            } else if let Some(lease) = worker.serial_lease.take() {
+                // A failed final cleanup must not release the port while the
+                // process state is uncertain. Leak the OS handle until this
+                // Supervisor process exits; never hand it to another Worker.
+                std::mem::forget(lease);
+            }
+        }
+        // Spawn failures without a ManagedWorker record are also fail-closed:
+        // no owner remains that could prove a safe release.
+        for lease in self.quarantined_serial_leases.drain(..) {
+            std::mem::forget(lease);
         }
     }
 }
