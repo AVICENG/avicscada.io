@@ -84,7 +84,7 @@ static void test_initialize_and_correlated_responses(void)
 {
     avic_mstp_ipc_context context;
     json_t *initialize = initialize_envelope();
-    json_t *payload = json_pack("{s:s}", "state", "READY");
+    json_t *payload = json_pack("{s:s,s:s,s:s,s:[s]}",\n        "driver_id", "bacnet-mstp", "package_version", "0.1.0-dev",\n        "ipc_contract_version", "1.0", "capabilities", "diagnostics.read");
     json_t *response;
     assert(initialize != NULL && payload != NULL);
     memset(&context, 0, sizeof(context));
