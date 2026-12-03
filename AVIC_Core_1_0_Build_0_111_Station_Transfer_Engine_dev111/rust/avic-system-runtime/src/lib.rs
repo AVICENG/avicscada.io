@@ -2703,7 +2703,7 @@ impl Drop for WorkerSupervisor {
             };
             if cleanup.is_ok() {
                 // Both paths have confirmed process exit and joined I/O.
-                worker.serial_lease.take();
+                drop(worker.serial_lease.take());
             } else if let Some(lease) = worker.serial_lease.take() {
                 // A failed final cleanup must not release the port while the
                 // process state is uncertain. Leak the OS handle until this
