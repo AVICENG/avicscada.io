@@ -6,13 +6,13 @@
 //! or accepts physical command payloads. Platform endpoint threads must submit
 //! bounded decoded telemetry events through this owner's client.
 
-use crate::control_sync::ProcessIdentity;
+use crate::control_sync::{BindingDescriptor, ControlSyncError, ProcessIdentity};
 use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     MAX_CONTROL_FRAME_BYTES,
 };
 use crate::driver_admission::DriverAdmissionApproval;
-use crate::session_auth::{SessionContext, SessionKeyMaterial};
+use crate::session_auth::{SessionContext, SessionKeyMaterial, VerifiedSession};
 use crate::station_runtime::{
     RuntimeControlError, RuntimeControlOutcome, StationRuntime, StationRuntimeState,
 };
@@ -81,6 +81,10 @@ enum Command {
         worker_id: String,
         response: SyncSender<Result<(), StationDataPlaneError>>,
     },
+    PrepareBinding { descriptor: BindingDescriptor, verified_session: VerifiedSession, response: SyncSender<Result<(), StationDataPlaneError>> },
+    WorkerReady { session_id: String, process_identity: ProcessIdentity, response: SyncSender<Result<(), StationDataPlaneError>> },
+    ActivateBinding { session_id: String, response: SyncSender<Result<TrustedWorkerIngressBinding, StationDataPlaneError>> },
+    RevokeBinding { session_id: String, response: SyncSender<Result<(), StationDataPlaneError>> },
     GetActiveBinding {
         worker_id: String,
         response: SyncSender<Option<TrustedWorkerIngressBinding>>,
@@ -166,6 +170,18 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .map(|_| ())
             .map_err(|_| "station_runtime_binding_revoke_failed")
     }
+    fn prepare_binding(&self, descriptor: BindingDescriptor, verified_session: VerifiedSession) -> Result<(), &'static str> {
+        self.client.prepare_binding(descriptor, verified_session, self.timeout).map_err(|_| "station_runtime_binding_prepare_failed")
+    }
+    fn worker_ready(&self, session_id: &str, process_identity: ProcessIdentity) -> Result<(), &'static str> {
+        self.client.worker_ready(session_id.to_owned(), process_identity, self.timeout).map_err(|_| "station_runtime_worker_ready_failed")
+    }
+    fn activate_binding(&self, session_id: &str) -> Result<TrustedWorkerIngressBinding, &'static str> {
+        self.client.activate_binding(session_id.to_owned(), self.timeout).map_err(|_| "station_runtime_binding_activate_failed")
+    }
+    fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str> {
+        self.client.revoke_binding(session_id.to_owned(), self.timeout).map_err(|_| "station_runtime_binding_revoke_failed")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -179,9 +195,15 @@ pub enum StationDataPlaneError {
     ProcessIdentityMismatch,
     BindingRevokeFailed,
     Ingress(WorkerIngressError),
+    Binding(ControlSyncError),
+    Binding(ControlSyncError),
 }
 
 #[derive(Debug, PartialEq, Eq)]
+fn map_owner_timeout(error: RecvTimeoutError) -> StationDataPlaneError {
+    match error { RecvTimeoutError::Timeout => StationDataPlaneError::Timeout, RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped }
+}
+
 pub enum StationControlServiceError {
     InvalidFrame,
     QueueFull,
@@ -256,6 +278,46 @@ impl StationRuntimeControlClient {
             RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
             RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
         })?
+    }
+
+
+    pub(crate) fn prepare_binding(&self, descriptor: BindingDescriptor, verified_session: VerifiedSession, timeout: Duration) -> Result<(), StationDataPlaneError> {
+        if timeout.is_zero() { return Err(StationDataPlaneError::InvalidRequest); }
+        let expected = SessionContext { station_id: descriptor.station_id.clone(), worker_id: descriptor.worker_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(), artifact_id: descriptor.artifact_id.clone(),
+            generation: descriptor.generation, epoch: descriptor.epoch, session_id: descriptor.session_id.clone(),
+            control_revision: descriptor.control_revision, protocol_version: descriptor.protocol_version };
+        if verified_session.context() != &expected { return Err(StationDataPlaneError::InvalidRequest); }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::PrepareBinding { descriptor, verified_session, response: tx })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    pub(crate) fn worker_ready(&self, session_id: impl Into<String>, process_identity: ProcessIdentity, timeout: Duration) -> Result<(), StationDataPlaneError> {
+        let session_id = session_id.into();
+        if session_id.trim().is_empty() || timeout.is_zero() || process_identity.pid == 0 || process_identity.start_token == 0 || process_identity.executable_sha256.len() != 64 {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::WorkerReady { session_id, process_identity, response: tx })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    pub(crate) fn activate_binding(&self, session_id: impl Into<String>, timeout: Duration) -> Result<TrustedWorkerIngressBinding, StationDataPlaneError> {
+        let session_id = session_id.into();
+        if session_id.trim().is_empty() || timeout.is_zero() { return Err(StationDataPlaneError::InvalidRequest); }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::ActivateBinding { session_id, response: tx })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    /// Mark the binding Revoking; confirmation of OS process reap is separate.
+    pub(crate) fn revoke_binding(&self, session_id: impl Into<String>, timeout: Duration) -> Result<(), StationDataPlaneError> {
+        let session_id = session_id.into();
+        if session_id.trim().is_empty() || timeout.is_zero() { return Err(StationDataPlaneError::InvalidRequest); }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::RevokeBinding { session_id, response: tx })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
     /// Return an opaque snapshot of the current live ACTIVE binding. The
@@ -619,6 +681,34 @@ fn run_owner(
                         .unregister_worker(&worker_id)
                         .map_err(StationDataPlaneError::Ingress)
                 };
+                let _ = response.send(result);
+            }
+            Command::PrepareBinding { descriptor, verified_session, response } => {
+                let session_id = descriptor.session_id.clone();
+                let result = runtime.control_bindings_mut().prepare(descriptor)
+                    .and_then(|_| runtime.control_bindings_mut().authenticate_session(&session_id, verified_session))
+                    .map(|_| ()).map_err(StationDataPlaneError::Binding);
+                let _ = response.send(result);
+            }
+            Command::WorkerReady { session_id, process_identity, response } => {
+                let result = runtime.control_bindings_mut().process_started(&session_id, process_identity.clone())
+                    .and_then(|_| runtime.control_bindings_mut().worker_ready(&session_id, &process_identity))
+                    .map_err(StationDataPlaneError::Binding);
+                let _ = response.send(result);
+            }
+            Command::ActivateBinding { session_id, response } => {
+                let result = runtime.control_bindings_mut().activate(&session_id, clock.now_ms())
+                    .map_err(StationDataPlaneError::Binding)
+                    .and_then(|_| {
+                        let worker_id = runtime.control_bindings_mut().snapshot(&session_id)
+                            .map(|snapshot| snapshot.descriptor.worker_id)
+                            .ok_or_else(|| StationDataPlaneError::Binding(ControlSyncError::UnknownSession(session_id.clone())))?;
+                        runtime.active_worker_ingress_binding(&worker_id, clock.now_ms()).ok_or(StationDataPlaneError::NoActiveBinding)
+                    });
+                let _ = response.send(result);
+            }
+            Command::RevokeBinding { session_id, response } => {
+                let result = runtime.control_bindings_mut().revoke(&session_id).map_err(StationDataPlaneError::Binding);
                 let _ = response.send(result);
             }
             Command::GetActiveBinding { worker_id, response } => {
