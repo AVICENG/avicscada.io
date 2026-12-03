@@ -7,7 +7,6 @@ on:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/worker-data-plane-v1/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/mqtt_c_worker_smoke.py'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/mqtt_c_worker_broker_integration.py'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/mqtt_c_worker_broker_integration.py'
       - '.github/workflows/mqtt-c-worker-ci.yml'
       - '.github/workflows/architecture-gate.yml'
   push:
@@ -49,7 +48,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config libssl-dev uuid-dev mosquitto mosquitto-clients mosquitto mosquitto-clients
+          sudo apt-get install -y build-essential cmake pkg-config libssl-dev uuid-dev mosquitto mosquitto-clients
 
       - name: Install Windows OpenSSL dependency
         if: runner.os == 'Windows'
