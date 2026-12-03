@@ -6,6 +6,7 @@
 //! contract frames only; it does not dispatch commands or OWN operations.
 
 use crate::driver_admission::DriverAdmissionApproval;
+use crate::station_control_service::StationRuntimeControlClient;
 use crate::station_runtime::StationRuntime;
 use crate::worker_contract::{
     validate_worker_frame, WorkerFrameError, WorkerFrameHeader, WorkerFrameKind,
@@ -63,6 +64,7 @@ pub enum WorkerUdsError {
     Session(WorkerSessionError),
     Payload(WorkerPayloadError),
     Ingress(WorkerIngressError),
+    RuntimeOwnerRejected,
 }
 
 impl From<io::Error> for WorkerUdsError {
@@ -299,6 +301,80 @@ impl WorkerUdsEndpoint {
                 ingress_nack_code(&error),
             )?;
             return Err(WorkerUdsError::Ingress(error));
+        }
+        self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
+        self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Ack, 0)?;
+        Ok((peer, header, sequence, count))
+    }
+
+
+    /// Production endpoint-thread path. Socket I/O and OS peer verification
+    /// stay on this thread; decoded events are forwarded through the bounded
+    /// Station Runtime owner queue. No mutable Runtime or ingress reference is
+    /// shared with the endpoint thread.
+    pub fn receive_and_forward(
+        &self,
+        client: &StationRuntimeControlClient,
+        receive_timestamp_ns: u64,
+        server_timestamp_ns: u64,
+        owner_timeout: Duration,
+    ) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, usize), WorkerUdsError> {
+        let _serial = self
+            .receive_lock
+            .lock()
+            .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
+        let (mut stream, peer, header, sequence, frame) = self.receive_one_unlocked()?;
+        let binding = match client.active_ingress_binding(&self.worker_id, owner_timeout) {
+            Ok(Some(binding)) => binding,
+            _ => {
+                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+                return Err(WorkerUdsError::BindingNotAdmitted);
+            }
+        };
+        if binding.worker_id() != self.worker_id
+            || binding.generation() != header.station_generation
+            || binding.process_identity().pid != peer.pid
+            || !crate::process_host::verify_process_start_token(binding.process_identity())
+                .unwrap_or(false)
+        {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        if sequence.duplicate {
+            // The owner-issued ACTIVE snapshot was just re-read; the owner will
+            // revalidate it again for every new enqueue.
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Ack, 0)?;
+            return Ok((peer, header, sequence, 0));
+        }
+        let decoded = match decode_telemetry_batch(
+            &frame[WORKER_HEADER_SIZE..],
+            &self.source_id,
+            header.station_generation,
+            receive_timestamp_ns,
+            server_timestamp_ns,
+        ) {
+            Ok(value) => value,
+            Err(error) => {
+                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                return Err(WorkerUdsError::Payload(error));
+            }
+        };
+        let count = decoded.len();
+        let items = decoded
+            .into_iter()
+            .map(|(point_id, point)| WorkerPoint { point_id, point })
+            .collect();
+        if client
+            .enqueue_authenticated_batch(
+                &self.worker_id,
+                binding.process_identity().clone(),
+                items,
+                owner_timeout,
+            )
+            .is_err()
+        {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+            return Err(WorkerUdsError::RuntimeOwnerRejected);
         }
         self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
         self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Ack, 0)?;
@@ -699,6 +775,30 @@ impl WorkerUdsEndpointManager {
         } else {
             WorkerUdsReconcileOutcome::Bound
         })
+    }
+
+
+    /// Receive one authenticated batch without borrowing StationRuntime or
+    /// WorkerIngressHub. The owner client performs the final lease and identity
+    /// revalidation before this endpoint sends ACK.
+    pub fn receive_and_forward(
+        &self,
+        worker_id: &str,
+        client: &StationRuntimeControlClient,
+        receive_timestamp_ns: u64,
+        server_timestamp_ns: u64,
+        owner_timeout: Duration,
+    ) -> Result<(PeerIdentity, WorkerFrameHeader, SequenceAcceptance, usize), WorkerUdsError> {
+        let active = self
+            .endpoints
+            .get(worker_id)
+            .ok_or(WorkerUdsError::WorkerNotReady)?;
+        active.endpoint.receive_and_forward(
+            client,
+            receive_timestamp_ns,
+            server_timestamp_ns,
+            owner_timeout,
+        )
     }
 
     pub fn receive_and_enqueue(
