@@ -517,6 +517,7 @@ pub struct WorkerNamedPipeDataPlaneEndpointAdapter {
 struct WorkerNamedPipeDataPlaneEndpointLease {
     manager: Arc<Mutex<WorkerNamedPipeEndpointManager>>,
     worker_id: String,
+    identity: EndpointBindingIdentity,
     descriptor: serde_json::Value,
 }
 
@@ -527,7 +528,7 @@ impl DataPlaneEndpointLease for WorkerNamedPipeDataPlaneEndpointLease {
 
     fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
         let mut manager = self.manager.lock().map_err(|_| "named_pipe_endpoint_manager_poisoned")?;
-        manager.disarm(&self.worker_id);
+        manager.revoke(&self.worker_id, &self.identity).map_err(|_| "named_pipe_endpoint_revoke_failed")?;
         Ok(())
     }
 }
@@ -566,13 +567,15 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
         ) {
             Some(descriptor) => descriptor,
             None => {
-                manager.disarm(&prepared.spec.id);
+                let identity = binding.endpoint_identity();
+                let _ = manager.revoke(&prepared.spec.id, &identity);
                 return Err("named_pipe_endpoint_descriptor_unavailable");
             }
         };
         Ok(Box::new(WorkerNamedPipeDataPlaneEndpointLease {
             manager: self.manager.clone(),
             worker_id: prepared.spec.id.clone(),
+            identity: binding.endpoint_identity(),
             descriptor,
         }))
     }
