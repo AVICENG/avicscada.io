@@ -601,7 +601,7 @@ impl StagedStartDriverInstance {
                     .ok_or("driver_instance_manifest_not_provisioned")?,
             )
         };
-        if table.data_plane_provisioned(
+        if table.endpoint_descriptor_attached(
             &installation_id, &project_id, &station_id, &driver_instance_id,
         ) {
             return Err("driver_instance_stale_endpoint_provisioning");
@@ -1007,7 +1007,7 @@ impl StagedStartDriverInstance {
                 os_reap_confirmed,
             ).is_ok();
         }
-        if table.data_plane_provisioned(
+        if table.endpoint_descriptor_attached(
             &self.installation_id,
             &self.project_id,
             &self.station_id,
