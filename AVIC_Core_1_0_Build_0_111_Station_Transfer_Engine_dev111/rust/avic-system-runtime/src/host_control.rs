@@ -872,6 +872,25 @@ impl StagedStartDriverInstance {
         let descriptor = lease.descriptor();
         self.endpoint_descriptor = Some(descriptor.clone());
         self.endpoint_lease = Some(lease);
+        let descriptor_matches_binding = descriptor.as_object().is_some_and(|object| {
+            object.get("endpoint").and_then(Value::as_str)
+                .is_some_and(|value| !value.trim().is_empty())
+                && object.get("worker_id").and_then(Value::as_str)
+                    == Some(self.prepared.spec.id.as_str())
+                && object.get("generation").and_then(Value::as_u64)
+                    == Some(self.prepared.artifact_generation)
+                && object.get("runtime_generation").and_then(Value::as_u64)
+                    == Some(self.runtime_epoch)
+                && object.get("epoch").and_then(Value::as_u64)
+                    == Some(self.runtime_epoch)
+                && object.get("session_id").and_then(Value::as_str)
+                    == Some(session_id.as_str())
+                && object.get("expected_server_pid").and_then(Value::as_u64)
+                    == Some(std::process::id() as u64)
+        });
+        if !descriptor_matches_binding {
+            return Err("driver_instance_endpoint_descriptor_identity_mismatch");
+        }
 
         let mut configured = self.prepared.clone();
         let point_ids = configured
