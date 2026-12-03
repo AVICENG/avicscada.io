@@ -955,7 +955,7 @@ impl WorkerNamedPipeEndpointManager {
     }
 
     pub fn receive_and_enqueue(
-        &self,
+        &mut self,
         worker_id: &str,
         hub: &mut WorkerIngressHub,
         runtime: &mut StationRuntime,
@@ -963,27 +963,31 @@ impl WorkerNamedPipeEndpointManager {
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
     ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
-        let active = self
-            .endpoints
-            .get(worker_id)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Worker is not READY"))?;
-        let binding = runtime
-            .active_worker_ingress_binding(worker_id, now_monotonic_ms)
-            .ok_or_else(|| {
-                io::Error::new(
+        let binding = match runtime.active_worker_ingress_binding(worker_id, now_monotonic_ms) {
+            Some(binding) => binding,
+            None => {
+                self.deactivate(worker_id);
+                return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "Station Runtime binding is not ACTIVE",
-                )
-            })?;
-        if binding.process_identity().pid != active.pid
-            || binding.generation() != active.generation
-            || active.binding_identity.as_ref() != Some(&binding.endpoint_identity())
-        {
+                ));
+            }
+        };
+        let matches = self.endpoints.get(worker_id).is_some_and(|active| {
+            binding.process_identity().pid == active.pid
+                && binding.generation() == active.generation
+                && active.binding_identity.as_ref() == Some(&binding.endpoint_identity())
+        });
+        if !matches {
+            self.deactivate(worker_id);
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "Station Runtime binding does not match the endpoint process",
             ));
         }
+        let active = self.endpoints.get(worker_id).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotConnected, "Worker is not READY")
+        })?;
         active.endpoint.receive_and_enqueue_trusted(
             hub,
             runtime,
@@ -998,31 +1002,38 @@ impl WorkerNamedPipeEndpointManager {
     /// Station Runtime owner. Endpoint manager owns only OS endpoint handles;
     /// mutable Runtime/ingress state never crosses this boundary.
     pub fn receive_and_forward(
-        &self,
+        &mut self,
         worker_id: &str,
         client: &StationRuntimeControlClient,
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
         owner_timeout: Duration,
     ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
-        let active = self
-            .endpoints
-            .get(worker_id)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Worker is not ACTIVE"))?;
         if owner_timeout.is_zero() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Station Runtime owner timeout must be non-zero",
             ));
         }
-        let binding = client
-            .active_ingress_binding(worker_id, owner_timeout)
-            .map_err(|error| io::Error::new(io::ErrorKind::BrokenPipe, format!("{error:?}")))?
-            .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime binding is not ACTIVE"))?;
+        let binding = match client.active_ingress_binding(worker_id, owner_timeout) {
+            Ok(Some(binding)) => binding,
+            Ok(None) => {
+                self.deactivate(worker_id);
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime binding is not ACTIVE"));
+            }
+            Err(error) => {
+                self.deactivate(worker_id);
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, format!("{error:?}")));
+            }
+        };
         let identity = binding.endpoint_identity();
-        if active.binding_identity.as_ref() != Some(&identity) {
+        if self.active_endpoint_identity(worker_id) != Some(&identity) {
+            self.deactivate(worker_id);
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "endpoint session tuple changed"));
         }
+        let active = self.endpoints.get(worker_id).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotConnected, "Worker is not ACTIVE")
+        })?;
         active.endpoint.receive_and_forward(
             client,
             &identity,
