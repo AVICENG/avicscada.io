@@ -125,10 +125,9 @@ avic_mstp_event_loop_status avic_mstp_event_loop_init(
 avic_mstp_event_loop_status avic_mstp_event_loop_step(
     avic_mstp_event_loop *loop, uint32_t wait_ms)
 {
-    uint8_t bytes[RX_BUFFER_CAPACITY];
-    long received;
+    uint64_t started = 0u;
     uint64_t now = 0u;
-    uint64_t bad_before;
+    bool received_any = false;
     avic_mstp_fsm_input input;
     avic_mstp_fsm_output output;
     avic_mstp_mac_state previous_state;
@@ -140,29 +139,63 @@ avic_mstp_event_loop_status avic_mstp_event_loop_step(
         loop->stopped = true;
         return AVIC_MSTP_LOOP_STOPPED;
     }
-    if (!monotonic_ms(&now)) return AVIC_MSTP_LOOP_CLOCK_FAILED;
+    if (!monotonic_ms(&started)) return AVIC_MSTP_LOOP_CLOCK_FAILED;
 
-    received = avic_mstp_serial_read(
-        loop->serial, bytes, sizeof(bytes), (int)wait_ms);
-    if (received < 0 && errno != ETIMEDOUT && errno != EAGAIN &&
-        errno != EWOULDBLOCK && errno != EINTR)
-        return AVIC_MSTP_LOOP_SERIAL_FAILED;
-    if (received < 0) received = 0;
+    /*
+     * Read one octet per HAL call. This lets the loop observe a real idle
+     * interval between successive UART reads instead of losing it inside a
+     * large buffered read. The complete iteration remains wait_ms-bounded.
+     */
+    for (;;) {
+        uint8_t byte = 0u;
+        uint32_t remaining;
+        uint32_t read_timeout;
+        long count;
+        uint64_t bad_before;
 
-    if (received > 0) {
+        if (!monotonic_ms(&now)) return AVIC_MSTP_LOOP_CLOCK_FAILED;
+        remaining = elapsed_ms(started, now);
+        if (remaining >= wait_ms) break;
+        remaining = wait_ms - remaining;
+        read_timeout = remaining;
+
+        if (loop->bridge.parser.state != AVIC_MSTP_RX_SEEK_PREAMBLE_FIRST) {
+            uint32_t gap = elapsed_ms(now, loop->last_rx_byte_ms);
+            if (gap >= loop->inter_octet_timeout_ms) {
+                avic_mstp_rx_parser_abort_partial(&loop->bridge.parser);
+                loop->last_status = apply_invalid_frame(loop, now);
+                if (loop->last_status != AVIC_MSTP_LOOP_OK)
+                    return loop->last_status;
+            } else {
+                uint32_t until_abort = loop->inter_octet_timeout_ms - gap;
+                if (until_abort < read_timeout) read_timeout = until_abort;
+            }
+        }
+
+        if (read_timeout == 0u) break;
+        count = avic_mstp_serial_read(loop->serial, &byte, 1u,
+                                      (int)read_timeout);
+        if (count < 0) {
+            if (errno == ETIMEDOUT || errno == EAGAIN ||
+                errno == EWOULDBLOCK || errno == EINTR)
+                break;
+            return AVIC_MSTP_LOOP_SERIAL_FAILED;
+        }
+        if (count == 0) break;
+        if (!monotonic_ms(&now)) return AVIC_MSTP_LOOP_CLOCK_FAILED;
+
         if (loop->bridge.parser.state != AVIC_MSTP_RX_SEEK_PREAMBLE_FIRST &&
             elapsed_ms(now, loop->last_rx_byte_ms) >= loop->inter_octet_timeout_ms) {
             avic_mstp_rx_parser_abort_partial(&loop->bridge.parser);
             loop->last_status = apply_invalid_frame(loop, now);
-            if (loop->last_status != AVIC_MSTP_LOOP_OK) return loop->last_status;
+            if (loop->last_status != AVIC_MSTP_LOOP_OK)
+                return loop->last_status;
         }
 
+        received_any = true;
         loop->last_bus_activity_ms = now;
         loop->last_rx_byte_ms = now;
-        if ((uint32_t)received > (uint32_t)(UINT16_MAX - loop->event_count))
-            loop->event_count = UINT16_MAX;
-        else
-            loop->event_count = (uint16_t)(loop->event_count + (uint16_t)received);
+        if (loop->event_count < UINT16_MAX) ++loop->event_count;
 
         bad_before = loop->bridge.parser.bad_header_crc +
                      loop->bridge.parser.bad_data_crc +
@@ -174,7 +207,7 @@ avic_mstp_event_loop_status avic_mstp_event_loop_step(
             frame_context.event_count = loop->event_count;
             loop->last_status = AVIC_MSTP_LOOP_OK;
             (void)avic_mstp_rx_fsm_bridge_feed(
-                &loop->bridge, bytes, (size_t)received, &frame_context,
+                &loop->bridge, &byte, 1u, &frame_context,
                 on_decoded_frame, loop);
         }
         if (loop->last_status != AVIC_MSTP_LOOP_OK) return loop->last_status;
@@ -182,16 +215,19 @@ avic_mstp_event_loop_status avic_mstp_event_loop_step(
                 loop->bridge.parser.bad_data_crc +
                 loop->bridge.parser.malformed_frames > bad_before) {
             loop->last_status = apply_invalid_frame(loop, now);
-            if (loop->last_status != AVIC_MSTP_LOOP_OK) return loop->last_status;
+            if (loop->last_status != AVIC_MSTP_LOOP_OK)
+                return loop->last_status;
         }
-    } else if (loop->bridge.parser.state != AVIC_MSTP_RX_SEEK_PREAMBLE_FIRST &&
-               elapsed_ms(now, loop->last_rx_byte_ms) >= loop->inter_octet_timeout_ms) {
+    }
+
+    if (!monotonic_ms(&now)) return AVIC_MSTP_LOOP_CLOCK_FAILED;
+    if (loop->bridge.parser.state != AVIC_MSTP_RX_SEEK_PREAMBLE_FIRST &&
+        elapsed_ms(now, loop->last_rx_byte_ms) >= loop->inter_octet_timeout_ms) {
         avic_mstp_rx_parser_abort_partial(&loop->bridge.parser);
         loop->last_status = apply_invalid_frame(loop, now);
         if (loop->last_status != AVIC_MSTP_LOOP_OK) return loop->last_status;
     }
 
-    if (!monotonic_ms(&now)) return AVIC_MSTP_LOOP_CLOCK_FAILED;
     memset(&input, 0, sizeof(input));
     input.frame_type = AVIC_MSTP_FSM_UNKNOWN;
     input.silence_ms = elapsed_ms(now, loop->last_bus_activity_ms);
@@ -206,7 +242,7 @@ avic_mstp_event_loop_status avic_mstp_event_loop_step(
 
     loop->last_status = dispatch_action(loop, &output, now);
     if (loop->last_status != AVIC_MSTP_LOOP_OK) return loop->last_status;
-    return received > 0 ? AVIC_MSTP_LOOP_OK : AVIC_MSTP_LOOP_IDLE;
+    return received_any ? AVIC_MSTP_LOOP_OK : AVIC_MSTP_LOOP_IDLE;
 }
 
 void avic_mstp_event_loop_request_stop(avic_mstp_event_loop *loop)
