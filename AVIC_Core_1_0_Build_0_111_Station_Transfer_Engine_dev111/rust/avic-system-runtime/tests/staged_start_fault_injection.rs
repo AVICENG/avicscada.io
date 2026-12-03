@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 #[test]
-fn deferred_worker_can_withhold_ready_and_still_complete_stop_v1_reap() {
+fn dev571_1_real_silent_worker_completes_stop_v1_and_os_reap() {
     // This exercises the real child process and the production Supervisor
     // lifecycle. The test-only argument is required because Supervisor
     // deliberately strips arbitrary inherited environment variables.
