@@ -806,4 +806,156 @@ mod tests {
         service.shutdown().unwrap();
     }
 
+    #[test]
+    fn data_plane_owner_publishes_only_after_authenticated_active_binding() {
+        use crate::control_protocol::ControlMessageType;
+        use crate::control_sync::ProcessIdentity;
+        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::session_auth::SessionKeyMaterial;
+        use crate::station_runtime::{PointQuality, PointValue, POINT_VALUE_SCHEMA_VERSION};
+        use serde_json::Value;
+
+        fn frame(
+            context: &SessionContext,
+            key: &SessionKeyMaterial,
+            capability_digest: [u8; 32],
+            message_type: ControlMessageType,
+            sequence: u64,
+            payload: Vec<u8>,
+        ) -> Vec<u8> {
+            ControlEnvelope {
+                message_type,
+                message_id: [sequence as u8; 16],
+                correlation_id: [(sequence as u8).wrapping_add(1); 16],
+                control_revision: context.control_revision,
+                sequence,
+                deadline_monotonic_ns: u64::MAX,
+                station_id: context.station_id.clone(),
+                worker_id: context.worker_id.clone(),
+                driver_instance_id: context.driver_instance_id.clone(),
+                artifact_id: context.artifact_id.clone(),
+                generation: context.generation,
+                epoch: context.epoch,
+                session_id: context.session_id.clone(),
+                key_id: key.key_id().to_owned(),
+                capability_digest,
+                payload,
+            }
+            .encode_authenticated(key)
+            .unwrap()
+        }
+
+        let context = context();
+        let signing_key = key(&context);
+        let verification_key = key(&context);
+        let capability_digest = [0x55; 32];
+        let mut runtime =
+            StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        runtime.start().unwrap();
+        let clock = StationMonotonicClock::new();
+        let service = StationRuntimeControlService::start(runtime, clock).unwrap();
+        let client = service.client();
+
+        client
+            .register_session_key(
+                signing_key,
+                context.clone(),
+                capability_digest,
+                Duration::from_secs(2),
+            )
+            .unwrap();
+        let prepared = frame(
+            &context,
+            &verification_key,
+            capability_digest,
+            ControlMessageType::PrepareBinding,
+            1,
+            1_500u64.to_be_bytes().to_vec(),
+        );
+        assert_eq!(
+            client.submit(&context.session_id, prepared, Duration::from_secs(2)).unwrap().0,
+            RuntimeControlOutcome::BindingPrepared
+        );
+
+        let identity = ProcessIdentity {
+            pid: std::process::id(),
+            start_token: 1,
+            executable_sha256: "aa".repeat(32),
+        };
+        let mut ready_payload = Vec::with_capacity(44);
+        ready_payload.extend_from_slice(&identity.pid.to_be_bytes());
+        ready_payload.extend_from_slice(&identity.start_token.to_be_bytes());
+        ready_payload.extend_from_slice(&[0xaa; 32]);
+        let ready = frame(
+            &context,
+            &verification_key,
+            capability_digest,
+            ControlMessageType::WorkerReady,
+            2,
+            ready_payload,
+        );
+        assert_eq!(
+            client.submit(&context.session_id, ready, Duration::from_secs(2)).unwrap().0,
+            RuntimeControlOutcome::WorkerReady
+        );
+        let active = frame(
+            &context,
+            &verification_key,
+            capability_digest,
+            ControlMessageType::ActivateBinding,
+            3,
+            Vec::new(),
+        );
+        assert_eq!(
+            client.submit(&context.session_id, active, Duration::from_secs(2)).unwrap().0,
+            RuntimeControlOutcome::BindingActive
+        );
+
+        let approval = DriverAdmissionGate::evaluate(
+            &context.worker_id,
+            DriverProtocol::ModbusTcp,
+            test_complete_evidence(),
+        )
+        .unwrap();
+        client
+            .register_worker_lane(
+                approval,
+                "source-service-test",
+                vec!["space.temp".to_owned()],
+                Duration::from_secs(2),
+            )
+            .unwrap();
+        client
+            .enqueue_active_batch(
+                &context.worker_id,
+                vec![WorkerPoint {
+                    point_id: "space.temp".to_owned(),
+                    point: PointValue {
+                        value: Value::from(21),
+                        quality: PointQuality::Good,
+                        source_timestamp_ns: None,
+                        receive_timestamp_ns: 1,
+                        server_timestamp_ns: 1,
+                        source_id: "source-service-test".to_owned(),
+                        generation: context.generation,
+                        sequence: 1,
+                        status_flags: 0,
+                        schema_version: POINT_VALUE_SCHEMA_VERSION,
+                    },
+                }],
+                Duration::from_secs(2),
+            )
+            .unwrap();
+
+        let outcomes = client.drain_telemetry(8, Duration::from_secs(2)).unwrap();
+        assert_eq!(
+            outcomes,
+            vec![WorkerPublishOutcome::Published {
+                worker_id: context.worker_id.clone(),
+            }]
+        );
+        assert_eq!(client.ingress_stats(Duration::from_secs(2)).unwrap().queued_items, 0);
+        service.shutdown().unwrap();
+    }
+
 }
