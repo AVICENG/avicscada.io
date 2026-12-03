@@ -4043,4 +4043,56 @@ mod tests {
             .stop()
             .unwrap();
     }
+    #[test]
+    fn deferred_start_holds_authenticated_ready_until_runtime_provisioning() {
+        let mut supervisor = WorkerSupervisor::new();
+        let mut spec = fixture_spec("deferred-ready-barrier", true);
+        spec.initial_config = Some(serde_json::json!({"protocol":"bacnet-ip","placeholder":true}));
+        supervisor.start_deferred(spec.clone()).unwrap();
+
+        let init_correlation = supervisor.workers["deferred-ready-barrier"]
+            .startup_correlation_id.clone().unwrap();
+        let ready = ready_test_frame(
+            &spec,
+            1,
+            1,
+            &init_correlation,
+            serde_json::json!({
+                "driver_id": spec.expected_identity.driver_id,
+                "package_version": spec.expected_identity.package_version,
+                "ipc_contract_version": spec.expected_identity.ipc_contract_version,
+                "capabilities": spec.expected_identity.capabilities,
+            }),
+        );
+        supervisor.workers.get_mut("deferred-ready-barrier").unwrap()
+            .accept_inbound_frame(&ready).unwrap();
+
+        // Watchdog must not configure the Worker before Runtime provisioning.
+        supervisor.watchdog_tick();
+        assert_eq!(
+            supervisor.workers["deferred-ready-barrier"].startup_phase,
+            StartupPhase::NeedConfigure
+        );
+        assert!(supervisor.workers["deferred-ready-barrier"].startup_paused_after_ready);
+
+        let injected = serde_json::json!({
+            "protocol":"bacnet-ip",
+            "data_plane":{"endpoint":"runtime-owned-endpoint"},
+            "point_bindings":[{"object_type":0,"object_instance":1,"property_id":85,"point_id":"AI-1"}]
+        });
+        supervisor.inject_config_before_configure("deferred-ready-barrier", injected.clone()).unwrap();
+        assert_eq!(
+            supervisor.workers["deferred-ready-barrier"].spec.initial_config,
+            Some(injected)
+        );
+        supervisor.resume_startup("deferred-ready-barrier").unwrap();
+        assert_eq!(
+            supervisor.workers["deferred-ready-barrier"].startup_phase,
+            StartupPhase::AwaitConfigure
+        );
+
+        // Test fixture is not a STOP-v1 peer; keep cleanup scoped to process reaping.
+        supervisor.workers.get_mut("deferred-ready-barrier").unwrap().stop().unwrap();
+    }
+
 }
