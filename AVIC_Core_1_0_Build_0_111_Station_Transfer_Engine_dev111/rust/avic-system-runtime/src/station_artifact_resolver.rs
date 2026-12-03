@@ -1043,13 +1043,6 @@ fn validate_trust_root_metadata(_path: &Path) -> Result<(), ArtifactResolveError
 }
 
 
-    // Fail closed until handle-based reparse-point and service-SID DACL
-    // validation is implemented. A path-based metadata check is not enough.
-    Err(ArtifactResolveError::InvalidTrustConfig(
-        "windows_trust_root_handle_validation_pending",
-    ))
-}
-
 #[cfg(not(any(unix, windows)))]
 fn validate_trust_root_metadata(_path: &Path) -> Result<(), ArtifactResolveError> {
     Err(ArtifactResolveError::InvalidTrustConfig(
