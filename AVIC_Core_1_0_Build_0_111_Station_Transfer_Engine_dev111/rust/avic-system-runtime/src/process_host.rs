@@ -28,10 +28,16 @@ fn safe_environment() -> Vec<(OsString, OsString)> {
 }
 
 #[cfg(windows)]
-fn windows_environment_block() -> Vec<u16> {
+fn windows_environment_block(serial_handle: Option<usize>) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
 
     let mut entries = safe_environment();
+    if let Some(handle) = serial_handle {
+        entries.push((
+            OsString::from("AVIC_WORKER_SERIAL_HANDLE"),
+            OsString::from(handle.to_string()),
+        ));
+    }
     entries.sort_by(|(left, _), (right, _)| {
         left.to_string_lossy()
             .to_ascii_uppercase()
@@ -141,13 +147,13 @@ impl WorkerProcess {
 
         #[cfg(windows)]
         {
-            windows_spawn(path, args)
+            windows_spawn(path, args, None)
         }
     }
 
-    /// Spawn a Worker with the Supervisor-owned serial descriptor mapped to
-    /// AVIC_WORKER_SERIAL_FD. The parent retains its original lease descriptor.
-    /// Windows handle-list parity is deliberately fail-closed until implemented.
+    /// Spawn a Worker with the Supervisor-owned serial handle explicitly
+    /// inherited through the Unix FD mapping or Windows handle allowlist.
+    /// The parent retains its original lease handle until confirmed process reap.
     pub(crate) fn spawn_with_serial_handle(
         path: &Path,
         args: &[std::ffi::OsString],
@@ -160,11 +166,7 @@ impl WorkerProcess {
 
         #[cfg(windows)]
         {
-            let _ = (path, args, serial_handle);
-            Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "Windows serial HANDLE allowlist handoff is not implemented",
-            ))
+            windows_spawn(path, args, Some(serial_handle))
         }
     }
 
@@ -497,9 +499,10 @@ fn spawn_unix(
 fn windows_spawn(
     path: &Path,
     args: &[std::ffi::OsString],
+    serial_handle: Option<&File>,
 ) -> io::Result<(WorkerProcess, ProcessContainment)> {
     use std::mem::{size_of, zeroed};
-    use std::os::windows::io::{FromRawHandle, RawHandle};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
     use std::ptr::{null, null_mut};
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT};
@@ -511,9 +514,10 @@ fn windows_spawn(
     };
     use windows_sys::Win32::System::Pipes::CreatePipe;
     use windows_sys::Win32::System::Threading::{
-        CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
-        ResumeThread, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
-        CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+        CreateProcessW, DeleteProcThreadAttributeList, DuplicateHandle, GetCurrentProcess,
+        InitializeProcThreadAttributeList, ResumeThread, TerminateProcess,
+        UpdateProcThreadAttribute, WaitForSingleObject, CREATE_SUSPENDED,
+        CREATE_UNICODE_ENVIRONMENT, DUPLICATE_SAME_ACCESS, EXTENDED_STARTUPINFO_PRESENT,
         PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
         STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
     };
@@ -623,6 +627,30 @@ fn windows_spawn(
     let parent_stderr = Owned::new(parent_stderr)?;
     let child_stderr = Owned::new(child_stderr)?;
 
+    // Duplicate the Supervisor's already-open COM handle as inheritable. The
+    // exact handle list below is the only route by which it reaches the child.
+    let serial_child_handle = if let Some(file) = serial_handle {
+        let mut duplicate: HANDLE = null_mut();
+        let current_process = unsafe { GetCurrentProcess() };
+        if unsafe {
+            DuplicateHandle(
+                current_process,
+                file.as_raw_handle() as HANDLE,
+                current_process,
+                &mut duplicate,
+                0,
+                1,
+                DUPLICATE_SAME_ACCESS,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Some(Owned::new(duplicate)?)
+    } else {
+        None
+    };
+
     for handle in [parent_stdin.raw(), parent_stdout.raw(), parent_stderr.raw()] {
         if unsafe {
             windows_sys::Win32::Foundation::SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0)
@@ -661,7 +689,10 @@ fn windows_spawn(
 
     let _attribute_guard = AttributeGuard(attribute_list);
     let job_handle = job.raw();
-    let inherited_handles = [child_stdin.raw(), child_stdout.raw(), child_stderr.raw()];
+    let mut inherited_handles = vec![child_stdin.raw(), child_stdout.raw(), child_stderr.raw()];
+    if let Some(handle) = serial_child_handle.as_ref() {
+        inherited_handles.push(handle.raw());
+    }
 
     if unsafe {
         UpdateProcThreadAttribute(
@@ -684,7 +715,7 @@ fn windows_spawn(
             0,
             PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
             inherited_handles.as_ptr() as *const core::ffi::c_void,
-            size_of::<[HANDLE; 3]>(),
+            size_of::<HANDLE>() * inherited_handles.len(),
             null_mut(),
             null(),
         )
@@ -703,7 +734,11 @@ fn windows_spawn(
 
     let (application, mut command_line) = build_windows_command_line(path, args)?;
 
-    let environment = windows_environment_block();
+    let environment = windows_environment_block(
+        serial_child_handle
+            .as_ref()
+            .map(|handle| handle.raw() as usize),
+    );
     let mut process_info: PROCESS_INFORMATION = unsafe { zeroed() };
     if unsafe {
         CreateProcessW(
@@ -1057,8 +1092,10 @@ mod tests {
             &[
                 OsString::from("-c"),
                 OsString::from(
-                    "test \"$AVIC_WORKER_SERIAL_FD\" = 198 && test -t 198 && readlink /proc/self/fd/198 >/dev/null",
+                    "test \"$AVIC_WORKER_SERIAL_FD\" = 198 && test -t 198 && readlink /proc/self/fd/198 >/dev/null && ! (exec 199<> \"$1\")",
                 ),
+                OsString::from("avic-serial-handoff-test"),
+                OsString::from(endpoint),
             ],
             lease.worker_handle(),
         )
@@ -1203,6 +1240,64 @@ mod tests {
                 .kind(),
             io::ErrorKind::InvalidInput
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_serial_handle_is_inherited_through_exact_handle_allowlist() {
+        use std::ffi::OsString;
+        use std::io::{Seek, SeekFrom};
+        use std::os::windows::io::AsRawHandle;
+
+        let executable = Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+        let path = std::env::temp_dir().join(format!(
+            "avic-serial-handle-{}-{}.tmp",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut parent = OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let original_handle = parent.as_raw_handle();
+        let script = concat!(
+            "$h = [IntPtr]::new([Int64]$env:AVIC_WORKER_SERIAL_HANDLE); ",
+            "$s = [System.IO.FileStream]::new($h, [System.IO.FileAccess]::Write); ",
+            "$b = [System.Text.Encoding]::UTF8.GetBytes('AVIC-SERIAL-HANDLE'); ",
+            "$s.Write($b, 0, $b.Length); $s.Flush(); $s.Dispose()"
+        );
+
+        let (mut worker, containment) = WorkerProcess::spawn_with_serial_handle(
+            executable,
+            &[
+                OsString::from("-NoProfile"),
+                OsString::from("-Command"),
+                OsString::from(script),
+            ],
+            &parent,
+        )
+        .expect("Windows Supervisor must duplicate and allowlist the serial HANDLE");
+        let exit = worker.wait().expect("Windows Worker must be reaped");
+        assert_eq!(
+            exit.code(),
+            Some(0),
+            "PowerShell could not use inherited HANDLE"
+        );
+        drop(containment);
+
+        parent.seek(SeekFrom::Start(0)).unwrap();
+        let mut written = String::new();
+        parent.read_to_string(&mut written).unwrap();
+        assert_eq!(written, "AVIC-SERIAL-HANDLE");
+        assert!(!original_handle.is_null());
+
+        drop(parent);
+        let _ = std::fs::remove_file(path);
     }
 
     #[cfg(windows)]
