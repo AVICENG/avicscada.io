@@ -3,14 +3,12 @@
 //! DEV340-B starts with read-only operations. Mutations are gated until the
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
+use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::driver_instance::DriverInstanceDescriptor;
 use crate::host_generation_ledger::HostGenerationLedger;
-use crate::host_instance_table::HostInstanceTable;
-use crate::worker_registry::WorkerRegistry;
-use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
-use crate::host_instance_table::{HostInstanceState, PreparedWorkerInstance};
-use crate::host_generation_ledger::HostGenerationLedger;
+use crate::host_instance_table::{HostInstanceState, HostInstanceTable};
 use crate::ipc::WorkerScope;
+use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use serde_json::Value;
 
 
@@ -120,7 +118,12 @@ pub fn provision_driver_instance_transaction(
         if record.state != HostInstanceState::Prepared {
             return Err("driver_instance_not_prepared");
         }
-        if record.data_plane_provisioned {
+        if table.data_plane_provisioned(
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+        ) {
             return Err("driver_instance_already_provisioned");
         }
         (
@@ -150,6 +153,11 @@ pub fn provision_driver_instance_transaction(
         .admission_authority
         .approve(&prepared, &resolved.protocol)
         .map_err(|_| "driver_instance_admission_rejected")?;
+    if approval.worker_id() != prepared.spec.id
+        || approval.protocol() != &resolved.protocol
+    {
+        return Err("driver_instance_admission_scope_mismatch");
+    }
 
     let lease = deps
         .endpoint_manager
