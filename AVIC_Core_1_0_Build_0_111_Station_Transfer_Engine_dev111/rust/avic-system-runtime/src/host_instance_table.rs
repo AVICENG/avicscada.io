@@ -550,7 +550,9 @@ mod tests {
                         .collect::<BTreeSet<_>>(),
                 },
                 args: Vec::new(),
-                initial_config: Some(serde_json::json!({"protocol":"modbus-tcp","host":"127.0.0.1","port":502,"unit_id":1,"timeout":2.0})),
+                initial_config: Some(
+                    serde_json::json!({"protocol":"modbus-tcp","host":"127.0.0.1","port":502,"unit_id":1,"timeout":2.0}),
+                ),
                 restart: RestartPolicy {
                     max_restarts: 1,
                     initial_backoff: Duration::from_millis(10),
