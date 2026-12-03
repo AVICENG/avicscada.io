@@ -1558,7 +1558,7 @@ jobs:
                   "verify_process_start_token(binding.process_identity())",
                   "verify_process_identity(binding.process_identity())",
                   "hub.enqueue_trusted_batch(binding, items)",
-                  "runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms)",
+                  "active_worker_ingress_binding(&worker_id, now_monotonic_ms)",
                   "active.endpoint.receive_and_enqueue_trusted(",
               ],
               "worker_named_pipe.rs": [
@@ -1568,7 +1568,7 @@ jobs:
                   "verify_process_start_token(binding.process_identity())",
                   "verify_process_identity(binding.process_identity())",
                   "hub.enqueue_trusted_batch(binding, items)",
-                  "runtime.active_worker_ingress_binding(&worker_id, now_monotonic_ms)",
+                  "active_worker_ingress_binding(&worker_id, now_monotonic_ms)",
                   "active.endpoint.receive_and_enqueue_trusted(",
               ],
               "station_ingress.rs": [
