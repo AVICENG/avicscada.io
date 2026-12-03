@@ -823,6 +823,49 @@ mod tests {
     }
 
     #[test]
+    fn host_adapter_drives_bounded_runtime_binding_lifecycle() {
+        use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+        use crate::session_auth::{create_runtime_proof, verify_runtime_proof};
+
+        let context = context();
+        let capability_digest = [0x55; 32];
+        let descriptor = BindingDescriptor {
+            station_id: context.station_id.clone(),
+            worker_id: context.worker_id.clone(),
+            driver_instance_id: context.driver_instance_id.clone(),
+            artifact_id: context.artifact_id.clone(),
+            capability_digest,
+            generation: context.generation,
+            epoch: context.epoch,
+            session_id: context.session_id.clone(),
+            control_revision: context.control_revision,
+            protocol_version: context.protocol_version,
+            lease_duration_ms: 1_500,
+        };
+        let proof = create_runtime_proof(
+            "service-test-key-v1", &[0x6a; 32], &context, &[0x11; 32], &[0x22; 32],
+        ).unwrap();
+        let verified = verify_runtime_proof(
+            "service-test-key-v1", &[0x6a; 32], &context, &[0x11; 32], &[0x22; 32], &proof,
+        ).unwrap();
+
+        let mut runtime = StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        runtime.start().unwrap();
+        let service = StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let adapter = HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(2)).unwrap();
+
+        crate::host_control::StationRuntimeControlClient::prepare_binding(&adapter, descriptor, verified).unwrap();
+        let identity = ProcessIdentity { pid: 1234, start_token: 88, executable_sha256: "b".repeat(64) };
+        crate::host_control::StationRuntimeControlClient::worker_ready(&adapter, &context.session_id, identity).unwrap();
+        let binding = crate::host_control::StationRuntimeControlClient::activate_binding(&adapter, &context.session_id).unwrap();
+        assert_eq!(binding.worker_id(), context.worker_id);
+
+        crate::host_control::StationRuntimeControlClient::revoke_binding(&adapter, &context.session_id).unwrap();
+        assert!(service.client().active_ingress_binding(context.worker_id, Duration::from_secs(2)).unwrap().is_none());
+        service.shutdown().unwrap();
+    }
+
+    #[test]
     fn dedicated_runtime_owner_applies_control_and_returns_signed_reply() {
         let context = context();
         let signing_key = key(&context);
