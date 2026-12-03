@@ -178,3 +178,16 @@ DEV448:
 - Эти тесты ещё должны пройти exact-head Linux/Windows CI; локальный компилятор и CI PASS в рамках этого изменения не заявляются.
 
 **Текущий статус:** новый API подготовил основу для единого внешнего цикла, но main.c всё ещё fail-closed. IPC framing/STOP dispatch, приоритет IPC над Serial, отключение serial wait-set после STOP, stop_ack write/flush, EOF deadline и Windows IPC reader thread/bounded queue ещё не интегрированы. Готовность BACnet MS/TP не повышается.
+
+
+## DEV450–DEV452 — IPC-only wait set после STOP и regression
+
+DEV450:
+- event mux теперь допускает отключённый serial endpoint: POSIX serial_fd = -1, Windows serial OVERLAPPED event = NULL.
+- В этом режиме мультиплексор продолжает ждать IPC и абсолютный EOF/FSM deadline; закрытый COM не должен оставаться в wait set.
+
+DEV451–DEV452:
+- Добавлен тест перехода с одновременного IPC+Serial wait на IPC-only wait set.
+- Исправлен сам regression test: после readiness проверки он теперь потребляет байты из pipe/PTy, иначе повторный poll корректно возвращал бы прежнюю готовность вместо ожидаемого timeout.
+
+**Ограничение:** main.c ещё не передаёт отключённый serial endpoint после STOP, поскольку управляющий IPC lifecycle пока не интегрирован. Windows reader thread/bounded queue и реальный EOF state также отсутствуют. Все новые тесты ожидают exact-head CI; PASS не заявляется.
