@@ -22,7 +22,7 @@ typedef struct avic_mstp_serial {
  * Linux: AVIC_WORKER_SERIAL_FD (default 198)
  * Windows: AVIC_WORKER_SERIAL_HANDLE (decimal inherited HANDLE)
  *
- * rts_mode: "none", "active_high", or "active_low".
+ * rts_mode: "none", "active_high", "active_low", or "kernel_rs485" (Linux).
  */
 int avic_mstp_serial_open(avic_mstp_serial *serial, int baud_rate,
                           const char *rts_mode);
