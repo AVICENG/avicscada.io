@@ -1590,7 +1590,7 @@ mod tests {
         assert_eq!(response["ok"], false);
         assert_eq!(
             response["error"]["code"],
-            "durable_instance_state_unavailable"
+            "staged_start_dispatch_required"
         );
         assert_eq!(
             supervisor.worker_count(),
@@ -2876,13 +2876,21 @@ mod provisioning_fault_injection_tests {
         let dependencies = deps(calls.clone());
         let mut supervisor = crate::WorkerSupervisor::new();
 
-        assert_eq!(
-            staged_start_driver_instance_transaction(
-                &mut table, &mut ledger, &dependencies, &mut supervisor,
-                INSTALL, PROJECT, STATION, INSTANCE,
+        assert!(matches!(
+            StagedStartDriverInstance::begin(
+                &mut supervisor,
+                &mut table,
+                INSTALL.into(),
+                PROJECT.into(),
+                STATION.into(),
+                INSTANCE.into(),
+                "staged-start-no-manifest".into(),
+                HOST_CONTROL_MUTATION_VERSION,
+                &dependencies,
+                &mut ledger,
             ),
             Err("driver_instance_manifest_not_provisioned"),
-        );
+        ));
         assert_eq!(supervisor.worker_count(), 0);
         assert_eq!(
             table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
@@ -2922,7 +2930,7 @@ mod provisioning_fault_injection_tests {
             &dependencies,
         )).unwrap();
         assert_eq!(response["ok"], false);
-        assert_eq!(response["error"]["code"], "driver_instance_start_deferred_failed");
+        assert_eq!(response["error"]["code"], "staged_start_dispatch_required");
         assert_eq!(supervisor.worker_count(), 0);
         assert_eq!(
             table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
