@@ -434,7 +434,7 @@ jobs:
                   print(f"Telemetry WAL compatibility guard is missing: {marker}")
                   sys.exit(1)
           for marker in [
-              "RECORD_KIND_TELEMETRY_BATCH_COMMIT = 1",
+              "RECORD_KIND_TELEMETRY_BATCH_COMMIT: u16 = 1",
               "Worker Data Plane v1",
               "Worker Data Plane v2",
               "VOLATILE_ACCEPTED",
