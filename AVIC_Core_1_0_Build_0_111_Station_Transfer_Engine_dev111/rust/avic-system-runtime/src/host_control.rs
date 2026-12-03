@@ -1580,3 +1580,303 @@ mod lifecycle_v2_tests {
         assert_eq!(response["error"]["code"], "worker_not_registered");
     }
 }
+
+
+#[cfg(test)]
+mod provisioning_fault_injection_tests {
+    use super::*;
+    use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate};
+    use crate::host_generation_ledger::{LedgerInstanceKey, LedgerInstanceState};
+    use crate::ipc::WorkerScope;
+    use crate::lifecycle::WorkerIdentity;
+    use crate::worker_registry::PreparedWorkerInstance;
+    use crate::{RestartPolicy, WorkerSpec};
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    const INSTALL: &str = "install-fi";
+    const PROJECT: &str = "project-fi";
+    const STATION: &str = "station-fi";
+    const INSTANCE: &str = "modbus-fi";
+    const MANIFEST: &str = "manifest-fi";
+    const MANIFEST_SHA: &str = "a4".repeat(32);
+
+    #[derive(Default)]
+    struct Calls {
+        register: usize,
+        unregister: usize,
+        create: usize,
+        cleanup: usize,
+        commit: usize,
+        fail_register: bool,
+        fail_unregister: bool,
+        fail_cleanup: bool,
+        invalid_bindings: bool,
+    }
+
+    struct Resolver(Arc<Mutex<Calls>>);
+    impl TrustedManifestResolver for Resolver {
+        fn resolve(
+            &self,
+            _scope: &WorkerScope,
+            _profile_id: &str,
+            manifest_id: &str,
+            manifest_sha256: &str,
+        ) -> Result<ResolvedPointManifest, &'static str> {
+            if manifest_id != MANIFEST || manifest_sha256 != MANIFEST_SHA {
+                return Err("wrong manifest");
+            }
+            let invalid = self.0.lock().unwrap().invalid_bindings;
+            Ok(ResolvedPointManifest {
+                protocol: DriverProtocol::ModbusTcp,
+                source_id: "source-fi".into(),
+                point_ids: vec!["holding.10".into()],
+                point_bindings: if invalid {
+                    serde_json::json!([{"unit_id": 1, "function": 9, "address": 10, "point_id": "holding.10"}])
+                } else {
+                    serde_json::json!([{"unit_id": 1, "function": 3, "address": 10, "point_id": "holding.10"}])
+                },
+            })
+        }
+    }
+
+    struct Admission;
+    impl DriverAdmissionAuthority for Admission {
+        fn approve(
+            &self,
+            prepared: &PreparedWorkerInstance,
+            protocol: &DriverProtocol,
+        ) -> Result<DriverAdmissionApproval, &'static str> {
+            DriverAdmissionGate::evaluate(
+                prepared.spec.id.clone(),
+                protocol.clone(),
+                test_complete_evidence(),
+            )
+            .map_err(|_| "test admission failed")
+        }
+    }
+
+    struct Lease(Arc<Mutex<Calls>>);
+    impl DataPlaneEndpointLease for Lease {
+        fn descriptor(&self) -> Value {
+            #[cfg(unix)]
+            {
+                serde_json::json!({
+                    "endpoint": "/tmp/avic-fi.sock",
+                    "expected_server_pid": std::process::id(),
+                    "expected_server_uid": unsafe { libc::geteuid() },
+                    "expected_server_gid": unsafe { libc::getegid() },
+                    "connect_timeout_ms": 1000,
+                    "io_timeout_ms": 2000,
+                    "worker_id": worker_id(),
+                    "generation": 12
+                })
+            }
+            #[cfg(windows)]
+            {
+                serde_json::json!({
+                    "endpoint": "\\\\.\\pipe\\avic-fi",
+                    "expected_server_pid": std::process::id(),
+                    "expected_server_sid": "S-1-5-18",
+                    "connect_timeout_ms": 1000,
+                    "io_timeout_ms": 2000,
+                    "worker_id": worker_id(),
+                    "generation": 12
+                })
+            }
+        }
+        fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
+            let mut calls = self.0.lock().unwrap();
+            calls.cleanup += 1;
+            if calls.fail_cleanup { Err("cleanup failed") } else { Ok(()) }
+        }
+    }
+
+    struct EndpointManager(Arc<Mutex<Calls>>);
+    impl DataPlaneEndpointManager for EndpointManager {
+        fn create_endpoint(
+            &self,
+            _prepared: &PreparedWorkerInstance,
+            _generation: u64,
+        ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str> {
+            self.0.lock().unwrap().create += 1;
+            Ok(Box::new(Lease(self.0.clone())))
+        }
+        fn commit(&self, _worker_id: &str, lease: Box<dyn DataPlaneEndpointLease>) {
+            self.0.lock().unwrap().commit += 1;
+            std::mem::forget(lease);
+        }
+    }
+
+    struct RuntimeClient(Arc<Mutex<Calls>>);
+    impl StationRuntimeControlClient for RuntimeClient {
+        fn register_worker_lane(
+            &self,
+            _approval: DriverAdmissionApproval,
+            _source_id: &str,
+            _allowed_point_ids: Vec<String>,
+        ) -> Result<(), &'static str> {
+            let mut calls = self.0.lock().unwrap();
+            calls.register += 1;
+            if calls.fail_register { Err("register failed") } else { Ok(()) }
+        }
+        fn unregister_worker_lane(&self, _worker_id: &str) -> Result<(), &'static str> {
+            let mut calls = self.0.lock().unwrap();
+            calls.unregister += 1;
+            if calls.fail_unregister { Err("unregister failed") } else { Ok(()) }
+        }
+    }
+
+    fn worker_id() -> String { "worker-fi".into() }
+
+    fn prepared() -> PreparedWorkerInstance {
+        PreparedWorkerInstance {
+            profile_id: "modbus-tcp-v1".into(),
+            driver_instance_id: INSTANCE.into(),
+            artifact_generation: 12,
+            spec: WorkerSpec {
+                id: worker_id(),
+                executable: PathBuf::from("/trusted/modbus-worker"),
+                expected_executable_sha256: "b".repeat(64),
+                expected_scope: WorkerScope {
+                    installation_id: INSTALL.into(),
+                    project_id: PROJECT.into(),
+                    station_id: STATION.into(),
+                    driver_instance_id: INSTANCE.into(),
+                    worker_id: worker_id(),
+                },
+                expected_identity: WorkerIdentity {
+                    worker_id: worker_id(),
+                    driver_id: "modbus-tcp".into(),
+                    package_version: "1.0.0".into(),
+                    package_sha256: "c".repeat(64),
+                    executable_sha256: "b".repeat(64),
+                    ipc_contract_version: "1".into(),
+                    capabilities: ["telemetry".to_owned()].into_iter().collect::<BTreeSet<_>>(),
+                },
+                args: Vec::new(),
+                initial_config: Some(serde_json::json!({
+                    "protocol":"modbus-tcp", "host":"127.0.0.1",
+                    "port":502, "unit_id":1, "timeout":2.0
+                })),
+                restart: RestartPolicy {
+                    max_restarts: 1,
+                    initial_backoff: Duration::from_millis(10),
+                    maximum_backoff: Duration::from_millis(100),
+                },
+            },
+        }
+    }
+
+    fn fixture(label: &str) -> (HostInstanceTable, HostGenerationLedger, std::path::PathBuf) {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("avic-provision-{label}-{nonce}.jsonl"));
+        let mut table = HostInstanceTable::new();
+        table.insert_prepared_for_test(prepared(), Sha256::digest(b"descriptor-fi").into()).unwrap();
+        let mut ledger = HostGenerationLedger::open(&path).unwrap();
+        ledger.register(
+            LedgerInstanceKey {
+                installation_id: INSTALL.into(),
+                project_id: PROJECT.into(),
+                station_id: STATION.into(),
+                driver_instance_id: INSTANCE.into(),
+            },
+            12,
+            Sha256::digest(b"descriptor-fi").into(),
+        ).unwrap();
+        (table, ledger, path)
+    }
+
+    fn deps(calls: Arc<Mutex<Calls>>) -> HostControlProvisioningDeps {
+        HostControlProvisioningDeps {
+            manifest_resolver: Box::new(Resolver(calls.clone())),
+            admission_authority: Box::new(Admission),
+            endpoint_manager: Box::new(EndpointManager(calls.clone())),
+            runtime_client: Box::new(RuntimeClient(calls)),
+        }
+    }
+
+    fn provision(
+        table: &mut HostInstanceTable,
+        ledger: &mut HostGenerationLedger,
+        deps: &HostControlProvisioningDeps,
+    ) -> Result<Value, &'static str> {
+        provision_driver_instance_transaction(
+            table, ledger, deps, INSTALL, PROJECT, STATION, INSTANCE, MANIFEST, &MANIFEST_SHA,
+        )
+    }
+
+    #[test]
+    fn register_lane_failure_cleans_endpoint_and_keeps_prepared_instance() {
+        let (mut table, mut ledger, path) = fixture("register");
+        let calls = Arc::new(Mutex::new(Calls { fail_register: true, ..Calls::default() }));
+        let dependencies = deps(calls.clone());
+        assert_eq!(provision(&mut table, &mut ledger, &dependencies), Err("driver_instance_runtime_lane_registration_failed"));
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.register, 1);
+        assert_eq!(calls.unregister, 0);
+        assert_eq!(calls.cleanup, 1);
+        assert_eq!(calls.commit, 0);
+        assert_eq!(table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state, HostInstanceState::Prepared);
+        assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
+        drop(calls); drop(ledger); let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn attach_failure_runs_both_compensators_and_keeps_prepared_instance() {
+        let (mut table, mut ledger, path) = fixture("attach-clean");
+        let calls = Arc::new(Mutex::new(Calls { invalid_bindings: true, ..Calls::default() }));
+        let dependencies = deps(calls.clone());
+        assert_eq!(provision(&mut table, &mut ledger, &dependencies), Err("driver_instance_data_plane_attach_failed"));
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.unregister, 1);
+        assert_eq!(calls.cleanup, 1);
+        assert_eq!(calls.commit, 0);
+        assert_eq!(table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state, HostInstanceState::Prepared);
+        assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
+        drop(calls); drop(ledger); let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn failed_compensation_durably_quarantines_instance() {
+        let (mut table, mut ledger, path) = fixture("rollback-fail");
+        let calls = Arc::new(Mutex::new(Calls {
+            invalid_bindings: true,
+            fail_unregister: true,
+            ..Calls::default()
+        }));
+        let dependencies = deps(calls.clone());
+        assert_eq!(provision(&mut table, &mut ledger, &dependencies), Err("driver_instance_rollback_quarantined"));
+        assert_eq!(table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state, HostInstanceState::Quarantined);
+        assert_eq!(
+            ledger.state(&LedgerInstanceKey {
+                installation_id: INSTALL.into(), project_id: PROJECT.into(),
+                station_id: STATION.into(), driver_instance_id: INSTANCE.into()
+            }),
+            Some(LedgerInstanceState::Quarantined)
+        );
+        assert_eq!(
+            provision(&mut table, &mut ledger, &dependencies),
+            Err("driver_instance_not_prepared")
+        );
+        drop(ledger); let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn successful_provision_commits_endpoint_without_cleanup() {
+        let (mut table, mut ledger, path) = fixture("commit");
+        let calls = Arc::new(Mutex::new(Calls::default()));
+        let dependencies = deps(calls.clone());
+        let result = provision(&mut table, &mut ledger, &dependencies).unwrap();
+        assert_eq!(result["disposition"], "provisioned");
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.register, 1);
+        assert_eq!(calls.commit, 1);
+        assert_eq!(calls.cleanup, 0);
+        assert!(table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
+        drop(calls); drop(ledger); let _ = std::fs::remove_file(path);
+    }
+}
