@@ -474,6 +474,8 @@ fn dev568_ambiguous_prepare_timeout_quarantines_full_host_start_with_live_runtim
         .session_id
         .clone()
         .expect("ambiguous session identity retained");
+    assert!(transaction.binding_prepare_attempted);
+    assert!(transaction.binding_prepare_uncertain);
     assert_eq!(
         table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
         HostInstanceState::Quarantined
@@ -492,6 +494,7 @@ fn dev568_ambiguous_prepare_timeout_quarantines_full_host_start_with_live_runtim
         assert_eq!(endpoint_state.commit, 0);
         assert_eq!(endpoint_state.cleanup, 0);
         assert_eq!(endpoint_state.disarm, 0);
+        assert!(!endpoint_state.endpoint_armed, "HostPlatformEndpointAdapter must remain Disarmed");
     }
 
     let recovery_adapter =
