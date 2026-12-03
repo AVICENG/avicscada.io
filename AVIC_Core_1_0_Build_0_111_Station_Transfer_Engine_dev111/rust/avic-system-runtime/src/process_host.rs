@@ -1245,6 +1245,7 @@ mod tests {
     #[test]
     fn windows_serial_handle_is_inherited_through_exact_handle_allowlist() {
         use std::ffi::OsString;
+        use std::fs::OpenOptions;
         use std::io::{Seek, SeekFrom};
         use std::os::windows::io::AsRawHandle;
 
