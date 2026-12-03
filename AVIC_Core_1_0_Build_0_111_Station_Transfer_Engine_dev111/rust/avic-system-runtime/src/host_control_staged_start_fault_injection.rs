@@ -1,4 +1,4 @@
-//! DEV571-1 staged-start READY-timeout fault-injection test.
+//! DEV567 staged-start READY-timeout fault-injection test.
 //! Nested under host_control::provisioning_fault_injection_tests so the tests
 //! can exercise the crate-private transaction without widening production APIs.
 
