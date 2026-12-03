@@ -1165,6 +1165,14 @@ impl HostControlRequest {
                         .to_string()
                         .into_bytes();
                     }
+                    let runtime_session_attached = table.get(
+                        &installation_id, &project_id, &station_id, &driver_instance_id
+                    ).is_some_and(|record| record.active_session.is_some());
+                    if !runtime_session_attached {
+                        return host_control_error_response(
+                            &request_id, version, "driver_instance_runtime_session_not_activated",
+                        ).to_string().into_bytes();
+                    }
                     match supervisor.start(prepared.spec.clone()) {
                         Err(_) => {
                             let _ = table.transition_durable(
