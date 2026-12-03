@@ -480,9 +480,12 @@ mod tests {
         serve_one_control_stream(&mut stream, &client, Duration::from_secs(2)).unwrap();
         stream.set_position(request_end);
         let reply = read_control_stream_frame(&mut stream).unwrap().unwrap();
-        let decoded =
-            ControlEnvelope::decode_authenticated(&reply, &verification_key, verification_clock.now_ns())
-                .unwrap();
+        let decoded = ControlEnvelope::decode_authenticated(
+            &reply,
+            &verification_key,
+            verification_clock.now_ns(),
+        )
+        .unwrap();
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
         assert_eq!(decoded.correlation_id, [9; 16]);
         service.shutdown().unwrap();
