@@ -87,3 +87,26 @@ Source audit выявил конфликт между текущей реали�
 - Изменение закоммичено: `92af131eb58285619b1918622ae022898f0b17bd`.
 - Exact-head CI для DEV447 ещё не подтверждён; тест не засчитывается как passed.
 - Serial handle handoff остаётся BLOCKER для интеграции Modbus RTU и BACnet MS/TP.
+
+## DEV448–450 — Unix serial descriptor handoff и владение lease в Supervisor
+
+**Реализовано в Rust:**
+- `WorkerProcess::spawn_with_serial_handle()` добавляет Linux/Unix handoff уже открытого Supervisor FD в фиксированный дочерний descriptor `198`, объявленный через `AVIC_WORKER_SERIAL_FD=198`.
+- Child-side hook использует только `dup2` и `fcntl`; исходный родительский descriptor остаётся `FD_CLOEXEC`. Обычный `spawn()` не меняет поведение и не наследует serial handle.
+- `SerialLease::worker_handle()` предоставляет только borrowed handle; право владения и срок жизни остаются у Rust Supervisor.
+- `WorkerSupervisor::start_with_serial_endpoint()` получает эксклюзивный lease до spawn и хранит его внутри `ManagedWorker`.
+- Автоматический restart повторно использует тот же lease handle, не открывая endpoint второй раз.
+- При успешном обычном STOP lease освобождается только после process wait/reap и join I/O threads.
+- При STOP v1 lease освобождается только после ACK validation, stdout EOF, bounded process reap и успешного join I/O threads.
+- При ошибке STOP/quarantine lease не сбрасывается: порт остаётся fenced, пока Supervisor удерживает quarantined Worker record.
+
+**Добавлен regression test:**
+- Linux PTY test проверяет, что Worker видит терминал через FD 198 и `AVIC_WORKER_SERIAL_FD`, может обратиться к тому же PTY через `/proc/self/fd/198`, а родительский descriptor сохраняет `FD_CLOEXEC`.
+- Предыдущий DEV447 test отдельно проверяет kernel TIOCEXCL acquire/release.
+
+**Ограничения / не считать готовым:**
+- Windows COM HANDLE inheritance через `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` ещё не реализован; serial spawn на Windows сейчас явно возвращает Unsupported (fail-closed).
+- C Worker ещё не переведён на чтение `AVIC_WORKER_SERIAL_FD`; Modbus RTU пока не использует этот путь и libmodbus path reopen не удалён.
+- BACnet MS/TP UART/RS-485 HAL, DE/RE timing, STOP/reap hardware acceptance и Station Runtime Data Plane ingress остаются открытыми.
+- DEV448–450 кодовые тесты ещё не подтверждены exact-head CI. Никакой PASS не заявляется.
+- До C HAL migration нельзя считать Modbus RTU или BACnet MS/TP operational/accepted.
