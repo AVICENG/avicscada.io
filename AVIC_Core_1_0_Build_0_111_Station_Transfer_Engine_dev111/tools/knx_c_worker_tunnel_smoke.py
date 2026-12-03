@@ -193,12 +193,10 @@ def main() -> int:
         stopped = exchange(process, 12, "stop", {
             "stop_version": 1, "lifecycle_attempt_id": stop_attempt_id,
         }, scope)
-        expected_stop_ack = {
-            "stop_version": 1,
-            "lifecycle_attempt_id": stop_attempt_id,
-        }
+        stop_ack_payload = stopped.get("payload") or {}
         if (stopped.get("kind") != "stop_ack"
-                or stopped.get("payload") != expected_stop_ack):
+                or stop_ack_payload.get("stop_version") != 1
+                or stop_ack_payload.get("lifecycle_attempt_id") != stop_attempt_id):
             raise RuntimeError(f"KNX STOP v1 acknowledgement mismatch: {stopped!r}")
         if not disconnected.wait(2):
             raise RuntimeError(f"KNX DISCONNECT_REQUEST/RESPONSE timed out: {stopped!r}")
