@@ -130,10 +130,9 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
 
     let finish_frame = read_handshake_frame(stream)?
         .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Supervisor Finish"))?;
-    let finish = HandshakeFinish::decode(&finish_frame)
-        .map_err(|_| {
-            io::Error::new(io::ErrorKind::PermissionDenied, "invalid Supervisor Finish")
-        })?;
+    let finish = HandshakeFinish::decode(&finish_frame).map_err(|_| {
+        io::Error::new(io::ErrorKind::PermissionDenied, "invalid Supervisor Finish")
+    })?;
 
     let (confirm, session_key) = {
         let mut guard = replay_guard.lock().map_err(|_| {
