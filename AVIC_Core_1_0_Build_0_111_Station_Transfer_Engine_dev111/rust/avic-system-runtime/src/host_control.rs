@@ -617,6 +617,20 @@ impl HostControlRequest {
                             .into_bytes()
                         }
                     };
+                    if !table.data_plane_provisioned(
+                        &installation_id,
+                        &project_id,
+                        &station_id,
+                        &driver_instance_id,
+                    ) {
+                        return host_control_error_response(
+                            &request_id,
+                            version,
+                            "driver_instance_data_plane_not_provisioned",
+                        )
+                        .to_string()
+                        .into_bytes();
+                    }
                     match supervisor.start(prepared.spec.clone()) {
                         Err(_) => {
                             let _ = table.transition_durable(
