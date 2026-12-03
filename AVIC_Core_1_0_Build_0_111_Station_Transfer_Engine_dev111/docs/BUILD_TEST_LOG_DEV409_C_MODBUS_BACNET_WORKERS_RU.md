@@ -156,3 +156,25 @@ DEV445:
 - Architecture Gate: queued.
 - AVIC Core CI: pending.
 - Ни один из этих прогонов пока не объявляется PASS на этом HEAD.
+
+
+## DEV446–DEV448 — внешний неблокирующий RX/Timer API для MS/TP
+
+Дата: 2026-12-03
+
+DEV446:
+- В mstp_event_loop.h объявлен внешний API avic_mstp_event_loop_on_serial_rx(), avic_mstp_event_loop_on_timer_tick() и avic_mstp_event_loop_next_deadline_ms().
+- Контракт явно требует от вызывающего цикла сначала обслуживать IPC/STOP и только затем передавать serial bytes в RX обработчик.
+- Время задаётся вызывающим циклом в monotonic milliseconds, совместимых с event mux.
+
+DEV447:
+- Реализован прямой неблокирующий RX feed: обработчик получает байты от внешнего мультиплексора, прогоняет parser → FSM → TX и не вызывает serial read/wait.
+- Реализован отдельный Timer Tick: inter-octet timeout, FSM transition и действие TX обрабатываются без ожидания UART.
+- Добавлен расчёт ближайшего дедлайна для частичного кадра и MAC no-token timeout.
+- Старый avic_mstp_event_loop_step() пока сохранён для совместимости; управляющий main.c ещё не переведён на внешний API.
+
+DEV448:
+- Расширен PTY event-loop test: проверяется прямой RX feed, автоматический Reply-To-Poll TX, доступность дедлайна и запрет RX/Timer Tick после запроса STOP.
+- Эти тесты ещё должны пройти exact-head Linux/Windows CI; локальный компилятор и CI PASS в рамках этого изменения не заявляются.
+
+**Текущий статус:** новый API подготовил основу для единого внешнего цикла, но main.c всё ещё fail-closed. IPC framing/STOP dispatch, приоритет IPC над Serial, отключение serial wait-set после STOP, stop_ack write/flush, EOF deadline и Windows IPC reader thread/bounded queue ещё не интегрированы. Готовность BACnet MS/TP не повышается.
