@@ -154,7 +154,7 @@ impl StationRuntimeControlClient {
 
     /// Register a Worker lane with a Station-issued admission approval and the
     /// immutable Artifact point allowlist. Protocol frames cannot self-register.
-    pub fn register_worker_lane(
+    pub(crate) fn register_worker_lane(
         &self,
         approval: DriverAdmissionApproval,
         source_id: impl Into<String>,
@@ -937,11 +937,40 @@ mod tests {
                 Duration::from_secs(2),
             )
             .unwrap();
+        let wrong_identity = ProcessIdentity {
+            pid: identity.pid,
+            start_token: identity.start_token + 1,
+            executable_sha256: identity.executable_sha256.clone(),
+        };
+        let sample = WorkerPoint {
+            point_id: "space.temp".to_owned(),
+            point: PointValue {
+                value: Value::from(21),
+                quality: PointQuality::Good,
+                source_timestamp_ns: None,
+                receive_timestamp_ns: 1,
+                server_timestamp_ns: 1,
+                source_id: "source-service-test".to_owned(),
+                generation: context.generation,
+                sequence: 1,
+                status_flags: 0,
+                schema_version: POINT_VALUE_SCHEMA_VERSION,
+            },
+        };
+        assert_eq!(
+            client.enqueue_authenticated_batch(
+                &context.worker_id,
+                wrong_identity,
+                vec![sample.clone()],
+                Duration::from_secs(2),
+            ),
+            Err(StationDataPlaneError::ProcessIdentityMismatch)
+        );
         client
             .enqueue_authenticated_batch(
                 &context.worker_id,
                 identity.clone(),
-                vec![WorkerPoint {
+                vec![sample],
                     point_id: "space.temp".to_owned(),
                     point: PointValue {
                         value: Value::from(21),
