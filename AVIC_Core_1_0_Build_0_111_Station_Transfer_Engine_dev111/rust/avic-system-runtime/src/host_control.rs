@@ -620,14 +620,18 @@ impl HostControlRequest {
                     match supervisor.start(prepared.spec.clone()) {
                         Err(_) => {
                             let _ = table.transition_durable(
-                                &installation_id, &project_id, &station_id, &driver_instance_id,
-                                crate::host_instance_table::HostInstanceState::Quarantined, ledger,
+                                &installation_id,
+                                &project_id,
+                                &station_id,
+                                &driver_instance_id,
+                                crate::host_instance_table::HostInstanceState::Quarantined,
+                                ledger,
                             );
                             Err("driver_instance_start_failed")
                         }
                         Ok(_) => {
-                            let deadline = std::time::Instant::now()
-                                + std::time::Duration::from_secs(10);
+                            let deadline =
+                                std::time::Instant::now() + std::time::Duration::from_secs(10);
                             let mut running = false;
                             while std::time::Instant::now() < deadline {
                                 let _ = supervisor.watchdog_tick();
@@ -636,13 +640,17 @@ impl HostControlRequest {
                                         running = true;
                                         break;
                                     }
-                                    Ok(status) if matches!(
-                                        status.state,
-                                        crate::WorkerState::Quarantined
-                                            | crate::WorkerState::Exited
-                                            | crate::WorkerState::RestartLimitReached
-                                            | crate::WorkerState::Stopped
-                                    ) => break,
+                                    Ok(status)
+                                        if matches!(
+                                            status.state,
+                                            crate::WorkerState::Quarantined
+                                                | crate::WorkerState::Exited
+                                                | crate::WorkerState::RestartLimitReached
+                                                | crate::WorkerState::Stopped
+                                        ) =>
+                                    {
+                                        break
+                                    }
                                     Ok(_) => {
                                         std::thread::sleep(std::time::Duration::from_millis(10))
                                     }
@@ -653,8 +661,12 @@ impl HostControlRequest {
                                 match supervisor.stop(&prepared.spec.id) {
                                     Ok(status) if status.state == crate::WorkerState::Stopped => {
                                         let _ = table.transition_durable(
-                                            &installation_id, &project_id, &station_id, &driver_instance_id,
-                                            crate::host_instance_table::HostInstanceState::Stopped, ledger,
+                                            &installation_id,
+                                            &project_id,
+                                            &station_id,
+                                            &driver_instance_id,
+                                            crate::host_instance_table::HostInstanceState::Stopped,
+                                            ledger,
                                         );
                                     }
                                     _ => {
@@ -705,11 +717,15 @@ impl HostControlRequest {
                         &station_id,
                         &driver_instance_id,
                     ) {
-                        Some(record) if matches!(
-                            record.state,
-                            crate::host_instance_table::HostInstanceState::Active
-                                | crate::host_instance_table::HostInstanceState::Quarantined
-                        ) => record.prepared.spec.id.clone(),
+                        Some(record)
+                            if matches!(
+                                record.state,
+                                crate::host_instance_table::HostInstanceState::Active
+                                    | crate::host_instance_table::HostInstanceState::Quarantined
+                            ) =>
+                        {
+                            record.prepared.spec.id.clone()
+                        }
                         Some(_) => {
                             return host_control_error_response(
                                 &request_id,
@@ -730,18 +746,25 @@ impl HostControlRequest {
                         }
                     };
                     match supervisor.stop(&worker_id) {
-                        Ok(status) if status.state == crate::WorkerState::Stopped => {
-                            table.transition_durable(
-                                &installation_id, &project_id, &station_id, &driver_instance_id,
-                                crate::host_instance_table::HostInstanceState::Stopped, ledger,
+                        Ok(status) if status.state == crate::WorkerState::Stopped => table
+                            .transition_durable(
+                                &installation_id,
+                                &project_id,
+                                &station_id,
+                                &driver_instance_id,
+                                crate::host_instance_table::HostInstanceState::Stopped,
+                                ledger,
                             )
                             .map(|_| worker_status_value(&status))
-                            .map_err(|_| "driver_instance_stop_persistence_failed")
-                        }
+                            .map_err(|_| "driver_instance_stop_persistence_failed"),
                         _ => {
                             let _ = table.transition_durable(
-                                &installation_id, &project_id, &station_id, &driver_instance_id,
-                                crate::host_instance_table::HostInstanceState::Quarantined, ledger,
+                                &installation_id,
+                                &project_id,
+                                &station_id,
+                                &driver_instance_id,
+                                crate::host_instance_table::HostInstanceState::Quarantined,
+                                ledger,
                             );
                             Err("driver_instance_stop_unconfirmed")
                         }
