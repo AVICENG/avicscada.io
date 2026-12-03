@@ -62,6 +62,10 @@ jobs:
             mingw-w64-ucrt-x86_64-jansson
             mingw-w64-ucrt-x86_64-libmodbus
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Configure Modbus workers (Linux)
         if: runner.os == 'Linux'
         run: cmake -S native-workers/c-worker -B build/modbus-workers -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DAVIC_ENABLE_PYTHON_ACCEPTANCE_TESTS=ON
@@ -109,10 +113,6 @@ jobs:
             Write-Host "Runtime imports for $worker"
             & $objdump -p (Join-Path $build $worker) | Select-String 'DLL Name'
           }
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
 
       - name: Install AVIC Core test dependencies
         run: python -m pip install -e ".[dev]"
