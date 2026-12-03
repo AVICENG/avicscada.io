@@ -725,4 +725,61 @@ mod tests {
         );
         service.shutdown().unwrap();
     }
+    #[test]
+    fn data_plane_owner_rejects_telemetry_without_live_runtime_binding() {
+        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::station_runtime::{PointQuality, PointValue, POINT_VALUE_SCHEMA_VERSION};
+        use serde_json::Value;
+
+        let mut runtime = StationRuntime::new("station-service-test", 5).unwrap();
+        runtime.start().unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let client = service.client();
+
+        let approval = DriverAdmissionGate::evaluate(
+            "worker-service-test",
+            DriverProtocol::ModbusTcp,
+            test_complete_evidence(),
+        )
+        .unwrap();
+        client
+            .register_worker_lane(
+                approval,
+                "source-service-test",
+                vec!["space.temp".to_owned()],
+                Duration::from_secs(2),
+            )
+            .unwrap();
+
+        let sample = WorkerPoint {
+            point_id: "space.temp".to_owned(),
+            point: PointValue {
+                value: Value::from(21),
+                quality: PointQuality::Good,
+                source_timestamp_ns: None,
+                receive_timestamp_ns: 1,
+                server_timestamp_ns: 1,
+                source_id: "source-service-test".to_owned(),
+                generation: 5,
+                sequence: 1,
+                status_flags: 0,
+                schema_version: POINT_VALUE_SCHEMA_VERSION,
+            },
+        };
+        assert_eq!(
+            client.enqueue_active_batch(
+                "worker-service-test",
+                vec![sample],
+                Duration::from_secs(2),
+            ),
+            Err(StationDataPlaneError::NoActiveBinding)
+        );
+        let stats = client.ingress_stats(Duration::from_secs(2)).unwrap();
+        assert_eq!(stats.registered_workers, 1);
+        assert_eq!(stats.queued_items, 0);
+
+        service.shutdown().unwrap();
+    }
+
 }
