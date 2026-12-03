@@ -867,6 +867,78 @@ mod tests {
     }
 
     #[test]
+    fn host_provisioning_adapter_registers_allowlist_and_revokes_through_runtime_owner() {
+        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::host_control::StationRuntimeControlClient as HostRuntimeClient;
+
+        let mut runtime = StationRuntime::new("station-host-adapter-test", 5).unwrap();
+        runtime.start().unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let adapter = HostStationRuntimeControlAdapter::new(
+            service.client(),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+
+        let invalid_approval = DriverAdmissionGate::evaluate(
+            "worker-host-adapter-test",
+            DriverProtocol::ModbusTcp,
+            test_complete_evidence(),
+        )
+        .unwrap();
+        assert_eq!(
+            HostRuntimeClient::register_worker_lane(
+                &adapter,
+                invalid_approval,
+                "source-host-adapter-test",
+                Vec::new(),
+            ),
+            Err("station_runtime_lane_register_failed")
+        );
+        assert_eq!(
+            service
+                .client()
+                .ingress_stats(Duration::from_secs(2))
+                .unwrap()
+                .registered_workers,
+            0
+        );
+
+        let approval = DriverAdmissionGate::evaluate(
+            "worker-host-adapter-test",
+            DriverProtocol::ModbusTcp,
+            test_complete_evidence(),
+        )
+        .unwrap();
+        HostRuntimeClient::register_worker_lane(
+            &adapter,
+            approval,
+            "source-host-adapter-test",
+            vec!["space.temp".to_owned(), "space.humidity".to_owned()],
+        )
+        .unwrap();
+
+        let registered = service
+            .client()
+            .ingress_stats(Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(registered.registered_workers, 1);
+        assert_eq!(registered.queued_items, 0);
+
+        HostRuntimeClient::unregister_worker_lane(&adapter, "worker-host-adapter-test").unwrap();
+        let revoked = service
+            .client()
+            .ingress_stats(Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(revoked.registered_workers, 0);
+        assert_eq!(revoked.queued_items, 0);
+        assert_eq!(revoked.queued_bytes, 0);
+
+        service.shutdown().unwrap();
+    }
+
+    #[test]
     fn data_plane_owner_rejects_telemetry_without_live_runtime_binding() {
         use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
         use crate::station_runtime::{PointQuality, PointValue, POINT_VALUE_SCHEMA_VERSION};
