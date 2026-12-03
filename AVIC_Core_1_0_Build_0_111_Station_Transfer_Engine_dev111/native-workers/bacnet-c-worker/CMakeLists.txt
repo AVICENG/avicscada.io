@@ -155,6 +155,12 @@ if(BUILD_TESTING)
     target_compile_options(avic-bacnet-telemetry-publisher-tests PRIVATE
       -Wall -Wextra -Wpedantic -Werror)
   endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-telemetry-publisher-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-telemetry-publisher-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
   add_test(NAME bacnet-telemetry-publisher COMMAND avic-bacnet-telemetry-publisher-tests)
 endif()
 
