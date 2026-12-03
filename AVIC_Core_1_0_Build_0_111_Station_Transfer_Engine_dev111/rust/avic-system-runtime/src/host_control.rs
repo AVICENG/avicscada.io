@@ -151,6 +151,30 @@ pub fn provision_driver_instance_transaction(
     {
         return Err("driver_instance_manifest_rejected");
     }
+    // The Runtime lane allowlist and the Worker's injected binding manifest
+    // must describe exactly the same point set before either resource is created.
+    let mut resolved_ids = resolved.point_ids.clone();
+    resolved_ids.sort();
+    let mut binding_ids = resolved
+        .point_bindings
+        .as_array()
+        .ok_or("driver_instance_manifest_rejected")?
+        .iter()
+        .map(|binding| {
+            binding
+                .get("point_id")
+                .and_then(Value::as_str)
+                .filter(|point_id| !point_id.trim().is_empty())
+                .map(str::to_owned)
+                .ok_or("driver_instance_manifest_rejected")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    binding_ids.sort();
+    if resolved_ids != binding_ids
+        || resolved_ids.windows(2).any(|pair| pair[0] == pair[1])
+    {
+        return Err("driver_instance_manifest_rejected");
+    }
 
     let approval = deps
         .admission_authority
