@@ -177,6 +177,9 @@ int main(void) {
                 out.action==AVIC_MSTP_FSM_ACTION_DELIVER_FRAME &&
                 out.next_state==AVIC_MSTP_MAC_IDLE)) return 1;
 
+        before=f;
+        memset(&out, 0xA5, sizeof(out));
+        out_before=out;
         i=blank(); i.received_valid_frame=true; i.source_address=1u;
         i.destination_address=5u; i.frame_type=(avic_mstp_fsm_frame_type)8;
         if (!ck("unknown_frame_enum_rejected",
