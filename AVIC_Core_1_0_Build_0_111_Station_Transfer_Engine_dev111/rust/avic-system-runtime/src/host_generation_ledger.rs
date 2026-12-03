@@ -193,7 +193,11 @@ impl HostGenerationLedger {
                 .map_err(|e| ioerr("sync_torn_tail_repair", e))?;
             bytes.truncate(last);
         }
-        let mut lines = bytes.split_terminator(|b| *b == b'\n');
+        let mut line_records = bytes.split(|b| *b == b'\n').collect::<Vec<_>>();
+        if line_records.last().is_some_and(|line| line.is_empty()) {
+            line_records.pop();
+        }
+        let mut lines = line_records.into_iter();
         let header = lines.next().ok_or(GenerationLedgerError::CorruptRecord)?;
         let header_value: serde_json::Value =
             serde_json::from_slice(header).map_err(|_| GenerationLedgerError::CorruptRecord)?;

@@ -143,6 +143,7 @@ pub enum ControlSyncError {
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum ControlMessageAcceptance {
+    #[default]
     New,
     Duplicate,
 }
@@ -246,6 +247,7 @@ impl ControlMessageReplayGuard {
     }
 }
 
+#[derive(Debug, Default)]
 pub struct ControlBindingRegistry {
     last_control_revision: u64,
     last_epoch_by_driver: BTreeMap<String, u64>,

@@ -10,7 +10,7 @@ use crate::station_control_service::{serve_one_control_stream, StationRuntimeCon
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Component, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

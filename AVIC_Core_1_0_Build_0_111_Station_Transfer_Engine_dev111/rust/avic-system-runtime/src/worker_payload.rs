@@ -92,7 +92,7 @@ pub fn decode_telemetry_batch(
         let point_id = fields
             .get("point_id")
             .and_then(Value::as_str)
-            .filter(|value| !value.trim().is_empty() && value.len() <= 256)
+            .filter(|value| !value.trim().is_empty() && value.len() <= 128)
             .ok_or(WorkerPayloadError::InvalidPointId(index))?;
         if !seen_point_ids.insert(point_id) {
             return Err(WorkerPayloadError::DuplicatePointId(index));
@@ -172,6 +172,15 @@ mod tests {
         let values = decode_telemetry_batch(payload, "worker:mqtt-a", 2, 100, 101).unwrap();
         assert_eq!(values[0].1.source_timestamp_ns, None);
         assert_eq!(values[0].1.quality, PointQuality::Uncertain);
+    }
+
+    #[test]
+    fn explicit_null_source_timestamp_is_preserved_as_unknown() {
+        let payload = br#"{"schema_version":1,"items":[{"point_id":"p","value":21.5,"quality":"GOOD","sequence":3,"source_timestamp_ns":null}]}"#;
+        let values = decode_telemetry_batch(payload, "worker:bacnet-a", 9, 100, 101).unwrap();
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].1.source_timestamp_ns, None);
+        assert_eq!(values[0].1.quality, PointQuality::Good);
     }
 
     #[test]

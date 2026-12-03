@@ -38,6 +38,12 @@ pub enum HostControlOperation {
         station_id: String,
         driver_instance_id: String,
     },
+    StopDriverInstance {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -190,6 +196,43 @@ impl HostControlRequest {
                 return Err(HostControlError::UnknownOperation)
             }
             "start_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
+            "stop_driver_instance"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 4
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                HostControlOperation::StopDriverInstance {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                }
+            }
+            "stop_driver_instance" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "stop_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
                 return Err(HostControlError::InvalidPayload)
             }
             "start_worker" | "stop_worker"
@@ -359,7 +402,7 @@ mod tests {
         assert_eq!(response["ok"], false);
         assert_eq!(
             response["error"]["code"],
-            "driver_instance_start_requires_verified_process_lifecycle"
+            "durable_instance_state_unavailable"
         );
         assert_eq!(
             supervisor.worker_count(),
@@ -535,16 +578,200 @@ impl HostControlRequest {
                 }
             }
             HostControlOperation::StartDriverInstance {
-                installation_id: _,
-                project_id: _,
-                station_id: _,
-                driver_instance_id: _,
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id,
             } => {
-                // Deliberately fail closed until Supervisor exposes one atomic,
-                // owner-thread lifecycle operation that proves READY + process
-                // identity on start and OS exit + bounded reap on stop. A raw
-                // spawn or STOP ACK is not sufficient evidence for Active/Stopped.
-                Err("driver_instance_start_requires_verified_process_lifecycle")
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, Some(ledger))) = instance_state {
+                    let prepared = match table.get(
+                        &installation_id,
+                        &project_id,
+                        &station_id,
+                        &driver_instance_id,
+                    ) {
+                        Some(record)
+                            if record.state
+                                == crate::host_instance_table::HostInstanceState::Prepared =>
+                        {
+                            record.prepared.clone()
+                        }
+                        Some(_) => {
+                            return host_control_error_response(
+                                &request_id,
+                                version,
+                                "driver_instance_not_prepared",
+                            )
+                            .to_string()
+                            .into_bytes()
+                        }
+                        None => {
+                            return host_control_error_response(
+                                &request_id,
+                                version,
+                                "driver_instance_not_registered",
+                            )
+                            .to_string()
+                            .into_bytes()
+                        }
+                    };
+                    match supervisor.start(prepared.spec.clone()) {
+                        Err(_) => {
+                            let _ = table.transition_durable(
+                                &installation_id,
+                                &project_id,
+                                &station_id,
+                                &driver_instance_id,
+                                crate::host_instance_table::HostInstanceState::Quarantined,
+                                ledger,
+                            );
+                            Err("driver_instance_start_failed")
+                        }
+                        Ok(_) => {
+                            let deadline =
+                                std::time::Instant::now() + std::time::Duration::from_secs(10);
+                            let mut running = false;
+                            while std::time::Instant::now() < deadline {
+                                let _ = supervisor.watchdog_tick();
+                                match supervisor.status(&prepared.spec.id) {
+                                    Ok(status) if status.state == crate::WorkerState::Running => {
+                                        running = true;
+                                        break;
+                                    }
+                                    Ok(status)
+                                        if matches!(
+                                            status.state,
+                                            crate::WorkerState::Quarantined
+                                                | crate::WorkerState::Exited
+                                                | crate::WorkerState::RestartLimitReached
+                                                | crate::WorkerState::Stopped
+                                        ) =>
+                                    {
+                                        break
+                                    }
+                                    Ok(_) => {
+                                        std::thread::sleep(std::time::Duration::from_millis(10))
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
+                            if !running {
+                                match supervisor.stop(&prepared.spec.id) {
+                                    Ok(status) if status.state == crate::WorkerState::Stopped => {
+                                        let _ = table.transition_durable(
+                                            &installation_id,
+                                            &project_id,
+                                            &station_id,
+                                            &driver_instance_id,
+                                            crate::host_instance_table::HostInstanceState::Stopped,
+                                            ledger,
+                                        );
+                                    }
+                                    _ => {
+                                        let _ = table.transition_durable(
+                                            &installation_id, &project_id, &station_id, &driver_instance_id,
+                                            crate::host_instance_table::HostInstanceState::Quarantined, ledger,
+                                        );
+                                    }
+                                }
+                                Err("driver_instance_ready_not_confirmed")
+                            } else {
+                                match table.transition_durable(
+                                    &installation_id,
+                                    &project_id,
+                                    &station_id,
+                                    &driver_instance_id,
+                                    crate::host_instance_table::HostInstanceState::Active,
+                                    ledger,
+                                ) {
+                                    Ok(()) => supervisor
+                                        .status(&prepared.spec.id)
+                                        .map(|status| worker_status_value(&status))
+                                        .map_err(|_| "driver_instance_status_unavailable"),
+                                    Err(_) => {
+                                        let _ = supervisor.stop(&prepared.spec.id);
+                                        Err("driver_instance_activation_persistence_failed")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::StopDriverInstance {
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, Some(ledger))) = instance_state {
+                    let worker_id = match table.get(
+                        &installation_id,
+                        &project_id,
+                        &station_id,
+                        &driver_instance_id,
+                    ) {
+                        Some(record)
+                            if matches!(
+                                record.state,
+                                crate::host_instance_table::HostInstanceState::Active
+                                    | crate::host_instance_table::HostInstanceState::Quarantined
+                            ) =>
+                        {
+                            record.prepared.spec.id.clone()
+                        }
+                        Some(_) => {
+                            return host_control_error_response(
+                                &request_id,
+                                version,
+                                "driver_instance_not_active",
+                            )
+                            .to_string()
+                            .into_bytes()
+                        }
+                        None => {
+                            return host_control_error_response(
+                                &request_id,
+                                version,
+                                "driver_instance_not_registered",
+                            )
+                            .to_string()
+                            .into_bytes()
+                        }
+                    };
+                    match supervisor.stop(&worker_id) {
+                        Ok(status) if status.state == crate::WorkerState::Stopped => table
+                            .transition_durable(
+                                &installation_id,
+                                &project_id,
+                                &station_id,
+                                &driver_instance_id,
+                                crate::host_instance_table::HostInstanceState::Stopped,
+                                ledger,
+                            )
+                            .map(|_| worker_status_value(&status))
+                            .map_err(|_| "driver_instance_stop_persistence_failed"),
+                        _ => {
+                            let _ = table.transition_durable(
+                                &installation_id,
+                                &project_id,
+                                &station_id,
+                                &driver_instance_id,
+                                crate::host_instance_table::HostInstanceState::Quarantined,
+                                ledger,
+                            );
+                            Err("driver_instance_stop_unconfirmed")
+                        }
+                    }
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
             }
             HostControlOperation::StopWorker { worker_id } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
@@ -775,6 +1002,35 @@ mod lifecycle_v2_tests {
             HostControlOperation::StopWorker {
                 worker_id: "modbus-instance-1".to_owned()
             }
+        );
+
+        let stop_instance = HostControlRequest::parse(&raw(
+            HOST_CONTROL_MUTATION_VERSION,
+            "stop_driver_instance",
+            json!({
+                "installation_id":"install-a",
+                "project_id":"project-a",
+                "station_id":"station-a",
+                "driver_instance_id":"bacnet-ip-main"
+            }),
+        ))
+        .unwrap();
+        assert_eq!(
+            stop_instance.operation,
+            HostControlOperation::StopDriverInstance {
+                installation_id: "install-a".to_owned(),
+                project_id: "project-a".to_owned(),
+                station_id: "station-a".to_owned(),
+                driver_instance_id: "bacnet-ip-main".to_owned()
+            }
+        );
+        assert_eq!(
+            HostControlRequest::parse(&raw(
+                HOST_CONTROL_MUTATION_VERSION,
+                "stop_driver_instance",
+                json!({"installation_id":"install-a"})
+            )),
+            Err(HostControlError::InvalidPayload)
         );
 
         assert_eq!(

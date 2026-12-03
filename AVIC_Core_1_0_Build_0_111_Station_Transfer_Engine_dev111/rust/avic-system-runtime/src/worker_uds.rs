@@ -482,6 +482,7 @@ impl WorkerUdsEndpointManager {
         source_id: impl Into<String>,
         socket_path: impl Into<PathBuf>,
         io_timeout: Duration,
+        allowed_point_ids: impl IntoIterator<Item = String>,
     ) -> Result<(), WorkerUdsError> {
         let worker_id = approval.worker_id().to_owned();
         let source_id = source_id.into();
@@ -502,7 +503,7 @@ impl WorkerUdsEndpointManager {
         if self.registrations.contains_key(&worker_id) {
             return Err(WorkerUdsError::DuplicateWorker(worker_id));
         }
-        hub.register_worker(approval, source_id.clone())
+        hub.register_worker_with_point_allowlist(approval, source_id.clone(), allowed_point_ids)
             .map_err(WorkerUdsError::Ingress)?;
         self.registrations.insert(
             worker_id,
@@ -513,6 +514,51 @@ impl WorkerUdsEndpointManager {
             },
         );
         Ok(())
+    }
+
+    /// Build the Host-owned client descriptor injected into the authenticated
+    /// Supervisor configure envelope. The descriptor is scoped to one Worker
+    /// and Generation; the C client independently verifies the Runtime peer PID
+    /// and UID/GID when it connects.
+    pub fn client_descriptor(
+        &self,
+        worker_id: &str,
+        generation: u64,
+        connect_timeout: Duration,
+    ) -> Result<serde_json::Value, WorkerUdsError> {
+        let registration = self
+            .registrations
+            .get(worker_id)
+            .ok_or_else(|| WorkerUdsError::UnknownWorker(worker_id.to_owned()))?;
+        if !valid_worker_id(worker_id) || generation == 0 {
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        if connect_timeout.is_zero() || connect_timeout > Duration::from_secs(60) {
+            return Err(WorkerUdsError::InvalidTimeout);
+        }
+        let endpoint = registration
+            .path
+            .to_str()
+            .filter(|value| !value.is_empty() && value.len() <= 100)
+            .ok_or(WorkerUdsError::InvalidSocketPath)?;
+        let connect_timeout_ms = u32::try_from(connect_timeout.as_millis())
+            .ok()
+            .filter(|value| *value > 0)
+            .ok_or(WorkerUdsError::InvalidTimeout)?;
+        let io_timeout_ms = u32::try_from(registration.io_timeout.as_millis())
+            .ok()
+            .filter(|value| *value > 0)
+            .ok_or(WorkerUdsError::InvalidTimeout)?;
+        Ok(serde_json::json!({
+            "endpoint": endpoint,
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": connect_timeout_ms,
+            "io_timeout_ms": io_timeout_ms,
+            "worker_id": worker_id,
+            "generation": generation,
+        }))
     }
 
     /// Test-only reconciliation helper for synthetic Supervisor lifecycle fixtures.
@@ -867,8 +913,12 @@ mod tests {
             test_complete_evidence(),
         )
         .unwrap();
-        hub.register_worker(approval, "trusted:bacnet-site-a")
-            .unwrap();
+        hub.register_worker_with_point_allowlist(
+            approval,
+            "trusted:bacnet-site-a",
+            vec!["ahu.supply_temp".to_owned()],
+        )
+        .unwrap();
         let send_path = path.clone();
         let sender = thread::spawn(move || {
             let payload = br#"{"schema_version":1,"items":[{"point_id":"ahu.supply_temp","value":22.25,"quality":"GOOD","sequence":9}]}"#;
@@ -971,8 +1021,12 @@ mod tests {
                 test_complete_evidence(),
             )
             .unwrap();
-            hub.register_worker(approval, "trusted:bacnet-site-a")
-                .unwrap();
+            hub.register_worker_with_point_allowlist(
+                approval,
+                "trusted:bacnet-site-a",
+                vec!["ahu.supply_temp".to_owned()],
+            )
+            .unwrap();
             hub
         };
         let send = |bytes: Vec<u8>, socket: PathBuf| {
@@ -1052,8 +1106,16 @@ mod tests {
                 "trusted:bacnet-fail-closed",
                 path.clone(),
                 Duration::from_secs(2),
+                vec!["ahu.supply_temp".to_owned()],
             )
             .unwrap();
+        let descriptor = manager
+            .client_descriptor("bacnet-fail-closed", 1, Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(descriptor["worker_id"], "bacnet-fail-closed");
+        assert_eq!(descriptor["generation"], 1);
+        assert_eq!(descriptor["expected_server_pid"], std::process::id());
+        assert_eq!(descriptor["endpoint"], path.to_string_lossy().as_ref());
         let ready = WorkerRuntimeBinding {
             worker_id: "bacnet-fail-closed".into(),
             pid: Some(std::process::id()),
@@ -1112,6 +1174,7 @@ mod tests {
                 "trusted:bacnet-site-a",
                 path.clone(),
                 Duration::from_secs(2),
+                vec!["ahu.supply_temp".to_owned()],
             )
             .unwrap();
         let starting = WorkerRuntimeBinding {

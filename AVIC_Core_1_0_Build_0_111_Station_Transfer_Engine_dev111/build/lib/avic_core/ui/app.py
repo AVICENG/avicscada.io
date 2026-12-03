@@ -1,34 +1,41 @@
 from __future__ import annotations
 
 from pathlib import Path
-import ipaddress
+import logging
 import re
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 from tempfile import gettempdir
 import os
+from urllib.parse import urlsplit
+import shutil
+import tempfile
+from uuid import uuid4
+from time import monotonic
 
 from avic_core.application.container import CoreApplication
+from avic_core.licensing import InstallationLicenseService, LicenseManager
+from avic_core.transfer import StationTransferError
 from avic_core.repository.sqlite_repository import ConcurrencyConflict, EntityNotFound
 from avic_core.domain.models import Point, PointQuality, PhysicalNetwork, ProtocolChannel
-from avic_core.network.bacnet_ip import BacnetObjectIdentifier
 from avic_core.ui.project_station import ProjectStationService
 from avic_core.ui.device_import import DeviceImportService
+from avic_core.ui.protocol_point_import import ProtocolDeviceImportService
 from avic_core.ui.engineering_tree import EngineeringTreeService
 from avic_core.graphics import GraphicsService
 from avic_core.graphics.svg_library import SVG_SYMBOLS, list_symbols, read_symbol_svg
 from avic_core.graphics.custom_svg_library import SvgImportError
 from avic_core.drivers import DriverManagerService
 from avic_core.logic_fbd import FBDService
-from avic_core.runtime.fbd_execution import FBDExecutionService
 from avic_core.logic_fbd_studio import FBDStudioService
 from avic_core.engineering.workflow import EngineeringWorkflowService
 from avic_core.web_pages import WebPagesService
+from avic_core.ui.drafts import EngineeringDraftStore, DraftError, DraftConflict, DraftNotFound
 from avic_core.commands import CommandManagerService, CommandRejected
 from avic_core.scheduling import ScheduleConflict, ScheduleError, ScheduleNotFound
 from fastapi.responses import HTMLResponse, Response
 from fastapi.encoders import jsonable_encoder
-from avic_core.network import (BacnetIpNetworkConfig, BacnetIpClient, DiscoveryPolicy, ModbusTcpClient, decode_registers, DeviceIdentityResolver, BacnetDeviceInspector)
+from avic_core.network import (ModbusTcpClient, decode_registers, DeviceIdentityResolver)
 from avic_core.network.interfaces import list_ipv4_interfaces, get_interface
 from avic_core.network import DiscoveryHistory, NetworkPlan, assess_deployment_binding, ping_ipv4
 
@@ -39,6 +46,7 @@ WORKSPACES = [
     ("dashboard", "Главная", "Общее состояние инженерной среды и быстрые сценарии", "⌂", "implemented"),
     ("projects", "Проекты и объекты", "Иерархия Company → Site → Building → Project → Station", "▣", "partial"),
     ("stations", "Станции", "Независимые конфигурации, версии и жизненный цикл", "▤", "partial"),
+    ("station-transfer", "Перенос станций", "Экспорт, проверка, перенос и безопасное клонирование", "⇄", "implemented"),
     ("equipment", "Оборудование", "Системы, установки, агрегаты и паспорта оборудования", "▦", "planned"),
     ("documents", "Документы и AI-анализ", "Реестр, ревизии, извлечение данных и доказательные замечания", "▧", "designed"),
     ("network", "Сети и топология", "Сегменты, интерфейсы, шлюзы и карта связности", "⌘", "partial"),
@@ -99,6 +107,25 @@ class StationInput(ProjectInput):
     project_id: str
 
 
+class StationTransferExportInput(BaseModel):
+    station_id: str = Field(min_length=1, max_length=80)
+
+
+class StationTransferStageInput(BaseModel):
+    upload_token: str = Field(min_length=32, max_length=32)
+    package_id: str = Field(min_length=24, max_length=24)
+    acknowledge_unsigned: bool = False
+
+
+class StationTransferCommitInput(BaseModel):
+    stage_token: str = Field(min_length=32, max_length=32)
+    package_id: str = Field(min_length=24, max_length=24)
+    target_project_id: str = Field(min_length=1, max_length=80)
+    mode: str = Field(pattern="^(transfer|clone)$")
+    clone_station_name: str | None = Field(default=None, min_length=1, max_length=160)
+    confirmation: str = Field(min_length=1, max_length=16)
+
+
 class BacnetDiscoveryInput(BaseModel):
     network_id: str = Field(min_length=1, max_length=80)
     interface_id: str = Field(min_length=1, max_length=120)
@@ -134,6 +161,14 @@ class DriverInstanceCreateInput(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     config: dict = Field(default_factory=dict)
 
+
+class DriverStartInput(BaseModel):
+    poll_interval_seconds: float | None = Field(default=None, ge=0.1, le=86400)
+
+
+class DriverStopInput(BaseModel):
+    timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+
 class AccessLeaseInput(BaseModel):
     duration_seconds: int = Field(default=300, ge=1, le=900)
 
@@ -147,6 +182,15 @@ class CommandRequestInput(BaseModel):
 class SimulatedFeedbackInput(BaseModel):
     value: bool
     quality: str = Field(default="GOOD", pattern="^GOOD$")
+
+class EngineeringDraftInput(BaseModel):
+    base_revision: int = Field(default=0, ge=0)
+    expected_draft_revision: int = Field(default=0, ge=0)
+    content: dict
+
+class CoreShutdownInput(BaseModel):
+    confirmation: str = Field(pattern="^STOP AVIC CORE$")
+
 
 class GraphicCreateInput(BaseModel):
     name: str = Field(min_length=1, max_length=160)
@@ -310,6 +354,9 @@ class HistoryCreateInput(BaseModel):
     recorded_at: str | None = None
     source: str = "manual-import"
 
+class HistoryPointConfigInput(BaseModel):
+    enabled: bool = True
+
 class DependencyCreateInput(BaseModel):
     dependent_id: str
     dependency_id: str
@@ -354,22 +401,54 @@ class ObjectPatch(BaseModel):
 
 
 def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | None = None) -> FastAPI:
-    """Create local-only Workbench host. Runtime, drivers and OT commands remain stopped."""
+    """Create the DEV175 local-only Workbench host. Drivers and OT commands remain stopped."""
     app = FastAPI(title=title, version="1.0.0.dev196")
     root = data_dir or os.environ.get("AVIC_DATA_DIR") or os.path.join(os.path.expanduser("~"), ".avic", "data")
-    app.state.core = CoreApplication(root)
+    license_public_key = os.environ.get("AVIC_LICENSE_PUBLIC_KEY")
+    license_file = os.environ.get("AVIC_LICENSE_FILE")
+    license_required = os.environ.get("AVIC_LICENSE_REQUIRED", "").strip().lower() in {"1", "true", "yes", "on"}
+    if bool(license_public_key) != bool(license_file):
+        raise RuntimeError("Для включения лицензирования задайте одновременно AVIC_LICENSE_PUBLIC_KEY и AVIC_LICENSE_FILE")
+    if license_required and not license_public_key:
+        raise RuntimeError("Коммерческий режим требует AVIC_LICENSE_PUBLIC_KEY и AVIC_LICENSE_FILE; режим без лицензии запрещён")
+    license_service = None
+    if license_public_key and license_file:
+        license_service = InstallationLicenseService(root, LicenseManager(license_public_key))
+    app.state.core = CoreApplication(
+        root, license_service=license_service,
+        license_file=license_file if license_service is not None else None,
+    )
     app.state.project_station = ProjectStationService(app.state.core)
     app.state.device_import = DeviceImportService(app.state.core)
+    app.state.protocol_point_import = ProtocolDeviceImportService(app.state.core)
     app.state.engineering_tree = EngineeringTreeService(app.state.core)
     app.state.graphics = GraphicsService(app.state.core)
-    app.state.driver_manager = DriverManagerService(app.state.core)
+    app.state.driver_manager = app.state.core.driver_manager
     app.state.fbd = FBDService(app.state.core)
-    app.state.fbd_execution = FBDExecutionService(app.state.core)
+    app.state.fbd_execution = app.state.core.fbd_execution
+    app.state.process_shutdown_callback = None
     app.state.fbd_studio = FBDStudioService(app.state.core)
     app.state.engineering_workflow = EngineeringWorkflowService(app.state.core)
     app.state.web_pages = WebPagesService(app.state.core)
+    app.state.engineering_drafts = EngineeringDraftStore(app.state.core.paths.databases / "engineering_drafts.sqlite3")
     app.state.command_manager = CommandManagerService(app.state.core, app.state.core.paths.databases / "commands.sqlite3")
     app.state.discovery_history = DiscoveryHistory(app.state.core.paths.databases / "discovery_history.sqlite3")
+    app.state.station_transfer_tokens = {}
+    # Staging tokens are process-local; clean abandoned work from a previous process.
+    for transfer_dir in ("station-transfer-inbox", "station-transfer-staging"):
+        stale_dir = app.state.core.paths.backups / transfer_dir
+        if stale_dir.exists():
+            shutil.rmtree(stale_dir, ignore_errors=True)
+        stale_dir.mkdir(parents=True, exist_ok=True)
+
+    @app.on_event("shutdown")
+    def close_core_on_asgi_shutdown() -> None:
+        try:
+            app.state.core.close()
+        except Exception:
+            # Do not hide the shutdown failure: retain a full diagnostic in the
+            # host log. The API-triggered path refuses process exit before this.
+            logging.getLogger("avic_core.ui").exception("AVIC Core graceful shutdown failed")
 
     def require_local_operator(request: Request) -> None:
         # DEV25 mutations are intentionally restricted to loopback until session/RBAC
@@ -378,14 +457,56 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
         if host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
             raise HTTPException(status_code=403, detail="Изменение доступно только локальному оператору Workbench")
         origin = request.headers.get("origin")
-        if origin and not any(origin.startswith(prefix) for prefix in ("http://127.0.0.1", "http://localhost", "http://[::1]")):
-            raise HTTPException(status_code=403, detail="Недопустимый Origin")
+        if origin:
+            parsed_origin = urlsplit(origin)
+            if (parsed_origin.scheme not in {"http", "https"}
+                    or parsed_origin.hostname not in {"127.0.0.1", "localhost", "::1"}
+                    or parsed_origin.username is not None or parsed_origin.password is not None
+                    or parsed_origin.path not in {"", "/"} or parsed_origin.query or parsed_origin.fragment):
+                raise HTTPException(status_code=403, detail="Недопустимый Origin")
+
+    @app.get("/api/core/shutdown-preview")
+    def core_shutdown_preview(request: Request) -> dict:
+        require_local_operator(request)
+        try:
+            return app.state.core.shutdown_preview()
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"Не удалось проверить состояние Core: {exc}") from exc
+
+    @app.post("/api/core/shutdown")
+    def core_shutdown(payload: CoreShutdownInput, request: Request) -> dict:
+        require_local_operator(request)
+        try:
+            app.state.core.close()
+        except Exception as exc:
+            raise HTTPException(status_code=409, detail=f"Безопасная остановка отменена: {exc}") from exc
+        callback = getattr(app.state, "process_shutdown_callback", None)
+        if callable(callback):
+            try:
+                callback()
+                return {"status": "SHUTTING_DOWN", "core_state": "STOPPED",
+                        "message": "Службы Core остановлены; Workbench завершает работу."}
+            except Exception as exc:
+                return {"status": "CORE_STOPPED_WORKBENCH_OPEN", "core_state": "STOPPED",
+                        "message": f"Core остановлен, но сервер Workbench не смог завершить процесс: {exc}"}
+        return {"status": "CORE_STOPPED_WORKBENCH_OPEN", "core_state": "STOPPED",
+                "message": "Службы Core остановлены. Этот способ запуска не предоставляет управление завершением HTTP-процесса; закройте Workbench отдельно."}
+
+    def expire_station_transfer_tokens() -> None:
+        now = monotonic()
+        for token, item in list(app.state.station_transfer_tokens.items()):
+            if now - item.get("created_at", now) > 900:
+                app.state.station_transfer_tokens.pop(token, None)
+                item["package_path"].unlink(missing_ok=True)
+                if item.get("stage_path") is not None:
+                    shutil.rmtree(item["stage_path"], ignore_errors=True)
 
     def render_workspace(filename: str, active: str) -> str:
         html = (_UI_DIR / filename).read_text(encoding="utf-8")
         nav_items = [
             ("/?page=dashboard", "⌂", "Главная", "home"),
             ("/?page=projects", "▣", "Проекты", "projects"),
+            ("/station-transfer", "⇄", "Перенос и клонирование станции", "transfer"),
             ("/?page=network", "⌘", "Сети", "network"),
             ("/?page=devices", "▥", "Устройства и Discovery", "devices"),
             ("/?page=points", "⌗", "Точки", "points"),
@@ -404,7 +525,9 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
             for href, icon, label, key in nav_items
         )
         tree_toggle = '<button class="rail-btn avic-global-rail-link" id="avicSharedTreeToggle" type="button" title="Общее инженерное дерево" aria-label="Общее инженерное дерево" aria-expanded="false">☷</button>'
-        shared_rail = f'<nav class="avic-global-rail avic-shared-rail" aria-label="Общая навигация AVIC">{tree_toggle}{rail_links}</nav>'
+        core_stop_button = '<button class="rail-btn avic-global-rail-link" id="avicCoreStop" type="button" title="Остановить AVIC Core" aria-label="Остановить AVIC Core">■</button>'
+        exit_button = '<button class="rail-btn avic-global-rail-link" id="avicApplicationExit" type="button" title="Выход из Workbench" aria-label="Выход из Workbench">⏻</button>'
+        shared_rail = f'<nav class="avic-global-rail avic-shared-rail" aria-label="Общая навигация AVIC">{tree_toggle}{rail_links}{core_stop_button}{exit_button}</nav>'
         shared_tree = """<aside id="avic-shared-tree" aria-label="Общее инженерное дерево" hidden>
           <header><strong>Инженерное дерево</strong><button type="button" id="avicSharedTreeRefresh" title="Обновить">↻</button><button type="button" id="avicSharedTreeClose" title="Закрыть">×</button></header>
           <input id="avicSharedTreeSearch" type="search" placeholder="Поиск проектов, устройств и точек">
@@ -500,6 +623,10 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
           color:#526779;font:19px/1 "Segoe UI",Arial,sans-serif;cursor:pointer}
         .avic-global-rail .rail-btn:hover,.avic-global-rail-link:hover{background:#f0f5f6;color:#203b50}
         .avic-global-rail .rail-btn.active,.avic-global-rail-link.active{background:#eaf1f8;color:#145d83;box-shadow:inset 3px 0 #2563b8}
+        #avicCoreStop{margin-top:auto;border:1px solid #ead2d2;color:#a34848}
+        #avicCoreStop:hover{background:#fff2f1;color:#a52f2f;border-color:#e5baba}
+        #avicApplicationExit{border:1px solid #e4e9ed;color:#71808b}
+        #avicApplicationExit:hover{background:#f0f5f6;color:#344e61;border-color:#d5e0e6}
         .avic-workspace-logic,.avic-workspace-pages{margin-left:54px!important;width:calc(100% - 54px)!important}
         .avic-workspace-logic .layout{height:calc(100vh - 105px)!important}
         .avic-workspace-home .app{margin-left:54px!important;width:calc(100% - 54px)!important}
@@ -528,7 +655,24 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                 body_tag = body_tag[:-1] + f' class="{workspace_class}">'
             insertion = shared_rail + shared_tree
             html = html[:body_match.start()] + body_tag + insertion + html[body_match.end():]
+        if active in {"graphics", "logic", "repository"}:
+            html = html.replace("</head>",
+                '<script src="/avic-static/save-manager.js" defer></script></head>', 1)
+        html = html.replace("</head>",
+            '<script src="/avic-static/application-lifecycle.js" defer></script></head>', 1)
         return html
+
+    @app.get("/avic-static/save-manager.js", include_in_schema=False)
+    def engineering_save_manager_script() -> Response:
+        source = (_UI_DIR / "save-manager.js").read_text(encoding="utf-8")
+        return Response(content=source, media_type="application/javascript",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    @app.get("/avic-static/application-lifecycle.js", include_in_schema=False)
+    def application_lifecycle_script() -> Response:
+        source = (_UI_DIR / "application-lifecycle.js").read_text(encoding="utf-8")
+        return Response(content=source, media_type="application/javascript",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def index() -> str:
@@ -646,7 +790,16 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
             style += f"color:{block.get('color', '#243746')};background:{block.get('background', 'transparent')};text-align:{block.get('align', 'left')};font-size:{int(block.get('font_size', 16))}px;padding:8px;"
             content = ""
             if kind == "heading": content = f"<h2>{html_escape.escape(str(block.get('text') or block.get('label') or 'Заголовок'))}</h2>"
-            elif kind in {"text", "card", "button"}: content = html_escape.escape(str(block.get("text") or block.get("label") or block.get("title") or "Текст"))
+            elif kind in {"text", "card"}: content = html_escape.escape(str(block.get("text") or block.get("label") or block.get("title") or "Текст"))
+            elif kind == "button":
+                button_text = html_escape.escape(str(block.get("text") or block.get("label") or block.get("title") or "Открыть"))
+                href = str(block.get("href") or "")
+                if href:
+                    # href has already passed WebPagesService URL validation; escape again at the HTML boundary.
+                    safe_href = html_escape.escape(href, quote=True)
+                    content = f'<a href="{safe_href}" rel="noopener noreferrer" style="display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:8px 14px;border:1px solid #8da7bd;border-radius:6px;background:#eef4fa;color:#245a9b;text-decoration:none">{button_text}</a>'
+                else:
+                    content = button_text
             elif kind == "image":
                 src = str(block.get("src") or "")
                 content = f'<img src="{html_escape.escape(src, quote=True)}" alt="{html_escape.escape(str(block.get("alt") or ""), quote=True)}" style="width:100%;height:100%;object-fit:contain">'
@@ -995,6 +1148,54 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
         try: return app.state.fbd.evaluate_graphic_bindings(document_id)
         except Exception as exc: raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.get("/api/stations/{station_id}/engineering-drafts")
+    def list_engineering_drafts(station_id: str, request: Request) -> dict:
+        require_local_operator(request)
+        try:
+            return {"drafts": app.state.engineering_drafts.list_station(station_id)}
+        except DraftError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/engineering-drafts/{editor}/{station_id}/{resource_id}")
+    def get_engineering_draft(editor: str, station_id: str, resource_id: str, request: Request) -> dict:
+        require_local_operator(request)
+        try:
+            return app.state.engineering_drafts.get(editor, station_id, resource_id)
+        except DraftNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except DraftError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.put("/api/engineering-drafts/{editor}/{station_id}/{resource_id}")
+    def save_engineering_draft(editor: str, station_id: str, resource_id: str,
+                               payload: EngineeringDraftInput, request: Request) -> dict:
+        require_local_operator(request)
+        try:
+            return app.state.engineering_drafts.save(
+                editor, station_id, resource_id, content=payload.content,
+                base_revision=payload.base_revision,
+                expected_draft_revision=payload.expected_draft_revision,
+            )
+        except DraftConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except DraftError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/engineering-drafts/{editor}/{station_id}/{resource_id}")
+    def delete_engineering_draft(editor: str, station_id: str, resource_id: str,
+                                 expected_draft_revision: int, request: Request) -> dict:
+        require_local_operator(request)
+        try:
+            deleted = app.state.engineering_drafts.delete(
+                editor, station_id, resource_id,
+                expected_draft_revision=expected_draft_revision,
+            )
+            return {"deleted": deleted}
+        except DraftConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except DraftError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.get("/api/graphics/{document_id}")
     def get_graphic(document_id: str) -> dict:
         try: return app.state.graphics.get(document_id)
@@ -1039,6 +1240,58 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
         try: return app.state.driver_manager.get_instance(instance_id)
         except EntityNotFound as exc: raise HTTPException(status_code=404, detail="Экземпляр драйвера не найден") from exc
         except ValueError as exc: raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.put("/api/driver-instances/{instance_id}/config")
+    def update_driver_instance_config(instance_id: str, payload: dict, request: Request) -> dict:
+        require_local_operator(request)
+        config = payload.get("config")
+        expected_version = payload.get("expected_version")
+        if not isinstance(config, dict) or not isinstance(expected_version, int):
+            raise HTTPException(status_code=400, detail="Требуются config и expected_version")
+        try:
+            return app.state.driver_manager.update_config(
+                instance_id, config, expected_version=expected_version)
+        except EntityNotFound as exc:
+            raise HTTPException(status_code=404, detail="Экземпляр драйвера не найден") from exc
+        except ConcurrencyConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/driver-instances/{instance_id}/start")
+    def start_driver_instance(instance_id: str, payload: DriverStartInput, request: Request) -> dict:
+        require_local_operator(request)
+        try:
+            return app.state.driver_manager.start_instance(
+                instance_id, poll_interval_seconds=payload.poll_interval_seconds)
+        except EntityNotFound as exc:
+            raise HTTPException(status_code=404, detail="Экземпляр драйвера не найден") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/driver-instances/{instance_id}/stop")
+    def stop_driver_instance(instance_id: str, payload: DriverStopInput, request: Request) -> dict:
+        require_local_operator(request)
+        try:
+            return app.state.driver_manager.stop_instance(
+                instance_id, timeout=payload.timeout_seconds)
+        except EntityNotFound as exc:
+            raise HTTPException(status_code=404, detail="Экземпляр драйвера не найден") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (RuntimeError, TimeoutError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/driver-instances/{instance_id}/diagnostics")
+    def driver_instance_diagnostics(instance_id: str) -> dict:
+        try:
+            return app.state.driver_manager.diagnostics(instance_id)
+        except EntityNotFound as exc:
+            raise HTTPException(status_code=404, detail="Экземпляр драйвера не найден") from exc
 
     @app.get("/api/stations/{station_id}/engineering-workflow")
     def engineering_workflow(station_id: str) -> dict:
@@ -1379,85 +1632,53 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
         """Unified navigator: Project → Station → Physical Network → Protocol → Device → Point."""
         return app.state.engineering_tree.build(include_archived=include_archived)
 
+    @app.get("/api/licensing/status")
+    def licensing_status() -> dict:
+        """Safe license status for the local engineering UI; never exposes key or file paths."""
+        from avic_core.licensing import summarize_point_usage
+        core = app.state.core
+        service = core.installation_license_service
+        records = core.repository.list_records(entity_type="Point")
+        if service is None or core.license_file is None:
+            usage = summarize_point_usage(records, point_limit=None)
+            return {
+                "configured": False, "valid": None, "reason": "LICENSE_NOT_CONFIGURED",
+                "customer": None, "license_id": None, "host_id": None,
+                "point_limit": None, "licensed_active_points": usage["licensed_active_points"],
+                "remaining_points": None, "features": [],
+            }
+        state = service.inspect(core.license_file)
+        status = state.status
+        usage = summarize_point_usage(records, point_limit=status.point_limit if status.valid else 0)
+        return {
+            "configured": True, "valid": bool(status.valid), "reason": status.reason,
+            "customer": status.customer, "license_id": status.license_id,
+            "host_id": state.host_id, "point_limit": status.point_limit,
+            "licensed_active_points": usage["licensed_active_points"],
+            "remaining_points": usage["remaining_points"],
+            "features": list(status.features),
+        }
+
     @app.get("/api/licensing/point-usage")
     def licensing_point_usage() -> dict:
-        """Project/installation point counters; no license activation is implied."""
+        """Project/installation point counters, including signed license capacity when configured."""
         from avic_core.licensing import summarize_point_usage
-        records = app.state.core.repository.list_records(entity_type="Point")
-        return summarize_point_usage(records, point_limit=None)
+        core = app.state.core
+        records = core.repository.list_records(entity_type="Point")
+        limit = None
+        if core.installation_license_service is not None and core.license_file is not None:
+            status = core.installation_license_service.inspect(core.license_file).status
+            limit = status.point_limit if status.valid else 0
+        return summarize_point_usage(records, point_limit=limit)
 
     @app.post("/api/engineering/devices/{device_id}/read-values")
     def read_device_point_values(device_id: str, request: Request) -> dict:
-        """Explicit, bounded, read-only BACnet Present_Value refresh for one imported device."""
+        """BACnet polling is Rust Station Runtime-only; Python field I/O is disabled."""
         require_local_operator(request)
-        try:
-            device_row = app.state.core.repository.get_record(device_id)
-            if device_row["entity_type"] != "Device":
-                raise ValueError("Объект не является устройством")
-            device = device_row["payload"]
-            if str(device.get("protocol", "")).lower() != "bacnet/ip":
-                raise ValueError("Для этого устройства пока нет подключённого циклического драйвера чтения")
-            driver_row = app.state.core.repository.get_record(device.get("driver_instance_id", ""))
-            cfg = driver_row.get("payload", {}).get("configuration", {})
-            interface_id = cfg.get("interface_id")
-            if not interface_id:
-                raise ValueError("Для устройства не сохранён сетевой интерфейс. Повторно импортируйте его из Discovery")
-            adapter = get_interface(interface_id)
-            address = str(device.get("address", ""))
-            if ipaddress.ip_address(address) not in ipaddress.ip_network(adapter["subnet_cidr"], strict=False):
-                raise ValueError("Адрес устройства вне подсети выбранного интерфейса")
-            native = str(device.get("native_identity", ""))
-            try:
-                device_instance = int(native.split(":device:", 1)[1].split("@", 1)[0])
-            except (IndexError, ValueError):
-                raise ValueError("Не удалось определить BACnet Device Instance")
-            points = [r for r in app.state.core.repository.list_records(entity_type="Point")
-                      if r.get("payload", {}).get("device_id") == device_id]
-            if len(points) > 40:
-                raise ValueError("Опрос ограничен 40 точками за один запуск. Разбейте устройство на группы")
-            config = BacnetIpNetworkConfig(str(device.get("network_id") or "workbench-lan"),
-                adapter["name"], adapter["ipv4"], adapter["subnet_cidr"], udp_port=int(cfg.get("udp_port", 47808)))
-            results = []
-            with BacnetIpClient(config, DiscoveryPolicy(request_timeout_seconds=1.5, max_requests_per_second=2.0)) as client:
-                for row in points:
-                    payload = row.get("payload", {})
-                    native_point = str(payload.get("native_identity", ""))
-                    try:
-                        prefix, object_type, instance = native_point.split(":")[-3:]
-                        if prefix != "object":
-                            raise ValueError("unsupported native identity")
-                        obj_type, obj_instance = int(object_type), int(instance)
-                        value = client.read_property((address, int(cfg.get("udp_port", 47808))), device_instance,
-                            obj_type, obj_instance, 85, timeout_seconds=1.5)
-                        try:
-                            unit_code = client.read_property((address, int(cfg.get("udp_port", 47808))), device_instance,
-                                obj_type, obj_instance, 117, timeout_seconds=1.0)
-                            unit = {62: "°C", 64: "°F", 98: "%"}.get(unit_code, payload.get("unit", ""))
-                        except Exception:
-                            unit = payload.get("unit", "")
-                        point, version = app.state.core.repository.get(row["entity_id"], Point)
-                        point.unit = unit or point.unit
-                        point.update_value(value, PointQuality.GOOD)
-                        app.state.core.repository.save(point, expected_version=version)
-                        results.append({"point_id": point.id, "value": value, "unit": point.unit, "quality": "GOOD"})
-                    except Exception as exc:
-                        try:
-                            point, version = app.state.core.repository.get(row["entity_id"], Point)
-                            point.quality = PointQuality.BAD_COMMUNICATION
-                            point.timestamp = point.timestamp
-                            app.state.core.repository.save(point, expected_version=version)
-                        except Exception:
-                            pass
-                        results.append({"point_id": row["entity_id"], "quality": "COMM_LOST", "error": str(exc)})
-            app.state.core.audit.append(actor_id="local-engineer", action="device.point_values.read",
-                resource_type="device", resource_id=device_id,
-                details={"read_only": True, "points_read": sum(1 for x in results if x.get("quality") == "GOOD"),
-                         "points_failed": sum(1 for x in results if x.get("quality") != "GOOD")})
-            return {"device_id": device_id, "mode": "read_only", "write_enabled": False, "results": results}
-        except EntityNotFound as exc:
-            raise HTTPException(status_code=404, detail="Устройство или драйвер не найдены") from exc
-        except (ValueError, OSError, TimeoutError) as exc:
-            raise HTTPException(status_code=400, detail=f"Опрос значений не выполнен: {exc}") from exc
+        raise HTTPException(
+            status_code=503,
+            detail="BACnet/IP polling is disabled in Python. Use Rust Host Control and Rust Station Runtime.",
+        )
 
     @app.post("/api/projects", status_code=201)
     def create_project(payload: ProjectInput, request: Request) -> dict:
@@ -1631,39 +1852,12 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
 
     @app.post("/api/network/bacnet/discover")
     def bacnet_discover(payload: BacnetDiscoveryInput, request: Request) -> dict:
-        """Explicitly requested BACnet/IP Who-Is; read-only and never runs at startup."""
+        """BACnet discovery is Rust/C-only; this Python protocol path is disabled."""
         require_local_operator(request)
-        if payload.low_limit is not None and payload.high_limit is not None and payload.low_limit > payload.high_limit:
-            raise HTTPException(status_code=400, detail="low_limit не может быть больше high_limit")
-        try:
-            adapter = get_interface(payload.interface_id)
-            config = BacnetIpNetworkConfig(payload.network_id, adapter["name"],
-                adapter["ipv4"], adapter["subnet_cidr"], udp_port=payload.udp_port)
-            policy = DiscoveryPolicy(request_timeout_seconds=payload.timeout_seconds)
-            with BacnetIpClient(config, policy) as client:
-                found = client.discover(payload.timeout_seconds, payload.low_limit, payload.high_limit)
-                diagnostics = dict(getattr(client, "last_discovery_diagnostics", {}))
-            diagnostics["interface_ipv4"] = adapter["ipv4"]
-            diagnostics["subnet_cidr"] = adapter["subnet_cidr"]
-            diagnostics["interface_mac"] = adapter.get("mac")
-            resolver = DeviceIdentityResolver()
-            devices = []
-            for x in found:
-                identity = resolver.resolve(protocol="bacnet/ip", vendor_id=x.vendor_id)
-                devices.append({"device_instance": x.device_instance, "ip_address": x.source[0],
-                    "udp_port": x.source[1], "max_apdu": x.max_apdu, "segmentation": x.segmentation,
-                    "vendor_id": x.vendor_id, "manufacturer": identity.manufacturer,
-                    "manufacturer_source": identity.manufacturer_source,
-                    "identity_confidence": identity.confidence.value,
-                    "model_name": None, "model_status": "not_read"})
-            session = app.state.discovery_history.record_completed(network_id=payload.network_id,
-                protocol="BACnet/IP", devices=devices, diagnostics=diagnostics)
-            return {"protocol": "BACnet/IP", "mode": "read_only", "write_enabled": False,
-                "interface": adapter, "count": len(found), "diagnostics": diagnostics, "devices": devices,
-                "session": {"session_id": session["session_id"], "state": session["state"],
-                            "created_at": session["created_at"]}}
-        except (ValueError, OSError, TimeoutError) as exc:
-            raise HTTPException(status_code=400, detail=f"BACnet Discovery не выполнен: {exc}") from exc
+        raise HTTPException(
+            status_code=503,
+            detail="BACnet/IP discovery is disabled in Python. Rust C Worker integration is required.",
+        )
 
     @app.get("/api/network/discovery-sessions")
     def discovery_sessions(limit: int = 100) -> dict:
@@ -1681,53 +1875,12 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
 
     @app.post("/api/network/bacnet/inspect")
     def bacnet_inspect(payload: BacnetInspectInput, request: Request) -> dict:
-        """Explicit read-only BACnet device/object inspection; no field writes."""
+        """BACnet object inspection is Rust/C-only; Python protocol I/O is disabled."""
         require_local_operator(request)
-        try:
-            adapter = get_interface(payload.interface_id)
-            if payload.address != payload.address.strip():
-                raise ValueError("invalid device address")
-            config = BacnetIpNetworkConfig(payload.network_id, adapter["name"],
-                adapter["ipv4"], adapter["subnet_cidr"], udp_port=payload.udp_port)
-            target_address = ipaddress.ip_address(payload.address)
-            if target_address.version != 4:
-                raise ValueError("BACnet/IP endpoint должен быть IPv4")
-            # Explicit unicast inspection may reach a routed subnet through the host
-            # routing table. Broadcast discovery remains limited to the selected LAN.
-            routed_target = target_address not in ipaddress.ip_network(adapter["subnet_cidr"], strict=False)
-            policy = DiscoveryPolicy(request_timeout_seconds=payload.timeout_seconds,
-                                     max_requests_per_second=2.0)
-            with BacnetIpClient(config, policy) as client:
-                inspector = BacnetDeviceInspector(client)
-                result = inspector.inspect((payload.address, payload.udp_port),
-                    payload.device_instance, max_objects=payload.max_objects)
-            ident = result.device_identity
-            resolver = DeviceIdentityResolver()
-            resolved = resolver.resolve(protocol="bacnet/ip", vendor_id=ident.get("vendor_id"),
-                vendor_name=ident.get("vendor_name"), model_name=ident.get("model_name"),
-                device_type="BACnet Device", firmware_revision=ident.get("firmware_revision"),
-                mac_address=adapter.get("mac"))
-            return {"protocol": "BACnet/IP", "mode": "read_only", "write_enabled": False,
-                "address": payload.address, "network_id": payload.network_id,
-                "address_scope": "routed_unicast" if routed_target else "local_subnet",
-                "routing_note": "Используется таблица маршрутизации компьютера; доступность зависит от маршрутизатора/BBMD и настроек BACnet/IP." if routed_target else "Устройство находится в локальной подсети выбранного интерфейса.",
-                "device_identity": {"device_instance": payload.device_instance,
-                    "vendor_id": ident.get("vendor_id"),
-                    "identity_sources": {"manufacturer": resolved.manufacturer_source, "model": resolved.model_source,
-                        "firmware_revision": "BACnet Device.Firmware_Revision" if ident.get("firmware_revision") else ""},
-                    "manufacturer": resolved.manufacturer, "model": resolved.model,
-                    "device_type": resolved.device_type, "firmware_revision": resolved.firmware_revision,
-                    "manufacturer_source": resolved.manufacturer_source,
-                    "model_source": resolved.model_source, "confidence": resolved.confidence.value,
-                    "property_errors": ident.get("property_errors", {})},
-                "objects": list(result.objects),
-                "point_snapshots": [{"object_type": x.object_identifier.type_name,
-                    "instance": x.object_identifier.instance, "native_identity": x.native_identity,
-                    "quality": x.quality, "properties": {k: {"value": v.value, "error": v.error}
-                        for k, v in x.properties.items()}} for x in result.point_snapshots],
-                "warnings": list(result.warnings), "object_count": len(result.objects)}
-        except (ValueError, OSError, TimeoutError) as exc:
-            raise HTTPException(status_code=400, detail=f"BACnet Object Discovery не выполнен: {exc}") from exc
+        raise HTTPException(
+            status_code=503,
+            detail="BACnet/IP inspection is disabled in Python. Use the Rust BACnet C Worker.",
+        )
 
     @app.post("/api/stations/{station_id}/devices/import-preview")
     def preview_discovered_device_import(station_id: str, payload: dict, request: Request) -> dict:
@@ -1746,57 +1899,44 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
 
     @app.post("/api/projects/stations/devices/import")
     def import_discovered_device(payload: DeviceImportInput, request: Request) -> dict:
-        """Re-inspect a BACnet device and import the device plus explicitly selected objects."""
+        """BACnet re-inspection/import must be supplied by the Rust discovery path."""
         require_local_operator(request)
+        raise HTTPException(
+            status_code=503,
+            detail="BACnet re-inspection is disabled in Python until Rust discovery integration is available.",
+        )
+
+    @app.post("/api/stations/{station_id}/protocol-devices/import-preview")
+    def preview_protocol_device_import(station_id: str, payload: dict, request: Request) -> dict:
+        """Preview normalized discovery data for any implemented protocol; performs no field I/O."""
+        require_local_operator(request)
+        inspection = payload.get("inspection")
+        if not isinstance(inspection, dict):
+            raise HTTPException(status_code=400, detail="inspection должен быть объектом")
         try:
-            network_record = None
-            try:
-                candidate = app.state.core.repository.get_record(payload.network_id)
-                if candidate["entity_type"] == "PhysicalNetwork":
-                    network_record = candidate
-            except (EntityNotFound, ValueError):
-                network_record = None
-            if network_record is not None:
-                if network_record["payload"].get("station_id") != payload.station_id:
-                    raise ValueError("Физическая сеть не принадлежит целевой станции")
-                network_payload = network_record["payload"]
-                if network_payload.get("addressing_mode", "auto") == "auto":
-                    if network_payload.get("interface_id") != payload.interface_id:
-                        raise ValueError("Выбранный интерфейс не совпадает с интерфейсом физической сети")
-            adapter = get_interface(payload.interface_id)
-            if network_record is not None and network_payload.get("addressing_mode") == "manual":
-                if network_payload.get("subnet_cidr") != adapter["subnet_cidr"] or network_payload.get("station_ipv4") != adapter["ipv4"]:
-                    raise ValueError("Проектная сеть ещё не привязана: IP и подсеть текущего компьютера должны совпасть с планом")
-            target_address = ipaddress.ip_address(payload.address)
-            if target_address.version != 4:
-                raise ValueError("BACnet/IP endpoint должен быть IPv4")
-            # A manually addressed device may be routed. Direct unicast uses the
-            # OS routing table; broadcast discovery itself remains local-subnet only.
-            config = BacnetIpNetworkConfig(payload.network_id, adapter["name"], adapter["ipv4"], adapter["subnet_cidr"], udp_port=payload.udp_port)
-            policy = DiscoveryPolicy(request_timeout_seconds=payload.timeout_seconds, max_requests_per_second=2.0)
-            with BacnetIpClient(config, policy) as client:
-                result = BacnetDeviceInspector(client).inspect((payload.address, 47808), payload.device_instance,
-                    max_objects=payload.max_objects)
-            ident = result.device_identity
-            resolved = DeviceIdentityResolver().resolve(protocol="bacnet/ip", vendor_id=ident.get("vendor_id"),
-                vendor_name=ident.get("vendor_name"), model_name=ident.get("model_name"),
-                device_type="BACnet Device", firmware_revision=ident.get("firmware_revision"))
-            inspection = {"address": payload.address, "network_id": payload.network_id,
-                "device_identity": {"device_instance": payload.device_instance, "vendor_id": ident.get("vendor_id"),
-                    "manufacturer": resolved.manufacturer, "model": resolved.model,
-                    "firmware_revision": resolved.firmware_revision,
-                    "identity_sources": {"manufacturer": resolved.manufacturer_source, "model": resolved.model_source,
-                        "firmware_revision": "BACnet Device.Firmware_Revision" if ident.get("firmware_revision") else ""}},
-                "objects": [{"type_name": x["type_name"], "instance": x["instance"],
-                    "object_name": x["object_name"], "native_identity": x["native_identity"]}
-                    for x in result.objects if int(x["object_type"]) in {0, 1, 2, 3, 4, 5, 17}]}
-            return app.state.device_import.import_bacnet(payload.station_id, inspection,
-                payload.selected_native_ids, payload.import_all, payload.engineering_description,
-                payload.interface_id, payload.udp_port)
+            return app.state.protocol_point_import.preview(
+                station_id, str(payload.get("driver_instance_id") or ""), inspection,
+                payload.get("selected_native_ids"), bool(payload.get("import_all", False)))
         except EntityNotFound as exc:
-            raise HTTPException(status_code=404, detail="Станция не найдена") from exc
-        except (ValueError, OSError, TimeoutError) as exc:
-            raise HTTPException(status_code=400, detail=f"Импорт устройства не выполнен: {exc}") from exc
+            raise HTTPException(status_code=404, detail="Станция или драйвер не найдены") from exc
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/stations/{station_id}/protocol-devices/import")
+    def import_protocol_device(station_id: str, payload: dict, request: Request) -> dict:
+        """Transactionally import selected normalized device points; never writes to field devices."""
+        require_local_operator(request)
+        inspection = payload.get("inspection")
+        if not isinstance(inspection, dict):
+            raise HTTPException(status_code=400, detail="inspection должен быть объектом")
+        try:
+            return app.state.protocol_point_import.import_points(
+                station_id, str(payload.get("driver_instance_id") or ""), inspection,
+                payload.get("selected_native_ids"), bool(payload.get("import_all", False)))
+        except EntityNotFound as exc:
+            raise HTTPException(status_code=404, detail="Станция или драйвер не найдены") from exc
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/stations/{station_id}/device-tree")
     def station_device_tree(station_id: str) -> dict:
@@ -2133,6 +2273,33 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
             return {k:getattr(event,k) for k in event.__dataclass_fields__}
         except ValueError as exc: raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.get("/api/stations/{station_id}/history/points")
+    def history_configured_points(station_id: str) -> dict:
+        try:
+            app.state.core.repository.get_record(station_id)
+            return {"station_id": station_id,
+                    "point_ids": app.state.core.history.configured_points(station_id)}
+        except EntityNotFound as exc:
+            raise HTTPException(status_code=404, detail="Станция не найдена") from exc
+
+    @app.put("/api/stations/{station_id}/history/points/{point_id}")
+    def history_configure_point(station_id: str, point_id: str,
+                                payload: HistoryPointConfigInput, request: Request) -> dict:
+        require_local_operator(request)
+        try:
+            result = app.state.core.history.configure_point(
+                station_id, point_id, enabled=payload.enabled)
+            app.state.core.audit.append(
+                actor_id="local-engineer",
+                action="history.point_enabled" if payload.enabled else "history.point_disabled",
+                resource_type="point", resource_id=point_id,
+                details={"station_id": station_id, "enabled": payload.enabled})
+            return result
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     @app.post("/api/history/samples", status_code=201)
     def history_append(payload: HistoryCreateInput, request: Request) -> dict:
         require_local_operator(request)
@@ -2238,6 +2405,171 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
     @app.get("/api/stations/{station_id}/devices/{device_id}/time-sync-permission")
     def time_device_permission_get(station_id: str, device_id: str) -> dict: return app.state.core.time_management.device_sync_permission(station_id,device_id)
 
+    @app.get("/station-transfer", response_class=HTMLResponse, include_in_schema=False)
+    def station_transfer_workspace() -> str:
+        return render_workspace("station-transfer.html", "transfer")
+
+    @app.get("/api/station-transfer/catalog")
+    def station_transfer_catalog(request: Request) -> dict:
+        require_local_operator(request)
+        records = app.state.core.repository.list_records()
+        projects = [row for row in records if row.get("entity_type") == "Project"]
+        stations = [row for row in records if row.get("entity_type") == "Station"]
+        result = []
+        for project in sorted(projects, key=lambda row: row.get("name", "").casefold()):
+            result.append({"id": project["entity_id"], "name": project["name"],
+                "archived": bool(project.get("payload", {}).get("archived", False)),
+                "stations": [{"id": row["entity_id"], "name": row["name"]}
+                    for row in sorted(stations, key=lambda item: item.get("name", "").casefold())
+                    if row.get("payload", {}).get("project_id") == project["entity_id"]]})
+        return {"projects": result, "core_version": "1.0.0.dev196"}
+
+    @app.post("/api/station-transfer/export")
+    def station_transfer_export(payload: StationTransferExportInput, request: Request) -> Response:
+        require_local_operator(request)
+        core = app.state.core
+        try:
+            station_record = core.repository.get_record(payload.station_id)
+            if station_record.get("entity_type") != "Station":
+                raise StationTransferError("Выбранный объект не является станцией")
+            try:
+                runtime = core.runtime.get(payload.station_id)
+            except KeyError:
+                runtime = None
+            if runtime is not None and runtime.state.value != "STOPPED":
+                raise StationTransferError("Перед экспортом остановите Station Runtime")
+            if any(x.get("state") != "STOPPED" or x.get("enabled")
+                   for x in core.driver_manager.list_instances(payload.station_id)):
+                raise StationTransferError("Перед экспортом остановите все драйверы станции")
+            export_dir = Path(tempfile.mkdtemp(prefix="avic-station-export-"))
+            try:
+                package_path = export_dir / "station.avicstation"
+                core.station_transfer.export_station(
+                    core, payload.station_id, package_path, source_core_version="1.0.0.dev196")
+                content = package_path.read_bytes()
+            finally:
+                shutil.rmtree(export_dir, ignore_errors=True)
+            return Response(content=content, media_type="application/vnd.avic.station+zip",
+                headers={"Content-Disposition": "attachment; filename=avic-station.avicstation",
+                         "Cache-Control": "no-store"})
+        except StationTransferError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except EntityNotFound as exc:
+            raise HTTPException(status_code=404, detail="Станция не найдена") from exc
+
+    @app.post("/api/station-transfer/inspect")
+    async def station_transfer_inspect(request: Request) -> dict:
+        require_local_operator(request)
+        length = request.headers.get("content-length")
+        if length and (not length.isdigit() or int(length) > app.state.core.station_transfer.MAX_PACKAGE_BYTES):
+            raise HTTPException(status_code=413, detail="Размер пакета превышает допустимый предел")
+        expire_station_transfer_tokens()
+        if len(app.state.station_transfer_tokens) >= 16:
+            raise HTTPException(status_code=429, detail="Слишком много незавершённых операций переноса; завершите или перезапустите Workbench")
+        inbox = app.state.core.paths.backups / "station-transfer-inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        token = uuid4().hex
+        package_path = inbox / (token + ".avicstation")
+        total = 0
+        try:
+            with package_path.open("xb") as stream:
+                async for chunk in request.stream():
+                    total += len(chunk)
+                    if total > app.state.core.station_transfer.MAX_PACKAGE_BYTES:
+                        raise HTTPException(status_code=413, detail="Размер пакета превышает допустимый предел")
+                    stream.write(chunk)
+            if total == 0:
+                raise HTTPException(status_code=400, detail="Пустой пакет станции")
+            preview = app.state.core.station_transfer.inspect_package(
+                package_path, target_core_version="1.0.0.dev196")
+        except HTTPException:
+            package_path.unlink(missing_ok=True)
+            raise
+        except StationTransferError as exc:
+            package_path.unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            package_path.unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail="Не удалось прочитать пакет станции") from exc
+        if not preview.compatible:
+            package_path.unlink(missing_ok=True)
+        else:
+            app.state.station_transfer_tokens[token] = {
+                "package_path": package_path, "package_id": preview.package_id,
+                "stage_path": None, "created_at": monotonic()}
+        warnings = list(preview.warnings) + [
+            "Пакет не имеет цифровой подписи издателя. Его происхождение не подтверждено; проверьте источник файла."]
+        return {
+            "upload_token": token if preview.compatible else None, "package_id": preview.package_id,
+            "station_id": preview.station_id, "station_name": preview.station_name,
+            "source_project_id": preview.source_project_id,
+            "source_core_version": preview.source_core_version,
+            "target_core_version": "1.0.0.dev196",
+            "entity_count": preview.entity_count,
+            "auxiliary_record_count": preview.auxiliary_record_count,
+            "compatible": preview.compatible, "warnings": warnings,
+            "trust_status": "UNSIGNED_UNVERIFIED",
+            "requires_unsigned_acknowledgement": True,
+            "activation": "NOT_ACTIVATED"}
+
+    @app.post("/api/station-transfer/stage")
+    def station_transfer_stage(payload: StationTransferStageInput, request: Request) -> dict:
+        require_local_operator(request)
+        expire_station_transfer_tokens()
+        item = app.state.station_transfer_tokens.get(payload.upload_token)
+        if not item or item.get("package_id") != payload.package_id:
+            raise HTTPException(status_code=404, detail="Загрузка пакета не найдена или устарела")
+        if not payload.acknowledge_unsigned:
+            raise HTTPException(status_code=400, detail="Требуется явное подтверждение, что пакет не подписан издателем")
+        if item.get("stage_path") is not None:
+            raise HTTPException(status_code=409, detail="Этот пакет уже подготовлен к импорту")
+        try:
+            stage_path = app.state.core.station_transfer.stage_import(
+                item["package_path"], app.state.core.paths.backups / "station-transfer-staging",
+                expected_package_id=payload.package_id, target_core_version="1.0.0.dev196")
+            item["stage_path"] = stage_path
+            return {"stage_token": payload.upload_token, "package_id": payload.package_id,
+                    "state": "STAGED_NOT_ACTIVATED", "activation": "NOT_ACTIVATED"}
+        except StationTransferError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/station-transfer/commit")
+    def station_transfer_commit(payload: StationTransferCommitInput, request: Request) -> dict:
+        require_local_operator(request)
+        expire_station_transfer_tokens()
+        item = app.state.station_transfer_tokens.get(payload.stage_token)
+        if not item or item.get("package_id") != payload.package_id or item.get("stage_path") is None:
+            raise HTTPException(status_code=404, detail="Подготовленный пакет не найден или устарел")
+        expected = "CLONE" if payload.mode == "clone" else "IMPORT"
+        if payload.confirmation != expected:
+            raise HTTPException(status_code=400, detail="Для подтверждения введите " + expected)
+        if payload.mode == "clone" and not payload.clone_station_name:
+            raise HTTPException(status_code=400, detail="Для клона требуется новое имя станции")
+        try:
+            target = app.state.core.repository.get_record(payload.target_project_id)
+            if target.get("entity_type") != "Project" or target.get("payload", {}).get("archived", False):
+                raise StationTransferError("Выберите действующий целевой проект")
+            if payload.mode == "clone":
+                duplicate = [row for row in app.state.core.repository.list_records(entity_type="Station")
+                    if row.get("payload", {}).get("project_id") == payload.target_project_id
+                    and row.get("name", "").casefold() == payload.clone_station_name.strip().casefold()]
+                if duplicate:
+                    raise StationTransferError("В целевом проекте уже есть станция с таким именем")
+            result = app.state.core.station_transfer.commit_import(
+                app.state.core, item["stage_path"], expected_package_id=payload.package_id,
+                target_project_id=payload.target_project_id, actor="local-engineer",
+                clone=payload.mode == "clone", clone_station_name=payload.clone_station_name)
+            package_path, stage_path = item["package_path"], item["stage_path"]
+            app.state.station_transfer_tokens.pop(payload.stage_token, None)
+            package_path.unlink(missing_ok=True)
+            shutil.rmtree(stage_path, ignore_errors=True)
+            return {**result, "activation": "NOT_ACTIVATED",
+                "message": "Импорт завершён. Станция остановлена; выполните привязку площадки и пусконаладку вручную."}
+        except StationTransferError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except EntityNotFound as exc:
+            raise HTTPException(status_code=404, detail="Целевой проект не найден") from exc
+
     @app.get("/api/platform/status")
     def platform_status() -> dict:
         records = app.state.core.repository.list_records()
@@ -2280,7 +2612,13 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
                 "persistent_layout_preferences": "browser-local",
                 "project_station_persistence": True,
                 "project_station_api": True,
-                "bacnet_ip_discovery": "explicit-read-only-manual-trigger",
+                "bacnet_ip_discovery": "disabled-python-rust-c-worker-required",
+                "driver_manager": True,
+                "driver_lifecycle": "create-start-stop-diagnostics",
+                "bacnet_ip_polling": "disabled-python-rust-station-runtime-required",
+                "physical_point_to_fbd_binding": True,
+                "fbd_exposed_points": True,
+                "field_writes_enabled": False,
                 "discovery_history": "persistent-session-journal",
                 "point_import_preview": "non-mutating-preview-before-import",
                 "modbus_tcp_read": "explicit-read-only",

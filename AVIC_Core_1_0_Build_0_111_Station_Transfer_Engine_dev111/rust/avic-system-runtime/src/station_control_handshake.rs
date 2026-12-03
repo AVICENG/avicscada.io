@@ -10,7 +10,8 @@
 //! Only then is one authenticated AVCS control request accepted.
 
 use crate::control_protocol::{
-    write_control_stream_frame, ControlEnvelope, CONTROL_STREAM_LENGTH_PREFIX_BYTES,
+    read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
+    CONTROL_STREAM_LENGTH_PREFIX_BYTES,
 };
 use crate::session_auth::{SessionContext, SessionReplayGuard};
 use crate::session_handshake::{
@@ -107,17 +108,15 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
         ));
     }
 
-    let (runtime_handshake, challenge) = RuntimeHandshake::accept_hello(
-        hello,
-        &credential.expected_context,
-        credential.take_secret(),
-    )
-    .map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Supervisor authentication failed",
-        )
-    })?;
+    let expected_context = credential.expected_context.clone();
+    let secret = credential.take_secret();
+    let (runtime_handshake, challenge) =
+        RuntimeHandshake::accept_hello(hello, &expected_context, secret).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Supervisor authentication failed",
+            )
+        })?;
     write_handshake_frame(
         stream,
         &challenge.encode().map_err(|_| {
@@ -130,10 +129,9 @@ pub fn serve_authenticated_control_stream<S: Read + Write>(
 
     let finish_frame = read_handshake_frame(stream)?
         .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Supervisor Finish"))?;
-    let finish = HandshakeFinish::decode(&finish_frame)
-        .map_err(|_| {
-            io::Error::new(io::ErrorKind::PermissionDenied, "invalid Supervisor Finish")
-        })?;
+    let finish = HandshakeFinish::decode(&finish_frame).map_err(|_| {
+        io::Error::new(io::ErrorKind::PermissionDenied, "invalid Supervisor Finish")
+    })?;
 
     let (confirm, session_key) = {
         let mut guard = replay_guard.lock().map_err(|_| {

@@ -20,6 +20,7 @@
 #include "bacnet/bacdef.h"
 #include "bacnet/iam.h"
 #include "value_codec.h"
+#include "telemetry_publisher.h"
 #include "bacnet/rp.h"
 #include "bacnet/apdu.h"
 #include "bacnet/basic/binding/address.h"
@@ -56,6 +57,7 @@ typedef struct {
     char driver_instance_id[129], worker_id[37];
     uint64_t generation, incoming_sequence, outgoing_sequence;
     int initialized, supervisor_handshake, configured, started, stopping;
+    avic_bacnet_telemetry_publisher *telemetry;
     char host[64];
     unsigned port, local_port, device_instance, timeout_ms;
 } worker_t;
@@ -242,7 +244,8 @@ static int object_has_only_keys(json_t *object,
 
 static int valid_bacnet_ip_config_keys(json_t *payload) {
     static const char *const allowed[] = {
-        "protocol", "host", "port", "local_port", "device_instance", "timeout_ms"
+        "protocol", "host", "port", "local_port", "device_instance", "timeout_ms",
+        "data_plane", "point_bindings"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
@@ -524,12 +527,24 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
             return error_payload("UNSUPPORTED_OR_MALFORMED_APPLICATION_DATA",
                 "ReadProperty ACK did not contain exactly one supported BACnet application value");
         }
-        json_t *v=json_pack("{s:i,s:i,s:i,s:i,s:i,s:i,s:o}",
+        int delivery = avic_bacnet_telemetry_publish_read(
+            w->telemetry, (uint32_t)obj, (uint32_t)inst, (uint32_t)prop,
+            (uint32_t)array_index, decoded, 0u);
+        if (delivery < 0) {
+            json_decref(decoded);
+            *kind = "read_error";
+            if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
+            read_invoke_id = 0;
+            return error_payload("TELEMETRY_INGRESS_REJECTED",
+                "BACnet value decoded but trusted Station Runtime did not admit the telemetry batch");
+        }
+        json_t *v=json_pack("{s:i,s:i,s:i,s:i,s:i,s:i,s:o,s:s}",
             "device_instance",(int)w->device_instance,"object_type",(int)obj,
             "object_instance",(int)inst,"property_id",(int)prop,
             "array_index",(json_int_t)array_index,
             "application_data_length",(int)read_data_length,
-            "typed_value",decoded);
+            "typed_value",decoded,
+            "telemetry_delivery", delivery == 1 ? "ingress_admitted" : (delivery == 2 ? "disabled" : "unmapped"));
         *kind="read_result";
         if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
         read_invoke_id=0;return v;
@@ -600,8 +615,19 @@ static int process(worker_t *w,json_t *r) {
                 if (!parse_ipv4(host,(unsigned)port,&endpoint)) {
                     out=error_payload("INVALID_CONFIGURATION","BACnet/IP host must be a valid IPv4 address");
                 } else {
-                    strcpy(w->host,host);w->port=(unsigned)port;w->local_port=(unsigned)local_port;w->device_instance=(unsigned)dev;w->timeout_ms=(unsigned)to;w->configured=1;
-                    out_kind="configured";out=json_pack("{s:b,s:s}","configured",1,"protocol","bacnet-ip");
+                    avic_bacnet_telemetry_publisher_destroy(w->telemetry);
+                    w->telemetry = NULL;
+                    int telemetry_configured = avic_bacnet_telemetry_publisher_configure(
+                        &w->telemetry, p, w->worker_id, w->generation);
+                    if (telemetry_configured < 0) {
+                        out=error_payload("INVALID_DATA_PLANE_CONFIGURATION",
+                            "Data Plane descriptor and point_bindings must be complete, unique and valid");
+                    } else {
+                        strcpy(w->host,host);w->port=(unsigned)port;w->local_port=(unsigned)local_port;w->device_instance=(unsigned)dev;w->timeout_ms=(unsigned)to;w->configured=1;
+                        out_kind="configured";out=json_pack("{s:b,s:s,s:b}",
+                            "configured",1,"protocol","bacnet-ip",
+                            "telemetry_enabled",telemetry_configured == 1);
+                    }
                 }
             }
         }
