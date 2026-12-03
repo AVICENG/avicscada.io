@@ -174,6 +174,11 @@ def main() -> int:
             raise RuntimeError("KNX Worker exited before Supervisor closed stdin after STOP ACK")
         process.stdin.close()
         code = process.wait(timeout=5)
+        trailing_stdout = process.stdout.read()
+        if trailing_stdout:
+            raise RuntimeError(
+                f"KNX Worker emitted IPC data after STOP v1 acknowledgement: {trailing_stdout!r}"
+            )
         if code != 0:
             raise RuntimeError(f"KNX Worker exited with {code}: {process.stderr.read().decode(errors='replace')}")
         verify_scope_fencing(executable)
