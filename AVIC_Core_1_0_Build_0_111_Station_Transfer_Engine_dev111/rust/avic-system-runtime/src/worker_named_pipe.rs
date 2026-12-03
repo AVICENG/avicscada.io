@@ -752,7 +752,7 @@ impl WorkerNamedPipeEndpointManager {
                                 "Station Runtime process identity no longer matches the OS process",
                             ))
                         } else {
-                            self.reconcile_active(&worker_id, &binding)
+                            self.reconcile_active(&worker_id, &binding, now_monotonic_ms)
                         }
                     }
                     None => {
@@ -815,6 +815,7 @@ impl WorkerNamedPipeEndpointManager {
         &mut self,
         worker_id: &str,
         binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
     ) -> io::Result<WorkerNamedPipeReconcileOutcome> {
         if !matches!(
             self.arm_states.get(worker_id),
@@ -845,7 +846,7 @@ impl WorkerNamedPipeEndpointManager {
         if !crate::process_host::verify_process_identity(binding.process_identity()).unwrap_or(false) {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Worker process identity is not live"));
         }
-        self.reconcile_active(worker_id, binding)
+        self.reconcile_active(worker_id, binding, now_monotonic_ms)
     }
 
     /// Disarm closes the pipe instance immediately but preserves the previous
@@ -886,6 +887,7 @@ impl WorkerNamedPipeEndpointManager {
         &mut self,
         worker_id: &str,
         binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
     ) -> io::Result<WorkerNamedPipeReconcileOutcome> {
         let registration = self.registrations.get(worker_id).ok_or_else(|| {
             io::Error::new(
@@ -914,8 +916,8 @@ impl WorkerNamedPipeEndpointManager {
         }
         let previous_state = state.clone();
         let arm_result = match state {
-            EndpointArmState::Disarmed { last_binding: None } => state.arm(binding),
-            _ => state.rearm_for_new_session(binding),
+            EndpointArmState::Disarmed { last_binding: None } => state.arm(binding, now_monotonic_ms),
+            _ => state.rearm_for_new_session(binding, now_monotonic_ms),
         };
         arm_result.map_err(|error| {
             io::Error::new(io::ErrorKind::PermissionDenied, format!("endpoint arm rejected: {error:?}"))
