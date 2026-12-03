@@ -2634,6 +2634,10 @@ mod provisioning_fault_injection_tests {
         fn worker_ready(&self, _session_id: &str, _identity: ProcessIdentity) -> Result<(), &'static str> { Err("runtime binding mock not configured") }
         fn activate_binding(&self, _session_id: &str) -> Result<TrustedWorkerIngressBinding, &'static str> { Err("runtime binding mock not configured") }
         fn revoke_binding(&self, _session_id: &str) -> Result<(), &'static str> { Err("runtime binding mock not configured") }
+        fn monotonic_now_ms(&self) -> Result<u64, &'static str> { Ok(1_000) }
+        fn confirm_process_reaped(&self, _session_id: &str, _identity: ProcessIdentity) -> Result<(), &'static str> {
+            Err("runtime binding mock not configured")
+        }
         fn revoke_worker_binding(&self, _worker_id: &str) -> Result<(), &'static str> {
             Ok(())
         }
