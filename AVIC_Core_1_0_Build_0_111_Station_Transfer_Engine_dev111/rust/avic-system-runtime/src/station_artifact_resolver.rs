@@ -1482,7 +1482,7 @@ mod tests {
             "bacnet-ip",
             json!([
                 {"object_type": 2, "object_instance": 1001, "property_id": 85, "point_id": "p1"},
-                {"object_type": 2, "object_instance": 1001, "property_id": 85, "array_index": 4294967295, "point_id": "p2"}
+                {"object_type": 2, "object_instance": 1001, "property_id": 85, "array_index": 4294967295u32, "point_id": "p2"}
             ]),
         );
         assert_eq!(
