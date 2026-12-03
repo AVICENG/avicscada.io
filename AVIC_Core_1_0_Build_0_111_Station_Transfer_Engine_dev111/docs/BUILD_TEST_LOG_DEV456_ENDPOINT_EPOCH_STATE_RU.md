@@ -47,7 +47,7 @@ Transport checks остаются платформенными:
 - Host Control перед Start/Stop Driver Instance вызывает Runtime revoke и endpoint disarm.
 - Host Control Runtime на non-heartbeat watchdog lifecycle events вызывает тот же fence; ошибка fencing переводит Host в fail-closed shutdown.
 - Fence пытается выполнить оба действия даже при ошибке Runtime revoke: endpoint disarm всё равно выполняется.
-- DataPlaneEndpointManager получил fail-closed контракт `arm/disarm/revoke/rearm_for_new_session`. Default methods возвращают ошибку до появления реального adapter implementation.
+- Host `DataPlaneEndpointManager` contract теперь предусматривает `create_and_arm_endpoint(prepared, runtime_generation, binding, now)` только после `activate_binding()`, а также `disarm` и точный `revoke`. Платформенные менеджеры имеют собственные `arm/rearm_for_new_session` методы; конкретный Host adapter, который связывает их с этим trait, пока отсутствует.
 
 ## Fault-injection coverage added / retained
 
@@ -60,7 +60,7 @@ Transport checks остаются платформенными:
 ## Оставшиеся разрывы — НЕ ACCEPTED
 
 1. Нет подтверждённого exact-HEAD Linux/Windows build/test run для этих изменений.
-2. Concrete production adapter, связывающий `DataPlaneEndpointManager` с UDS/Named Pipe managers, ещё не реализован; trait default methods fail closed.
+2. Concrete production adapter, связывающий Host `create_and_arm_endpoint/disarm/revoke` с UDS/Named Pipe managers, ещё не реализован.
 3. `StartDriverInstance` всё ещё использует синхронный обычный `supervisor.start`; staged `start_deferred → READY → Prepare/Activate Binding → arm endpoint → configure/start` не завершён.
 4. Host Control не должен объявлять Worker telemetry-ready, пока staged activation не активирует новый epoch и endpoint.
 5. Serial lease / stop-reap / quarantine acceptance остаются отдельными gates.
@@ -72,4 +72,4 @@ Transport checks остаются платформенными:
 - TESTED: **не подтверждено**. В этой сессии локальный cargo test не запускался. GitHub Actions для проверяемого PR HEAD пока не вернули workflow runs/status.
 - ACCEPTED: **нет**. PR остаётся Draft; production readiness и готовность драйверов не повышались.
 
-Следующий шаг: concrete Host endpoint-manager adapter + staged StartDriverInstance activation barrier. До него endpoint lifecycle contract реализован на уровне API/transport managers, но production startup-to-arm chain остаётся незавершённой.
+Следующий шаг: concrete Host endpoint-manager adapter + staged StartDriverInstance activation barrier. Host уже имеет Supervisor staged API и Runtime prepare/READY/activate owner commands, но production startup-to-arm chain пока не соединена.
