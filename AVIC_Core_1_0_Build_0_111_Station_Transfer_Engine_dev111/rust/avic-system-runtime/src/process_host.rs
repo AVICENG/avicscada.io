@@ -1249,7 +1249,7 @@ mod tests {
         use std::os::windows::io::AsRawHandle;
 
         let executable =
-            Path::new(r"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+            Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
         let path = std::env::temp_dir().join(format!(
             "avic-serial-handle-{}-{}.tmp",
             std::process::id(),
