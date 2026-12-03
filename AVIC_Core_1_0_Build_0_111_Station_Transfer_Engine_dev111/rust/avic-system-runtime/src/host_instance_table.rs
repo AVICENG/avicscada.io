@@ -759,6 +759,56 @@ mod tests {
     }
 
     #[test]
+    fn durable_activation_without_data_plane_provisioning_is_rejected_before_ledger_commit() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "avic-host-generation-gate-{}-{nonce}.log",
+            std::process::id()
+        ));
+        let descriptor = descriptor(19, "127.0.0.1");
+        let digest = descriptor_digest(&descriptor).unwrap();
+        let key = LedgerInstanceKey {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "instance-a".into(),
+        };
+
+        let mut ledger = HostGenerationLedger::open(&path).unwrap();
+        assert!(ledger.register(key.clone(), 19, digest).unwrap());
+        let mut table = HostInstanceTable::new();
+        table.insert_prepared(prepared(19), digest).unwrap();
+
+        assert_eq!(
+            table.transition_durable(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                HostInstanceState::Active,
+                &mut ledger,
+            ),
+            Err(Box::new(InstanceTableError::InvalidStateTransition)
+                as Box<dyn std::error::Error + Send + Sync>)
+        );
+        assert_eq!(
+            table
+                .get("install-a", "project-a", "station-a", "instance-a")
+                .unwrap()
+                .state,
+            HostInstanceState::Prepared
+        );
+        assert_eq!(ledger.state(&key), Some(LedgerInstanceState::Prepared));
+        drop(ledger);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn durable_lifecycle_commits_before_table_transition_and_preserves_tombstone() {
         use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -784,6 +834,31 @@ mod tests {
             assert!(ledger.register(key.clone(), 12, digest).unwrap());
             let mut table = HostInstanceTable::new();
             table.insert_prepared(prepared(12), digest).unwrap();
+            let worker_id = "worker-12";
+            table
+                .attach_data_plane_provisioning(
+                    "install-a",
+                    "project-a",
+                    "station-a",
+                    "instance-a",
+                    serde_json::json!({
+                        "endpoint": "/run/avic/station/worker-12.sock",
+                        "expected_server_pid": std::process::id(),
+                        "expected_server_uid": unsafe { libc::geteuid() },
+                        "expected_server_gid": unsafe { libc::getegid() },
+                        "connect_timeout_ms": 1000,
+                        "io_timeout_ms": 2000,
+                        "worker_id": worker_id,
+                        "generation": 12,
+                    }),
+                    serde_json::json!([{
+                        "unit_id": 1,
+                        "function": 3,
+                        "address": 100,
+                        "point_id": "ahu.supply_temp"
+                    }]),
+                )
+                .unwrap();
 
             table
                 .transition_durable(
