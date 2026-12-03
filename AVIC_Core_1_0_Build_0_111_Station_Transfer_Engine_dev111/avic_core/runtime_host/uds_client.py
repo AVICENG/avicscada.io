@@ -98,6 +98,46 @@ class UnixHostControlClient:
             raise HostControlProtocolError("stop_worker result must be an object")
         return result
 
+    def register_driver_instance(self, descriptor: dict[str, Any]) -> dict[str, Any]:
+        """Register a scoped instance against the Host's immutable trusted profile.
+
+        The descriptor contains identity, generation and protocol config only;
+        executable paths, arguments and process policy are never caller inputs.
+        """
+        _validate_driver_instance_descriptor(descriptor)
+        result = self._request(
+            "register_driver_instance", {"descriptor": descriptor}, version=2
+        )
+        if not isinstance(result, dict):
+            raise HostControlProtocolError("register_driver_instance result must be an object")
+        return result
+
+    def start_driver_instance(
+        self,
+        *,
+        installation_id: str,
+        project_id: str,
+        station_id: str,
+        driver_instance_id: str,
+    ) -> dict[str, Any]:
+        """Request Host-owned start for an already registered instance.
+
+        The Host may reject the operation until verified lifecycle admission is
+        enabled; this client never falls back to launching a local process.
+        """
+        scope = {
+            "installation_id": installation_id,
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_instance_id": driver_instance_id,
+        }
+        for key, value in scope.items():
+            _validate_identifier(value, key)
+        result = self._request("start_driver_instance", scope, version=2)
+        if not isinstance(result, dict):
+            raise HostControlProtocolError("start_driver_instance result must be an object")
+        return result
+
     def _request(self, operation: str, payload: dict[str, Any], *, version: int = 1) -> Any:
         if sys.platform != "linux" or not hasattr(socket, "AF_UNIX"):
             raise NotImplementedError("This Host Control transport is available only on Linux")
@@ -135,6 +175,43 @@ class UnixHostControlClient:
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raise HostControlProtocolError("response is not valid UTF-8 JSON") from error
         return _validate_response(response, request_id, version)
+
+
+def _validate_identifier(value: Any, label: str) -> None:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > 128
+        or any(ord(char) < 33 or ord(char) > 126 for char in value)
+    ):
+        raise ValueError(f"{label} must be 1..128 printable ASCII characters")
+
+
+def _validate_driver_instance_descriptor(descriptor: Any) -> None:
+    required = {
+        "profile_id", "installation_id", "project_id", "station_id",
+        "driver_instance_id", "generation", "config_schema_version", "config",
+    }
+    if not isinstance(descriptor, dict) or set(descriptor) != required:
+        raise ValueError("descriptor must contain exactly the Host DriverInstance fields")
+    for key in (
+        "profile_id", "installation_id", "project_id", "station_id", "driver_instance_id",
+    ):
+        _validate_identifier(descriptor[key], key)
+    generation = descriptor["generation"]
+    schema_version = descriptor["config_schema_version"]
+    if type(generation) is not int or not 1 <= generation <= 0xFFFFFFFFFFFFFFFF:
+        raise ValueError("generation must be a positive unsigned 64-bit integer")
+    if type(schema_version) is not int or not 1 <= schema_version <= 0xFFFFFFFF:
+        raise ValueError("config_schema_version must be a positive unsigned 32-bit integer")
+    if not isinstance(descriptor["config"], dict):
+        raise ValueError("config must be an object")
+    try:
+        encoded = json.dumps(descriptor["config"], ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError) as error:
+        raise ValueError("config must contain finite JSON values only") from error
+    if len(encoded) > 256 * 1024:
+        raise ValueError("config exceeds the Host DriverInstance limit")
 
 
 def _validate_worker_id(worker_id: str) -> None:
