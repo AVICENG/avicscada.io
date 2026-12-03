@@ -140,6 +140,27 @@ pub struct HostControlProvisioningDeps {
     pub runtime_client: Box<dyn StationRuntimeControlClient>,
 }
 
+impl HostControlProvisioningDeps {
+    /// Build production provisioning dependencies with the service-pinned
+    /// filesystem trust store. The TrustStoreConfig is created by the Host
+    /// startup path and is never accepted from an IPC request.
+    pub fn with_filesystem_manifest_trust(
+        trust_store: crate::station_artifact_resolver::TrustStoreConfig,
+        admission_authority: Box<dyn DriverAdmissionAuthority>,
+        endpoint_manager: Box<dyn DataPlaneEndpointManager>,
+        runtime_client: Box<dyn StationRuntimeControlClient>,
+    ) -> Result<Self, crate::station_artifact_resolver::ArtifactResolveError> {
+        let manifest_resolver = crate::station_artifact_resolver::FsStationArtifactManifestResolver::new(trust_store)?;
+        Ok(Self {
+            manifest_resolver: Box::new(manifest_resolver),
+            admission_authority,
+            endpoint_manager,
+            runtime_client,
+        })
+    }
+}
+
+
 /// Revoke the Station session first, then close the OS endpoint. This ordering
 /// fences already queued batches before any process stop/restart is requested.
 pub(crate) fn fence_worker_data_plane(
