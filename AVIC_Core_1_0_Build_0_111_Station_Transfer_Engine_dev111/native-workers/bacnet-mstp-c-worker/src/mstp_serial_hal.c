@@ -48,7 +48,7 @@ static int parse_rts(const char *mode, int *value)
 static int supported_baud(int baud)
 {
     switch (baud) {
-    case 9600: case 19200: case 38400: case 57600: case 115200:
+    case 9600: case 19200: case 38400: case 57600: case 76800: case 115200:
         return 1;
     default:
         return 0;
