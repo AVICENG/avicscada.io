@@ -145,6 +145,7 @@ pub enum WorkerIngressError {
     InvalidSourceId,
     DuplicateWorker(String),
     UnknownWorker(String),
+    WorkerActive(String),
     WorkerLimitReached,
     InvalidPointId,
     EmptyBatch,
@@ -304,6 +305,20 @@ impl WorkerIngressHub {
                 stats: WorkerLaneStats::default(),
             },
         );
+        Ok(())
+    }
+
+    /// Remove an inactive lane and release every queued byte/item from the
+    /// global budget. Active binding checks belong to the Station owner and
+    /// must be performed before calling this method.
+    pub fn unregister_worker(&mut self, worker_id: &str) -> Result<(), WorkerIngressError> {
+        let lane = self
+            .lanes
+            .remove(worker_id)
+            .ok_or_else(|| WorkerIngressError::UnknownWorker(worker_id.to_owned()))?;
+        self.total_items = self.total_items.saturating_sub(lane.queue.len());
+        self.total_bytes = self.total_bytes.saturating_sub(lane.stats.queued_bytes);
+        self.round_robin.retain(|scheduled| scheduled != worker_id);
         Ok(())
     }
 
@@ -738,6 +753,35 @@ mod tests {
             .unwrap();
         bindings.worker_ready("session-7", &identity).unwrap();
         bindings.activate("session-7", 100).unwrap();
+    }
+
+    #[test]
+    fn unregister_releases_lane_queue_and_round_robin_budget() {
+        let mut hub = WorkerIngressHub::new(limits()).unwrap();
+        hub.register_worker_with_point_allowlist(
+            approval("worker-a"),
+            "source-a",
+            vec!["point-a".to_owned()],
+        )
+        .unwrap();
+        hub.enqueue("worker-a", "point-a", point("source-a", 1, 1))
+            .unwrap();
+        let before = hub.stats();
+        assert_eq!(before.queued_items, 1);
+        assert!(before.queued_bytes > 0);
+        assert_eq!(before.registered_workers, 1);
+        assert_eq!(before.active_lanes, 1);
+
+        hub.unregister_worker("worker-a").unwrap();
+        let after = hub.stats();
+        assert_eq!(after.queued_items, 0);
+        assert_eq!(after.queued_bytes, 0);
+        assert_eq!(after.registered_workers, 0);
+        assert_eq!(after.active_lanes, 0);
+        assert_eq!(
+            hub.unregister_worker("worker-a"),
+            Err(WorkerIngressError::UnknownWorker("worker-a".to_owned()))
+        );
     }
 
     #[test]
