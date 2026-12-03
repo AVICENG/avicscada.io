@@ -2910,27 +2910,21 @@ mod provisioning_fault_injection_tests {
         let mut supervisor = crate::WorkerSupervisor::new();
 
         // The fixture deliberately points at a non-existent executable. This
-        // proves Host enters the deferred API and fails closed before it can
-        // create a Runtime binding or endpoint; it is not a positive E2E test.
-        let start_request = HostControlRequest {
-            version: HOST_CONTROL_MUTATION_VERSION,
-            request_id: "staged-start-deferred".into(),
-            operation: HostControlOperation::StartDriverInstance {
-                installation_id: INSTALL.into(),
-                project_id: PROJECT.into(),
-                station_id: STATION.into(),
-                driver_instance_id: INSTANCE.into(),
-            },
-        };
-        let response: Value = serde_json::from_slice(&start_request.dispatch_with_provisioning(
+        // exercises the deferred Supervisor entry and proves the failed spawn
+        // leaves no Runtime binding or endpoint side effect.
+        let result = StagedStartDriverInstance::begin(
             &mut supervisor,
-            &WorkerRegistry::empty(),
             &mut table,
-            &mut ledger,
+            INSTALL.into(),
+            PROJECT.into(),
+            STATION.into(),
+            INSTANCE.into(),
+            "staged-start-deferred".into(),
+            HOST_CONTROL_MUTATION_VERSION,
             &dependencies,
-        )).unwrap();
-        assert_eq!(response["ok"], false);
-        assert_eq!(response["error"]["code"], "staged_start_dispatch_required");
+            &mut ledger,
+        );
+        assert!(matches!(result, Err("driver_instance_deferred_spawn_failed")));
         assert_eq!(supervisor.worker_count(), 0);
         assert_eq!(
             table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
