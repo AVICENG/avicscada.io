@@ -42,7 +42,9 @@ pub struct BindingDescriptor {
     pub driver_instance_id: String,
     pub artifact_id: String,
     pub capability_digest: [u8; 32],
+    /// Compiled Station/Worker Artifact generation; echoed by Data Plane frames.
     pub generation: u64,
+    /// Runtime process fence: exact WorkerGeneration::value() from Supervisor.
     pub epoch: u64,
     pub session_id: String,
     /// Monotonic control revision allocated by Supervisor.
