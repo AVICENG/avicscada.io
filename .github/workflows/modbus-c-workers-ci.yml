@@ -123,5 +123,8 @@ jobs:
       - name: Install stable Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Run Host provisioning rollback fault-injection unit tests
+        run: cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --lib provisioning_fault_injection_tests -- --nocapture
+
       - name: Verify Modbus TCP activation fails closed without Runtime Data Plane provisioning
         run: cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test modbus_tcp_data_plane_admission_gate -- --nocapture
