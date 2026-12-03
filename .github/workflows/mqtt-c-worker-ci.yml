@@ -14,6 +14,7 @@ on:
       - 'feature/c-native-workers-next-wave-dev353b'
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/worker-data-plane-v1/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/mqtt_c_worker_smoke.py'
       - '.github/workflows/mqtt-c-worker-ci.yml'
 
