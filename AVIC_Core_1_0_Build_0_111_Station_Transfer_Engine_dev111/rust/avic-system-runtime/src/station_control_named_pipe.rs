@@ -422,16 +422,34 @@ fn serve_authenticated_request(
         deadline,
     )?;
 
-    // Keep the connection alive until the client has consumed the single reply
-    // and closed its end. This prevents DisconnectNamedPipe from racing the
-    // client's read of a response that is already buffered by the pipe.
-    let mut trailing = [0u8; 1];
-    match read_pipe(pipe, shutdown_event, &mut trailing, deadline)? {
-        0 => Ok(()),
-        _ => Err(io::Error::new(
+    // Keep the server endpoint connected until the client closes its handle.
+    // This prevents a premature DisconnectNamedPipe while the reply is buffered.
+    // Client closure is only a transport-lifetime barrier: it is not proof that
+    // the client consumed the response or a protocol-level delivery ACK.
+    #[cfg(test)]
+    notify_authenticated_response_sent();
+
+    wait_for_client_disconnect(pipe, shutdown_event, deadline)
+}
+
+fn wait_for_client_disconnect(
+    pipe: HANDLE,
+    shutdown_event: HANDLE,
+    deadline: Instant,
+) -> io::Result<()> {
+    let mut trailing_byte = [0u8; 1];
+    match read_pipe(pipe, shutdown_event, &mut trailing_byte, deadline) {
+        Ok(0) => Ok(()),
+        Ok(1) => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "unexpected trailing bytes on single-request Station Control pipe",
         )),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected read length while awaiting Station Control client closure",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(error),
     }
 }
 
@@ -728,14 +746,17 @@ fn read_pipe(
     if error != ERROR_IO_PENDING {
         return Err(io::Error::from_raw_os_error(error as i32));
     }
-    wait_overlapped(
+    match wait_overlapped(
         pipe,
         &mut overlapped,
         event_handle,
         shutdown_event,
         Some(deadline),
-    )
-    .map(|count| count as usize)
+    ) {
+        Ok(count) => Ok(count as usize),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(0),
+        Err(error) => Err(error),
+    }
 }
 
 fn write_pipe(
@@ -808,6 +829,22 @@ pub(crate) fn current_process_sid() -> io::Result<String> {
     let result = token_user_sid_string(token);
     unsafe { CloseHandle(token) };
     result
+}
+
+#[cfg(test)]
+static AUTHENTICATED_RESPONSE_SENT_HOOK: std::sync::OnceLock<
+    Mutex<Option<mpsc::Sender<()>>>,
+> = std::sync::OnceLock::new();
+
+#[cfg(test)]
+fn notify_authenticated_response_sent() {
+    if let Some(hook) = AUTHENTICATED_RESPONSE_SENT_HOOK.get() {
+        if let Ok(mut sender) = hook.lock() {
+            if let Some(sender) = sender.take() {
+                let _ = sender.send(());
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -940,6 +977,11 @@ mod tests {
             StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
         let shutdown = Arc::new(AtomicBool::new(false));
         let replay_guard = Arc::new(Mutex::new(SessionReplayGuard::new(64).unwrap()));
+        let (response_sent_tx, response_sent_rx) = mpsc::channel();
+        *AUTHENTICATED_RESPONSE_SENT_HOOK
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap() = Some(response_sent_tx);
         let join = {
             let client = service.client();
             let stop = Arc::clone(&shutdown);
@@ -988,6 +1030,11 @@ mod tests {
         .encode_authenticated(&session_key)
         .unwrap();
         write_control_stream_frame(&mut pipe, &frame).unwrap();
+        response_sent_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("server did not finish writing the authenticated response");
+        // Delay the client read only after the server has flushed the response.
+        // The server must keep the pipe connected until this handle is closed.
         thread::sleep(Duration::from_millis(25));
         let reply = read_control_stream_frame(&mut pipe).unwrap().unwrap();
         let decoded = ControlEnvelope::decode_authenticated(&reply, &session_key, 0).unwrap();
