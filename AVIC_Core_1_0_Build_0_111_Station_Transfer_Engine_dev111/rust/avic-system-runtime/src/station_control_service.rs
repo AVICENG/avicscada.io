@@ -196,14 +196,13 @@ pub enum StationDataPlaneError {
     BindingRevokeFailed,
     Ingress(WorkerIngressError),
     Binding(ControlSyncError),
-    Binding(ControlSyncError),
 }
 
-#[derive(Debug, PartialEq, Eq)]
 fn map_owner_timeout(error: RecvTimeoutError) -> StationDataPlaneError {
     match error { RecvTimeoutError::Timeout => StationDataPlaneError::Timeout, RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped }
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum StationControlServiceError {
     InvalidFrame,
     QueueFull,
@@ -701,7 +700,7 @@ fn run_owner(
                     .map_err(StationDataPlaneError::Binding)
                     .and_then(|_| {
                         let worker_id = runtime.control_bindings_mut().snapshot(&session_id)
-                            .map(|snapshot| snapshot.descriptor.worker_id)
+                            .map(|snapshot| snapshot.descriptor.worker_id.clone())
                             .ok_or_else(|| StationDataPlaneError::Binding(ControlSyncError::UnknownSession(session_id.clone())))?;
                         runtime.active_worker_ingress_binding(&worker_id, clock.now_ms()).ok_or(StationDataPlaneError::NoActiveBinding)
                     });
