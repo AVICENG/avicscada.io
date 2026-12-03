@@ -824,7 +824,16 @@ impl WorkerNamedPipeEndpointManager {
         binding
             .validate_endpoint_activation(worker_id, artifact_generation, runtime_generation, now_monotonic_ms)
             .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, format!("endpoint activation rejected: {error:?}")))?;
-        self.arm(worker_id, binding, now_monotonic_ms)
+        let restart = matches!(
+            self.arm_states.get(worker_id),
+            Some(EndpointArmState::Revoked(_))
+                | Some(EndpointArmState::Disarmed { last_binding: Some(_) })
+        );
+        if restart {
+            self.rearm_for_new_session(worker_id, binding, now_monotonic_ms)
+        } else {
+            self.arm(worker_id, binding, now_monotonic_ms)
+        }
     }
 
     /// Restart path. A previous endpoint identity must be revoked/disarmed and
