@@ -62,7 +62,7 @@ jobs:
 
       - name: Configure Modbus workers (Linux)
         if: runner.os == 'Linux'
-        run: cmake -S native-workers/c-worker -B build/modbus-workers -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S native-workers/c-worker -B build/modbus-workers -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DAVIC_ENABLE_PYTHON_ACCEPTANCE_TESTS=ON
 
       - name: Build both dedicated Modbus executables (Linux)
         if: runner.os == 'Linux'
@@ -71,7 +71,7 @@ jobs:
       - name: Configure Modbus workers (Windows UCRT64)
         if: runner.os == 'Windows'
         shell: msys2 {0}
-        run: cmake -S native-workers/c-worker -B build/modbus-workers -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S native-workers/c-worker -B build/modbus-workers -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DAVIC_ENABLE_PYTHON_ACCEPTANCE_TESTS=ON
 
       - name: Build both dedicated Modbus executables (Windows UCRT64)
         if: runner.os == 'Windows'
@@ -84,6 +84,7 @@ jobs:
         run: |
           echo "AVIC_C_MODBUS_WORKER=$PWD/build/modbus-workers/avic-modbus-tcp-c-worker" >> "$GITHUB_ENV"
           echo "AVIC_C_MODBUS_RTU_WORKER=$PWD/build/modbus-workers/avic-modbus-rtu-c-worker" >> "$GITHUB_ENV"
+          echo "AVIC_MODBUS_TCP_C_WORKER_PATH=$PWD/build/modbus-workers/avic-modbus-tcp-c-worker" >> "$GITHUB_ENV"
 
       - name: Export exact TCP and RTU worker paths (Windows)
         if: runner.os == 'Windows'
@@ -92,6 +93,7 @@ jobs:
           $build = Join-Path $PWD "build/modbus-workers"
           "AVIC_C_MODBUS_WORKER=$(Join-Path $build 'avic-modbus-tcp-c-worker.exe')" >> $env:GITHUB_ENV
           "AVIC_C_MODBUS_RTU_WORKER=$(Join-Path $build 'avic-modbus-rtu-c-worker.exe')" >> $env:GITHUB_ENV
+          "AVIC_MODBUS_TCP_C_WORKER_PATH=$(Join-Path $build 'avic-modbus-tcp-c-worker.exe')" >> $env:GITHUB_ENV
           $msysBin = Join-Path $env:RUNNER_TEMP "msys64\\ucrt64\\bin"
           "$msysBin" >> $env:GITHUB_PATH
 
@@ -113,5 +115,11 @@ jobs:
       - name: Install AVIC Core test dependencies
         run: python -m pip install -e ".[dev]"
 
-      - name: Run dedicated Modbus TCP/RTU compiled-worker regression suite
-        run: python -m pytest -q tests/test_c_modbus_worker_dev223.py
+      - name: Run compiled Modbus TCP/RTU acceptance through CTest
+        run: ctest --test-dir build/modbus-workers -C Release --output-on-failure
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Modbus TCP C Worker through Rust Supervisor Host Control
+        run: cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test modbus_tcp_worker_supervisor -- --nocapture

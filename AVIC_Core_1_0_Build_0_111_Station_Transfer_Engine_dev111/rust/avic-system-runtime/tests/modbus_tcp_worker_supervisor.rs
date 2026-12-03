@@ -39,9 +39,9 @@ fn permissions(path: &Path, mode: u32) {
 }
 
 #[test]
-fn modbus_ip_register_start_stop_is_owned_by_rust_host_control() {
+fn modbus_tcp_register_start_stop_is_owned_by_rust_host_control() {
     let Some(executable) = std::env::var_os("AVIC_MODBUS_TCP_C_WORKER_PATH") else {
-        eprintln!("skipped: AVIC_MODBUS_C_WORKER_PATH is not set (Modbus CI sets it)");
+        eprintln!("skipped: AVIC_MODBUS_TCP_C_WORKER_PATH is not set (Modbus CI sets it)");
         return;
     };
     let executable = PathBuf::from(executable);
