@@ -87,6 +87,33 @@ avic_add_modbus_worker(avic-modbus-rtu-c-worker AVIC_MODBUS_RTU_ONLY)
 install(TARGETS avic-modbus-tcp-c-worker avic-modbus-rtu-c-worker
   RUNTIME DESTINATION bin)
 
+if(BUILD_TESTING)
+  add_executable(avic-modbus-telemetry-publisher-tests
+    tests/test_telemetry_publisher.c
+    src/telemetry_publisher.c)
+  target_include_directories(avic-modbus-telemetry-publisher-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1/transport)
+  if(WIN32)
+    target_link_libraries(avic-modbus-telemetry-publisher-tests PRIVATE
+      ${JANSSON_TARGET} avic_worker_named_pipe_client)
+    if(MSVC)
+      target_compile_options(avic-modbus-telemetry-publisher-tests PRIVATE /W4 /WX)
+    else()
+      target_compile_options(avic-modbus-telemetry-publisher-tests PRIVATE
+        -Wall -Wextra -Wpedantic -Werror)
+    endif()
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(avic-modbus-telemetry-publisher-tests PRIVATE
+      ${JANSSON_TARGET} avic_worker_uds_client)
+    target_compile_options(avic-modbus-telemetry-publisher-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME modbus-telemetry-publisher
+    COMMAND avic-modbus-telemetry-publisher-tests)
+endif()
+
 
 # Optional compiled-worker acceptance through the Rust Host lifecycle test.
 # Enabled only in release/acceptance CI; native C builds stay Python-free.
