@@ -47,19 +47,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake pkg-config libssl-dev uuid-dev
 
-      - name: Install Windows UCRT64 native dependencies
+      - name: Install Windows OpenSSL dependency
         if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-openssl
-            git
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install openssl:x64-windows
 
       - uses: actions/setup-python@v5
         with:
@@ -69,28 +61,31 @@ jobs:
         if: runner.os == 'Linux'
         run: cmake -S native-workers/mqtt-c-worker -B build/mqtt-c-worker -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 
-      - name: Configure MQTT C Worker (Windows UCRT64)
+      - name: Configure MQTT C Worker (Windows MSVC)
         if: runner.os == 'Windows'
-        shell: msys2 {0}
-        run: cmake -S native-workers/mqtt-c-worker -B build/mqtt-c-worker -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+        shell: pwsh
+        run: |
+          cmake -S native-workers/mqtt-c-worker -B build/mqtt-c-worker -A x64 -DBUILD_TESTING=ON -DOPENSSL_ROOT_DIR="$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows"
 
       - name: Build MQTT C Worker (Linux)
         if: runner.os == 'Linux'
         run: cmake --build build/mqtt-c-worker --parallel 2
 
-      - name: Build MQTT C Worker (Windows UCRT64)
+      - name: Build MQTT C Worker (Windows MSVC)
         if: runner.os == 'Windows'
-        shell: msys2 {0}
-        run: cmake --build build/mqtt-c-worker --parallel 2
+        shell: pwsh
+        run: cmake --build build/mqtt-c-worker --config Release --parallel 2
 
       - name: Run MQTT Worker CTest suite (Linux)
         if: runner.os == 'Linux'
         run: ctest --test-dir build/mqtt-c-worker --output-on-failure
 
-      - name: Run MQTT Worker CTest suite (Windows UCRT64)
+      - name: Run MQTT Worker CTest suite (Windows MSVC)
         if: runner.os == 'Windows'
-        shell: msys2 {0}
-        run: ctest --test-dir build/mqtt-c-worker --output-on-failure
+        shell: pwsh
+        env:
+          PATH: ${{ env.VCPKG_INSTALLATION_ROOT }}/installed/x64-windows/bin;${{ env.PATH }}
+        run: ctest --test-dir build/mqtt-c-worker -C Release --output-on-failure
 
   sanitizers:
     name: MQTT C Worker / ASan + UBSan
