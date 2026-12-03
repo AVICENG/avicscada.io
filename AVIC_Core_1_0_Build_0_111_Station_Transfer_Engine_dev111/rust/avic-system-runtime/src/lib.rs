@@ -4052,6 +4052,14 @@ mod tests {
         spec.initial_config = Some(serde_json::json!({"protocol":"bacnet-ip","placeholder":true}));
         supervisor.start_deferred(spec.clone()).unwrap();
 
+        // The pause barrier must already be present when start_deferred returns,
+        // before the authenticated READY frame can arrive from a fast Worker.
+        assert!(supervisor.workers["deferred-ready-barrier"].startup_paused_after_ready);
+        assert_eq!(
+            supervisor.workers["deferred-ready-barrier"].startup_phase,
+            StartupPhase::NeedInitialize
+        );
+
         let init_correlation = supervisor.workers["deferred-ready-barrier"]
             .startup_correlation_id.clone().unwrap();
         let ready = ready_test_frame(
