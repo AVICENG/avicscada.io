@@ -151,6 +151,17 @@ pub fn provision_driver_instance_transaction(
     {
         return Err("driver_instance_manifest_rejected");
     }
+
+    // The artifact resolver is trusted, but its result must agree with the
+    // immutable Worker identity selected by the Host registry.
+    let expected_protocol = match prepared.spec.expected_identity.driver_id.as_str() {
+        "modbus-tcp" => Some(DriverProtocol::ModbusTcp),
+        "bacnet-ip" => Some(DriverProtocol::BacnetIp),
+        _ => None,
+    };
+    if expected_protocol.as_ref() != Some(&resolved.protocol) {
+        return Err("driver_instance_protocol_profile_mismatch");
+    }
     // The Runtime lane allowlist and the Worker's injected binding manifest
     // must describe exactly the same point set before either resource is created.
     let mut resolved_ids = resolved.point_ids.clone();
@@ -1639,6 +1650,7 @@ mod provisioning_fault_injection_tests {
         fail_unregister: bool,
         fail_cleanup: bool,
         invalid_bindings: bool,
+        wrong_protocol: bool,
     }
 
     struct Resolver(Arc<Mutex<Calls>>);
@@ -1653,9 +1665,12 @@ mod provisioning_fault_injection_tests {
             if manifest_id != MANIFEST || manifest_sha256 != manifest_sha().as_str() {
                 return Err("wrong manifest");
             }
-            let invalid = self.0.lock().unwrap().invalid_bindings;
+            let calls = self.0.lock().unwrap();
+            let invalid = calls.invalid_bindings;
+            let protocol = if calls.wrong_protocol { DriverProtocol::BacnetIp } else { DriverProtocol::ModbusTcp };
+            drop(calls);
             Ok(ResolvedPointManifest {
-                protocol: DriverProtocol::ModbusTcp,
+                protocol,
                 source_id: "source-fi".into(),
                 point_ids: vec!["holding.10".into()],
                 point_bindings: if invalid {
@@ -1970,6 +1985,24 @@ mod provisioning_fault_injection_tests {
             Some(LedgerInstanceState::Quarantined)
         );
         drop(recovered);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn manifest_protocol_must_match_the_trusted_worker_profile_before_side_effects() {
+        let (mut table, mut ledger, path) = fixture("protocol-mismatch");
+        let dependencies = deps(Calls { wrong_protocol: true, ..Calls::default() });
+        assert_eq!(
+            provision(&mut table, &mut ledger, &dependencies),
+            Err("driver_instance_protocol_profile_mismatch")
+        );
+        let calls = dependencies.0.lock().unwrap();
+        assert_eq!(calls.register, 0);
+        assert_eq!(calls.create, 0);
+        assert_eq!(calls.commit, 0);
+        assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
+        drop(calls);
+        drop(ledger);
         let _ = std::fs::remove_file(path);
     }
 
