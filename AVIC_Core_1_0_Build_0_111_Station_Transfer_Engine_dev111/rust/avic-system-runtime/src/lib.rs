@@ -33,6 +33,7 @@ pub mod session_auth;
 pub mod session_handshake;
 pub mod startup_grace;
 pub mod station_control_handshake;
+pub mod station_artifact_resolver;
 #[cfg(windows)]
 pub mod station_control_named_pipe;
 pub mod station_control_service;
