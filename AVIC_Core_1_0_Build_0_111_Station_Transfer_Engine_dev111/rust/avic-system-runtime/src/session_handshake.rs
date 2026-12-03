@@ -7,7 +7,7 @@
 use crate::session_auth::{
     create_runtime_proof, create_supervisor_proof, derive_session_key, generate_nonce,
     verify_runtime_proof, verify_supervisor_proof, SessionAuthError, SessionContext,
-    SessionKeyMaterial, SessionProof, SessionReplayGuard,
+    SessionKeyMaterial, SessionProof, SessionReplayGuard, VerifiedSession,
 };
 use std::fmt;
 use zeroize::Zeroize;
@@ -503,6 +503,7 @@ impl SupervisorHandshake {
             PendingSupervisorSession {
                 key,
                 transcript_sha256: verified.transcript_sha256().to_owned(),
+                verified_session: verified,
             },
         ))
     }
@@ -512,13 +513,14 @@ impl SupervisorHandshake {
 pub struct PendingSupervisorSession {
     key: SessionKeyMaterial,
     transcript_sha256: [u8; PROOF_BYTES],
+    verified_session: VerifiedSession,
 }
 
 impl PendingSupervisorSession {
     pub fn accept_confirm(
         self,
         confirm: HandshakeConfirm,
-    ) -> Result<SessionKeyMaterial, HandshakeError> {
+    ) -> Result<(SessionKeyMaterial, VerifiedSession), HandshakeError> {
         if confirm.key_id != self.key.key_id() {
             return Err(HandshakeError::KeyIdMismatch);
         }
@@ -531,7 +533,7 @@ impl PendingSupervisorSession {
         {
             return Err(HandshakeError::SessionAuth(SessionAuthError::InvalidProof));
         }
-        Ok(self.key)
+        Ok((self.key, self.verified_session))
     }
 }
 
@@ -679,7 +681,8 @@ mod tests {
         let finish = HandshakeFinish::decode(&finish.encode().unwrap()).unwrap();
         let (confirm, runtime_key) = runtime.accept_finish(finish, &mut runtime_replay).unwrap();
         let confirm = HandshakeConfirm::decode(&confirm.encode().unwrap()).unwrap();
-        let supervisor_key = pending.accept_confirm(confirm).unwrap();
+        let (supervisor_key, verified_session) = pending.accept_confirm(confirm).unwrap();
+        assert_eq!(verified_session.context(), &ctx);
 
         let frame = b"same authenticated control message";
         let mac = supervisor_key.authenticate_frame(frame).unwrap();
