@@ -1884,6 +1884,52 @@ mod provisioning_fault_injection_tests {
         assert_eq!(calls.commit, 1);
         assert_eq!(calls.cleanup, 0);
         assert!(table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
-        drop(calls); drop(ledger); let _ = std::fs::remove_file(path);
+        drop(calls);
+
+        let replay_request = HostControlRequest {
+            version: HOST_CONTROL_MUTATION_VERSION,
+            request_id: "provision-replay".into(),
+            operation: HostControlOperation::ProvisionDriverInstance {
+                installation_id: INSTALL.into(),
+                project_id: PROJECT.into(),
+                station_id: STATION.into(),
+                driver_instance_id: INSTANCE.into(),
+                manifest_id: MANIFEST.into(),
+                manifest_sha256: MANIFEST_SHA.into(),
+            },
+        };
+        let mut supervisor = crate::WorkerSupervisor::new();
+        let replay: Value = serde_json::from_slice(&replay_request.dispatch_with_provisioning(
+            &mut supervisor,
+            &WorkerRegistry::empty(),
+            &mut table,
+            &mut ledger,
+            &dependencies,
+        )).unwrap();
+        assert_eq!(replay["ok"], true);
+        assert_eq!(replay["result"]["disposition"], "idempotent_replay");
+
+        let conflict_request = HostControlRequest {
+            version: HOST_CONTROL_MUTATION_VERSION,
+            request_id: "provision-conflict".into(),
+            operation: HostControlOperation::ProvisionDriverInstance {
+                installation_id: INSTALL.into(),
+                project_id: PROJECT.into(),
+                station_id: STATION.into(),
+                driver_instance_id: INSTANCE.into(),
+                manifest_id: MANIFEST.into(),
+                manifest_sha256: "b5".repeat(32),
+            },
+        };
+        let conflict: Value = serde_json::from_slice(&conflict_request.dispatch_with_provisioning(
+            &mut supervisor,
+            &WorkerRegistry::empty(),
+            &mut table,
+            &mut ledger,
+            &dependencies,
+        )).unwrap();
+        assert_eq!(conflict["ok"], false);
+        assert_eq!(conflict["error"]["code"], "driver_instance_manifest_conflict");
+        drop(ledger); let _ = std::fs::remove_file(path);
     }
 }
