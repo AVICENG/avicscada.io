@@ -4112,7 +4112,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         actual_prepared.spec.executable = worker_path;
         actual_prepared.spec.expected_executable_sha256 = worker_sha256.clone();
         actual_prepared.spec.expected_identity.executable_sha256 = worker_sha256;
-        actual_prepared.spec.expected_identity.driver_id = "test-native-worker".into();
+
         actual_prepared.spec.expected_identity.package_version = "test-fixture-1.0".into();
         actual_prepared.spec.expected_identity.ipc_contract_version = "1.0".into();
         actual_prepared.spec.expected_identity.capabilities =
@@ -4272,7 +4272,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             actual_prepared.spec.executable = worker_path;
             actual_prepared.spec.expected_executable_sha256 = worker_sha256.clone();
             actual_prepared.spec.expected_identity.executable_sha256 = worker_sha256;
-            actual_prepared.spec.expected_identity.driver_id = "test-native-worker".into();
+    
             actual_prepared.spec.expected_identity.package_version = "test-fixture-1.0".into();
             actual_prepared.spec.expected_identity.ipc_contract_version = "1.0".into();
             actual_prepared.spec.expected_identity.capabilities =
@@ -4510,7 +4510,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             actual_prepared.spec.executable = worker_path;
             actual_prepared.spec.expected_executable_sha256 = worker_sha256.clone();
             actual_prepared.spec.expected_identity.executable_sha256 = worker_sha256;
-            actual_prepared.spec.expected_identity.driver_id = "test-native-worker".into();
+    
             actual_prepared.spec.expected_identity.package_version = "test-fixture-1.0".into();
             actual_prepared.spec.expected_identity.ipc_contract_version = "1.0".into();
             actual_prepared.spec.expected_identity.capabilities =
