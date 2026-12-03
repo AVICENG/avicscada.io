@@ -680,6 +680,48 @@ impl WorkerUdsEndpointManager {
         }
     }
 
+    /// Install only the immutable OS endpoint configuration. The Worker lane
+    /// itself must already have been admitted by the Station Runtime owner.
+    /// This crate-private path is used by Host provisioning after owner-side
+    /// lane registration; it does not create or authorize an ingress lane.
+    pub(crate) fn register_endpoint_config(
+        &mut self,
+        worker_id: &str,
+        source_id: impl Into<String>,
+        socket_path: impl Into<PathBuf>,
+        io_timeout: Duration,
+    ) -> Result<(), WorkerUdsError> {
+        let source_id = source_id.into();
+        let path = socket_path.into();
+        if !valid_worker_id(worker_id) {
+            return Err(WorkerUdsError::InvalidWorkerId);
+        }
+        if source_id.trim().is_empty() || source_id.len() > 128 {
+            return Err(WorkerUdsError::InvalidSourceId);
+        }
+        if io_timeout.is_zero() || io_timeout > Duration::from_secs(60) {
+            return Err(WorkerUdsError::InvalidTimeout);
+        }
+        use std::os::unix::ffi::OsStrExt;
+        if !path.is_absolute() || path.as_os_str().as_bytes().len() > 100 {
+            return Err(WorkerUdsError::InvalidSocketPath);
+        }
+        if self.registrations.contains_key(worker_id) {
+            return Err(WorkerUdsError::DuplicateWorker(worker_id.to_owned()));
+        }
+        self.arm_states
+            .insert(worker_id.to_owned(), EndpointArmState::disarmed());
+        self.registrations.insert(
+            worker_id.to_owned(),
+            WorkerUdsRegistration {
+                source_id,
+                path,
+                io_timeout,
+            },
+        );
+        Ok(())
+    }
+
     /// Register the Worker lane and its immutable endpoint configuration.
     /// Admission approval is consumed by the ingress hub and cannot be forged
     /// by the Worker or by the endpoint manager.
