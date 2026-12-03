@@ -262,8 +262,7 @@ impl WorkerUdsEndpoint {
             .lock()
             .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
         let (mut stream, peer, header, sequence, frame) = self.receive_one_unlocked()?;
-        if binding.endpoint_identity() != *expected_identity
-            || binding.worker_id() != self.worker_id
+        if binding.worker_id() != self.worker_id
             || binding.generation() != header.station_generation
             || binding.process_identity().pid != peer.pid
             || !crate::process_host::verify_process_start_token(binding.process_identity())
@@ -335,7 +334,8 @@ impl WorkerUdsEndpoint {
                 return Err(WorkerUdsError::BindingNotAdmitted);
             }
         };
-        if binding.worker_id() != self.worker_id
+        if binding.endpoint_identity() != *expected_identity
+            || binding.worker_id() != self.worker_id
             || binding.generation() != header.station_generation
             || binding.process_identity().pid != peer.pid
             || !crate::process_host::verify_process_start_token(binding.process_identity())
