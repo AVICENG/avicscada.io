@@ -209,3 +209,20 @@ DEV458:
 - Добавлен тест точной последовательности: IDLE deadline 1500 ms, до deadline FSM остаётся IDLE, в deadline переходит в NO_TOKEN, следующий recovery deadline становится 1550 ms.
 
 **Ограничения:** main.c всё ещё fail-closed. Новый scheduler не подключён к IPC framing/mux; STOP dispatch, ACK/EOF и Windows reader thread пока не реализованы. CI для exact HEAD ожидается; готовность драйвера не повышается.
+
+
+## DEV460–DEV468 — bounded IPC queue и Windows stdin reader
+
+DEV460–DEV464:
+- Добавлена потокобезопасная очередь IPC JSON frames с жёсткими пределами: максимум 8 сообщений и суммарно 1 MiB.
+- Producer блокируется на condition variable при исчерпании лимита; после освобождения места получает wakeup. При закрытии очереди ожидающий producer разблокируется и отклоняет новые кадры.
+- Очередь сохраняет close status: clean EOF отдельно от transport/framing error. Windows использует manual-reset wakeup event; reset выполняется под тем же lock, что и изменение очереди, чтобы не потерять сигнал между producer и consumer.
+- Добавлены тесты FIFO, capacity, drain, отказа enqueue после close и различения EOF/error.
+
+DEV465–DEV468:
+- Добавлен Windows IPC stdin reader thread: синхронный ReadFile выполняется в отдельном потоке, framing — тем же строгим incremental framer, кадры помещаются в bounded queue.
+- При заполнении очереди reader блокируется внутри queue_push; следовательно, он перестаёт читать stdin и backpressure доходит до Supervisor pipe, без unbounded memory growth.
+- ERROR_BROKEN_PIPE/EOF принимаются как чистое закрытие только если framer находится на границе кадра; обрезанный кадр и ошибки чтения закрывают очередь с ненулевым кодом.
+- Reader сигнализирует wakeup event и имеет join/destroy API. Добавлен Windows pipe test: framed hello → EOF → drain → clean close status. На POSIX добавлен явный platform-guard test.
+
+**Ограничения:** Windows reader/queue пока не подключены к main.c и не прошли exact-head Windows CI. Main остаётся fail-closed; Supervisor handshake, `initialize/configure/start`, Runtime admission и STOP/ACK/EOF orchestration ещё не интегрированы. Не считать этот этап сквозным Worker и не повышать готовность BACnet MS/TP.
