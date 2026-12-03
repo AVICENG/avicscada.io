@@ -1040,6 +1040,44 @@ mod tests {
         assert!(client.active_ingress_binding(
             context.worker_id.clone(), Duration::from_secs(2),
         ).unwrap().is_none());
+
+        // The exact Driver reservation must have been released: a newer
+        // authenticated session for the same Worker/driver can now prepare.
+        let mut next_context = context.clone();
+        next_context.epoch += 1;
+        next_context.session_id = "session-service-test-next".into();
+        let next_descriptor = BindingDescriptor {
+            station_id: next_context.station_id.clone(),
+            worker_id: next_context.worker_id.clone(),
+            driver_instance_id: next_context.driver_instance_id.clone(),
+            artifact_id: next_context.artifact_id.clone(),
+            capability_digest,
+            generation: next_context.generation,
+            epoch: next_context.epoch,
+            session_id: next_context.session_id.clone(),
+            control_revision: next_context.control_revision,
+            protocol_version: next_context.protocol_version,
+            lease_duration_ms: 30_000,
+        };
+        let next_proof = create_runtime_proof(
+            "service-test-key-v1", &[0x6a; 32], &next_context, &[0x11; 32], &[0x22; 32],
+        ).unwrap();
+        let next_verified = verify_runtime_proof(
+            "service-test-key-v1", &[0x6a; 32], &next_context, &[0x11; 32], &[0x22; 32], &next_proof,
+        ).unwrap();
+        client.prepare_binding(next_descriptor, next_verified, Duration::from_secs(2)).unwrap();
+        let next_identity = ProcessIdentity {
+            pid: 4322,
+            start_token: 78,
+            executable_sha256: "e".repeat(64),
+        };
+        client.worker_ready(
+            next_context.session_id.clone(), next_identity.clone(), Duration::from_secs(2),
+        ).unwrap();
+        client.revoke_binding(next_context.session_id.clone(), Duration::from_secs(2)).unwrap();
+        client.confirm_process_reaped(
+            next_context.session_id, next_identity, Duration::from_secs(2),
+        ).unwrap();
         service.shutdown().unwrap();
     }
 
