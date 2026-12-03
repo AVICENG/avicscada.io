@@ -1051,6 +1051,10 @@ impl WorkerNamedPipeEndpointManager {
         self.arm_states.get(worker_id)
     }
 
+    pub fn active_endpoint_identity(&self, worker_id: &str) -> Option<&EndpointBindingIdentity> {
+        self.endpoints.get(worker_id)?.binding_identity.as_ref()
+    }
+
     pub fn active_binding(&self, worker_id: &str) -> Option<(u32, u64)> {
         self.endpoints
             .get(worker_id)
