@@ -603,7 +603,8 @@ pub(crate) struct StagedStartDriverInstance {
     process_identity: Option<ProcessIdentity>,
     binding_prepare_attempted: bool,
     /// A bounded PrepareBinding reply timeout is ambiguous: the owner may still apply it.
-    /// Even after best-effort compensation, this Host epoch must remain quarantined.
+    /// Keep the exact-session compensation path active; quarantine if revoke/reap
+    /// cannot positively prove that the late owner command has been neutralized.
     binding_prepare_uncertain: bool,
     worker_ready_confirmed: bool,
     active_session_attached: bool,
