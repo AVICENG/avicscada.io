@@ -831,7 +831,7 @@ mod tests {
 impl HostControlRequest {
     /// Compatibility dispatch for read-only v1 callers and unit tests.
     pub fn dispatch(self, supervisor: &mut crate::WorkerSupervisor) -> Vec<u8> {
-        self.dispatch_inner(supervisor, None, None)
+        self.dispatch_inner(supervisor, None, None, None)
     }
 
     /// Dispatch authenticated Host Control requests. Mutating v2 operations
@@ -842,7 +842,7 @@ impl HostControlRequest {
         supervisor: &mut crate::WorkerSupervisor,
         registry: &WorkerRegistry,
     ) -> Vec<u8> {
-        self.dispatch_inner(supervisor, Some(registry), None)
+        self.dispatch_inner(supervisor, Some(registry), None, None)
     }
 
     /// Dispatch through the single Runtime Host owner, including durable
@@ -859,6 +859,26 @@ impl HostControlRequest {
             supervisor,
             Some(registry),
             Some((instance_table, generation_ledger)),
+            None,
+        )
+    }
+
+    /// Dispatch through the Host owner with trusted provisioning dependencies.
+    /// The dependencies must be constructed and owned by the same thread that
+    /// owns the table, ledger and Supervisor.
+    pub fn dispatch_with_provisioning(
+        self,
+        supervisor: &mut crate::WorkerSupervisor,
+        registry: &WorkerRegistry,
+        instance_table: &mut HostInstanceTable,
+        generation_ledger: &mut HostGenerationLedger,
+        deps: &HostControlProvisioningDeps,
+    ) -> Vec<u8> {
+        self.dispatch_inner(
+            supervisor,
+            Some(registry),
+            Some((instance_table, Some(generation_ledger))),
+            Some(deps),
         )
     }
 
@@ -867,6 +887,7 @@ impl HostControlRequest {
         supervisor: &mut crate::WorkerSupervisor,
         registry: Option<&WorkerRegistry>,
         instance_state: Option<(&mut HostInstanceTable, Option<&mut HostGenerationLedger>)>,
+        provisioning_deps: Option<&HostControlProvisioningDeps>,
     ) -> Vec<u8> {
         let request_id = self.request_id;
         let version = self.version;
@@ -951,60 +972,60 @@ impl HostControlRequest {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
                 } else {
-                    match instance_state.as_ref() {
+                    match instance_state {
                         None => Err("durable_instance_state_unavailable"),
-                        Some((table, _)) => match table.get(
-                            &installation_id,
-                            &project_id,
-                            &station_id,
-                            &driver_instance_id,
-                        ) {
-                            None => Err("driver_instance_not_registered"),
-                            Some(record)
-                                if record.state
-                                    == crate::host_instance_table::HostInstanceState::Prepared
-                                    && !table.data_plane_provisioned(
-                                        &installation_id,
-                                        &project_id,
-                                        &station_id,
-                                        &driver_instance_id,
-                                    ) =>
-                            {
-                                // The owner still needs a Station Runtime admission
-                                // client and a trusted Station Artifact resolver.
-                                // Never accept caller-supplied point_bindings.
-                                let _ = (manifest_id, manifest_sha256);
-                                Err("driver_instance_manifest_resolver_unavailable")
-                            }
-                            Some(record)
-                                if record.state
-                                    == crate::host_instance_table::HostInstanceState::Prepared
-                                    && table.data_plane_provisioned(
-                                        &installation_id,
-                                        &project_id,
-                                        &station_id,
-                                        &driver_instance_id,
-                                    ) =>
-                            {
-                                match table.provisioning_manifest_matches(
+                        Some((table, Some(ledger))) => {
+                            if let Some(record) = table.get(
+                                &installation_id,
+                                &project_id,
+                                &station_id,
+                                &driver_instance_id,
+                            ) {
+                                if record.state != HostInstanceState::Prepared {
+                                    Err("driver_instance_not_prepared")
+                                } else if table.data_plane_provisioned(
                                     &installation_id,
                                     &project_id,
                                     &station_id,
                                     &driver_instance_id,
-                                    &manifest_sha256,
                                 ) {
-                                    Some(true) => Ok(serde_json::json!({
-                                        "disposition": "idempotent_replay",
-                                        "worker_id": record.prepared.spec.id.clone(),
-                                        "manifest_id": manifest_id,
-                                        "manifest_sha256": manifest_sha256
-                                    })),
-                                    Some(false) => Err("driver_instance_manifest_conflict"),
-                                    None => Err("driver_instance_manifest_digest_unavailable"),
+                                    match table.provisioning_manifest_matches(
+                                        &installation_id,
+                                        &project_id,
+                                        &station_id,
+                                        &driver_instance_id,
+                                        &manifest_sha256,
+                                    ) {
+                                        Some(true) => Ok(serde_json::json!({
+                                            "disposition": "idempotent_replay",
+                                            "worker_id": record.prepared.spec.id.clone(),
+                                            "manifest_id": manifest_id,
+                                            "manifest_sha256": manifest_sha256
+                                        })),
+                                        Some(false) => Err("driver_instance_manifest_conflict"),
+                                        None => Err("driver_instance_manifest_digest_unavailable"),
+                                    }
+                                } else {
+                                    match provisioning_deps {
+                                        Some(deps) => provision_driver_instance_transaction(
+                                            table,
+                                            ledger,
+                                            deps,
+                                            &installation_id,
+                                            &project_id,
+                                            &station_id,
+                                            &driver_instance_id,
+                                            &manifest_id,
+                                            &manifest_sha256,
+                                        ),
+                                        None => Err("driver_instance_provisioning_dependencies_unavailable"),
+                                    }
                                 }
+                            } else {
+                                Err("driver_instance_not_registered")
                             }
-                            Some(_) => Err("driver_instance_not_prepared"),
-                        },
+                        }
+                        Some((_table, None)) => Err("durable_instance_state_unavailable"),
                     }
                 }
             }
