@@ -156,7 +156,14 @@ int main(void)
     assert(avic_mstp_event_loop_on_serial_rx(
         &loop, incoming, incoming_length, 1000u) == AVIC_MSTP_LOOP_OK);
     assert(capture.count == 4u);
-    assert(avic_mstp_event_loop_next_deadline_ms(&loop) > 0u);
+    assert(avic_mstp_event_loop_next_deadline_ms(&loop) == 1500u);
+    assert(avic_mstp_event_loop_on_timer_tick(&loop, 1499u) ==
+           AVIC_MSTP_LOOP_OK);
+    assert(loop.bridge.fsm.state == AVIC_MSTP_MAC_IDLE);
+    assert(avic_mstp_event_loop_on_timer_tick(&loop, 1500u) ==
+           AVIC_MSTP_LOOP_OK);
+    assert(loop.bridge.fsm.state == AVIC_MSTP_MAC_NO_TOKEN);
+    assert(avic_mstp_event_loop_next_deadline_ms(&loop) == 1550u);
     outgoing_length = read(master, outgoing, sizeof(outgoing));
     assert(outgoing_length > 0);
     assert(avic_mstp_frame_decode(outgoing, (size_t)outgoing_length,
