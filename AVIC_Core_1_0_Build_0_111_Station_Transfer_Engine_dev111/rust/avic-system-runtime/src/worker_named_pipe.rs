@@ -250,7 +250,7 @@ impl WorkerNamedPipeEndpoint {
             if client
                 .enqueue_authenticated_batch(
                     &self.config.worker_id,
-                    binding.process_identity().clone(),
+                    binding.clone(),
                     items,
                     owner_timeout,
                 )
