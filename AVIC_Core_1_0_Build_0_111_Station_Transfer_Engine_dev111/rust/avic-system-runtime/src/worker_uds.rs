@@ -844,6 +844,7 @@ impl WorkerUdsEndpointManager {
         &mut self,
         worker_id: &str,
         binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
     ) -> Result<WorkerUdsReconcileOutcome, WorkerUdsError> {
         if !matches!(
             self.arm_states.get(worker_id),
@@ -855,7 +856,7 @@ impl WorkerUdsEndpointManager {
         if !crate::process_host::verify_process_identity(binding.process_identity()).unwrap_or(false) {
             return Err(WorkerUdsError::BindingNotAdmitted);
         }
-        self.reconcile_active(worker_id, binding)
+        self.reconcile_active(worker_id, binding, now_monotonic_ms)
     }
 
     /// Disarm closes the listener immediately but preserves the previous
