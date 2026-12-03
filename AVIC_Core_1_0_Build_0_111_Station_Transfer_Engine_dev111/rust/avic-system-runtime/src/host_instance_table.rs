@@ -517,7 +517,7 @@ mod tests {
             driver_instance_id: "instance-a".into(),
             generation,
             config_schema_version: 1,
-            config: serde_json::json!({"endpoint": endpoint}),
+            config: serde_json::json!({"protocol":"modbus-tcp","host":endpoint,"port":502,"unit_id":1,"timeout":2.0}),
         }
     }
 
@@ -550,7 +550,7 @@ mod tests {
                         .collect::<BTreeSet<_>>(),
                 },
                 args: Vec::new(),
-                initial_config: Some(serde_json::json!({"endpoint":"127.0.0.1:502"})),
+                initial_config: Some(serde_json::json!({"protocol":"modbus-tcp","host":"127.0.0.1","port":502,"unit_id":1,"timeout":2.0})),
                 restart: RestartPolicy {
                     max_restarts: 1,
                     initial_backoff: Duration::from_millis(10),
@@ -563,7 +563,7 @@ mod tests {
     #[test]
     fn exact_replay_is_idempotent_but_changed_same_generation_conflicts() {
         let mut table = HostInstanceTable::new();
-        let first = descriptor(7, "127.0.0.1:502");
+        let first = descriptor(7, "127.0.0.1");
         let digest = descriptor_digest(&first).unwrap();
         let result = table.insert_prepared(prepared(7), digest).unwrap();
         assert_eq!(result.disposition, RegistrationDisposition::Registered);
@@ -572,7 +572,7 @@ mod tests {
             replay.disposition,
             RegistrationDisposition::IdempotentReplay
         );
-        let changed = descriptor_digest(&descriptor(7, "10.0.0.5:502")).unwrap();
+        let changed = descriptor_digest(&descriptor(7, "10.0.0.5")).unwrap();
         assert_eq!(
             table.insert_prepared(prepared(7), changed),
             Err(InstanceTableError::SameGenerationConflict)
@@ -582,16 +582,16 @@ mod tests {
     #[test]
     fn stale_generation_is_rejected_and_higher_generation_requires_stopped() {
         let mut table = HostInstanceTable::new();
-        let seven = descriptor(7, "127.0.0.1:502");
+        let seven = descriptor(7, "127.0.0.1");
         table
             .insert_prepared(prepared(7), descriptor_digest(&seven).unwrap())
             .unwrap();
-        let six = descriptor(6, "127.0.0.1:502");
+        let six = descriptor(6, "127.0.0.1");
         assert_eq!(
             table.insert_prepared(prepared(6), descriptor_digest(&six).unwrap()),
             Err(InstanceTableError::StaleGeneration)
         );
-        let eight = descriptor(8, "127.0.0.1:502");
+        let eight = descriptor(8, "127.0.0.1");
         assert_eq!(
             table.insert_prepared(prepared(8), descriptor_digest(&eight).unwrap()),
             Err(InstanceTableError::PreviousGenerationNotStopped)
@@ -614,7 +614,7 @@ mod tests {
     #[test]
     fn data_plane_descriptor_can_only_be_attached_once_while_prepared() {
         let mut table = HostInstanceTable::new();
-        let descriptor = descriptor(7, "127.0.0.1:502");
+        let descriptor = descriptor(7, "127.0.0.1");
         table
             .insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap())
             .unwrap();
@@ -631,9 +631,9 @@ mod tests {
             "generation": 42,
         });
         let point_bindings = serde_json::json!([{
-            "object_type": 0,
-            "object_instance": 1,
-            "property_id": 85,
+            "unit_id": 1,
+            "function": 3,
+            "address": 100,
             "point_id": "ahu.supply_temp"
         }]);
         let point_ids = table
@@ -687,7 +687,7 @@ mod tests {
     #[test]
     fn project_id_is_part_of_instance_identity_and_generation_scope() {
         let mut table = HostInstanceTable::new();
-        let project_a = descriptor(7, "127.0.0.1:502");
+        let project_a = descriptor(7, "127.0.0.1");
         let digest_a = descriptor_digest(&project_a).unwrap();
         let mut worker_a = prepared(7);
         worker_a.spec.expected_scope.project_id = "project-a".into();
@@ -752,7 +752,7 @@ mod tests {
             "avic-host-generation-table-{}-{nonce}.log",
             std::process::id()
         ));
-        let descriptor = descriptor(12, "127.0.0.1:502");
+        let descriptor = descriptor(12, "127.0.0.1");
         let digest = descriptor_digest(&descriptor).unwrap();
         let key = LedgerInstanceKey {
             installation_id: "install-a".into(),
@@ -822,7 +822,7 @@ mod tests {
     #[test]
     fn unregister_retains_generation_tombstone_and_quarantine_cannot_be_removed() {
         let mut table = HostInstanceTable::new();
-        let seven = descriptor(7, "127.0.0.1:502");
+        let seven = descriptor(7, "127.0.0.1");
         table
             .insert_prepared(prepared(7), descriptor_digest(&seven).unwrap())
             .unwrap();
