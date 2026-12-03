@@ -4,6 +4,11 @@
 //! StationRuntime lifecycle/control-frame application and never starts/stops C
 //! Workers, proxies telemetry, or accepts physical command payloads.
 
+use crate::driver_admission::{DriverAdmissionApproval, DriverAdmissionError};
+use crate::worker_ingress::{
+    WorkerIngressError, WorkerIngressHub, WorkerIngressLimits, WorkerIngressStats, WorkerPoint,
+    WorkerPublishOutcome,
+};
 use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope, MAX_CONTROL_FRAME_BYTES,
 };
@@ -19,6 +24,18 @@ use std::time::{Duration, Instant};
 
 pub const STATION_CONTROL_QUEUE_CAPACITY: usize = 128;
 pub const DEFAULT_CONTROL_REPLY_TTL_NS: u64 = 2_000_000_000;
+pub const MAX_TELEMETRY_DRAIN_BATCH: usize = 4_096;
+
+/// Default bounded per-Station Worker ingress budget.
+pub const DEFAULT_WORKER_INGRESS_LIMITS: WorkerIngressLimits = WorkerIngressLimits {
+    max_workers: 64,
+    per_worker: crate::worker_ingress::WorkerLaneLimits {
+        max_items: 4_096,
+        max_bytes: 8 * 1024 * 1024,
+    },
+    total_items: 65_536,
+    total_bytes: 64 * 1024 * 1024,
+};
 
 /// Shared monotonic time base for leases, point freshness, Startup Grace and
 /// Control IPC. All Runtime subsystems in one Station must receive this handle.
@@ -50,6 +67,24 @@ impl Default for StationMonotonicClock {
 }
 
 enum Command {
+    RegisterWorkerLane {
+        approval: DriverAdmissionApproval,
+        source_id: String,
+        allowed_point_ids: Vec<String>,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
+    EnqueueActiveBatch {
+        worker_id: String,
+        items: Vec<WorkerPoint>,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
+    DrainTelemetry {
+        max_items: usize,
+        response: SyncSender<Vec<WorkerPublishOutcome>>,
+    },
+    IngressStats {
+        response: SyncSender<WorkerIngressStats>,
+    },
     RegisterSession {
         key: SessionKeyMaterial,
         expected_context: SessionContext,
@@ -71,6 +106,17 @@ pub struct StationRuntimeControlClient {
     accepting: Arc<Mutex<bool>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StationDataPlaneError {
+    InvalidRequest,
+    QueueFull,
+    Stopped,
+    Timeout,
+    NoActiveBinding,
+    Admission(DriverAdmissionError),
+    Ingress(WorkerIngressError),
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum StationControlServiceError {
     InvalidFrame,
@@ -87,6 +133,104 @@ impl From<RuntimeControlError> for StationControlServiceError {
 }
 
 impl StationRuntimeControlClient {
+    fn enqueue_command(&self, command: Command) -> Result<(), StationDataPlaneError> {
+        let accepting = self.accepting.lock().map_err(|_| StationDataPlaneError::Stopped)?;
+        if !*accepting {
+            return Err(StationDataPlaneError::Stopped);
+        }
+        self.sender.try_send(command).map_err(|error| match error {
+            TrySendError::Full(_) => StationDataPlaneError::QueueFull,
+            TrySendError::Disconnected(_) => StationDataPlaneError::Stopped,
+        })
+    }
+
+    /// Register a Worker lane with a Station-issued admission approval and the
+    /// immutable Artifact point allowlist. Protocol frames cannot self-register.
+    pub fn register_worker_lane(
+        &self,
+        approval: DriverAdmissionApproval,
+        source_id: impl Into<String>,
+        allowed_point_ids: Vec<String>,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        if timeout.is_zero() || allowed_point_ids.is_empty() || allowed_point_ids.len() > 4_096 {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::RegisterWorkerLane {
+            approval,
+            source_id: source_id.into(),
+            allowed_point_ids,
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(|error| match error {
+            RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
+            RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
+        })?
+    }
+
+    /// Enqueue a decoded batch only if this exact Worker has a live ACTIVE
+    /// binding. The opaque session/epoch token is minted inside the owner thread.
+    pub fn enqueue_active_batch(
+        &self,
+        worker_id: impl Into<String>,
+        items: Vec<WorkerPoint>,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        let worker_id = worker_id.into();
+        if worker_id.trim().is_empty()
+            || worker_id.len() > 128
+            || timeout.is_zero()
+            || items.is_empty()
+            || items.len() > 4_096
+        {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::EnqueueActiveBatch {
+            worker_id,
+            items,
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(|error| match error {
+            RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
+            RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
+        })?
+    }
+
+    /// Drain a bounded number of samples through StationRuntime's authoritative
+    /// publish gate; WorkerIngressHub retains per-Worker round-robin fairness.
+    pub fn drain_telemetry(
+        &self,
+        max_items: usize,
+        timeout: Duration,
+    ) -> Result<Vec<WorkerPublishOutcome>, StationDataPlaneError> {
+        if max_items == 0 || max_items > MAX_TELEMETRY_DRAIN_BATCH || timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::DrainTelemetry { max_items, response: response_tx })?;
+        response_rx.recv_timeout(timeout).map_err(|error| match error {
+            RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
+            RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
+        })
+    }
+
+    pub fn ingress_stats(
+        &self,
+        timeout: Duration,
+    ) -> Result<WorkerIngressStats, StationDataPlaneError> {
+        if timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::IngressStats { response: response_tx })?;
+        response_rx.recv_timeout(timeout).map_err(|error| match error {
+            RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
+            RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
+        })
+    }
+
     /// Obtain the exact monotonic clock shared by control, telemetry and Runtime
     /// policy consumers. Do not construct independent time origins per subsystem.
     pub fn monotonic_clock(&self) -> StationMonotonicClock {
@@ -216,12 +360,14 @@ impl StationRuntimeControlService {
                 "Station Runtime must be running before control service startup",
             ));
         }
+        let ingress = WorkerIngressHub::new(DEFAULT_WORKER_INGRESS_LIMITS)
+            .map_err(|error| io::Error::other(format!("Worker ingress initialization failed: {error:?}")))?;
         let (sender, receiver) = mpsc::sync_channel(STATION_CONTROL_QUEUE_CAPACITY);
         let thread_clock = clock.clone();
         let accepting = Arc::new(Mutex::new(true));
         let join = thread::Builder::new()
             .name("avic-station-runtime-control".to_owned())
-            .spawn(move || run_owner(runtime, receiver, thread_clock))?;
+            .spawn(move || run_owner(runtime, ingress, receiver, thread_clock))?;
         Ok(Self {
             client: StationRuntimeControlClient {
                 sender,
@@ -304,11 +450,41 @@ pub fn serve_one_control_stream<S: Read + Write>(
 
 fn run_owner(
     mut runtime: StationRuntime,
+    mut ingress: WorkerIngressHub,
     receiver: Receiver<Command>,
     clock: StationMonotonicClock,
 ) {
     while let Ok(command) = receiver.recv() {
         match command {
+            Command::RegisterWorkerLane { approval, source_id, allowed_point_ids, response } => {
+                let result = ingress
+                    .register_worker_with_point_allowlist(approval, source_id, allowed_point_ids)
+                    .map_err(StationDataPlaneError::Ingress);
+                let _ = response.send(result);
+            }
+            Command::EnqueueActiveBatch { worker_id, items, response } => {
+                let result = match runtime.active_worker_ingress_binding(&worker_id, clock.now_ms()) {
+                    Some(binding) => ingress
+                        .enqueue_trusted_batch(&binding, items)
+                        .map_err(StationDataPlaneError::Ingress),
+                    None => Err(StationDataPlaneError::NoActiveBinding),
+                };
+                let _ = response.send(result);
+            }
+            Command::DrainTelemetry { max_items, response } => {
+                let mut outcomes = Vec::with_capacity(max_items);
+                for _ in 0..max_items {
+                    let outcome = ingress.publish_next(&mut runtime, clock.now_ms());
+                    if outcome == WorkerPublishOutcome::Idle {
+                        break;
+                    }
+                    outcomes.push(outcome);
+                }
+                let _ = response.send(outcomes);
+            }
+            Command::IngressStats { response } => {
+                let _ = response.send(ingress.stats());
+            }
             Command::RegisterSession {
                 key,
                 expected_context,
