@@ -58,7 +58,7 @@ typedef struct worker {
     char installation_id[129], project_id[129], station_id[129];
     char driver_instance_id[129], worker_id[37];
     uint64_t generation, incoming_sequence, outgoing_sequence;
-    int initialized, supervisor_handshake, configured, started, stopping, connected, fatal;
+    int initialized, supervisor_handshake, configured, started, stopping, connected, ever_connected, fatal;
     char host[256], client_id[129], tls_ca_file[512];
     int port, keepalive, mqtt_version;
     binding_t bindings[MAX_BINDINGS];
@@ -193,6 +193,7 @@ static json_t *err_payload(const char *code,const char *msg) {
 static void set_connected(worker_t *w, int value) {
     pthread_mutex_lock(&w->state_lock);
     w->connected = value;
+    if (value) w->ever_connected = 1;
     pthread_mutex_unlock(&w->state_lock);
 }
 static int get_connected(worker_t *w) {
@@ -200,6 +201,12 @@ static int get_connected(worker_t *w) {
     int value = w->connected;
     pthread_mutex_unlock(&w->state_lock);
     return value;
+}
+static const char *connection_state(worker_t *w) {
+    pthread_mutex_lock(&w->state_lock);
+    const char *state = w->connected ? "RUNNING" : (w->ever_connected ? "DEGRADED" : "STARTING");
+    pthread_mutex_unlock(&w->state_lock);
+    return state;
 }
 static void set_queue_fatal(worker_t *w) {
     pthread_mutex_lock(&w->queue_lock);
@@ -414,7 +421,9 @@ static int on_message(void *context,char *topic,int topic_len,MQTTAsync_message 
 }
 static void connect_client(worker_t *w) {
     MQTTAsync_connectOptions opts=MQTTAsync_connectOptions_initializer;
-    opts.keepAliveInterval=w->keepalive; opts.cleansession=1;
+    opts.keepAliveInterval=w->keepalive;
+    /* Stable client_id + clean session disabled enables broker-side session continuity. */
+    opts.cleansession=0;
     opts.MQTTVersion=w->mqtt_version; opts.context=w;
     opts.ssl=&w->ssl_options;
     opts.automaticReconnect=1; opts.minRetryInterval=1; opts.maxRetryInterval=30;
@@ -584,7 +593,7 @@ static int process(worker_t *w,json_t *r,int *quit) {
             return 2;
         }
     } else if(!strcmp(kind,"get_status")) {
-        reply="status";out=json_pack("{s:s,s:b,s:b,s:b}","state",w->started?"RUNNING":"STOPPED","configured",w->configured,"connected",get_connected(w),"write_supported",0);
+        reply="status";out=json_pack("{s:s,s:b,s:b,s:b}","state",w->started?connection_state(w):"STOPPED","configured",w->configured,"connected",get_connected(w),"write_supported",0);
     } else if(!strcmp(kind,"shutdown")) {
         w->started=0;close_client(w);reply="status";*quit=1;out=json_pack("{s:s,s:b}","state","STOPPED","shutdown",1);
     } else if(!strcmp(kind,"write")||!strcmp(kind,"publish"))out=err_payload("WRITE_DISABLED","MQTT publish is disabled in AVIC read-only Worker v1");
