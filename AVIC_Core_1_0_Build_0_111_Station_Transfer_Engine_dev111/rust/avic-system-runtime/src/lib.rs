@@ -1619,9 +1619,10 @@ impl WorkerSupervisor {
     }
 
     /// Start a serial Worker with an exclusive Supervisor-owned endpoint lease.
-    /// On Linux the existing descriptor is inherited as AVIC_WORKER_SERIAL_FD;
-    /// unsupported platform handoff fails closed. The lease remains owned by
-    /// ManagedWorker through restart/quarantine and is released only after reap.
+    /// Unix maps the existing FD as AVIC_WORKER_SERIAL_FD; Windows duplicates
+    /// the existing COM HANDLE into the exact process inheritance allowlist.
+    /// ManagedWorker retains the lease through restart/quarantine and releases
+    /// it only after successful STOP/reap and I/O thread cleanup.
     pub fn start_with_serial_endpoint(
         &mut self,
         spec: WorkerSpec,
