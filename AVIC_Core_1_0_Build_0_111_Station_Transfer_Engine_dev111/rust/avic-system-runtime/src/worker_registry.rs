@@ -164,7 +164,9 @@ impl PreparedWorkerInstance {
                     .get("object_instance")
                     .and_then(serde_json::Value::as_u64)
                     .filter(|value| *value <= u32::MAX as u64)
-                    .ok_or_else(|| invalid("Data Plane point binding object_instance is invalid"))?;
+                    .ok_or_else(|| {
+                        invalid("Data Plane point binding object_instance is invalid")
+                    })?;
                 let property_id = object
                     .get("property_id")
                     .and_then(serde_json::Value::as_u64)
@@ -176,7 +178,9 @@ impl PreparedWorkerInstance {
                         value
                             .as_u64()
                             .filter(|number| *number <= u32::MAX as u64)
-                            .ok_or_else(|| invalid("Data Plane point binding array_index is invalid"))
+                            .ok_or_else(|| {
+                                invalid("Data Plane point binding array_index is invalid")
+                            })
                     })
                     .transpose()?
                     .unwrap_or(u32::MAX as u64);
