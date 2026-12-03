@@ -97,7 +97,7 @@ static int valid_endpoint(const char *endpoint)
 {
     if (!endpoint) return 0;
 #ifdef _WIN32
-    static const char prefix[] = "\\\\\\\\.\\\\pipe\\\\avic-worker-";
+    static const char prefix[] = "\\\\.\\pipe\\avic-worker-";
     size_t length = strlen(endpoint);
     if (length <= sizeof(prefix) - 1u || length > MQTT_DP_MAX_ENDPOINT
         || memcmp(endpoint, prefix, sizeof(prefix) - 1u) != 0) return 0;
