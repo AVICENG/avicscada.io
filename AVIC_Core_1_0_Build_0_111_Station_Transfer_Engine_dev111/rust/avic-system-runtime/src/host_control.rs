@@ -4092,8 +4092,7 @@ mod provisioning_fault_injection_tests {
         let mut ledger = HostGenerationLedger::open(&ledger_path).unwrap();
         ledger.register(ledger_key.clone(), 12, descriptor_digest).unwrap();
 
-        let runtime = StationRuntime::new(STATION, 12).unwrap();
-        let mut runtime = runtime;
+        let mut runtime = StationRuntime::new(STATION, 12).unwrap();
         runtime.start().unwrap();
         let service = StationRuntimeControlService::start(
             runtime,
@@ -4182,7 +4181,11 @@ mod provisioning_fault_injection_tests {
             table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
             HostInstanceState::Prepared
         );
-        assert!(table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().provisioned_manifest.is_some());
+        assert!(table
+            .get(INSTALL, PROJECT, STATION, INSTANCE)
+            .unwrap()
+            .provisioned_manifest
+            .is_some());
         assert_eq!(calls.lock().unwrap().create, 0);
 
         drop(ledger);
@@ -4376,11 +4379,14 @@ mod provisioning_fault_injection_tests {
                 crate::WorkerState::Stopped
             );
             assert_eq!(create_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-            assert!(armed_observed.load(std::sync::atomic::Ordering::SeqCst), "real UDS listener must be Armed before rollback disarm");
+            assert!(
+                armed_observed.load(std::sync::atomic::Ordering::SeqCst),
+                "real UDS listener must be Armed before rollback disarm"
+            );
             assert_eq!(disarm_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
             assert_eq!(cleanup_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
             assert!(held_partial_lease.lock().unwrap().is_some());
-            assert!(socket_path.exists() == fail_disarm);
+            assert_eq!(socket_path.exists(), fail_disarm);
             assert_eq!(
                 manager.lock().unwrap().active_binding(&worker_id()).is_some(),
                 fail_disarm
@@ -4510,7 +4516,11 @@ mod provisioning_fault_injection_tests {
             let endpoint_inner: Arc<dyn DataPlaneEndpointManager> = endpoint_base.clone();
             let trace = RuntimeRollbackTrace::default();
             let mut tracing_endpoint =
-                TracingNamedPipeEndpointManager::new(endpoint_inner, manager.clone(), trace.clone());
+            let mut tracing_endpoint = TracingNamedPipeEndpointManager::new(
+                endpoint_inner,
+                manager.clone(),
+                trace.clone(),
+            );
             tracing_endpoint
                 .fail_after_partial_bind
                 .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -4581,7 +4591,10 @@ mod provisioning_fault_injection_tests {
                 {
                     break response;
                 }
-                assert!(Instant::now() < deadline, "real Worker did not reach Named Pipe activation");
+                assert!(
+                    Instant::now() < deadline,
+                    "real Worker did not reach Named Pipe activation"
+                );
                 std::thread::sleep(Duration::from_millis(10));
             };
             let response: Value = serde_json::from_slice(&response).unwrap();
