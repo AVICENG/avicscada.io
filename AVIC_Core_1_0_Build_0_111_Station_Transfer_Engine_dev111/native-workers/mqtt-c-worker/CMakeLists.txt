@@ -38,7 +38,7 @@ if(NOT WIN32)
   find_library(UUID_LIBRARY NAMES uuid REQUIRED)
 endif()
 
-add_executable(avic-mqtt-paho-c-worker src/main.c src/mqtt_config.c)
+add_executable(avic-mqtt-paho-c-worker src/main.c src/mqtt_config.c src/mqtt_payload.c)
 target_link_libraries(avic-mqtt-paho-c-worker PRIVATE paho-mqtt3a-static jansson OpenSSL::SSL OpenSSL::Crypto)
 target_include_directories(avic-mqtt-paho-c-worker PRIVATE
   "${jansson_BINARY_DIR}/include"
@@ -68,6 +68,19 @@ if(BUILD_TESTING)
     target_compile_options(avic-mqtt-config-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
   endif()
   add_test(NAME avic_mqtt_config_tests COMMAND avic-mqtt-config-tests)
+
+  add_executable(avic-mqtt-payload-tests tests/mqtt_payload_tests.c src/mqtt_payload.c)
+  target_include_directories(avic-mqtt-payload-tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${jansson_BINARY_DIR}/include"
+    "${jansson_SOURCE_DIR}/src")
+  target_link_libraries(avic-mqtt-payload-tests PRIVATE jansson)
+  if(MSVC)
+    target_compile_options(avic-mqtt-payload-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-mqtt-payload-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME avic_mqtt_payload_tests COMMAND avic-mqtt-payload-tests)
 
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_test(
