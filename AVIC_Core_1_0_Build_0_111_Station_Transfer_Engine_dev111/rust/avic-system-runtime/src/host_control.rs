@@ -55,6 +55,8 @@ pub trait DriverAdmissionAuthority: Send + Sync {
 /// A lease owns a bound platform endpoint. Explicit cleanup reports failure;
 /// Drop is only a best-effort last resort and is not the normal commit path.
 pub trait DataPlaneEndpointLease: Send {
+    /// Descriptor must contain only Host-measured server identity and the
+    /// manager-created endpoint; never accept PID/UID/GID/SID from the request.
     fn descriptor(&self) -> Value;
     fn cleanup(self: Box<Self>) -> Result<(), &'static str>;
 }
@@ -78,6 +80,7 @@ pub trait DataPlaneEndpointManager: Send + Sync {
 /// Narrow adapter over the single Station Runtime owner. No mutable Runtime or
 /// WorkerIngressHub reference is exposed to Host Control.
 pub trait StationRuntimeControlClient: Send + Sync {
+    /// Registration is atomic: Err guarantees that no lane was installed.
     fn register_worker_lane(
         &self,
         approval: DriverAdmissionApproval,
@@ -153,7 +156,7 @@ pub fn provision_driver_instance_transaction(
         .admission_authority
         .approve(&prepared, &resolved.protocol)
         .map_err(|_| "driver_instance_admission_rejected")?;
-    if approval.worker_id() != prepared.spec.id
+    if approval.worker_id() != prepared.spec.id.as_str()
         || approval.protocol() != &resolved.protocol
     {
         return Err("driver_instance_admission_scope_mismatch");
