@@ -212,6 +212,23 @@ def _validate_driver_instance_descriptor(descriptor: Any) -> None:
         raise ValueError("config must contain finite JSON values only") from error
     if len(encoded) > 256 * 1024:
         raise ValueError("config exceeds the Host DriverInstance limit")
+    _reject_secret_config_keys(descriptor["config"])
+
+
+def _reject_secret_config_keys(value: Any, path: str = "config") -> None:
+    if isinstance(value, dict):
+        forbidden = (
+            "password", "passwd", "secret", "token", "apikey", "credential",
+            "authorization", "privatekey", "clientkey", "tlskey",
+        )
+        for key, child in value.items():
+            normalized = "".join(char for char in str(key).casefold() if char.isalnum())
+            if any(marker in normalized for marker in forbidden):
+                raise ValueError(f"secret material is forbidden in DriverInstance config ({path}.{key})")
+            _reject_secret_config_keys(child, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            _reject_secret_config_keys(child, f"{path}[{index}]")
 
 
 def _validate_worker_id(worker_id: str) -> None:
