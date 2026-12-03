@@ -1151,6 +1151,17 @@ mod tests {
             state.rearm_for_new_session(&reused_session, 101),
             Err(EndpointArmError::SessionReused)
         );
+
+        let mut process_reuse = EndpointArmState::disarmed();
+        process_reuse.arm(&first, 101).unwrap();
+        process_reuse.revoke();
+        let mut same_process = first.clone();
+        same_process.epoch += 1;
+        same_process.session_id = "session-9".to_owned();
+        assert_eq!(
+            process_reuse.rearm_for_new_session(&same_process, 101),
+            Err(EndpointArmError::ProcessIdentityReused)
+        );
     }
 
     #[test]
