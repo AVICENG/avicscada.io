@@ -592,6 +592,52 @@ impl WorkerUdsEndpointManager {
         Ok(())
     }
 
+
+    /// Register the endpoint and its point allowlist through the Station owner.
+    /// The endpoint manager does not receive or mutate WorkerIngressHub.
+    pub fn register_worker_with_owner(
+        &mut self,
+        client: &StationRuntimeControlClient,
+        approval: DriverAdmissionApproval,
+        source_id: impl Into<String>,
+        socket_path: impl Into<PathBuf>,
+        io_timeout: Duration,
+        allowed_point_ids: Vec<String>,
+        owner_timeout: Duration,
+    ) -> Result<(), WorkerUdsError> {
+        let worker_id = approval.worker_id().to_owned();
+        let source_id = source_id.into();
+        let path = socket_path.into();
+        if !valid_worker_id(&worker_id) {
+            return Err(WorkerUdsError::InvalidWorkerId);
+        }
+        if source_id.trim().is_empty() || source_id.len() > 128 {
+            return Err(WorkerUdsError::InvalidSourceId);
+        }
+        if io_timeout.is_zero() || io_timeout > Duration::from_secs(60) {
+            return Err(WorkerUdsError::InvalidTimeout);
+        }
+        use std::os::unix::ffi::OsStrExt;
+        if !path.is_absolute() || path.as_os_str().as_bytes().len() > 100 {
+            return Err(WorkerUdsError::InvalidSocketPath);
+        }
+        if self.registrations.contains_key(&worker_id) {
+            return Err(WorkerUdsError::DuplicateWorker(worker_id));
+        }
+        client
+            .register_worker_lane(approval, source_id.clone(), allowed_point_ids, owner_timeout)
+            .map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?;
+        self.registrations.insert(
+            worker_id,
+            WorkerUdsRegistration {
+                source_id,
+                path,
+                io_timeout,
+            },
+        );
+        Ok(())
+    }
+
     /// Build the Host-owned client descriptor injected into the authenticated
     /// Supervisor configure envelope. The descriptor is scoped to one Worker
     /// and Generation; the C client independently verifies the Runtime peer PID
@@ -722,6 +768,47 @@ impl WorkerUdsEndpointManager {
                     None => {
                         self.deactivate(&worker_id);
                         Ok(WorkerUdsReconcileOutcome::Inactive)
+                    }
+                };
+                (worker_id, result)
+            })
+            .collect()
+    }
+
+
+    /// Reconcile from opaque bindings issued by the Station Runtime owner.
+    /// Endpoint lifecycle remains local; no mutable Runtime reference escapes.
+    pub fn reconcile_from_owner(
+        &mut self,
+        client: &StationRuntimeControlClient,
+        owner_timeout: Duration,
+    ) -> Vec<(String, Result<WorkerUdsReconcileOutcome, WorkerUdsError>)> {
+        let worker_ids: Vec<String> = self.registrations.keys().cloned().collect();
+        worker_ids
+            .into_iter()
+            .map(|worker_id| {
+                let result = match client.active_ingress_binding(&worker_id, owner_timeout) {
+                    Ok(Some(binding)) => {
+                        if !crate::process_host::verify_process_identity(binding.process_identity())
+                            .unwrap_or(false)
+                        {
+                            self.deactivate(&worker_id);
+                            Err(WorkerUdsError::BindingNotAdmitted)
+                        } else {
+                            self.reconcile_active(
+                                &worker_id,
+                                binding.process_identity().pid,
+                                binding.generation(),
+                            )
+                        }
+                    }
+                    Ok(None) => {
+                        self.deactivate(&worker_id);
+                        Ok(WorkerUdsReconcileOutcome::Inactive)
+                    }
+                    Err(_) => {
+                        self.deactivate(&worker_id);
+                        Err(WorkerUdsError::RuntimeOwnerRejected)
                     }
                 };
                 (worker_id, result)
