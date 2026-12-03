@@ -16,9 +16,12 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
+#ifdef __linux__
+#include <linux/serial.h>
+#endif
 #endif
 
-enum { RTS_NONE = 0, RTS_ACTIVE_HIGH = 1, RTS_ACTIVE_LOW = 2 };
+enum { RTS_NONE = 0, RTS_ACTIVE_HIGH = 1, RTS_ACTIVE_LOW = 2, RTS_KERNEL_RS485 = 3 };
 
 static int parse_rts(const char *mode, int *value)
 {
@@ -35,6 +38,10 @@ static int parse_rts(const char *mode, int *value)
         *value = RTS_ACTIVE_LOW;
         return 1;
     }
+    if (strcmp(mode, "kernel_rs485") == 0) {
+        *value = RTS_KERNEL_RS485;
+        return 1;
+    }
     return 0;
 }
 
@@ -49,6 +56,28 @@ static int supported_baud(int baud)
 }
 
 #ifndef _WIN32
+static int enable_kernel_rs485(int fd)
+{
+#if defined(__linux__) && defined(TIOCSRS485) && defined(TIOCGRS485)
+    struct serial_rs485 requested;
+    struct serial_rs485 active;
+    memset(&requested, 0, sizeof(requested));
+    requested.flags = SER_RS485_ENABLED | SER_RS485_RTS_ON_SEND;
+    if (ioctl(fd, TIOCSRS485, &requested) != 0) return 0;
+    memset(&active, 0, sizeof(active));
+    if (ioctl(fd, TIOCGRS485, &active) != 0) return 0;
+    if ((active.flags & SER_RS485_ENABLED) == 0u) {
+        errno = ENOTSUP;
+        return 0;
+    }
+    return 1;
+#else
+    (void)fd;
+    errno = ENOTSUP;
+    return 0;
+#endif
+}
+
 static speed_t baud_constant(int baud)
 {
     switch (baud) {
@@ -85,6 +114,10 @@ int avic_mstp_serial_open(avic_mstp_serial *serial, int baud_rate,
     }
 
 #ifdef _WIN32
+    if (rts == RTS_KERNEL_RS485) {
+        errno = ENOTSUP;
+        return 0;
+    }
     const char *raw = getenv("AVIC_WORKER_SERIAL_HANDLE");
     if (!raw || !*raw) {
         errno = ENODEV;
@@ -167,6 +200,7 @@ int avic_mstp_serial_open(avic_mstp_serial *serial, int baud_rate,
         cfsetospeed(&options, speed) != 0 || tcsetattr(fd, TCSANOW, &options) != 0)
         return 0;
     if (tcflush(fd, TCIOFLUSH) != 0) return 0;
+    if (rts == RTS_KERNEL_RS485 && !enable_kernel_rs485(fd)) return 0;
     serial->fd = fd;
 #endif
     serial->baud_rate = baud_rate;
@@ -197,7 +231,7 @@ int avic_mstp_serial_set_tx(avic_mstp_serial *serial, int enabled)
         errno = EINVAL;
         return 0;
     }
-    if (serial->rts_mode == RTS_NONE) return 1;
+    if (serial->rts_mode == RTS_NONE || serial->rts_mode == RTS_KERNEL_RS485) return 1;
     int assert_rts = (serial->rts_mode == RTS_ACTIVE_HIGH) ? !!enabled : !enabled;
 #ifdef _WIN32
     if (!(assert_rts ? EscapeCommFunction((HANDLE)serial->handle, SETRTS)
