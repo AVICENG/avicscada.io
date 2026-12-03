@@ -2054,31 +2054,11 @@ impl HostControlRequest {
                     }
                 }
             }
-            HostControlOperation::StartDriverInstance {
-                installation_id,
-                project_id,
-                station_id,
-                driver_instance_id,
-            } => {
-                if version != HOST_CONTROL_MUTATION_VERSION {
-                    Err("unsupported_version")
-                } else if let Some((table, Some(ledger))) = instance_state {
-                    match provisioning_deps {
-                        Some(deps) => staged_start_driver_instance_transaction(
-                            table,
-                            ledger,
-                            deps,
-                            supervisor,
-                            &installation_id,
-                            &project_id,
-                            &station_id,
-                            &driver_instance_id,
-                        ),
-                        None => Err("driver_instance_staged_start_dependencies_unavailable"),
-                    }
-                } else {
-                    Err("durable_instance_state_unavailable")
-                }
+            HostControlOperation::StartDriverInstance { .. } => {
+                // Production Start is advanced by HostControlRuntime's
+                // non-blocking staged transaction. Direct dispatch cannot
+                // bypass READY/Runtime binding/endpoint activation.
+                Err("staged_start_dispatch_required")
             }
             HostControlOperation::StopDriverInstance {
                 installation_id,
