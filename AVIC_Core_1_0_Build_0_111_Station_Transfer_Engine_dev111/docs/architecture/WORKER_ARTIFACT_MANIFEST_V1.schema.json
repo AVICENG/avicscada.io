@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aviceng.com/schemas/worker-artifact-manifest-v1.schema.json",
+  "title": "AVIC C Worker Artifact Manifest v1",
+  "description": "Strict release manifest for one immutable C Worker executable on one supported platform. Signature is detached and is not part of this JSON document.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifest_version",
+    "driver_id",
+    "worker_version",
+    "platform",
+    "artifact_id",
+    "executable",
+    "host_compatibility",
+    "protocol_contract",
+    "point_binding_schema_version",
+    "build_provenance",
+    "test_evidence"
+  ],
+  "properties": {
+    "manifest_version": {
+      "const": 1
+    },
+    "driver_id": {
+      "enum": [
+        "bacnet-ip",
+        "modbus-tcp"
+      ]
+    },
+    "worker_version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+    },
+    "platform": {
+      "enum": [
+        "windows-x86_64",
+        "linux-x86_64"
+      ]
+    },
+    "artifact_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^(bacnet-ip|modbus-tcp)/(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?/(windows-x86_64|linux-x86_64)/sha256:[a-f0-9]{64}$"
+    },
+    "executable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "filename",
+        "size_bytes",
+        "sha256"
+      ],
+      "properties": {
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "host_compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_version",
+        "max_version"
+      ],
+      "properties": {
+        "min_version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+        },
+        "max_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+        }
+      }
+    },
+    "protocol_contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worker_ipc_version",
+        "control_protocol_version",
+        "config_schema_version"
+      ],
+      "properties": {
+        "worker_ipc_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "control_protocol_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "config_schema_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      }
+    },
+    "point_binding_schema_version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "build_provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "commit_sha",
+        "workflow_file",
+        "run_id"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "const": "AVICENG/avicscada.io"
+        },
+        "commit_sha": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "workflow_file": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[A-Za-z0-9._/-]+\\.ya?ml$"
+        },
+        "run_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "test_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ctest_suite_id",
+        "supervisor_integration_suite_id"
+      ],
+      "properties": {
+        "ctest_suite_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "supervisor_integration_suite_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    }
+  }
+}
