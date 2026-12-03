@@ -1145,6 +1145,31 @@ def test_compiled_c_modbus_rtu_uses_supervisor_inherited_pty_handle_when_enabled
         assert result.payload["transport_ok"] is True
         assert result.payload["result"]["values"] == [0x1234, 0xABCD]
 
+        bad_crc_result = {}
+        def request_bad_crc():
+            bad_crc_result["response"] = exchange("read", {
+                "protocol": "modbus-rtu", "serial_port": slave_path,
+                "baud_rate": 9600, "parity": "N", "data_bits": 8,
+                "stop_bits": 1, "rts_mode": "none", "unit_id": 7,
+                "timeout_ms": 2000, "function": 3, "address": 4, "count": 2,
+            })
+        bad_crc_reader = threading.Thread(target=request_bad_crc, daemon=True)
+        bad_crc_reader.start()
+        bad_crc_request = read_exact_fd(master_fd, 8)
+        assert bad_crc_request[:6] == bytes((7, 3, 0, 4, 0, 2))
+        bad_response = bytearray((7, 3, 4, 0x00, 0x01, 0x00, 0x02))
+        crc = 0xFFFF
+        for byte in bad_response:
+            crc ^= byte
+            for _ in range(8):
+                crc = (crc >> 1) ^ (0xA001 if crc & 1 else 0)
+        bad_response.extend(((crc ^ 0x01) & 0xFF, crc >> 8))
+        os.write(master_fd, bad_response)
+        bad_crc_reader.join(timeout=4)
+        assert not bad_crc_reader.is_alive(), "RTU CRC negative case did not finish"
+        assert bad_crc_result["response"].kind == "read_error"
+        assert bad_crc_result["response"].payload["code"] == "MODBUS_READ_FAILED"
+
         stopped = exchange("stop", {
             "stop_version": 1,
             "lifecycle_attempt_id": "33333333-3333-4333-8333-333333333333",
