@@ -1021,3 +1021,139 @@ def test_compiled_modbus_workers_reject_unknown_config_fields_and_wrong_timeout_
         with pytest.raises(NativeWorkerError, match="Configuration contains unknown fields or timeout has an invalid type"):
             worker.start(config)
         worker.close()
+
+
+def test_compiled_c_modbus_rtu_uses_supervisor_inherited_pty_handle_when_enabled():
+    if os.name != "posix" or not __import__("sys").platform.startswith("linux"):
+        import pytest
+        pytest.skip("Inherited PTY RTU integration test runs on Linux")
+    worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
+    if not worker_path:
+        import pytest
+        pytest.skip("RTU C Worker binary is supplied only by the native C build job")
+
+    import pty
+    import select
+    import time
+    from pathlib import Path
+    from avic_core.drivers.ipc import DriverEnvelope, encode_frame, read_frame
+
+    master_fd, slave_fd = pty.openpty()
+    slave_path = os.ttyname(slave_fd)
+    previous_fd = None
+    try:
+        try:
+            previous_fd = os.dup(198)
+        except OSError:
+            previous_fd = None
+        os.dup2(slave_fd, 198, inheritable=True)
+        env = os.environ.copy()
+        env["AVIC_WORKER_SERIAL_FD"] = "198"
+        process = subprocess.Popen(
+            [str(Path(worker_path).resolve())],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            bufsize=0, env=env, pass_fds=(198,),
+        )
+    finally:
+        if previous_fd is not None:
+            os.dup2(previous_fd, 198, inheritable=False)
+            os.close(previous_fd)
+        else:
+            os.close(198)
+        os.close(slave_fd)
+
+    scope = {
+        "installation_id": "install-rtu-handle-test",
+        "project_id": "project-rtu-handle-test",
+        "station_id": "station-rtu-handle-test",
+        "driver_instance_id": "driver-rtu-handle-test",
+        "worker_id": str(uuid4()), "generation": 1,
+    }
+    sequence = 0
+
+    def exchange(kind, payload):
+        nonlocal sequence
+        sequence += 1
+        envelope = DriverEnvelope(
+            contract="avic.driver.ipc", version=1, message_id=str(uuid4()),
+            kind=kind, **scope, sequence=sequence,
+            sent_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            correlation_id=None, payload=payload,
+        )
+        process.stdin.write(encode_frame(envelope))
+        process.stdin.flush()
+        response = read_frame(process.stdout)
+        assert response is not None, f"RTU Worker exited during {kind}: {process.stderr.read()!r}"
+        return response
+
+    def read_exact_fd(fd, size, timeout=3.0):
+        data = bytearray()
+        deadline = time.monotonic() + timeout
+        while len(data) < size:
+            remaining = deadline - time.monotonic()
+            assert remaining > 0, f"RTU request incomplete: {bytes(data).hex()}"
+            ready, _, _ = select.select([fd], [], [], remaining)
+            assert ready, f"RTU request timeout: {bytes(data).hex()}"
+            data.extend(os.read(fd, size - len(data)))
+        return bytes(data)
+
+    try:
+        ready = exchange("initialize", {"handshake_version": 1, "driver_id": "modbus-rtu"})
+        assert ready.kind == "ready"
+        configured = exchange("configure", {
+            "protocol": "modbus-rtu", "serial_port": slave_path,
+            "baud_rate": 9600, "parity": "N", "data_bits": 8,
+            "stop_bits": 1, "unit_id": 7, "timeout": 2.0,
+            "rts_mode": "none",
+        })
+        assert configured.kind == "configured"
+        started = exchange("start", {})
+        assert started.kind == "status"
+
+        read_result = {}
+        def request_read():
+            read_result["response"] = exchange("read", {
+                "protocol": "modbus-rtu", "serial_port": slave_path,
+                "baud_rate": 9600, "parity": "N", "data_bits": 8,
+                "stop_bits": 1, "rts_mode": "none", "unit_id": 7,
+                "timeout_ms": 2000, "function": 3, "address": 4, "count": 2,
+            })
+
+        reader = threading.Thread(target=request_read, daemon=True)
+        reader.start()
+        request = read_exact_fd(master_fd, 8)
+        assert request[:6] == bytes((7, 3, 0, 4, 0, 2))
+        crc = 0xFFFF
+        for byte in request[:6]:
+            crc ^= byte
+            for _ in range(8):
+                crc = (crc >> 1) ^ (0xA001 if crc & 1 else 0)
+        assert request[6:] == bytes((crc & 0xFF, crc >> 8))
+
+        response = bytearray((7, 3, 4, 0x12, 0x34, 0xAB, 0xCD))
+        crc = 0xFFFF
+        for byte in response:
+            crc ^= byte
+            for _ in range(8):
+                crc = (crc >> 1) ^ (0xA001 if crc & 1 else 0)
+        response.extend((crc & 0xFF, crc >> 8))
+        os.write(master_fd, response)
+        reader.join(timeout=4)
+        assert not reader.is_alive(), "RTU read IPC did not finish"
+        result = read_result["response"]
+        assert result.kind == "read_result"
+        assert result.payload["transport_ok"] is True
+        assert result.payload["result"]["values"] == [0x1234, 0xABCD]
+
+        stopped = exchange("stop", {
+            "stop_version": 1,
+            "lifecycle_attempt_id": "33333333-3333-4333-8333-333333333333",
+        })
+        assert stopped.kind == "stop_ack"
+        process.stdin.close()
+        assert process.wait(timeout=3) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=3)
+        os.close(master_fd)
