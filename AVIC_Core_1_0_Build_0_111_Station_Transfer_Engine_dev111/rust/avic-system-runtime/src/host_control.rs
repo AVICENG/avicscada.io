@@ -571,35 +571,41 @@ pub(crate) struct StagedStartDriverInstance {
 impl StagedStartDriverInstance {
     pub(crate) fn begin(
         supervisor: &mut crate::WorkerSupervisor,
-        table: &HostInstanceTable,
+        table: &mut HostInstanceTable,
         installation_id: String,
         project_id: String,
         station_id: String,
         driver_instance_id: String,
         request_id: String,
         version: u64,
-        deps: &HostControlProvisioningDeps,
         ledger: &mut HostGenerationLedger,
     ) -> Result<Self, &'static str> {
-        let record = table
-            .get(&installation_id, &project_id, &station_id, &driver_instance_id)
-            .ok_or("driver_instance_not_registered")?;
-        if record.state != HostInstanceState::Prepared {
-            return Err("driver_instance_not_prepared");
-        }
-        if record.active_session.is_some() {
-            return Err("driver_instance_runtime_session_already_active");
-        }
+        let (prepared, manifest) = {
+            let record = table
+                .get(&installation_id, &project_id, &station_id, &driver_instance_id)
+                .ok_or("driver_instance_not_registered")?;
+            if record.state != HostInstanceState::Prepared {
+                return Err("driver_instance_not_prepared");
+            }
+            if record.active_session.is_some() {
+                return Err("driver_instance_runtime_session_already_active");
+            }
+            (
+                record.prepared.clone(),
+                record.provisioned_manifest.clone()
+                    .ok_or("driver_instance_manifest_not_provisioned")?,
+            )
+        };
         if table.data_plane_provisioned(
             &installation_id, &project_id, &station_id, &driver_instance_id,
         ) {
             return Err("driver_instance_stale_endpoint_provisioning");
         }
-        let prepared = record.prepared.clone();
-        let manifest = record
-            .provisioned_manifest
-            .clone()
-            .ok_or("driver_instance_manifest_not_provisioned")?;
+        if supervisor.lifecycle_state(&prepared.spec.id)
+            .is_ok_and(|state| state != crate::WorkerLifecycleState::Stopped)
+        {
+            return Err("driver_instance_worker_already_started");
+        }
         if prepared.artifact_generation == 0
             || manifest.point_ids.is_empty()
             || manifest.point_bindings.as_array().is_none()
@@ -608,9 +614,25 @@ impl StagedStartDriverInstance {
             return Err("driver_instance_staged_start_input_invalid");
         }
 
-        supervisor
-            .start_deferred(prepared.spec.clone())
-            .map_err(|_| "driver_instance_deferred_spawn_failed")?;
+        if supervisor.start_deferred(prepared.spec.clone()).is_err() {
+            let reaped = match supervisor.lifecycle_state(&prepared.spec.id) {
+                Err(crate::SupervisorError::UnknownWorker(_)) => true,
+                Ok(crate::WorkerLifecycleState::Stopped) => true,
+                Ok(_) => matches!(
+                    supervisor.stop(&prepared.spec.id),
+                    Ok(status) if status.state == crate::WorkerState::Stopped
+                ),
+                Err(_) => false,
+            };
+            if !reaped {
+                let _ = table.transition_durable(
+                    &installation_id, &project_id, &station_id, &driver_instance_id,
+                    HostInstanceState::Quarantined, ledger,
+                );
+                return Err("driver_instance_deferred_spawn_quarantined");
+            }
+            return Err("driver_instance_deferred_spawn_failed");
+        }
         let runtime_epoch = match supervisor.generation(&prepared.spec.id) {
             Ok(epoch) if epoch > 0 => epoch,
             _ => {
@@ -619,16 +641,15 @@ impl StagedStartDriverInstance {
                     Ok(status) if status.state == crate::WorkerState::Stopped
                 );
                 if !reaped {
-                    let _ = table;
-                    let _ = ledger;
+                    let _ = table.transition_durable(
+                        &installation_id, &project_id, &station_id, &driver_instance_id,
+                        HostInstanceState::Quarantined, ledger,
+                    );
                     return Err("driver_instance_generation_unavailable_worker_quarantined");
                 }
                 return Err("driver_instance_runtime_epoch_unavailable");
             }
         };
-
-        // The checked authority is the only path from authenticated READY to a Runtime binding.
-        let _ = deps;
         Ok(Self {
             request_id,
             version,
