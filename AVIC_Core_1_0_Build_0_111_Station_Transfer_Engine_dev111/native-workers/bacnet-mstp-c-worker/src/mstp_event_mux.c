@@ -3,6 +3,11 @@
 #include <limits.h>
 #include <stddef.h>
 
+#ifndef _WIN32
+#include <errno.h>
+#include <poll.h>
+#endif
+
 #ifdef _WIN32
 static DWORD bounded_timeout(uint64_t now_ms, uint64_t fsm_deadline_ms,
                              uint64_t eof_deadline_ms)
@@ -75,7 +80,8 @@ avic_mstp_event_mux_status avic_mstp_event_mux_wait(
     descriptors[count].events = POLLIN;
     descriptors[count].revents = 0;
     ++count;
-    result = poll(descriptors, count, timeout);
+    do { result = poll(descriptors, count, timeout); }
+    while (result < 0 && errno == EINTR);
     if (result < 0) return AVIC_MSTP_MUX_WAIT_FAILED;
     if (result == 0) return AVIC_MSTP_MUX_TIMEOUT;
     if ((descriptors[0].revents & (POLLERR | POLLNVAL)) != 0)
