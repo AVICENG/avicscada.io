@@ -285,6 +285,17 @@ impl HostInstanceTable {
             .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)
     }
 
+    /// Test-only insertion seam for exercising Host provisioning transactions
+    /// without constructing a filesystem-backed WorkerRegistry fixture.
+    #[cfg(test)]
+    pub(crate) fn insert_prepared_for_test(
+        &mut self,
+        prepared: PreparedWorkerInstance,
+        digest: [u8; 32],
+    ) -> Result<InstanceRegistration, InstanceTableError> {
+        self.insert_prepared(prepared, digest)
+    }
+
     fn insert_prepared(
         &mut self,
         prepared: PreparedWorkerInstance,
