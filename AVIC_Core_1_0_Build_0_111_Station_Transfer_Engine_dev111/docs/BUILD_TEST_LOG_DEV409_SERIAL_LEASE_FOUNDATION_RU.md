@@ -127,3 +127,14 @@ Source audit выявил конфликт между текущей реали�
 - C Worker обязан сразу после принятия handle отключить его дальнейшее наследование для собственных дочерних процессов; этот C-side contract и tests ещё впереди.
 - Exact-head Linux и Windows Rust CI для DEV448–452 не подтверждены. Ни один новый test не объявляется passed.
 - Это значимый Supervisor/OS-handle foundation, но не production acceptance четырёх Workers.
+
+## DEV453–455 — failure retention, normative SDK и Architecture Gate
+
+- DEV453 изменил ownership передачи lease: пока spawn не завершился успешно, lease остаётся у вызывающего Supervisor. Если spawn/pipe setup возвращает ошибку, lease переносится в Supervisor-owned quarantine storage вместо автоматического drop.
+- Ошибка startup cleanup больше не удаляет Worker record безусловно. При успешном подтверждённом cleanup record удаляется и lease освобождается; при failed cleanup record остаётся, quarantine не освобождает lease.
+- DEV454 добавил нормативный serial handoff contract в `DRIVER_SDK_V1_IPC_CONTRACT_RU.md`: Unix FD 198, Windows HANDLE allowlist, запрет повторного открытия path, close child duplicate до STOP ACK, удержание parent lease до reap.
+- DEV455 добавил Architecture Gate проверки наличия Unix/Windows handoff primitives, Supervisor lease lifecycle/restart/quarantine retention, regression test markers и нормативных SDK требований.
+- Exact-head CI для DEV448–455 всё ещё не подтверждён. Rust test suite, Windows compilation, Architecture Gate и C Worker builds нельзя считать пройденными без соответствующих workflow результатов.
+- PR #124 остаётся Draft; merge не выполнялся.
+
+**Текущий честный статус:** Supervisor serial lease ownership и OS handle handoff foundation — IMPLEMENTED на уровне Rust source; regression tests — ADDED, NOT YET TESTED by exact-head CI; C Modbus RTU и BACnet MS/TP serial HAL adoption — NOT IMPLEMENTED; физическая приёмка — NOT ACCEPTED.
