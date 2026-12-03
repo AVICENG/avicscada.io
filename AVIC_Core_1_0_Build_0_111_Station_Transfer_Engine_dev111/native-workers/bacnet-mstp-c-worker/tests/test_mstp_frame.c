@@ -170,9 +170,9 @@ int main(void)
     frame.source = 10u;
     frame.destination = 0xFFu;
     frame.type = AVIC_MSTP_FRAME_TOKEN;
-    if (!expect_status("reject_token_payload",
+    if (!expect_status("reject_token_broadcast_destination",
             avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
-            AVIC_MSTP_FRAME_INVALID_LENGTH)) return 1;
+            AVIC_MSTP_FRAME_INVALID_DESTINATION)) return 1;
     frame.type = AVIC_MSTP_FRAME_DATA_NOT_EXPECTING_REPLY;
     frame.data_length = 0u;
     frame.data = NULL;
