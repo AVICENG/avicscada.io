@@ -352,7 +352,6 @@ impl StationRuntimeControlClient for Dev568OwnerTimeoutClient {
     }
 }
 
-#[test]
 fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
     use crate::host_generation_ledger::{LedgerInstanceKey, LedgerInstanceState};
     use crate::station_control_service::{
