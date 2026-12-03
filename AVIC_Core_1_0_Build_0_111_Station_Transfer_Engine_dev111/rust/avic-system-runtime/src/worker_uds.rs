@@ -802,7 +802,7 @@ impl WorkerUdsEndpointManager {
                             self.deactivate(&worker_id);
                             Err(WorkerUdsError::BindingNotAdmitted)
                         } else {
-                            self.reconcile_active(&worker_id, &binding)
+                            self.reconcile_active(&worker_id, &binding, now_monotonic_ms)
                         }
                     }
                     Ok(None) => {
