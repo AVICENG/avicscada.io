@@ -68,7 +68,7 @@ fn dev571_1_real_silent_worker_completes_stop_v1_and_os_reap() {
     assert_eq!(stopped.state, WorkerState::Stopped);
     assert_eq!(
         supervisor.lifecycle_state(worker_id).unwrap(),
-        avic_system_runtime::WorkerLifecycleState::Stopped
+        avic_system_runtime::lifecycle::WorkerLifecycleState::Stopped
     );
     assert!(
         supervisor.ready_process_identity(worker_id).is_err(),

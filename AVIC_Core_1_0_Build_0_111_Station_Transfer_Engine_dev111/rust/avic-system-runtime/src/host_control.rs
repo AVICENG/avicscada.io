@@ -615,6 +615,41 @@ pub(crate) struct StagedStartDriverInstance {
 }
 
 impl StagedStartDriverInstance {
+    #[cfg(test)]
+    pub(crate) fn set_ready_deadline_for_test(&mut self, deadline: std::time::Instant) {
+        self.ready_deadline = deadline;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn process_identity_for_test(&self) -> Option<ProcessIdentity> {
+        self.process_identity.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn session_id_for_test(&self) -> Option<String> {
+        self.session_id.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn binding_prepare_attempted_for_test(&self) -> bool {
+        self.binding_prepare_attempted
+    }
+
+    #[cfg(test)]
+    pub(crate) fn binding_prepare_uncertain_for_test(&self) -> bool {
+        self.binding_prepare_uncertain
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prepared_for_test(&self) -> &PreparedWorkerInstance {
+        &self.prepared
+    }
+
+    #[cfg(test)]
+    pub(crate) fn runtime_epoch_for_test(&self) -> u64 {
+        self.runtime_epoch
+    }
+
     pub(crate) fn begin(
         supervisor: &mut crate::WorkerSupervisor,
         table: &mut HostInstanceTable,

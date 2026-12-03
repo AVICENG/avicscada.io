@@ -4,6 +4,24 @@
 
 use crate::host_control::provisioning_fault_injection_tests::*;
 use crate::host_control::*;
+use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+use crate::driver_admission::DriverAdmissionApproval;
+use crate::host_generation_ledger::{HostGenerationLedger, LedgerInstanceKey, LedgerInstanceState};
+use crate::host_instance_table::{HostInstanceState, HostInstanceTable};
+use crate::ipc::WorkerScope;
+use crate::session_auth::VerifiedSession;
+use crate::station_control_service::{
+    HostStationRuntimeControlAdapter, StationMonotonicClock, StationRuntimeControlService,
+};
+use crate::station_runtime::StationRuntime;
+use crate::worker_ingress::TrustedWorkerIngressBinding;
+use crate::worker_registry::PreparedWorkerInstance;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[test]
 fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_state() {
@@ -106,9 +124,11 @@ fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_s
     }
 
     // Force the actual transaction deadline rather than sleeping ten seconds.
-    transaction.ready_deadline = std::time::Instant::now()
-        .checked_sub(Duration::from_millis(1))
-        .expect("monotonic deadline");
+    transaction.set_ready_deadline_for_test(
+        std::time::Instant::now()
+            .checked_sub(Duration::from_millis(1))
+            .expect("monotonic deadline"),
+    );
 
     let response = transaction
         .advance(&mut supervisor, &mut table, &mut ledger, &dependencies)
@@ -493,15 +513,13 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
     );
 
     let process_identity = transaction
-        .process_identity
-        .clone()
+        .process_identity_for_test()
         .expect("authenticated READY process identity retained");
     let session_id = transaction
-        .session_id
-        .clone()
+        .session_id_for_test()
         .expect("ambiguous session identity retained");
-    assert!(transaction.binding_prepare_attempted);
-    assert!(transaction.binding_prepare_uncertain);
+    assert!(transaction.binding_prepare_attempted_for_test());
+    assert!(transaction.binding_prepare_uncertain_for_test());
     assert_eq!(
         table
             .get(INSTALL, PROJECT, STATION, INSTANCE)
@@ -545,9 +563,9 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
             .unwrap();
     let duplicate_attestation = Dev568HandshakeAuthority
         .attest_ready_session(
-            &transaction.prepared.spec.expected_scope,
-            &transaction.prepared,
-            transaction.runtime_epoch,
+            &transaction.prepared_for_test().spec.expected_scope,
+            transaction.prepared_for_test(),
+            transaction.runtime_epoch_for_test(),
             &process_identity,
         )
         .expect("recreate the same authenticated session context");
