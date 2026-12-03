@@ -77,6 +77,9 @@ pub struct HostInstanceRecord {
     pub prepared: PreparedWorkerInstance,
     pub state: HostInstanceState,
     descriptor_digest: [u8; 32],
+    // ACTIVE is forbidden until the Station Runtime-issued endpoint descriptor
+    // and exact point manifest have been attached to this prepared Worker.
+    data_plane_provisioned: bool,
 }
 
 #[derive(Default)]
@@ -165,6 +168,7 @@ impl HostInstanceTable {
                 prepared,
                 state,
                 descriptor_digest: digest,
+                data_plane_provisioned: false,
             },
         );
         Ok(InstanceRegistration {
@@ -196,6 +200,9 @@ impl HostInstanceTable {
             .current
             .get(&key)
             .ok_or(InstanceTableError::UnknownInstance)?;
+        if next == HostInstanceState::Active && !record.data_plane_provisioned {
+            return Err(InstanceTableError::InvalidStateTransition);
+        }
         let allowed = matches!(
             (record.state, next),
             (HostInstanceState::Prepared, HostInstanceState::Active)
@@ -312,6 +319,7 @@ impl HostInstanceTable {
                 prepared,
                 state: HostInstanceState::Prepared,
                 descriptor_digest: digest,
+                data_plane_provisioned: false,
             },
         );
         Ok(InstanceRegistration {
@@ -347,10 +355,15 @@ impl HostInstanceTable {
         if record.state != HostInstanceState::Prepared {
             return Err(InstanceTableError::InvalidStateTransition);
         }
-        record
+        if record.data_plane_provisioned {
+            return Err(InstanceTableError::DescriptorEncoding);
+        }
+        let point_ids = record
             .prepared
             .inject_data_plane_provisioning(descriptor, point_bindings)
-            .map_err(|_| InstanceTableError::DescriptorEncoding)
+            .map_err(|_| InstanceTableError::DescriptorEncoding)?;
+        record.data_plane_provisioned = true;
+        Ok(point_ids)
     }
 
     pub fn get(
@@ -434,6 +447,9 @@ impl HostInstanceTable {
             .current
             .get_mut(&key)
             .ok_or(InstanceTableError::UnknownInstance)?;
+        if next == HostInstanceState::Active && !record.data_plane_provisioned {
+            return Err(InstanceTableError::InvalidStateTransition);
+        }
         let allowed = matches!(
             (record.state, next),
             (HostInstanceState::Prepared, HostInstanceState::Active)
