@@ -1157,7 +1157,16 @@ pub fn staged_start_driver_instance_transaction(
             .create_and_arm_endpoint(&prepared, runtime_generation, &binding, now_ms)
             .map_err(|_| "driver_instance_endpoint_arm_failed")?;
         let descriptor = lease.descriptor();
-        if descriptor.as_object().is_none() {
+        let descriptor_matches_binding = descriptor.as_object().is_some_and(|object| {
+            object.get("endpoint").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty())
+                && object.get("worker_id").and_then(Value::as_str) == Some(worker_id.as_str())
+                && object.get("generation").and_then(Value::as_u64) == Some(prepared.artifact_generation)
+                && object.get("runtime_generation").and_then(Value::as_u64) == Some(runtime_generation)
+                && object.get("epoch").and_then(Value::as_u64) == Some(runtime_generation)
+                && object.get("session_id").and_then(Value::as_str) == Some(sid.as_str())
+                && object.get("expected_server_pid").and_then(Value::as_u64).is_some_and(|pid| pid > 0)
+        });
+        if !descriptor_matches_binding {
             endpoint_lease = Some(lease);
             return Err("driver_instance_endpoint_descriptor_invalid");
         }
@@ -3173,13 +3182,25 @@ mod provisioning_fault_injection_tests {
         // The fixture deliberately points at a non-existent executable. This
         // proves Host enters the deferred API and fails closed before it can
         // create a Runtime binding or endpoint; it is not a positive E2E test.
-        assert_eq!(
-            staged_start_driver_instance_transaction(
-                &mut table, &mut ledger, &dependencies, &mut supervisor,
-                INSTALL, PROJECT, STATION, INSTANCE,
-            ),
-            Err("driver_instance_start_deferred_failed"),
-        );
+        let start_request = HostControlRequest {
+            version: HOST_CONTROL_MUTATION_VERSION,
+            request_id: "staged-start-deferred".into(),
+            operation: HostControlOperation::StartDriverInstance {
+                installation_id: INSTALL.into(),
+                project_id: PROJECT.into(),
+                station_id: STATION.into(),
+                driver_instance_id: INSTANCE.into(),
+            },
+        };
+        let response: Value = serde_json::from_slice(&start_request.dispatch_with_provisioning(
+            &mut supervisor,
+            &WorkerRegistry::empty(),
+            &mut table,
+            &mut ledger,
+            &dependencies,
+        )).unwrap();
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["error"]["code"], "driver_instance_start_deferred_failed");
         assert_eq!(supervisor.worker_count(), 0);
         assert_eq!(
             table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
