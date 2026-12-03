@@ -39,14 +39,18 @@ int main(void)
            AVIC_MSTP_MUX_OK);
     assert((flags & AVIC_MSTP_MUX_IPC_READABLE) != 0u);
     assert((flags & AVIC_MSTP_MUX_SERIAL_READABLE) != 0u);
+    assert(read(ipc[0], &byte, 1u) == 1);
+    assert(read(slave, &byte, 1u) == 1);
 
     /* After STOP the serial endpoint is removed; IPC remains waitable. */
     mux.serial_fd = -1;
+    assert(write(ipc[1], &byte, 1u) == 1);
     flags = 0u;
     assert(avic_mstp_event_mux_wait(&mux, 100u, 0u, 0u, &flags) ==
            AVIC_MSTP_MUX_OK);
     assert((flags & AVIC_MSTP_MUX_IPC_READABLE) != 0u);
     assert((flags & AVIC_MSTP_MUX_SERIAL_READABLE) == 0u);
+    assert(read(ipc[0], &byte, 1u) == 1);
 
     flags = 0u;
     assert(avic_mstp_event_mux_wait(&mux, 100u, 100u, 0u, &flags) ==
