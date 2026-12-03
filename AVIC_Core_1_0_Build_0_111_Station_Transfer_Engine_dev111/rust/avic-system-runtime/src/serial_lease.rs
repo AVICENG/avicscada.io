@@ -44,6 +44,12 @@ impl SerialLease {
     pub fn endpoint_key(&self) -> &str {
         &self.endpoint_key
     }
+
+    /// Borrow the already-open Supervisor lease handle for an explicit
+    /// child-process handoff. The lease object must outlive the Worker reap.
+    pub(crate) fn worker_handle(&self) -> &File {
+        &self._handle
+    }
 }
 
 #[cfg(unix)]
