@@ -595,8 +595,8 @@ impl HostInstanceTable {
             .is_some_and(|record| record.data_plane_provisioned)
     }
 
-    /// True only after the immutable endpoint descriptor and exact point
-    /// manifest have both been attached to this Prepared instance.
+    /// True when trusted Provision has attached the immutable manifest to this
+    /// Prepared instance. Endpoint descriptor attachment is queried separately.
     pub fn data_plane_provisioned(
         &self,
         installation_id: &str,
