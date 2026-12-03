@@ -147,6 +147,43 @@ static int copy_string(char *dst, size_t cap, const char *src) {
     if (!src || !*src || strlen(src) >= cap) return 0;
     memcpy(dst, src, strlen(src) + 1); return 1;
 }
+
+/* MQTT Worker v1 accepts ASCII DNS names and dotted IPv4 literals only.
+ * URI delimiters, whitespace, userinfo and path fragments are rejected. */
+static int valid_broker_host(const char *host) {
+    if (!host || !*host || strlen(host) > 253u) return 0;
+    const char *label = host;
+    for (const char *p = host;; ++p) {
+        unsigned char ch = (unsigned char)*p;
+        if (ch == '.' || ch == '\\0') {
+            size_t length = (size_t)(p - label);
+            if (length == 0 || length > 63u || label[0] == '-' || p[-1] == '-') return 0;
+            if (ch == '\\0') break;
+            label = p + 1;
+        } else if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+                     || (ch >= '0' && ch <= '9') || ch == '-')) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int valid_client_id(const char *client_id) {
+    if (!client_id || !*client_id || strlen(client_id) > 128u) return 0;
+    for (const unsigned char *p = (const unsigned char *)client_id; *p; ++p) {
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z')
+            || (*p >= '0' && *p <= '9') || *p == '-' || *p == '_' || *p == '.' || *p == ':'))
+            return 0;
+    }
+    return 1;
+}
+
+static int readable_file(const char *path) {
+    if (!path || !*path) return 0;
+    FILE *file = fopen(path, "rb");
+    if (!file) return 0;
+    return fclose(file) == 0;
+}
 static int absolute_ca_path(const char *path) {
     if (!path || !*path) return 0;
 #ifdef _WIN32
@@ -462,10 +499,12 @@ static int configure(worker_t *w,json_t *p) {
             if(strcmp(key,allowed[i])==0){found=1;break;}
         if(!found)return 0;
     }
-    if(!host||!copy_string(w->host,sizeof(w->host),host)||!cid||!copy_string(w->client_id,sizeof(w->client_id),cid)
+    if(!valid_broker_host(host)||!copy_string(w->host,sizeof(w->host),host)
+       ||!valid_client_id(cid)||!copy_string(w->client_id,sizeof(w->client_id),cid)
        ||!ji(p,"port",&port)||port<1||port>65535||!ji(p,"keepalive",&keepalive)||keepalive<10||keepalive>3600
        ||!version||strcmp(version,"3.1.1")!=0||!avic_mqtt_validate_bindings(arr)
-       ||!ca_file||!copy_string(w->tls_ca_file,sizeof(w->tls_ca_file),ca_file)||!absolute_ca_path(w->tls_ca_file))
+       ||!ca_file||!copy_string(w->tls_ca_file,sizeof(w->tls_ca_file),ca_file)
+       ||!absolute_ca_path(w->tls_ca_file)||!readable_file(w->tls_ca_file))
        return 0;
     w->port=(int)port; w->keepalive=(int)keepalive; w->mqtt_version=MQTTVERSION_3_1_1;
     w->ssl_options=(MQTTAsync_SSLOptions)MQTTAsync_SSLOptions_initializer;
