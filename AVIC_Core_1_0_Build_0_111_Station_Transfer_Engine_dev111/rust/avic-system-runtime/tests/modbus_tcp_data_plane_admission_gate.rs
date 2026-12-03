@@ -92,8 +92,8 @@ fn modbus_tcp_activation_is_blocked_until_runtime_data_plane_is_provisioned() {
                 "protocol": "modbus-tcp",
                 "host": "127.0.0.1",
                 "port": 502,
-            "unit_id": 7,
-            "timeout": 2.0
+                "unit_id": 7,
+                "timeout": 2.0
             },
             "scope": {
                 "installation_id": "template-install",
@@ -149,8 +149,8 @@ fn modbus_tcp_activation_is_blocked_until_runtime_data_plane_is_provisioned() {
             "protocol": "modbus-tcp",
             "host": "127.0.0.1",
             "port": 502,
-                "unit_id": 7,
-                "timeout": 2.0
+            "unit_id": 7,
+            "timeout": 2.0
         }
     });
 
