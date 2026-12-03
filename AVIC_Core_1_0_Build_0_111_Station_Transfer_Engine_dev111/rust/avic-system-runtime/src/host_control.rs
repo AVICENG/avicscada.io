@@ -3428,10 +3428,11 @@ pub(crate) mod provisioning_fault_injection_tests {
             &dependencies,
             &mut ledger,
         );
-        assert!(matches!(
-            result,
-            Err("driver_instance_deferred_spawn_failed")
-        ));
+        assert_eq!(
+            result.err(),
+            Some("driver_instance_deferred_spawn_failed"),
+            "unexpected deferred spawn result"
+        );
         assert_eq!(supervisor.worker_count(), 0);
         let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
         assert_eq!(record.state, HostInstanceState::Prepared);
@@ -4393,10 +4394,17 @@ pub(crate) mod provisioning_fault_injection_tests {
                 {
                     break response;
                 }
-                assert!(
-                    Instant::now() < deadline,
-                    "real Worker did not reach endpoint activation"
-                );
+                if Instant::now() >= deadline {
+                    let worker_status = supervisor.status(&worker_id());
+                    let lifecycle_state = supervisor.lifecycle_state(&worker_id());
+                    panic!(
+                        "real Worker did not reach endpoint activation; \
+                         worker_status={worker_status:?}; \
+                         lifecycle_state={lifecycle_state:?}; \
+                         staged_start_phase={:?}",
+                        transaction.phase
+                    );
+                }
                 std::thread::sleep(Duration::from_millis(10));
             };
             let response: Value = serde_json::from_slice(&response).unwrap();
@@ -4630,10 +4638,17 @@ pub(crate) mod provisioning_fault_injection_tests {
                 {
                     break response;
                 }
-                assert!(
-                    Instant::now() < deadline,
-                    "real Worker did not reach Named Pipe activation"
-                );
+                if Instant::now() >= deadline {
+                    let worker_status = supervisor.status(&worker_id());
+                    let lifecycle_state = supervisor.lifecycle_state(&worker_id());
+                    panic!(
+                        "real Worker did not reach Named Pipe activation; \
+                         worker_status={worker_status:?}; \
+                         lifecycle_state={lifecycle_state:?}; \
+                         staged_start_phase={:?}",
+                        transaction.phase
+                    );
+                }
                 std::thread::sleep(Duration::from_millis(10));
             };
             let response: Value = serde_json::from_slice(&response).unwrap();

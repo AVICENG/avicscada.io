@@ -543,14 +543,25 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
             &process_identity,
         )
         .expect("recreate the same authenticated session context");
+    let expected_session_id = duplicate_attestation.descriptor.session_id.clone();
+    let worker_status = supervisor.status(&worker_id());
+    let late_prepare_result = StationRuntimeControlClient::prepare_binding(
+        &recovery_adapter,
+        duplicate_attestation.descriptor,
+        duplicate_attestation.verified_session,
+    );
     assert!(
-        StationRuntimeControlClient::prepare_binding(
-            &recovery_adapter,
-            duplicate_attestation.descriptor,
-            duplicate_attestation.verified_session,
-        )
-        .is_err(),
-        "the late Prepare must have been applied and retained by the owner until reap confirmation"
+        late_prepare_result.is_err(),
+        "the late Prepare must have been applied and retained by the owner until reap confirmation; \
+         result={late_prepare_result:?}; \
+         expected_session_id={expected_session_id:?}; \
+         actual_session_id={session_id:?}; \
+         process_identity={process_identity:?}; \
+         runtime_epoch={}; \
+         staged_start_phase={:?}; \
+         worker_status={worker_status:?}",
+        transaction.runtime_epoch_for_test(),
+        transaction.phase
     );
     if !release_after_prepare_timeout {
         StationRuntimeControlClient::confirm_process_reaped(
