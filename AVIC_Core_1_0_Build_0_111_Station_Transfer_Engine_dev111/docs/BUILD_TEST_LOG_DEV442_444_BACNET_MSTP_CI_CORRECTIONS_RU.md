@@ -44,3 +44,15 @@ PR: #143
 - ACCEPTED: нет. MS/TP не является operational и не должен запускаться как реальный UART Worker.
 
 Не считать успешную сборку доказательством реального RS-485 обмена.
+
+
+## DEV445 — точный Linux/Windows CI результат
+
+- Исправлена ошибка самого FSM test fixture: после положительного перехода тест повторно снимал snapshot output до проверки неизвестного enum. Теперь snapshot FSM/output сбрасывается непосредственно перед отрицательным тестом.
+- Exact code HEAD: `580d606c967de465039db40e5972900f9bea595e`.
+- GitHub Actions run: `47042157200`.
+- Linux CMake configure/build: success; CTest: **11/11 passed** под ASan/UBSan.
+- Windows CMake configure/build: success; CTest: **11/11 passed**.
+- Architecture Gate на DEV442 HEAD: success.
+
+Это подтверждает компиляцию библиотек, unit/regression tests и fail-closed entrypoint. Это НЕ подтверждает работу UART/RS-485: исполняемый entrypoint по-прежнему намеренно отказывает в запуске, пока не реализованы и не приняты HAL, serial-handle handoff, Rust lifecycle и Runtime ingress.
