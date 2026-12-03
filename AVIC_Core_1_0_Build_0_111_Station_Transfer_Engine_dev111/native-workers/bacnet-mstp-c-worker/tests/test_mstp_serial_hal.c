@@ -1,3 +1,4 @@
+#define _DEFAULT_SOURCE
 #include "mstp_serial_hal.h"
 
 #include <assert.h>
