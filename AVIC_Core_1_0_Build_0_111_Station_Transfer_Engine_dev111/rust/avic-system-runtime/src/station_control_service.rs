@@ -77,6 +77,10 @@ enum Command {
         allowed_point_ids: Vec<String>,
         response: SyncSender<Result<(), StationDataPlaneError>>,
     },
+    UnregisterWorkerLane {
+        worker_id: String,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
     GetActiveBinding {
         worker_id: String,
         response: SyncSender<Option<TrustedWorkerIngressBinding>>,
@@ -118,6 +122,7 @@ pub struct StationRuntimeControlClient {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StationDataPlaneError {
     InvalidRequest,
+    ActiveWorker,
     QueueFull,
     Stopped,
     Timeout,
@@ -173,6 +178,28 @@ impl StationRuntimeControlClient {
             approval,
             source_id: source_id.into(),
             allowed_point_ids,
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(|error| match error {
+            RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
+            RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
+        })?
+    }
+
+    /// Revoke and remove an inactive Worker lane through the sole Runtime
+    /// owner. The owner refuses removal while an ACTIVE binding still exists.
+    pub(crate) fn unregister_worker_lane(
+        &self,
+        worker_id: impl Into<String>,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        let worker_id = worker_id.into();
+        if worker_id.trim().is_empty() || worker_id.len() > 128 || timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::UnregisterWorkerLane {
+            worker_id,
             response: response_tx,
         })?;
         response_rx.recv_timeout(timeout).map_err(|error| match error {
@@ -507,6 +534,19 @@ fn run_owner(
                 let result = ingress
                     .register_worker_with_point_allowlist(approval, source_id, allowed_point_ids)
                     .map_err(StationDataPlaneError::Ingress);
+                let _ = response.send(result);
+            }
+            Command::UnregisterWorkerLane { worker_id, response } => {
+                let result = if runtime
+                    .active_worker_ingress_binding(&worker_id, clock.now_ms())
+                    .is_some()
+                {
+                    Err(StationDataPlaneError::ActiveWorker)
+                } else {
+                    ingress
+                        .unregister_worker(&worker_id)
+                        .map_err(StationDataPlaneError::Ingress)
+                };
                 let _ = response.send(result);
             }
             Command::GetActiveBinding { worker_id, response } => {
