@@ -1095,11 +1095,15 @@ pub fn staged_start_driver_instance_transaction(
         if sid.trim().is_empty() {
             return Err("driver_instance_runtime_session_invalid");
         }
+        // A bounded IPC timeout can leave the owner-side outcome uncertain.
+        // Mark the session as potentially prepared before issuing the command so
+        // rollback always attempts exact-session revoke instead of assuming Err
+        // proves that no Runtime state was installed.
+        session_id = Some(sid.clone());
+        binding_prepared = true;
         deps.runtime_client
             .prepare_binding(attestation.descriptor, attestation.verified_session)
             .map_err(|_| "driver_instance_runtime_binding_prepare_failed")?;
-        binding_prepared = true;
-        session_id = Some(sid.clone());
 
         deps.runtime_client
             .worker_ready(&sid, identity.clone())
@@ -1167,17 +1171,18 @@ pub fn staged_start_driver_instance_transaction(
         let running_status = running_status.ok_or("driver_instance_running_not_confirmed")?;
         let response = worker_status_value(&running_status);
 
+        if endpoint_lease.is_none() {
+            return Err("driver_instance_endpoint_lease_missing");
+        }
         table.transition_durable(
             installation_id, project_id, station_id, driver_instance_id,
             HostInstanceState::Active, ledger,
         ).map_err(|_| "driver_instance_active_persistence_failed")?;
 
-        // commit is deliberately infallible and occurs only after durable ACTIVE.
-        if let Some(lease) = endpoint_lease.take() {
-            deps.endpoint_manager.commit(&worker_id, lease);
-        } else {
-            return Err("driver_instance_endpoint_lease_lost_after_activation");
-        }
+        // The lease was checked before durable ACTIVE; ownership transfer is
+        // infallible and therefore no fallible operation follows activation.
+        let lease = endpoint_lease.take().expect("checked endpoint lease");
+        deps.endpoint_manager.commit(&worker_id, lease);
         Ok(response)
     })();
 
