@@ -1108,13 +1108,14 @@ mod tests {
         let first = runtime.active_worker_ingress_binding("bacnet", 101).unwrap();
 
         let mut state = EndpointArmState::disarmed();
+        assert_eq!(state.arm(&first, 1_100), Err(EndpointArmError::LeaseExpired));
         assert_eq!(state.arm(&first, 101), Ok(true));
         assert!(state.is_armed_for(&first.endpoint_identity()));
-        assert_eq!(state.arm(&first), Ok(false));
+        assert_eq!(state.arm(&first, 101), Ok(false));
 
         state.revoke();
         assert_eq!(
-            state.arm(&first),
+            state.arm(&first, 101),
             Err(EndpointArmError::RequiresExplicitRearm)
         );
         assert_eq!(
@@ -1130,7 +1131,7 @@ mod tests {
         activate_test_binding(&mut runtime);
         let first = runtime.active_worker_ingress_binding("bacnet", 101).unwrap();
         let mut state = EndpointArmState::disarmed();
-        state.arm(&first).unwrap();
+        state.arm(&first, 101).unwrap();
         state.revoke();
 
         let mut next = first.clone();
