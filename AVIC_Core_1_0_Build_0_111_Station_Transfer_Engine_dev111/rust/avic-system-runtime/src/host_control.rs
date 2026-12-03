@@ -3590,6 +3590,103 @@ mod provisioning_fault_injection_tests {
         client: crate::station_control_service::StationRuntimeControlClient,
     }
 
+    #[cfg(target_os = "linux")]
+    struct TracingEndpointLease {
+        inner: Box<dyn DataPlaneEndpointLease>,
+        cleanup_calls: Arc<std::sync::atomic::AtomicUsize>,
+        trace: RuntimeRollbackTrace,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl DataPlaneEndpointLease for TracingEndpointLease {
+        fn descriptor(&self) -> Value {
+            self.inner.descriptor()
+        }
+        fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
+            self.cleanup_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.trace.push("C1:lease_cleanup");
+            self.inner.cleanup()
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    struct TracingEndpointManager {
+        inner: Arc<dyn DataPlaneEndpointManager>,
+        trace: RuntimeRollbackTrace,
+        fail_after_partial_bind: std::sync::atomic::AtomicBool,
+        fail_disarm: std::sync::atomic::AtomicBool,
+        create_calls: std::sync::atomic::AtomicUsize,
+        disarm_calls: std::sync::atomic::AtomicUsize,
+        cleanup_calls: Arc<std::sync::atomic::AtomicUsize>,
+        held_partial_lease: Mutex<Option<Box<dyn DataPlaneEndpointLease>>>,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl TracingEndpointManager {
+        fn new(inner: Arc<dyn DataPlaneEndpointManager>, trace: RuntimeRollbackTrace) -> Self {
+            Self {
+                inner,
+                trace,
+                fail_after_partial_bind: std::sync::atomic::AtomicBool::new(false),
+                fail_disarm: std::sync::atomic::AtomicBool::new(false),
+                create_calls: std::sync::atomic::AtomicUsize::new(0),
+                disarm_calls: std::sync::atomic::AtomicUsize::new(0),
+                cleanup_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                held_partial_lease: Mutex::new(None),
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl DataPlaneEndpointManager for TracingEndpointManager {
+        fn create_and_arm_endpoint(
+            &self,
+            prepared: &PreparedWorkerInstance,
+            runtime_generation: u64,
+            binding: &TrustedWorkerIngressBinding,
+            now_monotonic_ms: u64,
+        ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str> {
+            self.create_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let lease = self.inner.create_and_arm_endpoint(
+                prepared,
+                runtime_generation,
+                binding,
+                now_monotonic_ms,
+            )?;
+            if self.fail_after_partial_bind.load(std::sync::atomic::Ordering::SeqCst) {
+                *self.held_partial_lease.lock().unwrap() = Some(lease);
+                return Err("injected_partial_endpoint_arm_failure");
+            }
+            Ok(Box::new(TracingEndpointLease {
+                inner: lease,
+                cleanup_calls: self.cleanup_calls.clone(),
+                trace: self.trace.clone(),
+            }))
+        }
+
+        fn disarm(&self, worker_id: &str) -> Result<(), &'static str> {
+            self.disarm_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.trace.push("C1:disarm");
+            if self.fail_disarm.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("injected_endpoint_disarm_failure");
+            }
+            self.inner.disarm(worker_id)
+        }
+
+        fn revoke(
+            &self,
+            worker_id: &str,
+            identity: &EndpointBindingIdentity,
+        ) -> Result<(), &'static str> {
+            self.inner.revoke(worker_id, identity)
+        }
+
+        fn commit(&self, worker_id: &str, lease: Box<dyn DataPlaneEndpointLease>) {
+            self.inner.commit(worker_id, lease);
+        }
+    }
+
+
     impl SessionHandshakeAuthority for RealRuntimeHandshakeAuthority {
         fn attest_ready_session(
             &self,
