@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(avic_mqtt_paho_c_worker VERSION 0.1.0 LANGUAGES C)
 
 include(FetchContent)
+include(CTest)
 
 # Jansson 2.14.1 uses the legacy cmake_minimum_required(VERSION 2.8).
 # CMake 4.x removed that compatibility level; keep the dependency buildable
@@ -53,3 +54,12 @@ else()
   target_compile_options(avic-mqtt-paho-c-worker PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 install(TARGETS avic-mqtt-paho-c-worker RUNTIME DESTINATION bin)
+
+if(BUILD_TESTING)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(
+    NAME avic_mqtt_c_worker_ipc_smoke
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/mqtt_c_worker_smoke.py
+      $<TARGET_FILE:avic-mqtt-paho-c-worker>)
+endif()
