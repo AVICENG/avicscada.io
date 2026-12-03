@@ -50,6 +50,7 @@ def main() -> int:
     drop_next_keepalive = threading.Event()
     connect_count = 0
     ack_sequences: list[int] = []
+    ack_condition = threading.Condition()
     disconnected = threading.Event()
     server_errors: list[str] = []
 
@@ -81,7 +82,9 @@ def main() -> int:
                         reconnected.set()
                 elif service == 0x0421:
                     if len(body) == 4 and body[0] == 4 and body[1] == 7 and body[3] == 0:
-                        ack_sequences.append(body[2])
+                        with ack_condition:
+                            ack_sequences.append(body[2])
+                            ack_condition.notify_all()
                 elif service == 0x0207:
                     if drop_next_keepalive.is_set():
                         drop_next_keepalive.clear()
@@ -140,16 +143,18 @@ def main() -> int:
                 or payload.get("point_id") != "knx-p1" or payload.get("quality") != "GOOD"
                 or payload.get("value") is not True):
             raise RuntimeError(f"KNX tunneling typed point decode failed: {telegram!r}")
-        if not any(seq == 0 for seq in ack_sequences):
-            raise RuntimeError("KNX tunneling ACK for sequence 0 was not received")
+        with ack_condition:
+            if not ack_condition.wait_for(lambda: ack_sequences.count(0) >= 1, timeout=1.0):
+                raise RuntimeError("KNX tunneling ACK for sequence 0 was not received")
 
         # The same sequence is ACKed but must never be republished.
         server.sendto(packet, client_endpoint["value"])
         duplicate = exchange(process, 5, "poll", {"timeout_ms": 1500}, scope)
         if duplicate.get("kind") != "duplicate_frame":
             raise RuntimeError(f"duplicate tunneling sequence was not fenced: {duplicate!r}")
-        if ack_sequences.count(0) < 2:
-            raise RuntimeError("duplicate KNX tunneling frame was not ACKed")
+        with ack_condition:
+            if not ack_condition.wait_for(lambda: ack_sequences.count(0) >= 2, timeout=1.0):
+                raise RuntimeError("duplicate KNX tunneling frame was not ACKed")
 
         # Preserve a telegram that arrives while connection-state keepalive is in flight.
         body_next = bytes([4, 7, 1, 0]) + cemi
