@@ -5,7 +5,10 @@
 //! submit bounded bodies through this queue. The WorkerSupervisor is moved
 //! into one dedicated thread and is never shared with connection threads.
 
-use crate::host_control::{HostControlError, HostControlRequest, MAX_HOST_CONTROL_FRAME_BYTES};
+use crate::host_control::{
+    HostControlError, HostControlProvisioningDeps, HostControlRequest,
+    MAX_HOST_CONTROL_FRAME_BYTES,
+};
 use crate::host_generation_ledger::HostGenerationLedger;
 use crate::host_instance_table::HostInstanceTable;
 use crate::worker_registry::WorkerRegistry;
@@ -106,6 +109,7 @@ impl HostControlRuntime {
             Arc::new(WorkerRegistry::empty()),
             None,
             None,
+            None,
         )
     }
 
@@ -128,6 +132,30 @@ impl HostControlRuntime {
             Arc::new(registry),
             Some(journal_path),
             Some(shutdown_signal),
+            None,
+        )
+    }
+
+    /// Start the production owner with trusted provisioning dependencies.
+    /// The dependencies are moved into the sole Host owner thread.
+    pub fn start_production_with_provisioning(
+        state_dir: impl AsRef<Path>,
+        registry: WorkerRegistry,
+        shutdown_signal: Arc<AtomicBool>,
+        provisioning_deps: HostControlProvisioningDeps,
+    ) -> io::Result<Self> {
+        let state_dir = state_dir.as_ref().to_path_buf();
+        let journal_path = state_dir.join("watchdog-events.jsonl");
+        let supervisor_state = state_dir.clone();
+        Self::start_internal(
+            move || {
+                WorkerSupervisor::new_with_state_dir(&supervisor_state)
+                    .map_err(|error| io::Error::other(error.to_string()))
+            },
+            Arc::new(registry),
+            Some(journal_path),
+            Some(shutdown_signal),
+            Some(provisioning_deps),
         )
     }
 
@@ -136,6 +164,7 @@ impl HostControlRuntime {
         registry: Arc<WorkerRegistry>,
         journal_path: Option<PathBuf>,
         shutdown_signal: Option<Arc<AtomicBool>>,
+        provisioning_deps: Option<HostControlProvisioningDeps>,
     ) -> io::Result<Self>
     where
         F: FnOnce() -> io::Result<WorkerSupervisor> + Send + 'static,
@@ -278,6 +307,7 @@ impl HostControlRuntime {
                             shutdown_signal,
                             instance_table,
                             generation_ledger,
+                            provisioning_deps,
                         );
                     }
                     Err(error) => {
@@ -327,6 +357,7 @@ fn run_dispatcher(
     shutdown_signal: Option<Arc<AtomicBool>>,
     mut instance_table: HostInstanceTable,
     mut generation_ledger: Option<HostGenerationLedger>,
+    provisioning_deps: Option<HostControlProvisioningDeps>,
 ) {
     run_dispatcher_with_watchdog(
         supervisor,
@@ -336,6 +367,7 @@ fn run_dispatcher(
         shutdown_signal,
         &mut instance_table,
         &mut generation_ledger,
+        provisioning_deps,
         |supervisor| supervisor.watchdog_tick(),
     );
 }
@@ -351,6 +383,7 @@ fn run_dispatcher_with_watchdog<F>(
     shutdown_signal: Option<Arc<AtomicBool>>,
     instance_table: &mut HostInstanceTable,
     generation_ledger: &mut Option<HostGenerationLedger>,
+    provisioning_deps: Option<HostControlProvisioningDeps>,
     mut watchdog_tick: F,
 ) where
     F: FnMut(&mut WorkerSupervisor) -> Vec<crate::WatchdogEvent>,
@@ -380,12 +413,29 @@ fn run_dispatcher_with_watchdog<F>(
         match receiver.recv_timeout(SUPERVISOR_WATCHDOG_INTERVAL) {
             Ok(Command::Request { body, response }) => {
                 let result = HostControlRequest::parse(&body).map(|request| {
-                    request.dispatch_with_instance_state(
-                        &mut supervisor,
-                        &registry,
-                        instance_table,
-                        generation_ledger.as_mut(),
-                    )
+                    match provisioning_deps.as_ref() {
+                        Some(deps) => match generation_ledger.as_mut() {
+                            Some(ledger) => request.dispatch_with_provisioning(
+                                &mut supervisor,
+                                &registry,
+                                instance_table,
+                                ledger,
+                                deps,
+                            ),
+                            None => request.dispatch_with_instance_state(
+                                &mut supervisor,
+                                &registry,
+                                instance_table,
+                                None,
+                            ),
+                        },
+                        None => request.dispatch_with_instance_state(
+                            &mut supervisor,
+                            &registry,
+                            instance_table,
+                            generation_ledger.as_mut(),
+                        ),
+                    }
                 });
                 let ledger_poisoned = generation_ledger
                     .as_ref()
