@@ -2337,7 +2337,6 @@ mod dispatch_tests {
 
     #[test]
     fn owner_dispatch_rejects_untrusted_profile_without_starting_a_worker() {
-        use std::time::{SystemTime, UNIX_EPOCH};
         let path = crate::host_generation_ledger::test_ledger_path("host-control-register");
         let mut ledger = HostGenerationLedger::open(&path).unwrap();
         let mut table = HostInstanceTable::new();
