@@ -212,7 +212,7 @@ impl HostPlatformEndpointAdapter {
     }
 
     /// Build the Unix adapter around the single-owner UDS endpoint manager.
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     pub fn unix_uds(
         manager: Arc<std::sync::Mutex<crate::worker_uds::WorkerUdsEndpointManager>>,
         clock: StationMonotonicClock,
