@@ -3022,6 +3022,50 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn supervisor_serial_lease_is_held_until_worker_reap_then_released() {
+        use std::fs::OpenOptions;
+        use std::os::fd::FromRawFd;
+
+        let master_fd = unsafe {
+            libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC)
+        };
+        assert!(
+            master_fd >= 0,
+            "posix_openpt failed: {}",
+            io::Error::last_os_error()
+        );
+        let _master = unsafe { std::fs::File::from_raw_fd(master_fd) };
+        assert_eq!(unsafe { libc::grantpt(master_fd) }, 0);
+        assert_eq!(unsafe { libc::unlockpt(master_fd) }, 0);
+        let slave_name = unsafe { libc::ptsname(master_fd) };
+        assert!(!slave_name.is_null());
+        let endpoint = unsafe { std::ffi::CStr::from_ptr(slave_name) }
+            .to_str()
+            .expect("PTY endpoint must be UTF-8");
+
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start_with_serial_endpoint(fixture_spec("serial-lease-lifecycle", true), endpoint)
+            .expect("Supervisor must start Worker with its exclusive PTY lease");
+
+        assert!(
+            OpenOptions::new().read(true).write(true).open(endpoint).is_err(),
+            "a second process must not open the endpoint while Worker and Supervisor own it"
+        );
+
+        supervisor
+            .stop("serial-lease-lifecycle")
+            .expect("Supervisor must reap Worker before releasing the lease");
+
+        let reopened = OpenOptions::new().read(true).write(true).open(endpoint);
+        assert!(
+            reopened.is_ok(),
+            "confirmed Worker reap and STOP must release the exclusive serial lease"
+        );
+    }
+
     #[test]
     fn watchdog_sends_heartbeat_to_ready_idle_worker_and_tracks_lease() {
         let mut supervisor = WorkerSupervisor::new();
