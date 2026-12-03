@@ -9,6 +9,7 @@
 use crate::driver_admission::DriverAdmissionApproval;
 #[cfg(test)]
 use crate::lifecycle::WorkerLifecycleState;
+use crate::station_control_service::StationRuntimeControlClient;
 use crate::station_runtime::StationRuntime;
 use crate::worker_contract::{
     validate_worker_frame, WorkerFrameHeader, WorkerFrameKind, WORKER_HEADER_SIZE,
@@ -409,6 +410,67 @@ impl WorkerNamedPipeEndpointManager {
         Ok(())
     }
 
+
+    /// Register the Worker lane through the Station Runtime owner. This
+    /// endpoint manager does not receive a mutable WorkerIngressHub.
+    pub fn register_worker_with_owner(
+        &mut self,
+        client: &StationRuntimeControlClient,
+        approval: DriverAdmissionApproval,
+        config: WorkerNamedPipeRegistrationConfig,
+        allowed_point_ids: Vec<String>,
+        owner_timeout: Duration,
+    ) -> io::Result<()> {
+        let worker_id = approval.worker_id().to_owned();
+        let WorkerNamedPipeRegistrationConfig {
+            source_id,
+            pipe_name,
+            host_sid,
+            worker_sid,
+            io_timeout,
+        } = config;
+        let expected_pipe = format!(r"\\.\pipe\avic-worker-{worker_id}");
+        if pipe_name != expected_pipe
+            || source_id.trim().is_empty()
+            || source_id.len() > 128
+            || !valid_sid(&host_sid)
+            || !valid_sid(&worker_sid)
+            || io_timeout.is_zero()
+            || io_timeout > Duration::from_secs(60)
+            || owner_timeout.is_zero()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Worker Named Pipe registration",
+            ));
+        }
+        if self.registrations.contains_key(&worker_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Worker Named Pipe is already registered",
+            ));
+        }
+        client
+            .register_worker_lane(approval, source_id.clone(), allowed_point_ids, owner_timeout)
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("Station Runtime rejected Worker lane registration: {error:?}"),
+                )
+            })?;
+        self.registrations.insert(
+            worker_id,
+            WorkerNamedPipeRegistration {
+                source_id,
+                pipe_name,
+                host_sid,
+                worker_sid,
+                io_timeout,
+            },
+        );
+        Ok(())
+    }
+
     /// Build the Host-owned Named Pipe client descriptor for one Worker
     /// Generation. The C client verifies both server PID and TokenUser SID.
     pub fn client_descriptor(
@@ -544,6 +606,53 @@ impl WorkerNamedPipeEndpointManager {
                     None => {
                         self.deactivate(&worker_id);
                         Ok(WorkerNamedPipeReconcileOutcome::Inactive)
+                    }
+                };
+                (worker_id, result)
+            })
+            .collect()
+    }
+
+
+    /// Reconcile endpoints using only opaque ACTIVE snapshots from the
+    /// Station Runtime owner; no mutable Runtime reference enters this manager.
+    pub fn reconcile_from_owner(
+        &mut self,
+        client: &StationRuntimeControlClient,
+        owner_timeout: Duration,
+    ) -> Vec<(String, io::Result<WorkerNamedPipeReconcileOutcome>)> {
+        let worker_ids: Vec<String> = self.registrations.keys().cloned().collect();
+        worker_ids
+            .into_iter()
+            .map(|worker_id| {
+                let result = match client.active_ingress_binding(&worker_id, owner_timeout) {
+                    Ok(Some(binding)) => {
+                        if !crate::process_host::verify_process_identity(binding.process_identity())
+                            .unwrap_or(false)
+                        {
+                            self.deactivate(&worker_id);
+                            Err(io::Error::new(
+                                io::ErrorKind::PermissionDenied,
+                                "Station Runtime process identity no longer matches the OS process",
+                            ))
+                        } else {
+                            self.reconcile_active(
+                                &worker_id,
+                                binding.process_identity().pid,
+                                binding.generation(),
+                            )
+                        }
+                    }
+                    Ok(None) => {
+                        self.deactivate(&worker_id);
+                        Ok(WorkerNamedPipeReconcileOutcome::Inactive)
+                    }
+                    Err(error) => {
+                        self.deactivate(&worker_id);
+                        Err(io::Error::new(
+                            io::ErrorKind::BrokenPipe,
+                            format!("Station Runtime owner unavailable: {error:?}"),
+                        ))
                     }
                 };
                 (worker_id, result)
