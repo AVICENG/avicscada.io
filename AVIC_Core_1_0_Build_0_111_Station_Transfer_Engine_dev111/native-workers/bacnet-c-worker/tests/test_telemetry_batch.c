@@ -1,5 +1,9 @@
 #include "telemetry_batch.h"
 
+/* Keep assertions active in Release builds; test expressions validate data. */
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <assert.h>
 #include <stdint.h>
 #include <string.h>
