@@ -1237,7 +1237,6 @@ impl StagedStartDriverInstance {
             && os_reap_confirmed
             && table_cleanup_ok
             && !self.active_persistence_uncertain
-            && !self.binding_prepare_uncertain
         {
             return host_control_error_response_bytes(&self.request_id, self.version, cause);
         }
