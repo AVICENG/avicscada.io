@@ -298,7 +298,7 @@ fn write_handshake_frame<W: Write>(writer: &mut W, frame: &[u8]) -> io::Result<(
 #[cfg(all(test, unix))]
 mod supervisor_client_tests {
     use super::*;
-    use crate::session_handshake::{HandshakeChallenge, HandshakeFinish};
+    use crate::session_handshake::HandshakeFinish;
     use std::net::Shutdown;
     use std::os::unix::net::UnixStream;
     use std::thread;
@@ -434,6 +434,6 @@ mod supervisor_client_tests {
         );
         assert!(result.is_err());
         supervisor_stream.shutdown(Shutdown::Both).unwrap();
-        runtime_thread.join().unwrap().unwrap();
+        assert!(runtime_thread.join().unwrap().is_err());
     }
 }
