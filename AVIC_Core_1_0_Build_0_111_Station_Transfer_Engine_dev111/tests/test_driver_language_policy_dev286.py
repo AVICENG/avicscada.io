@@ -32,13 +32,8 @@ def test_mqtt_dev267_prototype_is_not_activated_by_python_driver_manager():
     assert "mqtt" not in service._factories
 
 
-def test_knx_python_path_is_disabled_until_knxnet_ip_c_worker_exists():
-    service = DriverManagerService.__new__(DriverManagerService)
-    service._factories = {}
-    instance = SimpleNamespace(config={"engine": "python"})
-    with pytest.raises(RuntimeError, match="KNX C Worker"):
-        service._build_knx_adapter(None, instance)
-    assert "knxnet-ip" not in service._factories
+def test_driver_manager_has_no_knx_python_builder():
+    assert not hasattr(DriverManagerService, "_build_knx_adapter")
 
 
 def test_runtime_catalog_declares_c_only_and_does_not_claim_knx_ready():
@@ -83,9 +78,15 @@ def test_legacy_python_protocol_adapters_and_paho_dependency_are_absent():
         "avic_core.drivers.mqtt_adapter",
         "avic_core.drivers.rust_point_adapter",
         "avic_core.drivers.rust_worker",
+        "avic_core.drivers.knx_adapter",
+        "avic_core.network.knx_cemi",
+        "avic_core.network.knx_tunneling",
+        "avic_core.network.knxnet_ip",
+        "avic_core.network.modbus_tcp",
     ):
         assert find_spec(module_name) is None, module_name
 
     project_root = Path(__file__).parents[1]
     pyproject = (project_root / "pyproject.toml").read_text(encoding="utf-8")
     assert "paho-mqtt" not in pyproject
+    assert "xknx" not in pyproject

@@ -298,13 +298,6 @@ class DriverManagerService:
             protocol="modbus-rtu",
         )
 
-    def _build_knx_adapter(self, core, instance: DriverInstance):
-        """Fail closed: Python KNX runtime is legacy; C KNXnet/IP Worker is not integrated yet."""
-        raise RuntimeError(
-            "KNX C Worker (KNXnet/IP only) is not yet implemented/registered; "
-            "the legacy Python/xknx adapter is NON-EXECUTING and no fallback is permitted"
-        )
-
     def _build_mqtt_adapter(self, core, instance: DriverInstance):
         """Fail closed: DEV267 is a migration prototype, not a production Supervisor-managed Worker."""
         raise RuntimeError(

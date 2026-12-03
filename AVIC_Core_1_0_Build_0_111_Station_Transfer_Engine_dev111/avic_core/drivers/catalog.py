@@ -98,7 +98,7 @@ BUILTIN_DRIVERS: tuple[DriverCatalogEntry, ...] = (
     _planned(
         "knxnet-ip", "KNXnet/IP (EIB)", "KNXnet/IP",
         DriverCategory.BUILDING_AUTOMATION,
-        "C-only KNXnet/IP Worker target. Legacy Python/xknx path is non-executing and never a fallback. The C codec/transport development slices exist, but authenticated Supervisor lifecycle, production Data Plane IPC and hardware acceptance are not complete; therefore runtime read/write/discovery capabilities remain disabled.",
+        "C-only KNXnet/IP Worker target. All Python KNX protocol modules and xknx dependency have been removed; no Python protocol implementation or fallback is permitted. The C codec/transport development slices exist, but authenticated Supervisor lifecycle, production Data Plane IPC and hardware acceptance are not complete; therefore runtime read/write/discovery capabilities remain disabled.",
     ),
     _planned(
         "mqtt", "MQTT", "MQTT 3.1.1 / 5.0",

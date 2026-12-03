@@ -38,7 +38,9 @@ Rust Supervisor — единственный владелец жизненног
 
 ## Миграция
 
-Старые Python SNMP adapters/launchers не удаляются до инвентаризации, маркировки `legacy/non-executing`, миграции catalog/DriverManager, conformance tests и подтверждённого отсутствия runtime fallback. Никакой Python fallback после включения C Worker.
+Python-протокольные реализации KNX и Modbus удалены; xknx и прямой Python Modbus socket client отсутствуют. Python API для Modbus read/identify закрыт fail-closed (HTTP 503) до подключения C Worker discovery через Rust Runtime. Python CI harness допустим только как тестовый клиент C Worker и не является runtime.
+
+Оставшийся технический долг: текущий Python DriverManager ещё содержит переходные C Worker adapters/subprocess lifecycle и Python SerialPortLease/PollingSession. Это не протокольные реализации, но нарушает целевое правило единоличного владения Rust Supervisor. Эти механизмы должны быть удалены после расширения Host Control Python client до register/provision/staged-start/stop DriverInstance; до этого Python DriverManager не считается целевым runtime.
 ## MQTT — C Worker only
 
 MQTT реализуется отдельным Paho MQTTAsync C Worker. DEV267 существует как ранний read-only MQTT 3.1.1 anonymous TCP prototype, но он не является production-ready: TLS/SecretStore, MQTT 5.0, Rust Supervisor lifecycle, direct Station Runtime Data Plane, durable Store-and-Forward and Sparkplug B acceptance отсутствуют.

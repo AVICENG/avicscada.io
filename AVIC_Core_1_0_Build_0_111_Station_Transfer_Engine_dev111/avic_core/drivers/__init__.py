@@ -8,7 +8,6 @@ from .binding_contracts import (
 )
 from .manager import DriverInstance, DriverManagerService
 from .mqtt_c_worker_adapter import MqttCWorkerPointAdapter
-from .knx_adapter import KnxPointAdapter, KnxPointBinding
 from .native_worker import NativeDriverWorker, NativeWorkerError
 from .native_worker_point_adapter import NativeWorkerPointAdapter
 from .polling import PollingSession
