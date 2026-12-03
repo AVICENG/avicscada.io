@@ -1,6 +1,7 @@
-//! Modbus TCP must run through the production Rust Host Control path.
+//! Modbus TCP must remain blocked by the production Rust Host Control gate until
+//! its C Worker implements authenticated Station Runtime Data Plane publication.
 //! The test creates a protected, digest-pinned native Worker registry and
-//! drives Register -> Start(READY) -> Stop(STOP v1 + EOF + OS reap).
+//! drives Register -> rejected Start when Runtime Data Plane provisioning is absent.
 //! No Python process, adapter or protocol runtime participates.
 
 use avic_system_runtime::host_control::{

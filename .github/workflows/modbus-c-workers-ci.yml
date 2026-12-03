@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/tests/modbus_tcp_worker_supervisor.rs'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_c_modbus_worker_dev223.py'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/drivers/manager.py'
       - '.github/workflows/modbus-c-workers-ci.yml'
