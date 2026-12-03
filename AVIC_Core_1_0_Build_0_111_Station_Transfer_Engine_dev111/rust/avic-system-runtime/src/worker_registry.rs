@@ -102,7 +102,9 @@ impl PreparedWorkerInstance {
         let is_modbus_tcp = protocol == "modbus-tcp";
         let is_bacnet_ip = protocol == "bacnet-ip";
         if !is_modbus_tcp && !is_bacnet_ip {
-            return Err(invalid("Data Plane point manifest is unsupported for this protocol"));
+            return Err(invalid(
+                "Data Plane point manifest is unsupported for this protocol",
+            ));
         }
         let bindings = point_bindings
             .as_array()
