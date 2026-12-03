@@ -367,7 +367,7 @@ impl WorkerUdsEndpoint {
         if client
             .enqueue_authenticated_batch(
                 &self.worker_id,
-                binding.process_identity().clone(),
+                binding.clone(),
                 items,
                 owner_timeout,
             )
