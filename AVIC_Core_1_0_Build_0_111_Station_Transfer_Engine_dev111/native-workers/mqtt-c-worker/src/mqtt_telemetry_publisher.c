@@ -93,6 +93,38 @@ static int valid_point_id(const char *point_id)
     return 1;
 }
 
+static int valid_endpoint(const char *endpoint)
+{
+    if (!endpoint) return 0;
+#ifdef _WIN32
+    static const char prefix[] = "\\\\\\\\.\\\\pipe\\\\avic-worker-";
+    size_t length = strlen(endpoint);
+    if (length <= sizeof(prefix) - 1u || length > MQTT_DP_MAX_ENDPOINT
+        || memcmp(endpoint, prefix, sizeof(prefix) - 1u) != 0) return 0;
+    for (size_t i = sizeof(prefix) - 1u; i < length; ++i) {
+        unsigned char ch = (unsigned char)endpoint[i];
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+            || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' || ch == ':'))
+            return 0;
+    }
+    return 1;
+#else
+    if (endpoint[0] != '/' || strlen(endpoint) > MQTT_DP_MAX_ENDPOINT) return 0;
+    const char *segment = endpoint + 1;
+    for (const char *p = segment;; ++p) {
+        if (*p == '/' || *p == '\\0') {
+            size_t length = (size_t)(p - segment);
+            if ((length == 1u && segment[0] == '.')
+                || (length == 2u && segment[0] == '.' && segment[1] == '.'))
+                return 0;
+            if (*p == '\\0') break;
+            segment = p + 1;
+        }
+    }
+    return 1;
+#endif
+}
+
 int avic_mqtt_telemetry_build_batch(
     const char *point_id,
     const json_t *typed_value,
@@ -163,15 +195,18 @@ int avic_mqtt_telemetry_publisher_configure(
         "expected_server_uid", "expected_server_gid"
 #endif
     };
-    json_t *data_plane = json_object_get((json_t *)worker_config, "data_plane");
-    json_t *bindings = json_object_get((json_t *)worker_config, "bindings");
+    json_t *data_plane;
+    json_t *bindings;
     const char *descriptor_worker;
     uint32_t server_pid, connect_timeout, io_timeout;
     avic_mqtt_telemetry_publisher *publisher = NULL;
 
     if (!publisher_out) return -1;
     *publisher_out = NULL;
-    if (!json_is_object(worker_config) || !valid_point_id(worker_id)
+    if (!json_is_object(worker_config)) return -1;
+    data_plane = json_object_get((json_t *)worker_config, "data_plane");
+    bindings = json_object_get((json_t *)worker_config, "bindings");
+    if (!valid_point_id(worker_id)
         || strlen(worker_id) >= AVIC_WORKER_ID_CAPACITY || generation == 0
         || !exact_keys(data_plane, data_plane_keys,
             sizeof(data_plane_keys) / sizeof(data_plane_keys[0]))
@@ -180,6 +215,7 @@ int avic_mqtt_telemetry_publisher_configure(
 
     json_t *endpoint_value = json_object_get(data_plane, "endpoint");
     if (!valid_text_value(endpoint_value, MQTT_DP_MAX_ENDPOINT)
+        || !valid_endpoint(json_string_value(endpoint_value))
         || !read_positive_u32(data_plane, "expected_server_pid", &server_pid)
         || !read_positive_u32(data_plane, "connect_timeout_ms", &connect_timeout)
         || connect_timeout > 60000u
