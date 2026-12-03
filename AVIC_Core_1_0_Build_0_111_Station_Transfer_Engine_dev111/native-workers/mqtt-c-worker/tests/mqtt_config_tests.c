@@ -29,21 +29,29 @@ int main(void)
     assert(!avic_mqtt_topic_matches("#", "$SYS/broker/uptime"));
     assert(avic_mqtt_topic_matches("$SYS/#", "$SYS/broker/uptime"));
 
-    json_t *valid = parse("[{\"point_id\":\"ahu.temp\",\"topic\":\"plant/ahu/temp\",\"qos\":1}]");
+    json_t *valid = parse("[{\"point_id\":\"ahu.temp\",\"topic\":\"plant/ahu/temp\",\"qos\":1,\"decoder\":\"json-number\"}]");
     assert(avic_mqtt_validate_bindings(valid));
     json_decref(valid);
 
-    json_t *duplicate_point = parse("[{\"point_id\":\"p1\",\"topic\":\"a/1\",\"qos\":0},{\"point_id\":\"p1\",\"topic\":\"a/2\",\"qos\":1}]");
+    json_t *duplicate_point = parse("[{\"point_id\":\"p1\",\"topic\":\"a/1\",\"qos\":0,\"decoder\":\"json-number\"},{\"point_id\":\"p1\",\"topic\":\"a/2\",\"qos\":1,\"decoder\":\"json-number\"}]");
     assert(!avic_mqtt_validate_bindings(duplicate_point));
     json_decref(duplicate_point);
 
-    json_t *duplicate_topic = parse("[{\"point_id\":\"p1\",\"topic\":\"a/1\",\"qos\":0},{\"point_id\":\"p2\",\"topic\":\"a/1\",\"qos\":1}]");
+    json_t *duplicate_topic = parse("[{\"point_id\":\"p1\",\"topic\":\"a/1\",\"qos\":0,\"decoder\":\"json-number\"},{\"point_id\":\"p2\",\"topic\":\"a/1\",\"qos\":1,\"decoder\":\"json-number\"}]");
     assert(!avic_mqtt_validate_bindings(duplicate_topic));
     json_decref(duplicate_topic);
 
-    json_t *unknown_key = parse("[{\"point_id\":\"p1\",\"topic\":\"a/1\",\"qos\":0,\"write\":true}]");
+    json_t *unknown_key = parse("[{\"point_id\":\"p1\",\"topic\":\"a/1\",\"qos\":0,\"decoder\":\"json-number\",\"write\":true}]");
     assert(!avic_mqtt_validate_bindings(unknown_key));
     json_decref(unknown_key);
+
+    json_t *missing_decoder = parse("[{\\"point_id\\":\\"p1\\",\\"topic\\":\\"a/1\\",\\"qos\\":0}]");
+    assert(!avic_mqtt_validate_bindings(missing_decoder));
+    json_decref(missing_decoder);
+
+    json_t *unsupported_decoder = parse("[{\\"point_id\\":\\"p1\\",\\"topic\\":\\"a/1\\",\\"qos\\":0,\\"decoder\\":\\"raw-text\\"}]");
+    assert(!avic_mqtt_validate_bindings(unsupported_decoder));
+    json_decref(unsupported_decoder);
 
     puts("mqtt_config_tests=passed");
     return 0;
