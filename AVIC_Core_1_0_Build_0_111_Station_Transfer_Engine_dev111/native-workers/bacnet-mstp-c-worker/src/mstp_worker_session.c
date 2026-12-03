@@ -120,7 +120,7 @@ avic_mstp_event_loop_status avic_mstp_worker_step(
     return avic_mstp_event_loop_step(&session->loop, wait_ms);
 }
 
-avic_mstp_session_status avic_mstp_worker_stop(
+avic_mstp_session_status avic_mstp_worker_stop_prepare(
     avic_mstp_worker_session *session, uint64_t generation,
     const char *lifecycle_attempt_id)
 {
@@ -143,6 +143,47 @@ avic_mstp_session_status avic_mstp_worker_stop(
         avic_mstp_serial_close(&session->serial);
         session->serial_adopted = false;
     }
+    session->state = AVIC_MSTP_SESSION_STOPPING;
+    return AVIC_MSTP_SESSION_OK;
+}
+
+avic_mstp_session_status avic_mstp_worker_stop_ack_sent(
+    avic_mstp_worker_session *session, uint64_t generation)
+{
+    avic_mstp_session_status status = check_generation(session, generation);
+    if (status != AVIC_MSTP_SESSION_OK) return status;
+    if (session->state != AVIC_MSTP_SESSION_STOPPING)
+        return AVIC_MSTP_SESSION_INVALID_TRANSITION;
+    session->state = AVIC_MSTP_SESSION_WAIT_SUPERVISOR_EOF;
+    return AVIC_MSTP_SESSION_OK;
+}
+
+avic_mstp_session_status avic_mstp_worker_supervisor_eof(
+    avic_mstp_worker_session *session, uint64_t generation)
+{
+    avic_mstp_session_status status = check_generation(session, generation);
+    if (status != AVIC_MSTP_SESSION_OK) return status;
+    if (session->state != AVIC_MSTP_SESSION_WAIT_SUPERVISOR_EOF)
+        return AVIC_MSTP_SESSION_INVALID_TRANSITION;
     session->state = AVIC_MSTP_SESSION_STOPPED;
     return AVIC_MSTP_SESSION_OK;
+}
+
+avic_mstp_session_status avic_mstp_worker_supervisor_eof_timeout(
+    avic_mstp_worker_session *session, uint64_t generation)
+{
+    avic_mstp_session_status status = check_generation(session, generation);
+    if (status != AVIC_MSTP_SESSION_OK) return status;
+    if (session->state != AVIC_MSTP_SESSION_WAIT_SUPERVISOR_EOF)
+        return AVIC_MSTP_SESSION_INVALID_TRANSITION;
+    session->state = AVIC_MSTP_SESSION_FAILED;
+    return AVIC_MSTP_SESSION_OK;
+}
+
+avic_mstp_session_status avic_mstp_worker_stop(
+    avic_mstp_worker_session *session, uint64_t generation,
+    const char *lifecycle_attempt_id)
+{
+    return avic_mstp_worker_stop_prepare(session, generation,
+                                         lifecycle_attempt_id);
 }
