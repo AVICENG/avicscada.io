@@ -244,6 +244,7 @@ struct Dev568OwnerTimeoutClient {
     owner_client: crate::station_control_service::StationRuntimeControlClient,
     release_owner: Arc<Mutex<Option<std::sync::mpsc::SyncSender<()>>>>,
     activate_calls: Arc<std::sync::atomic::AtomicUsize>,
+    release_after_prepare_timeout: bool,
 }
 
 impl StationRuntimeControlClient for Dev568OwnerTimeoutClient {
@@ -283,6 +284,12 @@ impl StationRuntimeControlClient for Dev568OwnerTimeoutClient {
             Err("station_runtime_binding_prepare_timeout"),
             "owner command must be enqueued before the bounded reply timeout"
         );
+        if self.release_after_prepare_timeout {
+            self.release_owner.lock().unwrap().take()
+                .expect("clean compensation must own the Station barrier")
+                .send(())
+                .expect("release owner immediately after Prepare timeout");
+        }
         result
     }
 
@@ -323,7 +330,7 @@ impl StationRuntimeControlClient for Dev568OwnerTimeoutClient {
 }
 
 #[test]
-fn dev568_ambiguous_prepare_timeout_quarantines_full_host_start_with_live_runtime_owner() {
+fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
     use crate::host_generation_ledger::{LedgerInstanceKey, LedgerInstanceState};
     use crate::station_control_service::{
         HostStationRuntimeControlAdapter, StationMonotonicClock, StationRuntimeControlService,
@@ -426,6 +433,7 @@ fn dev568_ambiguous_prepare_timeout_quarantines_full_host_start_with_live_runtim
             owner_client: owner_client.clone(),
             release_owner: release_owner.clone(),
             activate_calls: activate_calls.clone(),
+            release_after_prepare_timeout,
         }),
     };
 
@@ -466,7 +474,11 @@ fn dev568_ambiguous_prepare_timeout_quarantines_full_host_start_with_live_runtim
     assert_eq!(response["ok"], false);
     assert_eq!(
         response["error"]["code"],
-        "driver_instance_runtime_binding_prepare_timeout_quarantined"
+        if release_after_prepare_timeout {
+            "driver_instance_runtime_binding_prepare_timeout"
+        } else {
+            "driver_instance_runtime_binding_prepare_timeout_quarantined"
+        }
     );
     assert_eq!(
         supervisor.status(&worker_id()).unwrap().state,
@@ -491,7 +503,11 @@ fn dev568_ambiguous_prepare_timeout_quarantines_full_host_start_with_live_runtim
     assert!(transaction.binding_prepare_uncertain);
     assert_eq!(
         table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
-        HostInstanceState::Quarantined
+        if release_after_prepare_timeout {
+            HostInstanceState::Prepared
+        } else {
+            HostInstanceState::Quarantined
+        }
     );
     assert!(table
         .get(INSTALL, PROJECT, STATION, INSTANCE)
@@ -499,7 +515,7 @@ fn dev568_ambiguous_prepare_timeout_quarantines_full_host_start_with_live_runtim
         .active_session
         .is_none());
     assert!(!table.endpoint_descriptor_attached(INSTALL, PROJECT, STATION, INSTANCE));
-    assert_eq!(ledger.state(&ledger_key), Some(LedgerInstanceState::Quarantined));
+    assert_eq!(ledger.state(&ledger_key), Some(if release_after_prepare_timeout { LedgerInstanceState::Prepared } else { LedgerInstanceState::Quarantined }));
 
     {
         let endpoint_state = endpoint_calls.lock().unwrap();
@@ -530,20 +546,31 @@ fn dev568_ambiguous_prepare_timeout_quarantines_full_host_start_with_live_runtim
         .is_err(),
         "the late Prepare must have been applied and retained by the owner until reap confirmation"
     );
-    StationRuntimeControlClient::confirm_process_reaped(
-        &recovery_adapter,
-        &session_id,
-        process_identity,
-    )
-    .expect("late prepared session must release only after exact OS reap confirmation");
+    if !release_after_prepare_timeout {
+        StationRuntimeControlClient::confirm_process_reaped(
+            &recovery_adapter,
+            &session_id,
+            process_identity,
+        )
+        .expect("late prepared session must release only after exact OS reap confirmation");
+    } else {
+        assert!(
+            StationRuntimeControlClient::activate_binding(&recovery_adapter, &session_id).is_err(),
+            "a fully compensated session must not be re-activated"
+        );
+    }
     assert!(owner_client
         .active_ingress_binding(worker_id(), Duration::from_secs(2))
         .unwrap()
         .is_none());
     assert_eq!(
         table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap().state,
-        HostInstanceState::Quarantined,
-        "late Runtime cleanup must not downgrade Host quarantine"
+        if release_after_prepare_timeout {
+            HostInstanceState::Prepared
+        } else {
+            HostInstanceState::Quarantined
+        },
+        "late Runtime processing must not change Host rollback state"
     );
 
     service.shutdown().unwrap();
@@ -555,4 +582,15 @@ fn dev568_ambiguous_prepare_timeout_quarantines_full_host_start_with_live_runtim
     );
     drop(reopened);
     let _ = std::fs::remove_file(ledger_path);
+}
+
+
+#[test]
+fn dev568_ambiguous_prepare_timeout_compensates_to_prepared_with_live_runtime_owner() {
+    dev568_ambiguous_prepare_timeout_case(true);
+}
+
+#[test]
+fn dev568_ambiguous_prepare_timeout_quarantines_when_compensation_times_out() {
+    dev568_ambiguous_prepare_timeout_case(false);
 }
