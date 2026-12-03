@@ -808,6 +808,74 @@ impl WorkerNamedPipeEndpointManager {
             .collect()
     }
 
+    /// Initial arm: only an untouched Disarmed registration can be armed.
+    /// The binding is minted by Station Runtime only after READY and ACTIVE lease.
+    pub fn arm(
+        &mut self,
+        worker_id: &str,
+        binding: &TrustedWorkerIngressBinding,
+    ) -> io::Result<WorkerNamedPipeReconcileOutcome> {
+        if !matches!(
+            self.arm_states.get(worker_id),
+            Some(EndpointArmState::Disarmed { last_binding: None })
+        ) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "endpoint requires explicit new-session rearm"));
+        }
+        if !crate::process_host::verify_process_identity(binding.process_identity()).unwrap_or(false) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Worker process identity is not live"));
+        }
+        self.reconcile_active(worker_id, binding)
+    }
+
+    /// Restart arm: requires a different session/process and a strictly newer epoch.
+    pub fn rearm_for_new_session(
+        &mut self,
+        worker_id: &str,
+        binding: &TrustedWorkerIngressBinding,
+    ) -> io::Result<WorkerNamedPipeReconcileOutcome> {
+        if !matches!(
+            self.arm_states.get(worker_id),
+            Some(EndpointArmState::Revoked(_))
+                | Some(EndpointArmState::Disarmed { last_binding: Some(_) })
+        ) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "endpoint requires explicit new-session rearm"));
+        }
+        if !crate::process_host::verify_process_identity(binding.process_identity()).unwrap_or(false) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Worker process identity is not live"));
+        }
+        self.reconcile_active(worker_id, binding)
+    }
+
+    /// Disarm closes the pipe instance immediately but preserves the previous
+    /// identity; the same epoch cannot be armed again.
+    pub fn disarm(&mut self, worker_id: &str) -> bool {
+        let removed = self.endpoints.remove(worker_id).is_some();
+        if let Some(state) = self.arm_states.get_mut(worker_id) {
+            state.disarm();
+        }
+        removed
+    }
+
+    /// Revoke only the exact armed endpoint identity.
+    pub fn revoke(
+        &mut self,
+        worker_id: &str,
+        identity: &EndpointBindingIdentity,
+    ) -> io::Result<bool> {
+        let state = self.arm_states.get_mut(worker_id).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "Worker endpoint is not registered")
+        })?;
+        match state {
+            EndpointArmState::Armed(current) if current == identity => {
+                let removed = self.endpoints.remove(worker_id).is_some();
+                state.revoke();
+                Ok(removed)
+            }
+            EndpointArmState::Revoked(current) if current == identity => Ok(false),
+            _ => Err(io::Error::new(io::ErrorKind::PermissionDenied, "endpoint binding identity mismatch")),
+        }
+    }
+
     fn reconcile_active(
         &mut self,
         worker_id: &str,
@@ -837,8 +905,12 @@ impl WorkerNamedPipeEndpointManager {
             state.revoke();
         }
         let previous_state = state.clone();
-        state.rearm_for_new_session(binding).map_err(|error| {
-            io::Error::new(io::ErrorKind::PermissionDenied, format!("endpoint rearm rejected: {error:?}"))
+        let arm_result = match state {
+            EndpointArmState::Disarmed { last_binding: None } => state.arm(binding),
+            _ => state.rearm_for_new_session(binding),
+        };
+        arm_result.map_err(|error| {
+            io::Error::new(io::ErrorKind::PermissionDenied, format!("endpoint arm rejected: {error:?}"))
         })?;
         let endpoint = match WorkerNamedPipeEndpoint::bind(WorkerNamedPipeConfig {
             pipe_name: registration.pipe_name.clone(),
