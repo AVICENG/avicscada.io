@@ -602,6 +602,7 @@ pub(crate) struct StagedStartDriverInstance {
     session_id: Option<String>,
     process_identity: Option<ProcessIdentity>,
     binding_prepare_attempted: bool,
+    worker_ready_confirmed: bool,
     active_session_attached: bool,
     endpoint_activation_attempted: bool,
     active_persistence_uncertain: bool,
@@ -779,6 +780,7 @@ impl StagedStartDriverInstance {
             session_id: None,
             process_identity: None,
             binding_prepare_attempted: false,
+            worker_ready_confirmed: false,
             active_session_attached: false,
             endpoint_activation_attempted: false,
             active_persistence_uncertain: false,
@@ -955,6 +957,7 @@ impl StagedStartDriverInstance {
         deps.runtime_client
             .worker_ready(&session_id, process_identity.clone())
             .map_err(|_| "driver_instance_runtime_worker_ready_failed")?;
+        self.worker_ready_confirmed = true;
         let binding = deps
             .runtime_client
             .activate_binding(&session_id)
@@ -1130,7 +1133,7 @@ impl StagedStartDriverInstance {
         // Revoke: when Prepare exists this records the exact measured process
         // identity so ConfirmProcessReaped can release the reservation; when
         // Prepare was never applied this command is a harmless UnknownSession.
-        if self.binding_prepare_attempted {
+        if self.binding_prepare_attempted && !self.worker_ready_confirmed {
             if let (Some(session_id), Some(identity)) =
                 (self.session_id.as_deref(), self.process_identity.clone())
             {
