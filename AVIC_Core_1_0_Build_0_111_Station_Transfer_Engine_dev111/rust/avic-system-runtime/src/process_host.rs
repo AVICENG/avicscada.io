@@ -1062,8 +1062,10 @@ mod tests {
             &[
                 OsString::from("-c"),
                 OsString::from(
-                    "test \"$AVIC_WORKER_SERIAL_FD\" = 198 && test -t 198 && readlink /proc/self/fd/198 >/dev/null",
+                    "test \"$AVIC_WORKER_SERIAL_FD\" = 198 && test -t 198 && readlink /proc/self/fd/198 >/dev/null && ! (exec 199<> \"$1\")",
                 ),
+                OsString::from("avic-serial-handoff-test"),
+                OsString::from(endpoint),
             ],
             lease.worker_handle(),
         )
