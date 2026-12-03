@@ -128,6 +128,7 @@ fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_s
 
     let calls = calls.lock().unwrap();
     assert_eq!(calls.prepare, 0, "Runtime PrepareBinding must not run");
+    assert_eq!(calls.prepare, 0, "Runtime PrepareBinding must not be reached");
     assert_eq!(calls.create, 0, "endpoint activation must not be reached");
     assert_eq!(calls.commit, 0, "no endpoint lease may be committed");
     assert_eq!(calls.cleanup, 0, "no endpoint lease may exist");
