@@ -1642,7 +1642,7 @@ jobs:
                                  "TIOCMSET", "rtu_crc16", "RTU CRC mismatch"):
                       if marker not in modbus_rtu_hal:
                           missing_runtime_source.append(f"Modbus RTU inherited-handle HAL is missing: {marker}")
-              for marker in ("#include \\"modbus_rtu_handle.h\\"",
+              for marker in ('#include "modbus_rtu_handle.h"',
                              "avic_rtu_handle_open(", "avic_rtu_read(",
                              "SERIAL_HANDLE_REQUIRED"):
                   if marker not in modbus_main:
