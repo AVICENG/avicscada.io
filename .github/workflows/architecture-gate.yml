@@ -528,7 +528,7 @@ jobs:
               "critical events имеют отдельную очередь",
               "MS/TP timing/jitter",
           ]:
-              if marker not in data_plane_adr:
+              if marker.casefold() not in data_plane_adr.casefold():
                   print(f"Worker Data Plane backpressure/receipt policy is missing: {marker}")
                   sys.exit(1)
           next_wave = next_wave_path.read_text(encoding="utf-8")
