@@ -30,8 +30,15 @@ int main(void)
     }
     assert(avic_mstp_ipc_queue_try_pop(&queue, &body, &length) == 0);
     avic_mstp_ipc_queue_close(&queue, 0);
+    assert(avic_mstp_ipc_queue_get_close_status(&queue) == 0);
     assert(avic_mstp_ipc_queue_try_pop(&queue, &body, &length) == -1);
     assert(!avic_mstp_ipc_queue_push(&queue, first, sizeof(first)));
+    avic_mstp_ipc_queue_destroy(&queue);
+
+    assert(avic_mstp_ipc_queue_init(&queue));
+    avic_mstp_ipc_queue_close(&queue, 17);
+    assert(avic_mstp_ipc_queue_get_close_status(&queue) == 17);
+    assert(avic_mstp_ipc_queue_try_pop(&queue, &body, &length) == -1);
     avic_mstp_ipc_queue_destroy(&queue);
     puts("BACnet MS/TP bounded IPC queue tests passed");
     return 0;
