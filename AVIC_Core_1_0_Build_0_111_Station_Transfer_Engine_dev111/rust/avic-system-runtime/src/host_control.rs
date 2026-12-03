@@ -559,6 +559,8 @@ pub(crate) struct StagedStartDriverInstance {
     prepared: PreparedWorkerInstance,
     manifest: crate::host_instance_table::ProvisionedManifestState,
     runtime_epoch: u64,
+    ready_deadline: std::time::Instant,
+    running_deadline: Option<std::time::Instant>,
     phase: StagedStartPhase,
     session_id: Option<String>,
     process_identity: Option<ProcessIdentity>,
@@ -693,6 +695,8 @@ impl StagedStartDriverInstance {
             prepared,
             manifest,
             runtime_epoch,
+            ready_deadline: std::time::Instant::now() + std::time::Duration::from_secs(10),
+            running_deadline: None,
             phase: StagedStartPhase::AwaitReady,
             session_id: None,
             process_identity: None,
@@ -741,6 +745,11 @@ impl StagedStartDriverInstance {
         }
         match self.phase {
             StagedStartPhase::AwaitReady => {
+                if std::time::Instant::now() >= self.ready_deadline {
+                    return Some(self.rollback(
+                        supervisor, table, ledger, deps, "driver_instance_ready_timeout",
+                    ));
+                }
                 let state = match supervisor.lifecycle_state(self.worker_id()) {
                     Ok(state) => state,
                     Err(_) => return Some(self.rollback(supervisor, table, ledger, deps, "driver_instance_ready_state_unavailable")),
@@ -762,6 +771,11 @@ impl StagedStartDriverInstance {
                 }
             }
             StagedStartPhase::AwaitRunning => {
+                if self.running_deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+                    return Some(self.rollback(
+                        supervisor, table, ledger, deps, "driver_instance_running_timeout",
+                    ));
+                }
                 let status = match supervisor.status(self.worker_id()) {
                     Ok(status) => status,
                     Err(_) => return Some(self.rollback(supervisor, table, ledger, deps, "driver_instance_running_state_unavailable")),
@@ -867,6 +881,9 @@ impl StagedStartDriverInstance {
         supervisor
             .resume_startup(self.worker_id())
             .map_err(|_| "driver_instance_startup_resume_failed")?;
+        self.running_deadline = Some(
+            std::time::Instant::now() + std::time::Duration::from_secs(10),
+        );
         self.phase = StagedStartPhase::AwaitRunning;
         Ok(())
     }
