@@ -78,3 +78,26 @@ No operational MS/TP Worker or physical RS-485 readiness is claimed. The two-pla
 - Все перечисленные результаты относятся к точному HEAD `ebea5363607d227db651957653daf30c45da72a8`; они не подтверждают ещё не запущенный AVIC Core CI и не заменяют hardware acceptance.
 
 **Вывод по DEV568:** подтверждены Linux/Windows compile + CTest на run #632, а также успешные независимые KNX/Data Plane проверки на PR #147 HEAD. PTY/COM virtual-pair I/O, unplug fault injection, DE/RE и физическая линия остаются NOT TESTED / NOT ACCEPTED. Runtime integration остаётся NOT IMPLEMENTED.
+
+
+### Повторная проверка на PR #147 HEAD `45ecd13bd7fcd5ae840d88a2de11657afd89f9f1`
+
+- **Architecture Gate #1847 — PASS** (run `47122459098`).
+- **Paho MQTT C Worker — PASS**:
+  - Ubuntu Mosquitto acceptance (job `144318284666`) — PASS.
+  - Windows MSVC acceptance (job `144318284816`) — PASS.
+  - Linux и Windows native Paho probes (jobs `144318284459`, `144318284668`) — PASS.
+  - MQTT target links `paho-mqtt3as-static`, TLS-enabled Paho asynchronous static library. The previous Linux `MQTTAsync_create failed` is resolved on this exact HEAD.
+- **BACnet MS/TP C foundation #635 — PASS** (run `47122459035`): Linux and Windows.
+- **KNX C Worker CI #1337 — PASS** (run `47122459189`): Linux, Windows and KNX codec ASan/UBSan.
+- **Worker Data Plane SDK CI #1565 — PASS** (run `47122459080`): Linux, Windows and ASan/UBSan.
+- **AVIC Core CI #3487 — FAIL** (run `47122459148`). Failed jobs:
+  - Rust runtime Linux formatting: nested `staged_start_fault_injection` module path cannot be resolved.
+  - Rust runtime Windows unit tests: unresolved test symbols/imports and API/type mismatches.
+  - Modbus C Worker Linux/Windows: approved-point admission tests fail; Windows also has test-side `NameError: rtu_executable`.
+  - Modbus and BACnet/IP sanitizer jobs: final test executables fail to link ASan/UBSan runtime symbols.
+  - Python 3.11/3.12/3.13 Linux and Windows: 14 failures per job, including legacy Python BACnet binding/client expectations and a UI capability expectation conflicting with `disabled-python-runtime-worker-required`.
+- Эти ошибки являются реальными отказами общего CI. При этом PR #147 changed-file set не включает Rust runtime, Modbus Worker, BACnet/IP sanitizer CMake или перечисленные Python тесты. Это отдельные базовые/смежные проблемы репозитория; исправлять их возвратом Python field execution, обходом admission или ослаблением проверок нельзя.
+- PTY/COM virtual-pair I/O, unplug fault injection, DE/RE timing, physical RS-485 line и hardware acceptance не выполнены. MS/TP runtime integration остаётся NOT IMPLEMENTED.
+
+**Вывод по DEV568:** MS/TP HAL проверен на Linux/Windows; MQTT TLS linkage исправлена и принята Linux/Windows acceptance; KNX и Data Plane проверки прошли на точном HEAD `45ecd13bd7fcd5ae840d88a2de11657afd89f9f1`. PR #147 остаётся **Draft / NOT YET CI-ACCEPTED** из-за общего AVIC Core CI и незавершённых аппаратных проверок.
