@@ -3612,7 +3612,9 @@ mod provisioning_fault_injection_tests {
     #[cfg(target_os = "linux")]
     struct TracingEndpointManager {
         inner: Arc<dyn DataPlaneEndpointManager>,
+        uds_manager: Arc<Mutex<crate::worker_uds::WorkerUdsEndpointManager>>,
         trace: RuntimeRollbackTrace,
+        armed_observed: Arc<std::sync::atomic::AtomicBool>,
         fail_after_partial_bind: Arc<std::sync::atomic::AtomicBool>,
         fail_disarm: Arc<std::sync::atomic::AtomicBool>,
         create_calls: Arc<std::sync::atomic::AtomicUsize>,
@@ -3623,10 +3625,16 @@ mod provisioning_fault_injection_tests {
 
     #[cfg(target_os = "linux")]
     impl TracingEndpointManager {
-        fn new(inner: Arc<dyn DataPlaneEndpointManager>, trace: RuntimeRollbackTrace) -> Self {
+        fn new(
+            inner: Arc<dyn DataPlaneEndpointManager>,
+            uds_manager: Arc<Mutex<crate::worker_uds::WorkerUdsEndpointManager>>,
+            trace: RuntimeRollbackTrace,
+        ) -> Self {
             Self {
                 inner,
+                uds_manager,
                 trace,
+                armed_observed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 fail_after_partial_bind: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 fail_disarm: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 create_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -3654,6 +3662,15 @@ mod provisioning_fault_injection_tests {
                 now_monotonic_ms,
             )?;
             if self.fail_after_partial_bind.load(std::sync::atomic::Ordering::SeqCst) {
+                let armed = matches!(
+                    self.uds_manager
+                        .lock()
+                        .unwrap()
+                        .endpoint_arm_state(&prepared.spec.id),
+                    Some(crate::worker_ingress::EndpointArmState::Armed(_))
+                );
+                self.armed_observed
+                    .store(armed, std::sync::atomic::Ordering::SeqCst);
                 *self.held_partial_lease.lock().unwrap() = Some(lease);
                 return Err("injected_partial_endpoint_arm_failure");
             }
@@ -4185,7 +4202,7 @@ mod provisioning_fault_injection_tests {
             let endpoint_inner: Arc<dyn DataPlaneEndpointManager> = endpoint_base.clone();
             let trace = RuntimeRollbackTrace::default();
             let mut tracing_endpoint =
-                TracingEndpointManager::new(endpoint_inner, trace.clone());
+                TracingEndpointManager::new(endpoint_inner, manager.clone(), trace.clone());
             tracing_endpoint
                 .fail_after_partial_bind
                 .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -4193,6 +4210,7 @@ mod provisioning_fault_injection_tests {
                 .fail_disarm
                 .store(fail_disarm, std::sync::atomic::Ordering::SeqCst);
             let create_calls = tracing_endpoint.create_calls.clone();
+            let armed_observed = tracing_endpoint.armed_observed.clone();
             let disarm_calls = tracing_endpoint.disarm_calls.clone();
             let cleanup_calls = tracing_endpoint.cleanup_calls.clone();
             let held_partial_lease = tracing_endpoint.held_partial_lease.clone();
@@ -4264,6 +4282,7 @@ mod provisioning_fault_injection_tests {
                 crate::WorkerState::Stopped
             );
             assert_eq!(create_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert!(armed_observed.load(std::sync::atomic::Ordering::SeqCst), "real UDS listener must be Armed before rollback disarm");
             assert_eq!(disarm_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
             assert_eq!(cleanup_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
             assert!(held_partial_lease.lock().unwrap().is_some());
