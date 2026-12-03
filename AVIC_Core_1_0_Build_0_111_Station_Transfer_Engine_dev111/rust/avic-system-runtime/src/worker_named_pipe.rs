@@ -643,6 +643,14 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
     }
 }
 
+fn is_valid_worker_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() < crate::worker_contract::WORKER_ID_CAPACITY
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
+}
+
 impl WorkerNamedPipeEndpointManager {
     pub fn new() -> Self {
         Self {
@@ -668,7 +676,7 @@ impl WorkerNamedPipeEndpointManager {
             io_timeout,
         } = config;
         let expected_pipe = format!(r"\\.\pipe\avic-worker-{worker_id}");
-        if !valid_worker_id(worker_id)
+        if !is_valid_worker_id(worker_id)
             || pipe_name != expected_pipe
             || source_id.trim().is_empty()
             || source_id.len() > 128
