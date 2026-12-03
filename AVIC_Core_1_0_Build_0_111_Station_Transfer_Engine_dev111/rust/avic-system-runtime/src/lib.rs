@@ -23,6 +23,7 @@ pub mod host_control_uds;
 pub mod host_generation_ledger;
 pub mod host_instance_table;
 pub mod ipc;
+pub mod opcua_credentials;
 pub mod lifecycle;
 pub mod point_class_registry;
 pub mod point_freshness;
