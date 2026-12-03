@@ -2,22 +2,6 @@
 
 #include <string.h>
 
-static int exact_keys(const json_t *object, const char *const *keys, size_t count)
-{
-    if (!json_is_object(object)) return 0;
-    const char *key;
-    json_t *value;
-    json_object_foreach((json_t *)object, key, value) {
-        (void)value;
-        int found = 0;
-        for (size_t i = 0; i < count; ++i) {
-            if (strcmp(key, keys[i]) == 0) { found = 1; break; }
-        }
-        if (!found) return 0;
-    }
-    return 1;
-}
-
 json_t *avic_mqtt_decode_payload(
     const char *decoder,
     const void *payload,
