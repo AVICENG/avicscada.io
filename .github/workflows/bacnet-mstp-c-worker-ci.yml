@@ -30,9 +30,43 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Configure
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libjansson-dev uuid-dev
+
+      - name: Install Windows UCRT64 native dependencies
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-jansson
+
+      - name: Configure (Linux)
+        if: runner.os == 'Linux'
         run: cmake -S AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-mstp-c-worker -B build/bacnet-mstp -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-      - name: Build
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
         run: cmake --build build/bacnet-mstp --config Release --parallel 2
+
+      - name: Configure (Windows UCRT64)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: cmake -S AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-mstp-c-worker -B build/bacnet-mstp -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+
+      - name: Build (Windows UCRT64)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: cmake --build build/bacnet-mstp --config Release --parallel 2
+
       - name: Test
+        shell: bash
         run: ctest --test-dir build/bacnet-mstp -C Release --output-on-failure
