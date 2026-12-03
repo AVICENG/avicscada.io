@@ -123,6 +123,11 @@ impl VerifiedSession {
         &self.context
     }
 
+    /// Public transcript digest bound to this session; it contains no secret key material.
+    pub fn transcript_sha256(&self) -> &[u8; 32] {
+        &self.transcript_sha256
+    }
+
     pub fn transcript_sha256(&self) -> &[u8; 32] {
         &self.transcript_sha256
     }
