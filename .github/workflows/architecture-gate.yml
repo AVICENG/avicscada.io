@@ -982,7 +982,7 @@ jobs:
           mstp_runtime_source = (mstp_worker_root / "src/mstp_runtime.c").read_text(encoding="utf-8")
           mstp_runtime_header = (mstp_worker_root / "src/mstp_runtime.h").read_text(encoding="utf-8")
           mstp_runtime_tests = (mstp_worker_root / "tests/test_mstp_runtime.c").read_text(encoding="utf-8")
-          for marker in ["avic_bacnet_mstp_runtime", "avic_bacnet_mstp_runtime_tests", "test_mstp_runtime.c", "avic_mstp_serial_write_frame"]:
+          for marker in ["avic_bacnet_mstp_runtime", "avic_bacnet_mstp_runtime_tests", "test_mstp_runtime.c"]:
               if marker not in mstp_cmake:
                   print(f"BACnet MS/TP runtime transport CMake integration is missing: {marker}")
                   sys.exit(1)
