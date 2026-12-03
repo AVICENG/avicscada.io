@@ -12,9 +12,9 @@ use crate::station_control_handshake::{
     serve_authenticated_control_stream_until, StationControlCredentialProvider,
 };
 use crate::station_control_service::StationRuntimeControlClient;
+use std::ffi::CString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
-use std::ffi::CString;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
