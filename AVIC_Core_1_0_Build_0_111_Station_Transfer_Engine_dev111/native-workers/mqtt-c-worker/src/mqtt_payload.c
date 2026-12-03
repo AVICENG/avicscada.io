@@ -35,11 +35,19 @@ json_t *avic_mqtt_decode_payload(
     }
 
     json_t *result = json_object();
-    if (!result
-        || json_object_set_new(result, "value", decoded) != 0
-        || json_object_set_new(result, "value_type", json_string(value_type)) != 0) {
+    json_t *type_value = json_string(value_type);
+    if (!result || !type_value) {
         if (result) json_decref(result);
-        else json_decref(decoded);
+        if (type_value) json_decref(type_value);
+        json_decref(decoded);
+        return NULL;
+    }
+    if (json_object_set_new(result, "value", decoded) != 0) {
+        json_decref(result);
+        return NULL;
+    }
+    if (json_object_set_new(result, "value_type", type_value) != 0) {
+        json_decref(result);
         return NULL;
     }
     return result;
