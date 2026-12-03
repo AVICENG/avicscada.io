@@ -1,4 +1,3 @@
-import copy
 import json
 from pathlib import Path
 
@@ -101,7 +100,7 @@ def test_manifest_v1_rejects_invalid_identity_and_evidence_fields(validator, pat
     assert not validator.is_valid(manifest)
 
 
-def test_artifact_id_must_bind_the_manifest_driver_version_platform_and_digest(validator):
+def test_schema_grammar_does_not_replace_cross_field_artifact_id_validation(validator):
     manifest = _valid_manifest()
     manifest["artifact_id"] = "modbus-tcp/9.9.9/windows-x86_64/sha256:" + "c" * 64
     # The JSON Schema constrains the identifier's grammar. Cross-field equality
