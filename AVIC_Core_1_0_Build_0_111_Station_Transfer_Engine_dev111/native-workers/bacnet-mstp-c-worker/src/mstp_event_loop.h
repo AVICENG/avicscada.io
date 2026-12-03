@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 
 typedef enum avic_mstp_event_loop_status {
     AVIC_MSTP_LOOP_OK = 0,
@@ -57,7 +58,20 @@ avic_mstp_event_loop_status avic_mstp_event_loop_init(
     void *callback_context);
 
 /*
- * Performs one bounded iteration: serial RX, partial-frame timeout handling,
+ * External-multiplexer API. These calls never read from or wait on the serial
+ * endpoint. The caller must service IPC (including STOP) before invoking RX.
+ * now_ms is monotonic milliseconds from the same clock used by event_mux.
+ */
+avic_mstp_event_loop_status avic_mstp_event_loop_on_serial_rx(
+    avic_mstp_event_loop *loop, const uint8_t *bytes, size_t length,
+    uint64_t now_ms);
+avic_mstp_event_loop_status avic_mstp_event_loop_on_timer_tick(
+    avic_mstp_event_loop *loop, uint64_t now_ms);
+uint64_t avic_mstp_event_loop_next_deadline_ms(
+    const avic_mstp_event_loop *loop);
+
+/*
+ * Performs one bounded legacy iteration: serial RX, partial-frame timeout handling,
  * decoded-frame -> FSM transitions, due MAC timer transition, and control
  * frame TX. wait_ms bounds the serial wait; use a small quantum (1..10 ms).
  * Payload-bearing actions deliberately fail closed until the BACnet
