@@ -27,7 +27,7 @@ int main(void)
     assert(avic_mstp_ipc_queue_init(&queue));
     assert(avic_mstp_ipc_reader_start(&reader, &queue, read_pipe));
     assert(WriteFile(write_pipe, frame, (DWORD)sizeof(frame), &written, NULL));
-    assert(written == sizeof(frame));
+    assert(written == (DWORD)sizeof(frame));
     CloseHandle(write_pipe);
     assert(avic_mstp_ipc_reader_join(&reader));
     assert(avic_mstp_ipc_queue_try_pop(&queue, &body, &length) == 1);
