@@ -145,7 +145,6 @@ pub enum WorkerIngressError {
     InvalidSourceId,
     DuplicateWorker(String),
     UnknownWorker(String),
-    WorkerActive(String),
     QueueAccountingCorrupt,
     WorkerLimitReached,
     InvalidPointId,
@@ -318,9 +317,11 @@ impl WorkerIngressHub {
             .get(worker_id)
             .ok_or_else(|| WorkerIngressError::UnknownWorker(worker_id.to_owned()))?;
         let lane_items = lane.queue.len();
-        let lane_bytes = lane.queue.iter().try_fold(0usize, |total, queued| {
-            total.checked_add(queued.bytes)
-        }).ok_or(WorkerIngressError::QueueAccountingCorrupt)?;
+        let lane_bytes = lane
+            .queue
+            .iter()
+            .try_fold(0usize, |total, queued| total.checked_add(queued.bytes))
+            .ok_or(WorkerIngressError::QueueAccountingCorrupt)?;
         if lane_items != lane.stats.queued_items
             || lane_bytes != lane.stats.queued_bytes
         {
