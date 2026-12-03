@@ -434,7 +434,7 @@ jobs:
                   print(f"Telemetry WAL compatibility guard is missing: {marker}")
                   sys.exit(1)
           for marker in [
-              "RECORD_KIND_TELEMETRY_BATCH_COMMIT: u16 = 1",
+              "RECORD_KIND_TELEMETRY_BATCH_COMMIT = 1",
               "Worker Data Plane v1",
               "Worker Data Plane v2",
               "VOLATILE_ACCEPTED",
@@ -448,7 +448,7 @@ jobs:
               if marker not in event_ingress_adr:
                   print(f"DEV357 durable event ingress decision is missing required marker: {marker}")
                   sys.exit(1)
-          if "RECORD_KIND_TELEMETRY_BATCH_COMMIT = 1" not in Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/ingress_journal.rs").read_text(encoding="utf-8"):
+          if "RECORD_KIND_TELEMETRY_BATCH_COMMIT: u16 = 1" not in Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/ingress_journal.rs").read_text(encoding="utf-8"):
               print("WAL codec no longer explicitly identifies the current telemetry record kind; review format evolution")
               sys.exit(1)
           if "включая KNXnet/IP" not in data_plane_adr or "не может быть fallback" not in data_plane_adr:
