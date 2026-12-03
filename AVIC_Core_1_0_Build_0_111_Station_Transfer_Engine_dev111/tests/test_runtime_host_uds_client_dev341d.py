@@ -246,3 +246,87 @@ def test_worker_lifecycle_checks_v2_response_version():
     with pytest.raises(HostControlProtocolError):
         UnixHostControlClient(path).start_worker("w1")
     thread.join(timeout=2)
+
+
+
+def test_driver_instance_registration_uses_strict_v2_descriptor():
+    descriptor = {
+        "profile_id": "modbus-tcp",
+        "installation_id": "install-1",
+        "project_id": "project-1",
+        "station_id": "station-1",
+        "driver_instance_id": "modbus-main",
+        "generation": 4,
+        "config_schema_version": 1,
+        "config": {"host": "127.0.0.1", "port": 502},
+    }
+    path, thread, captured = _start_peer(
+        lambda request: _success_v2(
+            request,
+            {
+                "disposition": "registered",
+                "worker_id": "host-derived-worker-id",
+                "artifact_generation": 4,
+                "runtime_generation": None,
+                "runtime_generation_authority": "rust_supervisor_on_start",
+            },
+        )
+    )
+    result = UnixHostControlClient(path).register_driver_instance(descriptor)
+    thread.join(timeout=2)
+    assert result["disposition"] == "registered"
+    request = captured["request"]
+    assert request["version"] == 2
+    assert request["operation"] == "register_driver_instance"
+    assert request["payload"] == {"descriptor": descriptor}
+
+
+def test_driver_instance_start_is_host_owned_and_remote_fail_closed_is_preserved():
+    def rejected(request):
+        return {
+            "contract": "avic.runtime.host",
+            "version": 2,
+            "request_id": request["request_id"],
+            "ok": False,
+            "error": {"code": "driver_instance_start_requires_verified_process_lifecycle"},
+        }
+
+    path, thread, captured = _start_peer(rejected)
+    client = UnixHostControlClient(path)
+    with pytest.raises(HostControlRemoteError) as error:
+        client.start_driver_instance(
+            installation_id="install-1",
+            project_id="project-1",
+            station_id="station-1",
+            driver_instance_id="modbus-main",
+        )
+    thread.join(timeout=2)
+    assert error.value.code == "driver_instance_start_requires_verified_process_lifecycle"
+    assert captured["request"]["version"] == 2
+    assert captured["request"]["operation"] == "start_driver_instance"
+    assert captured["request"]["payload"] == {
+        "installation_id": "install-1",
+        "project_id": "project-1",
+        "station_id": "station-1",
+        "driver_instance_id": "modbus-main",
+    }
+
+
+def test_driver_instance_descriptor_rejects_untrusted_launch_fields_and_bad_generation():
+    client = UnixHostControlClient("/tmp/avic-runtime-host.sock")
+    descriptor = {
+        "profile_id": "modbus-tcp",
+        "installation_id": "install-1",
+        "project_id": "project-1",
+        "station_id": "station-1",
+        "driver_instance_id": "modbus-main",
+        "generation": 1,
+        "config_schema_version": 1,
+        "config": {"host": "127.0.0.1", "port": 502},
+    }
+    with pytest.raises(ValueError):
+        client.register_driver_instance({**descriptor, "executable": "/tmp/evil"})
+    with pytest.raises(ValueError):
+        client.register_driver_instance({**descriptor, "generation": True})
+    with pytest.raises(ValueError):
+        client.register_driver_instance({**descriptor, "config": {"password": "no-secrets"}})
