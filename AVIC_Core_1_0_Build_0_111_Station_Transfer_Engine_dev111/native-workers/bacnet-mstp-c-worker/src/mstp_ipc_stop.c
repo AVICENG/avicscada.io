@@ -164,6 +164,172 @@ avic_mstp_ipc_status avic_mstp_ipc_accept_initialize(
     return AVIC_MSTP_IPC_OK;
 }
 
+
+static int scope_matches(const avic_mstp_ipc_context *context, json_t *envelope)
+{
+    const char *installation_id = json_string_value(json_object_get(envelope, "installation_id"));
+    const char *project_id = json_string_value(json_object_get(envelope, "project_id"));
+    const char *station_id = json_string_value(json_object_get(envelope, "station_id"));
+    const char *driver_instance_id = json_string_value(json_object_get(envelope, "driver_instance_id"));
+    const char *worker_id = json_string_value(json_object_get(envelope, "worker_id"));
+    return installation_id != NULL && project_id != NULL && station_id != NULL &&
+        driver_instance_id != NULL && worker_id != NULL &&
+        strcmp(installation_id, context->scope.installation_id) == 0 &&
+        strcmp(project_id, context->scope.project_id) == 0 &&
+        strcmp(station_id, context->scope.station_id) == 0 &&
+        strcmp(driver_instance_id, context->scope.driver_instance_id) == 0 &&
+        strcmp(worker_id, context->scope.worker_id) == 0;
+}
+
+static int validate_next_control(
+    avic_mstp_ipc_context *context, json_t *envelope,
+    const char *kind, uint64_t expected_sequence)
+{
+    uint64_t generation = 0u, sequence = 0u;
+    if (context == NULL || !context->initialized || context->stopping ||
+        context->incoming_sequence + 1u != expected_sequence)
+        return 0;
+    if (!validate_common(envelope, kind, &generation, &sequence) ||
+        generation != context->generation || sequence != expected_sequence ||
+        !scope_matches(context, envelope))
+        return 0;
+    return 1;
+}
+
+avic_mstp_ipc_status avic_mstp_ipc_accept_configure(
+    avic_mstp_ipc_context *context, json_t *envelope,
+    avic_mstp_config *config, uint32_t *inter_octet_timeout_ms,
+    uint32_t *tx_timeout_ms)
+{
+    static const char *const fields[] = {
+        "protocol", "baud_rate", "node_role", "station_mac",
+        "remote_station_mac", "max_master", "max_info_frames",
+        "data_bits", "stop_bits", "parity", "direction_control",
+        "inter_octet_timeout_ms", "tx_timeout_ms"
+    };
+    json_t *payload;
+    const char *protocol, *role, *parity, *direction;
+    json_int_t baud, station, remote, max_master, max_info;
+    json_int_t data_bits, stop_bits, inter_octet, tx_timeout;
+    avic_mstp_config parsed;
+    if (context == NULL || envelope == NULL || config == NULL ||
+        inter_octet_timeout_ms == NULL || tx_timeout_ms == NULL)
+        return AVIC_MSTP_IPC_INVALID_ARGUMENT;
+    if (!validate_next_control(context, envelope, "configure", 2u))
+        return AVIC_MSTP_IPC_INVALID_ENVELOPE;
+    payload = json_object_get(envelope, "payload");
+    if (!exact_keys(payload, fields, sizeof(fields) / sizeof(fields[0])))
+        return AVIC_MSTP_IPC_INVALID_CONFIGURATION;
+    protocol = json_string_value(json_object_get(payload, "protocol"));
+    role = json_string_value(json_object_get(payload, "node_role"));
+    parity = json_string_value(json_object_get(payload, "parity"));
+    direction = json_string_value(json_object_get(payload, "direction_control"));
+    if (protocol == NULL || strcmp(protocol, "bacnet-mstp") != 0 ||
+        role == NULL || parity == NULL || direction == NULL ||
+        !json_is_integer(json_object_get(payload, "baud_rate")) ||
+        !json_is_integer(json_object_get(payload, "station_mac")) ||
+        !json_is_integer(json_object_get(payload, "remote_station_mac")) ||
+        !json_is_integer(json_object_get(payload, "max_master")) ||
+        !json_is_integer(json_object_get(payload, "max_info_frames")) ||
+        !json_is_integer(json_object_get(payload, "data_bits")) ||
+        !json_is_integer(json_object_get(payload, "stop_bits")) ||
+        !json_is_integer(json_object_get(payload, "inter_octet_timeout_ms")) ||
+        !json_is_integer(json_object_get(payload, "tx_timeout_ms")))
+        return AVIC_MSTP_IPC_INVALID_CONFIGURATION;
+    baud = json_integer_value(json_object_get(payload, "baud_rate"));
+    station = json_integer_value(json_object_get(payload, "station_mac"));
+    remote = json_integer_value(json_object_get(payload, "remote_station_mac"));
+    max_master = json_integer_value(json_object_get(payload, "max_master"));
+    max_info = json_integer_value(json_object_get(payload, "max_info_frames"));
+    data_bits = json_integer_value(json_object_get(payload, "data_bits"));
+    stop_bits = json_integer_value(json_object_get(payload, "stop_bits"));
+    inter_octet = json_integer_value(json_object_get(payload, "inter_octet_timeout_ms"));
+    tx_timeout = json_integer_value(json_object_get(payload, "tx_timeout_ms"));
+    if (baud <= 0 || baud > UINT32_MAX || station < 0 || station > UINT8_MAX ||
+        remote < 0 || remote > UINT8_MAX || max_master < 0 || max_master > UINT8_MAX ||
+        max_info < 0 || max_info > UINT8_MAX || data_bits != 8 || stop_bits != 1 ||
+        inter_octet <= 0 || inter_octet > UINT32_MAX ||
+        tx_timeout <= 0 || tx_timeout > UINT32_MAX || strcmp(parity, "N") != 0)
+        return AVIC_MSTP_IPC_INVALID_CONFIGURATION;
+
+    memset(&parsed, 0, sizeof(parsed));
+    parsed.baud_rate = (uint32_t)baud;
+    parsed.node_role = strcmp(role, "master") == 0 ? AVIC_MSTP_NODE_MASTER :
+        (strcmp(role, "slave") == 0 ? AVIC_MSTP_NODE_SLAVE : (avic_mstp_node_role)-1);
+    parsed.station_mac = (uint8_t)station;
+    parsed.remote_station_mac = (uint8_t)remote;
+    parsed.max_master = (uint8_t)max_master;
+    parsed.max_info_frames = (uint8_t)max_info;
+    parsed.data_bits = (uint8_t)data_bits;
+    parsed.stop_bits = (uint8_t)stop_bits;
+    parsed.parity = parity[0];
+    if (strcmp(direction, "none") == 0) parsed.direction_control = AVIC_MSTP_DIRECTION_NONE;
+    else if (strcmp(direction, "active_high") == 0) parsed.direction_control = AVIC_MSTP_DIRECTION_RTS_ACTIVE_HIGH;
+    else if (strcmp(direction, "active_low") == 0) parsed.direction_control = AVIC_MSTP_DIRECTION_RTS_ACTIVE_LOW;
+    else if (strcmp(direction, "kernel_rs485") == 0) parsed.direction_control = AVIC_MSTP_DIRECTION_KERNEL_RS485;
+    else return AVIC_MSTP_IPC_INVALID_CONFIGURATION;
+
+    if (avic_mstp_config_validate(&parsed) != AVIC_MSTP_CONFIG_OK)
+        return AVIC_MSTP_IPC_INVALID_CONFIGURATION;
+    *config = parsed;
+    *inter_octet_timeout_ms = (uint32_t)inter_octet;
+    *tx_timeout_ms = (uint32_t)tx_timeout;
+    context->incoming_sequence = 2u;
+    return AVIC_MSTP_IPC_OK;
+}
+
+avic_mstp_ipc_status avic_mstp_ipc_accept_start(
+    avic_mstp_ipc_context *context, json_t *envelope)
+{
+    static const char *const empty_fields[] = { NULL };
+    json_t *payload;
+    if (context == NULL || envelope == NULL)
+        return AVIC_MSTP_IPC_INVALID_ARGUMENT;
+    if (!validate_next_control(context, envelope, "start", 3u))
+        return AVIC_MSTP_IPC_INVALID_ENVELOPE;
+    payload = json_object_get(envelope, "payload");
+    (void)empty_fields;
+    if (!json_is_object(payload) || json_object_size(payload) != 0u)
+        return AVIC_MSTP_IPC_INVALID_ENVELOPE;
+    context->incoming_sequence = 3u;
+    return AVIC_MSTP_IPC_OK;
+}
+
+json_t *avic_mstp_ipc_build_response(
+    avic_mstp_ipc_context *context, json_t *request,
+    const char *kind, json_t *payload, const char *sent_at_utc)
+{
+    char message_id[37];
+    const char *correlation_id;
+    json_t *response, *payload_copy;
+    if (context == NULL || request == NULL || kind == NULL ||
+        payload == NULL || !json_is_object(payload) ||
+        !context->initialized || context->outgoing_sequence >= (uint64_t)INT64_MAX ||
+        !valid_timestamp(sent_at_utc) ||
+        (correlation_id = json_string_value(json_object_get(request, "message_id"))) == NULL ||
+        !avic_mstp_ipc_uuid_valid(correlation_id) || !create_uuid(message_id))
+        return NULL;
+    payload_copy = json_deep_copy(payload);
+    if (payload_copy == NULL) return NULL;
+    response = json_pack("{s:s,s:i,s:s,s:s,s:s,s:s,s:s,s:s,s:s,s:I,s:I,s:s,s:s,s:o}",
+        "contract", "avic.driver.ipc",
+        "version", 1,
+        "message_id", message_id,
+        "kind", kind,
+        "installation_id", context->scope.installation_id,
+        "project_id", context->scope.project_id,
+        "station_id", context->scope.station_id,
+        "driver_instance_id", context->scope.driver_instance_id,
+        "worker_id", context->scope.worker_id,
+        "generation", (json_int_t)context->generation,
+        "sequence", (json_int_t)(context->outgoing_sequence + 1u),
+        "sent_at", sent_at_utc,
+        "correlation_id", correlation_id,
+        "payload", payload_copy);
+    if (response != NULL) ++context->outgoing_sequence;
+    return response;
+}
+
 avic_mstp_ipc_status avic_mstp_ipc_accept_stop(
     avic_mstp_ipc_context *context, json_t *envelope)
 {
