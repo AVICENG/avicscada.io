@@ -855,7 +855,7 @@ def test_driver_manager_selects_dedicated_modbus_rtu_c_worker(tmp_path, monkeypa
             config={
                 "engine": "c", "serial_port": "/dev/ttyUSB0",
                 "baud_rate": 9600, "parity": "N", "data_bits": 8,
-                "stop_bits": 1, "unit_id": 7, "timeout": 2.0,
+                "stop_bits": 1, "unit_id": 7, "timeout": 1.0,
                 "bindings": [{
                     "point_id": "rtu-point-1", "function": 3,
                     "address": 0, "count": 1, "data_type": "uint16",
@@ -1104,7 +1104,7 @@ def test_compiled_c_modbus_rtu_uses_supervisor_inherited_pty_handle_when_enabled
                 "protocol": "modbus-rtu", "serial_port": slave_path,
                 "baud_rate": 9600, "parity": "N", "data_bits": 8,
                 "stop_bits": 1, "rts_mode": "none", "unit_id": 7,
-                "timeout_ms": 2000, "function": 3, "address": 4, "count": 2,
+                "timeout_ms": 1000, "function": 3, "address": 4, "count": 2,
             })
 
         reader = threading.Thread(target=request_read, daemon=True)
@@ -1139,7 +1139,7 @@ def test_compiled_c_modbus_rtu_uses_supervisor_inherited_pty_handle_when_enabled
                 "protocol": "modbus-rtu", "serial_port": slave_path,
                 "baud_rate": 9600, "parity": "N", "data_bits": 8,
                 "stop_bits": 1, "rts_mode": "none", "unit_id": 7,
-                "timeout_ms": 2000, "function": 3, "address": 4, "count": 2,
+                "timeout_ms": 1000, "function": 3, "address": 4, "count": 2,
             })
         bad_crc_reader = threading.Thread(target=request_bad_crc, daemon=True)
         bad_crc_reader.start()
@@ -1157,6 +1157,36 @@ def test_compiled_c_modbus_rtu_uses_supervisor_inherited_pty_handle_when_enabled
         assert not bad_crc_reader.is_alive(), "RTU CRC negative case did not finish"
         assert bad_crc_result["response"].kind == "read_error"
         assert bad_crc_result["response"].payload["code"] == "MODBUS_READ_FAILED"
+
+        # One response deadline must cover both the header and data phases.
+        # Each phase arrives within 1s, but the complete response exceeds 1s.
+        timeout_result = {}
+        def request_slow_response():
+            timeout_result["response"] = exchange("read", {
+                "protocol": "modbus-rtu", "serial_port": slave_path,
+                "baud_rate": 9600, "parity": "N", "data_bits": 8,
+                "stop_bits": 1, "rts_mode": "none", "unit_id": 7,
+                "timeout_ms": 1000, "function": 3, "address": 4, "count": 2,
+            })
+        slow_reader = threading.Thread(target=request_slow_response, daemon=True)
+        slow_reader.start()
+        slow_request = read_exact_fd(master_fd, 8)
+        assert slow_request[:6] == bytes((7, 3, 0, 4, 0, 2))
+        slow_response = bytearray((7, 3, 4, 0x00, 0x01, 0x00, 0x02))
+        crc = 0xFFFF
+        for byte in slow_response:
+            crc ^= byte
+            for _ in range(8):
+                crc = (crc >> 1) ^ (0xA001 if crc & 1 else 0)
+        slow_response.extend((crc & 0xFF, crc >> 8))
+        time.sleep(0.55)
+        os.write(master_fd, slow_response[:3])
+        time.sleep(0.55)
+        os.write(master_fd, slow_response[3:])
+        slow_reader.join(timeout=2)
+        assert not slow_reader.is_alive(), "RTU absolute-deadline negative case did not finish"
+        assert timeout_result["response"].kind == "read_error"
+        assert timeout_result["response"].payload["code"] == "MODBUS_READ_FAILED"
 
         stopped = exchange("stop", {
             "stop_version": 1,
