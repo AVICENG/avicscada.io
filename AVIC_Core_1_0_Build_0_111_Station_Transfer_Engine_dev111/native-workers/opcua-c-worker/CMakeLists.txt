@@ -18,7 +18,8 @@ FetchContent_Declare(jansson
 FetchContent_MakeAvailable(jansson)
 
 if(NOT WIN32)
-  find_package(UUID REQUIRED)
+  find_package(Threads REQUIRED)
+  find_library(UUID_LIBRARY NAMES uuid REQUIRED)
 endif()
 
 add_executable(avic-opcua-c-worker src/main.c)
@@ -29,7 +30,7 @@ target_include_directories(avic-opcua-c-worker PRIVATE
 if(WIN32)
   target_link_libraries(avic-opcua-c-worker PRIVATE Rpcrt4)
 else()
-  target_link_libraries(avic-opcua-c-worker PRIVATE ${UUID_LIBRARIES})
+  target_link_libraries(avic-opcua-c-worker PRIVATE Threads::Threads ${UUID_LIBRARY})
 endif()
 if(MSVC)
   target_compile_options(avic-opcua-c-worker PRIVATE /W4 /WX)
