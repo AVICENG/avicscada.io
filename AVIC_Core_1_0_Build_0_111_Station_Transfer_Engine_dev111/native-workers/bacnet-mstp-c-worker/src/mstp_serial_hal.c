@@ -374,6 +374,32 @@ static int monotonic_ms(uint64_t *value)
 #endif
 }
 
+static int wait_final_character_guard(avic_mstp_serial *serial, uint64_t deadline)
+{
+    uint64_t now = 0;
+    if (!monotonic_ms(&now)) return 0;
+    const uint64_t guard_ms = (10000u + (uint64_t)serial->baud_rate - 1u) /
+                              (uint64_t)serial->baud_rate;
+    if (now + guard_ms > deadline) {
+        errno = ETIMEDOUT;
+        return 0;
+    }
+#ifdef _WIN32
+    Sleep((DWORD)(guard_ms == 0u ? 1u : guard_ms));
+#else
+    struct timespec pause;
+    pause.tv_sec = (time_t)(guard_ms / 1000u);
+    pause.tv_nsec = (long)((guard_ms % 1000u) * 1000000u);
+    while (nanosleep(&pause, &pause) != 0 && errno == EINTR) {}
+#endif
+    if (!monotonic_ms(&now)) return 0;
+    if (now > deadline) {
+        errno = ETIMEDOUT;
+        return 0;
+    }
+    return 1;
+}
+
 static int wait_transmit_complete(avic_mstp_serial *serial, uint64_t deadline)
 {
     for (;;) {
@@ -391,13 +417,13 @@ static int wait_transmit_complete(avic_mstp_serial *serial, uint64_t deadline)
             errno = EIO;
             return 0;
         }
-        if (status.cbOutQue == 0u) return 1;
+        if (status.cbOutQue == 0u) return wait_final_character_guard(serial, deadline);
         Sleep(1);
 #else
 #if defined(TIOCOUTQ)
         int queued = 0;
         if (ioctl(serial->fd, TIOCOUTQ, &queued) != 0) return 0;
-        if (queued == 0) return 1;
+        if (queued == 0) return wait_final_character_guard(serial, deadline);
         struct timespec pause = {0, 1000000L};
         while (nanosleep(&pause, &pause) != 0 && errno == EINTR) {}
 #else
