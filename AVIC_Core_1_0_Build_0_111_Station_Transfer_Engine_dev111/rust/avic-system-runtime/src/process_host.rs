@@ -1023,6 +1023,71 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn serial_lease_handle_is_inherited_only_at_the_dedicated_worker_fd() {
+        use std::ffi::OsString;
+        use std::os::fd::FromRawFd;
+
+        let master_fd = unsafe {
+            libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC)
+        };
+        assert!(
+            master_fd >= 0,
+            "posix_openpt failed: {}",
+            io::Error::last_os_error()
+        );
+        let _master = unsafe { File::from_raw_fd(master_fd) };
+        assert_eq!(unsafe { libc::grantpt(master_fd) }, 0);
+        assert_eq!(unsafe { libc::unlockpt(master_fd) }, 0);
+        let slave_name = unsafe { libc::ptsname(master_fd) };
+        assert!(!slave_name.is_null());
+        let endpoint = unsafe { std::ffi::CStr::from_ptr(slave_name) }
+            .to_str()
+            .expect("PTY endpoint must be UTF-8");
+
+        let lease = crate::serial_lease::SerialLease::acquire(
+            "supervisor-handoff-test",
+            endpoint,
+        )
+        .expect("Supervisor must acquire exclusive PTY lease");
+        let parent_flags = unsafe {
+            libc::fcntl(
+                std::os::fd::AsRawFd::as_raw_fd(lease.worker_handle()),
+                libc::F_GETFD,
+            )
+        };
+        assert_ne!(parent_flags & libc::FD_CLOEXEC, 0);
+
+        let (mut worker, containment) = WorkerProcess::spawn_with_serial_handle(
+            Path::new("/bin/sh"),
+            &[
+                OsString::from("-c"),
+                OsString::from(
+                    "test \"$AVIC_WORKER_SERIAL_FD\" = 198 && test -t 198 && readlink /proc/self/fd/198 >/dev/null",
+                ),
+            ],
+            lease.worker_handle(),
+        )
+        .expect("Supervisor must hand the existing lease descriptor to Worker");
+
+        let exit = worker.wait().expect("Worker process must be reaped");
+        assert_eq!(exit.code(), Some(0), "Worker could not use inherited PTY fd");
+        drop(containment);
+
+        let parent_flags_after = unsafe {
+            libc::fcntl(
+                std::os::fd::AsRawFd::as_raw_fd(lease.worker_handle()),
+                libc::F_GETFD,
+            )
+        };
+        assert_ne!(
+            parent_flags_after & libc::FD_CLOEXEC,
+            0,
+            "child handoff must not clear CLOEXEC on the Supervisor's parent descriptor"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn process_group_termination_kills_worker_descendants() {
         use std::ffi::OsString;
         use std::thread;
