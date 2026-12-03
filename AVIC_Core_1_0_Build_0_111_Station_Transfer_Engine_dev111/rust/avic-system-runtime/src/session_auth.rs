@@ -127,10 +127,6 @@ impl VerifiedSession {
     pub fn transcript_sha256(&self) -> &[u8; 32] {
         &self.transcript_sha256
     }
-
-    pub fn transcript_sha256(&self) -> &[u8; 32] {
-        &self.transcript_sha256
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,6 +172,11 @@ impl SessionKeyMaterial {
     /// Immutable identity tuple cryptographically bound to this session key.
     pub fn context(&self) -> &SessionContext {
         &self.context
+    }
+
+    /// Public digest of the authenticated handshake transcript.
+    pub fn transcript_sha256(&self) -> &[u8; 32] {
+        &self.transcript_sha256
     }
 
     /// Authenticate the exact canonical frame bytes (excluding the MAC field).
