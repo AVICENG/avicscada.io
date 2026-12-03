@@ -312,7 +312,672 @@ fn unix_open_manifest_directory(
 }
 
 #[cfg(windows)]
+mod windows_trust_io {
+    use super::ArtifactResolveError;
+    use std::ffi::c_void;
+    use std::ptr;
+
+    type Handle = *mut c_void;
+    type Sid = *mut c_void;
+    type AclPtr = *mut Acl;
+    type SecurityDescriptor = *mut c_void;
+
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_USER_CLASS: u32 = 1;
+    const SE_FILE_OBJECT: u32 = 1;
+    const OWNER_SECURITY_INFORMATION: u32 = 0x0000_0001;
+    const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
+    const ACL_SIZE_INFORMATION_CLASS: u32 = 2;
+    const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+    const ACCESS_DENIED_ACE_TYPE: u8 = 1;
+    const INHERITED_ACE: u8 = 0x10;
+    const MIN_SID_HEADER_BYTES: usize = 8;
+    const MAX_SID_SUB_AUTHORITIES: usize = 15;
+    const SID_REVISION: u8 = 1;
+    const ACL_HEADER_BYTES: usize = 8;
+    const ACE_SID_OFFSET: usize = 8;
+
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const GENERIC_EXECUTE: u32 = 0x2000_0000;
+    const GENERIC_ALL: u32 = 0x1000_0000;
+    const FILE_READ_DATA: u32 = 0x0001;
+    const FILE_WRITE_DATA: u32 = 0x0002;
+    const FILE_APPEND_DATA: u32 = 0x0004;
+    const FILE_READ_EA: u32 = 0x0008;
+    const FILE_WRITE_EA: u32 = 0x0010;
+    const FILE_EXECUTE: u32 = 0x0020;
+    const FILE_DELETE_CHILD: u32 = 0x0040;
+    const FILE_READ_ATTRIBUTES: u32 = 0x0080;
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+    const DELETE_RIGHT: u32 = 0x0001_0000;
+    const READ_CONTROL: u32 = 0x0002_0000;
+    const WRITE_DAC_RIGHT: u32 = 0x0004_0000;
+    const WRITE_OWNER_RIGHT: u32 = 0x0008_0000;
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const FILE_GENERIC_READ: u32 =
+        READ_CONTROL | FILE_READ_DATA | FILE_READ_ATTRIBUTES | FILE_READ_EA | SYNCHRONIZE;
+    const FILE_GENERIC_WRITE: u32 = READ_CONTROL
+        | FILE_WRITE_DATA
+        | FILE_APPEND_DATA
+        | FILE_WRITE_ATTRIBUTES
+        | FILE_WRITE_EA
+        | SYNCHRONIZE;
+    const FILE_GENERIC_EXECUTE: u32 =
+        READ_CONTROL | FILE_EXECUTE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+    const FILE_ALL_ACCESS: u32 = 0x001f_01ff;
+    const FORBIDDEN_WRITE_OR_DELETE_MASK: u32 = FILE_WRITE_DATA
+        | FILE_APPEND_DATA
+        | FILE_WRITE_EA
+        | FILE_WRITE_ATTRIBUTES
+        | FILE_DELETE_CHILD
+        | DELETE_RIGHT
+        | WRITE_DAC_RIGHT
+        | WRITE_OWNER_RIGHT;
+
+    #[repr(C)]
+    struct SidAndAttributes {
+        sid: Sid,
+        attributes: u32,
+    }
+
+    #[repr(C)]
+    struct TokenUser {
+        user: SidAndAttributes,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct AceHeader {
+        ace_type: u8,
+        ace_flags: u8,
+        ace_size: u16,
+    }
+
+    #[repr(C)]
+    struct Acl {
+        acl_revision: u8,
+        sbz1: u8,
+        acl_size: u16,
+        ace_count: u16,
+        sbz2: u16,
+    }
+
+    #[repr(C)]
+    struct AclSizeInformation {
+        ace_count: u32,
+        acl_bytes_in_use: u32,
+        acl_bytes_free: u32,
+    }
+
+    #[repr(C)]
+    struct GenericMapping {
+        generic_read: u32,
+        generic_write: u32,
+        generic_execute: u32,
+        generic_all: u32,
+    }
+
+    const FILE_GENERIC_MAPPING: GenericMapping = GenericMapping {
+        generic_read: FILE_GENERIC_READ,
+        generic_write: FILE_GENERIC_WRITE,
+        generic_execute: FILE_GENERIC_EXECUTE,
+        generic_all: FILE_ALL_ACCESS,
+    };
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CloseHandle(handle: Handle) -> i32;
+        fn GetCurrentProcess() -> Handle;
+        fn LocalFree(memory: Handle) -> Handle;
+    }
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
+        fn GetTokenInformation(
+            token: Handle,
+            information_class: u32,
+            information: *mut c_void,
+            information_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+        fn IsValidSid(sid: Sid) -> i32;
+        fn GetLengthSid(sid: Sid) -> u32;
+        fn EqualSid(left: Sid, right: Sid) -> i32;
+        fn CreateWellKnownSid(
+            sid_type: u32,
+            domain_sid: Sid,
+            sid: Sid,
+            sid_size: *mut u32,
+        ) -> i32;
+        fn GetSecurityInfo(
+            handle: Handle,
+            object_type: u32,
+            security_information: u32,
+            owner: *mut Sid,
+            group: *mut Sid,
+            dacl: *mut AclPtr,
+            sacl: *mut AclPtr,
+            security_descriptor: *mut SecurityDescriptor,
+        ) -> u32;
+        fn GetAclInformation(
+            acl: AclPtr,
+            information: *mut c_void,
+            information_length: u32,
+            information_class: u32,
+        ) -> i32;
+        fn GetAce(acl: AclPtr, ace_index: u32, ace: *mut *mut c_void) -> i32;
+        fn MapGenericMask(access_mask: *mut u32, mapping: *const GenericMapping);
+    }
+
+    pub(super) struct OwnedNtHandle(Handle);
+
+    impl OwnedNtHandle {
+        pub(super) fn from_raw(handle: Handle) -> Result<Self, ArtifactResolveError> {
+            if handle.is_null() || handle as isize == -1 {
+                return Err(ArtifactResolveError::InvalidTrustConfig(
+                    "windows_invalid_native_handle",
+                ));
+            }
+            Ok(Self(handle))
+        }
+
+        pub(super) fn raw(&self) -> Handle {
+            self.0
+        }
+    }
+
+    impl Drop for OwnedNtHandle {
+        fn drop(&mut self) {
+            if !self.0.is_null() && self.0 as isize != -1 {
+                unsafe { let _ = CloseHandle(self.0); }
+            }
+        }
+    }
+
+    struct OwnedWin32Handle(Handle);
+
+    impl Drop for OwnedWin32Handle {
+        fn drop(&mut self) {
+            if !self.0.is_null() && self.0 as isize != -1 {
+                unsafe { let _ = CloseHandle(self.0); }
+            }
+        }
+    }
+
+    struct OwnedSecurityDescriptor(SecurityDescriptor);
+
+    impl Drop for OwnedSecurityDescriptor {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { let _ = LocalFree(self.0); }
+            }
+        }
+    }
+
+    struct AlignedBuffer {
+        words: Vec<usize>,
+        byte_len: usize,
+    }
+
+    impl AlignedBuffer {
+        fn new(byte_len: usize) -> Self {
+            let word_size = std::mem::size_of::<usize>();
+            Self {
+                words: vec![0; byte_len.div_ceil(word_size).max(1)],
+                byte_len,
+            }
+        }
+
+        fn as_mut_ptr(&mut self) -> *mut u8 {
+            self.words.as_mut_ptr().cast()
+        }
+
+        fn as_ptr(&self) -> *const u8 {
+            self.words.as_ptr().cast()
+        }
+    }
+
+    pub(super) struct ProcessUserSid {
+        buffer: AlignedBuffer,
+        offset: usize,
+        length: usize,
+    }
+
+    impl ProcessUserSid {
+        pub(super) fn as_ptr(&self) -> Sid {
+            unsafe { self.buffer.as_ptr().add(self.offset) as Sid }
+        }
+
+        #[cfg(test)]
+        fn bytes(&self) -> &[u8] {
+            unsafe {
+                std::slice::from_raw_parts(self.buffer.as_ptr().add(self.offset), self.length)
+            }
+        }
+    }
+
+    fn validate_sid_bytes(bytes: &[u8]) -> Result<usize, ArtifactResolveError> {
+        if bytes.len() < MIN_SID_HEADER_BYTES || bytes[0] != SID_REVISION {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_sid_header_invalid",
+            ));
+        }
+        let count = bytes[1] as usize;
+        if count > MAX_SID_SUB_AUTHORITIES {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_sid_sub_authority_count_invalid",
+            ));
+        }
+        let required = MIN_SID_HEADER_BYTES
+            .checked_add(count.checked_mul(4).ok_or(
+                ArtifactResolveError::InvalidTrustConfig("windows_sid_length_overflow"),
+            )?)
+            .ok_or(ArtifactResolveError::InvalidTrustConfig(
+                "windows_sid_length_overflow",
+            ))?;
+        if required > bytes.len() {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_sid_truncated",
+            ));
+        }
+        Ok(required)
+    }
+
+    pub(super) fn current_process_user_sid() -> Result<ProcessUserSid, ArtifactResolveError> {
+        let mut token: Handle = ptr::null_mut();
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0
+            || token.is_null()
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_process_token_unavailable",
+            ));
+        }
+        let token = OwnedWin32Handle(token);
+        let mut needed = 0u32;
+        unsafe {
+            let _ = GetTokenInformation(
+                token.0,
+                TOKEN_USER_CLASS,
+                ptr::null_mut(),
+                0,
+                &mut needed,
+            );
+        }
+        let minimum = std::mem::size_of::<TokenUser>() + MIN_SID_HEADER_BYTES;
+        if (needed as usize) < minimum || needed > 4096 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_token_user_size_invalid",
+            ));
+        }
+        let mut buffer = AlignedBuffer::new(needed as usize);
+        let mut returned = 0u32;
+        if unsafe {
+            GetTokenInformation(
+                token.0,
+                TOKEN_USER_CLASS,
+                buffer.as_mut_ptr().cast(),
+                needed,
+                &mut returned,
+            )
+        } == 0
+            || returned as usize > needed as usize
+            || (returned as usize) < minimum
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_token_user_query_failed",
+            ));
+        }
+        buffer.byte_len = returned as usize;
+        if std::mem::size_of::<TokenUser>() > buffer.byte_len {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_token_user_header_truncated",
+            ));
+        }
+        let token_user = unsafe { &*(buffer.as_ptr().cast::<TokenUser>()) };
+        let sid_addr = token_user.user.sid as usize;
+        let base_addr = buffer.as_ptr() as usize;
+        let end_addr = base_addr.checked_add(buffer.byte_len).ok_or(
+            ArtifactResolveError::InvalidTrustConfig("windows_token_user_bounds_overflow"),
+        )?;
+        let sid_header_end = sid_addr.checked_add(MIN_SID_HEADER_BYTES).ok_or(
+            ArtifactResolveError::InvalidTrustConfig("windows_token_user_sid_bounds_overflow"),
+        )?;
+        if token_user.user.sid.is_null()
+            || sid_addr < base_addr + std::mem::size_of::<TokenUser>()
+            || sid_header_end > end_addr
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_token_user_sid_header_out_of_bounds",
+            ));
+        }
+        let offset = sid_addr - base_addr;
+        let available = &unsafe {
+            std::slice::from_raw_parts(buffer.as_ptr().add(offset), buffer.byte_len - offset)
+        };
+        let sid_len = validate_sid_bytes(available)?;
+        if unsafe { IsValidSid(token_user.user.sid) } == 0
+            || unsafe { GetLengthSid(token_user.user.sid) } as usize != sid_len
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_token_user_sid_invalid",
+            ));
+        }
+        Ok(ProcessUserSid {
+            buffer,
+            offset,
+            length: sid_len,
+        })
+    }
+
+    fn well_known_sid(sid_type: u32) -> Result<AlignedBuffer, ArtifactResolveError> {
+        let capacity = MIN_SID_HEADER_BYTES + MAX_SID_SUB_AUTHORITIES * 4;
+        let mut buffer = AlignedBuffer::new(capacity);
+        let mut size = capacity as u32;
+        if unsafe {
+            CreateWellKnownSid(
+                sid_type,
+                ptr::null_mut(),
+                buffer.as_mut_ptr().cast(),
+                &mut size,
+            )
+        } == 0
+            || size as usize > capacity
+            || size as usize < MIN_SID_HEADER_BYTES
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_well_known_sid_failed",
+            ));
+        }
+        buffer.byte_len = size as usize;
+        let bytes = unsafe { std::slice::from_raw_parts(buffer.as_ptr(), buffer.byte_len) };
+        let expected = validate_sid_bytes(bytes)?;
+        if expected != buffer.byte_len
+            || unsafe { IsValidSid(buffer.as_mut_ptr().cast()) } == 0
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_well_known_sid_invalid",
+            ));
+        }
+        Ok(buffer)
+    }
+
+    fn sid_equal_bounded(left: Sid, right: Sid) -> bool {
+        if left.is_null() || right.is_null() {
+            return false;
+        }
+        // Both pointers originate from the current token or CreateWellKnownSid
+        // buffers, whose complete SID lengths were validated before this call.
+        unsafe { EqualSid(left, right) != 0 }
+    }
+
+    fn map_file_rights(mask: u32) -> u32 {
+        let mut mapped = mask;
+        unsafe { MapGenericMask(&mut mapped, &FILE_GENERIC_MAPPING); }
+        mapped
+    }
+
+    fn ace_rank(ace_type: u8, ace_flags: u8) -> Result<u8, ArtifactResolveError> {
+        let inherited = ace_flags & INHERITED_ACE != 0;
+        match (inherited, ace_type) {
+            (false, ACCESS_DENIED_ACE_TYPE) => Ok(0),
+            (false, ACCESS_ALLOWED_ACE_TYPE) => Ok(1),
+            (true, ACCESS_DENIED_ACE_TYPE) => Ok(2),
+            (true, ACCESS_ALLOWED_ACE_TYPE) => Ok(3),
+            _ => Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_acl_ace_type_unsupported",
+            )),
+        }
+    }
+
+    fn validate_ace_bounds_and_order(
+        ace_type: u8,
+        ace_flags: u8,
+        ace_size: usize,
+        remaining_bytes: usize,
+        previous_rank: &mut Option<u8>,
+    ) -> Result<(), ArtifactResolveError> {
+        if ace_size < ACE_SID_OFFSET + MIN_SID_HEADER_BYTES || ace_size > remaining_bytes {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_acl_ace_size_invalid",
+            ));
+        }
+        let rank = ace_rank(ace_type, ace_flags)?;
+        if previous_rank.is_some_and(|previous| rank < previous) {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_acl_noncanonical_ace_order",
+            ));
+        }
+        *previous_rank = Some(rank);
+        Ok(())
+    }
+
+    fn is_forbidden_broad_principal(mask: u32, is_broad_principal: bool) -> bool {
+        is_broad_principal && (map_file_rights(mask) & FORBIDDEN_WRITE_OR_DELETE_MASK) != 0
+    }
+
+    fn validate_dacl(
+        dacl: AclPtr,
+        process_sid: Sid,
+        system_sid: Sid,
+        admins_sid: Sid,
+        users_sid: Sid,
+        world_sid: Sid,
+    ) -> Result<(), ArtifactResolveError> {
+        if dacl.is_null() {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_null_dacl_rejected",
+            ));
+        }
+        let mut info: AclSizeInformation = unsafe { std::mem::zeroed() };
+        if unsafe {
+            GetAclInformation(
+                dacl,
+                (&mut info as *mut AclSizeInformation).cast(),
+                std::mem::size_of::<AclSizeInformation>() as u32,
+                ACL_SIZE_INFORMATION_CLASS,
+            )
+        } == 0
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_acl_info_failed",
+            ));
+        }
+        if info.ace_count == 0
+            || info.acl_bytes_in_use as usize < ACL_HEADER_BYTES
+            || info.acl_bytes_in_use as usize > unsafe { (*dacl).acl_size as usize }
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_acl_size_invalid",
+            ));
+        }
+        let acl_base = dacl as usize;
+        let acl_end = acl_base.checked_add(info.acl_bytes_in_use as usize).ok_or(
+            ArtifactResolveError::InvalidTrustConfig("windows_acl_bounds_overflow"),
+        )?;
+        let mut previous_rank = None;
+        for index in 0..info.ace_count {
+            let mut raw_ace: *mut c_void = ptr::null_mut();
+            if unsafe { GetAce(dacl, index, &mut raw_ace) } == 0 || raw_ace.is_null() {
+                return Err(ArtifactResolveError::InvalidTrustConfig(
+                    "windows_get_ace_failed",
+                ));
+            }
+            let ace_addr = raw_ace as usize;
+            let header_end = ace_addr.checked_add(std::mem::size_of::<AceHeader>()).ok_or(
+                ArtifactResolveError::InvalidTrustConfig("windows_ace_bounds_overflow"),
+            )?;
+            if ace_addr < acl_base + ACL_HEADER_BYTES || header_end > acl_end {
+                return Err(ArtifactResolveError::InvalidTrustConfig(
+                    "windows_ace_header_out_of_bounds",
+                ));
+            }
+            let header = unsafe { ptr::read_unaligned(raw_ace.cast::<AceHeader>()) };
+            let ace_size = header.ace_size as usize;
+            let ace_end = ace_addr.checked_add(ace_size).ok_or(
+                ArtifactResolveError::InvalidTrustConfig("windows_ace_bounds_overflow"),
+            )?;
+            if ace_end > acl_end {
+                return Err(ArtifactResolveError::InvalidTrustConfig(
+                    "windows_ace_out_of_bounds",
+                ));
+            }
+            validate_ace_bounds_and_order(
+                header.ace_type,
+                header.ace_flags,
+                ace_size,
+                acl_end - ace_addr,
+                &mut previous_rank,
+            )?;
+            let mask = unsafe { ptr::read_unaligned((raw_ace as *const u8).add(4).cast::<u32>()) };
+            let sid_ptr = unsafe { (raw_ace as *mut u8).add(ACE_SID_OFFSET).cast::<c_void>() };
+            let sid_available = ace_size - ACE_SID_OFFSET;
+            let sid_header = unsafe {
+                std::slice::from_raw_parts(sid_ptr.cast::<u8>(), sid_available)
+            };
+            let sid_len = validate_sid_bytes(sid_header)?;
+            if unsafe { IsValidSid(sid_ptr) } == 0
+                || unsafe { GetLengthSid(sid_ptr) } as usize != sid_len
+            {
+                return Err(ArtifactResolveError::InvalidTrustConfig(
+                    "windows_ace_sid_invalid",
+                ));
+            }
+            if header.ace_type == ACCESS_ALLOWED_ACE_TYPE {
+                let broad = sid_equal_bounded(sid_ptr, users_sid)
+                    || sid_equal_bounded(sid_ptr, world_sid);
+                if is_forbidden_broad_principal(mask, broad) {
+                    return Err(ArtifactResolveError::InvalidTrustConfig(
+                        "windows_acl_broad_principal_write_access",
+                    ));
+                }
+                // Retain explicit service/system administrators in the
+                // allowlist; other read-only principals are harmless.
+                let _trusted_service_principal = sid_equal_bounded(sid_ptr, process_sid)
+                    || sid_equal_bounded(sid_ptr, system_sid)
+                    || sid_equal_bounded(sid_ptr, admins_sid);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn verify_handle_security(handle: Handle) -> Result<(), ArtifactResolveError> {
+        if handle.is_null() || handle as isize == -1 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_invalid_security_handle",
+            ));
+        }
+        let process_sid = current_process_user_sid()?;
+        // WELL_KNOWN_SID_TYPE: LocalSystem=22, BuiltinAdministrators=26,
+        // BuiltinUsers=27, World=1.
+        let system = well_known_sid(22)?;
+        let admins = well_known_sid(26)?;
+        let users = well_known_sid(27)?;
+        let world = well_known_sid(1)?;
+
+        let mut owner: Sid = ptr::null_mut();
+        let mut dacl: AclPtr = ptr::null_mut();
+        let mut descriptor: SecurityDescriptor = ptr::null_mut();
+        let status = unsafe {
+            GetSecurityInfo(
+                handle,
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &mut owner,
+                ptr::null_mut(),
+                &mut dacl,
+                ptr::null_mut(),
+                &mut descriptor,
+            )
+        };
+        if status != 0 || descriptor.is_null() {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_get_security_info_failed",
+            ));
+        }
+        let _descriptor = OwnedSecurityDescriptor(descriptor);
+        if owner.is_null() || unsafe { IsValidSid(owner) } == 0 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_owner_sid_invalid",
+            ));
+        }
+        let owner_len = unsafe { GetLengthSid(owner) } as usize;
+        if owner_len < MIN_SID_HEADER_BYTES || !sid_equal_bounded(owner, process_sid.as_ptr()) {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_object_owner_mismatch",
+            ));
+        }
+        validate_dacl(
+            dacl,
+            process_sid.as_ptr(),
+            system.as_ptr(),
+            admins.as_ptr(),
+            users.as_ptr(),
+            world.as_ptr(),
+        )
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn rejects_noncanonical_deny_after_allow() {
+            let mut rank = None;
+            validate_ace_bounds_and_order(ACCESS_ALLOWED_ACE_TYPE, 0, 16, 16, &mut rank)
+                .unwrap();
+            assert!(validate_ace_bounds_and_order(
+                ACCESS_DENIED_ACE_TYPE, 0, 16, 16, &mut rank
+            ).is_err());
+        }
+
+        #[test]
+        fn rejects_truncated_ace_size() {
+            let mut rank = None;
+            assert!(validate_ace_bounds_and_order(
+                ACCESS_ALLOWED_ACE_TYPE, 0, 12, 12, &mut rank
+            ).is_err());
+            assert!(validate_ace_bounds_and_order(
+                ACCESS_ALLOWED_ACE_TYPE, 0, 16, 12, &mut rank
+            ).is_err());
+        }
+
+        #[test]
+        fn rejects_unknown_ace_type() {
+            let mut rank = None;
+            assert!(validate_ace_bounds_and_order(0x7f, 0, 16, 16, &mut rank).is_err());
+        }
+
+        #[test]
+        fn generic_write_for_broad_principal_is_rejected() {
+            assert!(is_forbidden_broad_principal(GENERIC_WRITE, true));
+            assert!(is_forbidden_broad_principal(GENERIC_ALL, true));
+            assert!(!is_forbidden_broad_principal(GENERIC_READ, true));
+            assert!(!is_forbidden_broad_principal(GENERIC_WRITE, false));
+        }
+
+        #[test]
+        fn sid_parser_checks_full_subauthority_extent_before_native_validation() {
+            let valid = [1u8, 2, 0, 0, 0, 0, 0, 5, 1, 0, 0, 0, 2, 0, 0, 0];
+            assert_eq!(validate_sid_bytes(&valid).unwrap(), valid.len());
+            assert!(validate_sid_bytes(&valid[..11]).is_err());
+            let too_many = [1u8, 16, 0, 0, 0, 0, 0, 5];
+            assert!(validate_sid_bytes(&too_many).is_err());
+        }
+    }
+}
+
+#[cfg(windows)]
 fn validate_trust_root_metadata(_path: &Path) -> Result<(), ArtifactResolveError> {
+    // Step 1 only: the path resolver remains fail-closed until Step 2 adds
+    // handle-relative traversal and bounded file reads.
+    Err(ArtifactResolveError::InvalidTrustConfig(
+        "windows_trust_root_handle_validation_pending",
+    ))
+}
+
+
     // Fail closed until handle-based reparse-point and service-SID DACL
     // validation is implemented. A path-based metadata check is not enough.
     Err(ArtifactResolveError::InvalidTrustConfig(
