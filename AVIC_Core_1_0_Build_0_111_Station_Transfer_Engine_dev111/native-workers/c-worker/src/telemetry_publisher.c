@@ -106,10 +106,12 @@ int avic_modbus_telemetry_publish_read(avic_modbus_telemetry_publisher *p,uint32
  ||json_object_set_new(item,"quality",json_string("GOOD"))||json_object_set_new(item,"sequence",json_integer((json_int_t)seq))
  ||json_object_set_new(item,"source_timestamp_ns",json_null())||json_object_set_new(item,"status_flags",json_integer(0))
  ||json_array_append(items,item)||json_object_set_new(batch,"schema_version",json_integer(1))
- ||json_object_set_new(batch,"items",items))goto fail;
- json_decref(item);item=NULL;items=NULL;
+ ||json_object_set(batch,"items",items))goto fail;
+ json_decref(item);item=NULL;json_decref(items);items=NULL;
  char *payload=json_dumps(batch,JSON_COMPACT|JSON_ENSURE_ASCII);if(!payload)goto fail;
- size_t n=strlen(payload),length=AVIC_WORKER_HEADER_SIZE+n,written=0;uint8_t *frame=malloc(length);
+ size_t n=strlen(payload);
+ if(n==0||n>AVIC_WORKER_MAX_PAYLOAD_BYTES)goto fail;
+ size_t length=AVIC_WORKER_HEADER_SIZE+n,written=0;uint8_t *frame=malloc(length);
  if(!frame){free(payload);goto fail;}
  avic_worker_frame_fields f;memset(&f,0,sizeof(f));f.message_kind=AVIC_WORKER_TELEMETRY_BATCH;
  f.worker_id=p->worker_id;f.station_generation=p->generation;f.sequence=seq;f.correlation_id=seq;
