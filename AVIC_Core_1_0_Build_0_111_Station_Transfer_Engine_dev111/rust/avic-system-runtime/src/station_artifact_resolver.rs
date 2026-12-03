@@ -1,9 +1,8 @@
-//! Strict Station Artifact manifest parsing and service-pinned trust configuration.
+//! Strict Station Artifact parsing, cryptographic authentication and filesystem trust.
 //!
-//! This first implementation slice validates the Station Manifest v1 schema
-//! and immutable Worker scope. It does not yet read files or authenticate
-//! signatures; production provisioning must not use it as a trust decision
-//! until the filesystem and cryptographic resolver slices are connected.
+//! Unix resolution uses descriptor-relative, no-follow opens and bounded reads.
+//! Windows deliberately remains fail-closed until equivalent HANDLE/DACL checks
+//! are implemented; this module must not be treated as cross-platform-ready yet.
 
 use crate::driver_admission::DriverProtocol;
 use crate::host_control::ResolvedPointManifest;
@@ -149,14 +148,19 @@ fn unix_validate_directory_fd(
     let mut stat = unsafe { std::mem::zeroed::<libc::stat>() };
     if unsafe { libc::fstat(fd, &mut stat) } != 0
         || (stat.st_mode & libc::S_IFMT) != libc::S_IFDIR
-        || (stat.st_mode & 0o022) != 0
     {
         return Err(ArtifactResolveError::InvalidTrustConfig("trust_directory_metadata_invalid"));
     }
     let euid = unsafe { libc::geteuid() };
-    // Ancestors such as / and /usr are normally root-owned. The configured
-    // trust root and every directory below it must be owned by the service.
-    if (require_service_owner && stat.st_uid != euid)
+    // A root-owned sticky ancestor such as /tmp is accepted: the sticky bit
+    // prevents another UID from replacing this service-owned child directory.
+    // The configured trust root and all descendants remain service-owned and
+    // must not be group/other writable.
+    let sticky_root_ancestor = !require_service_owner
+        && stat.st_uid == 0
+        && (stat.st_mode & 0o1000) != 0;
+    if ((stat.st_mode & 0o022) != 0 && !sticky_root_ancestor)
+        || (require_service_owner && stat.st_uid != euid)
         || (!require_service_owner && stat.st_uid != euid && stat.st_uid != 0)
     {
         return Err(ArtifactResolveError::InvalidTrustConfig("trust_directory_owner_invalid"));
@@ -170,7 +174,7 @@ fn unix_open_dir_at(
     segment: &std::ffi::OsStr,
     require_service_owner: bool,
 ) -> Result<std::os::fd::OwnedFd, ArtifactResolveError> {
-    use std::os::fd::FromRawFd;
+    use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
     let name = std::ffi::CString::new(segment.as_bytes())
         .map_err(|_| ArtifactResolveError::InvalidTrustConfig("trust_path_component_invalid"))?;
@@ -210,18 +214,20 @@ fn unix_secure_open_trust_root(
     }
     let mut current = unsafe { std::os::fd::OwnedFd::from_raw_fd(root_fd) };
     unix_validate_directory_fd(current.as_raw_fd(), false)?;
-    let mut saw_component = false;
-    for component in path.components() {
+    let components = path.components().collect::<Vec<_>>();
+    let normal_count = components.iter().filter(|part| matches!(part, Component::Normal(_))).count();
+    let mut seen_normal = 0usize;
+    for component in components {
         match component {
             Component::RootDir => {}
             Component::Normal(segment) => {
-                saw_component = true;
-                current = unix_open_dir_at(current.as_raw_fd(), segment, true)?;
+                seen_normal += 1;
+                current = unix_open_dir_at(current.as_raw_fd(), segment, seen_normal == normal_count)?;
             }
             _ => return Err(ArtifactResolveError::InvalidTrustConfig("trust_root_path_component_invalid")),
         }
     }
-    if !saw_component {
+    if normal_count == 0 {
         return Err(ArtifactResolveError::InvalidTrustConfig("trust_root_is_filesystem_root"));
     }
     Ok(current)
@@ -851,6 +857,66 @@ pub fn authenticate_and_parse_station_manifest_v1(
     parse_and_validate_station_manifest_v1(raw_manifest_bytes, expected_scope, expected_profile_id, expected_artifact_generation)
 }
 
+#[cfg(all(test, unix))]
+mod unix_reader_tests {
+    use super::*;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "avic-fs-reader-{}-{}-{}",
+            label,
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        path
+    }
+
+    #[test]
+    fn rejects_symlinked_trust_root_component() {
+        let real = temp_dir("real");
+        let parent = temp_dir("parent");
+        let link = parent.join("linked-root");
+        symlink(&real, &link).unwrap();
+        assert!(unix_secure_open_trust_root(&link).is_err());
+        std::fs::remove_dir_all(real).unwrap();
+        std::fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn rejects_symlinked_manifest_file() {
+        let dir = temp_dir("file-link");
+        let outside = dir.join("outside");
+        let target = dir.join("manifest.json");
+        std::fs::write(&outside, b"{}").unwrap();
+        symlink(&outside, &target).unwrap();
+        let fd = std::fs::File::open(&dir).unwrap();
+        assert!(unix_read_file_at(fd.as_raw_fd(), "manifest.json", 1024).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rejects_group_or_world_writable_trust_root() {
+        let dir = temp_dir("writable");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(unix_secure_open_trust_root(&dir).is_err());
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rejects_oversized_file_before_unbounded_read() {
+        let dir = temp_dir("oversized");
+        std::fs::write(dir.join("manifest.json"), vec![b'x'; 1025]).unwrap();
+        let fd = std::fs::File::open(&dir).unwrap();
+        assert!(unix_read_file_at(fd.as_raw_fd(), "manifest.json", 1024).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 #[cfg(test)]
 mod crypto_tests {
     use super::*;
@@ -977,11 +1043,18 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
             .map_err(|e| e.as_code())?;
         let keys = unix_open_child_dir(root.as_raw_fd(), "keys").map_err(|e| e.as_code())?;
         let key_name = format!("{}.pub", envelope.key_id);
-        let public_key = unix_read_file_at(keys.as_raw_fd(), &key_name, 64)
+        let public_key_hex = unix_read_file_at(keys.as_raw_fd(), &key_name, 64)
             .map_err(|e| e.as_code())?;
-        if public_key.len() != 32 {
+        if public_key_hex.len() != 64 || !public_key_hex.is_ascii() {
             return Err("station_manifest_public_key_invalid");
         }
+        let public_key_hex = std::str::from_utf8(&public_key_hex)
+            .map_err(|_| "station_manifest_public_key_invalid")?;
+        if public_key_hex.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            return Err("station_manifest_public_key_invalid");
+        }
+        let public_key = decode_fixed_hex::<32>(public_key_hex)
+            .map_err(|_| "station_manifest_public_key_invalid")?;
         let manifest_bytes = unix_read_file_at(
             directory.as_raw_fd(),
             "manifest.json",
