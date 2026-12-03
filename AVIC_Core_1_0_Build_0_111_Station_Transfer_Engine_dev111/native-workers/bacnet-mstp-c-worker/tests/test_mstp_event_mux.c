@@ -40,6 +40,14 @@ int main(void)
     assert((flags & AVIC_MSTP_MUX_IPC_READABLE) != 0u);
     assert((flags & AVIC_MSTP_MUX_SERIAL_READABLE) != 0u);
 
+    /* After STOP the serial endpoint is removed; IPC remains waitable. */
+    mux.serial_fd = -1;
+    flags = 0u;
+    assert(avic_mstp_event_mux_wait(&mux, 100u, 0u, 0u, &flags) ==
+           AVIC_MSTP_MUX_OK);
+    assert((flags & AVIC_MSTP_MUX_IPC_READABLE) != 0u);
+    assert((flags & AVIC_MSTP_MUX_SERIAL_READABLE) == 0u);
+
     flags = 0u;
     assert(avic_mstp_event_mux_wait(&mux, 100u, 100u, 0u, &flags) ==
            AVIC_MSTP_MUX_TIMEOUT);
