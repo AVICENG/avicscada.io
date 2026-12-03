@@ -55,6 +55,9 @@ static speed_t baud_constant(int baud)
     case 9600: return B9600;
     case 19200: return B19200;
     case 38400: return B38400;
+#ifdef B76800
+    case 76800: return B76800;
+#endif
     case 57600: return B57600;
     case 115200: return B115200;
     default: return (speed_t)0;
@@ -234,26 +237,47 @@ static long windows_io(avic_mstp_serial *serial, void *buffer, size_t length,
         errno = EINVAL;
         return -1;
     }
-    COMMTIMEOUTS timeouts;
-    if (!GetCommTimeouts((HANDLE)serial->handle, &timeouts)) return -1;
+    HANDLE handle = (HANDLE)serial->handle;
     if (write_mode) {
+        COMMTIMEOUTS timeouts;
+        if (!GetCommTimeouts(handle, &timeouts)) return -1;
         timeouts.WriteTotalTimeoutMultiplier = 0;
         timeouts.WriteTotalTimeoutConstant = (DWORD)timeout_ms;
-    } else {
-        timeouts.ReadIntervalTimeout = MAXDWORD;
-        timeouts.ReadTotalTimeoutMultiplier = 0;
-        timeouts.ReadTotalTimeoutConstant = (DWORD)timeout_ms;
+        if (!SetCommTimeouts(handle, &timeouts)) return -1;
+        DWORD transferred = 0;
+        if (!WriteFile(handle, buffer, (DWORD)length, &transferred, NULL)) {
+            errno = EIO;
+            return -1;
+        }
+        return (long)transferred;
     }
-    if (!SetCommTimeouts((HANDLE)serial->handle, &timeouts)) return -1;
-    DWORD transferred = 0;
-    BOOL ok = write_mode
-        ? WriteFile((HANDLE)serial->handle, buffer, (DWORD)length, &transferred, NULL)
-        : ReadFile((HANDLE)serial->handle, buffer, (DWORD)length, &transferred, NULL);
-    if (!ok) {
-        errno = EIO;
-        return -1;
+
+    /* Read only bytes already received; wait against one monotonic deadline. */
+    ULONGLONG deadline = GetTickCount64() + (ULONGLONG)timeout_ms;
+    for (;;) {
+        DWORD errors = 0;
+        COMSTAT status;
+        memset(&status, 0, sizeof(status));
+        if (!ClearCommError(handle, &errors, &status)) {
+            errno = EIO;
+            return -1;
+        }
+        if (status.cbInQue > 0) {
+            DWORD request = status.cbInQue;
+            if ((size_t)request > length) request = (DWORD)length;
+            DWORD transferred = 0;
+            if (!ReadFile(handle, buffer, request, &transferred, NULL)) {
+                errno = EIO;
+                return -1;
+            }
+            if (transferred > 0) return (long)transferred;
+        }
+        if (GetTickCount64() >= deadline) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        Sleep(1);
     }
-    return (long)transferred;
 }
 #else
 static long posix_io(avic_mstp_serial *serial, void *buffer, size_t length,
