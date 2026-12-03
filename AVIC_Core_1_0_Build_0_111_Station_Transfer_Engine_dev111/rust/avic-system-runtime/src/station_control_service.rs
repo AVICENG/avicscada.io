@@ -1172,6 +1172,8 @@ mod tests {
             .expect("active binding issued by Station Runtime");
         let mut wrong_binding = active_binding.clone();
         wrong_binding.process_identity.start_token += 1;
+        let mut stale_epoch_binding = active_binding.clone();
+        stale_epoch_binding.epoch += 1;
         let sample = WorkerPoint {
             point_id: "space.temp".to_owned(),
             point: PointValue {
@@ -1191,6 +1193,15 @@ mod tests {
             client.enqueue_authenticated_batch(
                 &context.worker_id,
                 wrong_binding,
+                vec![sample.clone()],
+                Duration::from_secs(2),
+            ),
+            Err(StationDataPlaneError::ProcessIdentityMismatch)
+        );
+        assert_eq!(
+            client.enqueue_authenticated_batch(
+                &context.worker_id,
+                stale_epoch_binding,
                 vec![sample.clone()],
                 Duration::from_secs(2),
             ),
