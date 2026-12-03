@@ -312,6 +312,7 @@ fn unix_open_manifest_directory(
 }
 
 #[cfg(windows)]
+#[allow(dead_code)]
 mod windows_trust_io {
     use super::ArtifactResolveError;
     use std::ffi::c_void;
@@ -684,7 +685,7 @@ mod windows_trust_io {
             )
         } == 0
             || size as usize > capacity
-            || size as usize < MIN_SID_HEADER_BYTES
+            || (size as usize) < MIN_SID_HEADER_BYTES
         {
             return Err(ArtifactResolveError::InvalidTrustConfig(
                 "windows_well_known_sid_failed",
@@ -785,7 +786,7 @@ mod windows_trust_io {
             ));
         }
         if info.ace_count == 0
-            || info.acl_bytes_in_use as usize < ACL_HEADER_BYTES
+            || (info.acl_bytes_in_use as usize) < ACL_HEADER_BYTES
             || info.acl_bytes_in_use as usize > unsafe { (*dacl).acl_size as usize }
         {
             return Err(ArtifactResolveError::InvalidTrustConfig(
@@ -897,13 +898,36 @@ mod windows_trust_io {
             ));
         }
         let _descriptor = OwnedSecurityDescriptor(descriptor);
-        if owner.is_null() || unsafe { IsValidSid(owner) } == 0 {
+        if owner.is_null() {
             return Err(ArtifactResolveError::InvalidTrustConfig(
                 "windows_owner_sid_invalid",
             ));
         }
-        let owner_len = unsafe { GetLengthSid(owner) } as usize;
-        if owner_len < MIN_SID_HEADER_BYTES || !sid_equal_bounded(owner, process_sid.as_ptr()) {
+        // GetSecurityInfo returns the owner SID inside its allocated security
+        // descriptor. Validate the complete SID header/extent before calling
+        // native SID routines or EqualSid.
+        let owner_header = unsafe {
+            std::slice::from_raw_parts(owner.cast::<u8>(), MIN_SID_HEADER_BYTES)
+        };
+        let owner_count = owner_header[1] as usize;
+        if owner_header[0] != SID_REVISION || owner_count > MAX_SID_SUB_AUTHORITIES {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_owner_sid_header_invalid",
+            ));
+        }
+        let owner_len = MIN_SID_HEADER_BYTES + owner_count * 4;
+        let owner_bytes = unsafe {
+            std::slice::from_raw_parts(owner.cast::<u8>(), owner_len)
+        };
+        if validate_sid_bytes(owner_bytes)? != owner_len
+            || unsafe { IsValidSid(owner) } == 0
+            || unsafe { GetLengthSid(owner) } as usize != owner_len
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_owner_sid_invalid",
+            ));
+        }
+        if !sid_equal_bounded(owner, process_sid.as_ptr()) {
             return Err(ArtifactResolveError::InvalidTrustConfig(
                 "windows_trust_object_owner_mismatch",
             ));
