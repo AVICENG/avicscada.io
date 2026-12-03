@@ -505,6 +505,15 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
             HostInstanceState::Quarantined
         }
     );
+    if !release_after_prepare_timeout {
+        release_owner
+            .lock()
+            .unwrap()
+            .take()
+            .expect("quarantined compensation must release the Runtime owner")
+            .send(())
+            .expect("release owner before recovery-phase checks");
+    }
     assert!(table
         .get(INSTALL, PROJECT, STATION, INSTANCE)
         .unwrap()
