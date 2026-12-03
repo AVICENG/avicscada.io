@@ -60,6 +60,7 @@ int main(void)
     }
 
     frame.type = AVIC_MSTP_FRAME_TOKEN;
+    frame.destination = 20u;
     frame.data = NULL;
     frame.data_length = 0u;
     if (!expect_status("encode_token",
@@ -75,6 +76,21 @@ int main(void)
         fprintf(stderr, "token_round_trip: invalid decoded token\n");
         return 1;
     }
+
+    frame.destination = 0xFFu;
+    if (!expect_status("reject_broadcast_token_encode",
+            avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
+            AVIC_MSTP_FRAME_INVALID_DESTINATION)) return 1;
+    frame.destination = 20u;
+    if (!expect_status("encode_token_for_broadcast_decode",
+            avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
+            AVIC_MSTP_FRAME_OK)) return 1;
+    wire[3] = 0xFFu;
+    wire[7] = test_header_crc(wire + 2u, 5u);
+    if (!expect_status("reject_broadcast_token_decode",
+            avic_mstp_frame_decode(wire, wire_length, &decoded,
+                                   decoded_data, sizeof(decoded_data)),
+            AVIC_MSTP_FRAME_INVALID_DESTINATION)) return 1;
 
     frame.type = AVIC_MSTP_FRAME_DATA_EXPECTING_REPLY;
     frame.data = apdu;
