@@ -1,0 +1,46 @@
+# DEV435 — BACnet MS/TP: Supervisor-inherited RS-485 HAL
+
+Дата: 2026-12-03
+
+## Что реализовано
+
+- Добавлен `mstp_serial_hal.c/.h` с отдельными POSIX и Windows реализациями.
+- Worker принимает только заранее унаследованный дескриптор/handle:
+  - Linux: `AVIC_WORKER_SERIAL_FD` (Supervisor child mapping FD 198).
+  - Windows: `AVIC_WORKER_SERIAL_HANDLE` (десятичное значение HANDLE из allowlist).
+- Worker не открывает COM/TTY по строковому пути и не закрывает родительский lease handle при STOP/cleanup.
+- Настройка UART: 8 data bits, no parity, 1 stop bit; поддержаны скорости 9600, 19200, 38400, 57600, 76800 (POSIX — при наличии системного B76800), 115200.
+- Добавлены ограниченные read/write операции на монотонном deadline; POSIX использует poll + nonblocking FD, Windows — очередь COM bytes + GetTickCount64.
+- Добавлены явные RTS direction control modes `none`, `active_high`, `active_low`; начальное состояние выставляется в receive-idle.
+- В конфигурационном контракте MS/TP удалено поле `serial_port` и path-based validation. COM/TTY endpoint принадлежит Supervisor, не Worker.
+- Architecture Gate проверяет inherited-handle env contract, отсутствие serial path в C Worker config и наличие HAL/test файлов.
+
+## Проверки
+
+На CI commit `55dea2c79b15d2227591085613ae780098c4c4f4`:
+- Linux C Worker job: 10/10 CTest passed.
+- Windows C Worker job: 10/10 CTest passed.
+- В обеих ОС отдельный `avic_bacnet_mstp_serial_hal_tests` прошёл.
+
+PTY тест Linux проверяет inherited FD 198, передачу байтов в обоих направлениях, timeout при отсутствии данных, отказ на неподдерживаемой скорости и то, что HAL close не закрывает Supervisor-owned descriptor.
+Windows тест проверяет fail-closed поведение при отсутствии inherited HANDLE; Windows реальный COM hardware acceptance не выполнен.
+
+На текущем branch HEAD `b8f5e472d18b8582ffd4a6d98fc53a6e4a0ce588` Architecture Gate: PASS. После успешного C Worker CI менялись только workflow gate checks; serial HAL source/test не менялись.
+
+## Что НЕ заявлено как готовое
+
+- `main.c` BACnet MS/TP остаётся fail-closed stub (exit 78); HAL ещё не подключён к Worker lifecycle.
+- Нет полного initialize/configure/start/READY/STOP ACK IPC lifecycle для MS/TP.
+- Нет связанного в runtime RX parser → MAC FSM → TX action → RS-485 HAL event loop.
+- Нет BACnet application layer, объектного чтения/записи, Who-Is/I-Am over MS/TP, Station Runtime Data Plane ingress.
+- Нет аппаратной приёмки на RS-485 адаптерах/реальной BACnet MS/TP линии.
+- Нет измерения межбайтового timing/jitter под нагрузкой и доказательства соответствия всем временным требованиям MS/TP.
+
+## Статус
+
+- Supervisor-owned serial lease handoff: IMPLEMENTED в Rust process host; отдельный HAL adoption: IMPLEMENTED.
+- HAL compile + CTest Linux/Windows: TESTED (10/10 на каждом CI runner).
+- Worker operational lifecycle: NOT IMPLEMENTED.
+- End-to-end BACnet MS/TP: NOT ACCEPTED.
+
+Этот этап закрывает только serial HAL и границу владения COM/TTY. Он не означает готовность BACnet MS/TP драйвера на 100%.
