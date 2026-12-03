@@ -11,6 +11,16 @@ static json_t *parse(const char *text)
     return value;
 }
 
+static json_t *parse_allow_nul(const char *text)
+{
+    json_error_t error;
+    json_t *value = json_loads(text, JSON_REJECT_DUPLICATES | JSON_ALLOW_NUL, &error);
+    if (!value) fprintf(stderr, "JSON fixture parse failed: %s (line %d, column %d)\\n",
+                        error.text, error.line, error.column);
+    assert(value != NULL);
+    return value;
+}
+
 int main(void)
 {
     assert(avic_mqtt_topic_filter_valid("plant/ahu/temperature"));
@@ -46,11 +56,11 @@ int main(void)
     assert(!avic_mqtt_validate_bindings(unknown_key));
     json_decref(unknown_key);
 
-    json_t *embedded_nul_point = parse("[{\"point_id\":\"p\\u0000x\",\"topic\":\"a/1\",\"qos\":0,\"decoder\":\"json-number\"}]");
+    json_t *embedded_nul_point = parse_allow_nul("[{\"point_id\":\"p\\u0000x\",\"topic\":\"a/1\",\"qos\":0,\"decoder\":\"json-number\"}]");
     assert(!avic_mqtt_validate_bindings(embedded_nul_point));
     json_decref(embedded_nul_point);
 
-    json_t *embedded_nul_topic = parse("[{\"point_id\":\"p1\",\"topic\":\"a/\\u0000x\",\"qos\":0,\"decoder\":\"json-number\"}]");
+    json_t *embedded_nul_topic = parse_allow_nul("[{\"point_id\":\"p1\",\"topic\":\"a/\\u0000x\",\"qos\":0,\"decoder\":\"json-number\"}]");
     assert(!avic_mqtt_validate_bindings(embedded_nul_topic));
     json_decref(embedded_nul_topic);
 
