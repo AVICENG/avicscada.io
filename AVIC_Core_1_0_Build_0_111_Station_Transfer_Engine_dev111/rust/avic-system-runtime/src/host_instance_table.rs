@@ -784,18 +784,20 @@ mod tests {
         let mut table = HostInstanceTable::new();
         table.insert_prepared(prepared(19), digest).unwrap();
 
-        assert_eq!(
-            table.transition_durable(
-                "install-a",
-                "project-a",
-                "station-a",
-                "instance-a",
-                HostInstanceState::Active,
-                &mut ledger,
-            ),
-            Err(Box::new(InstanceTableError::InvalidStateTransition)
-                as Box<dyn std::error::Error + Send + Sync>)
+        let activation = table.transition_durable(
+            "install-a",
+            "project-a",
+            "station-a",
+            "instance-a",
+            HostInstanceState::Active,
+            &mut ledger,
         );
+        assert!(matches!(
+            activation,
+            Err(error)
+                if error.downcast_ref::<InstanceTableError>()
+                    == Some(&InstanceTableError::InvalidStateTransition)
+        ));
         assert_eq!(
             table
                 .get("install-a", "project-a", "station-a", "instance-a")
