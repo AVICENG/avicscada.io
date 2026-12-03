@@ -811,6 +811,38 @@ impl WorkerNamedPipeEndpointManager {
 
     /// Initial arm: only an untouched Disarmed registration can be armed.
     /// The binding is minted by Station Runtime only after READY and ACTIVE lease.
+    /// Create and arm the Named Pipe listener only for the exact artifact and
+    /// Runtime generations activated by Station Runtime.
+    pub fn create_and_arm_endpoint(
+        &mut self,
+        worker_id: &str,
+        artifact_generation: u64,
+        runtime_generation: u64,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+    ) -> io::Result<WorkerNamedPipeReconcileOutcome> {
+        binding
+            .validate_endpoint_activation(worker_id, artifact_generation, runtime_generation, now_monotonic_ms)
+            .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, format!("endpoint activation rejected: {error:?}")))?;
+        self.arm(worker_id, binding, now_monotonic_ms)
+    }
+
+    /// Restart path. A previous endpoint identity must be revoked/disarmed and
+    /// the new binding must carry a strictly newer Runtime generation.
+    pub fn rearm_endpoint_for_new_session(
+        &mut self,
+        worker_id: &str,
+        artifact_generation: u64,
+        runtime_generation: u64,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+    ) -> io::Result<WorkerNamedPipeReconcileOutcome> {
+        binding
+            .validate_endpoint_activation(worker_id, artifact_generation, runtime_generation, now_monotonic_ms)
+            .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, format!("endpoint rearm rejected: {error:?}")))?;
+        self.rearm_for_new_session(worker_id, binding, now_monotonic_ms)
+    }
+
     pub fn arm(
         &mut self,
         worker_id: &str,
