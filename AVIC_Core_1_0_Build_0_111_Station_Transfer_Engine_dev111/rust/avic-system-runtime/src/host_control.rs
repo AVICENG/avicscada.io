@@ -4,6 +4,8 @@
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
+use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+use crate::session_auth::VerifiedSession;
 use crate::driver_instance::DriverInstanceDescriptor;
 use crate::host_generation_ledger::HostGenerationLedger;
 use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
@@ -128,6 +130,11 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<(), &'static str>;
 
     fn unregister_worker_lane(&self, worker_id: &str) -> Result<(), &'static str>;
+
+    fn prepare_binding(&self, descriptor: BindingDescriptor, verified_session: VerifiedSession) -> Result<(), &'static str>;
+    fn worker_ready(&self, session_id: &str, process_identity: ProcessIdentity) -> Result<(), &'static str>;
+    fn activate_binding(&self, session_id: &str) -> Result<TrustedWorkerIngressBinding, &'static str>;
+    fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str>;
 
     /// Revoke the current ACTIVE session before stopping or restarting its Worker.
     /// The Station owner must serialize this with enqueue and publication.
@@ -1856,6 +1863,10 @@ mod provisioning_fault_injection_tests {
             calls.unregister += 1;
             if calls.fail_unregister { Err("unregister failed") } else { Ok(()) }
         }
+        fn prepare_binding(&self, _descriptor: BindingDescriptor, _verified_session: VerifiedSession) -> Result<(), &'static str> { Err("runtime binding mock not configured") }
+        fn worker_ready(&self, _session_id: &str, _identity: ProcessIdentity) -> Result<(), &'static str> { Err("runtime binding mock not configured") }
+        fn activate_binding(&self, _session_id: &str) -> Result<TrustedWorkerIngressBinding, &'static str> { Err("runtime binding mock not configured") }
+        fn revoke_binding(&self, _session_id: &str) -> Result<(), &'static str> { Err("runtime binding mock not configured") }
         fn revoke_worker_binding(&self, _worker_id: &str) -> Result<(), &'static str> {
             Ok(())
         }
