@@ -241,3 +241,24 @@ DEV465–DEV468:
 - `avic_bacnet_mstp_ipc_stop` теперь явно линкуется с config validator; новый lifecycle CTest зарегистрирован и включён в sanitizer target.
 
 **Граница готовности:** это Step 1 bridge и его unit tests, а не подключённый production `main.c`. `main.c` всё ещё fail-closed; реальный Rust Supervisor пока не подтверждён как источник именно этого MS/TP configure payload. До интеграции обеих сторон, общего Mux Loop, STOP/ACK/EOF и Station Runtime Data Plane admission нельзя снимать `exit 78` и нельзя повышать readiness MS/TP. Результаты CI фиксируются только для exact HEAD после завершения workflow.
+
+
+## DEV485 — executable linkage for MS/TP lifecycle modules
+
+В `CMakeLists.txt` executable `avic-bacnet-mstp-c-worker` больше не линкуется только с `avic_bacnet_mstp_config`. Подключены реальные static targets:
+
+- `avic_bacnet_mstp_worker_session` (транзитивно config, serial HAL, event loop, runtime, RX/FSM/TX и frame codec);
+- `avic_bacnet_mstp_event_mux`;
+- `avic_bacnet_mstp_ipc_stop` (framing + JSON/Jansson + UUID);
+- `avic_bacnet_mstp_ipc_queue`;
+- `avic_bacnet_mstp_ipc_reader` (Windows reader implementation и POSIX fail-closed stub).
+
+Это устраняет известную неполноту link graph и подготавливает executable к использованию lifecycle API без дублирования реализации. **Это не снимает заглушку `main.c` и не означает, что lifecycle уже исполняется.** Проверка линковки Linux/Windows должна быть подтверждена CI на exact HEAD.
+
+### Открытые интеграционные блокеры перед включением production loop
+
+1. `avic_mstp_worker_configure()` сам вызывает `avic_mstp_serial_open()` по `AVIC_WORKER_SERIAL_FD` / `AVIC_WORKER_SERIAL_HANDLE`; после configure mux должен получить именно принятый session endpoint, а не независимо открывать или повторно закрывать его.
+2. POSIX mux принимает stdin FD и serial FD. Windows mux ждёт IPC wakeup event и OVERLAPPED serial event, но текущий Windows serial HAL использует синхронный `ReadFile`; нужен настоящий overlapped serial RX path или отдельный bounded RX reader с тем же IPC-first arbitration. Подмена event фиктивным сигналом запрещена.
+3. Registry хранит `initial_config` и доверенный `WorkerIdentity`, включая точный capability set. В репозитории нет подтверждённого зарегистрированного профиля именно для `bacnet-mstp`; нельзя зашивать произвольные capabilities в `ready`.
+4. Нужно подтвердить, что Rust Supervisor фактически отправляет JSON IPC v1 `initialize/configure/start` с тем же MS/TP configure schema. Одного наличия JSON envelope validator и generic worker registry недостаточно.
+5. До `status(RUNNING)` и разрешения serial polling требуется проверенный Data Plane admission. `ready`/`configured` сами по себе не доказывают admission.
