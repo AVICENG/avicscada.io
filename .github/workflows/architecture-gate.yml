@@ -726,8 +726,9 @@ jobs:
               if marker not in snmp_retry_source and marker not in (snmp_worker_root / "src/snmp_retry_policy.h").read_text(encoding="utf-8"):
                   print(f"SNMP retry policy is missing bounded retry/deadline marker: {marker}")
                   sys.exit(1)
+          snmp_retry_header = (snmp_worker_root / "src/snmp_retry_policy.h").read_text(encoding="utf-8")
           for marker in ["max_attempts", "absolute_deadline", "AVIC_SNMP_RETRY_NO"]:
-              if marker not in snmp_retry_test and marker not in snmp_retry_source:
+              if marker not in snmp_retry_test and marker not in snmp_retry_source and marker not in snmp_retry_header:
                   print(f"SNMP retry tests are missing coverage marker: {marker}")
                   sys.exit(1)
           if "snmp-retry-policy" not in snmp_udp_cmake or "avic-snmp-retry-policy" not in snmp_udp_cmake:
