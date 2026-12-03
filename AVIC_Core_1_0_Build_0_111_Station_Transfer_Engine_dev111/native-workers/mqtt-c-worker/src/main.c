@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include <MQTTAsync.h>
+#include "mqtt_config.h"
 #include <jansson.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -350,19 +351,38 @@ static int on_message(void *context,char *topic,int topic_len,MQTTAsync_message 
             char topic_copy[MAX_TOPIC]; memcpy(topic_copy,topic,tn); topic_copy[tn]=0;
             size_t payload_len=(size_t)message->payloadlen;
             const char *payload=(const char *)message->payload;
-            if (payload_len > 0 && (!payload || memchr(payload,0,payload_len)!=NULL)) {
-                enqueue_event(w,"fault",json_pack("{s:s}","message","Binary MQTT payload is unsupported; UTF-8 text required"));
+            binding_t *matched=NULL;
+            int ambiguous=0;
+            for(size_t i=0;i<w->binding_count;i++) {
+                if(avic_mqtt_topic_matches(w->bindings[i].topic,topic_copy)) {
+                    if(matched) { ambiguous=1; break; }
+                    matched=&w->bindings[i];
+                }
+            }
+            if(ambiguous || !matched) {
+                enqueue_event(w,"fault",json_pack("{s:s,s:s}",
+                    "message",ambiguous?"MQTT topic matched multiple point bindings":"MQTT message arrived for an unbound topic",
+                    "topic",topic_copy));
+            } else if (payload_len > 0 && (!payload || memchr(payload,0,payload_len)!=NULL)) {
+                enqueue_event(w,"fault",json_pack("{s:s,s:s}",
+                    "message","Binary MQTT payload is unsupported; configured text decoder required",
+                    "point_id",matched->point_id));
             } else {
                 json_t *p=json_object();
                 char stamp[32]; utc_now(stamp);
                 json_object_set_new(p,"event_class",json_string("sample"));
+                json_object_set_new(p,"point_id",json_string(matched->point_id));
                 json_object_set_new(p,"topic",json_string(topic_copy));
                 json_object_set_new(p,"qos",json_integer(message->qos));
+                json_object_set_new(p,"retained",json_boolean(message->retained));
+                json_object_set_new(p,"duplicate",json_boolean(message->dup));
                 json_object_set_new(p,"payload",json_stringn(payload?payload:"",payload_len));
                 json_object_set_new(p,"received_at",json_string(stamp));
                 if (!json_is_string(json_object_get(p,"payload"))) {
                     json_decref(p);
-                    enqueue_event(w,"fault",json_pack("{s:s}","message","MQTT payload is not valid UTF-8 text"));
+                    enqueue_event(w,"fault",json_pack("{s:s,s:s}",
+                        "message","MQTT payload is not valid UTF-8 text",
+                        "point_id",matched->point_id));
                 } else {
                     enqueue_event(w,"sample",p);
                 }
@@ -402,10 +422,21 @@ static int configure(worker_t *w,json_t *p) {
     const char *ca_file=js(p,"tls_ca_file");
     json_int_t port,keepalive;
     json_t *arr=json_object_get(p,"bindings");
-    if(contains_secret_key(p))return 0;
+    static const char *const allowed[] = {
+        "host", "client_id", "port", "keepalive", "mqtt_version", "tls_ca_file", "bindings"
+    };
+    if(contains_secret_key(p) || !json_is_object(p))return 0;
+    const char *key; json_t *value;
+    json_object_foreach(p,key,value) {
+        (void)value;
+        int found=0;
+        for(size_t i=0;i<sizeof(allowed)/sizeof(allowed[0]);i++)
+            if(strcmp(key,allowed[i])==0){found=1;break;}
+        if(!found)return 0;
+    }
     if(!host||!copy_string(w->host,sizeof(w->host),host)||!cid||!copy_string(w->client_id,sizeof(w->client_id),cid)
        ||!ji(p,"port",&port)||port<1||port>65535||!ji(p,"keepalive",&keepalive)||keepalive<10||keepalive>3600
-       ||!version||(!strcmp(version,"3.1.1")?0:1)||!json_is_array(arr)||json_array_size(arr)==0||json_array_size(arr)>MAX_BINDINGS
+       ||!version||strcmp(version,"3.1.1")!=0||!avic_mqtt_validate_bindings(arr)
        ||!ca_file||!copy_string(w->tls_ca_file,sizeof(w->tls_ca_file),ca_file)||!absolute_ca_path(w->tls_ca_file))
        return 0;
     w->port=(int)port; w->keepalive=(int)keepalive; w->mqtt_version=MQTTVERSION_3_1_1;
