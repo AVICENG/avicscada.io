@@ -201,6 +201,14 @@ impl HostGenerationLedger {
         let header = lines.next().ok_or(GenerationLedgerError::CorruptRecord)?;
         let header_value: serde_json::Value =
             serde_json::from_slice(header).map_err(|_| GenerationLedgerError::CorruptRecord)?;
+        if header_value.get("kind").and_then(|v| v.as_str()) != Some("header")
+            || header_value.get("magic").and_then(|v| v.as_str()) != Some(LEDGER_MAGIC)
+        {
+            return Err(GenerationLedgerError::CorruptRecord);
+        }
+        if header_value.get("version").and_then(|v| v.as_u64()) != Some(LEDGER_VERSION) {
+            return Err(GenerationLedgerError::UnsupportedVersion);
+        }
         let header_checksum = header_value
             .get("checksum")
             .and_then(|v| v.as_str())
@@ -213,14 +221,8 @@ impl HostGenerationLedger {
             .remove("checksum");
         let header_bytes = serde_json::to_vec(&header_payload)
             .map_err(|_| GenerationLedgerError::CorruptRecord)?;
-        if hex_digest(&Sha256::digest(&header_bytes)) != header_checksum
-            || header_value.get("kind").and_then(|v| v.as_str()) != Some("header")
-            || header_value.get("magic").and_then(|v| v.as_str()) != Some(LEDGER_MAGIC)
-        {
+        if hex_digest(&Sha256::digest(&header_bytes)) != header_checksum {
             return Err(GenerationLedgerError::CorruptRecord);
-        }
-        if header_value.get("version").and_then(|v| v.as_u64()) != Some(LEDGER_VERSION) {
-            return Err(GenerationLedgerError::UnsupportedVersion);
         }
         for line in lines {
             if line.len() > MAX_RECORD_BYTES {

@@ -660,9 +660,15 @@ impl HostInstanceTable {
     ) -> Option<bool> {
         let record = self.get(installation_id, project_id, station_id, driver_instance_id)?;
         record
-            .provisioned_manifest
-            .as_ref()
-            .map(|m| m.manifest_sha256 == manifest_sha256)
+            .provisioning_manifest_sha256
+            .as_deref()
+            .or_else(|| {
+                record
+                    .provisioned_manifest
+                    .as_ref()
+                    .map(|manifest| manifest.manifest_sha256.as_str())
+            })
+            .map(|sha| sha == manifest_sha256)
     }
 
     /// True only when the endpoint descriptor has been attached to the
@@ -919,6 +925,29 @@ mod tests {
         }
     }
 
+    fn test_active_runtime_session(
+        worker_id: &str,
+        generation: u64,
+        session_id: &str,
+    ) -> ActiveRuntimeSession {
+        ActiveRuntimeSession {
+            runtime_generation: 1,
+            session_id: session_id.to_owned(),
+            epoch: 1,
+            process_identity: ProcessIdentity {
+                pid: std::process::id(),
+                start_token: 1,
+                executable_sha256: "a".repeat(64),
+            },
+            data_plane_descriptor: test_data_plane_descriptor(
+                worker_id,
+                generation,
+                1,
+                session_id,
+            ),
+        }
+    }
+
     fn prepared(generation: u64) -> PreparedWorkerInstance {
         let id = format!("worker-{generation}");
         PreparedWorkerInstance {
@@ -1020,14 +1049,28 @@ mod tests {
             .unwrap();
 
         let worker_id = "worker-7";
-        let data_plane =
-            test_data_plane_descriptor(worker_id, 42, 1, "host-instance-table-worker-7-session");
+        let session_id = "host-instance-table-worker-7-session";
+        let data_plane = test_data_plane_descriptor(worker_id, 42, 1, session_id);
         let point_bindings = serde_json::json!([{
             "unit_id": 1,
             "function": 3,
             "address": 100,
             "point_id": "ahu.supply_temp"
         }]);
+        table
+            .attach_manifest_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                ProvisionedManifestState {
+                    manifest_id: "station-artifact-7".into(),
+                    manifest_sha256: "c".repeat(64),
+                    point_bindings: point_bindings.clone(),
+                    point_ids: vec!["ahu.supply_temp".into()],
+                },
+            )
+            .unwrap();
         let point_ids = table
             .attach_data_plane_provisioning(
                 "install-a",
@@ -1059,6 +1102,15 @@ mod tests {
             Err(InstanceTableError::DescriptorEncoding),
             "a descriptor cannot be replaced or attached twice"
         );
+        table
+            .attach_active_runtime_session(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                test_active_runtime_session(worker_id, 42, session_id),
+            )
+            .unwrap();
         table
             .mark_active("install-a", "project-a", "station-a", "instance-a")
             .unwrap();
@@ -1239,24 +1291,44 @@ mod tests {
             let mut table = HostInstanceTable::new();
             table.insert_prepared(prepared(12), digest).unwrap();
             let worker_id = "worker-12";
+            let session_id = "host-instance-table-worker-12-session";
+            let point_bindings = serde_json::json!([{
+                "unit_id": 1,
+                "function": 3,
+                "address": 100,
+                "point_id": "ahu.supply_temp"
+            }]);
+            table
+                .attach_manifest_provisioning(
+                    "install-a",
+                    "project-a",
+                    "station-a",
+                    "instance-a",
+                    ProvisionedManifestState {
+                        manifest_id: "station-artifact-12".into(),
+                        manifest_sha256: "d".repeat(64),
+                        point_bindings: point_bindings.clone(),
+                        point_ids: vec!["ahu.supply_temp".into()],
+                    },
+                )
+                .unwrap();
             table
                 .attach_data_plane_provisioning(
                     "install-a",
                     "project-a",
                     "station-a",
                     "instance-a",
-                    test_data_plane_descriptor(
-                        worker_id,
-                        12,
-                        1,
-                        "host-instance-table-worker-12-session",
-                    ),
-                    serde_json::json!([{
-                        "unit_id": 1,
-                        "function": 3,
-                        "address": 100,
-                        "point_id": "ahu.supply_temp"
-                    }]),
+                    test_data_plane_descriptor(worker_id, 12, 1, session_id),
+                    point_bindings,
+                )
+                .unwrap();
+            table
+                .attach_active_runtime_session(
+                    "install-a",
+                    "project-a",
+                    "station-a",
+                    "instance-a",
+                    test_active_runtime_session(worker_id, 12, session_id),
                 )
                 .unwrap();
 
@@ -1279,6 +1351,16 @@ mod tests {
             );
             assert_eq!(ledger.state(&key), Some(LedgerInstanceState::Active));
 
+            table
+                .clear_active_runtime_session(
+                    "install-a",
+                    "project-a",
+                    "station-a",
+                    "instance-a",
+                    true,
+                    true,
+                )
+                .unwrap();
             table
                 .transition_durable(
                     "install-a",
