@@ -2919,6 +2919,44 @@ mod provisioning_fault_injection_tests {
     }
 
     #[test]
+    fn attestation_rejects_descriptor_scope_and_artifact_mismatches() {
+        let (attestation, scope, prepared) = attestation_fixture();
+
+        let mut wrong_station = attestation.descriptor.clone();
+        wrong_station.station_id = "wrong-station".into();
+        let station_attestation = RuntimeHandshakeAttestation {
+            descriptor: wrong_station,
+            verified_session: attestation.verified_session.clone(),
+        };
+        assert_eq!(
+            station_attestation.validate_against(&scope, &prepared, 9),
+            Err("handshake_attestation_descriptor_mismatch")
+        );
+
+        let mut wrong_worker = attestation.descriptor.clone();
+        wrong_worker.worker_id = "wrong-worker".into();
+        let worker_attestation = RuntimeHandshakeAttestation {
+            descriptor: wrong_worker,
+            verified_session: attestation.verified_session.clone(),
+        };
+        assert_eq!(
+            worker_attestation.validate_against(&scope, &prepared, 9),
+            Err("handshake_attestation_descriptor_mismatch")
+        );
+
+        let mut wrong_generation = attestation.descriptor.clone();
+        wrong_generation.generation += 1;
+        let generation_attestation = RuntimeHandshakeAttestation {
+            descriptor: wrong_generation,
+            verified_session: attestation.verified_session,
+        };
+        assert_eq!(
+            generation_attestation.validate_against(&scope, &prepared, 9),
+            Err("handshake_attestation_descriptor_mismatch")
+        );
+    }
+
+    #[test]
     fn checked_handshake_rejects_invalid_epoch_and_process_identity_before_authority() {
         let authority = RejectingHandshakeAuthority;
         let (attestation, scope, prepared) = attestation_fixture();
