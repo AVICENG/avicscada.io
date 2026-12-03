@@ -159,6 +159,12 @@ pub trait DataPlaneEndpointLease: Send {
 /// the matching Worker is stopped/reaped. Implementations derive Host PID and
 /// OS credentials internally; callers cannot supply peer/server identity.
 pub trait DataPlaneEndpointManager: Send + Sync {
+    /// Return the Host/Station-shared monotonic time base used by binding leases.
+    /// Production adapters must override this; the default fails closed.
+    fn now_monotonic_ms(&self) -> Result<u64, &'static str> {
+        Err("endpoint_monotonic_clock_unavailable")
+    }
+
     /// Atomically create and arm the platform listener for one already-ACTIVE
     /// Station Runtime binding. This is called only after activate_binding().
     /// Implementations must validate worker id, artifact generation, runtime
@@ -246,6 +252,10 @@ impl HostPlatformEndpointAdapter {
 }
 
 impl DataPlaneEndpointManager for HostPlatformEndpointAdapter {
+    fn now_monotonic_ms(&self) -> Result<u64, &'static str> {
+        Ok(self.clock.now_ms())
+    }
+
     fn create_and_arm_endpoint(
         &self,
         prepared: &PreparedWorkerInstance,
