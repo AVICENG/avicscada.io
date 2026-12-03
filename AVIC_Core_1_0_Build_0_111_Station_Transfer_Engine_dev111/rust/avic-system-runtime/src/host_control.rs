@@ -1903,6 +1903,14 @@ mod provisioning_fault_injection_tests {
             }),
             Some(LedgerInstanceState::Quarantined)
         );
+        {
+            let calls = calls.lock().unwrap();
+            assert_eq!(calls.register, 1);
+            assert_eq!(calls.unregister, 1);
+            assert_eq!(calls.create, 1);
+            assert_eq!(calls.cleanup, 1);
+            assert_eq!(calls.commit, 0);
+        }
         assert_eq!(
             provision(&mut table, &mut ledger, &dependencies),
             Err("driver_instance_not_prepared")
