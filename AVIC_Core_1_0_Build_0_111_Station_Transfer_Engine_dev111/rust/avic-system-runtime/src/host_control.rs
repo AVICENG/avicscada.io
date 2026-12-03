@@ -801,6 +801,7 @@ impl StagedStartDriverInstance {
         process_identity
             .validate()
             .map_err(|_| "driver_instance_ready_process_identity_invalid")?;
+        self.process_identity = Some(process_identity.clone());
 
         let scope = &self.prepared.spec.expected_scope;
         let attestation = deps.handshake_authority
@@ -833,7 +834,6 @@ impl StagedStartDriverInstance {
         {
             return Err("driver_instance_runtime_binding_identity_mismatch");
         }
-        self.process_identity = Some(process_identity);
         let now_monotonic_ms = deps.runtime_client
             .monotonic_now_ms()
             .map_err(|_| "driver_instance_runtime_clock_unavailable")?;
@@ -944,13 +944,16 @@ impl StagedStartDriverInstance {
     ) -> Vec<u8> {
         // C: cleanup the exact lease; if creation was attempted but no lease
         // returned, still disarm to cover partial platform resource creation.
-        let endpoint_cleanup_ok = match self.endpoint_lease.take() {
+        let lease_cleanup_ok = match self.endpoint_lease.take() {
             Some(lease) => lease.cleanup().is_ok(),
-            None if self.endpoint_activation_attempted => {
-                deps.endpoint_manager.disarm(self.worker_id()).is_ok()
-            }
             None => true,
         };
+        let endpoint_disarm_ok = if self.endpoint_activation_attempted {
+            deps.endpoint_manager.disarm(self.worker_id()).is_ok()
+        } else {
+            true
+        };
+        let endpoint_cleanup_ok = lease_cleanup_ok && endpoint_disarm_ok;
         // B: revoke the exact prepared/active binding.
         let binding_revoke_ok = if self.binding_prepared {
             self.session_id.as_deref()
