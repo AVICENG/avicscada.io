@@ -76,7 +76,8 @@ def test_modbus_rtu_catalog_and_driver_manager_use_c_worker(tmp_path, monkeypatc
         assert captured["bindings"][0]["point_id"] == "point-rtu-1"
         assert captured["bindings"][1]["unit_id"] == 8
         assert captured["config"]["unit_ids"] == [7, 8]
-        assert captured["worker_command"] == [str(rtu_executable.resolve())]
+        expected_rtu_executable = tmp_path / ("avic-modbus-rtu-c-worker.exe" if os.name == "nt" else "avic-modbus-rtu-c-worker")
+        assert captured["worker_command"] == [str(expected_rtu_executable.resolve())]
     finally:
         core.close()
 
