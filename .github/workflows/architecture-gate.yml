@@ -235,7 +235,11 @@ jobs:
               "v2_driver_instance_registration_requires_a_strict_descriptor",
               "owner_dispatch_rejects_untrusted_profile_without_starting_a_worker",
               '"start_driver_instance"',
-              "StartDriverInstance { installation_id: String, project_id: String, station_id: String, driver_instance_id: String }",
+              "StartDriverInstance",
+              "installation_id: String",
+              "project_id: String",
+              "station_id: String",
+              "driver_instance_id: String",
               "driver_instance_start_requires_verified_process_lifecycle",
               "parses_driver_instance_start_scope_but_does_not_accept_caller_launch_data",
           ]:
