@@ -128,6 +128,153 @@ impl WorkerNamedPipeEndpoint {
         result
     }
 
+    /// Production owner-forwarding path. The endpoint authenticates the Named Pipe
+    /// peer, then submits decoded telemetry to the single Station Runtime owner.
+    /// ACK is emitted only after the owner has accepted the bounded batch.
+    pub fn receive_and_forward(
+        &self,
+        client: &StationRuntimeControlClient,
+        receive_timestamp_ns: u64,
+        server_timestamp_ns: u64,
+        owner_timeout: Duration,
+    ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
+        let _serial = self
+            .receive_lock
+            .lock()
+            .map_err(|_| io::Error::other("Worker Named Pipe receive lock poisoned"))?;
+        let pipe = self.pipe.as_raw_handle() as HANDLE;
+        let deadline = Instant::now() + self.config.io_timeout;
+        let result = (|| {
+            connect_pipe(pipe, deadline)?;
+            let mut io = PipeDeadlineIo { pipe, deadline };
+            let mut header_bytes = [0u8; WORKER_HEADER_SIZE];
+            io.read_exact(&mut header_bytes)?;
+            let payload_length =
+                u32::from_be_bytes(header_bytes[16..20].try_into().expect("fixed header")) as usize;
+            if payload_length > WORKER_MAX_PAYLOAD_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Worker Data Plane payload exceeds the protocol maximum",
+                ));
+            }
+            let mut frame = Vec::with_capacity(WORKER_HEADER_SIZE + payload_length);
+            frame.extend_from_slice(&header_bytes);
+            frame.resize(WORKER_HEADER_SIZE + payload_length, 0);
+            io.read_exact(&mut frame[WORKER_HEADER_SIZE..])?;
+
+            let mut actual_pid = 0u32;
+            if unsafe { GetNamedPipeClientProcessId(pipe, &mut actual_pid) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if actual_pid != self.config.worker_pid {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Named Pipe client PID does not match Supervisor binding",
+                ));
+            }
+            let actual_sid = impersonated_client_sid(pipe)?;
+            if !actual_sid.eq_ignore_ascii_case(&self.config.worker_sid) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Named Pipe client SID is not the registered Worker identity",
+                ));
+            }
+
+            let parsed = validate_worker_frame(&frame)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+            if parsed.worker_id != self.config.worker_id
+                || parsed.kind != WorkerFrameKind::TelemetryBatch
+            {
+                write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 2, deadline)?;
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "frame is not a telemetry batch for this Worker endpoint",
+                ));
+            }
+            let payload = &frame[WORKER_HEADER_SIZE..];
+            let acceptance = self
+                .session_guard
+                .lock()
+                .map_err(|_| io::Error::other("Worker session guard poisoned"))?
+                .preview_with_payload(&parsed, payload)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+
+            let binding = match client.active_ingress_binding(&self.config.worker_id, owner_timeout) {
+                Ok(Some(binding)) => binding,
+                _ => {
+                    write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "Station Runtime has no live ACTIVE Worker binding",
+                    ));
+                }
+            };
+            if binding.worker_id() != self.config.worker_id
+                || binding.generation() != parsed.station_generation
+                || binding.process_identity().pid != actual_pid
+                || !crate::process_host::verify_process_start_token(binding.process_identity())
+                    .unwrap_or(false)
+            {
+                write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station Runtime binding, Generation or process identity mismatch",
+                ));
+            }
+
+            if acceptance.duplicate {
+                // The original batch was already admitted; re-read ACTIVE
+                // binding above before acknowledging a retransmission.
+                write_delivery_reply(pipe, &parsed, WorkerFrameKind::Ack, 0, deadline)?;
+                return Ok((actual_pid, parsed, acceptance, 0));
+            }
+
+            let decoded = match decode_telemetry_batch(
+                payload,
+                &self.config.source_id,
+                parsed.station_generation,
+                receive_timestamp_ns,
+                server_timestamp_ns,
+            ) {
+                Ok(items) => items,
+                Err(error) => {
+                    write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 2, deadline)?;
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")));
+                }
+            };
+            let count = decoded.len();
+            let items = decoded
+                .into_iter()
+                .map(|(point_id, point)| WorkerPoint { point_id, point })
+                .collect();
+            if client
+                .enqueue_authenticated_batch(
+                    &self.config.worker_id,
+                    binding.process_identity().clone(),
+                    items,
+                    owner_timeout,
+                )
+                .is_err()
+            {
+                write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "Station Runtime owner rejected telemetry batch",
+                ));
+            }
+
+            self.session_guard
+                .lock()
+                .map_err(|_| io::Error::other("Worker session guard poisoned"))?
+                .commit_with_payload(&parsed, payload)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+            write_delivery_reply(pipe, &parsed, WorkerFrameKind::Ack, 0, deadline)?;
+            Ok((actual_pid, parsed, acceptance, count))
+        })();
+        unsafe { DisconnectNamedPipe(pipe) };
+        result
+    }
+
     /// Legacy unbound receive is retained for isolated transport tests only.
     #[cfg(test)]
     pub fn receive_and_enqueue(
