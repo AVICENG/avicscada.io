@@ -1691,10 +1691,14 @@ impl WorkerSupervisor {
                 let cleanup = self
                     .workers
                     .get_mut(&id)
-                    .map(ManagedWorker::stop)
-                    .unwrap_or_else(|| {
-                        Err(SupervisorError::UnknownWorker(id.clone()))
-                    });
+                    .map(|worker| {
+                        if worker.lifecycle_state == WorkerLifecycleState::Quarantined {
+                            worker.quarantine()
+                        } else {
+                            worker.stop()
+                        }
+                    })
+                    .unwrap_or_else(|| Err(SupervisorError::UnknownWorker(id.clone())));
                 if cleanup.is_ok() {
                     self.workers.remove(&id);
                 } else if let Some(worker) = self.workers.get_mut(&id) {
@@ -1790,6 +1794,21 @@ impl WorkerSupervisor {
     }
 
     pub fn stop(&mut self, id: &str) -> Result<WorkerStatus, SupervisorError> {
+        let is_quarantined = self
+            .workers
+            .get(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?
+            .lifecycle_state
+            == WorkerLifecycleState::Quarantined;
+        if is_quarantined {
+            let worker = self
+                .workers
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            worker.quarantine()?;
+            drop(worker.serial_lease.take());
+            return self.status(id);
+        }
         let requires_stop_v1 = self
             .workers
             .get(id)
