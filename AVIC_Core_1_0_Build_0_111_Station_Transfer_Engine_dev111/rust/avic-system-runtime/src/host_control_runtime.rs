@@ -6,13 +6,15 @@
 //! into one dedicated thread and is never shared with connection threads.
 
 use crate::host_control::{
-    HostControlError, HostControlProvisioningDeps, HostControlRequest,
+    host_control_error_response_bytes, HostControlError, HostControlOperation,
+    HostControlProvisioningDeps, HostControlRequest, StagedStartDriverInstance,
     MAX_HOST_CONTROL_FRAME_BYTES,
 };
 use crate::host_generation_ledger::HostGenerationLedger;
 use crate::host_instance_table::HostInstanceTable;
 use crate::worker_registry::WorkerRegistry;
 use crate::WorkerSupervisor;
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -400,12 +402,20 @@ fn run_dispatcher_with_watchdog<F>(
 ) where
     F: FnMut(&mut WorkerSupervisor) -> Vec<crate::WatchdogEvent>,
 {
+    let mut pending_starts: BTreeMap<
+        String,
+        (StagedStartDriverInstance, SyncSender<Result<Vec<u8>, HostControlError>>),
+    > = BTreeMap::new();
+
     'dispatcher: loop {
         let mut watchdog_events = watchdog_tick(&mut supervisor);
         let mut endpoint_fence_failure = None;
         if let Some(deps) = provisioning_deps.as_ref() {
             for event in &watchdog_events {
-                if event.action == crate::WatchdogAction::HeartbeatSent {
+                if event.action == crate::WatchdogAction::HeartbeatSent
+                    || event.action == crate::WatchdogAction::ProcessSpawned
+                    || pending_starts.contains_key(&event.worker_id)
+                {
                     continue;
                 }
                 if let Err(error) = crate::host_control::fence_worker_data_plane(deps, &event.worker_id) {
@@ -448,37 +458,137 @@ fn run_dispatcher_with_watchdog<F>(
             break 'dispatcher;
         }
 
+        // Advance pending staged starts once per dispatcher cycle. READY and
+        // RUNNING waits never block the sole Supervisor owner thread.
+        let pending_ids: Vec<String> = pending_starts.keys().cloned().collect();
+        for worker_id in pending_ids {
+            let completion = match (
+                pending_starts.get_mut(&worker_id),
+                generation_ledger.as_mut(),
+                provisioning_deps.as_ref(),
+            ) {
+                (Some((transaction, _)), Some(ledger), Some(deps)) => {
+                    transaction.advance(&mut supervisor, instance_table, ledger, deps)
+                }
+                _ => None,
+            };
+            if let Some(bytes) = completion {
+                if let Some((_transaction, response)) = pending_starts.remove(&worker_id) {
+                    let _ = response.send(Ok(bytes));
+                }
+            }
+        }
+
+        let ledger_poisoned = generation_ledger
+            .as_ref()
+            .is_some_and(HostGenerationLedger::is_poisoned);
+        if ledger_poisoned {
+            eprintln!("AVIC Runtime Host generation ledger is poisoned; entering fail-closed shutdown");
+            if let Some(signal) = shutdown_signal.as_ref() {
+                signal.store(true, Ordering::Release);
+            }
+            break 'dispatcher;
+        }
+
         match receiver.recv_timeout(SUPERVISOR_WATCHDOG_INTERVAL) {
             Ok(Command::Request { body, response }) => {
-                let result = HostControlRequest::parse(&body).map(|request| {
-                    match provisioning_deps.as_ref() {
-                        Some(deps) => match generation_ledger.as_mut() {
-                            Some(ledger) => request.dispatch_with_provisioning(
-                                &mut supervisor,
-                                &registry,
-                                instance_table,
-                                ledger,
-                                deps,
-                            ),
-                            None => request.dispatch_with_instance_state(
-                                &mut supervisor,
-                                &registry,
-                                instance_table,
-                                None,
-                            ),
-                        },
-                        None => request.dispatch_with_instance_state(
-                            &mut supervisor,
-                            &registry,
-                            instance_table,
-                            generation_ledger.as_mut(),
-                        ),
+                match HostControlRequest::parse(&body) {
+                    Err(error) => {
+                        let _ = response.send(Err(error));
                     }
-                });
+                    Ok(request) => {
+                        let HostControlRequest { version, request_id, operation } = request;
+                        match operation {
+                            HostControlOperation::StartDriverInstance {
+                                installation_id,
+                                project_id,
+                                station_id,
+                                driver_instance_id,
+                            } => {
+                                let worker_id = instance_table
+                                    .get(&installation_id, &project_id, &station_id, &driver_instance_id)
+                                    .map(|record| record.prepared.spec.id.clone());
+                                let Some(worker_id) = worker_id else {
+                                    let bytes = host_control_error_response_bytes(
+                                        &request_id, version, "driver_instance_not_registered",
+                                    );
+                                    let _ = response.send(Ok(bytes));
+                                    continue;
+                                };
+                                if pending_starts.contains_key(&worker_id) {
+                                    let bytes = host_control_error_response_bytes(
+                                        &request_id, version, "driver_instance_start_already_pending",
+                                    );
+                                    let _ = response.send(Ok(bytes));
+                                    continue;
+                                }
+                                match (provisioning_deps.as_ref(), generation_ledger.as_mut()) {
+                                    (Some(_deps), Some(ledger)) => {
+                                        match StagedStartDriverInstance::begin(
+                                            &mut supervisor,
+                                            instance_table,
+                                            installation_id,
+                                            project_id,
+                                            station_id,
+                                            driver_instance_id,
+                                            request_id.clone(),
+                                            version,
+                                            ledger,
+                                        ) {
+                                            Ok(transaction) => {
+                                                pending_starts.insert(worker_id, (transaction, response));
+                                            }
+                                            Err(code) => {
+                                                let bytes = host_control_error_response_bytes(
+                                                    &request_id, version, code,
+                                                );
+                                                let _ = response.send(Ok(bytes));
+                                            }
+                                        }
+                                    }
+                                    _ => {
+                                        let bytes = host_control_error_response_bytes(
+                                            &request_id,
+                                            version,
+                                            "driver_instance_provisioning_dependencies_unavailable",
+                                        );
+                                        let _ = response.send(Ok(bytes));
+                                    }
+                                }
+                            }
+                            operation => {
+                                let request = HostControlRequest { version, request_id, operation };
+                                let result = match provisioning_deps.as_ref() {
+                                    Some(deps) => match generation_ledger.as_mut() {
+                                        Some(ledger) => Ok(request.dispatch_with_provisioning(
+                                            &mut supervisor,
+                                            &registry,
+                                            instance_table,
+                                            ledger,
+                                            deps,
+                                        )),
+                                        None => Ok(request.dispatch_with_instance_state(
+                                            &mut supervisor,
+                                            &registry,
+                                            instance_table,
+                                            None,
+                                        )),
+                                    },
+                                    None => Ok(request.dispatch_with_instance_state(
+                                        &mut supervisor,
+                                        &registry,
+                                        instance_table,
+                                        generation_ledger.as_mut(),
+                                    )),
+                                };
+                                let _ = response.send(result);
+                            }
+                        }
+                    }
+                }
                 let ledger_poisoned = generation_ledger
                     .as_ref()
                     .is_some_and(HostGenerationLedger::is_poisoned);
-                let _ = response.send(result);
                 if ledger_poisoned {
                     eprintln!("AVIC Runtime Host generation ledger is poisoned; entering fail-closed shutdown");
                     if let Some(signal) = shutdown_signal.as_ref() {
@@ -490,6 +600,21 @@ fn run_dispatcher_with_watchdog<F>(
             Ok(Command::Shutdown) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    // Shutdown compensation for every in-flight staged start. A failed
+    // compensation is durably quarantined by the transaction itself.
+    if let (Some(ledger), Some(deps)) = (generation_ledger.as_mut(), provisioning_deps.as_ref()) {
+        for (_worker_id, (mut transaction, response)) in pending_starts {
+            let bytes = transaction.abort(&mut supervisor, instance_table, ledger, deps);
+            let _ = response.send(Ok(bytes));
+        }
+    } else {
+        for (_worker_id, (_transaction, response)) in pending_starts {
+            let _ = response.send(Ok(host_control_error_response_bytes(
+                "host-shutdown", 2, "driver_instance_start_aborted_without_cleanup_dependencies",
+            )));
         }
     }
     // Dropping Supervisor here stops all owned workers on its sole owner thread.
