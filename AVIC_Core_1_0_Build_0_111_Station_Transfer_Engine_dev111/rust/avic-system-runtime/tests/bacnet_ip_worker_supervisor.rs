@@ -46,7 +46,10 @@ fn bacnet_ip_register_start_stop_is_owned_by_rust_host_control() {
         return;
     };
     let executable = PathBuf::from(executable);
-    assert!(executable.is_absolute(), "BACnet Worker path must be absolute");
+    assert!(
+        executable.is_absolute(),
+        "BACnet Worker path must be absolute"
+    );
     assert!(executable.is_file(), "BACnet Worker executable is missing");
 
     let nonce = SystemTime::now()
@@ -162,7 +165,8 @@ fn bacnet_ip_register_start_stop_is_owned_by_rust_host_control() {
     });
 
     let ledger_path = state_dir.join("driver-generations.jsonl");
-    let mut ledger = HostGenerationLedger::open(&ledger_path).expect("open durable generation ledger");
+    let mut ledger =
+        HostGenerationLedger::open(&ledger_path).expect("open durable generation ledger");
     let mut table = HostInstanceTable::new();
     let mut supervisor = WorkerSupervisor::new();
 
@@ -183,12 +187,15 @@ fn bacnet_ip_register_start_stop_is_owned_by_rust_host_control() {
     assert_eq!(registered["ok"], true, "register response: {registered}");
     assert_eq!(registered["result"]["disposition"], "registered");
     assert_eq!(
-        table.get(
-            "install-bacnet-rust-it",
-            "project-bacnet-rust-it",
-            "station-bacnet-rust-it",
-            "driver-bacnet-rust-it"
-        ).unwrap().state,
+        table
+            .get(
+                "install-bacnet-rust-it",
+                "project-bacnet-rust-it",
+                "station-bacnet-rust-it",
+                "driver-bacnet-rust-it"
+            )
+            .unwrap()
+            .state,
         HostInstanceState::Prepared
     );
 
@@ -214,12 +221,15 @@ fn bacnet_ip_register_start_stop_is_owned_by_rust_host_control() {
     assert_eq!(started["ok"], true, "start response: {started}");
     assert_eq!(started["result"]["state"], "running");
     assert_eq!(
-        table.get(
-            "install-bacnet-rust-it",
-            "project-bacnet-rust-it",
-            "station-bacnet-rust-it",
-            "driver-bacnet-rust-it"
-        ).unwrap().state,
+        table
+            .get(
+                "install-bacnet-rust-it",
+                "project-bacnet-rust-it",
+                "station-bacnet-rust-it",
+                "driver-bacnet-rust-it"
+            )
+            .unwrap()
+            .state,
         HostInstanceState::Active
     );
 
@@ -245,12 +255,15 @@ fn bacnet_ip_register_start_stop_is_owned_by_rust_host_control() {
     assert_eq!(stopped["ok"], true, "stop response: {stopped}");
     assert_eq!(stopped["result"]["state"], "stopped");
     assert_eq!(
-        table.get(
-            "install-bacnet-rust-it",
-            "project-bacnet-rust-it",
-            "station-bacnet-rust-it",
-            "driver-bacnet-rust-it"
-        ).unwrap().state,
+        table
+            .get(
+                "install-bacnet-rust-it",
+                "project-bacnet-rust-it",
+                "station-bacnet-rust-it",
+                "driver-bacnet-rust-it"
+            )
+            .unwrap()
+            .state,
         HostInstanceState::Stopped
     );
 
