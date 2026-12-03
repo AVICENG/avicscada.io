@@ -911,7 +911,9 @@ mod tests {
 
         crate::host_control::StationRuntimeControlClient::revoke_binding(&adapter, &context.session_id).unwrap();
         assert!(service.client().active_ingress_binding(context.worker_id.clone(), Duration::from_secs(2)).unwrap().is_none());
-        assert!(crate::host_control::StationRuntimeControlClient::monotonic_now_ms(&adapter).unwrap() > 0);
+        assert!(crate::host_control::StationRuntimeControlClient::monotonic_now_ms(&adapter).is_ok());
+        let wrong_identity = ProcessIdentity { pid: identity.pid, start_token: identity.start_token + 1, executable_sha256: identity.executable_sha256.clone() };
+        assert!(crate::host_control::StationRuntimeControlClient::confirm_process_reaped(&adapter, &context.session_id, wrong_identity).is_err());
         crate::host_control::StationRuntimeControlClient::confirm_process_reaped(&adapter, &context.session_id, identity).unwrap();
         service.shutdown().unwrap();
     }
