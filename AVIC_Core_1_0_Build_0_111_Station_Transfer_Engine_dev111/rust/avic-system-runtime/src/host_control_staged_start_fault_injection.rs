@@ -558,8 +558,10 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
          actual_session_id={session_id:?}; \
          process_identity={process_identity:?}; \
          runtime_epoch={}; \
+         staged_start_phase={:?}; \
          worker_status={worker_status:?}",
-        transaction.runtime_epoch_for_test()
+        transaction.runtime_epoch_for_test(),
+        transaction.staged_start_phase_for_test()
     );
     if !release_after_prepare_timeout {
         let reap_worker_status = supervisor.status(&worker_id());

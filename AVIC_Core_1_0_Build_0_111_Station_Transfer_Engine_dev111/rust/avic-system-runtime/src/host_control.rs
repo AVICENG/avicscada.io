@@ -652,6 +652,11 @@ impl StagedStartDriverInstance {
         self.runtime_epoch
     }
 
+    #[cfg(test)]
+    pub(crate) fn staged_start_phase_for_test(&self) -> String {
+        format!("{:?}", self.phase)
+    }
+
     pub(crate) fn begin(
         supervisor: &mut crate::WorkerSupervisor,
         table: &mut HostInstanceTable,
