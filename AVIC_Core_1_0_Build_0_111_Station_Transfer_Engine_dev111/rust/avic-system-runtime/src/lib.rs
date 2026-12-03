@@ -1717,7 +1717,7 @@ impl WorkerSupervisor {
     fn start_with_lease(
         &mut self,
         spec: WorkerSpec,
-        serial_lease: Option<SerialLease>,
+        mut serial_lease: Option<SerialLease>,
         deferred_start: bool,
     ) -> Result<WorkerStatus, SupervisorError> {
         validate_spec(&spec)?;

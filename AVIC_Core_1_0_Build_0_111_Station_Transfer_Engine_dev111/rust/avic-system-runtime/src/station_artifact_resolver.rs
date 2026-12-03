@@ -1533,11 +1533,35 @@ mod tests {
     }
 }
 
-#[derive(Clone, Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug)]
 struct DetachedSignatureEnvelope {
     key_id: String,
     signature_hex: String,
+}
+
+impl DetachedSignatureEnvelope {
+    fn parse(raw: &[u8]) -> Result<Self, ArtifactResolveError> {
+        let value: serde_json::Value = serde_json::from_slice(raw)
+            .map_err(|_| ArtifactResolveError::InvalidSignatureEnvelope)?;
+        let object = value
+            .as_object()
+            .ok_or(ArtifactResolveError::InvalidSignatureEnvelope)?;
+        if object.len() != 2 {
+            return Err(ArtifactResolveError::InvalidSignatureEnvelope);
+        }
+        let key_id = object
+            .get("key_id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(ArtifactResolveError::InvalidSignatureEnvelope)?;
+        let signature_hex = object
+            .get("signature_hex")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(ArtifactResolveError::InvalidSignatureEnvelope)?;
+        Ok(Self {
+            key_id: key_id.to_owned(),
+            signature_hex: signature_hex.to_owned(),
+        })
+    }
 }
 
 fn decode_fixed_hex<const N: usize>(input: &str) -> Result<[u8; N], ArtifactResolveError> {
@@ -1594,8 +1618,7 @@ pub fn authenticate_and_parse_station_manifest_v1(
         return Err(ArtifactResolveError::DigestMismatch);
     }
 
-    let envelope: DetachedSignatureEnvelope = serde_json::from_slice(raw_signature_envelope)
-        .map_err(|_| ArtifactResolveError::InvalidSignatureEnvelope)?;
+    let envelope = DetachedSignatureEnvelope::parse(raw_signature_envelope)?;
     validate_artifact_identifier(&envelope.key_id, "invalid_signature_key_id")?;
     if !config.is_key_trusted(&envelope.key_id) {
         return Err(ArtifactResolveError::UntrustedSigningKey);
@@ -1909,7 +1932,7 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
             .map_err(|e| e.as_code())?;
         let signature_bytes = unix_read_file_at(directory.as_raw_fd(), "manifest.sig", 4 * 1024)
             .map_err(|e| e.as_code())?;
-        let envelope: DetachedSignatureEnvelope = serde_json::from_slice(&signature_bytes)
+        let envelope = DetachedSignatureEnvelope::parse(&signature_bytes)
             .map_err(|_| "station_manifest_signature_envelope_invalid")?;
         validate_artifact_identifier(&envelope.key_id, "invalid_signature_key_id")
             .map_err(|e| e.as_code())?;

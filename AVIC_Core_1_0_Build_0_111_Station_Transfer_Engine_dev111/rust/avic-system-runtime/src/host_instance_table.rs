@@ -244,13 +244,13 @@ impl HostInstanceTable {
         if next == HostInstanceState::Active
             && (record.provisioned_manifest.is_none() || record.active_session.is_none())
         {
-            return Err(InstanceTableError::InvalidStateTransition);
+            return Err(Box::new(InstanceTableError::InvalidStateTransition));
         }
         if next == HostInstanceState::Stopped
             && record.state == HostInstanceState::Active
             && record.active_session.is_some()
         {
-            return Err(InstanceTableError::UncertainSessionCleanup);
+            return Err(Box::new(InstanceTableError::UncertainSessionCleanup));
         }
         let allowed = matches!(
             (record.state, next),
