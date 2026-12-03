@@ -751,6 +751,33 @@ impl HostControlRequest {
                                 let _ = (manifest_id, manifest_sha256);
                                 Err("driver_instance_manifest_resolver_unavailable")
                             }
+                            Some(record)
+                                if record.state
+                                    == crate::host_instance_table::HostInstanceState::Prepared
+                                    && table.data_plane_provisioned(
+                                        &installation_id,
+                                        &project_id,
+                                        &station_id,
+                                        &driver_instance_id,
+                                    ) =>
+                            {
+                                match table.provisioning_manifest_matches(
+                                    &installation_id,
+                                    &project_id,
+                                    &station_id,
+                                    &driver_instance_id,
+                                    &manifest_sha256,
+                                ) {
+                                    Some(true) => Ok(serde_json::json!({
+                                        "disposition": "idempotent_replay",
+                                        "worker_id": record.prepared.spec.id,
+                                        "manifest_id": manifest_id,
+                                        "manifest_sha256": manifest_sha256
+                                    })),
+                                    Some(false) => Err("driver_instance_manifest_conflict"),
+                                    None => Err("driver_instance_manifest_digest_unavailable"),
+                                }
+                            }
                             Some(_) => Err("driver_instance_not_prepared"),
                         },
                     }
