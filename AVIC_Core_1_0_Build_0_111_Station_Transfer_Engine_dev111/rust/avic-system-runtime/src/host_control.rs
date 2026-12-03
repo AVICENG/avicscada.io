@@ -241,57 +241,32 @@ pub fn provision_driver_instance_transaction(
         return Err("driver_instance_admission_scope_mismatch");
     }
 
-    let lease = deps
-        .endpoint_manager
-        .create_endpoint(&prepared, artifact_generation)
-        .map_err(|_| "driver_instance_endpoint_failed")?;
-    let endpoint_descriptor = lease.descriptor();
-
-    if deps
-        .runtime_client
-        .register_worker_lane(
-            approval,
-            &resolved.source_id,
-            resolved.point_ids.clone(),
-        )
-        .is_err()
-    {
-        if lease.cleanup().is_err() {
-            quarantine_after_rollback_failure(
-                table, ledger, installation_id, project_id, station_id, driver_instance_id,
-            )?;
-            return Err("driver_instance_rollback_quarantined");
-        }
+    // Provision records the trusted manifest only. Endpoint activation and the
+    // final descriptor are deferred until the staged READY/Runtime binding handshake.
+    if deps.runtime_client.register_worker_lane(
+        approval, &resolved.source_id, resolved.point_ids.clone()
+    ).is_err() {
         return Err("driver_instance_runtime_lane_registration_failed");
     }
 
-    if table
-        .attach_data_plane_provisioning_for_manifest(
-            installation_id,
-            project_id,
-            station_id,
-            driver_instance_id,
-            manifest_sha256,
-            endpoint_descriptor,
-            resolved.point_bindings,
-        )
-        .is_err()
-    {
-        let lane_rollback = deps
-            .runtime_client
-            .unregister_worker_lane(&prepared.spec.id);
-        let endpoint_rollback = lease.cleanup();
-        if lane_rollback.is_err() || endpoint_rollback.is_err() {
+    let manifest = crate::host_instance_table::ProvisionedManifestState {
+        manifest_id: manifest_id.to_owned(),
+        manifest_sha256: manifest_sha256.to_owned(),
+        point_bindings: resolved.point_bindings,
+        point_ids: resolved.point_ids.clone(),
+    };
+    if table.attach_manifest_provisioning(
+        installation_id, project_id, station_id, driver_instance_id, manifest
+    ).is_err() {
+        if deps.runtime_client.unregister_worker_lane(&prepared.spec.id).is_err() {
             quarantine_after_rollback_failure(
                 table, ledger, installation_id, project_id, station_id, driver_instance_id,
             )?;
             return Err("driver_instance_rollback_quarantined");
         }
-        return Err("driver_instance_data_plane_attach_failed");
+        return Err("driver_instance_manifest_attach_failed");
     }
 
-    deps.endpoint_manager
-        .commit(&prepared.spec.id, lease);
     Ok(serde_json::json!({
         "disposition": "provisioned",
         "worker_id": prepared.spec.id,
