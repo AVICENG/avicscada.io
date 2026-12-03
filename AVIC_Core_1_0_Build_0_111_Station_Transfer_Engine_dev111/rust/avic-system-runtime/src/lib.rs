@@ -375,6 +375,8 @@ struct ManagedWorker {
     initialize_correlation_id: Option<String>,
     pending_stop_ack: Option<StopAckExpectation>,
     startup_phase: StartupPhase,
+    /// READY is a provisioning barrier until Host resumes configure/start.
+    startup_paused_after_ready: bool,
     startup_correlation_id: Option<String>,
     started: bool,
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
@@ -425,6 +427,7 @@ impl ManagedWorker {
             } else {
                 StartupPhase::AwaitInitialize
             },
+            startup_paused_after_ready: false,
             startup_correlation_id: None,
             started: false,
             stderr_tail: io.stderr_tail,
@@ -1623,6 +1626,71 @@ impl WorkerSupervisor {
         self.start_with_lease(spec, None)
     }
 
+    /// Spawn and send INITIALIZE, then hold at authenticated READY for Host provisioning.
+    pub fn start_deferred(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
+        let id = spec.id.clone();
+        let status = self.start_with_lease(spec, None)?;
+        self.workers.get_mut(&id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id))?
+            .startup_paused_after_ready = true;
+        Ok(status)
+    }
+
+    /// Inject the final endpoint descriptor and point manifest only at READY.
+    pub fn inject_config_before_configure(
+        &mut self,
+        id: &str,
+        config: serde_json::Value,
+    ) -> Result<(), SupervisorError> {
+        let worker = self.workers.get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        if !worker.startup_paused_after_ready
+            || worker.startup_phase != StartupPhase::NeedConfigure
+            || worker.lifecycle_state != WorkerLifecycleState::Ready
+            || worker.started
+            || !config.is_object()
+        {
+            return Err(SupervisorError::HandshakeRejected(
+                "configure injection requires paused authenticated READY state and an object payload".to_owned(),
+            ));
+        }
+        worker.spec.initial_config = Some(config);
+        Ok(())
+    }
+
+    /// Resume CONFIGURE → START after Runtime binding and endpoint provisioning.
+    pub fn resume_startup(&mut self, id: &str) -> Result<(), SupervisorError> {
+        let worker = self.workers.get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        if !worker.startup_paused_after_ready
+            || worker.startup_phase != StartupPhase::NeedConfigure
+            || worker.lifecycle_state != WorkerLifecycleState::Ready
+            || worker.spec.initial_config.is_none()
+        {
+            return Err(SupervisorError::HandshakeRejected(
+                "startup resume requires a provisioned READY Worker".to_owned(),
+            ));
+        }
+        worker.startup_paused_after_ready = false;
+        self.advance_worker_startup(id)
+    }
+
+    /// Return the Supervisor-verified process identity at authenticated READY.
+    pub fn ready_process_identity(&mut self, id: &str) -> Result<ProcessIdentity, SupervisorError> {
+        let worker = self.workers.get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        if worker.lifecycle_state != WorkerLifecycleState::Ready
+            || worker.startup_phase != StartupPhase::NeedConfigure
+        {
+            return Err(SupervisorError::HandshakeRejected(
+                "process identity is available only at authenticated READY".to_owned(),
+            ));
+        }
+        let mut identity = worker.child.process_identity().map_err(SupervisorError::Wait)?;
+        identity.executable_sha256 = worker.spec.expected_executable_sha256.clone();
+        Ok(identity)
+    }
+
     /// Start a serial Worker with an exclusive Supervisor-owned endpoint lease.
     /// Unix maps the existing FD as AVIC_WORKER_SERIAL_FD; Windows duplicates
     /// the existing COM HANDLE into the exact process inheritance allowlist.
@@ -1707,6 +1775,12 @@ impl WorkerSupervisor {
     }
 
     fn advance_worker_startup(&mut self, id: &str) -> Result<(), SupervisorError> {
+        if self.workers.get(id).is_some_and(|worker| {
+            worker.startup_paused_after_ready
+                && matches!(worker.startup_phase, StartupPhase::NeedConfigure | StartupPhase::NeedStart)
+        }) {
+            return Ok(());
+        }
         let (phase, payload, generation, sequence, scope) = {
             let worker = self
                 .workers
