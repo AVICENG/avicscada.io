@@ -4536,7 +4536,6 @@ mod provisioning_fault_injection_tests {
             ));
             let endpoint_inner: Arc<dyn DataPlaneEndpointManager> = endpoint_base.clone();
             let trace = RuntimeRollbackTrace::default();
-            let mut tracing_endpoint =
             let mut tracing_endpoint = TracingNamedPipeEndpointManager::new(
                 endpoint_inner,
                 manager.clone(),
