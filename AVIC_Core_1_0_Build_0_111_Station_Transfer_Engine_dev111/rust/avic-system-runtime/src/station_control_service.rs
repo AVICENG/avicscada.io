@@ -929,6 +929,69 @@ mod tests {
     }
 
     #[test]
+    fn data_plane_owner_unregisters_lane_and_releases_queue_budget() {
+        use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
+        use crate::station_runtime::{PointQuality, PointValue, POINT_VALUE_SCHEMA_VERSION};
+        use serde_json::Value;
+
+        let mut runtime = StationRuntime::new("station-service-test", 5).unwrap();
+        runtime.start().unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let client = service.client();
+
+        let approval = DriverAdmissionGate::evaluate(
+            "worker-remove-test",
+            DriverProtocol::ModbusTcp,
+            test_complete_evidence(),
+        )
+        .unwrap();
+        client
+            .register_worker_lane(
+                approval,
+                "source-remove-test",
+                vec!["space.temp".to_owned()],
+                Duration::from_secs(2),
+            )
+            .unwrap();
+
+        // Unbound legacy samples remain queued for diagnostics but cannot publish.
+        client.enqueue_authenticated_batch(
+            "worker-remove-test",
+            ProcessIdentity {
+                pid: std::process::id(),
+                start_token: 1,
+                executable_sha256: "aa".repeat(32),
+            },
+            vec![WorkerPoint {
+                point_id: "space.temp".to_owned(),
+                point: PointValue {
+                    value: Value::from(22),
+                    quality: PointQuality::Good,
+                    source_timestamp_ns: None,
+                    receive_timestamp_ns: 1,
+                    server_timestamp_ns: 1,
+                    source_id: "source-remove-test".to_owned(),
+                    generation: 5,
+                    sequence: 1,
+                    status_flags: 0,
+                    schema_version: POINT_VALUE_SCHEMA_VERSION,
+                },
+            }],
+            Duration::from_secs(2),
+        ).unwrap_err();
+
+        client
+            .unregister_worker_lane("worker-remove-test", Duration::from_secs(2))
+            .unwrap();
+        let stats = client.ingress_stats(Duration::from_secs(2)).unwrap();
+        assert_eq!(stats.registered_workers, 0);
+        assert_eq!(stats.queued_items, 0);
+        assert_eq!(stats.queued_bytes, 0);
+        service.shutdown().unwrap();
+    }
+
+    #[test]
     fn data_plane_owner_publishes_only_after_authenticated_active_binding() {
         use crate::control_protocol::ControlMessageType;
         use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
