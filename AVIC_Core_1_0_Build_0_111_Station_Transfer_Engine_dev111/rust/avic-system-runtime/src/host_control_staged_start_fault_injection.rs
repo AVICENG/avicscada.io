@@ -564,6 +564,7 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
         transaction.phase
     );
     if !release_after_prepare_timeout {
+        let reap_worker_status = supervisor.status(&worker_id());
         let reap_confirmation_result =
             StationRuntimeControlClient::confirm_process_reaped(
                 &recovery_adapter,
@@ -577,7 +578,7 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
              session_id={session_id:?}; \
              process_identity={process_identity:?}; \
              runtime_epoch={}; \
-             worker_status={worker_status:?}",
+             worker_status={reap_worker_status:?}",
             transaction.runtime_epoch_for_test()
         );
     } else {
