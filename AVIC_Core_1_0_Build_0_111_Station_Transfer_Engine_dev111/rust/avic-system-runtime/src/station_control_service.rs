@@ -210,7 +210,10 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
     ) -> Result<(), &'static str> {
         self.client
             .prepare_binding(descriptor, verified_session, self.timeout)
-            .map_err(|_| "station_runtime_binding_prepare_failed")
+            .map_err(|error| match error {
+                StationDataPlaneError::Timeout => "station_runtime_binding_prepare_timeout",
+                _ => "station_runtime_binding_prepare_failed",
+            })
     }
     fn worker_ready(
         &self,
