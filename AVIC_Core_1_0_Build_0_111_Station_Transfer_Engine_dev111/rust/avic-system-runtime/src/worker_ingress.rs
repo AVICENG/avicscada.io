@@ -125,6 +125,31 @@ impl TrustedWorkerIngressBinding {
         self.lease_deadline_ms
     }
 
+    /// Validate the complete identity tuple before any platform listener is
+    /// created. Artifact generation and Runtime process generation are
+    /// intentionally separate fences.
+    pub fn validate_endpoint_activation(
+        &self,
+        worker_id: &str,
+        artifact_generation: u64,
+        runtime_generation: u64,
+        now_monotonic_ms: u64,
+    ) -> Result<(), EndpointArmError> {
+        if worker_id != self.worker_id {
+            return Err(EndpointArmError::WorkerIdentityChanged);
+        }
+        if artifact_generation == 0 || artifact_generation != self.generation {
+            return Err(EndpointArmError::ArtifactGenerationMismatch);
+        }
+        if runtime_generation == 0 || runtime_generation != self.epoch {
+            return Err(EndpointArmError::RuntimeGenerationMismatch);
+        }
+        if !self.lease_is_live_at(now_monotonic_ms) {
+            return Err(EndpointArmError::LeaseExpired);
+        }
+        Ok(())
+    }
+
     pub fn lease_is_live_at(&self, now_monotonic_ms: u64) -> bool {
         now_monotonic_ms < self.lease_deadline_ms
     }
@@ -168,6 +193,8 @@ impl EndpointBindingIdentity {
     pub fn worker_id(&self) -> &str { &self.worker_id }
     pub fn artifact_generation(&self) -> u64 { self.artifact_generation }
     pub fn epoch(&self) -> u64 { self.epoch }
+    /// Runtime process generation represented by this session's epoch.
+    pub fn runtime_generation(&self) -> u64 { self.epoch }
     pub fn session_id(&self) -> &str { &self.session_id }
     pub fn process_identity(&self) -> &ProcessIdentity { &self.process_identity }
 }
@@ -189,6 +216,8 @@ pub enum EndpointArmError {
     WorkerIdentityChanged,
     SessionReused,
     ProcessIdentityReused,
+    ArtifactGenerationMismatch,
+    RuntimeGenerationMismatch,
     LeaseExpired,
 }
 
