@@ -454,8 +454,7 @@ fn spawn_unix(
                 }
                 let flags = libc::fcntl(WORKER_SERIAL_FD, libc::F_GETFD);
                 if flags == -1
-                    || libc::fcntl(WORKER_SERIAL_FD, libc::F_SETFD, flags & !libc::FD_CLOEXEC)
-                        == -1
+                    || libc::fcntl(WORKER_SERIAL_FD, libc::F_SETFD, flags & !libc::FD_CLOEXEC) == -1
                 {
                     return Err(io::Error::last_os_error());
                 }
@@ -1027,9 +1026,8 @@ mod tests {
         use std::ffi::OsString;
         use std::os::fd::FromRawFd;
 
-        let master_fd = unsafe {
-            libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC)
-        };
+        let master_fd =
+            unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
         assert!(
             master_fd >= 0,
             "posix_openpt failed: {}",
@@ -1044,11 +1042,8 @@ mod tests {
             .to_str()
             .expect("PTY endpoint must be UTF-8");
 
-        let lease = crate::serial_lease::SerialLease::acquire(
-            "supervisor-handoff-test",
-            endpoint,
-        )
-        .expect("Supervisor must acquire exclusive PTY lease");
+        let lease = crate::serial_lease::SerialLease::acquire("supervisor-handoff-test", endpoint)
+            .expect("Supervisor must acquire exclusive PTY lease");
         let parent_flags = unsafe {
             libc::fcntl(
                 std::os::fd::AsRawFd::as_raw_fd(lease.worker_handle()),
@@ -1070,7 +1065,11 @@ mod tests {
         .expect("Supervisor must hand the existing lease descriptor to Worker");
 
         let exit = worker.wait().expect("Worker process must be reaped");
-        assert_eq!(exit.code(), Some(0), "Worker could not use inherited PTY fd");
+        assert_eq!(
+            exit.code(),
+            Some(0),
+            "Worker could not use inherited PTY fd"
+        );
         drop(containment);
 
         let parent_flags_after = unsafe {
