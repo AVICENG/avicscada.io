@@ -1054,7 +1054,6 @@ impl WorkerNamedPipeEndpointManager {
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime binding is not ACTIVE"));
             }
             Err(error) => {
-                self.deactivate(worker_id);
                 return Err(io::Error::new(io::ErrorKind::BrokenPipe, format!("{error:?}")));
             }
         };
