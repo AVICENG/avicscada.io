@@ -2501,6 +2501,7 @@ mod provisioning_fault_injection_tests {
     struct Calls {
         register: usize,
         unregister: usize,
+        prepare: usize,
         create: usize,
         cleanup: usize,
         commit: usize,
@@ -2676,6 +2677,7 @@ mod provisioning_fault_injection_tests {
             _descriptor: BindingDescriptor,
             _verified_session: VerifiedSession,
         ) -> Result<(), &'static str> {
+            self.0.lock().unwrap().prepare += 1;
             Err("runtime binding mock not configured")
         }
         fn worker_ready(
@@ -3480,4 +3482,142 @@ mod provisioning_fault_injection_tests {
         drop(ledger);
         let _ = std::fs::remove_file(path);
     }
+
+    #[test]
+    fn staged_start_real_silent_worker_ready_timeout_reaps_and_preserves_manifest() {
+        use crate::host_generation_ledger::{LedgerInstanceKey, LedgerInstanceState};
+        use std::ffi::OsString;
+        use std::time::Instant;
+
+        let current_test = std::env::current_exe().expect("test executable path");
+        let debug_dir = current_test
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("Cargo target/debug directory");
+        let worker_path = debug_dir.join(if cfg!(windows) {
+            "avic-host-test-worker.exe"
+        } else {
+            "avic-host-test-worker"
+        });
+        assert!(
+            worker_path.is_file(),
+            "real avic-host-test-worker must be built beside target/debug test artifacts: {}",
+            worker_path.display()
+        );
+        let worker_sha256 = format!(
+            "{:x}",
+            Sha256::digest(std::fs::read(&worker_path).expect("read test Worker"))
+        );
+
+        let mut actual_prepared = prepared();
+        actual_prepared.spec.executable = worker_path;
+        actual_prepared.spec.expected_executable_sha256 = worker_sha256.clone();
+        actual_prepared.spec.expected_identity.executable_sha256 = worker_sha256;
+        actual_prepared.spec.args = vec![OsString::from("--silent-before-ready")];
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let ledger_path = std::env::temp_dir().join(format!(
+            "avic-staged-ready-timeout-{}-{nonce}.jsonl",
+            std::process::id()
+        ));
+        let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
+        let mut table = HostInstanceTable::new();
+        table
+            .insert_prepared_for_test(actual_prepared, descriptor_digest)
+            .unwrap();
+        let ledger_key = LedgerInstanceKey {
+            installation_id: INSTALL.into(),
+            project_id: PROJECT.into(),
+            station_id: STATION.into(),
+            driver_instance_id: INSTANCE.into(),
+        };
+        let mut ledger = HostGenerationLedger::open(&ledger_path).unwrap();
+        ledger
+            .register(ledger_key.clone(), 12, descriptor_digest)
+            .unwrap();
+
+        let calls = Arc::new(Mutex::new(Calls::default()));
+        let dependencies = deps(calls.clone());
+        provision(&mut table, &mut ledger, &dependencies).unwrap();
+
+        let mut supervisor = crate::WorkerSupervisor::new();
+        let mut transaction = StagedStartDriverInstance::begin(
+            &mut supervisor,
+            &mut table,
+            INSTALL.into(),
+            PROJECT.into(),
+            STATION.into(),
+            INSTANCE.into(),
+            "staged-real-ready-timeout".into(),
+            HOST_CONTROL_MUTATION_VERSION,
+            &dependencies,
+            &mut ledger,
+        )
+        .expect("staged transaction must spawn the real silent Worker");
+
+        assert_eq!(
+            supervisor.lifecycle_state(&worker_id()).unwrap(),
+            crate::WorkerLifecycleState::Starting
+        );
+        let observation_deadline = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < observation_deadline {
+            supervisor.watchdog_tick();
+            assert_eq!(
+                supervisor.lifecycle_state(&worker_id()).unwrap(),
+                crate::WorkerLifecycleState::Starting,
+                "silent Worker must not publish READY"
+            );
+            assert!(
+                supervisor.ready_process_identity(&worker_id()).is_err(),
+                "READY process identity must remain unavailable"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // Expire the transaction's READY deadline deterministically rather
+        // than sleeping for the production ten-second timeout.
+        transaction.ready_deadline = Instant::now();
+        let response = transaction
+            .advance(&mut supervisor, &mut table, &mut ledger, &dependencies)
+            .expect("expired READY deadline must complete rollback");
+        let response: Value = serde_json::from_slice(&response).unwrap();
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["error"]["code"], "driver_instance_ready_timeout");
+        assert_eq!(
+            supervisor.status(&worker_id()).unwrap().state,
+            crate::WorkerState::Stopped,
+            "Supervisor STOP v1 must complete and reap the actual child"
+        );
+        assert_eq!(
+            supervisor.lifecycle_state(&worker_id()).unwrap(),
+            crate::WorkerLifecycleState::Stopped
+        );
+
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.prepare, 0);
+        assert_eq!(calls.create, 0);
+        assert_eq!(calls.disarm, 0);
+        drop(calls);
+
+        let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
+        assert_eq!(record.state, HostInstanceState::Prepared);
+        assert!(record.provisioned_manifest.is_some());
+        assert!(record.active_session.is_none());
+        assert!(!table.endpoint_descriptor_attached(INSTALL, PROJECT, STATION, INSTANCE));
+
+        // An interrupted Host generation is recovered fail-closed as
+        // Quarantined; the live table above remains Prepared for same-process retry.
+        drop(ledger);
+        let reopened = HostGenerationLedger::open(&ledger_path).unwrap();
+        assert_eq!(
+            reopened.state(&ledger_key),
+            Some(LedgerInstanceState::Quarantined)
+        );
+        drop(reopened);
+        let _ = std::fs::remove_file(ledger_path);
+    }
+
 }
