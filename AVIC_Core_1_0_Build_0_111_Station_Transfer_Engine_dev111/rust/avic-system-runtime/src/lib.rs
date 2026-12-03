@@ -1997,7 +1997,7 @@ impl WorkerSupervisor {
                 break;
             }
         }
-        if let Err(error) = wait_for_process_exit(Duration::from_secs(2), || {
+        if let Err(error) = Self::wait_for_process_exit(Duration::from_secs(2), || {
             worker.child.try_wait().map(|exit| exit.is_some())
         }) {
             let _ = worker.quarantine();
@@ -2473,9 +2473,11 @@ impl WorkerSupervisor {
     pub fn watchdog_tick_with_worker_data_plane(
         &mut self,
         manager: &mut crate::worker_uds::WorkerUdsEndpointManager,
+        runtime: &crate::station_runtime::StationRuntime,
+        now_monotonic_ms: u64,
     ) -> Vec<WatchdogEvent> {
         let mut events = self.watchdog_tick();
-        for (worker_id, result) in manager.reconcile_from_supervisor(self) {
+        for (worker_id, result) in manager.reconcile_from_runtime(runtime, now_monotonic_ms) {
             if let Err(error) = result {
                 events.push(WatchdogEvent {
                     worker_id,
@@ -2530,9 +2532,11 @@ impl WorkerSupervisor {
     pub fn watchdog_tick_with_worker_named_pipe_data_plane(
         &mut self,
         manager: &mut crate::worker_named_pipe::WorkerNamedPipeEndpointManager,
+        runtime: &crate::station_runtime::StationRuntime,
+        now_monotonic_ms: u64,
     ) -> Vec<WatchdogEvent> {
         let mut events = self.watchdog_tick();
-        for (worker_id, result) in manager.reconcile_from_supervisor(self) {
+        for (worker_id, result) in manager.reconcile_from_runtime(runtime, now_monotonic_ms) {
             if let Err(error) = result {
                 events.push(WatchdogEvent {
                     worker_id,
