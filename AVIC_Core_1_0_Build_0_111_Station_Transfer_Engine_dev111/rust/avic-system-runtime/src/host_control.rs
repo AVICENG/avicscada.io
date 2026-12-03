@@ -166,9 +166,12 @@ pub(crate) fn fence_worker_data_plane(
     disarm_result
 }
 
-/// Run the provisioning transaction on the Host owner thread. Resolve and
-/// admission are read-only; endpoint and lane resources are compensated in
-/// reverse order. A failed compensation durably quarantines the instance.
+/// Run Provision on the Host owner thread. Resolve and admission are read-only;
+/// this transaction registers the Runtime lane and stores an in-memory manifest
+/// projection only. It must not create/arm an endpoint or inject a data-plane
+/// descriptor; those belong to staged Start after Runtime binding activation.
+/// If manifest attachment fails after lane registration, unregister is the sole
+/// compensation and an uncertain compensation durably quarantines the instance.
 pub fn provision_driver_instance_transaction(
     table: &mut HostInstanceTable,
     ledger: &mut HostGenerationLedger,
