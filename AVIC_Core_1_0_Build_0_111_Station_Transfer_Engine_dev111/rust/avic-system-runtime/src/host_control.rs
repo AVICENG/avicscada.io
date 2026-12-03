@@ -2919,6 +2919,40 @@ mod provisioning_fault_injection_tests {
     }
 
     #[test]
+    fn staged_start_deferred_spawn_failure_keeps_provisioned_manifest_prepared() {
+        let (mut table, mut ledger, path) = fixture("staged-start-deferred-failure");
+        let calls = Arc::new(Mutex::new(Calls::default()));
+        let dependencies = deps(calls.clone());
+        provision(&mut table, &mut ledger, &dependencies).unwrap();
+        let mut supervisor = crate::WorkerSupervisor::new();
+
+        let result = StagedStartDriverInstance::begin(
+            &mut supervisor,
+            &mut table,
+            INSTALL.into(),
+            PROJECT.into(),
+            STATION.into(),
+            INSTANCE.into(),
+            "staged-start-deferred-failure".into(),
+            HOST_CONTROL_MUTATION_VERSION,
+            &dependencies,
+            &mut ledger,
+        );
+        assert!(matches!(result, Err("driver_instance_deferred_spawn_failed")));
+        assert_eq!(supervisor.worker_count(), 0);
+        let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
+        assert_eq!(record.state, HostInstanceState::Prepared);
+        assert!(record.provisioned_manifest.is_some());
+        assert!(!table.endpoint_descriptor_attached(INSTALL, PROJECT, STATION, INSTANCE));
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.create, 0);
+        assert_eq!(calls.commit, 0);
+        drop(calls);
+        drop(ledger);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn staged_start_direct_dispatch_is_rejected_to_prevent_bypass() {
         let (mut table, mut ledger, path) = fixture("staged-start-direct-dispatch");
         let calls = Arc::new(Mutex::new(Calls::default()));
