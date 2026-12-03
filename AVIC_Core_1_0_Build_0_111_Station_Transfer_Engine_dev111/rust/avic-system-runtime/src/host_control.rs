@@ -1695,19 +1695,22 @@ mod provisioning_fault_injection_tests {
         }
     }
 
-    struct EndpointManager(Arc<Mutex<Calls>>);
+    struct EndpointManager {
+        calls: Arc<Mutex<Calls>>,
+        committed: Mutex<Vec<Box<dyn DataPlaneEndpointLease>>>,
+    }
     impl DataPlaneEndpointManager for EndpointManager {
         fn create_endpoint(
             &self,
             _prepared: &PreparedWorkerInstance,
             _generation: u64,
         ) -> Result<Box<dyn DataPlaneEndpointLease>, &'static str> {
-            self.0.lock().unwrap().create += 1;
-            Ok(Box::new(Lease(self.0.clone())))
+            self.calls.lock().unwrap().create += 1;
+            Ok(Box::new(Lease(self.calls.clone())))
         }
         fn commit(&self, _worker_id: &str, lease: Box<dyn DataPlaneEndpointLease>) {
-            self.0.lock().unwrap().commit += 1;
-            std::mem::forget(lease);
+            self.calls.lock().unwrap().commit += 1;
+            self.committed.lock().unwrap().push(lease);
         }
     }
 
@@ -1794,7 +1797,10 @@ mod provisioning_fault_injection_tests {
         HostControlProvisioningDeps {
             manifest_resolver: Box::new(Resolver(calls.clone())),
             admission_authority: Box::new(Admission),
-            endpoint_manager: Box::new(EndpointManager(calls.clone())),
+            endpoint_manager: Box::new(EndpointManager {
+                calls: calls.clone(),
+                committed: Mutex::new(Vec::new()),
+            }),
             runtime_client: Box::new(RuntimeClient(calls)),
         }
     }
@@ -1874,6 +1880,7 @@ mod provisioning_fault_injection_tests {
         assert_eq!(result["disposition"], "provisioned");
         let calls = calls.lock().unwrap();
         assert_eq!(calls.register, 1);
+        assert_eq!(calls.create, 1);
         assert_eq!(calls.commit, 1);
         assert_eq!(calls.cleanup, 0);
         assert!(table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
