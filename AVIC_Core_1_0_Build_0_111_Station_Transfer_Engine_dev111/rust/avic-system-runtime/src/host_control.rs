@@ -1838,7 +1838,7 @@ mod tests {
         assert_eq!(response["ok"], false);
         assert_eq!(
             response["error"]["code"],
-            "staged_start_dispatch_required"
+            "durable_instance_state_unavailable"
         );
         assert_eq!(
             supervisor.worker_count(),
