@@ -1082,9 +1082,13 @@ pub fn staged_start_driver_instance_transaction(
     let mut active_persistence_uncertain = false;
 
     let forward: Result<Value, &'static str> = (|| {
-        supervisor
-            .start_deferred(prepared.spec.clone())
-            .map_err(|_| "driver_instance_start_deferred_failed")?;
+        if supervisor.start_deferred(prepared.spec.clone()).is_err() {
+            // start_deferred may have published a ManagedWorker before its
+            // final status read failed. Detect ownership by generation so the
+            // rollback still issues STOP/reap instead of assuming no child.
+            worker_started = supervisor.generation(&worker_id).is_ok();
+            return Err("driver_instance_start_deferred_failed");
+        }
         worker_started = true;
 
         let ready_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
