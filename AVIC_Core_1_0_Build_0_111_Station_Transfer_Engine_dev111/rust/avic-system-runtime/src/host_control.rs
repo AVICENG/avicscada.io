@@ -32,6 +32,16 @@ pub enum HostControlOperation {
     RegisterDriverInstance {
         descriptor: DriverInstanceDescriptor,
     },
+    /// Request Host-owned Data Plane provisioning from a trusted compiled
+    /// Station manifest. Raw point bindings are never accepted over Host IPC.
+    ProvisionDriverInstance {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        manifest_id: String,
+        manifest_sha256: String,
+    },
     StartDriverInstance {
         installation_id: String,
         project_id: String,
@@ -159,6 +169,57 @@ impl HostControlRequest {
                 return Err(HostControlError::UnknownOperation)
             }
             "register_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
+            "provision_driver_instance"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 6
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "manifest_id",
+                        "manifest_sha256",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let manifest_sha256 = payload
+                    .get("manifest_sha256")
+                    .and_then(Value::as_str)
+                    .filter(|value| {
+                        value.len() == 64
+                            && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+                            && value.bytes().all(|byte| !byte.is_ascii_uppercase())
+                    })
+                    .ok_or(HostControlError::InvalidPayload)?
+                    .to_owned();
+                HostControlOperation::ProvisionDriverInstance {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    manifest_id: identifier("manifest_id")?,
+                    manifest_sha256,
+                }
+            }
+            "provision_driver_instance" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "provision_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
                 return Err(HostControlError::InvalidPayload)
             }
             "start_driver_instance"
@@ -379,6 +440,83 @@ mod tests {
     }
 
     #[test]
+    fn provision_driver_instance_accepts_only_a_compiled_manifest_reference() {
+        let request = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "provision-instance-01",
+            "operation": "provision_driver_instance",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "modbus-tcp-main",
+                "manifest_id": "station-artifact-42",
+                "manifest_sha256": "a".repeat(64)
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&request).unwrap()).unwrap();
+        assert!(matches!(
+            &parsed.operation,
+            HostControlOperation::ProvisionDriverInstance {
+                manifest_id,
+                manifest_sha256,
+                ..
+            } if manifest_id == "station-artifact-42" && manifest_sha256 == &"a".repeat(64)
+        ));
+
+        let mut raw_bindings = request.clone();
+        raw_bindings["payload"]["point_bindings"] = serde_json::json!([{
+            "unit_id": 1, "function": 3, "address": 10, "point_id": "unauthorized.point"
+        }]);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&raw_bindings).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut invalid_digest = request.clone();
+        invalid_digest["payload"]["manifest_sha256"] = Value::String("not-a-digest".into());
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&invalid_digest).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut legacy = request;
+        legacy["version"] = Value::from(HOST_CONTROL_VERSION);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&legacy).unwrap()),
+            Err(HostControlError::UnknownOperation)
+        );
+    }
+
+    #[test]
+    fn provisioning_without_owner_state_fails_closed() {
+        let request = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "provision-instance-02",
+            "operation": "provision_driver_instance",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "modbus-tcp-main",
+                "manifest_id": "station-artifact-42",
+                "manifest_sha256": "b".repeat(64)
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&request).unwrap()).unwrap();
+        let mut supervisor = crate::WorkerSupervisor::new();
+        let response: Value = serde_json::from_slice(&parsed.dispatch(&mut supervisor)).unwrap();
+        assert_eq!(response["ok"], false);
+        assert_eq!(
+            response["error"]["code"],
+            "durable_instance_state_unavailable"
+        );
+        assert_eq!(supervisor.worker_count(), 0);
+    }
+
+    #[test]
     fn parses_driver_instance_start_scope_but_does_not_accept_caller_launch_data() {
         let request = serde_json::json!({
             "contract": HOST_CONTROL_CONTRACT,
@@ -575,6 +713,47 @@ impl HostControlRequest {
                     }
                 } else {
                     Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::ProvisionDriverInstance {
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id,
+                manifest_id,
+                manifest_sha256,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else {
+                    match instance_state.as_ref() {
+                        None => Err("durable_instance_state_unavailable"),
+                        Some((table, _)) => match table.get(
+                            &installation_id,
+                            &project_id,
+                            &station_id,
+                            &driver_instance_id,
+                        ) {
+                            None => Err("driver_instance_not_registered"),
+                            Some(record)
+                                if record.state
+                                    == crate::host_instance_table::HostInstanceState::Prepared
+                                    && !table.data_plane_provisioned(
+                                        &installation_id,
+                                        &project_id,
+                                        &station_id,
+                                        &driver_instance_id,
+                                    ) =>
+                            {
+                                // The owner still needs a Station Runtime admission
+                                // client and a trusted Station Artifact resolver.
+                                // Never accept caller-supplied point_bindings.
+                                let _ = (manifest_id, manifest_sha256);
+                                Err("driver_instance_manifest_resolver_unavailable")
+                            }
+                            Some(_) => Err("driver_instance_not_prepared"),
+                        },
+                    }
                 }
             }
             HostControlOperation::StartDriverInstance {
