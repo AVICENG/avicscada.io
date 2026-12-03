@@ -104,9 +104,12 @@ impl OpcUaCredentialMaterial {
         client_certificate_der: Vec<u8>,
         client_private_key_pkcs8_der: Vec<u8>,
     ) -> Result<Self, OpcUaCredentialError> {
-        let trust_bytes: usize = trusted_server_certificates_der
-            .iter().chain(issuer_certificates_der.iter())
-            .chain(revocation_lists_der.iter()).map(Vec::len).sum();
+        let trust_bytes = trusted_server_certificates_der
+            .iter()
+            .chain(issuer_certificates_der.iter())
+            .chain(revocation_lists_der.iter())
+            .try_fold(0usize, |total, certificate| total.checked_add(certificate.len()))
+            .ok_or(OpcUaCredentialError::TrustBundleInvalid)?;
         if trusted_server_certificates_der.is_empty()
             || trusted_server_certificates_der.len() > OPCUA_MAX_TRUSTED_CERTIFICATES
             || issuer_certificates_der.len() > OPCUA_MAX_TRUSTED_CERTIFICATES
