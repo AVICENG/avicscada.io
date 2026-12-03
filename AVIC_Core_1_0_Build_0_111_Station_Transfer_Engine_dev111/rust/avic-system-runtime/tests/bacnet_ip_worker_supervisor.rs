@@ -219,9 +219,16 @@ fn bacnet_ip_register_rejects_direct_start_without_staged_provisioning() {
         ),
     )
     .unwrap();
-    assert_eq!(started["ok"], false, "unprovisioned direct start must fail: {started}");
+    assert_eq!(
+        started["ok"], false,
+        "unprovisioned direct start must fail: {started}"
+    );
     assert_eq!(started["error"]["code"], "staged_start_dispatch_required");
-    assert_eq!(supervisor.worker_count(), 0, "direct Start must not spawn a Worker");
+    assert_eq!(
+        supervisor.worker_count(),
+        0,
+        "direct Start must not spawn a Worker"
+    );
     assert_eq!(
         table
             .get(
