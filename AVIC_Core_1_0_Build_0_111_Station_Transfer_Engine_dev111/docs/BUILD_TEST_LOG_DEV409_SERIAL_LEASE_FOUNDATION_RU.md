@@ -78,3 +78,12 @@ Source audit выявил конфликт между текущей реали�
 - Exact-HEAD CI для этого коммита пока не найден; тест не засчитывается как passed до Linux CI.
 - Windows parity остаётся отдельным обязательным acceptance: exclusive COM open, alias identity и конкурирующий CreateFile.
 - Это тестирует только lease primitive. DEV443 handoff blocker остаётся: C Worker ещё не использует переданный Rust handle и не должен запускаться с текущим lease wiring.
+
+## DEV447 — проверка освобождения эксклюзивного PTY lease
+
+- Расширен Linux PTY regression test: после подтверждения, что второй независимый open блокируется активным `TIOCEXCL` lease, тест явно уничтожает последний объект `SerialLease` и повторно открывает тот же PTY.
+- Ожидаемая семантика: эксклюзивность удерживается на протяжении жизни Supervisor handle и снимается только после его закрытия.
+- Это проверяет kernel-level acquire/release, но **не** передачу FD дочернему Worker, не доказательство общего open file description, не STOP/reap/quarantine и не Windows COM handoff.
+- Изменение закоммичено: `92af131eb58285619b1918622ae022898f0b17bd`.
+- Exact-head CI для DEV447 ещё не подтверждён; тест не засчитывается как passed.
+- Serial handle handoff остаётся BLOCKER для интеграции Modbus RTU и BACnet MS/TP.
