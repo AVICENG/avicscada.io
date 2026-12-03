@@ -1,0 +1,121 @@
+name: AVIC MQTT C Worker CI
+
+on:
+  pull_request:
+    paths:
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/worker-data-plane-v1/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/mqtt_c_worker_smoke.py'
+      - '.github/workflows/mqtt-c-worker-ci.yml'
+      - '.github/workflows/architecture-gate.yml'
+  push:
+    branches:
+      - 'work/mqtt-c-worker-*'
+      - 'feature/c-native-workers-next-wave-dev353b'
+    paths:
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/mqtt-c-worker/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/mqtt_c_worker_smoke.py'
+      - '.github/workflows/mqtt-c-worker-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avic-mqtt-c-worker-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: MQTT C Worker / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libssl-dev uuid-dev
+
+      - name: Install Windows UCRT64 native dependencies
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-openssl
+            git
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Configure MQTT C Worker (Linux)
+        if: runner.os == 'Linux'
+        run: cmake -S native-workers/mqtt-c-worker -B build/mqtt-c-worker -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+
+      - name: Configure MQTT C Worker (Windows UCRT64)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: cmake -S native-workers/mqtt-c-worker -B build/mqtt-c-worker -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+
+      - name: Build MQTT C Worker (Linux)
+        if: runner.os == 'Linux'
+        run: cmake --build build/mqtt-c-worker --parallel 2
+
+      - name: Build MQTT C Worker (Windows UCRT64)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: cmake --build build/mqtt-c-worker --parallel 2
+
+      - name: Run MQTT Worker CTest suite (Linux)
+        if: runner.os == 'Linux'
+        run: ctest --test-dir build/mqtt-c-worker --output-on-failure
+
+      - name: Run MQTT Worker CTest suite (Windows UCRT64)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: ctest --test-dir build/mqtt-c-worker --output-on-failure
+
+  sanitizers:
+    name: MQTT C Worker / ASan + UBSan
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libssl-dev uuid-dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Configure ASan/UBSan
+        run: cmake -S native-workers/mqtt-c-worker -B build/mqtt-c-worker-sanitized -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DCMAKE_C_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer'
+      - name: Build sanitized MQTT Worker
+        run: cmake --build build/mqtt-c-worker-sanitized --parallel 2
+      - name: Run sanitized MQTT Worker CTest suite
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ctest --test-dir build/mqtt-c-worker-sanitized --output-on-failure
