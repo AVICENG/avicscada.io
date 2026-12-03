@@ -135,6 +135,7 @@ impl WorkerNamedPipeEndpoint {
     pub fn receive_and_forward(
         &self,
         client: &StationRuntimeControlClient,
+        expected_identity: &EndpointBindingIdentity,
         receive_timestamp_ns: u64,
         server_timestamp_ns: u64,
         owner_timeout: Duration,
@@ -210,7 +211,8 @@ impl WorkerNamedPipeEndpoint {
                     ));
                 }
             };
-            if binding.worker_id() != self.config.worker_id
+            if binding.endpoint_identity() != *expected_identity
+                || binding.worker_id() != self.config.worker_id
                 || binding.generation() != parsed.station_generation
                 || binding.process_identity().pid != actual_pid
                 || !crate::process_host::verify_process_start_token(binding.process_identity())
@@ -931,8 +933,17 @@ impl WorkerNamedPipeEndpointManager {
                 "Station Runtime owner timeout must be non-zero",
             ));
         }
+        let binding = client
+            .active_ingress_binding(worker_id, owner_timeout)
+            .map_err(|error| io::Error::new(io::ErrorKind::BrokenPipe, format!("{error:?}")))?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime binding is not ACTIVE"))?;
+        let identity = binding.endpoint_identity();
+        if active.binding_identity.as_ref() != Some(&identity) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "endpoint session tuple changed"));
+        }
         active.endpoint.receive_and_forward(
             client,
+            &identity,
             receive_timestamp_ns,
             server_timestamp_ns,
             owner_timeout,
