@@ -2030,6 +2030,7 @@ mod provisioning_fault_injection_tests {
         drop(calls); drop(ledger); let _ = std::fs::remove_file(path);
     }
 
+    #[test]
     fn manifest_artifact_generation_must_match_prepared_instance_before_side_effects() {
         let (mut table, mut ledger, path) = fixture("generation-mismatch");
         let calls = Arc::new(Mutex::new(Calls {
