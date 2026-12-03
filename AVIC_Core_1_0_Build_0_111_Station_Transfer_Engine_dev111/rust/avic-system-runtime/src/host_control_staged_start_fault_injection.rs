@@ -285,7 +285,10 @@ impl StationRuntimeControlClient for Dev568OwnerTimeoutClient {
             "owner command must be enqueued before the bounded reply timeout"
         );
         if self.release_after_prepare_timeout {
-            self.release_owner.lock().unwrap().take()
+            self.release_owner
+                .lock()
+                .unwrap()
+                .take()
                 .expect("clean compensation must own the Station barrier")
                 .send(())
                 .expect("release owner immediately after Prepare timeout");
@@ -515,7 +518,14 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
         .active_session
         .is_none());
     assert!(!table.endpoint_descriptor_attached(INSTALL, PROJECT, STATION, INSTANCE));
-    assert_eq!(ledger.state(&ledger_key), Some(if release_after_prepare_timeout { LedgerInstanceState::Prepared } else { LedgerInstanceState::Quarantined }));
+    assert_eq!(
+        ledger.state(&ledger_key),
+        Some(if release_after_prepare_timeout {
+            LedgerInstanceState::Prepared
+        } else {
+            LedgerInstanceState::Quarantined
+        })
+    );
 
     {
         let endpoint_state = endpoint_calls.lock().unwrap();
@@ -555,7 +565,8 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
         .expect("late prepared session must release only after exact OS reap confirmation");
     } else {
         assert!(
-            StationRuntimeControlClient::activate_binding(&recovery_adapter, &session_id).is_err(),
+            StationRuntimeControlClient::activate_binding(&recovery_adapter, &session_id)
+                .is_err(),
             "a fully compensated session must not be re-activated"
         );
     }
