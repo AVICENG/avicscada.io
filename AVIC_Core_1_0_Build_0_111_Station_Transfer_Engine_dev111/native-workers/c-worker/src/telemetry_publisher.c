@@ -43,7 +43,7 @@ static int exact_keys(json_t *o,const char *const *keys,size_t n) {
 int avic_modbus_telemetry_publisher_configure(
  avic_modbus_telemetry_publisher **out,json_t *config,const char *worker_id,uint64_t generation) {
  static const char *const root_keys[]={"protocol","host","port","unit_id","timeout","data_plane","point_bindings"};
- static const char *const dp_keys[]={"endpoint","expected_server_pid","connect_timeout_ms","io_timeout_ms","worker_id","generation",
+ static const char *const dp_keys[]={"endpoint","expected_server_pid","connect_timeout_ms","io_timeout_ms","worker_id","generation","runtime_generation","epoch","session_id",
 #ifdef _WIN32
  "expected_server_sid"
 #else
@@ -60,10 +60,15 @@ int avic_modbus_telemetry_publisher_configure(
  const char *endpoint=json_string_value(json_object_get(dp,"endpoint"));
  const char *did=json_string_value(json_object_get(dp,"worker_id"));
  uint32_t pid,ct,io; json_t *gen=json_object_get(dp,"generation");
+ json_t *runtime_gen=json_object_get(dp,"runtime_generation"),*epoch=json_object_get(dp,"epoch");
+ const char *session_id=json_string_value(json_object_get(dp,"session_id"));
  if(!text_ok(endpoint,MAX_ENDPOINT)||!text_ok(did,36)||strcmp(did,worker_id)!=0
     ||!u32(dp,"expected_server_pid",&pid)||pid==0||!u32(dp,"connect_timeout_ms",&ct)||ct==0||ct>60000
     ||!u32(dp,"io_timeout_ms",&io)||io==0||io>60000||!json_is_integer(gen)
-    ||json_integer_value(gen)<=0||(uint64_t)json_integer_value(gen)!=generation)return -1;
+    ||json_integer_value(gen)<=0||(uint64_t)json_integer_value(gen)!=generation
+    ||!json_is_integer(runtime_gen)||json_integer_value(runtime_gen)<=0
+    ||!json_is_integer(epoch)||json_integer_value(epoch)<=0
+    ||json_integer_value(runtime_gen)!=json_integer_value(epoch)||!text_ok(session_id,128))return -1;
 #ifndef _WIN32
  if(pid>(uint32_t)INT_MAX)return -1;
  uint32_t uid,gid; if(!u32(dp,"expected_server_uid",&uid)||!u32(dp,"expected_server_gid",&gid))return -1;
