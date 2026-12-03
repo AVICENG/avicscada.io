@@ -51,6 +51,8 @@ int avic_mstp_ipc_queue_try_pop(avic_mstp_ipc_queue *queue,
 
 /* close_status is zero for clean EOF and nonzero for transport/framing error. */
 void avic_mstp_ipc_queue_close(avic_mstp_ipc_queue *queue, int close_status);
+/* Returns -1 while open, 0 for clean EOF, or the stored nonzero error. */
+int avic_mstp_ipc_queue_get_close_status(avic_mstp_ipc_queue *queue);
 
 #ifdef _WIN32
 HANDLE avic_mstp_ipc_queue_wakeup_event(avic_mstp_ipc_queue *queue);
