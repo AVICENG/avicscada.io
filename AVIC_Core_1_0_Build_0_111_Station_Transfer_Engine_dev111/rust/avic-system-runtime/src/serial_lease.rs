@@ -155,6 +155,35 @@ mod tests {
         assert!(normalize_windows_com("COM12/../../evil").is_err());
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn retained_lease_excludes_a_second_tty_open() {
+        use std::ffi::CStr;
+        use std::os::fd::FromRawFd;
+
+        let master_fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+        assert!(master_fd >= 0, "posix_openpt failed: {}", io::Error::last_os_error());
+        let _master = unsafe { File::from_raw_fd(master_fd) };
+        assert_eq!(unsafe { libc::grantpt(master_fd) }, 0);
+        assert_eq!(unsafe { libc::unlockpt(master_fd) }, 0);
+
+        let slave_name = unsafe { libc::ptsname(master_fd) };
+        assert!(!slave_name.is_null());
+        let endpoint = unsafe { CStr::from_ptr(slave_name) }
+            .to_str()
+            .expect("PTY name must be UTF-8");
+
+        let lease = SerialLease::acquire("supervisor-test-worker", endpoint)
+            .expect("Supervisor must acquire PTY lease");
+        assert!(!lease.endpoint_key().is_empty());
+
+        let second_open = OpenOptions::new().read(true).write(true).open(endpoint);
+        assert!(
+            second_open.is_err(),
+            "TIOCEXCL lease must reject a second process opening the same TTY"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn rejects_regular_files_as_serial_endpoints() {
