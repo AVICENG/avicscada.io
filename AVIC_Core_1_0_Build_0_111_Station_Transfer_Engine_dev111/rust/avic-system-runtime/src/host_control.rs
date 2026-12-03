@@ -3428,11 +3428,25 @@ pub(crate) mod provisioning_fault_injection_tests {
             &dependencies,
             &mut ledger,
         );
-        assert_eq!(
-            result.err(),
-            Some("driver_instance_deferred_spawn_failed"),
-            "unexpected deferred spawn result"
-        );
+        if result.as_ref().err().copied() != Some("driver_instance_deferred_spawn_failed") {
+            let record_summary = table.get(INSTALL, PROJECT, STATION, INSTANCE).map(|r| {
+                format!(
+                    "state={:?}, manifest_id={:?}, artifact_gen={}",
+                    r.state,
+                    r.provisioned_manifest
+                        .as_ref()
+                        .map(|m| m.manifest_id.as_str()),
+                    r.prepared.artifact_generation,
+                )
+            });
+            panic!(
+                "unexpected deferred spawn result={:?}; worker_count={}; lifecycle={:?}; \
+                 record={record_summary:?}",
+                result.err(),
+                supervisor.worker_count(),
+                supervisor.lifecycle_state(&worker_id()),
+            );
+        }
         assert_eq!(supervisor.worker_count(), 0);
         let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
         assert_eq!(record.state, HostInstanceState::Prepared);
