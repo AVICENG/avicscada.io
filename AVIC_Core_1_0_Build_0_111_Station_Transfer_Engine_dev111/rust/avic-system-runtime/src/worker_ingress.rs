@@ -322,14 +322,16 @@ impl WorkerIngressHub {
             .iter()
             .try_fold(0usize, |total, queued| total.checked_add(queued.bytes))
             .ok_or(WorkerIngressError::QueueAccountingCorrupt)?;
-        if lane_items != lane.stats.queued_items
-            || lane_bytes != lane.stats.queued_bytes
-        {
+        if lane_items != lane.stats.queued_items || lane_bytes != lane.stats.queued_bytes {
             return Err(WorkerIngressError::QueueAccountingCorrupt);
         }
-        let next_items = self.total_items.checked_sub(lane_items)
+        let next_items = self
+            .total_items
+            .checked_sub(lane_items)
             .ok_or(WorkerIngressError::QueueAccountingCorrupt)?;
-        let next_bytes = self.total_bytes.checked_sub(lane_bytes)
+        let next_bytes = self
+            .total_bytes
+            .checked_sub(lane_bytes)
             .ok_or(WorkerIngressError::QueueAccountingCorrupt)?;
 
         self.lanes.remove(worker_id);
