@@ -12,7 +12,7 @@
 - Реализован Modbus RTU master read для FC1–FC4: запрос, CRC16, bounded response reads, проверка Unit ID/function/byte count/CRC, unpack bits/registers и RTS direction control.
 - Modbus TCP остаётся на libmodbus без изменений.
 - CMake включает новый HAL source.
-- Добавлен Linux PTY integration test: RTU Worker получает FD 198, выполняет запрос и принимает ответ с проверкой CRC; путь endpoint используется только для config identity, не для открытия.
+- Добавлен Linux PTY integration test: RTU Worker получает FD 198, выполняет запрос и принимает ответ с проверкой CRC; negative case проверяет отклонение повреждённого CRC. Путь endpoint используется только для config identity, не для открытия.
 
 ## Архитектурная семантика
 
