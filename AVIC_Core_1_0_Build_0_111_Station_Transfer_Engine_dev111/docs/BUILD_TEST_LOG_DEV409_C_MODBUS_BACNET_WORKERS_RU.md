@@ -103,3 +103,32 @@ Source audit четырёх приоритетных C Workers показал, �
 После DEV440/DEV441 удалены неиспользуемые параметры exit_after/quit и ветвления выхода по legacy shutdown из main loop обоих C Worker implementations. Теперь process exit происходит только при закрытии Supervisor-owned IPC stdin (EOF) либо при fail-closed IPC/transport error. Это устраняет оставшийся технический артефакт старого способа завершения и сохраняет STOP v1 ACK → stdin EOF → process exit.
 
 Статус: source обновлён и прочитан обратно; C compiler / pytest / Linux+Windows exact-head CI после DEV442 ещё не подтверждены.
+
+
+## DEV443 — BACnet MS/TP bounded IPC framing и STOP/EOF lifecycle
+
+Дата: 2026-12-03
+
+Добавлен C IPC framing слой для Driver SDK v1:
+- 4-byte unsigned big-endian length + UTF-8 JSON object;
+- incremental accumulator принимает частичные header/body и несколько кадров за один feed;
+- предел 1 MiB проверяется до allocation;
+- нулевая/превышенная длина, некорректный JSON/UTF-8, duplicate JSON keys и truncated EOF отклоняются fail-closed;
+- после framing/callback error parser poisoned: повторная синхронизация потока запрещена;
+- encoder формирует тот же wire format.
+
+Уточнён lifecycle сессии:
+- stop_prepare завершает event loop и закрывает только Worker-копию inherited serial handle, переводя состояние в STOPPING;
+- только после успешной записи полного stop_ack вызывается stop_ack_sent и состояние становится WAIT_SUPERVISOR_EOF;
+- только clean EOF на Supervisor→Worker IPC переводит сессию в STOPPED;
+- EOF timeout переводит сессию в FAILED;
+- повторный ACK и runtime step после STOP отвергаются.
+
+Тесты добавлены для fragmented header/body, concatenated frames, big-endian encoding, zero/oversized length, truncated header/body, invalid JSON, callback failure и STOP/ACK/EOF state transitions.
+
+**Exact HEAD:** `09cca676a631046d05b1d87c20a3aac7b804dcde`.
+- BACnet MS/TP C Worker CI — Ubuntu: build PASS, CTest 15/15 PASS.
+- Architecture Gate: PASS.
+- Windows UCRT64 job: ещё выполняется; PASS не заявляется до завершения.
+- AVIC Core CI: pending.
+- `src/main.c` остаётся fail-closed: framer и lifecycle state machine ещё не подключены к реальному IPC transport/event multiplexer. Нет Linux poll integration, Windows pipe-reader/overlapped transport, ACK write/flush integration, bounded EOF wait или Rust Supervisor→C Worker end-to-end acceptance. Поэтому этот этап не делает MS/TP worker operational/production-ready и не повышает readiness до завершения интеграции и exact-head cross-platform CI.
