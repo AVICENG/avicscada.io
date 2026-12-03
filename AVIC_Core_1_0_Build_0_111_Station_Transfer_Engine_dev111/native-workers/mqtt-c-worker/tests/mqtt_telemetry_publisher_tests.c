@@ -105,10 +105,31 @@ static void test_missing_or_mismatched_descriptor_fails_closed(void)
     json_decref(config);
 }
 
+
+static void test_endpoint_namespace_fails_closed(void)
+{
+    json_error_t error;
+    avic_mqtt_telemetry_publisher *publisher = NULL;
+    json_t *config = json_loads(valid_config, JSON_REJECT_DUPLICATES, &error);
+    assert(config != NULL);
+    json_t *data_plane = json_object_get(config, "data_plane");
+#ifdef _WIN32
+    const char *invalid_endpoint = "\\\\server\\pipe\\avic-worker-mqtt-ci";
+#else
+    const char *invalid_endpoint = "relative.sock";
+#endif
+    assert(json_object_set_new(data_plane, "endpoint", json_string(invalid_endpoint)) == 0);
+    assert(avic_mqtt_telemetry_publisher_configure(
+        &publisher, config, "12345678-1234-4234-8234-123456789abc", 9) == -1);
+    assert(publisher == NULL);
+    json_decref(config);
+}
+
 int main(void)
 {
     test_batch_schema();
     test_descriptor_binding_and_generation();
     test_missing_or_mismatched_descriptor_fails_closed();
+    test_endpoint_namespace_fails_closed();
     return 0;
 }
