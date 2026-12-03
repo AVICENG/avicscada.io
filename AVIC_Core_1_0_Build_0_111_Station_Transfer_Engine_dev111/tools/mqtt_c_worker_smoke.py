@@ -157,6 +157,34 @@ def main() -> int:
             raise RuntimeError(f"secret-bearing configuration was not rejected: {rejected_secret!r}")
 
         valid_config = {key: value for key, value in secret_config.items() if key != "password"}
+        if os.name == "nt":
+            data_plane = {
+                "endpoint": r"\\.\pipe\avic-worker-mqtt-ci",
+                "expected_server_pid": os.getpid(),
+                "connect_timeout_ms": 1000,
+                "io_timeout_ms": 1000,
+                "worker_id": scope["worker_id"],
+                "generation": scope["generation"],
+                "runtime_generation": 1,
+                "epoch": 1,
+                "session_id": "ci-mqtt-session",
+                "expected_server_sid": "S-1-5-18",
+            }
+        else:
+            data_plane = {
+                "endpoint": "/run/avic/station/mqtt-ci.sock",
+                "expected_server_pid": os.getpid(),
+                "connect_timeout_ms": 1000,
+                "io_timeout_ms": 1000,
+                "worker_id": scope["worker_id"],
+                "generation": scope["generation"],
+                "runtime_generation": 1,
+                "epoch": 1,
+                "session_id": "ci-mqtt-session",
+                "expected_server_uid": os.getuid(),
+                "expected_server_gid": os.getgid(),
+            }
+        valid_config["data_plane"] = data_plane
         configured = exchange(process, scope, 5, "configure", valid_config)
         if configured.get("kind") != "configured" or configured.get("payload", {}).get("write_supported") is not False:
             raise RuntimeError(f"valid read-only MQTT configuration failed: {configured!r}")
