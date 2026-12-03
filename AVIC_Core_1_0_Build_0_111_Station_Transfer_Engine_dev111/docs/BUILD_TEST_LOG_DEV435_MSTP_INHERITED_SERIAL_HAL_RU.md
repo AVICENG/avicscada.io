@@ -24,12 +24,16 @@
 - В обеих ОС отдельный `avic_bacnet_mstp_serial_hal_tests` прошёл.
 - Architecture Gate на том же HEAD: PASS.
 
-На последующем HEAD `0be9fad86127f3cc94c4a0bd964d760eaf1cbf8a` добавлены runtime transport + wire-level PTY test; их Linux/Windows CI и обновлённый Architecture Gate запущены отдельно, окончательный результат ещё не зафиксирован.
+На HEAD `7726a981f53e92d8843f9332919a52d62685b068` добавлены runtime transport + wire-level PTY test:
+- Linux C Worker job: 11/11 CTest passed.
+- Windows C Worker job: 11/11 CTest passed.
+- Новый `avic_bacnet_mstp_runtime_tests` прошёл на обеих ОС.
+- На более позднем HEAD `56c91aaaa7e5dcaeed33940081abcfed47fabcbe` обновлённый Architecture Gate: PASS.
 
 PTY тест Linux проверяет inherited FD 198, передачу байтов в обоих направлениях через полную frame-write операцию, bounded read timeout, отказ на неподдерживаемой скорости, fail-closed для kernel RS-485 на PTY и то, что HAL close не закрывает Supervisor-owned descriptor.
 Windows тест проверяет fail-closed поведение при отсутствии inherited HANDLE и запрет kernel_rs485 режима; Windows реальный COM hardware acceptance не выполнен.
 
-Текущий зафиксированный HEAD для этой приёмки: `c42202080000387734b470df4c4c3dc2d8940e87`. Source и тесты HAL прошли Linux/Windows CI на этом HEAD.
+Последний подтверждённый кодовый HEAD для runtime transport: `7726a981f53e92d8843f9332919a52d62685b068`. На нём HAL и runtime transport прошли Linux/Windows CTest 11/11; Architecture Gate на более позднем HEAD также PASS.
 
 ## Что НЕ заявлено как готовое
 
