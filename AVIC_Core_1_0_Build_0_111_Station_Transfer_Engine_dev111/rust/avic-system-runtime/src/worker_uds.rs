@@ -17,6 +17,7 @@ use crate::worker_ingress::{
     WorkerIngressError, WorkerIngressHub, WorkerPoint,
 };
 use crate::worker_payload::{decode_telemetry_batch, WorkerPayloadError};
+use crate::worker_registry::PreparedWorkerInstance;
 use crate::worker_session::{
     SequenceAcceptance, WorkerSequenceDiagnostics, WorkerSessionError, WorkerSessionGuard,
 };
