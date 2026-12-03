@@ -1,7 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "mstp_serial_hal.h"
 
-#include <assert.h>
+#include <assert.h>\n#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +27,8 @@ int main(void)
     (void)unsetenv("AVIC_WORKER_SERIAL_FD");
     assert(!avic_mstp_serial_open(&serial, 38400, "none"));
     assert(!serial.configured);
+    assert(!avic_mstp_serial_open(&serial, 76800, "none"));
+    assert(!serial.configured);
 
     int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
     assert(master >= 0);
@@ -49,6 +51,9 @@ int main(void)
     long count = avic_mstp_serial_read(&serial, received, sizeof(received), 100);
     assert(count == (long)sizeof(inbound));
     assert(memcmp(inbound, received, sizeof(inbound)) == 0);
+    errno = 0;
+    assert(avic_mstp_serial_read(&serial, received, sizeof(received), 20) < 0);
+    assert(errno == ETIMEDOUT);
 
     const uint8_t outbound[] = {0x55, 0xFF, 0x03};
     assert(avic_mstp_serial_write(&serial, outbound, sizeof(outbound), 100) ==
