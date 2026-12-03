@@ -1344,6 +1344,8 @@ pub enum HostControlError {
     InvalidRequestId,
     UnknownOperation,
     InvalidPayload,
+    #[path = "host_control_staged_start_fault_injection.rs"]
+    mod staged_start_fault_injection;
 }
 
 impl HostControlRequest {
@@ -2719,14 +2721,29 @@ mod provisioning_fault_injection_tests {
     }
 
     fn prepared() -> PreparedWorkerInstance {
+        let configured_worker = std::env::var_os("AVIC_HOST_TEST_WORKER_PATH")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute() && path.is_file());
+        let executable = configured_worker
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("/trusted/modbus-worker"));
+        let executable_sha256 = configured_worker
+            .as_ref()
+            .map(|path| {
+                format!(
+                    "{:x}",
+                    Sha256::digest(std::fs::read(path).expect("read test Worker executable"))
+                )
+            })
+            .unwrap_or_else(|| "b".repeat(64));
         PreparedWorkerInstance {
             profile_id: "modbus-tcp-v1".into(),
             driver_instance_id: INSTANCE.into(),
             artifact_generation: 12,
             spec: WorkerSpec {
                 id: worker_id(),
-                executable: PathBuf::from("/trusted/modbus-worker"),
-                expected_executable_sha256: "b".repeat(64),
+                executable,
+                expected_executable_sha256: executable_sha256.clone(),
                 expected_scope: WorkerScope {
                     installation_id: INSTALL.into(),
                     project_id: PROJECT.into(),
@@ -2737,15 +2754,25 @@ mod provisioning_fault_injection_tests {
                 expected_identity: WorkerIdentity {
                     worker_id: worker_id(),
                     driver_id: "modbus-tcp".into(),
-                    package_version: "1.0.0".into(),
+                    package_version: if configured_worker.is_some() {
+                        "test-fixture-1.0".into()
+                    } else {
+                        "1.0.0".into()
+                    },
                     package_sha256: "c".repeat(64),
-                    executable_sha256: "b".repeat(64),
-                    ipc_contract_version: "1".into(),
-                    capabilities: ["telemetry".to_owned()]
-                        .into_iter()
-                        .collect::<BTreeSet<_>>(),
+                    executable_sha256,
+                    ipc_contract_version: "1.0".into(),
+                    capabilities: if configured_worker.is_some() {
+                        ["test.lifecycle".to_owned()].into_iter().collect::<BTreeSet<_>>()
+                    } else {
+                        ["telemetry".to_owned()].into_iter().collect::<BTreeSet<_>>()
+                    },
                 },
-                args: Vec::new(),
+                args: if configured_worker.is_some() {
+                    vec!["--silent-before-ready".into()]
+                } else {
+                    Vec::new()
+                },
                 initial_config: Some(serde_json::json!({
                     "protocol":"modbus-tcp", "host":"127.0.0.1",
                     "port":502, "unit_id":1, "timeout":2.0
