@@ -312,7 +312,7 @@ pub fn provision_driver_instance_transaction(
         "worker_id": prepared.spec.id,
         "manifest_id": manifest_id,
         "manifest_sha256": manifest_sha256,
-        "artifact_generation": generation,
+        "artifact_generation": artifact_generation,
         "point_count": resolved.point_ids.len()
     }))
 }
