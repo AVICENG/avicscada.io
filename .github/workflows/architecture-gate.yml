@@ -1631,6 +1631,26 @@ jobs:
                       missing_runtime_source.append(f"CoreApplication is missing dedicated Modbus registration: {marker}")
               if "avic-modbus-c-worker" in modbus_cmake:
                   missing_runtime_source.append("Legacy combined avic-modbus-c-worker target must not return")
+              modbus_rtu_hal_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker/src/modbus_rtu_handle.c")
+              modbus_rtu_header_path = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker/src/modbus_rtu_handle.h")
+              if not modbus_rtu_hal_path.is_file() or not modbus_rtu_header_path.is_file():
+                  missing_runtime_source.append("Modbus RTU inherited-handle HAL source/header is missing")
+              else:
+                  modbus_rtu_hal = modbus_rtu_hal_path.read_text(encoding="utf-8")
+                  for marker in ("AVIC_WORKER_SERIAL_FD", "AVIC_WORKER_SERIAL_HANDLE",
+                                 "GetCommState", "SetCommState", "tcgetattr",
+                                 "TIOCMSET", "rtu_crc16", "RTU CRC mismatch"):
+                      if marker not in modbus_rtu_hal:
+                          missing_runtime_source.append(f"Modbus RTU inherited-handle HAL is missing: {marker}")
+              for marker in ("#include \\"modbus_rtu_handle.h\\"",
+                             "avic_rtu_handle_open(", "avic_rtu_read(",
+                             "SERIAL_HANDLE_REQUIRED"):
+                  if marker not in modbus_main:
+                      missing_runtime_source.append(f"Modbus RTU Worker handle adoption is missing: {marker}")
+              if "modbus_new_rtu(" in modbus_main:
+                  missing_runtime_source.append("Modbus RTU must not reopen serial endpoint through libmodbus")
+              if "src/modbus_rtu_handle.c" not in modbus_cmake:
+                  missing_runtime_source.append("Modbus RTU inherited-handle HAL must be compiled into both worker profiles")
               for marker in (
                   "static int object_has_only_keys(",
                   "static int valid_config_keys(",
@@ -1655,6 +1675,8 @@ jobs:
                           missing_runtime_source.append(f"Modbus C Worker STOP v1 tests are missing: {marker}")
                   if "test_compiled_modbus_workers_reject_unknown_config_fields_and_wrong_timeout_types" not in modbus_tests:
                       missing_runtime_source.append("Modbus C Worker strict-config negative tests are missing")
+                  if "test_compiled_c_modbus_rtu_uses_supervisor_inherited_pty_handle_when_enabled" not in modbus_tests:
+                      missing_runtime_source.append("Modbus RTU inherited-handle PTY integration test is missing")
 
           modbus_ci_path = Path(".github/workflows/modbus-c-workers-ci.yml")
           if not modbus_ci_path.is_file():
