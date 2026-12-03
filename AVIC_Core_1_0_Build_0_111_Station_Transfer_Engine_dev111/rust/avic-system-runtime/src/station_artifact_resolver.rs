@@ -1,0 +1,629 @@
+//! Strict Station Artifact manifest parsing and service-pinned trust configuration.
+//!
+//! This first implementation slice validates the Station Manifest v1 schema
+//! and immutable Worker scope. It does not yet read files or authenticate
+//! signatures; production provisioning must not use it as a trust decision
+//! until the filesystem and cryptographic resolver slices are connected.
+
+use crate::driver_admission::DriverProtocol;
+use crate::host_control::ResolvedPointManifest;
+use crate::ipc::WorkerScope;
+use serde_json::{Map, Value};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+pub const MAX_STATION_MANIFEST_BYTES: usize = 1024 * 1024;
+pub const STATION_MANIFEST_VERSION: u64 = 1;
+pub const MAX_STATION_POINT_BINDINGS: usize = 4096;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArtifactResolveError {
+    InvalidTrustConfig(&'static str),
+    InvalidIdentifier(&'static str),
+    ManifestTooLarge,
+    ManifestParseFailed,
+    UnsupportedSchemaVersion,
+    ScopeMismatch,
+    GenerationMismatch,
+    UnsupportedProtocol,
+    InvalidPointBindings(&'static str),
+    DuplicatePointId,
+    DuplicateBindingTuple,
+}
+
+impl ArtifactResolveError {
+    pub fn as_code(&self) -> &'static str {
+        match self {
+            Self::InvalidTrustConfig(code)
+            | Self::InvalidIdentifier(code)
+            | Self::InvalidPointBindings(code) => code,
+            Self::ManifestTooLarge => "station_manifest_too_large",
+            Self::ManifestParseFailed => "station_manifest_parse_failed",
+            Self::UnsupportedSchemaVersion => "station_manifest_unsupported_version",
+            Self::ScopeMismatch => "station_manifest_scope_mismatch",
+            Self::GenerationMismatch => "station_manifest_generation_mismatch",
+            Self::UnsupportedProtocol => "station_manifest_unsupported_protocol",
+            Self::DuplicatePointId => "station_manifest_duplicate_point_id",
+            Self::DuplicateBindingTuple => "station_manifest_duplicate_binding_tuple",
+        }
+    }
+}
+
+/// Service-pinned configuration. No constructor accepts IPC-derived paths or keys.
+#[derive(Clone, Debug)]
+pub struct TrustStoreConfig {
+    trust_root: PathBuf,
+    trusted_key_ids: BTreeSet<String>,
+}
+
+impl TrustStoreConfig {
+    pub fn new(
+        trust_root: impl Into<PathBuf>,
+        trusted_key_ids: impl IntoIterator<Item = String>,
+    ) -> Result<Self, ArtifactResolveError> {
+        let trust_root = trust_root.into();
+        if !trust_root.is_absolute() {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "trust_root_must_be_absolute",
+            ));
+        }
+
+        let mut keys = BTreeSet::new();
+        for key_id in trusted_key_ids {
+            validate_artifact_identifier(&key_id, "invalid_trusted_key_id")?;
+            if !keys.insert(key_id) {
+                return Err(ArtifactResolveError::InvalidTrustConfig(
+                    "duplicate_trusted_key_id",
+                ));
+            }
+        }
+        if keys.is_empty() {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "trusted_key_ids_empty",
+            ));
+        }
+
+        let config = Self {
+            trust_root,
+            trusted_key_ids: keys,
+        };
+        config.validate_trust_root()?;
+        Ok(config)
+    }
+
+    pub fn trust_root(&self) -> &Path {
+        &self.trust_root
+    }
+
+    pub fn is_key_trusted(&self, key_id: &str) -> bool {
+        self.trusted_key_ids.contains(key_id)
+    }
+
+    pub fn validate_trust_root(&self) -> Result<(), ArtifactResolveError> {
+        validate_trust_root_metadata(&self.trust_root)
+    }
+}
+
+/// IDs used as path components must be one conservative ASCII token.
+/// Reject any ".." sequence, not merely the exact parent component.
+pub fn validate_artifact_identifier(
+    value: &str,
+    code: &'static str,
+) -> Result<(), ArtifactResolveError> {
+    if value.is_empty()
+        || value.len() > 128
+        || value == "."
+        || value == ".."
+        || value.contains("..")
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    {
+        return Err(ArtifactResolveError::InvalidIdentifier(code));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn validate_trust_root_metadata(path: &Path) -> Result<(), ArtifactResolveError> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| {
+        ArtifactResolveError::InvalidTrustConfig("trust_root_unavailable")
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(ArtifactResolveError::InvalidTrustConfig(
+            "trust_root_not_real_directory",
+        ));
+    }
+    // The service account must own the trust root and group/other must not
+    // be able to modify it. Component-by-component FD validation follows
+    // in the secure filesystem slice.
+    if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o022 != 0 {
+        return Err(ArtifactResolveError::InvalidTrustConfig(
+            "trust_root_owner_or_mode_invalid",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn validate_trust_root_metadata(_path: &Path) -> Result<(), ArtifactResolveError> {
+    // Fail closed until handle-based reparse-point and service-SID DACL
+    // validation is implemented. A path-based metadata check is not enough.
+    Err(ArtifactResolveError::InvalidTrustConfig(
+        "windows_trust_root_handle_validation_pending",
+    ))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn validate_trust_root_metadata(_path: &Path) -> Result<(), ArtifactResolveError> {
+    Err(ArtifactResolveError::InvalidTrustConfig(
+        "trust_root_platform_validation_unsupported",
+    ))
+}
+
+fn object_with_exact_keys<'a>(
+    value: &'a Value,
+    required: &[&str],
+    optional: &[&str],
+) -> Result<&'a Map<String, Value>, ArtifactResolveError> {
+    let object = value
+        .as_object()
+        .ok_or(ArtifactResolveError::ManifestParseFailed)?;
+    if required.iter().any(|key| !object.contains_key(*key))
+        || object.keys().any(|key| {
+            !required.contains(&key.as_str()) && !optional.contains(&key.as_str())
+        })
+    {
+        return Err(ArtifactResolveError::ManifestParseFailed);
+    }
+    Ok(object)
+}
+
+fn required_string<'a>(
+    object: &'a Map<String, Value>,
+    key: &str,
+) -> Result<&'a str, ArtifactResolveError> {
+    object
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or(ArtifactResolveError::ManifestParseFailed)
+}
+
+fn required_u64(
+    object: &Map<String, Value>,
+    key: &str,
+) -> Result<u64, ArtifactResolveError> {
+    object
+        .get(key)
+        .and_then(Value::as_u64)
+        .ok_or(ArtifactResolveError::ManifestParseFailed)
+}
+
+fn validate_point_id(point_id: &str) -> Result<(), ArtifactResolveError> {
+    if point_id.trim().is_empty()
+        || point_id.len() > 128
+        || point_id.chars().any(char::is_control)
+    {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_manifest_point_id",
+        ));
+    }
+    Ok(())
+}
+
+fn parse_modbus_binding(
+    value: &Value,
+) -> Result<(String, Value, (u64, u64, u64)), ArtifactResolveError> {
+    let object = object_with_exact_keys(
+        value,
+        &["unit_id", "function", "address", "point_id"],
+        &[],
+    )?;
+    let unit_id = required_u64(object, "unit_id")?;
+    let function = required_u64(object, "function")?;
+    let address = required_u64(object, "address")?;
+    let point_id = required_string(object, "point_id")?;
+    if unit_id > 247 || !(1..=4).contains(&function) || address > u16::MAX as u64 {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_modbus_binding_range",
+        ));
+    }
+    validate_point_id(point_id)?;
+    let normalized = serde_json::json!({
+        "unit_id": unit_id,
+        "function": function,
+        "address": address,
+        "point_id": point_id,
+    });
+    Ok((
+        point_id.to_owned(),
+        normalized,
+        (unit_id, function, address),
+    ))
+}
+
+fn parse_bacnet_binding(
+    value: &Value,
+) -> Result<(String, Value, (u64, u64, u64, u64)), ArtifactResolveError> {
+    let object = object_with_exact_keys(
+        value,
+        &["object_type", "object_instance", "property_id", "point_id"],
+        &["array_index"],
+    )?;
+    let object_type = required_u64(object, "object_type")?;
+    let object_instance = required_u64(object, "object_instance")?;
+    let property_id = required_u64(object, "property_id")?;
+    let array_index = match object.get("array_index") {
+        Some(value) => value
+            .as_u64()
+            .ok_or(ArtifactResolveError::ManifestParseFailed)?,
+        None => u32::MAX as u64,
+    };
+    let point_id = required_string(object, "point_id")?;
+    if object_type > u32::MAX as u64
+        || object_instance > u32::MAX as u64
+        || property_id > u32::MAX as u64
+        || array_index > u32::MAX as u64
+    {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_bacnet_binding_range",
+        ));
+    }
+    validate_point_id(point_id)?;
+
+    // Preserve the wire shape: an omitted array_index stays omitted. The
+    // uniqueness key uses UINT32_MAX, matching the C publisher and Registry.
+    let mut normalized = serde_json::Map::new();
+    normalized.insert("object_type".into(), serde_json::json!(object_type));
+    normalized.insert(
+        "object_instance".into(),
+        serde_json::json!(object_instance),
+    );
+    normalized.insert("property_id".into(), serde_json::json!(property_id));
+    if object.contains_key("array_index") {
+        normalized.insert("array_index".into(), serde_json::json!(array_index));
+    }
+    normalized.insert("point_id".into(), serde_json::json!(point_id));
+
+    Ok((
+        point_id.to_owned(),
+        Value::Object(normalized),
+        (object_type, object_instance, property_id, array_index),
+    ))
+}
+
+/// Strictly parses Station Manifest v1 after the caller has authenticated its
+/// exact raw bytes. This function itself performs no cryptographic verification.
+pub fn parse_and_validate_station_manifest_v1(
+    raw_bytes: &[u8],
+    expected_scope: &WorkerScope,
+    expected_profile_id: &str,
+    expected_artifact_generation: u64,
+) -> Result<ResolvedPointManifest, ArtifactResolveError> {
+    if raw_bytes.is_empty() || raw_bytes.len() > MAX_STATION_MANIFEST_BYTES {
+        return Err(ArtifactResolveError::ManifestTooLarge);
+    }
+    expected_scope
+        .validate()
+        .map_err(|_| ArtifactResolveError::ScopeMismatch)?;
+
+    let value: Value = serde_json::from_slice(raw_bytes)
+        .map_err(|_| ArtifactResolveError::ManifestParseFailed)?;
+    let root = object_with_exact_keys(
+        &value,
+        &[
+            "manifest_version",
+            "installation_id",
+            "project_id",
+            "station_id",
+            "driver_instance_id",
+            "profile_id",
+            "protocol",
+            "artifact_generation",
+            "source_id",
+            "point_bindings",
+        ],
+        &[],
+    )?;
+
+    if required_u64(root, "manifest_version")? != STATION_MANIFEST_VERSION {
+        return Err(ArtifactResolveError::UnsupportedSchemaVersion);
+    }
+
+    for (field, expected) in [
+        ("installation_id", expected_scope.installation_id.as_str()),
+        ("project_id", expected_scope.project_id.as_str()),
+        ("station_id", expected_scope.station_id.as_str()),
+        (
+            "driver_instance_id",
+            expected_scope.driver_instance_id.as_str(),
+        ),
+        ("profile_id", expected_profile_id),
+    ] {
+        let actual = required_string(root, field)?;
+        validate_artifact_identifier(actual, "invalid_manifest_identifier")?;
+        if actual != expected {
+            return Err(ArtifactResolveError::ScopeMismatch);
+        }
+    }
+    validate_artifact_identifier(expected_profile_id, "invalid_expected_profile_id")?;
+
+    let artifact_generation = required_u64(root, "artifact_generation")?;
+    if expected_artifact_generation == 0 || artifact_generation == 0 {
+        return Err(ArtifactResolveError::GenerationMismatch);
+    }
+    if artifact_generation != expected_artifact_generation {
+        return Err(ArtifactResolveError::GenerationMismatch);
+    }
+
+    let source_id = required_string(root, "source_id")?;
+    if source_id.trim().is_empty()
+        || source_id.len() > 128
+        || source_id.chars().any(char::is_control)
+    {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_manifest_source_id",
+        ));
+    }
+
+    let protocol = match required_string(root, "protocol")? {
+        "modbus-tcp" => DriverProtocol::ModbusTcp,
+        "bacnet-ip" => DriverProtocol::BacnetIp,
+        _ => return Err(ArtifactResolveError::UnsupportedProtocol),
+    };
+
+    let bindings = root
+        .get("point_bindings")
+        .and_then(Value::as_array)
+        .filter(|items| !items.is_empty() && items.len() <= MAX_STATION_POINT_BINDINGS)
+        .ok_or(ArtifactResolveError::InvalidPointBindings(
+            "point_bindings_count_out_of_bounds",
+        ))?;
+
+    let mut point_ids = Vec::with_capacity(bindings.len());
+    let mut seen_point_ids = BTreeSet::new();
+    let mut normalized_bindings = Vec::with_capacity(bindings.len());
+
+    match protocol {
+        DriverProtocol::ModbusTcp => {
+            let mut seen_tuples = BTreeSet::new();
+            for binding in bindings {
+                let (point_id, normalized, tuple) = parse_modbus_binding(binding)?;
+                if !seen_point_ids.insert(point_id.clone()) {
+                    return Err(ArtifactResolveError::DuplicatePointId);
+                }
+                if !seen_tuples.insert(tuple) {
+                    return Err(ArtifactResolveError::DuplicateBindingTuple);
+                }
+                point_ids.push(point_id);
+                normalized_bindings.push(normalized);
+            }
+        }
+        DriverProtocol::BacnetIp => {
+            let mut seen_tuples = BTreeSet::new();
+            for binding in bindings {
+                let (point_id, normalized, tuple) = parse_bacnet_binding(binding)?;
+                if !seen_point_ids.insert(point_id.clone()) {
+                    return Err(ArtifactResolveError::DuplicatePointId);
+                }
+                if !seen_tuples.insert(tuple) {
+                    return Err(ArtifactResolveError::DuplicateBindingTuple);
+                }
+                point_ids.push(point_id);
+                normalized_bindings.push(normalized);
+            }
+        }
+        _ => return Err(ArtifactResolveError::UnsupportedProtocol),
+    }
+
+    Ok(ResolvedPointManifest {
+        artifact_generation,
+        protocol,
+        source_id: source_id.to_owned(),
+        point_ids,
+        point_bindings: Value::Array(normalized_bindings),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn scope() -> WorkerScope {
+        WorkerScope {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "driver-a".into(),
+            worker_id: "00000000-0000-4000-8000-000000000001".into(),
+        }
+    }
+
+    fn manifest(protocol: &str, point_bindings: Value) -> Value {
+        json!({
+            "manifest_version": 1,
+            "installation_id": "install-a",
+            "project_id": "project-a",
+            "station_id": "station-a",
+            "driver_instance_id": "driver-a",
+            "profile_id": "bacnet-profile-v1",
+            "protocol": protocol,
+            "artifact_generation": 12,
+            "source_id": "source-a",
+            "point_bindings": point_bindings
+        })
+    }
+
+    #[test]
+    fn manifest_parser_accepts_valid_modbus_tcp_v1() {
+        let value = manifest(
+            "modbus-tcp",
+            json!([{"unit_id": 1, "function": 3, "address": 40001, "point_id": "supply_temp"}]),
+        );
+        let parsed = parse_and_validate_station_manifest_v1(
+            value.to_string().as_bytes(),
+            &scope(),
+            "bacnet-profile-v1",
+            12,
+        )
+        .unwrap();
+        assert_eq!(parsed.protocol, DriverProtocol::ModbusTcp);
+        assert_eq!(parsed.artifact_generation, 12);
+        assert_eq!(parsed.point_ids, vec!["supply_temp"]);
+    }
+
+    #[test]
+    fn manifest_parser_accepts_valid_bacnet_ip_v1_and_preserves_omitted_array_index() {
+        let value = manifest(
+            "bacnet-ip",
+            json!([{
+                "object_type": 2,
+                "object_instance": 1001,
+                "property_id": 85,
+                "point_id": "ahu_supply_temp"
+            }]),
+        );
+        let parsed = parse_and_validate_station_manifest_v1(
+            value.to_string().as_bytes(),
+            &scope(),
+            "bacnet-profile-v1",
+            12,
+        )
+        .unwrap();
+        assert_eq!(parsed.protocol, DriverProtocol::BacnetIp);
+        assert!(parsed.point_bindings[0].get("array_index").is_none());
+    }
+
+    #[test]
+    fn manifest_parser_rejects_unknown_fields_and_wrong_schema_version() {
+        let mut unknown = manifest(
+            "modbus-tcp",
+            json!([{"unit_id": 1, "function": 3, "address": 1, "point_id": "p1"}]),
+        );
+        unknown["unexpected"] = json!(true);
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                unknown.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12,
+            ),
+            Err(ArtifactResolveError::ManifestParseFailed)
+        );
+
+        let mut wrong_version = manifest(
+            "modbus-tcp",
+            json!([{"unit_id": 1, "function": 3, "address": 1, "point_id": "p1"}]),
+        );
+        wrong_version["manifest_version"] = json!(2);
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                wrong_version.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12,
+            ),
+            Err(ArtifactResolveError::UnsupportedSchemaVersion)
+        );
+    }
+
+    #[test]
+    fn manifest_parser_rejects_scope_or_artifact_generation_mismatch() {
+        let value = manifest(
+            "modbus-tcp",
+            json!([{"unit_id": 1, "function": 3, "address": 1, "point_id": "p1"}]),
+        );
+        let mut wrong_scope = scope();
+        wrong_scope.station_id = "other-station".into();
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                value.to_string().as_bytes(),
+                &wrong_scope,
+                "bacnet-profile-v1",
+                12,
+            ),
+            Err(ArtifactResolveError::ScopeMismatch)
+        );
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                value.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                13,
+            ),
+            Err(ArtifactResolveError::GenerationMismatch)
+        );
+    }
+
+    #[test]
+    fn manifest_parser_rejects_duplicate_point_id_and_bacnet_tuple_with_omitted_array_index() {
+        let duplicate_point = manifest(
+            "modbus-tcp",
+            json!([
+                {"unit_id": 1, "function": 3, "address": 1, "point_id": "same"},
+                {"unit_id": 1, "function": 3, "address": 2, "point_id": "same"}
+            ]),
+        );
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                duplicate_point.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12,
+            ),
+            Err(ArtifactResolveError::DuplicatePointId)
+        );
+
+        let duplicate_bacnet_tuple = manifest(
+            "bacnet-ip",
+            json!([
+                {"object_type": 2, "object_instance": 1001, "property_id": 85, "point_id": "p1"},
+                {"object_type": 2, "object_instance": 1001, "property_id": 85, "array_index": 4294967295, "point_id": "p2"}
+            ]),
+        );
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                duplicate_bacnet_tuple.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12,
+            ),
+            Err(ArtifactResolveError::DuplicateBindingTuple)
+        );
+    }
+
+    #[test]
+    fn artifact_identifier_rejects_traversal_and_non_ascii() {
+        for value in ["", ".", "..", "a..b", "a/../b", r"a\b", "é", "a\u{0000}b"] {
+            assert!(validate_artifact_identifier(value, "bad_id").is_err(), "{value:?}");
+        }
+        assert!(validate_artifact_identifier("valid-1.a_b", "bad_id").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn trust_store_config_rejects_relative_path_and_empty_or_traversal_key_ids() {
+        assert!(TrustStoreConfig::new("relative/trust", vec!["key-a".into()]).is_err());
+        assert!(TrustStoreConfig::new("/tmp/avic-trust", Vec::<String>::new()).is_err());
+        assert!(TrustStoreConfig::new("/tmp/avic-trust", vec!["../key".into()]).is_err());
+
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!(
+            "avic-trust-store-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let config = TrustStoreConfig::new(&root, vec!["release-key-1".into()]).unwrap();
+        assert!(config.is_key_trusted("release-key-1"));
+        assert!(!config.is_key_trusted("other-key"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
