@@ -17,8 +17,8 @@ use crate::station_runtime::{
     RuntimeControlError, RuntimeControlOutcome, StationRuntime, StationRuntimeState,
 };
 use crate::worker_ingress::{
-    WorkerIngressError, WorkerIngressHub, WorkerIngressLimits, WorkerIngressStats, WorkerPoint,
-    WorkerPublishOutcome,
+    TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerIngressLimits,
+    WorkerIngressStats, WorkerPoint, WorkerPublishOutcome,
 };
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
@@ -76,6 +76,10 @@ enum Command {
         source_id: String,
         allowed_point_ids: Vec<String>,
         response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
+    GetActiveBinding {
+        worker_id: String,
+        response: SyncSender<Option<TrustedWorkerIngressBinding>>,
     },
     EnqueueActiveBatch {
         worker_id: String,
@@ -175,6 +179,29 @@ impl StationRuntimeControlClient {
             RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
             RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
         })?
+    }
+
+    /// Return an opaque snapshot of the current live ACTIVE binding. The
+    /// endpoint still verifies the OS peer and the enqueue command revalidates
+    /// the binding, lease and process identity inside the owner.
+    pub(crate) fn active_ingress_binding(
+        &self,
+        worker_id: impl Into<String>,
+        timeout: Duration,
+    ) -> Result<Option<TrustedWorkerIngressBinding>, StationDataPlaneError> {
+        let worker_id = worker_id.into();
+        if worker_id.trim().is_empty() || worker_id.len() > 128 || timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::GetActiveBinding {
+            worker_id,
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(|error| match error {
+            RecvTimeoutError::Timeout => StationDataPlaneError::Timeout,
+            RecvTimeoutError::Disconnected => StationDataPlaneError::Stopped,
+        })
     }
 
     /// Internal transport handoff. Only the authenticated UDS/Named Pipe
@@ -481,6 +508,10 @@ fn run_owner(
                     .register_worker_with_point_allowlist(approval, source_id, allowed_point_ids)
                     .map_err(StationDataPlaneError::Ingress);
                 let _ = response.send(result);
+            }
+            Command::GetActiveBinding { worker_id, response } => {
+                let binding = runtime.active_worker_ingress_binding(&worker_id, clock.now_ms());
+                let _ = response.send(binding);
             }
             Command::EnqueueActiveBatch {
                 worker_id,
