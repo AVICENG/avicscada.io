@@ -1072,6 +1072,58 @@ mod tests {
     }
 
     #[test]
+    fn endpoint_arm_state_requires_active_binding_and_monotonic_rearm() {
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+        let first = runtime.active_worker_ingress_binding("bacnet", 101).unwrap();
+
+        let mut state = EndpointArmState::disarmed();
+        assert_eq!(state.arm(&first), Ok(true));
+        assert!(state.is_armed_for(&first.endpoint_identity()));
+        assert_eq!(state.arm(&first), Ok(false));
+
+        state.revoke();
+        assert_eq!(
+            state.arm(&first),
+            Err(EndpointArmError::RequiresExplicitRearm)
+        );
+        assert_eq!(
+            state.rearm_for_new_session(&first),
+            Err(EndpointArmError::EpochNotAdvanced)
+        );
+    }
+
+    #[test]
+    fn endpoint_rearm_requires_new_epoch_session_and_process_identity() {
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+        let first = runtime.active_worker_ingress_binding("bacnet", 101).unwrap();
+        let mut state = EndpointArmState::disarmed();
+        state.arm(&first).unwrap();
+        state.revoke();
+
+        let mut next = first.clone();
+        next.epoch = first.epoch() + 1;
+        next.session_id = "session-8".to_owned();
+        next.process_identity.start_token += 1;
+        assert_eq!(state.rearm_for_new_session(&next), Ok(true));
+        assert!(state.is_armed_for(&next.endpoint_identity()));
+        assert!(!state.is_armed_for(&first.endpoint_identity()));
+
+        state.disarm();
+        state.revoke();
+        let mut reused_session = next.clone();
+        reused_session.epoch += 1;
+        reused_session.process_identity.start_token += 1;
+        assert_eq!(
+            state.rearm_for_new_session(&reused_session),
+            Err(EndpointArmError::SessionReused)
+        );
+    }
+
+    #[test]
     fn station_issued_opaque_binding_controls_trusted_batch_admission() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         hub.register_worker_with_point_allowlist(
