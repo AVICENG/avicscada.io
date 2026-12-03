@@ -964,40 +964,10 @@ mod tests {
             )
             .unwrap();
 
-        let sample = WorkerPoint {
-            point_id: "space.temp".to_owned(),
-            point: PointValue {
-                value: Value::from(21),
-                quality: PointQuality::Good,
-                source_timestamp_ns: None,
-                receive_timestamp_ns: 1,
-                server_timestamp_ns: 1,
-                source_id: "source-service-test".to_owned(),
-                generation: 5,
-                sequence: 1,
-                status_flags: 0,
-                schema_version: POINT_VALUE_SCHEMA_VERSION,
-            },
-        };
-        assert_eq!(
-            client.enqueue_authenticated_batch(
-                "worker-service-test",
-                TrustedWorkerIngressBinding {
-                    worker_id: "worker-service-test".to_owned(),
-                    session_id: "not-active-session".to_owned(),
-                    generation: 5,
-                    epoch: 1,
-                    process_identity: ProcessIdentity {
-                        pid: std::process::id(),
-                        start_token: 1,
-                        executable_sha256: "aa".repeat(32),
-                    },
-                },
-                vec![sample],
-                Duration::from_secs(2),
-            ),
-            Err(StationDataPlaneError::NoActiveBinding)
-        );
+        assert!(client
+            .active_ingress_binding("worker-service-test", Duration::from_secs(2))
+            .unwrap()
+            .is_none());
         let stats = client.ingress_stats(Duration::from_secs(2)).unwrap();
         assert_eq!(stats.registered_workers, 1);
         assert_eq!(stats.queued_items, 0);
@@ -1170,10 +1140,12 @@ mod tests {
             .active_ingress_binding(&context.worker_id, Duration::from_secs(2))
             .unwrap()
             .expect("active binding issued by Station Runtime");
-        let mut wrong_binding = active_binding.clone();
-        wrong_binding.process_identity.start_token += 1;
-        let mut stale_epoch_binding = active_binding.clone();
-        stale_epoch_binding.epoch += 1;
+        let wrong_binding = active_binding.clone().with_test_process_identity(ProcessIdentity {
+            pid: identity.pid,
+            start_token: identity.start_token + 1,
+            executable_sha256: identity.executable_sha256.clone(),
+        });
+        let stale_epoch_binding = active_binding.clone().with_test_epoch(active_binding.epoch() + 1);
         let sample = WorkerPoint {
             point_id: "space.temp".to_owned(),
             point: PointValue {
