@@ -200,9 +200,15 @@ def main() -> int:
             raise RuntimeError(f"KNX STOP v1 acknowledgement mismatch: {stopped!r}")
         if not disconnected.wait(2):
             raise RuntimeError(f"KNX DISCONNECT_REQUEST/RESPONSE timed out: {stopped!r}")
-        exchange(process, 13, "shutdown", {}, scope)
+        # STOP v1 is the only shutdown command. After stop_ack and tunnel
+        # disconnect, close stdin so the Worker observes EOF, then drain stdout.
         process.stdin.close()
+        trailing_stdout = process.stdout.read()
         code = process.wait(timeout=5)
+        if trailing_stdout:
+            raise RuntimeError(
+                f"KNX Worker emitted IPC data after STOP v1 acknowledgement: {trailing_stdout!r}"
+            )
         if code != 0:
             raise RuntimeError(f"KNX Worker exited with {code}: {process.stderr.read().decode(errors='replace')}")
         if server_errors:
