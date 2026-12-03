@@ -80,6 +80,8 @@ pub struct HostInstanceRecord {
     // ACTIVE is forbidden until the Station Runtime-issued endpoint descriptor
     // and exact point manifest have been attached to this prepared Worker.
     data_plane_provisioned: bool,
+    // Exact trusted Station Artifact identity used for the immutable provisioning.
+    provisioning_manifest_sha256: Option<String>,
 }
 
 #[derive(Default)]
@@ -179,6 +181,7 @@ impl HostInstanceTable {
                 state,
                 descriptor_digest: digest,
                 data_plane_provisioned: false,
+                provisioning_manifest_sha256: None,
             },
         );
         Ok(InstanceRegistration {
@@ -330,6 +333,7 @@ impl HostInstanceTable {
                 state: HostInstanceState::Prepared,
                 descriptor_digest: digest,
                 data_plane_provisioned: false,
+                provisioning_manifest_sha256: None,
             },
         );
         Ok(InstanceRegistration {
@@ -374,6 +378,59 @@ impl HostInstanceTable {
             .map_err(|_| InstanceTableError::DescriptorEncoding)?;
         record.data_plane_provisioned = true;
         Ok(point_ids)
+    }
+
+    /// Attach provisioning and bind it to the exact trusted Station Artifact digest.
+    /// The digest is retained so retries cannot silently replace the manifest.
+    pub fn attach_data_plane_provisioning_for_manifest(
+        &mut self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+        manifest_sha256: &str,
+        descriptor: serde_json::Value,
+        point_bindings: serde_json::Value,
+    ) -> Result<Vec<String>, InstanceTableError> {
+        if manifest_sha256.len() != 64
+            || !manifest_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        {
+            return Err(InstanceTableError::DescriptorEncoding);
+        }
+        let point_ids = self.attach_data_plane_provisioning(
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            descriptor,
+            point_bindings,
+        )?;
+        let key = InstanceKey {
+            installation_id: installation_id.to_owned(),
+            project_id: project_id.to_owned(),
+            station_id: station_id.to_owned(),
+            driver_instance_id: driver_instance_id.to_owned(),
+        };
+        let record = self.current.get_mut(&key).ok_or(InstanceTableError::UnknownInstance)?;
+        record.provisioning_manifest_sha256 = Some(manifest_sha256.to_owned());
+        Ok(point_ids)
+    }
+
+    /// Returns Some(true) for an exact idempotent replay, Some(false) for a
+    /// different manifest, and None when provisioning has no trusted digest.
+    pub fn provisioning_manifest_matches(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+        driver_instance_id: &str,
+        manifest_sha256: &str,
+    ) -> Option<bool> {
+        let record = self.get(installation_id, project_id, station_id, driver_instance_id)?;
+        if !record.data_plane_provisioned {
+            return None;
+        }
+        record.provisioning_manifest_sha256.as_deref().map(|stored| stored == manifest_sha256)
     }
 
     /// True only after the immutable endpoint descriptor and exact point
@@ -727,6 +784,43 @@ mod tests {
             ),
             Err(InstanceTableError::InvalidStateTransition),
             "an active Worker cannot have its Data Plane authority rewritten"
+        );
+    }
+
+    #[test]
+    fn manifest_provisioning_replay_is_idempotent_and_conflicts_on_digest_change() {
+        let mut table = HostInstanceTable::new();
+        let descriptor = descriptor(7, "127.0.0.1");
+        table.insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap()).unwrap();
+        let endpoint = serde_json::json!({
+            "endpoint": "/run/avic/station/worker.sock",
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": "worker-7",
+            "generation": 7
+        });
+        let bindings = serde_json::json!([{
+            "unit_id": 1, "function": 3, "address": 10, "point_id": "holding.10"
+        }]);
+        let digest = "a".repeat(64);
+        table.attach_data_plane_provisioning_for_manifest(
+            "install-a", "project-a", "station-a", "instance-a",
+            &digest, endpoint, bindings
+        ).unwrap();
+        assert_eq!(
+            table.provisioning_manifest_matches(
+                "install-a", "project-a", "station-a", "instance-a", &digest
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            table.provisioning_manifest_matches(
+                "install-a", "project-a", "station-a", "instance-a", &"b".repeat(64)
+            ),
+            Some(false)
         );
     }
 
