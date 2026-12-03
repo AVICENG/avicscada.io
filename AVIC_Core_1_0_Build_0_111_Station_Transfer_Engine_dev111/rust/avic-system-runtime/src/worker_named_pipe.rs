@@ -652,6 +652,57 @@ impl WorkerNamedPipeEndpointManager {
         }
     }
 
+    /// Install only the immutable OS endpoint configuration. The Worker lane
+    /// must already have been admitted by the Station Runtime owner. This
+    /// crate-private Host path never creates an ingress lane or grants authority.
+    pub(crate) fn register_endpoint_config(
+        &mut self,
+        worker_id: &str,
+        config: WorkerNamedPipeRegistrationConfig,
+    ) -> io::Result<()> {
+        let WorkerNamedPipeRegistrationConfig {
+            source_id,
+            pipe_name,
+            host_sid,
+            worker_sid,
+            io_timeout,
+        } = config;
+        let expected_pipe = format!(r"\\.\pipe\avic-worker-{worker_id}");
+        if !valid_worker_id(worker_id)
+            || pipe_name != expected_pipe
+            || source_id.trim().is_empty()
+            || source_id.len() > 128
+            || !valid_sid(&host_sid)
+            || !valid_sid(&worker_sid)
+            || io_timeout.is_zero()
+            || io_timeout > Duration::from_secs(60)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Worker Named Pipe endpoint registration",
+            ));
+        }
+        if self.registrations.contains_key(worker_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Worker Named Pipe is already registered",
+            ));
+        }
+        self.arm_states
+            .insert(worker_id.to_owned(), EndpointArmState::disarmed());
+        self.registrations.insert(
+            worker_id.to_owned(),
+            WorkerNamedPipeRegistration {
+                source_id,
+                pipe_name,
+                host_sid,
+                worker_sid,
+                io_timeout,
+            },
+        );
+        Ok(())
+    }
+
     pub fn register_worker(
         &mut self,
         hub: &mut WorkerIngressHub,
