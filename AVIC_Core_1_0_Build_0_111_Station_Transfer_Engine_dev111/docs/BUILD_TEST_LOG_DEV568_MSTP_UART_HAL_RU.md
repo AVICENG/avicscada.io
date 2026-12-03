@@ -21,8 +21,9 @@ Implemented the first C-side UART/serial HAL layer for Linux and Windows. The HA
   - Maps the specified device-removal/aborted I/O errors to `MSTP_UART_DISCONNECTED`.
   - Implements bounded output-queue drain through `ClearCommError()` / `COMSTAT.cbOutQue`.
 - CMake selects the platform backend, links the HAL into the worker target, and registers `avic_bacnet_mstp_uart_hal_tests` with CTest.
-- The initial test rejects a non-TTY pipe descriptor on Linux and a regular file handle on Windows.
-- Worker startup remains fail-closed. The diagnostic now accurately distinguishes the implemented inherited-handle HAL from the still-incomplete MS/TP runtime integration and admission path.
+- The initial negative test rejects a non-TTY pipe descriptor on Linux and a regular file handle on Windows.
+- Worker startup remains fail-closed. The diagnostic distinguishes the implemented inherited-handle HAL from the still-incomplete MS/TP runtime integration and admission path.
+- CI compile blocker fixed: removed the unused local `poll_bridge` declaration from `tests/test_mstp_rx_fsm_bridge.c`. It was not referenced by the test and triggered GCC `-Werror=unused-variable` and MSVC C4101/C2220.
 
 ## Architecture constraints preserved
 
@@ -34,12 +35,30 @@ Implemented the first C-side UART/serial HAL layer for Linux and Windows. The HA
 
 ## Validation status
 
-- Source and CMake/CTest target added.
-- **Not yet built or executed locally in this change.**
-- Linux/Windows CI and sanitizer results are pending.
+### CI for code commit `c98ffe8024701431e660ce043307a10e83041aa1`
+
+- **BACnet MS/TP C Worker CI — ubuntu-latest: PASS.**
+  - CMake Configure: PASS.
+  - Build: PASS.
+  - CTest: **10/10 passed**, including `avic_bacnet_mstp_uart_hal_tests`.
+- **BACnet MS/TP C Worker CI — windows-2025: PASS.**
+  - CMake Configure: PASS.
+  - Build: PASS.
+  - CTest: **10/10 passed**, including `avic_bacnet_mstp_uart_hal_tests`.
+- **Architecture Gate: PASS** (run #1835; mandatory architecture review and PR sections accepted).
+- Exact CI runs: MS/TP run #626 (`47114730882`), Architecture Gate run #1835 (`47114816920`).
+- The documentation update that records these results is a follow-up commit; its own exact-HEAD CI must be checked separately.
+
+### Not yet validated / remaining limitations
+
+- No local Linux/Windows build is claimed; the confirmed build/test results above are from GitHub Actions.
+- Sanitizer execution is not claimed.
 - PTY/socat loopback, com0com virtual COM, USB-UART unplug fault injection, physical DE/RE timing, and hardware acceptance remain pending.
 - Output-queue drain is not a physical-wire-empty guarantee; the later direction-control stage must provide and validate actual RS-485 transmit turnaround timing.
+- The HAL is not yet activated by the Worker runtime; runtime lifecycle/admission and Station Runtime data-plane integration remain out of scope.
 
 ## Acceptance
 
-Status: **IMPLEMENTED — NOT TESTED / NOT ACCEPTED**. No operational MS/TP Worker or hardware readiness is claimed.
+Status: **IMPLEMENTED — CI TESTED ON LINUX/WINDOWS — NOT HARDWARE ACCEPTED**.
+
+No operational MS/TP Worker or physical RS-485 readiness is claimed. The two-platform CTest result validates the current compile and negative-handle test suite only; it does not replace PTY/COM loopback, unplug fault injection, DE/RE timing validation, or hardware acceptance.
