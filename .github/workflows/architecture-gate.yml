@@ -989,7 +989,7 @@ jobs:
           if "avic_mstp_tx_encode_action" not in mstp_runtime_source or "avic_mstp_serial_write_frame" not in mstp_runtime_source:
               print("BACnet MS/TP runtime transport must connect TX codec to inherited serial HAL")
               sys.exit(1)
-          if "payload-bearing actions require caller-supplied application" not in mstp_runtime_header or "avic_mstp_frame_decode" not in mstp_runtime_tests:
+          if "Payload-bearing actions require caller-supplied application" not in mstp_runtime_header or "avic_mstp_frame_decode" not in mstp_runtime_tests:
               print("BACnet MS/TP runtime transport payload boundary or wire-level integration test is missing")
               sys.exit(1)
           for marker in ["avic_bacnet_mstp_frame", "avic_bacnet_mstp_frame_tests", "test_mstp_frame.c", "mstp_rx_parser.c", "avic_bacnet_mstp_rx_parser_tests"]:
