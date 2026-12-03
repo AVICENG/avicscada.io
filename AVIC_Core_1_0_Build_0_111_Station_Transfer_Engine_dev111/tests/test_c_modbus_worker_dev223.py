@@ -526,34 +526,24 @@ def test_compiled_c_worker_accepts_modbus_rtu_configuration_and_rejects_read_sco
         station_id="station-c-modbus-rtu", driver_instance_id="driver-c-modbus-rtu",
         generation=1, timeout_seconds=5.0,
     )
-    worker.start({
-        "protocol": "modbus-rtu",
-        "serial_port": "/dev/avic-test-serial",
-        "baud_rate": 9600,
-        "parity": "E",
-        "data_bits": 8,
-        "stop_bits": 1,
-        "unit_id": 7,
-        "timeout": 1.5,
-        "rts_mode": "none",
-    })
-    try:
-        with __import__("pytest").raises(NativeWorkerError, match="serial settings"):
-            worker.read({
-                "protocol": "modbus-rtu",
-                "serial_port": "/dev/avic-test-serial",
-                "baud_rate": 19200,
-                "parity": "E",
-                "data_bits": 8,
-                "stop_bits": 1,
-                "unit_id": 7,
-                "timeout_ms": 1500,
-                "function": 3,
-                "address": 0,
-                "count": 1,
-            })
-    finally:
-        worker.close()
+    # A standalone Python launcher must not open or impersonate the
+    # Supervisor-owned serial lease. Configuration is rejected at START until
+    # the Rust Supervisor supplies the inherited FD/HANDLE.
+    with __import__("pytest").raises(
+        NativeWorkerError, match="Supervisor-inherited serial FD/HANDLE"
+    ):
+        worker.start({
+            "protocol": "modbus-rtu",
+            "serial_port": "/dev/avic-test-serial",
+            "baud_rate": 9600,
+            "parity": "E",
+            "data_bits": 8,
+            "stop_bits": 1,
+            "unit_id": 7,
+            "timeout": 1.5,
+            "rts_mode": "none",
+        })
+    worker.close()
 
 
 def test_compiled_c_worker_rejects_invalid_modbus_rtu_configuration_when_enabled():
@@ -702,21 +692,17 @@ def test_compiled_c_worker_enforces_rtu_unit_id_allowlist_when_enabled():
         driver_instance_id="driver-c-modbus-rtu-allowlist",
         generation=1, timeout_seconds=5.0,
     )
-    worker.start({
-        "protocol": "modbus-rtu", "serial_port": "/dev/avic-test-serial",
-        "baud_rate": 9600, "parity": "N", "data_bits": 8, "stop_bits": 1,
-        "unit_id": 7, "unit_ids": [7, 8], "timeout": 1.0,
-    })
-    try:
-        with pytest.raises(NativeWorkerError, match="mismatched Modbus read parameters"):
-            worker.read({
-                "protocol": "modbus-rtu", "serial_port": "/dev/avic-test-serial",
-                "baud_rate": 9600, "parity": "N", "data_bits": 8, "stop_bits": 1,
-                "unit_id": 9, "timeout_ms": 1000, "function": 3, "address": 0, "count": 1,
-            })
-        assert worker.diagnostics()["process_alive"] is True
-    finally:
-        worker.close()
+    # Without a Supervisor-issued inherited serial lease the Worker must
+    # fail closed before RUNNING; it must not open the configured path itself.
+    with pytest.raises(
+        NativeWorkerError, match="Supervisor-inherited serial FD/HANDLE"
+    ):
+        worker.start({
+            "protocol": "modbus-rtu", "serial_port": "/dev/avic-test-serial",
+            "baud_rate": 9600, "parity": "N", "data_bits": 8, "stop_bits": 1,
+            "unit_id": 7, "unit_ids": [7, 8], "timeout": 1.0,
+        })
+    worker.close()
 
 
 def test_compiled_c_worker_reads_two_rtu_unit_ids_on_one_serial_session_when_enabled():
