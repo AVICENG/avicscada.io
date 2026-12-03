@@ -937,10 +937,20 @@ mod tests {
 
         crate::host_control::StationRuntimeControlClient::revoke_binding(&adapter, &context.session_id).unwrap();
         assert!(service.client().active_ingress_binding(context.worker_id.clone(), Duration::from_secs(2)).unwrap().is_none());
+        // Retrying rollback commands is safe after the owner has already
+        // transitioned the binding to Revoking/Revoked.
+        crate::host_control::StationRuntimeControlClient::revoke_binding(&adapter, &context.session_id).unwrap();
         assert!(crate::host_control::StationRuntimeControlClient::monotonic_now_ms(&adapter).is_ok());
         let wrong_identity = ProcessIdentity { pid: identity.pid, start_token: identity.start_token + 1, executable_sha256: identity.executable_sha256.clone() };
         assert!(crate::host_control::StationRuntimeControlClient::confirm_process_reaped(&adapter, &context.session_id, wrong_identity).is_err());
+        crate::host_control::StationRuntimeControlClient::confirm_process_reaped(&adapter, &context.session_id, identity.clone()).unwrap();
         crate::host_control::StationRuntimeControlClient::confirm_process_reaped(&adapter, &context.session_id, identity).unwrap();
+        crate::host_control::StationRuntimeControlClient::revoke_binding(&adapter, "session-never-prepared").unwrap();
+        crate::host_control::StationRuntimeControlClient::confirm_process_reaped(
+            &adapter,
+            "session-never-prepared",
+            ProcessIdentity { pid: 9876, start_token: 1, executable_sha256: "c".repeat(64) },
+        ).unwrap();
         service.shutdown().unwrap();
     }
 
