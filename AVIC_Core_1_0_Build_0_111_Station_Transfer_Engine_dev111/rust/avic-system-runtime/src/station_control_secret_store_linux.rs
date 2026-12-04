@@ -66,7 +66,13 @@ impl StationControlSecretStore for LinuxStationControlSecretStore {
             libc::openat(self.root.as_raw_fd(), filename.as_ptr(),
                 libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         };
-        if fd < 0 { return Err(io::Error::last_os_error()); }
+        if fd < 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ELOOP) {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "credential symlink rejected"));
+            }
+            return Err(error);
+        }
         let mut file = unsafe { File::from_raw_fd(fd) };
         let metadata = file.metadata()?;
         if !metadata.is_file() || metadata.uid() != self.owner_uid
@@ -93,8 +99,23 @@ impl StationControlSecretStore for LinuxStationControlSecretStore {
             record.capability_digest_hex.zeroize();
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "credential record scope rejected"));
         }
-        let mut secret = decode_hex(&record.secret_hex)?;
-        let mut capability = decode_hex(&record.capability_digest_hex)?;
+        let mut secret = match decode_hex(&record.secret_hex) {
+            Ok(value) => value,
+            Err(error) => {
+                record.secret_hex.zeroize();
+                record.capability_digest_hex.zeroize();
+                return Err(error);
+            }
+        };
+        let mut capability = match decode_hex(&record.capability_digest_hex) {
+            Ok(value) => value,
+            Err(error) => {
+                secret.zeroize();
+                record.secret_hex.zeroize();
+                record.capability_digest_hex.zeroize();
+                return Err(error);
+            }
+        };
         record.secret_hex.zeroize();
         record.capability_digest_hex.zeroize();
         if !(32..=4096).contains(&secret.len()) || capability.len() != 32 {
