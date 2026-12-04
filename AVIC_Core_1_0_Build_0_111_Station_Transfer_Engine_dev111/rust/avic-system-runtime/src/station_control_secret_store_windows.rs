@@ -8,6 +8,7 @@ use std::io::{self, Read, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 use zeroize::{Zeroize, Zeroizing};
 use windows_sys::Win32::Foundation::LocalFree;
@@ -28,6 +29,25 @@ use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
 const MAX_PROTECTED_FILE_BYTES: u64 = 16 * 1024;
 const MAX_PLAINTEXT_BYTES: usize = 8 * 1024;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+const DELETE_ACCESS: u32 = 0x0001_0000;
+const FILE_DISPOSITION_INFO_CLASS: i32 = 4;
+
+#[repr(C)]
+struct FileDispositionInfo {
+    delete_file: u8,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetFileInformationByHandle(
+        file: *mut c_void,
+        information_class: i32,
+        information: *const c_void,
+        buffer_size: u32,
+    ) -> i32;
+}
+
 
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -146,6 +166,42 @@ impl WindowsStationControlSecretStore {
             let _ = std::fs::remove_file(&path);
         }
         write_result
+    }
+
+    /// Mark the verified credential object for deletion through its opened
+    /// handle, avoiding a path-based verify-then-delete race. Active sessions
+    /// must be fenced and endpoints disarmed by the caller before this call.
+    pub fn revoke(&self, key_id: &str) -> io::Result<()> {
+        let path = self.root.join(Self::filename(key_id)?);
+        let file = OpenOptions::new()
+            .read(true)
+            .access_mode(DELETE_ACCESS | 0x0000_0080) // DELETE | FILE_READ_ATTRIBUTES
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file()
+            || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            || metadata.len() == 0
+            || metadata.len() > MAX_PROTECTED_FILE_BYTES
+        {
+            return Err(denied("credential revocation target type, reparse state or size rejected"));
+        }
+        let handle = file.as_raw_handle() as *mut c_void;
+        verify_service_acl_handle(handle, &self.service_sid)?;
+        let disposition = FileDispositionInfo { delete_file: 1 };
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                handle,
+                FILE_DISPOSITION_INFO_CLASS,
+                &disposition as *const _ as *const c_void,
+                std::mem::size_of::<FileDispositionInfo>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        drop(file);
+        Ok(())
     }
 
     fn filename(key_id: &str) -> io::Result<String> {
@@ -367,6 +423,12 @@ mod tests {
     fn rejects_path_traversal_key_ids() {
         assert!(WindowsStationControlSecretStore::filename("../escape").is_err());
         assert!(WindowsStationControlSecretStore::filename("valid-key").is_ok());
+    }
+
+    #[test]
+    fn windows_revoke_uses_handle_disposition_contract() {
+        assert_eq!(FILE_DISPOSITION_INFO_CLASS, 4);
+        assert_eq!(std::mem::size_of::<FileDispositionInfo>(), 1);
     }
 
     #[test]
