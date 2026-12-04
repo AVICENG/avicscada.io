@@ -3468,8 +3468,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         let response: Value = serde_json::from_slice(&response).unwrap();
         assert_eq!(response["ok"], false, "response: {response}");
         assert_eq!(
-            response["error"]["code"],
-            "driver_instance_authenticated_ready_failed",
+            response["error"]["code"], "driver_instance_authenticated_ready_failed",
             "response: {response}"
         );
         let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
