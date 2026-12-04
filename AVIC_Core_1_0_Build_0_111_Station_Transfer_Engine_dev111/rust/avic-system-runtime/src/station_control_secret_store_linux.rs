@@ -121,6 +121,42 @@ impl LinuxStationControlSecretStore {
         result
     }
 
+    /// Revoke one credential by key ID. The service-owned directory FD is
+    /// pinned for lookup and unlink; the opened file is checked before removal.
+    /// Callers must first fence/revoke every active Station session using it.
+    pub fn revoke(&self, key_id: &str) -> io::Result<()> {
+        let filename = Self::filename(key_id)?;
+        let fd = unsafe {
+            libc::openat(
+                self.root.as_raw_fd(),
+                filename.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+            )
+        };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let file = unsafe { File::from_raw_fd(fd) };
+        let metadata = file.metadata()?;
+        if !metadata.is_file()
+            || metadata.uid() != self.owner_uid
+            || metadata.mode() & 0o7777 != 0o600
+            || metadata.nlink() != 1
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "credential revocation target ownership, mode, type or link count rejected",
+            ));
+        }
+        // Directory is service-owned mode 0700 and the unlink is relative to
+        // the pinned root FD, so an untrusted path cannot redirect the delete.
+        let result = unsafe { libc::unlinkat(self.root.as_raw_fd(), filename.as_ptr(), 0) };
+        if result != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        self.root.sync_all()
+    }
+
     fn filename(key_id: &str) -> io::Result<std::ffi::CString> {
         if key_id.is_empty() || key_id.len() > 96
             || !key_id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
@@ -297,6 +333,32 @@ mod tests {
         assert_eq!(loaded.expected_context(), &context());
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn revokes_only_service_owned_credential_and_persists_directory_change() {
+        let dir = root();
+        let store = LinuxStationControlSecretStore::open(&dir, unsafe { libc::geteuid() }).unwrap();
+        store.provision("revoke-me", context(), [0xa5; 32], vec![0x5a; 32]).unwrap();
+        store.revoke("revoke-me").unwrap();
+        assert_eq!(store.load("revoke-me").err().unwrap().kind(), io::ErrorKind::NotFound);
+        assert_eq!(store.revoke("revoke-me").err().unwrap().kind(), io::ErrorKind::NotFound);
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn refuses_to_revoke_symlink_target() {
+        let dir = root();
+        let outside = dir.with_extension("outside");
+        std::fs::write(&outside, b"preserve").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("credential-link.json")).unwrap();
+        let store = LinuxStationControlSecretStore::open(&dir, unsafe { libc::geteuid() }).unwrap();
+        assert_eq!(store.revoke("link").err().unwrap().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read(&outside).unwrap(), b"preserve");
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_file(outside).unwrap();
     }
 
     #[test]
