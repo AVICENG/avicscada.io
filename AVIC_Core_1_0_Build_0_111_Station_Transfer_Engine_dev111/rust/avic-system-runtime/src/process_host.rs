@@ -445,18 +445,26 @@ fn spawn_unix(
                 "Supervisor serial descriptor must not alias standard streams",
             ));
         }
-        command.env("AVIC_WORKER_SERIAL_FD", WORKER_SERIAL_FD.to_string());
+        // Never dup2(fd, fd): that would clear CLOEXEC on the Supervisor's
+        // retained lease in the parent process. Use the alternate child slot
+        // only in the rare case the lease itself already occupies 198.
+        let target_fd = if source_fd == WORKER_SERIAL_FD {
+            WORKER_SERIAL_FD + 1
+        } else {
+            WORKER_SERIAL_FD
+        };
+        command.env("AVIC_WORKER_SERIAL_FD", target_fd.to_string());
         // SAFETY: the child-side hook uses only async-signal-safe dup2/fcntl
         // operations. The source remains CLOEXEC in the parent; only the
         // dedicated target descriptor is made inheritable in the child.
         unsafe {
             command.pre_exec(move || {
-                if libc::dup2(source_fd, WORKER_SERIAL_FD) == -1 {
+                if libc::dup2(source_fd, target_fd) == -1 {
                     return Err(io::Error::last_os_error());
                 }
-                let flags = libc::fcntl(WORKER_SERIAL_FD, libc::F_GETFD);
+                let flags = libc::fcntl(target_fd, libc::F_GETFD);
                 if flags == -1
-                    || libc::fcntl(WORKER_SERIAL_FD, libc::F_SETFD, flags & !libc::FD_CLOEXEC) == -1
+                    || libc::fcntl(target_fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) == -1
                 {
                     return Err(io::Error::last_os_error());
                 }

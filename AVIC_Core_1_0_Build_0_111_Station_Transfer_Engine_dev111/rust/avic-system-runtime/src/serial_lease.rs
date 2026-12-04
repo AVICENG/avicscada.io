@@ -3,8 +3,9 @@
 //! A lease is an OS handle, not a lock-file or a string in a registry. The
 //! caller must retain the returned object for the complete Worker lifecycle,
 //! including STOPPING and QUARANTINED, and drop it only after confirmed reap.
-//! This module is deliberately not wired into spawn until lifecycle ownership
-//! and crash recovery are implemented by HostControlRuntime.
+//! The lease is acquired by Rust Supervisor before staged Worker startup and
+//! handed to the child through an explicit FD/HANDLE allowlist. Host Control
+//! keeps the lease fenced through restart, stop, reap, and quarantine.
 
 use std::fs::{File, OpenOptions};
 use std::io;
