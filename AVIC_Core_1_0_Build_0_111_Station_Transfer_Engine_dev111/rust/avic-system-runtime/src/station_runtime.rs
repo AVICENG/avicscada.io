@@ -97,6 +97,7 @@ pub enum StationFbdError {
     InvalidRuntimeState(StationRuntimeState),
     EngineNotInstalled,
     ScheduleNotConfigured,
+    SchedulerOwnsExecution,
     GenerationMismatch { expected: u64, received: u64 },
     InvalidOutputBinding,
     Engine(FbdExecutionError),
@@ -319,7 +320,7 @@ impl StationRuntime {
         if !decision.due {
             return Ok(None);
         }
-        self.tick_fbd(now_unix_ns)
+        self.execute_fbd_tick(now_unix_ns)
             .map(|result| Some((decision.skipped_periods, result)))
     }
 
@@ -370,6 +371,16 @@ impl StationRuntime {
     /// Execute exactly one bounded FBD scan and atomically publish all configured
     /// outputs into the Station's canonical Point store.
     pub fn tick_fbd(
+        &mut self,
+        now_unix_ns: u64,
+    ) -> Result<FbdTickResult, StationFbdError> {
+        if self.fbd_scheduler.is_some() {
+            return Err(StationFbdError::SchedulerOwnsExecution);
+        }
+        self.execute_fbd_tick(now_unix_ns)
+    }
+
+    fn execute_fbd_tick(
         &mut self,
         now_unix_ns: u64,
     ) -> Result<FbdTickResult, StationFbdError> {
@@ -1111,6 +1122,61 @@ mod tests {
         }
     }
 
+
+
+    #[test]
+    fn station_scheduler_runs_only_when_due_and_prevents_manual_bypass() {
+        use crate::fbd_runtime::{FbdExecutionEngine, FbdSignal};
+        use avic_engineering_core::{
+            compile_graph, standard_logic_block_registry, FbdGraph, GraphBlock, GraphConnection,
+        };
+        use std::time::{Duration, Instant};
+
+        let registry = standard_logic_block_registry().unwrap();
+        let graph = FbdGraph {
+            blocks: vec![
+                GraphBlock { id: "input".into(), type_id: "avic.io.bool_input".into(), type_version: 1 },
+                GraphBlock { id: "not".into(), type_id: "avic.logic.not".into(), type_version: 1 },
+            ],
+            connections: vec![GraphConnection {
+                id: "wire-1".into(),
+                source_block_id: "input".into(),
+                source_port_id: "OUT".into(),
+                target_block_id: "not".into(),
+                target_port_id: "IN".into(),
+            }],
+        };
+        let engine = FbdExecutionEngine::new(
+            &registry,
+            compile_graph(&registry, &graph).unwrap(),
+            9,
+            "artifact-9",
+            100,
+            Duration::from_secs(1),
+        ).unwrap();
+
+        let start = Instant::now();
+        let mut station = StationRuntime::new("station-1", 9).unwrap();
+        station.install_fbd_engine(engine).unwrap();
+        station.bind_fbd_output("FBD/NOT", "not", "OUT").unwrap();
+        station.configure_fbd_schedule(Duration::from_millis(10), start + Duration::from_millis(10)).unwrap();
+        station.start().unwrap();
+        station.set_fbd_external_input(
+            "input",
+            FbdSignal::good(true, None, 1, 9, "artifact-9"),
+        ).unwrap();
+
+        assert!(station.tick_fbd_scheduled(start + Duration::from_millis(9), 100).unwrap().is_none());
+        let tick = station.tick_fbd_scheduled(start + Duration::from_millis(45), 200).unwrap().unwrap();
+        assert_eq!(tick.0, 3);
+        assert_eq!(tick.1.tick_sequence, 1);
+        assert!(station.tick_fbd_scheduled(start + Duration::from_millis(45), 300).unwrap().is_none());
+        assert_eq!(
+            station.tick_fbd(300),
+            Err(StationFbdError::SchedulerOwnsExecution)
+        );
+        assert_eq!(station.point_snapshot("FBD/NOT").unwrap().value, Value::Bool(false));
+    }
 
     #[test]
     fn fbd_scan_is_owned_by_station_runtime_and_publishes_canonical_points() {
