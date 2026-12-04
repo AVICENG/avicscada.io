@@ -395,3 +395,19 @@ Linux fault-injection test ранее вручную вызывал `register_en
 **Ограничения:** это дополнительная защита, а не замена installer-side ACL provisioning. Точный набор прав, выставляемый установщиком для каталога и credential file, ещё должен быть согласован с этим контрактом; root ACL по-прежнему проверяется path-based способом, а file ACL — по открытому handle. Windows compile/CI и live service-account DPAPI/ACL round-trip ещё не подтверждены.
 
 **Статус:** IMPLEMENTED / EXACT-HEAD CI PENDING; production credential path NOT ACCEPTED.
+
+## 18. DEV585 — Linux SecretStore create-only provisioning
+
+Добавлен `LinuxStationControlSecretStore::provision()` как первая безопасная операция выдачи credentials:
+- принимает только typed SessionContext, 32-byte capability digest и secret bytes; проверяет context, непустой digest и длину секрета 32..4096;
+- формирует закрытую versioned JSON schema, временные secret/digest/serialized buffers очищаются через zeroize;
+- создаёт файл относительно уже открытого service-owned directory FD через `openat(O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)` с mode 0600;
+- проверяет созданный объект по открытому FD: regular file, ожидаемый UID, точный mode 0600, один hard link;
+- запись и `sync_all()` выполняются до успеха; при ошибке созданное имя удаляется через `unlinkat` относительно того же directory FD;
+- существующий key ID никогда не перезаписывается.
+
+Добавлены тесты create-only поведения, round-trip чтения точного scope, режима 0600 и отказа при невалидном материале.
+
+**Ограничения:** API доступен только trusted in-process startup/installer composition и пока не подключён к CLI/installer или production Host root. Rotation/revocation остаются отдельной аудируемой операцией. Exact-HEAD Linux/Windows CI ожидается; production credential path NOT ACCEPTED.
+
+**Статус:** IMPLEMENTED / EXACT-HEAD CI PENDING.
