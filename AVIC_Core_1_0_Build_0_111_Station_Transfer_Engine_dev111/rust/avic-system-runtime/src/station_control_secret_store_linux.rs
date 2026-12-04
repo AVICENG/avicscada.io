@@ -247,6 +247,14 @@ mod tests {
     }
 
     #[test]
+    fn hex_encoding_round_trips_binary_secret_material() {
+        let bytes = [0x00, 0x01, 0x7f, 0x80, 0xfe, 0xff];
+        let encoded = encode_hex(&bytes);
+        assert_eq!(encoded, "00017f80feff");
+        assert_eq!(decode_hex(&encoded).unwrap(), bytes);
+    }
+
+    #[test]
     fn rejects_symlink_credential_file() {
         let dir = root();
         let outside = dir.with_extension("outside");
