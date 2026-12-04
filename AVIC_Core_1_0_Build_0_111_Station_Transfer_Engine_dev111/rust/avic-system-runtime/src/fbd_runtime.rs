@@ -95,6 +95,7 @@ pub enum FbdExecutionError {
 struct RuntimeBlock {
     descriptor: CompiledBlock,
     ports: BTreeSet<String>,
+    output_ports: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -173,6 +174,12 @@ impl FbdExecutionEngine {
                 });
             }
             let ports = descriptor.ports.iter().map(|port| port.id.clone()).collect();
+            let output_ports = descriptor
+                .ports
+                .iter()
+                .filter(|port| port.direction == avic_engineering_core::PortDirection::Output)
+                .map(|port| port.id.clone())
+                .collect();
             if descriptor.stateful {
                 delay_state.insert(
                     block.id.clone(),
@@ -184,6 +191,7 @@ impl FbdExecutionEngine {
                 RuntimeBlock {
                     descriptor: block,
                     ports,
+                    output_ports,
                 },
             );
         }
@@ -421,6 +429,16 @@ impl FbdExecutionEngine {
         })
     }
 
+    pub fn has_output_port(&self, block_id: &str, port_id: &str) -> bool {
+        self.blocks
+            .get(block_id)
+            .is_some_and(|block| block.output_ports.contains(port_id))
+    }
+
+    pub fn artifact_id(&self) -> &str {
+        &self.artifact_id
+    }
+
     pub fn is_faulted(&self) -> bool {
         self.faulted
     }
@@ -430,3 +448,174 @@ impl FbdExecutionEngine {
     }
 }
 
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use avic_engineering_core::{
+        compile_graph, standard_logic_block_registry, FbdGraph, GraphBlock, GraphConnection,
+    };
+
+    fn block(id: &str, type_id: &str) -> GraphBlock {
+        GraphBlock { id: id.into(), type_id: type_id.into(), type_version: 1 }
+    }
+
+    fn wire(id: &str, source: &str, source_port: &str, target: &str, target_port: &str) -> GraphConnection {
+        GraphConnection {
+            id: id.into(),
+            source_block_id: source.into(),
+            source_port_id: source_port.into(),
+            target_block_id: target.into(),
+            target_port_id: target_port.into(),
+        }
+    }
+
+    fn engine(graph: FbdGraph, max_blocks: usize) -> FbdExecutionEngine {
+        let registry = standard_logic_block_registry().unwrap();
+        let ir = compile_graph(&registry, &graph).unwrap();
+        FbdExecutionEngine::new(
+            &registry,
+            ir,
+            7,
+            "artifact-7",
+            max_blocks,
+            Duration::from_secs(1),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn boolean_logic_executes_inside_station_runtime_engine() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![
+                    block("input", "avic.io.bool_input"),
+                    block("not", "avic.logic.not"),
+                ],
+                connections: vec![wire("w1", "input", "OUT", "not", "IN")],
+            },
+            10,
+        );
+        assert!(engine.has_output_port("not", "OUT"));
+        engine
+            .set_external_input(
+                "input",
+                FbdSignal::good(true, Some(100), 1, 7, "artifact-7"),
+            )
+            .unwrap();
+        let result = engine.tick().unwrap();
+        let output = &result.outputs[&("not".into(), "OUT".into())];
+        assert_eq!(output.value, Some(false));
+        assert_eq!(output.quality, FbdQuality::Good);
+        assert_eq!(result.tick_sequence, 1);
+    }
+
+    #[test]
+    fn external_inputs_are_generation_artifact_and_sequence_fenced() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![block("input", "avic.io.bool_input")],
+                connections: vec![],
+            },
+            10,
+        );
+        assert_eq!(
+            engine.set_external_input(
+                "input",
+                FbdSignal::good(true, None, 1, 6, "artifact-7"),
+            ),
+            Err(FbdExecutionError::StaleGeneration { expected: 7, received: 6 })
+        );
+        assert_eq!(
+            engine.set_external_input(
+                "input",
+                FbdSignal::good(true, None, 1, 7, "artifact-old"),
+            ),
+            Err(FbdExecutionError::WrongArtifact)
+        );
+        engine
+            .set_external_input("input", FbdSignal::good(true, None, 4, 7, "artifact-7"))
+            .unwrap();
+        assert_eq!(
+            engine.set_external_input(
+                "input",
+                FbdSignal::good(false, None, 4, 7, "artifact-7"),
+            ),
+            Err(FbdExecutionError::StaleInputSequence { current: 4, received: 4 })
+        );
+    }
+
+    #[test]
+    fn delay_exposes_previous_scan_and_commits_next_value_atomically() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![
+                    block("input", "avic.io.bool_input"),
+                    block("delay", "avic.logic.delay"),
+                    block("not", "avic.logic.not"),
+                ],
+                connections: vec![
+                    wire("w1", "input", "OUT", "delay", "IN"),
+                    wire("w2", "delay", "OUT", "not", "IN"),
+                ],
+            },
+            10,
+        );
+        engine
+            .set_external_input("input", FbdSignal::good(true, None, 1, 7, "artifact-7"))
+            .unwrap();
+        let first = engine.tick().unwrap();
+        assert_eq!(
+            first.outputs[&("delay".into(), "OUT".into())].quality,
+            FbdQuality::CommLost
+        );
+        let second = engine.tick().unwrap();
+        assert_eq!(
+            second.outputs[&("delay".into(), "OUT".into())].value,
+            Some(true)
+        );
+        assert_eq!(
+            second.outputs[&("not".into(), "OUT".into())].value,
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn uncertain_quality_is_preserved_through_boolean_logic() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![
+                    block("input", "avic.io.bool_input"),
+                    block("not", "avic.logic.not"),
+                ],
+                connections: vec![wire("w1", "input", "OUT", "not", "IN")],
+            },
+            10,
+        );
+        let mut signal = FbdSignal::good(true, None, 1, 7, "artifact-7");
+        signal.quality = FbdQuality::Uncertain;
+        engine.set_external_input("input", signal).unwrap();
+        let result = engine.tick().unwrap();
+        let output = &result.outputs[&("not".into(), "OUT".into())];
+        assert_eq!(output.value, Some(false));
+        assert_eq!(output.quality, FbdQuality::Uncertain);
+    }
+
+    #[test]
+    fn exceeding_scan_block_budget_faults_engine_closed() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![
+                    block("input", "avic.io.bool_input"),
+                    block("not", "avic.logic.not"),
+                ],
+                connections: vec![wire("w1", "input", "OUT", "not", "IN")],
+            },
+            1,
+        );
+        assert_eq!(engine.tick(), Err(FbdExecutionError::TooManyBlocks));
+        assert!(engine.is_faulted());
+        assert_eq!(engine.tick(), Err(FbdExecutionError::RuntimeFaulted));
+    }
+}

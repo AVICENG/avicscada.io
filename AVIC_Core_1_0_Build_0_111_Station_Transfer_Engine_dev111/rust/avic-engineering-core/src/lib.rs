@@ -500,6 +500,15 @@ pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemEr
         })?;
     }
 
+    // Explicit external Boolean input. Runtime values are admitted through
+    // Generation/Artifact-fenced Station Runtime ingress, never graph literals.
+    registry.register(BlockTypeDescriptor {
+        type_id: "avic.io.bool_input".into(),
+        version: 1,
+        stateful: false,
+        ports: vec![bool_output("OUT")],
+    })?;
+
     // DELAY is explicitly stateful: it is the only initial feedback boundary.
     registry.register(BlockTypeDescriptor {
         type_id: "avic.logic.delay".into(),
