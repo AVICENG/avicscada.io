@@ -775,7 +775,7 @@ impl WorkerUdsEndpointManager {
         }
         if let Some(directory) = &self.runtime_directory {
             if path.parent() != Some(directory.path.as_path())
-                || directory.endpoint_path(worker_id).as_ref() != Ok(&path)
+                || !directory.endpoint_path(worker_id).is_ok_and(|expected| expected == path)
             {
                 return Err(WorkerUdsError::InvalidSocketPath);
             }
