@@ -1825,7 +1825,7 @@ mod tests {
             "worker-a",
             WorkerNamedPipeRegistrationConfig {
                 source_id: "trusted:test-source".into(),
-                pipe_name: r"\\\\.\\pipe\\avic-worker-worker-a".into(),
+                pipe_name: r"\\.\pipe\avic-worker-worker-a".into(),
                 host_sid: sid.clone(),
                 worker_sid: sid,
                 io_timeout: Duration::from_secs(2),
