@@ -32,6 +32,52 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// A service-owned private directory from which all Worker UDS paths are derived.
+/// The caller supplies the expected service UID from trusted startup configuration;
+/// no path or UID may be taken from a Host Control IPC request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerUdsRuntimeDirectory {
+    path: PathBuf,
+    owner_uid: u32,
+}
+
+impl WorkerUdsRuntimeDirectory {
+    pub fn open(path: impl AsRef<Path>, owner_uid: u32) -> io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let requested = path.as_ref();
+        if !requested.is_absolute() || requested.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "runtime directory must be an absolute normalized path"));
+        }
+        let link_metadata = fs::symlink_metadata(requested)?;
+        if link_metadata.file_type().is_symlink() || !link_metadata.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "runtime directory must be a real directory"));
+        }
+        let canonical = fs::canonicalize(requested)?;
+        if canonical != requested {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "runtime directory path is not canonical"));
+        }
+        let metadata = fs::metadata(&canonical)?;
+        if metadata.uid() != owner_uid || metadata.mode() & 0o077 != 0 {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "runtime directory owner or permissions are unsafe"));
+        }
+        Ok(Self { path: canonical, owner_uid })
+    }
+
+    pub fn endpoint_path(&self, worker_id: &str) -> Result<PathBuf, WorkerUdsError> {
+        use std::os::unix::ffi::OsStrExt;
+        if !valid_worker_id(worker_id) {
+            return Err(WorkerUdsError::InvalidWorkerId);
+        }
+        let path = self.path.join(format!("{worker_id}.sock"));
+        if path.as_os_str().as_bytes().len() > 100 {
+            return Err(WorkerUdsError::InvalidSocketPath);
+        }
+        Ok(path)
+    }
+
+    pub fn owner_uid(&self) -> u32 { self.owner_uid }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PeerIdentity {
     pub pid: u32,
@@ -540,6 +586,7 @@ pub struct WorkerUdsEndpointManager {
     registrations: std::collections::BTreeMap<String, WorkerUdsRegistration>,
     endpoints: std::collections::BTreeMap<String, ActiveWorkerUdsEndpoint>,
     arm_states: std::collections::BTreeMap<String, EndpointArmState>,
+    runtime_directory: Option<WorkerUdsRuntimeDirectory>,
 }
 
 /// Host Control adapter over the single-owner UDS endpoint registry.
@@ -677,7 +724,26 @@ impl WorkerUdsEndpointManager {
             registrations: std::collections::BTreeMap::new(),
             endpoints: std::collections::BTreeMap::new(),
             arm_states: std::collections::BTreeMap::new(),
+            runtime_directory: None,
         }
+    }
+
+    /// Production constructor. The runtime directory is pinned and checked once
+    /// at service startup; endpoint names are derived internally from Worker IDs.
+    pub fn new_with_runtime_directory(directory: WorkerUdsRuntimeDirectory) -> Self {
+        Self {
+            registrations: std::collections::BTreeMap::new(),
+            endpoints: std::collections::BTreeMap::new(),
+            arm_states: std::collections::BTreeMap::new(),
+            runtime_directory: Some(directory),
+        }
+    }
+
+    pub fn endpoint_path_for_worker(&self, worker_id: &str) -> Result<PathBuf, WorkerUdsError> {
+        self.runtime_directory
+            .as_ref()
+            .ok_or(WorkerUdsError::InvalidSocketPath)?
+            .endpoint_path(worker_id)
     }
 
     /// Install only the immutable OS endpoint configuration. The Worker lane
@@ -706,6 +772,13 @@ impl WorkerUdsEndpointManager {
         use std::os::unix::ffi::OsStrExt;
         if !path.is_absolute() || path.as_os_str().as_bytes().len() > 100 {
             return Err(WorkerUdsError::InvalidSocketPath);
+        }
+        if let Some(directory) = &self.runtime_directory {
+            if path.parent() != Some(directory.path.as_path())
+                || directory.endpoint_path(worker_id).as_ref() != Ok(&path)
+            {
+                return Err(WorkerUdsError::InvalidSocketPath);
+            }
         }
         if self.registrations.contains_key(worker_id) {
             return Err(WorkerUdsError::DuplicateWorker(worker_id.to_owned()));
