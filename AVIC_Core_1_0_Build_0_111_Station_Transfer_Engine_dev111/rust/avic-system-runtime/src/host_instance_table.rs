@@ -412,7 +412,10 @@ impl HostInstanceTable {
             || manifest.point_ids.is_empty()
             || manifest.point_ids.len() > 4096
             || manifest.point_bindings.as_array().is_none()
-            || manifest.serial_config.as_ref().is_some_and(|config| !config.is_object())
+            || manifest
+                .serial_config
+                .as_ref()
+                .is_some_and(|config| !config.is_object())
         {
             return Err(InstanceTableError::InvalidManifest);
         }
