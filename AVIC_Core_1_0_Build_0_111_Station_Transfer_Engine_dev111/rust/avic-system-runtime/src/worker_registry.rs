@@ -81,7 +81,7 @@ pub struct PreparedWorkerInstance {
 
 impl PreparedWorkerInstance {
     /// Atomically attach the Host-issued endpoint descriptor and the exact
-    /// compiled BACnet object/property -> AVIC point manifest. The returned
+    /// compiled Modbus/BACnet protocol address -> AVIC point manifest. The returned
     /// point IDs are the values Runtime must use for its ingress allowlist;
     /// callers must not independently rebuild or broaden that allowlist.
     pub fn inject_data_plane_provisioning(
@@ -99,9 +99,9 @@ impl PreparedWorkerInstance {
             .get("protocol")
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| invalid("prepared Worker protocol is missing"))?;
-        let is_modbus_tcp = protocol == "modbus-tcp";
+        let is_modbus = protocol == "modbus-tcp" || protocol == "modbus-rtu";
         let is_bacnet_ip = protocol == "bacnet-ip";
-        if !is_modbus_tcp && !is_bacnet_ip {
+        if !is_modbus && !is_bacnet_ip {
             return Err(invalid(
                 "Data Plane point manifest is unsupported for this protocol",
             ));
@@ -116,7 +116,7 @@ impl PreparedWorkerInstance {
             let object = binding
                 .as_object()
                 .ok_or_else(|| invalid("Data Plane point binding must be an object"))?;
-            let allowed: &[&str] = if is_modbus_tcp {
+            let allowed: &[&str] = if is_modbus {
                 &["unit_id", "function", "address", "point_id"]
             } else {
                 &[
@@ -139,7 +139,7 @@ impl PreparedWorkerInstance {
                         && !value.chars().any(char::is_control)
                 })
                 .ok_or_else(|| invalid("Data Plane point binding point_id is invalid"))?;
-            let tuple = if is_modbus_tcp {
+            let tuple = if is_modbus {
                 let unit_id = object
                     .get("unit_id")
                     .and_then(serde_json::Value::as_u64)
@@ -1425,6 +1425,33 @@ mod registry_load_tests {
         assert_eq!(runtime_allowlist, vec!["ahu.supply_temp"]);
         assert_eq!(
             provisioned.spec.initial_config.as_ref().unwrap()["point_bindings"],
+            point_manifest
+        );
+
+        // RTU uses the same Modbus point-address tuple, but its exclusive
+        // physical serial endpoint is acquired separately by Supervisor.
+        let mut rtu_prepared = registry.prepare_instance(&descriptor).unwrap();
+        rtu_prepared.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("modbus-rtu");
+        let rtu_descriptor = serde_json::json!({
+            "endpoint": "/run/avic/station/worker-rtu.sock",
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": rtu_prepared.spec.expected_scope.worker_id.clone(),
+            "generation": 12,
+            "runtime_generation": 99,
+            "epoch": 99,
+            "session_id": "session-rtu-99"
+        });
+        let rtu_allowlist = rtu_prepared
+            .inject_data_plane_provisioning(rtu_descriptor, point_manifest.clone())
+            .unwrap();
+        assert_eq!(rtu_allowlist, vec!["ahu.supply_temp"]);
+        assert_eq!(
+            rtu_prepared.spec.initial_config.as_ref().unwrap()["point_bindings"],
             point_manifest
         );
 
