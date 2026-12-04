@@ -14,6 +14,66 @@ pub const MAX_FBD_BLOCKS_PER_TICK: usize = 100_000;
 pub const MAX_FBD_CONNECTIONS: usize = 500_000;
 pub const MAX_FBD_ARTIFACT_ID_BYTES: usize = 256;
 
+
+/// Fixed-period scan scheduler. Late scans are coalesced: it never emits a
+/// burst of catch-up executions that could violate control-loop budgets.
+#[derive(Clone, Debug)]
+pub struct FbdScanScheduler {
+    period: Duration,
+    next_deadline: Instant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FbdScheduleDecision {
+    pub due: bool,
+    pub skipped_periods: u32,
+}
+
+impl FbdScanScheduler {
+    pub fn new(period: Duration, first_deadline: Instant) -> Result<Self, FbdExecutionError> {
+        if period < Duration::from_millis(1) || period > Duration::from_secs(60) {
+            return Err(FbdExecutionError::InvalidLimits);
+        }
+        Ok(Self {
+            period,
+            next_deadline: first_deadline,
+        })
+    }
+
+    pub fn next_deadline(&self) -> Instant {
+        self.next_deadline
+    }
+
+    pub fn poll(&mut self, now: Instant) -> Result<FbdScheduleDecision, FbdExecutionError> {
+        if now < self.next_deadline {
+            return Ok(FbdScheduleDecision {
+                due: false,
+                skipped_periods: 0,
+            });
+        }
+        let late = now.duration_since(self.next_deadline);
+        let skipped_u128 = late.as_nanos() / self.period.as_nanos();
+        let skipped_periods = u32::try_from(skipped_u128)
+            .map_err(|_| FbdExecutionError::ScheduleOverflow)?;
+        let periods_to_advance = skipped_periods
+            .checked_add(1)
+            .ok_or(FbdExecutionError::ScheduleOverflow)?;
+        let advance = self
+            .period
+            .checked_mul(periods_to_advance)
+            .ok_or(FbdExecutionError::ScheduleOverflow)?;
+        self.next_deadline = self
+            .next_deadline
+            .checked_add(advance)
+            .ok_or(FbdExecutionError::ScheduleOverflow)?;
+        Ok(FbdScheduleDecision {
+            due: true,
+            skipped_periods,
+        })
+    }
+}
+
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FbdQuality {
     Good,
@@ -95,6 +155,7 @@ pub enum FbdExecutionError {
     RuntimeFaulted,
     ExecutionBudgetExceeded,
     TickSequenceOverflow,
+    ScheduleOverflow,
 }
 
 #[derive(Clone, Debug)]
@@ -555,6 +616,41 @@ mod tests {
         .unwrap()
     }
 
+
+
+    #[test]
+    fn scan_scheduler_coalesces_late_periods_without_catch_up_bursts() {
+        let start = Instant::now();
+        let period = Duration::from_millis(10);
+        let mut scheduler = FbdScanScheduler::new(period, start + period).unwrap();
+
+        assert_eq!(
+            scheduler.poll(start + Duration::from_millis(9)).unwrap(),
+            FbdScheduleDecision { due: false, skipped_periods: 0 }
+        );
+        assert_eq!(
+            scheduler.poll(start + Duration::from_millis(45)).unwrap(),
+            FbdScheduleDecision { due: true, skipped_periods: 3 }
+        );
+        assert_eq!(
+            scheduler.poll(start + Duration::from_millis(45)).unwrap(),
+            FbdScheduleDecision { due: false, skipped_periods: 0 }
+        );
+        assert_eq!(scheduler.next_deadline(), start + Duration::from_millis(50));
+    }
+
+    #[test]
+    fn scan_scheduler_rejects_unbounded_or_zero_periods() {
+        let now = Instant::now();
+        assert_eq!(
+            FbdScanScheduler::new(Duration::ZERO, now).err(),
+            Some(FbdExecutionError::InvalidLimits)
+        );
+        assert_eq!(
+            FbdScanScheduler::new(Duration::from_secs(61), now).err(),
+            Some(FbdExecutionError::InvalidLimits)
+        );
+    }
 
     #[test]
     fn runtime_rejects_noncanonical_compiler_order() {

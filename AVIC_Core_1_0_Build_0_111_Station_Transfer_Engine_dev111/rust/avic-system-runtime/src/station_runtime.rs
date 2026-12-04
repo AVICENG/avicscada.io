@@ -28,11 +28,12 @@ use crate::startup_grace::{
 };
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 use crate::fbd_runtime::{
-    FbdExecutionEngine, FbdExecutionError, FbdSignal, FbdTickResult, FbdQuality,
+    FbdExecutionEngine, FbdExecutionError, FbdScanScheduler, FbdSignal, FbdTickResult, FbdQuality,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 /// Version of the canonical Point/Signal value envelope.
 pub const POINT_VALUE_SCHEMA_VERSION: u16 = 1;
@@ -95,9 +96,11 @@ pub enum StartupReadinessError {
 pub enum StationFbdError {
     InvalidRuntimeState(StationRuntimeState),
     EngineNotInstalled,
+    ScheduleNotConfigured,
     GenerationMismatch { expected: u64, received: u64 },
     InvalidOutputBinding,
     Engine(FbdExecutionError),
+    Schedule(FbdExecutionError),
     Point(PointPublishError),
 }
 
@@ -207,6 +210,7 @@ pub struct StationRuntime {
     startup_readiness: Option<StartupGraceCoordinator>,
     /// Single-writer FBD scan engine and its canonical Station Point bindings.
     fbd_engine: Option<FbdExecutionEngine>,
+    fbd_scheduler: Option<FbdScanScheduler>,
     fbd_output_bindings: BTreeMap<String, (String, String)>,
     /// Session keys exist only after a completed mutual handshake.
     control_session_keys: BTreeMap<String, SessionKeyMaterial>,
@@ -242,6 +246,7 @@ impl StationRuntime {
             control_bindings: ControlBindingRegistry::new(),
             startup_readiness: None,
             fbd_engine: None,
+            fbd_scheduler: None,
             fbd_output_bindings: BTreeMap::new(),
             control_session_keys: BTreeMap::new(),
             control_capability_digests: BTreeMap::new(),
@@ -273,6 +278,49 @@ impl StationRuntime {
         }
         self.fbd_engine = Some(engine);
         Ok(())
+    }
+
+    /// Configure a fixed-period scan before Station start. The first deadline
+    /// is supplied by the owning monotonic scheduler, not wall-clock time.
+    pub fn configure_fbd_schedule(
+        &mut self,
+        period: Duration,
+        first_deadline: Instant,
+    ) -> Result<(), StationFbdError> {
+        if self.state != StationRuntimeState::Prepared {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        if self.fbd_engine.is_none() || self.fbd_scheduler.is_some() {
+            return Err(StationFbdError::InvalidOutputBinding);
+        }
+        self.fbd_scheduler = Some(
+            FbdScanScheduler::new(period, first_deadline)
+                .map_err(StationFbdError::Schedule)?,
+        );
+        Ok(())
+    }
+
+    /// Run at most one scan when due. Missed periods are reported and skipped,
+    /// never replayed as an unbounded catch-up burst.
+    pub fn tick_fbd_scheduled(
+        &mut self,
+        now_monotonic: Instant,
+        now_unix_ns: u64,
+    ) -> Result<Option<(u32, FbdTickResult)>, StationFbdError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        let decision = self
+            .fbd_scheduler
+            .as_mut()
+            .ok_or(StationFbdError::ScheduleNotConfigured)?
+            .poll(now_monotonic)
+            .map_err(StationFbdError::Schedule)?;
+        if !decision.due {
+            return Ok(None);
+        }
+        self.tick_fbd(now_unix_ns)
+            .map(|result| Some((decision.skipped_periods, result)))
     }
 
     /// Bind one compiled FBD output to one canonical Station Point before start.
@@ -453,6 +501,7 @@ impl StationRuntime {
         self.generation = generation;
         self.points.clear();
         self.fbd_engine = None;
+        self.fbd_scheduler = None;
         self.fbd_output_bindings.clear();
         // A new Artifact Generation must load its own signed dependency policy.
         self.startup_readiness = None;
