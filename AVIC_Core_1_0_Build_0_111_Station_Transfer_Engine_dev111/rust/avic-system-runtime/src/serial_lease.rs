@@ -53,6 +53,20 @@ impl SerialLease {
 }
 
 #[cfg(unix)]
+impl Drop for SerialLease {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+
+        // TIOCEXCL is not reliably cleared by closing the final descriptor on
+        // all supported tty drivers. Release the kernel exclusivity explicitly
+        // when the Supervisor lease owner drops the retained handle.
+        unsafe {
+            libc::ioctl(self._handle.as_raw_fd(), libc::TIOCNXCL);
+        }
+    }
+}
+
+#[cfg(unix)]
 fn open_exclusive(endpoint: &str) -> io::Result<(String, File)> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};

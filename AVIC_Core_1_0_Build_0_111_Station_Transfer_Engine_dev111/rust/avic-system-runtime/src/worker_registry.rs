@@ -1409,6 +1409,9 @@ mod registry_load_tests {
             "io_timeout_ms": 2000,
             "worker_id": provisioned.spec.expected_scope.worker_id.clone(),
             "generation": 12,
+            "runtime_generation": 99,
+            "epoch": 99,
+            "session_id": "session-99"
         });
         let point_manifest = serde_json::json!([{
             "unit_id": 1,
@@ -1439,6 +1442,9 @@ mod registry_load_tests {
             "io_timeout_ms": 2000,
             "worker_id": duplicate_tuple.spec.expected_scope.worker_id.clone(),
             "generation": 12,
+            "runtime_generation": 99,
+            "epoch": 99,
+            "session_id": "session-99"
         });
         assert!(duplicate_tuple
             .inject_data_plane_provisioning(duplicate_descriptor, duplicate_manifest)
@@ -1513,9 +1519,11 @@ mod registry_load_tests {
             "generation":9,
             "config_schema_version":1,
             "config":{
-                "endpoint":"10.10.10.2:502",
-                "baud_rate":19200,
-                "parity":"even"
+                "protocol":"modbus-tcp",
+                "host":"10.10.10.2",
+                "port":502,
+                "unit_id":1,
+                "timeout":2.0
             }
         });
         let request_bytes = serde_json::to_vec(&serde_json::json!({

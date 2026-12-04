@@ -1807,7 +1807,7 @@ mod tests {
             duplicate_response.message_type,
             ControlMessageType::BindingRevoked
         );
-        assert_eq!(duplicate_response.correlation_id, [6u8; 16]);
+        assert_eq!(duplicate_response.correlation_id, [5u8; 16]);
         assert_eq!(duplicate_response.sequence, 2);
 
         let stale_revoke = control_frame(

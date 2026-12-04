@@ -4072,7 +4072,7 @@ mod tests {
         assert!(supervisor.workers["deferred-ready-barrier"].startup_paused_after_ready);
         assert_eq!(
             supervisor.workers["deferred-ready-barrier"].startup_phase,
-            StartupPhase::NeedInitialize
+            StartupPhase::AwaitInitialize
         );
 
         let init_correlation = supervisor.workers["deferred-ready-barrier"]

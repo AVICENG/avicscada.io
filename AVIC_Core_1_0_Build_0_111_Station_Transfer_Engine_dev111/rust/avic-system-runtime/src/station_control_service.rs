@@ -1324,6 +1324,7 @@ mod tests {
         // authenticated session for the same Worker/driver can now prepare.
         let mut next_context = context.clone();
         next_context.epoch += 1;
+        next_context.control_revision += 1;
         next_context.session_id = "session-service-test-next".into();
         let next_descriptor = BindingDescriptor {
             station_id: next_context.station_id.clone(),
