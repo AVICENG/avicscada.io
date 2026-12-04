@@ -1818,6 +1818,27 @@ mod tests {
     }
 
     #[test]
+    fn endpoint_config_release_is_idempotent_and_preserves_fencing_state() {
+        let sid = current_process_sid().unwrap();
+        let mut manager = WorkerNamedPipeEndpointManager::new();
+        manager.register_endpoint_config(
+            "worker-a",
+            WorkerNamedPipeRegistrationConfig {
+                source_id: "trusted:test-source".into(),
+                pipe_name: r"\\\\.\\pipe\\avic-worker-worker-a".into(),
+                host_sid: sid.clone(),
+                worker_sid: sid,
+                io_timeout: Duration::from_secs(2),
+            },
+        ).unwrap();
+        assert!(manager.arm_states.contains_key("worker-a"));
+        manager.unregister_endpoint_config("worker-a").unwrap();
+        assert!(!manager.registrations.contains_key("worker-a"));
+        assert!(manager.arm_states.contains_key("worker-a"));
+        manager.unregister_endpoint_config("worker-a").unwrap();
+    }
+
+    #[test]
     fn manager_gates_endpoint_on_ready_and_rebinds_pid_generation() {
         let sid = current_process_sid().unwrap();
         let mut manager = WorkerNamedPipeEndpointManager::new();
