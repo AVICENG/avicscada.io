@@ -4,7 +4,7 @@ use crate::station_control_handshake::{StationControlSecretStore, StoredStationC
 use serde::Deserialize;
 use std::ffi::c_void;
 use std::fs::OpenOptions;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
@@ -21,7 +21,7 @@ use windows_sys::Win32::Security::Authorization::{
     OWNER_SECURITY_INFORMATION, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::Cryptography::{
-    CryptUnprotectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN,
+    CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN,
 };
 use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
 
@@ -29,7 +29,7 @@ const MAX_PROTECTED_FILE_BYTES: u64 = 16 * 1024;
 const MAX_PLAINTEXT_BYTES: usize = 8 * 1024;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct CredentialFile {
     schema: u32,
@@ -62,6 +62,83 @@ impl WindowsStationControlSecretStore {
         let sid = parse_sid(service_sid)?;
         verify_service_acl(&canonical, &sid)?;
         Ok(Self { root: canonical, service_sid: sid })
+    }
+
+    /// Provision one credential under the already ACL-protected service directory.
+    /// This operation is create-only: rotation must revoke/remove the old record
+    /// through a separately audited installer transaction before reprovisioning.
+    pub fn provision(
+        &self,
+        key_id: &str,
+        context: SessionContext,
+        capability_digest: [u8; 32],
+        mut secret: Vec<u8>,
+    ) -> io::Result<()> {
+        if context.validate().is_err() || !(32..=4096).contains(&secret.len())
+            || capability_digest.iter().all(|byte| *byte == 0)
+        {
+            secret.zeroize();
+            return Err(invalid("credential scope or material rejected"));
+        }
+        let filename = Self::filename(key_id)?;
+        let mut record = CredentialFile {
+            schema: 1,
+            key_id: key_id.to_owned(),
+            context,
+            capability_digest_hex: encode_hex(&capability_digest),
+            secret_hex: encode_hex(&secret),
+        };
+        secret.zeroize();
+        let mut plaintext = Zeroizing::new(serde_json::to_vec(&record)
+            .map_err(|_| invalid("credential record serialization failed"))?);
+        record.secret_hex.zeroize();
+        record.capability_digest_hex.zeroize();
+        let entropy_bytes = key_id.as_bytes();
+        let mut input = CRYPT_INTEGER_BLOB {
+            cbData: plaintext.len() as u32,
+            pbData: plaintext.as_mut_ptr(),
+        };
+        let mut entropy = CRYPT_INTEGER_BLOB {
+            cbData: entropy_bytes.len() as u32,
+            pbData: entropy_bytes.as_ptr() as *mut u8,
+        };
+        let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+        let ok = unsafe {
+            CryptProtectData(&mut input, std::ptr::null(), &mut entropy,
+                std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut output)
+        };
+        plaintext.zeroize();
+        if ok == 0 || output.pbData.is_null() || output.cbData == 0
+            || output.cbData as u64 > MAX_PROTECTED_FILE_BYTES
+        {
+            if !output.pbData.is_null() {
+                unsafe { zero_and_free_dpapi(output.pbData, output.cbData as usize); }
+            }
+            return Err(denied("DPAPI service-account protection failed"));
+        }
+        let mut protected = unsafe {
+            Zeroizing::new(std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec())
+        };
+        unsafe { zero_and_free_dpapi(output.pbData, output.cbData as usize); }
+        let path = self.root.join(filename);
+        let write_result = (|| {
+            let mut file = OpenOptions::new().write(true).create_new(true)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(&path)?;
+            let metadata = file.metadata()?;
+            if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(denied("new credential file is not a regular non-reparse file"));
+            }
+            verify_service_acl_handle(file.as_raw_handle() as *mut c_void, &self.service_sid)?;
+            file.write_all(&protected)?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        protected.zeroize();
+        if write_result.is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
+        write_result
     }
 
     fn filename(key_id: &str) -> io::Result<String> {
@@ -224,6 +301,16 @@ fn parse_sid(value: &str) -> io::Result<Vec<u8>> {
 unsafe fn zero_and_free_dpapi(ptr: *mut u8, len: usize) {
     std::ptr::write_bytes(ptr, 0, len);
     LocalFree(ptr as *mut c_void);
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
 }
 
 fn decode_hex(value: &str) -> io::Result<Vec<u8>> {
