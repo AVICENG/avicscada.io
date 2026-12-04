@@ -1,5 +1,5 @@
-//! Modbus TCP must remain blocked by the production Rust Host Control gate until
-//! its C Worker implements authenticated Station Runtime Data Plane publication.
+//! Modbus TCP direct Start dispatch must remain blocked until the production
+//! staged provisioning transaction owns Runtime admission and endpoint setup.
 //! The test creates a protected, digest-pinned native Worker registry and
 //! drives Register -> rejects the legacy direct Start dispatch before any Worker spawn.
 //! No Python process, adapter or protocol runtime participates.
@@ -41,10 +41,10 @@ fn permissions(path: &Path, mode: u32) {
 
 #[test]
 fn modbus_tcp_direct_start_dispatch_is_rejected_before_worker_spawn() {
-    let executable = std::env::var_os("AVIC_MODBUS_TCP_C_WORKER_PATH").expect(
-        "Modbus CI must provide the compiled TCP Worker path; silently skipping is forbidden",
-    );
-    let executable = PathBuf::from(executable);
+    // This test proves the Host dispatch boundary, not protocol I/O. Use the
+    // current test executable as an inert, digest-pinned registry payload so
+    // the gate test does not depend on a separately built C Worker artifact.
+    let executable = std::env::current_exe().expect("current test executable");
     assert!(
         executable.is_absolute(),
         "Modbus Worker path must be absolute"
