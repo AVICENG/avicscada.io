@@ -474,3 +474,15 @@ Linux fault-injection test ранее вручную вызывал `register_en
 Это composable authority, а не готовый платформенный transport. Конкретные production implementations трёх injected contracts пока обязательны: SecretStore-to-Supervisor credential bridge; Windows/Linux live Worker process verifier; Windows Named Pipe/Linux UDS client с реальной OS peer authentication и абсолютным deadline. Также session ID/control revision должны выдаваться доверенным provisioning owner и соответствовать точному active Artifact. Production composition root по-прежнему намеренно control-only.
 
 **Не заявлять production handshake готовым** до реализации этих platform adapters и positive E2E на Windows + Linux.
+
+## 25. DEV594 — Linux Supervisor → Station Runtime UDS connector
+
+Добавлен `supervisor_station_transport_linux.rs`.
+
+- Подключается к service-configured абсолютному UDS пути; путь и expected Runtime PID/UID/GID не принимаются из Worker/IPC.
+- До передачи stream в handshake проверяет kernel `SO_PEERCRED` (PID, UID, GID) на подключённом сокете.
+- Возвращает stream-обёртку с единым absolute deadline до 30 секунд для всех операций чтения/записи handshake; timeout не обновляется после каждого частичного чтения.
+- Валидирует SessionContext и Supervisor-measured Worker ProcessIdentity; последнее не заменяет отдельный `LiveWorkerIdentityVerifier` в authority.
+- Добавлены Linux tests на успешную проверку текущего процесса как Runtime peer и отказ при неверном ожидаемом PID.
+
+**Ограничения:** UDS connector пока не включён в production composition root; expected Runtime PID/UID/GID должны приходить из доверенной конфигурации запуска. Connect выполняется через локальный Unix socket; абсолютный deadline применяется к протокольному I/O после connect. Windows Named Pipe connector и production SecretStore credential source / live Worker verifier ещё отсутствуют. Полный mutual handshake и E2E не заявляются готовыми до этих интеграций.
