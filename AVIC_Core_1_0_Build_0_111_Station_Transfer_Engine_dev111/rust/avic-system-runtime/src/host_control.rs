@@ -4482,13 +4482,14 @@ pub(crate) mod provisioning_fault_injection_tests {
             // activation; the silent mode is reserved for READY-timeout tests.
             actual_prepared.spec.args.clear();
 
-            let nonce = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
             let ledger_path = crate::host_generation_ledger::test_ledger_path("staged-partial-uds");
-            let endpoint_dir =
-                std::env::temp_dir().join(format!("a{nonce:x}"));
+            // Keep the private runtime directory very short: the endpoint manager
+            // appends the full, stable Worker ID and enforces the AF_UNIX limit.
+            let endpoint_dir = std::env::temp_dir().join(format!(
+                "a{:x}{}",
+                std::process::id(),
+                if fail_disarm { "b" } else { "a" }
+            ));
             std::fs::create_dir(&endpoint_dir).unwrap();
             {
                 use std::os::unix::fs::PermissionsExt;
