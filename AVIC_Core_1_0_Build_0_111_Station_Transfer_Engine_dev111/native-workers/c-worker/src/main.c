@@ -207,7 +207,8 @@ static int valid_config_keys(json_t *payload, const char *protocol) {
     };
     static const char *const rtu_keys[] = {
         "protocol", "serial_port", "baud_rate", "unit_id", "timeout",
-        "parity", "data_bits", "stop_bits", "rts_mode", "unit_ids"
+        "parity", "data_bits", "stop_bits", "rts_mode", "unit_ids",
+        "data_plane", "point_bindings"
     };
     if (protocol && strcmp(protocol, "modbus-tcp") == 0)
         return object_has_only_keys(payload, tcp_keys,
@@ -431,7 +432,7 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
             free(regs);
         }
     }
-    if (rc == count && strcmp(w->protocol, "modbus-tcp") == 0) {
+    if (rc == count) {
         for (int i = 0; i < rc; ++i) {
             int delivered = avic_modbus_telemetry_publish_read(
                 w->telemetry, (uint32_t)unit, (uint32_t)function,
@@ -625,14 +626,12 @@ static int process(worker_t *w, json_t *request) {
             if (valid) {
                 avic_modbus_telemetry_publisher_destroy(w->telemetry);
                 w->telemetry = NULL;
-                if (strcmp(protocol, "modbus-tcp") == 0) {
-                    int publisher_status = avic_modbus_telemetry_publisher_configure(
-                        &w->telemetry, payload, w->worker_id, w->generation);
-                    if (publisher_status < 0) {
-                        response_payload = error_payload("INVALID_DATA_PLANE",
-                            "Modbus Data Plane descriptor or point bindings are invalid");
-                        valid = 0;
-                    }
+                int publisher_status = avic_modbus_telemetry_publisher_configure(
+                    &w->telemetry, payload, w->worker_id, w->generation);
+                if (publisher_status < 0) {
+                    response_payload = error_payload("INVALID_DATA_PLANE",
+                        "Modbus Data Plane descriptor or point bindings are invalid");
+                    valid = 0;
                 }
             }
             if (valid) {

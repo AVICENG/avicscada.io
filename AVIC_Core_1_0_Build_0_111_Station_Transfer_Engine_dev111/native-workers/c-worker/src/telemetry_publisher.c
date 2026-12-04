@@ -44,7 +44,13 @@ static int exact_keys(json_t *o,const char *const *keys,size_t n) {
 }
 int avic_modbus_telemetry_publisher_configure(
  avic_modbus_telemetry_publisher **out,json_t *config,const char *worker_id,uint64_t generation) {
- static const char *const root_keys[]={"protocol","host","port","unit_id","timeout","data_plane","point_bindings"};
+ static const char *const tcp_root_keys[]={
+  "protocol","host","port","unit_id","timeout","data_plane","point_bindings"
+ };
+ static const char *const rtu_root_keys[]={
+  "protocol","serial_port","baud_rate","unit_id","timeout","parity",
+  "data_bits","stop_bits","rts_mode","unit_ids","data_plane","point_bindings"
+ };
  static const char *const dp_keys[]={"endpoint","expected_server_pid","connect_timeout_ms","io_timeout_ms","worker_id","generation","runtime_generation","epoch","session_id",
 #ifdef _WIN32
  "expected_server_sid"
@@ -54,8 +60,16 @@ int avic_modbus_telemetry_publisher_configure(
  };
  if(!out||!json_is_object(config)||!text_ok(worker_id,36)||generation==0)return -1;
  *out=NULL;
+ const char *protocol=json_string_value(json_object_get(config,"protocol"));
+ const char *const *root_keys=NULL;
+ size_t root_key_count=0;
+ if(protocol&&strcmp(protocol,"modbus-tcp")==0){
+  root_keys=tcp_root_keys;root_key_count=sizeof(tcp_root_keys)/sizeof(tcp_root_keys[0]);
+ }else if(protocol&&strcmp(protocol,"modbus-rtu")==0){
+  root_keys=rtu_root_keys;root_key_count=sizeof(rtu_root_keys)/sizeof(rtu_root_keys[0]);
+ }else return -1;
  if(!json_object_get(config,"data_plane")&&!json_object_get(config,"point_bindings"))return 0;
- if(!exact_keys(config,root_keys,sizeof(root_keys)/sizeof(root_keys[0])))return -1;
+ if(!exact_keys(config,root_keys,root_key_count))return -1;
  json_t *dp=json_object_get(config,"data_plane"),*items=json_object_get(config,"point_bindings");
  if(!exact_keys(dp,dp_keys,sizeof(dp_keys)/sizeof(dp_keys[0]))||!json_is_array(items)
     ||json_array_size(items)==0||json_array_size(items)>MAX_BINDINGS)return -1;

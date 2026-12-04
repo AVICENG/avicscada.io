@@ -14,6 +14,14 @@
     "{\"protocol\":\"modbus-tcp\",\"host\":\"127.0.0.1\",\"port\":1502,\"unit_id\":1,\"timeout\":2.0,\"data_plane\":{\"endpoint\":\"/run/avic/station/worker.sock\",\"expected_server_pid\":1,\"connect_timeout_ms\":1000,\"io_timeout_ms\":1000,\"worker_id\":\"12345678-1234-4234-8234-123456789abc\",\"generation\":9,\"runtime_generation\":99,\"epoch\":99,\"session_id\":\"session-99\",\"expected_server_uid\":0,\"expected_server_gid\":0},\"point_bindings\":[{\"unit_id\":1,\"function\":3,\"address\":10,\"point_id\":\"ahu.supply_temp\"}]}"
 #endif
 
+#ifdef _WIN32
+#define VALID_RTU_CONFIG \
+    "{\\\"protocol\\\":\\\"modbus-rtu\\\",\\\"serial_port\\\":\\\"COM10\\\",\\\"baud_rate\\\":9600,\\\"unit_id\\\":7,\\\"unit_ids\\\":[7,8],\\\"timeout\\\":2.0,\\\"parity\\\":\\\"N\\\",\\\"data_bits\\\":8,\\\"stop_bits\\\":1,\\\"rts_mode\\\":\\\"none\\\",\\\"data_plane\\\":{\\\"endpoint\\\":\\\"\\\\\\\\.\\\\pipe\\\\avic-worker-test\\\",\\\"expected_server_pid\\\":1,\\\"connect_timeout_ms\\\":1000,\\\"io_timeout_ms\\\":1000,\\\"worker_id\\\":\\\"12345678-1234-4234-8234-123456789abc\\\",\\\"generation\\\":9,\\\"runtime_generation\\\":99,\\\"epoch\\\":99,\\\"session_id\\\":\\\"session-99\\\",\\\"expected_server_sid\\\":\\\"S-1-5-18\\\"},\\\"point_bindings\\\":[{\\\"unit_id\\\":7,\\\"function\\\":3,\\\"address\\\":0,\\\"point_id\\\":\\\"rtu.supply_temp\\\"}]}"
+#else
+#define VALID_RTU_CONFIG \
+    "{\\\"protocol\\\":\\\"modbus-rtu\\\",\\\"serial_port\\\":\\\"/dev/ttyUSB0\\\",\\\"baud_rate\\\":9600,\\\"unit_id\\\":7,\\\"unit_ids\\\":[7,8],\\\"timeout\\\":2.0,\\\"parity\\\":\\\"N\\\",\\\"data_bits\\\":8,\\\"stop_bits\\\":1,\\\"rts_mode\\\":\\\"none\\\",\\\"data_plane\\\":{\\\"endpoint\\\":\\\"/run/avic/station/worker.sock\\\",\\\"expected_server_pid\\\":1,\\\"connect_timeout_ms\\\":1000,\\\"io_timeout_ms\\\":1000,\\\"worker_id\\\":\\\"12345678-1234-4234-8234-123456789abc\\\",\\\"generation\\\":9,\\\"runtime_generation\\\":99,\\\"epoch\\\":99,\\\"session_id\\\":\\\"session-99\\\",\\\"expected_server_uid\\\":0,\\\"expected_server_gid\\\":0},\\\"point_bindings\\\":[{\\\"unit_id\\\":7,\\\"function\\\":3,\\\"address\\\":0,\\\"point_id\\\":\\\"rtu.supply_temp\\\"}]}"
+#endif
+
 #define WORKER_ID "12345678-1234-4234-8234-123456789abc"
 
 static json_t *load_valid(void)
@@ -43,6 +51,24 @@ static void test_valid_configuration_and_unmapped_point(void)
     assert(value != NULL);
     /* Unmapped reads are intentionally not sent to Runtime. */
     assert(avic_modbus_telemetry_publish_read(publisher, 1, 3, 11, value) == 0);
+    json_decref(value);
+    avic_modbus_telemetry_publisher_destroy(publisher);
+    json_decref(config);
+}
+
+static void test_rtu_configuration_and_unmapped_point(void)
+{
+    json_error_t error;
+    json_t *config = json_loads(VALID_RTU_CONFIG, JSON_REJECT_DUPLICATES, &error);
+    assert(config != NULL);
+    avic_modbus_telemetry_publisher *publisher = NULL;
+    assert(avic_modbus_telemetry_publisher_configure(
+        &publisher, config, WORKER_ID, 9) == 1);
+    assert(publisher != NULL);
+    json_t *value = json_integer(1234);
+    assert(value != NULL);
+    /* The RTU publisher uses the same allowlist/admission contract as TCP. */
+    assert(avic_modbus_telemetry_publish_read(publisher, 8, 3, 0, value) == 0);
     json_decref(value);
     avic_modbus_telemetry_publisher_destroy(publisher);
     json_decref(config);
@@ -141,6 +167,7 @@ static void test_absent_data_plane_is_not_authority(void)
 int main(void)
 {
     test_valid_configuration_and_unmapped_point();
+    test_rtu_configuration_and_unmapped_point();
     test_generation_worker_and_endpoint_validation();
     test_binding_validation();
     test_partial_and_unknown_configuration_fail_closed();
