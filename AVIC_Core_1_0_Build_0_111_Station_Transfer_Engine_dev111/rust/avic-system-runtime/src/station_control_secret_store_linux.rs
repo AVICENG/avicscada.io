@@ -263,4 +263,29 @@ mod tests {
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn provisions_create_only_0600_credential_and_loads_exact_scope() {
+        let dir = root();
+        let store = LinuxStationControlSecretStore::open(&dir, unsafe { libc::geteuid() }).unwrap();
+        store.provision("key", context(), [0xa5; 32], vec![0x5a; 32]).unwrap();
+        let metadata = std::fs::metadata(dir.join("credential-key.json")).unwrap();
+        assert_eq!(metadata.permissions().mode() & 0o7777, 0o600);
+        assert_eq!(metadata.nlink(), 1);
+        assert!(store.provision("key", context(), [0xa5; 32], vec![0x6b; 32]).is_err());
+        let loaded = store.load("key").unwrap();
+        assert_eq!(loaded.expected_context(), &context());
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rejects_invalid_provisioning_material_without_creating_file() {
+        let dir = root();
+        let store = LinuxStationControlSecretStore::open(&dir, unsafe { libc::geteuid() }).unwrap();
+        assert!(store.provision("bad", context(), [0; 32], vec![0x5a; 32]).is_err());
+        assert!(!dir.join("credential-bad.json").exists());
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
