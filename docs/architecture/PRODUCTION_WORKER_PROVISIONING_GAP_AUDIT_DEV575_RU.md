@@ -411,3 +411,9 @@ Linux fault-injection test ранее вручную вызывал `register_en
 **Ограничения:** API доступен только trusted in-process startup/installer composition и пока не подключён к CLI/installer или production Host root. Rotation/revocation остаются отдельной аудируемой операцией. Exact-HEAD Linux/Windows CI ожидается; production credential path NOT ACCEPTED.
 
 **Статус:** IMPLEMENTED / EXACT-HEAD CI PENDING.
+
+## 19. DEV586 — Linux credential hex serialization completion
+
+При повторном просмотре полного файла после DEV585 обнаружено, что новый `provision()` использовал `encode_hex()`, но helper отсутствовал. Это compile blocker, поэтому добавлен lowercase hex encoder с фиксированным алфавитом и тест binary round-trip (включая `00`, `80`, `fe`, `ff`). Исправление включено до объявления DEV585 готовым.
+
+**Статус:** source-level compile blocker исправлен; exact-HEAD Linux/Windows CI должен подтвердить сборку. Production credential provisioning по-прежнему не принят до installer integration, rotation/revocation и live end-to-end.
