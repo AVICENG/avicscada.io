@@ -758,10 +758,7 @@ impl StagedStartDriverInstance {
                 .and_then(Value::as_str)
                 .filter(|endpoint| !endpoint.trim().is_empty())
                 .ok_or("driver_instance_serial_endpoint_missing")?;
-            supervisor.start_deferred_with_serial_endpoint(
-                prepared.spec.clone(),
-                serial_endpoint,
-            )
+            supervisor.start_deferred_with_serial_endpoint(prepared.spec.clone(), serial_endpoint)
         } else {
             supervisor.start_deferred(prepared.spec.clone())
         };

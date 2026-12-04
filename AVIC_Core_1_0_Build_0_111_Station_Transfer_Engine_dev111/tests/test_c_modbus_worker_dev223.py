@@ -612,7 +612,7 @@ def test_compiled_c_worker_rejects_rtu_start_without_supervisor_serial_handle():
         driver_instance_id="driver-c-modbus-rtu-no-lease",
         generation=1, timeout_seconds=5.0,
     )
-    with pytest.raises(NativeWorkerError, match="did not confirm configuration"):
+    with pytest.raises(NativeWorkerError, match="inherited exclusive Supervisor serial handle"):
         worker.start({
             "protocol": "modbus-rtu",
             "serial_port": "/dev/avic-test-serial",
