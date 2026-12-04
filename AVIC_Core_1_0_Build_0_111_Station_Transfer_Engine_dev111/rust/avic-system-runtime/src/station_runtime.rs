@@ -28,6 +28,9 @@ use crate::startup_grace::{
     StartupGraceError,
 };
 use crate::worker_ingress::TrustedWorkerIngressBinding;
+use crate::fbd_runtime::{
+    FbdExecutionEngine, FbdExecutionError, FbdSignal, FbdTickResult, FbdQuality,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -87,6 +90,16 @@ pub enum StartupReadinessError {
     NotConfigured,
     InvalidRuntimeState(StationRuntimeState),
     Policy(StartupGraceError),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StationFbdError {
+    InvalidRuntimeState(StationRuntimeState),
+    EngineNotInstalled,
+    GenerationMismatch { expected: u64, received: u64 },
+    InvalidOutputBinding,
+    Engine(FbdExecutionError),
+    Point(PointPublishError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,6 +206,9 @@ pub struct StationRuntime {
     control_bindings: ControlBindingRegistry,
     /// Per-dependency warm-up policy compiled from the active Artifact manifest.
     startup_readiness: Option<StartupGraceCoordinator>,
+    /// Single-writer FBD scan engine and its canonical Station Point bindings.
+    fbd_engine: Option<FbdExecutionEngine>,
+    fbd_output_bindings: BTreeMap<String, (String, String)>,
     /// Session keys exist only after a completed mutual handshake.
     control_session_keys: BTreeMap<String, SessionKeyMaterial>,
     /// Trusted Artifact capability digest for each pending/active control session.
@@ -226,6 +242,8 @@ impl StationRuntime {
             points: BTreeMap::new(),
             control_bindings: ControlBindingRegistry::new(),
             startup_readiness: None,
+            fbd_engine: None,
+            fbd_output_bindings: BTreeMap::new(),
             control_session_keys: BTreeMap::new(),
             control_capability_digests: BTreeMap::new(),
             control_replay_guards: BTreeMap::new(),
@@ -233,6 +251,133 @@ impl StationRuntime {
             revoked_control_tombstones: BTreeMap::new(),
             revoked_control_order: std::collections::VecDeque::new(),
         })
+    }
+
+
+    /// Install a compiler-produced FBD IR engine before the Station starts.
+    /// The engine is fenced to this exact Station Generation.
+    pub fn install_fbd_engine(
+        &mut self,
+        engine: FbdExecutionEngine,
+    ) -> Result<(), StationFbdError> {
+        if self.state != StationRuntimeState::Prepared {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        if engine.generation() != self.generation {
+            return Err(StationFbdError::GenerationMismatch {
+                expected: self.generation,
+                received: engine.generation(),
+            });
+        }
+        if self.fbd_engine.is_some() {
+            return Err(StationFbdError::InvalidOutputBinding);
+        }
+        self.fbd_engine = Some(engine);
+        Ok(())
+    }
+
+    /// Bind one compiled FBD output to one canonical Station Point before start.
+    pub fn bind_fbd_output(
+        &mut self,
+        point_id: impl Into<String>,
+        block_id: impl Into<String>,
+        port_id: impl Into<String>,
+    ) -> Result<(), StationFbdError> {
+        if self.state != StationRuntimeState::Prepared {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        let point_id = point_id.into();
+        let block_id = block_id.into();
+        let port_id = port_id.into();
+        let engine = self.fbd_engine.as_ref().ok_or(StationFbdError::EngineNotInstalled)?;
+        if point_id.trim().is_empty()
+            || self.points.contains_key(&point_id)
+            || self.fbd_output_bindings.contains_key(&point_id)
+            || self.fbd_output_bindings.values().any(|source| {
+                source.0 == block_id && source.1 == port_id
+            })
+            || !engine.has_output_port(&block_id, &port_id)
+        {
+            return Err(StationFbdError::InvalidOutputBinding);
+        }
+        self.fbd_output_bindings.insert(point_id, (block_id, port_id));
+        Ok(())
+    }
+
+    /// Admit an external FBD input only while this Station Generation is running.
+    pub fn set_fbd_external_input(
+        &mut self,
+        block_id: &str,
+        signal: FbdSignal,
+    ) -> Result<(), StationFbdError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        self.fbd_engine
+            .as_mut()
+            .ok_or(StationFbdError::EngineNotInstalled)?
+            .set_external_input(block_id, signal)
+            .map_err(StationFbdError::Engine)
+    }
+
+    /// Execute exactly one bounded FBD scan and atomically publish all configured
+    /// outputs into the Station's canonical Point store.
+    pub fn tick_fbd(
+        &mut self,
+        now_unix_ns: u64,
+    ) -> Result<FbdTickResult, StationFbdError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        let result = match self
+            .fbd_engine
+            .as_mut()
+            .ok_or(StationFbdError::EngineNotInstalled)?
+            .tick()
+        {
+            Ok(result) => result,
+            Err(error) => {
+                self.state = StationRuntimeState::Faulted;
+                return Err(StationFbdError::Engine(error));
+            }
+        };
+
+        let mut pending = Vec::with_capacity(self.fbd_output_bindings.len());
+        for (point_id, (block_id, port_id)) in &self.fbd_output_bindings {
+            let signal = result
+                .outputs
+                .get(&(block_id.clone(), port_id.clone()))
+                .ok_or(StationFbdError::InvalidOutputBinding)?;
+            let quality = match signal.quality {
+                FbdQuality::Good => PointQuality::Good,
+                FbdQuality::Uncertain => PointQuality::Uncertain,
+                FbdQuality::Bad => PointQuality::Bad,
+                FbdQuality::CommLost => PointQuality::CommLost,
+            };
+            let point = PointValue {
+                value: signal.value.map(Value::Bool).unwrap_or(Value::Null),
+                quality,
+                source_timestamp_ns: signal.source_timestamp_ns,
+                receive_timestamp_ns: now_unix_ns,
+                server_timestamp_ns: now_unix_ns,
+                source_id: format!(
+                    "fbd:{}:{}:{}",
+                    result.artifact_id, block_id, port_id
+                ),
+                generation: result.generation,
+                sequence: result.tick_sequence,
+                status_flags: 0,
+                schema_version: POINT_VALUE_SCHEMA_VERSION,
+            };
+            self.validate_point(point_id, &point)
+                .map_err(StationFbdError::Point)?;
+            pending.push((point_id.clone(), point));
+        }
+
+        for (point_id, point) in pending {
+            self.points.insert(point_id, point);
+        }
+        Ok(result)
     }
 
     pub fn station_id(&self) -> &str {
@@ -308,6 +453,8 @@ impl StationRuntime {
         }
         self.generation = generation;
         self.points.clear();
+        self.fbd_engine = None;
+        self.fbd_output_bindings.clear();
         // A new Artifact Generation must load its own signed dependency policy.
         self.startup_readiness = None;
         self.state = StationRuntimeState::Prepared;
@@ -914,6 +1061,85 @@ mod tests {
             status_flags: 0,
             schema_version: POINT_VALUE_SCHEMA_VERSION,
         }
+    }
+
+
+    #[test]
+    fn fbd_scan_is_owned_by_station_runtime_and_publishes_canonical_points() {
+        use crate::fbd_runtime::{FbdExecutionEngine, FbdSignal};
+        use avic_engineering_core::{
+            compile_graph, standard_logic_block_registry, FbdGraph, GraphBlock, GraphConnection,
+        };
+        use std::time::Duration;
+
+        let registry = standard_logic_block_registry().unwrap();
+        let graph = FbdGraph {
+            blocks: vec![
+                GraphBlock { id: "input".into(), type_id: "avic.io.bool_input".into(), type_version: 1 },
+                GraphBlock { id: "not".into(), type_id: "avic.logic.not".into(), type_version: 1 },
+            ],
+            connections: vec![GraphConnection {
+                id: "wire-1".into(),
+                source_block_id: "input".into(),
+                source_port_id: "OUT".into(),
+                target_block_id: "not".into(),
+                target_port_id: "IN".into(),
+            }],
+        };
+        let ir = compile_graph(&registry, &graph).unwrap();
+        let engine = FbdExecutionEngine::new(
+            &registry, ir, 9, "artifact-9", 100, Duration::from_secs(1),
+        ).unwrap();
+
+        let mut station = StationRuntime::new("station-1", 9).unwrap();
+        station.install_fbd_engine(engine).unwrap();
+        station.bind_fbd_output("FBD/NOT", "not", "OUT").unwrap();
+        station.start().unwrap();
+        station.set_fbd_external_input(
+            "input",
+            FbdSignal::good(true, Some(100), 1, 9, "artifact-9"),
+        ).unwrap();
+        let result = station.tick_fbd(200).unwrap();
+
+        assert_eq!(result.tick_sequence, 1);
+        let point = station.point_snapshot("FBD/NOT").unwrap();
+        assert_eq!(point.value, Value::Bool(false));
+        assert_eq!(point.quality, PointQuality::Good);
+        assert_eq!(point.generation, 9);
+        assert_eq!(point.sequence, 1);
+        assert_eq!(point.source_id, "fbd:artifact-9:not:OUT");
+    }
+
+    #[test]
+    fn fbd_engine_is_generation_fenced_and_cannot_tick_before_station_start() {
+        use crate::fbd_runtime::FbdExecutionEngine;
+        use avic_engineering_core::{standard_logic_block_registry, FbdGraph};
+        use std::time::Duration;
+
+        let registry = standard_logic_block_registry().unwrap();
+        let ir = avic_engineering_core::compile_graph(&registry, &FbdGraph::default());
+        assert!(ir.is_ok());
+        let wrong_generation = FbdExecutionEngine::new(
+            &registry, ir.unwrap(), 10, "artifact-10", 10, Duration::from_secs(1),
+        ).unwrap();
+        let mut station = StationRuntime::new("station-1", 9).unwrap();
+        assert_eq!(
+            station.install_fbd_engine(wrong_generation),
+            Err(StationFbdError::GenerationMismatch { expected: 9, received: 10 })
+        );
+        let engine = FbdExecutionEngine::new(
+            &registry,
+            avic_engineering_core::compile_graph(&registry, &FbdGraph::default()).unwrap(),
+            9,
+            "artifact-9",
+            10,
+            Duration::from_secs(1),
+        ).unwrap();
+        station.install_fbd_engine(engine).unwrap();
+        assert_eq!(
+            station.tick_fbd(100),
+            Err(StationFbdError::InvalidRuntimeState(StationRuntimeState::Prepared))
+        );
     }
 
     #[test]
