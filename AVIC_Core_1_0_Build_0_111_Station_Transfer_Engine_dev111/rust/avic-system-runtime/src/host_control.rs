@@ -4512,8 +4512,15 @@ pub(crate) mod provisioning_fault_injection_tests {
                     .unwrap();
             let clock = adapter.monotonic_clock();
 
+            let runtime_directory = crate::worker_uds::WorkerUdsRuntimeDirectory::open(
+                &endpoint_dir,
+                unsafe { libc::geteuid() },
+            )
+            .unwrap();
             let manager = Arc::new(Mutex::new(
-                crate::worker_uds::WorkerUdsEndpointManager::new(),
+                crate::worker_uds::WorkerUdsEndpointManager::new_with_runtime_directory(
+                    runtime_directory,
+                ),
             ));
 
             let endpoint_base = Arc::new(HostPlatformEndpointAdapter::unix_uds(
