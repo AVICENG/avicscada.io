@@ -118,6 +118,27 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME modbus-telemetry-publisher
     COMMAND avic-modbus-telemetry-publisher-tests)
+
+  add_executable(avic-modbus-serial-rtu-tests
+    tests/test_serial_rtu.c
+    src/serial_rtu.c)
+  target_include_directories(avic-modbus-serial-rtu-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  if(WIN32)
+    if(MSVC)
+      target_compile_options(avic-modbus-serial-rtu-tests PRIVATE /W4 /WX)
+    else()
+      target_compile_options(avic-modbus-serial-rtu-tests PRIVATE
+        -Wall -Wextra -Wpedantic -Werror)
+    endif()
+  else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(avic-modbus-serial-rtu-tests PRIVATE Threads::Threads)
+    target_compile_options(avic-modbus-serial-rtu-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME modbus-serial-rtu-inherited-handle
+    COMMAND avic-modbus-serial-rtu-tests)
 endif()
 
 
