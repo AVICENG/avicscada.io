@@ -741,9 +741,8 @@ mod tests {
         let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let available = unsafe {
-                windows_sys::Win32::System::Pipes::WaitNamedPipeW(wide.as_ptr(), 100)
-            };
+            let available =
+                unsafe { windows_sys::Win32::System::Pipes::WaitNamedPipeW(wide.as_ptr(), 100) };
             if available != 0 {
                 let handle = unsafe {
                     windows_sys::Win32::Storage::FileSystem::CreateFileW(
