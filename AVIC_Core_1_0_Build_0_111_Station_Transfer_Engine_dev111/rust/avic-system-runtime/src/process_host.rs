@@ -911,6 +911,7 @@ pub(crate) fn verify_process_start_token(identity: &ProcessIdentity) -> io::Resu
 /// Read the actual Worker process token SID only after pinning the PID to the
 /// measured creation-time identity. The retained process HANDLE prevents PID
 /// reuse from redirecting the token query to another process.
+#[allow(dead_code)] // Wired by the Host-owned Named Pipe endpoint provisioning path in the next staged-start change.
 pub(crate) fn process_user_sid(identity: &ProcessIdentity) -> io::Result<String> {
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
     use windows_sys::Win32::Security::TOKEN_QUERY;
