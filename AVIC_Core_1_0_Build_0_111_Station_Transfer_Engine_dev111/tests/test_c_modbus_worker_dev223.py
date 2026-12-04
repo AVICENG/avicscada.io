@@ -544,18 +544,24 @@ def test_compiled_c_worker_accepts_modbus_rtu_configuration_and_rejects_read_sco
         import pytest
         pytest.skip("C Worker binary is supplied only by the native C build job")
 
+    import os as os_module
+    import pty
+    import tty
     from pathlib import Path
     from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
 
+    master_fd, slave_fd = pty.openpty()
+    serial_port = os_module.ttyname(slave_fd)
+    tty.setraw(slave_fd)
     worker = NativeDriverWorker(
         [str(Path(worker_path).resolve())],
         installation_id="install-c-modbus-rtu", project_id="project-c-modbus-rtu",
         station_id="station-c-modbus-rtu", driver_instance_id="driver-c-modbus-rtu",
         generation=1, timeout_seconds=5.0,
     )
-    worker.start({
+    _start_native_worker_with_inherited_serial_fd(worker, {
         "protocol": "modbus-rtu",
-        "serial_port": "/dev/avic-test-serial",
+        "serial_port": serial_port,
         "baud_rate": 9600,
         "parity": "E",
         "data_bits": 8,
@@ -563,12 +569,12 @@ def test_compiled_c_worker_accepts_modbus_rtu_configuration_and_rejects_read_sco
         "unit_id": 7,
         "timeout": 1.5,
         "rts_mode": "none",
-    })
+    }, slave_fd)
     try:
         with __import__("pytest").raises(NativeWorkerError, match="serial settings"):
             worker.read({
                 "protocol": "modbus-rtu",
-                "serial_port": "/dev/avic-test-serial",
+                "serial_port": serial_port,
                 "baud_rate": 19200,
                 "parity": "E",
                 "data_bits": 8,
@@ -581,6 +587,8 @@ def test_compiled_c_worker_accepts_modbus_rtu_configuration_and_rejects_read_sco
             })
     finally:
         worker.close()
+        os_module.close(master_fd)
+        os_module.close(slave_fd)
 
 
 def test_compiled_c_worker_rejects_invalid_modbus_rtu_configuration_when_enabled():
@@ -741,10 +749,16 @@ def test_compiled_c_worker_enforces_rtu_unit_id_allowlist_when_enabled():
         import pytest
         pytest.skip("C Worker binary is supplied only by the native C build job")
 
+    import os as os_module
+    import pty
+    import tty
     from pathlib import Path
     import pytest
     from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
 
+    master_fd, slave_fd = pty.openpty()
+    serial_port = os_module.ttyname(slave_fd)
+    tty.setraw(slave_fd)
     worker = NativeDriverWorker(
         [str(Path(worker_path).resolve())],
         installation_id="install-c-modbus-rtu-allowlist",
@@ -753,21 +767,23 @@ def test_compiled_c_worker_enforces_rtu_unit_id_allowlist_when_enabled():
         driver_instance_id="driver-c-modbus-rtu-allowlist",
         generation=1, timeout_seconds=5.0,
     )
-    worker.start({
-        "protocol": "modbus-rtu", "serial_port": "/dev/avic-test-serial",
+    _start_native_worker_with_inherited_serial_fd(worker, {
+        "protocol": "modbus-rtu", "serial_port": serial_port,
         "baud_rate": 9600, "parity": "N", "data_bits": 8, "stop_bits": 1,
         "unit_id": 7, "unit_ids": [7, 8], "timeout": 1.0,
-    })
+    }, slave_fd)
     try:
         with pytest.raises(NativeWorkerError, match="mismatched Modbus read parameters"):
             worker.read({
-                "protocol": "modbus-rtu", "serial_port": "/dev/avic-test-serial",
+                "protocol": "modbus-rtu", "serial_port": serial_port,
                 "baud_rate": 9600, "parity": "N", "data_bits": 8, "stop_bits": 1,
                 "unit_id": 9, "timeout_ms": 1000, "function": 3, "address": 0, "count": 1,
             })
         assert worker.diagnostics()["process_alive"] is True
     finally:
         worker.close()
+        os_module.close(master_fd)
+        os_module.close(slave_fd)
 
 
 def test_compiled_c_worker_reads_two_rtu_unit_ids_on_one_serial_session_when_enabled():
