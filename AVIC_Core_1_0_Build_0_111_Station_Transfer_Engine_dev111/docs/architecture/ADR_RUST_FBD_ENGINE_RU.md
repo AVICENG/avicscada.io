@@ -118,6 +118,10 @@ FBD IR входит в подписанный/доверенный Station Artif
 
 ## 10. Текущая граница готовности
 
-Существующий `station_runtime.rs` уже содержит фундамент canonical Point/Signal state, quality, Generation и runtime ownership, но его собственный модульный комментарий прямо указывает, что FBD execution ещё не реализован. Этот ADR фиксирует целевую архитектуру и план работ; он **не заявляет**, что FBD compiler, IR, scheduler или production block library уже существуют.
+Первый Rust implementation foundation теперь существует: type system / Graph Validator / deterministic IR в Engineering Core; bounded Boolean execution, DELAY state boundary, fixed-period scan scheduler и привязка FBD outputs к canonical Station Points — в Rust Station Runtime.
+
+Эта реализация **не является production accepted**. Ограничения, написанные тесты и оставшиеся gates перечислены в [FBD Runtime implementation status](FBD_RUNTIME_IMPLEMENTATION_STATUS_DEV610_RU.md). В частности, ещё отсутствуют полная numeric/block library, signed Artifact activation integration, authenticated Worker input adapter, полная provenance chain, command integration и Windows/Linux E2E acceptance.
+
+Статусы SPECIFIED, IMPLEMENTED, TESTED и ACCEPTED указываются отдельно. Наличие теста не означает, что он прошёл; наличие библиотеки не означает, что она подключена к production composition root.
 
 Любая реализация должна соответствовать этому ADR и нормативному ADR критического Runtime/Data Plane. При конфликте действует более строгая fail-closed граница.

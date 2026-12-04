@@ -27,6 +27,12 @@
 
 **Статус:** обязательная политика миграции. Запрещено развивать параллельные Python runtime/FBD реализации; удаление legacy кода выполняется после переключения consumers и подтверждения E2E Windows/Linux.
 
+## Rust FBD Runtime implementation status
+
+### [FBD Runtime — статус реализации DEV602–DEV615](../../AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/FBD_RUNTIME_IMPLEMENTATION_STATUS_DEV610_RU.md)
+
+**Статус:** реализован начальный Rust foundation (Boolean execution, DELAY, scheduler и Station Point binding); production acceptance не пройдена. Windows/Linux CI, signed Artifact activation и authenticated Worker ingress остаются обязательными gates.
+
 ## Runtime Worker provisioning gate
 
 ### [Production Worker Provisioning — DEV575 gap audit](PRODUCTION_WORKER_PROVISIONING_GAP_AUDIT_DEV575_RU.md)
