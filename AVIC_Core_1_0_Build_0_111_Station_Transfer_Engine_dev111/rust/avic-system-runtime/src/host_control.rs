@@ -171,10 +171,32 @@ fn attest_ready_session_checked(
     process_identity
         .validate()
         .map_err(|_| "handshake_process_identity_invalid")?;
+    verify_measured_worker_executable(
+        &prepared.spec.expected_executable_sha256,
+        process_identity,
+    )?;
     let attestation =
         authority.attest_ready_session(scope, prepared, runtime_epoch, process_identity)?;
     attestation.validate_against(scope, prepared, runtime_epoch)?;
     Ok(attestation)
+}
+
+/// Bind the admission-approved executable digest to the digest measured from
+/// the live OS process handle. Registry metadata alone is not proof that the
+/// image which actually reached READY is the approved binary.
+fn verify_measured_worker_executable(
+    expected_sha256: &str,
+    process_identity: &ProcessIdentity,
+) -> Result<(), &'static str> {
+    if expected_sha256.len() != 64
+        || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !process_identity
+            .executable_sha256
+            .eq_ignore_ascii_case(expected_sha256)
+    {
+        return Err("handshake_worker_executable_digest_mismatch");
+    }
+    Ok(())
 }
 
 /// A lease owns a bound platform endpoint. Explicit cleanup reports failure;
@@ -4919,5 +4941,40 @@ pub(crate) mod provisioning_fault_injection_tests {
             service.shutdown().unwrap();
             crate::host_generation_ledger::remove_test_ledger(&ledger_path);
         }
+    }
+}
+
+
+#[cfg(test)]
+mod measured_worker_binary_identity_tests {
+    use super::*;
+
+    fn identity(digest: &str) -> ProcessIdentity {
+        ProcessIdentity {
+            pid: 4242,
+            start_token: 987654,
+            executable_sha256: digest.to_owned(),
+        }
+    }
+
+    #[test]
+    fn measured_process_image_must_match_registry_and_signed_admission_digest() {
+        let expected = "ab".repeat(32);
+        assert_eq!(
+            verify_measured_worker_executable(&expected, &identity(&"AB".repeat(32))),
+            Ok(())
+        );
+        assert_eq!(
+            verify_measured_worker_executable(&expected, &identity(&"cd".repeat(32))),
+            Err("handshake_worker_executable_digest_mismatch")
+        );
+    }
+
+    #[test]
+    fn malformed_expected_executable_digest_fails_closed() {
+        assert_eq!(
+            verify_measured_worker_executable("not-a-digest", &identity(&"ab".repeat(32))),
+            Err("handshake_worker_executable_digest_mismatch")
+        );
     }
 }
