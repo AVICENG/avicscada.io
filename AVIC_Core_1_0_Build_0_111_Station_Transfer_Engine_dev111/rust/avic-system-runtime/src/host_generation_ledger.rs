@@ -657,7 +657,8 @@ pub(crate) fn test_ledger_path(label: &str) -> PathBuf {
     };
     #[cfg(windows)]
     let builder = fs::DirBuilder::new();
-    builder.create(&directory)
+    builder
+        .create(&directory)
         .expect("create private Host ledger test directory");
     directory.join(format!("{safe_label}.jsonl"))
 }
