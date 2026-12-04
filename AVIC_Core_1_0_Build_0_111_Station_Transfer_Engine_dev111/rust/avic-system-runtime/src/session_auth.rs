@@ -18,7 +18,7 @@ const DOMAIN_RUNTIME_PROOF: &[u8] = b"AVIC/CONTROL-SESSION/V1/PROOF/RUNTIME";
 const DOMAIN_FRAME_MAC: &[u8] = b"AVIC/CONTROL-SESSION/V1/FRAME-MAC";
 pub const MAX_AUTHENTICATED_FRAME_BYTES: usize = 1024 * 1024;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SessionContext {
     pub station_id: String,
     pub worker_id: String,

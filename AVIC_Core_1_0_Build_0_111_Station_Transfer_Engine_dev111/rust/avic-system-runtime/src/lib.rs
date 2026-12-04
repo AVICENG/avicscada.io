@@ -42,6 +42,8 @@ pub mod station_control_handshake;
 pub mod station_control_named_pipe;
 pub mod station_control_service;
 #[cfg(target_os = "linux")]
+pub mod station_control_secret_store_linux;
+#[cfg(target_os = "linux")]
 pub mod station_control_uds;
 pub mod station_ingress;
 pub mod station_runtime;
