@@ -691,7 +691,6 @@ impl WorkerNamedPipeEndpointManager {
     /// Install only the immutable OS endpoint configuration. The Worker lane
     /// must already have been admitted by the Station Runtime owner. This
     /// crate-private Host path never creates an ingress lane or grants authority.
-    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn register_endpoint_config(
         &mut self,
         worker_id: &str,
@@ -743,7 +742,6 @@ impl WorkerNamedPipeEndpointManager {
 
     /// Release only the immutable OS endpoint configuration. Preserve arm-state
     /// fencing so a later registration cannot reset the last accepted epoch.
-    #[cfg_attr(windows, allow(dead_code))] // Consumed by the Host-owned staged-start rollback path.
     pub(crate) fn unregister_endpoint_config(&mut self, worker_id: &str) -> io::Result<()> {
         if !is_valid_worker_id(worker_id) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Worker ID"));
