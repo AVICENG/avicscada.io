@@ -1115,9 +1115,13 @@ fn validate_point_id(point_id: &str) -> Result<(), ArtifactResolveError> {
     Ok(())
 }
 
+type ModbusBindingKey = (u64, u64, u64);
+type BacnetBindingKey = (u64, u64, u64, u64);
+type ParsedBinding<K> = (String, Value, K);
+
 fn parse_modbus_binding(
     value: &Value,
-) -> Result<(String, Value, (u64, u64, u64)), ArtifactResolveError> {
+) -> Result<ParsedBinding<ModbusBindingKey>, ArtifactResolveError> {
     let object =
         object_with_exact_keys(value, &["unit_id", "function", "address", "point_id"], &[])?;
     let unit_id = required_u64(object, "unit_id")?;
@@ -1145,7 +1149,7 @@ fn parse_modbus_binding(
 
 fn parse_bacnet_binding(
     value: &Value,
-) -> Result<(String, Value, (u64, u64, u64, u64)), ArtifactResolveError> {
+) -> Result<ParsedBinding<BacnetBindingKey>, ArtifactResolveError> {
     let object = object_with_exact_keys(
         value,
         &["object_type", "object_instance", "property_id", "point_id"],
@@ -1569,12 +1573,12 @@ fn decode_fixed_hex<const N: usize>(input: &str) -> Result<[u8; N], ArtifactReso
         return Err(ArtifactResolveError::InvalidSignatureEnvelope);
     }
     let mut output = [0u8; N];
-    for index in 0..N {
+    for (index, byte) in output.iter_mut().enumerate() {
         let high = hex_nibble(input.as_bytes()[index * 2])
             .ok_or(ArtifactResolveError::InvalidSignatureEnvelope)?;
         let low = hex_nibble(input.as_bytes()[index * 2 + 1])
             .ok_or(ArtifactResolveError::InvalidSignatureEnvelope)?;
-        output[index] = (high << 4) | low;
+        *byte = (high << 4) | low;
     }
     Ok(output)
 }
@@ -1595,6 +1599,7 @@ fn constant_time_eq_32(left: &[u8; 32], right: &[u8; 32]) -> bool {
 
 /// Crypto boundary for exact manifest bytes. The public key must be read only
 /// from the service-owned trust store by the forthcoming secure file reader.
+#[allow(clippy::too_many_arguments)] // Explicitly separates signed bytes from trust and artifact identity context.
 pub fn authenticate_and_parse_station_manifest_v1(
     raw_manifest_bytes: &[u8],
     raw_signature_envelope: &[u8],

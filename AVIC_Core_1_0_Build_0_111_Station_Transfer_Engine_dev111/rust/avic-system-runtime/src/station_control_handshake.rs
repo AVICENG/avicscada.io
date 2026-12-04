@@ -239,10 +239,7 @@ pub fn serve_authenticated_control_stream_until<S: Read + Write>(
 
     let (confirm, session_key) = {
         let mut guard = replay_guard.lock().map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::Other,
-                "Station Runtime replay guard is poisoned",
-            )
+            io::Error::other("Station Runtime replay guard is poisoned")
         })?;
         runtime_handshake
             .accept_finish(finish, &mut guard)
@@ -406,7 +403,7 @@ mod supervisor_client_tests {
             let finish = HandshakeFinish::decode(&finish_frame)
                 .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Finish"))?;
             let mut replay = SessionReplayGuard::new(16)
-                .map_err(|_| io::Error::new(io::ErrorKind::Other, "replay guard"))?;
+                .map_err(|_| io::Error::other("replay guard"))?;
             let (confirm, _runtime_key) = runtime
                 .accept_finish(finish, &mut replay)
                 .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Finish rejected"))?;
