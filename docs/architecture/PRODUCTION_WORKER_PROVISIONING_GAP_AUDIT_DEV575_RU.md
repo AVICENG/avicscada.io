@@ -1,0 +1,160 @@
+# DEV575 — Production Worker Provisioning: gap audit and closure plan
+
+**Дата:** 2026-12-04  
+**Статус:** обязательный implementation gate; production provisioning NOT ACCEPTED  
+**Проверенная база:** PR #150, commit `b952270951c440638d3a3076cbc771d40e3f3e20`  
+**Область:** Rust Runtime Host, Rust Station Runtime, C Workers, Station Artifact, Data Plane, Windows/Linux
+
+## 1. Итог аудита
+
+Базовые механизмы уже существуют в Rust: staged DriverInstance transaction, trusted manifest resolver, admission gate, mutual session handshake contracts, Station Runtime owner queue, per-Worker bounded ingress, UDS/Named Pipe Worker Data Plane endpoint managers, generation ledger, rollback/fencing и lifecycle owner thread.
+
+Однако это пока **не замкнутая production-композиция**.
+
+Проверенный executable:
+`AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/bin/avic-runtime-host.rs`
+
+Фактическое поведение:
+- вызывает `HostControlRuntime::start_production(...)`;
+- не создаёт `HostControlProvisioningDeps`;
+- выводит `driver_instance_provisioning=disabled`;
+- предоставляет Host Control transport, но не запускает полноценный production DriverInstance provisioning/start.
+
+Библиотека содержит `HostControlRuntime::start_production_with_provisioning(...)`, но само наличие API не означает, что оно подключено к реальным trust, session, Runtime и endpoint services.
+
+## 2. Что уже реализовано (не переоценивать)
+
+| Подсистема | Реализация в исходниках | Production acceptance |
+|---|---|---|
+| Rust Supervisor owner thread и bounded Host Control queue | Есть | CI проходит; production provisioning отдельно |
+| Staged DriverInstance transaction и compensation | Есть | Нужен положительный E2E |
+| Signed Station Artifact resolver | Есть; Unix descriptor-relative path | Windows resolver остаётся fail-closed |
+| Driver admission contract | Есть; десять evidence gates | Нет подтверждённой production authority |
+| Session handshake protocol и validation | Есть | Нет подтверждённой production Host authority и credential provider |
+| Station Runtime control owner/client | Есть как библиотечный сервис | Не подтверждён единый production process composition с Host |
+| Worker UDS / Named Pipe endpoint adapters | Есть платформенные основы | Нет подтверждённого сквозного production wiring |
+| C Worker Data Plane ingress | Есть bounded lanes, session/generation/sequence checks | Нужен положительный real-worker telemetry E2E |
+| SecretStore | Есть в Python migration code | Не является Rust production credential provider |
+
+## 3. Блокирующие пробелы
+
+### G1. Production Station Runtime process/composition root
+Нужен Rust-owned процесс или однозначно определённая композиция Station Runtime, которая:
+- создаёт единственный `StationRuntime` и `WorkerIngressHub` owner;
+- запускает bounded `StationRuntimeControlService`;
+- поднимает платформенный Station Control endpoint;
+- предоставляет Host только `StationRuntimeControlClient` adapter;
+- держит один monotonic clock для leases, freshness и endpoint admission;
+- корректно останавливает endpoint threads и owner queue;
+- не передаёт hot telemetry через Supervisor.
+
+Host и Station Runtime могут быть отдельными процессами или явно утверждёнными ролями одного процесса, но границы владения, OS identities и endpoint transport должны быть реальными и проверяемыми. Не допускается скрытый in-process test adapter в production.
+
+### G2. Trusted credential provider и SessionHandshakeAuthority
+Реализовать Rust provider, который:
+- получает секреты из service-owned SecretStore / защищённого OS secret handoff;
+- разрешает только заранее provisioned key IDs;
+- проверяет полный tuple Station/Worker/DriverInstance/Artifact/Generation/Epoch/Session/control revision;
+- привязывает credentials к фактическому OS process identity и защищённому каналу;
+- не читает ключи из argv, environment, обычного JSON/config или пользовательского Host Control запроса;
+- zeroize-ит секретный материал и исключает его из логов/диагностики.
+
+Нужны реальные взаимные Hello/Challenge/Finish/Confirm тесты между двумя production endpoint implementations на Linux и Windows. Test-only credentials не могут использоваться для запуска production binary.
+
+### G3. Production DriverAdmissionAuthority
+Реализовать authority, который получает evidence только из доверенных источников:
+- подписанный/доверенный Worker Registry и точная binary identity/hash;
+- protocol profile и capabilities конкретного Worker;
+- OS authenticated endpoint и containment policy;
+- lifecycle exclusivity, restart/fencing, sequence/generation, quality mapping;
+- результаты обязательных platform/protocol acceptance workflows для конкретного release.
+
+Не добавлять public constructor, который позволяет вызывающему коду выставить все десять evidence flags в true. Отсутствие любого обязательного evidence должно запрещать admission.
+
+### G4. Production TrustedManifestResolver и Windows artifact trust
+- Unix resolver сохраняет descriptor-relative no-follow bounded reads.
+- Windows resolver должен получить эквивалентную HANDLE-relative проверку, DACL/owner validation, запрет reparse traversal и TOCTOU, bounded reads, digest/signature/key trust validation.
+- Trust root и trusted key IDs задаются защищённой конфигурацией службы, не IPC.
+- Подмена manifest, generation, protocol, scope или point bindings должна приводить к отказу до создания Worker или Runtime lane.
+
+### G5. Реальные UDS / Named Pipe Data Plane endpoint managers
+Подключить lifecycle managers к production Host owner:
+- endpoint создаётся только после активной Runtime binding;
+- проверяются OS PID/UID/GID либо PID/SID, Worker ID, Artifact Generation, Runtime Epoch, Session ID и lease;
+- endpoint закрывается до stop/restart;
+- binding отзывается до остановки процесса;
+- lease сохраняется до подтверждённого cleanup и process reap;
+- stale session, повтор epoch, неверный peer и просроченный lease отклоняются;
+- Manager commit — только после успешной durable attach и без скрытого fallible I/O.
+
+### G6. Runtime Host executable и безопасная конфигурация
+Заменять `start_production` на provisioning composition только после реализации G1–G5. Startup должен fail closed, если отсутствует хотя бы один dependency. Не добавлять флаг, который включает provisioning с тестовыми/default credentials. Сообщение о readiness должно подтверждать фактическую готовность Runtime, authorities и endpoint managers, а не только Host Control listener.
+
+## 4. Правильный порядок внедрения
+
+1. **Runtime composition:** сначала Station Runtime owner + platform Station Control server + общие clock/identity/shutdown contracts.
+2. **Credential/session:** Rust SecretStore provider, credential rotation/revocation, mutual handshake, replay protection.
+3. **Manifest trust:** Linux acceptance сохранить; Windows HANDLE-based resolver реализовать до включения Windows production provisioning.
+4. **Admission:** release-evidence-backed DriverAdmissionAuthority; запрет тестовых evidence в production.
+5. **Endpoint managers:** production UDS и Named Pipe managers с явным lease ownership и revoke/disarm/rearm.
+6. **Host composition:** собрать HostControlProvisioningDeps только внутри service startup, затем подключить `start_production_with_provisioning`.
+7. **Positive E2E:** BACnet/IP и Modbus TCP; далее Modbus RTU; проверить point publication в Station Runtime, затем command path отдельно.
+8. **Fault/recovery:** injection на каждом шаге stage/prepare/READY/handshake/binding/endpoint/commit/stop/reap; подтвердить rollback или durable quarantine.
+9. **Platform acceptance:** одинаковые positive/negative suites на Windows и Linux; затем hardware acceptance и soak.
+
+## 5. Обязательные E2E критерии
+
+Для каждого протокола и каждой платформы тест должен запускать настоящий собранный C Worker под Rust Supervisor, а не имитировать ответы Supervisor внутренними тестовыми вызовами.
+
+Положительный путь:
+1. Проверить подписанный Station Artifact и Worker manifest.
+2. Проверить Worker Registry, executable hash, scope и admission evidence.
+3. Stage DriverInstance с Artifact ID/Generation.
+4. Rust Supervisor запускает Worker в deferred mode.
+5. Worker READY привязывается к фактическому OS ProcessIdentity.
+6. Supervisor и Station Runtime завершают взаимную аутентификацию.
+7. Station Runtime регистрирует lane, подготавливает и активирует binding.
+8. Host создаёт endpoint с kernel-authenticated peer policy и lease.
+9. Worker получает CONFIGURE/START и подтверждает RUNNING.
+10. Реальная протокольная телеметрия проходит Worker → Data Plane → Station Runtime → canonical Point/Signal Runtime.
+11. Проверяются quality, source, timestamp, sequence, Artifact Generation и freshness.
+12. Остановка: revoke binding → disarm endpoint → STOP → OS process tree reap → confirm reaped → release lease.
+
+Отдельный command E2E:
+- разрешённая команда проходит Rust Command Gateway / OWN / LEASE / ARB / VALID;
+- Worker отправляет протокольную команду;
+- ACK/NACK фиксируется отдельно от физического readback;
+- readback возвращается через telemetry Data Plane;
+- expired lease, wrong owner, stale epoch/generation, interlock и unauthorized principal отклоняются.
+
+Fault injection обязателен на каждом переходе. Неопределённый результат cleanup/reap означает durable quarantine, а не автоматическое объявление STOPPED.
+
+## 6. CI и фактический статус на проверенной базе
+
+На commit `b952270951c440638d3a3076cbc771d40e3f3e20`:
+- Rust Supervisor CI: Linux PASS; Windows formatting, tests и Clippy PASS.
+- Architecture Gate: PASS.
+- Worker Data Plane SDK CI: PASS.
+- Modbus C Workers: Linux CTest PASS; Windows build и CTest PASS; последующие Rust provisioning rollback / fail-closed checks требуют отдельного завершённого статуса.
+- BACnet/IP: Linux build, codec tests и fail-closed IPC negative acceptance PASS; Rust Supervisor integration/simulator acceptance ещё выполнялись; Windows build/integration ещё выполнялись.
+- AVIC Core CI был pending на момент снимка.
+
+Это CI evidence, не production acceptance. Статусы нужно обновлять по exact PR head и не переносить PASS с предыдущего commit.
+
+## 7. Запреты
+
+- Не включать production provisioning с mock/test authorities, статическими тестовыми секретами или фиктивным CI evidence.
+- Не ослаблять fail-closed admission, process identity, generation/epoch fencing, lease validation или endpoint revocation.
+- Не запускать протокольный I/O из Python и не делать Supervisor telemetry proxy.
+- Не принимать Worker как RUNNING только по READY; необходимы CONFIGURE/START и подтверждённый RUNNING.
+- Не считать CMake build/CTest/codec tests эквивалентом Station Runtime E2E.
+- Не объявлять промышленную готовность до Windows + Linux positive/negative E2E, fault injection, hardware acceptance и soak.
+
+## 8. Статус
+
+- **SPECIFIED:** архитектура lifecycle, trust, handshake, Data Plane и staged rollback.
+- **IMPLEMENTED:** существенные библиотечные механизмы и CI fixtures.
+- **TESTED:** отдельные Linux/Windows CI компоненты; полный production positive E2E не закрыт.
+- **ACCEPTED:** **NO** — G1–G6 и обязательные E2E criteria остаются блокирующими.
+
+Этот документ является обязательным gate для включения DriverInstance provisioning в production Runtime Host.

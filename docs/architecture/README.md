@@ -20,6 +20,12 @@
 - Сетевой AI по умолчанию работает в режиме чтения и рекомендаций. Изменения требуют авторизованного подтверждения, плана проверки, оценки воздействия и восстановления/отката. Неизвестные данные не угадываются; выводы связываются с доказательствами. Секреты не передаются модели в открытом виде.
 - Контроллеры должны работать автономно без Python, Workbench, AI и облачного соединения.
 
+## Runtime Worker provisioning gate
+
+### [Production Worker Provisioning — DEV575 gap audit](PRODUCTION_WORKER_PROVISIONING_GAP_AUDIT_DEV575_RU.md)
+
+**Статус:** обязательный блокирующий implementation gate; production provisioning не принят. Документ фиксирует отсутствующую production-композицию Host ↔ Station Runtime, credential/session authority, admission, manifest trust, UDS/Named Pipe endpoint managers и положительные E2E критерии Windows/Linux.
+
 ## Правило сохранения архитектуры
 
 Новые функции, PR, изменения контрактов и тесты, затрагивающие Engineering Core, FBD, точки, протоколы, сеть, AI, Station Artifact, Runtime или deployment, обязаны ссылаться на применимые ADR и проходить архитектурную проверку. Статусы SPECIFIED, IMPLEMENTED, TESTED и ACCEPTED указываются отдельно. Наличие ADR фиксирует требование, но не означает, что функция уже реализована или принята по E2E.
