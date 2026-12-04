@@ -591,6 +591,40 @@ def test_compiled_c_worker_accepts_modbus_rtu_configuration_and_rejects_read_sco
         os_module.close(slave_fd)
 
 
+def test_compiled_c_worker_rejects_rtu_start_without_supervisor_serial_handle():
+    worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
+    if not worker_path:
+        import pytest
+        pytest.skip("C Worker binary is supplied only by the native C build job")
+
+    from pathlib import Path
+    import pytest
+    from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
+
+    worker = NativeDriverWorker(
+        [str(Path(worker_path).resolve())],
+        installation_id="install-c-modbus-rtu-no-lease",
+        project_id="project-c-modbus-rtu-no-lease",
+        station_id="station-c-modbus-rtu-no-lease",
+        driver_instance_id="driver-c-modbus-rtu-no-lease",
+        generation=1, timeout_seconds=5.0,
+    )
+    with pytest.raises(NativeWorkerError, match="did not confirm configuration"):
+        worker.start({
+            "protocol": "modbus-rtu",
+            "serial_port": "/dev/avic-test-serial",
+            "baud_rate": 9600,
+            "parity": "N",
+            "data_bits": 8,
+            "stop_bits": 1,
+            "unit_id": 7,
+            "timeout": 1.5,
+            **_test_runtime_data_plane(worker, [
+                {"unit_id": 7, "function": 3, "address": 1, "point_id": "test.rtu.unmapped"},
+            ]),
+        })
+
+
 def test_compiled_c_worker_rejects_invalid_modbus_rtu_configuration_when_enabled():
     worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
     if not worker_path:
