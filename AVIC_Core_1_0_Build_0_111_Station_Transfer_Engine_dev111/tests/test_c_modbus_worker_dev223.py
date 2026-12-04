@@ -13,6 +13,32 @@ from avic_core.drivers import manager as manager_module
 from avic_core.drivers.manager import DriverInstance
 
 
+def _test_runtime_data_plane(worker, point_bindings):
+    descriptor = {
+        "expected_server_pid": os.getpid(),
+        "connect_timeout_ms": 100,
+        "io_timeout_ms": 100,
+        "worker_id": worker.worker_id,
+        "generation": worker.generation,
+        "runtime_generation": 1,
+        "epoch": 1,
+        "session_id": f"test-session-{worker.worker_id}",
+    }
+    if os.name == "nt":
+        descriptor.update({
+            "endpoint": rf"\\.\pipe\avic-test-unused-{worker.worker_id}",
+            "expected_server_sid": "S-1-5-18",
+        })
+    else:
+        descriptor.update({
+            "endpoint": f"/tmp/avic-test-unused-{worker.worker_id}.sock",
+            "expected_server_uid": os.geteuid(),
+            "expected_server_gid": os.getegid(),
+        })
+    return {"data_plane": descriptor, "point_bindings": point_bindings}
+
+
+
 def test_driver_manager_selects_c_libmodbus_worker_for_modbus(tmp_path, monkeypatch):
     executable = tmp_path / ("avic-modbus-c-worker.exe" if os.name == "nt" else "avic-modbus-c-worker")
     executable.write_bytes(b"test placeholder")
@@ -655,6 +681,9 @@ def test_compiled_c_worker_modbus_rtu_read_roundtrip_over_linux_pty_when_enabled
             "protocol": "modbus-rtu", "serial_port": serial_port,
             "baud_rate": 9600, "parity": "N", "data_bits": 8,
             "stop_bits": 1, "unit_id": 7, "timeout": 1.5,
+            **_test_runtime_data_plane(worker, [
+                {"unit_id": 7, "function": 3, "address": 1, "point_id": "test.rtu.unmapped"},
+            ]),
         })
         read_error = None
         response = None
@@ -787,6 +816,10 @@ def test_compiled_c_worker_reads_two_rtu_unit_ids_on_one_serial_session_when_ena
             "protocol": "modbus-rtu", "serial_port": serial_port,
             "baud_rate": 9600, "parity": "N", "data_bits": 8, "stop_bits": 1,
             "unit_id": 7, "unit_ids": [7, 8], "timeout": 1.5,
+            **_test_runtime_data_plane(worker, [
+                {"unit_id": 7, "function": 3, "address": 1, "point_id": "test.rtu7.unmapped"},
+                {"unit_id": 8, "function": 3, "address": 1, "point_id": "test.rtu8.unmapped"},
+            ]),
         })
         def read(unit_id):
             return worker.read({

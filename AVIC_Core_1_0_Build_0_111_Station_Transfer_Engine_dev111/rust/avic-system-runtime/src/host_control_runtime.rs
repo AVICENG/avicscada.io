@@ -547,7 +547,9 @@ fn run_dispatcher_with_watchdog<F>(
                                             );
                                             let _ = response.send(Ok(bytes));
                                         }
-                                        std::collections::btree_map::Entry::Vacant(pending_entry) => {
+                                        std::collections::btree_map::Entry::Vacant(
+                                            pending_entry,
+                                        ) => {
                                             match (
                                                 provisioning_deps.as_ref(),
                                                 generation_ledger.as_mut(),
@@ -566,7 +568,8 @@ fn run_dispatcher_with_watchdog<F>(
                                                         ledger,
                                                     ) {
                                                         Ok(transaction) => {
-                                                            pending_entry.insert((transaction, response));
+                                                            pending_entry
+                                                                .insert((transaction, response));
                                                         }
                                                         Err(code) => {
                                                             let bytes =

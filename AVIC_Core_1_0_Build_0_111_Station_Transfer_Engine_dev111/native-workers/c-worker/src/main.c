@@ -437,7 +437,7 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
             w->telemetry, (uint32_t)unit, (uint32_t)function,
             (uint32_t)address, values);
         /* One Modbus read becomes one atomic Runtime telemetry batch. */
-        if (delivered < 0) {
+        if (delivered < 0 || delivered == 2) {
             close_modbus(w);
             json_decref(values);
             *kind = "read_error";

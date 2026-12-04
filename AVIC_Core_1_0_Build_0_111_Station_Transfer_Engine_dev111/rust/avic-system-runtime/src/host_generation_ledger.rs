@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const MAX_LEDGER_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_RECORD_BYTES: usize = 64 * 1024;
