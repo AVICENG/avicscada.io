@@ -433,18 +433,16 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
         }
     }
     if (rc == count) {
-        for (int i = 0; i < rc; ++i) {
-            int delivered = avic_modbus_telemetry_publish_read(
-                w->telemetry, (uint32_t)unit, (uint32_t)function,
-                (uint32_t)(address + i), json_array_get(values, (size_t)i));
-            /* No Data Plane is permitted only for isolated compatibility/test runs; production Host admission requires it. */
-            if (delivered < 0) {
-                close_modbus(w);
-                json_decref(values);
-                *kind = "read_error";
-                return error_payload("TELEMETRY_PUBLISH_FAILED",
-                    "Runtime rejected or did not admit the approved Modbus point");
-            }
+        int delivered = avic_modbus_telemetry_publish_batch(
+            w->telemetry, (uint32_t)unit, (uint32_t)function,
+            (uint32_t)address, values);
+        /* One Modbus read becomes one atomic Runtime telemetry batch. */
+        if (delivered < 0) {
+            close_modbus(w);
+            json_decref(values);
+            *kind = "read_error";
+            return error_payload("TELEMETRY_PUBLISH_FAILED",
+                "Runtime rejected or did not admit the approved Modbus batch");
         }
     }
     if (rc != count) {
