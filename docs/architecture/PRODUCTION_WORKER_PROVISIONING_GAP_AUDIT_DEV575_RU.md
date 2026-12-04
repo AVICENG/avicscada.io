@@ -286,3 +286,32 @@ Linux fault-injection test ранее вручную вызывал `register_en
 - G7 production acceptance в составе реального production Host composition: **NOT ACCEPTED**, пока G1–G6 не закрыты.
 
 **Следующий блокирующий приоритет не G7, а G1–G3:** production Station Runtime composition root, Rust credential provider/SessionHandshakeAuthority и release-evidence-backed DriverAdmissionAuthority. Нельзя включать `start_production_with_provisioning` с test/mock authorities.
+
+
+## 12. DEV579 — Signed Driver Admission Authority
+
+В Rust System Runtime добавлен SignedDriverAdmissionAuthority.
+
+### Контракт подписанного release evidence catalog
+- Ed25519 подпись проверяется относительно service-pinned key_id и public key, переданных доверенным startup composition.
+- Payload — строгая типизированная JSON-схема v1; неизвестные и повторяющиеся поля отклоняются.
+- Каталог ограничен 1 MiB и 256 Worker entries; проверяются release ID, issued/expiry timestamps, source commit и CI run ID.
+- Каждая запись привязана к точным Worker ID, profile ID, protocol и executable SHA-256.
+- Все 10 admission evidence claims должны быть true; иначе authority не создаёт approval.
+- Approval повторно проверяет expiry и scope. Worker другого профиля, протокола или бинарного хеша не получает admission.
+- Каталог подписывает release publisher; ci_run_id и source_commit входят в подписанный payload. Неподписанный JSON/флаг CI не является доказательством.
+
+### Тесты, добавленные к authority
+- valid signature + exact Worker/profile/protocol/binary match;
+- Worker ID, protocol и executable digest mismatch;
+- payload tampering;
+- signed but incomplete evidence;
+- untrusted signing key ID.
+
+### Статус DEV579
+- SPECIFIED: signed catalog contract.
+- IMPLEMENTED: Ed25519 verification, strict schema, expiry, scope-bound admission, fail-closed checks.
+- TESTED: новые тесты добавлены, но exact-HEAD Windows/Linux CI ещё queued; PASS не заявляется.
+- ACCEPTED: NO — authority пока не подключена к production Host root. Нужны service-owned catalog loading с платформенной защитой, production SecretStore/credential provider, live process identity binding и positive Worker → Station Runtime E2E.
+
+Важно: конструктор authority принимает bytes и pinned key от доверенного startup caller. Он намеренно не открывает произвольный путь и не принимает ключ из Host Control IPC. До появления защищённого Windows/Linux catalog loader нельзя включать его в production composition.
