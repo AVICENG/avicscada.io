@@ -173,9 +173,10 @@ int avic_modbus_telemetry_publish_batch(
   if(json_object_set_new(item,"sequence",json_integer((json_int_t)sequence))!=0)
    goto fail;
  }
- if(json_object_set_new(batch,"schema_version",json_integer(1))!=0
-    ||json_object_set_new(batch,"items",items)!=0) goto fail;
- items=NULL;
+ if(json_object_set_new(batch,"schema_version",json_integer(1))!=0) goto fail;
+ int items_status=json_object_set_new(batch,"items",items);
+ items=NULL; /* json_object_set_new consumes the reference on success or failure. */
+ if(items_status!=0) goto fail;
  char *payload=json_dumps(batch,JSON_COMPACT|JSON_ENSURE_ASCII);
  if(!payload) goto fail;
  size_t payload_length=strlen(payload);

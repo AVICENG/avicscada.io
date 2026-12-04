@@ -84,7 +84,7 @@ static void test_batch_skips_unmapped_registers_without_splitting_delivery(void)
     assert(values != NULL);
     assert(json_array_append_new(values, json_integer(100)) == 0);
     assert(json_array_append_new(values, json_integer(200)) == 0);
-    /* Address 10 is mapped; address 11 is intentionally not. */
+    /* Addresses 11 and 12 are unmapped; the publisher emits no frame. */
     assert(avic_modbus_telemetry_publish_batch(publisher, 1, 3, 11, values) == 0);
     json_decref(values);
     avic_modbus_telemetry_publisher_destroy(publisher);
