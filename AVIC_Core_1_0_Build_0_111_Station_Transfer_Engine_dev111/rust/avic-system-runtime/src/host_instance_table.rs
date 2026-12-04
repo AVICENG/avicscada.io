@@ -609,6 +609,7 @@ impl HostInstanceTable {
 
     /// Attach provisioning and bind it to the exact trusted Station Artifact digest.
     /// The digest is retained so retries cannot silently replace the manifest.
+    #[allow(clippy::too_many_arguments)] // Explicit Station identity and manifest digest are the provisioning key.
     pub fn attach_data_plane_provisioning_for_manifest(
         &mut self,
         installation_id: &str,

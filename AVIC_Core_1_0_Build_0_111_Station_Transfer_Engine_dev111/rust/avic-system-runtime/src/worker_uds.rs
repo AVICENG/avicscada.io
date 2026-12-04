@@ -684,6 +684,7 @@ impl WorkerUdsEndpointManager {
     /// itself must already have been admitted by the Station Runtime owner.
     /// This crate-private path is used by Host provisioning after owner-side
     /// lane registration; it does not create or authorize an ingress lane.
+    #[allow(dead_code)] // Reserved for the production Host endpoint composition path.
     pub(crate) fn register_endpoint_config(
         &mut self,
         worker_id: &str,
@@ -770,6 +771,7 @@ impl WorkerUdsEndpointManager {
 
     /// Register the endpoint and its point allowlist through the Station owner.
     /// The endpoint manager does not receive or mutate WorkerIngressHub.
+    #[allow(clippy::too_many_arguments)] // Worker admission carries endpoint identity and owner policy as one transaction.
     pub fn register_worker_with_owner(
         &mut self,
         client: &StationRuntimeControlClient,
@@ -1488,8 +1490,8 @@ mod tests {
         use crate::driver_admission::{
             test_complete_evidence, DriverAdmissionGate, DriverProtocol,
         };
-        use crate::station_runtime::{PointQuality, StationRuntime};
-        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits, WorkerPublishOutcome};
+        use crate::station_runtime::StationRuntime;
+        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
         use std::os::unix::net::UnixStream;
         use std::thread;
         let dir = private_test_dir("decode");
@@ -2035,8 +2037,8 @@ mod tests {
         use crate::driver_admission::{
             test_complete_evidence, DriverAdmissionGate, DriverProtocol,
         };
-        use crate::station_runtime::{PointQuality, StationRuntime};
-        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits, WorkerPublishOutcome};
+        use crate::station_runtime::StationRuntime;
+        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
         use std::io::{BufRead, BufReader, Read, Write};
         use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};

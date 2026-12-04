@@ -400,6 +400,7 @@ pub(crate) fn fence_worker_data_plane(
 /// descriptor; those belong to staged Start after Runtime binding activation.
 /// If manifest attachment fails after lane registration, unregister is the sole
 /// compensation and an uncertain compensation durably quarantines the instance.
+#[allow(clippy::too_many_arguments)] // Station identity and artifact selector are explicit transaction inputs.
 pub fn provision_driver_instance_transaction(
     table: &mut HostInstanceTable,
     ledger: &mut HostGenerationLedger,
@@ -657,6 +658,7 @@ impl StagedStartDriverInstance {
         format!("{:?}", self.phase)
     }
 
+    #[allow(clippy::too_many_arguments)] // Staged-start retains the full immutable request context.
     pub(crate) fn begin(
         supervisor: &mut crate::WorkerSupervisor,
         table: &mut HostInstanceTable,
@@ -3984,10 +3986,6 @@ pub(crate) mod provisioning_fault_injection_tests {
         actual_prepared.spec.expected_identity.executable_sha256 = worker_sha256;
         actual_prepared.spec.args = vec![OsString::from("--silent-before-ready")];
 
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
         let ledger_path = crate::host_generation_ledger::test_ledger_path("staged-ready-timeout");
         let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
         let mut table = HostInstanceTable::new();
@@ -4116,10 +4114,6 @@ pub(crate) mod provisioning_fault_injection_tests {
             ["test.lifecycle".to_owned()].into_iter().collect();
         actual_prepared.spec.args = Vec::<OsString>::new();
 
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
         let ledger_path =
             crate::host_generation_ledger::test_ledger_path("staged-activate-failure");
         let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
@@ -4326,7 +4320,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             ));
             let endpoint_inner: Arc<dyn DataPlaneEndpointManager> = endpoint_base.clone();
             let trace = RuntimeRollbackTrace::default();
-            let mut tracing_endpoint =
+            let tracing_endpoint =
                 TracingEndpointManager::new(endpoint_inner, manager.clone(), trace.clone());
             tracing_endpoint
                 .fail_after_partial_bind
