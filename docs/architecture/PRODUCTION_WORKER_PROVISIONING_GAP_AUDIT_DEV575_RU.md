@@ -379,3 +379,19 @@ Linux fault-injection test ранее вручную вызывал `register_en
 **Ограничения:** installer-side provisioning каталогов/ACL и DPAPI Protect/write/rotation/revocation ещё не реализованы; production Host composition root всё ещё не подключает ни Linux, ни Windows backend. Windows exact-head CI обязателен: API/ABI и целевые функции проверяются компилятором Windows job. Реализация не считается production accepted до этих шагов и live credential round-trip под service SID и проверка installer provisioning.
 
 **Статус:** IMPLEMENTED / EXACT-HEAD CI PENDING; production credential path NOT ACCEPTED.
+
+## 17. DEV584 — Windows SecretStore DACL rights hardening
+
+Повторная проверка Windows backend выявила, что DEV583 проверял SID владельца и SID получателей ACE, но не ограничивал сами права ACE. Одной проверки trustee SID недостаточно: ACL с тем же Service SID может содержать права изменения DACL/владельца или системные security rights.
+
+В DEV584 validate_security_descriptor() дополнительно:
+- отклоняет пустой DACL и DACL без ACE;
+- отклоняет inherited ACE, чтобы эффективная политика не зависела от ACL родительского каталога;
+- проверяет маску каждого allow ACE и запрещает нулевую маску, WRITE_DAC, WRITE_OWNER, ACCESS_SYSTEM_SECURITY и GENERIC_ALL;
+- сохраняет прежнее требование: каждый ACE должен быть ACCESS_ALLOWED и относиться только к настроенному Service SID.
+
+Добавлен unit test для запрещённых и допустимой ограниченной маски.
+
+**Ограничения:** это дополнительная защита, а не замена installer-side ACL provisioning. Точный набор прав, выставляемый установщиком для каталога и credential file, ещё должен быть согласован с этим контрактом; root ACL по-прежнему проверяется path-based способом, а file ACL — по открытому handle. Windows compile/CI и live service-account DPAPI/ACL round-trip ещё не подтверждены.
+
+**Статус:** IMPLEMENTED / EXACT-HEAD CI PENDING; production credential path NOT ACCEPTED.
