@@ -1283,6 +1283,7 @@ pub fn parse_and_validate_station_manifest_v1(
             "point_bindings_count_out_of_bounds",
         ))?;
 
+    let is_modbus_rtu = matches!(&protocol, DriverProtocol::ModbusRtu);
     let mut point_ids = Vec::with_capacity(bindings.len());
     let mut seen_point_ids = BTreeSet::new();
     let mut normalized_bindings = Vec::with_capacity(bindings.len());
@@ -1292,6 +1293,11 @@ pub fn parse_and_validate_station_manifest_v1(
             let mut seen_tuples = BTreeSet::new();
             for binding in bindings {
                 let (point_id, normalized, tuple) = parse_modbus_binding(binding)?;
+                if is_modbus_rtu && tuple.0 == 0 {
+                    return Err(ArtifactResolveError::InvalidPointBindings(
+                        "invalid_modbus_rtu_unit_id",
+                    ));
+                }
                 if !seen_point_ids.insert(point_id.clone()) {
                     return Err(ArtifactResolveError::DuplicatePointId);
                 }
@@ -1392,6 +1398,24 @@ mod tests {
         assert_eq!(parsed.protocol, DriverProtocol::ModbusRtu);
         assert_eq!(parsed.point_ids, vec!["rtu_supply_temp"]);
         assert_eq!(parsed.point_bindings[0]["unit_id"], 7);
+    }
+
+    #[test]
+    fn manifest_parser_rejects_broadcast_unit_id_for_modbus_rtu() {
+        let value = manifest(
+            "modbus-rtu",
+            json!([{"unit_id": 0, "function": 3, "address": 10, "point_id": "rtu_broadcast"}]),
+        );
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                value.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12,
+            )
+            .unwrap_err(),
+            ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_unit_id")
+        );
     }
 
     #[test]

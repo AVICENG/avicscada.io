@@ -143,7 +143,7 @@ impl PreparedWorkerInstance {
                 let unit_id = object
                     .get("unit_id")
                     .and_then(serde_json::Value::as_u64)
-                    .filter(|value| *value <= 247)
+                    .filter(|value| *value <= 247 && (protocol != "modbus-rtu" || *value >= 1))
                     .ok_or_else(|| invalid("Modbus point binding unit_id is invalid"))?;
                 let function = object
                     .get("function")
