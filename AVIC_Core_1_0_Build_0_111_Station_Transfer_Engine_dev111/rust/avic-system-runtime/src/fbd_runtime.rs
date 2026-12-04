@@ -14,7 +14,6 @@ pub const MAX_FBD_BLOCKS_PER_TICK: usize = 100_000;
 pub const MAX_FBD_CONNECTIONS: usize = 500_000;
 pub const MAX_FBD_ARTIFACT_ID_BYTES: usize = 256;
 
-
 /// Fixed-period scan scheduler. Late scans are coalesced: it never emits a
 /// burst of catch-up executions that could violate control-loop budgets.
 #[derive(Clone, Debug)]
@@ -53,8 +52,8 @@ impl FbdScanScheduler {
         }
         let late = now.duration_since(self.next_deadline);
         let skipped_u128 = late.as_nanos() / self.period.as_nanos();
-        let skipped_periods = u32::try_from(skipped_u128)
-            .map_err(|_| FbdExecutionError::ScheduleOverflow)?;
+        let skipped_periods =
+            u32::try_from(skipped_u128).map_err(|_| FbdExecutionError::ScheduleOverflow)?;
         let periods_to_advance = skipped_periods
             .checked_add(1)
             .ok_or(FbdExecutionError::ScheduleOverflow)?;
@@ -72,7 +71,6 @@ impl FbdScanScheduler {
         })
     }
 }
-
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FbdQuality {
@@ -142,16 +140,29 @@ pub enum FbdExecutionError {
     TooManyBlocks,
     TooManyConnections,
     DuplicateBlockId(String),
-    UnknownBlockType { block_id: String, type_id: String, version: u32 },
+    UnknownBlockType {
+        block_id: String,
+        type_id: String,
+        version: u32,
+    },
     StatefulMetadataMismatch(String),
-    UnsupportedBlockType { block_id: String, type_id: String },
+    UnsupportedBlockType {
+        block_id: String,
+        type_id: String,
+    },
     InvalidCombinationalOrder,
     InvalidConnection(String),
     UnknownExternalInput(String),
     WrongExternalInputPort(String),
-    StaleGeneration { expected: u64, received: u64 },
+    StaleGeneration {
+        expected: u64,
+        received: u64,
+    },
     WrongArtifact,
-    StaleInputSequence { current: u64, received: u64 },
+    StaleInputSequence {
+        current: u64,
+        received: u64,
+    },
     RuntimeFaulted,
     ExecutionBudgetExceeded,
     TickSequenceOverflow,
@@ -197,29 +208,36 @@ impl FbdExecutionEngine {
         {
             return Err(FbdExecutionError::InvalidIdentity);
         }
-        if ir.schema_version != FBD_IR_SCHEMA_VERSION
-            || ir.compiler_version != FBD_COMPILER_VERSION
+        if ir.schema_version != FBD_IR_SCHEMA_VERSION || ir.compiler_version != FBD_COMPILER_VERSION
         {
             return Err(FbdExecutionError::UnsupportedIrVersion);
         }
         // Treat IR as untrusted input at the Runtime boundary: reconstruct the
         // graph and recompile it, rejecting forged ordering or malformed edges.
         let graph = FbdGraph {
-            blocks: ir.blocks.iter().map(|block| GraphBlock {
-                id: block.id.clone(),
-                type_id: block.type_id.clone(),
-                type_version: block.type_version,
-            }).collect(),
-            connections: ir.connections.iter().map(|connection| GraphConnection {
-                id: connection.id.clone(),
-                source_block_id: connection.source_block_id.clone(),
-                source_port_id: connection.source_port_id.clone(),
-                target_block_id: connection.target_block_id.clone(),
-                target_port_id: connection.target_port_id.clone(),
-            }).collect(),
+            blocks: ir
+                .blocks
+                .iter()
+                .map(|block| GraphBlock {
+                    id: block.id.clone(),
+                    type_id: block.type_id.clone(),
+                    type_version: block.type_version,
+                })
+                .collect(),
+            connections: ir
+                .connections
+                .iter()
+                .map(|connection| GraphConnection {
+                    id: connection.id.clone(),
+                    source_block_id: connection.source_block_id.clone(),
+                    source_port_id: connection.source_port_id.clone(),
+                    target_block_id: connection.target_block_id.clone(),
+                    target_port_id: connection.target_port_id.clone(),
+                })
+                .collect(),
         };
-        let canonical_ir = compile_graph(registry, &graph)
-            .map_err(|_| FbdExecutionError::InvalidCompiledGraph)?;
+        let canonical_ir =
+            compile_graph(registry, &graph).map_err(|_| FbdExecutionError::InvalidCompiledGraph)?;
         if canonical_ir != ir {
             return Err(FbdExecutionError::InvalidCompiledIr);
         }
@@ -239,8 +257,8 @@ impl FbdExecutionEngine {
 
         // Execution semantics are bound to the reviewed built-in contracts;
         // a caller cannot register a different interface under a built-in ID.
-        let builtin_registry = standard_logic_block_registry()
-            .map_err(|_| FbdExecutionError::InvalidCompiledGraph)?;
+        let builtin_registry =
+            standard_logic_block_registry().map_err(|_| FbdExecutionError::InvalidCompiledGraph)?;
         let mut blocks = BTreeMap::new();
         let mut delay_state = BTreeMap::new();
         for block in ir.blocks {
@@ -271,8 +289,11 @@ impl FbdExecutionEngine {
             }
             let supported = matches!(
                 block.type_id.as_str(),
-                "avic.logic.and" | "avic.logic.or" | "avic.logic.not"
-                    | "avic.logic.delay" | "avic.io.bool_input"
+                "avic.logic.and"
+                    | "avic.logic.or"
+                    | "avic.logic.not"
+                    | "avic.logic.delay"
+                    | "avic.io.bool_input"
             );
             if !supported {
                 return Err(FbdExecutionError::UnsupportedBlockType {
@@ -280,7 +301,11 @@ impl FbdExecutionEngine {
                     type_id: block.type_id,
                 });
             }
-            let ports = descriptor.ports.iter().map(|port| port.id.clone()).collect();
+            let ports = descriptor
+                .ports
+                .iter()
+                .map(|port| port.id.clone())
+                .collect();
             let output_ports = descriptor
                 .ports
                 .iter()
@@ -307,12 +332,22 @@ impl FbdExecutionEngine {
         for connection in ir.connections {
             if !blocks.contains_key(&connection.source_block_id)
                 || !blocks.contains_key(&connection.target_block_id)
-                || !blocks[&connection.source_block_id].ports.contains(&connection.source_port_id)
-                || !blocks[&connection.target_block_id].ports.contains(&connection.target_port_id)
+                || !blocks[&connection.source_block_id]
+                    .ports
+                    .contains(&connection.source_port_id)
+                || !blocks[&connection.target_block_id]
+                    .ports
+                    .contains(&connection.target_port_id)
                 || incoming
                     .insert(
-                        (connection.target_block_id.clone(), connection.target_port_id.clone()),
-                        (connection.source_block_id.clone(), connection.source_port_id.clone()),
+                        (
+                            connection.target_block_id.clone(),
+                            connection.target_port_id.clone(),
+                        ),
+                        (
+                            connection.source_block_id.clone(),
+                            connection.source_port_id.clone(),
+                        ),
                     )
                     .is_some()
             {
@@ -323,7 +358,9 @@ impl FbdExecutionEngine {
         let order_ids: BTreeSet<&str> = ir.combinational_order.iter().map(String::as_str).collect();
         if order_ids.len() != ir.combinational_order.len()
             || ir.combinational_order.iter().any(|id| {
-                blocks.get(id).map_or(true, |block| block.descriptor.stateful)
+                blocks
+                    .get(id)
+                    .map_or(true, |block| block.descriptor.stateful)
             })
         {
             return Err(FbdExecutionError::InvalidCombinationalOrder);
@@ -331,7 +368,9 @@ impl FbdExecutionEngine {
         let stateful_ids: BTreeSet<&str> = ir.stateful_blocks.iter().map(String::as_str).collect();
         if stateful_ids.len() != ir.stateful_blocks.len()
             || ir.stateful_blocks.iter().any(|id| {
-                blocks.get(id).map_or(true, |block| !block.descriptor.stateful)
+                blocks
+                    .get(id)
+                    .map_or(true, |block| !block.descriptor.stateful)
             })
         {
             return Err(FbdExecutionError::InvalidCombinationalOrder);
@@ -371,7 +410,9 @@ impl FbdExecutionEngine {
             return Err(FbdExecutionError::UnknownExternalInput(block_id.to_owned()));
         }
         if !block.ports.contains("OUT") {
-            return Err(FbdExecutionError::WrongExternalInputPort(block_id.to_owned()));
+            return Err(FbdExecutionError::WrongExternalInputPort(
+                block_id.to_owned(),
+            ));
         }
         if signal.sequence == 0 {
             return Err(FbdExecutionError::InvalidSignalSequence);
@@ -410,8 +451,9 @@ impl FbdExecutionEngine {
         port_id: &str,
         outputs: &BTreeMap<(String, String), FbdSignal>,
     ) -> FbdSignal {
-        let Some((source_block, source_port)) =
-            self.incoming.get(&(block_id.to_owned(), port_id.to_owned()))
+        let Some((source_block, source_port)) = self
+            .incoming
+            .get(&(block_id.to_owned(), port_id.to_owned()))
         else {
             return FbdSignal::unavailable(
                 FbdQuality::Bad,
@@ -434,17 +476,25 @@ impl FbdExecutionEngine {
         )
     }
 
-    fn evaluate_logic(&self, block_id: &str, type_id: &str,
-        outputs: &BTreeMap<(String, String), FbdSignal>) -> FbdSignal {
+    fn evaluate_logic(
+        &self,
+        block_id: &str,
+        type_id: &str,
+        outputs: &BTreeMap<(String, String), FbdSignal>,
+    ) -> FbdSignal {
         if type_id == "avic.io.bool_input" {
-            return self.external_inputs.get(block_id).cloned().unwrap_or_else(|| {
-                FbdSignal::unavailable(
-                    FbdQuality::CommLost,
-                    self.tick_sequence,
-                    self.generation,
-                    &self.artifact_id,
-                )
-            });
+            return self
+                .external_inputs
+                .get(block_id)
+                .cloned()
+                .unwrap_or_else(|| {
+                    FbdSignal::unavailable(
+                        FbdQuality::CommLost,
+                        self.tick_sequence,
+                        self.generation,
+                        &self.artifact_id,
+                    )
+                });
         }
 
         let input_ports: &[&str] = match type_id {
@@ -463,7 +513,11 @@ impl FbdExecutionEngine {
             .iter()
             .map(|port| self.input_signal(block_id, port, outputs))
             .collect();
-        let quality = inputs.iter().map(|signal| signal.quality).max().unwrap_or(FbdQuality::Bad);
+        let quality = inputs
+            .iter()
+            .map(|signal| signal.quality)
+            .max()
+            .unwrap_or(FbdQuality::Bad);
         let source_timestamp_ns = inputs
             .iter()
             .filter_map(|signal| signal.source_timestamp_ns)
@@ -485,7 +539,11 @@ impl FbdExecutionEngine {
         else {
             return FbdSignal {
                 value: None,
-                quality: if quality == FbdQuality::Good { FbdQuality::Bad } else { quality },
+                quality: if quality == FbdQuality::Good {
+                    FbdQuality::Bad
+                } else {
+                    quality
+                },
                 source_timestamp_ns,
                 sequence: self.tick_sequence.saturating_add(1),
                 generation: self.generation,
@@ -522,9 +580,11 @@ impl FbdExecutionEngine {
 
         // Stateful outputs are snapshots from the previous completed scan.
         for block_id in &self.stateful_blocks {
-            let signal = self.delay_state.get(block_id).cloned().ok_or_else(|| {
-                FbdExecutionError::InvalidCombinationalOrder
-            })?;
+            let signal = self
+                .delay_state
+                .get(block_id)
+                .cloned()
+                .ok_or_else(|| FbdExecutionError::InvalidCombinationalOrder)?;
             outputs.insert((block_id.clone(), "OUT".to_owned()), signal);
         }
 
@@ -534,9 +594,10 @@ impl FbdExecutionEngine {
                 self.faulted = true;
                 return Err(FbdExecutionError::ExecutionBudgetExceeded);
             }
-            let block = self.blocks.get(block_id).ok_or_else(|| {
-                FbdExecutionError::InvalidCombinationalOrder
-            })?;
+            let block = self
+                .blocks
+                .get(block_id)
+                .ok_or_else(|| FbdExecutionError::InvalidCombinationalOrder)?;
             let signal = self.evaluate_logic(block_id, &block.descriptor.type_id, &outputs);
             outputs.insert((block_id.clone(), "OUT".to_owned()), signal);
         }
@@ -593,8 +654,6 @@ impl FbdExecutionEngine {
     }
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -603,7 +662,11 @@ mod tests {
     };
 
     fn block(id: &str, type_id: &str) -> GraphBlock {
-        GraphBlock { id: id.into(), type_id: type_id.into(), type_version: 1 }
+        GraphBlock {
+            id: id.into(),
+            type_id: type_id.into(),
+            type_version: 1,
+        }
     }
 
     fn wire(
@@ -636,8 +699,6 @@ mod tests {
         .unwrap()
     }
 
-
-
     #[test]
     fn scan_scheduler_coalesces_late_periods_without_catch_up_bursts() {
         let start = Instant::now();
@@ -646,11 +707,17 @@ mod tests {
 
         assert_eq!(
             scheduler.poll(start + Duration::from_millis(9)).unwrap(),
-            FbdScheduleDecision { due: false, skipped_periods: 0 }
+            FbdScheduleDecision {
+                due: false,
+                skipped_periods: 0
+            }
         );
         assert_eq!(
             scheduler.poll(start + Duration::from_millis(45)).unwrap(),
-            FbdScheduleDecision { due: true, skipped_periods: 3 }
+            FbdScheduleDecision {
+                due: true,
+                skipped_periods: 3
+            }
         );
         assert_eq!(
             scheduler.poll(start + Duration::from_millis(45)).unwrap(),
@@ -685,9 +752,8 @@ mod tests {
         let mut ir = compile_graph(&registry, &graph).unwrap();
         ir.combinational_order.reverse();
         assert_eq!(
-            FbdExecutionEngine::new(
-                &registry, ir, 7, "artifact-7", 10, Duration::from_secs(1),
-            ).err(),
+            FbdExecutionEngine::new(&registry, ir, 7, "artifact-7", 10, Duration::from_secs(1),)
+                .err(),
             Some(FbdExecutionError::InvalidCompiledIr)
         );
     }
@@ -728,28 +794,25 @@ mod tests {
             10,
         );
         assert_eq!(
-            engine.set_external_input(
-                "input",
-                FbdSignal::good(true, None, 1, 6, "artifact-7"),
-            ),
-            Err(FbdExecutionError::StaleGeneration { expected: 7, received: 6 })
+            engine.set_external_input("input", FbdSignal::good(true, None, 1, 6, "artifact-7"),),
+            Err(FbdExecutionError::StaleGeneration {
+                expected: 7,
+                received: 6
+            })
         );
         assert_eq!(
-            engine.set_external_input(
-                "input",
-                FbdSignal::good(true, None, 1, 7, "artifact-old"),
-            ),
+            engine.set_external_input("input", FbdSignal::good(true, None, 1, 7, "artifact-old"),),
             Err(FbdExecutionError::WrongArtifact)
         );
         engine
             .set_external_input("input", FbdSignal::good(true, None, 4, 7, "artifact-7"))
             .unwrap();
         assert_eq!(
-            engine.set_external_input(
-                "input",
-                FbdSignal::good(false, None, 4, 7, "artifact-7"),
-            ),
-            Err(FbdExecutionError::StaleInputSequence { current: 4, received: 4 })
+            engine.set_external_input("input", FbdSignal::good(false, None, 4, 7, "artifact-7"),),
+            Err(FbdExecutionError::StaleInputSequence {
+                current: 4,
+                received: 4
+            })
         );
     }
 
@@ -808,7 +871,6 @@ mod tests {
         assert_eq!(output.value, Some(false));
         assert_eq!(output.quality, FbdQuality::Uncertain);
     }
-
 
     #[test]
     fn bad_or_comm_lost_input_never_produces_a_boolean_value() {

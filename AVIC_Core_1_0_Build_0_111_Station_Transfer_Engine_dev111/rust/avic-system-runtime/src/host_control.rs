@@ -4024,7 +4024,8 @@ pub(crate) mod provisioning_fault_injection_tests {
             source_id: &str,
             process_identity: &ProcessIdentity,
         ) -> Result<(), &'static str> {
-            self.inner.prepare_endpoint_config(worker_id, source_id, process_identity)
+            self.inner
+                .prepare_endpoint_config(worker_id, source_id, process_identity)
         }
         fn release_endpoint_config(&self, worker_id: &str) -> Result<(), &'static str> {
             self.inner.release_endpoint_config(worker_id)
