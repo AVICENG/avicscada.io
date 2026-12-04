@@ -1418,6 +1418,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[cfg(unix)]
     fn scope() -> WorkerScope {
         WorkerScope {
             installation_id: "install-a".into(),
@@ -1889,8 +1890,11 @@ mod unix_reader_tests {
 #[cfg(test)]
 mod crypto_tests {
     use super::*;
+    #[cfg(unix)]
     use ed25519_dalek::{Signer, SigningKey};
+    #[cfg(unix)]
     use serde_json::json;
+    #[cfg(unix)]
     use sha2::{Digest, Sha256};
 
     #[cfg(unix)]
