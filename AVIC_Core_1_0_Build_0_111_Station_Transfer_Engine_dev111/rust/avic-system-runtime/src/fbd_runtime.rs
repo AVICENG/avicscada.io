@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 pub const MAX_FBD_BLOCKS_PER_TICK: usize = 100_000;
 pub const MAX_FBD_CONNECTIONS: usize = 500_000;
+pub const MAX_FBD_ARTIFACT_ID_BYTES: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FbdQuality {
@@ -129,7 +130,10 @@ impl FbdExecutionEngine {
         execution_budget: Duration,
     ) -> Result<Self, FbdExecutionError> {
         let artifact_id = artifact_id.into();
-        if generation == 0 || artifact_id.trim().is_empty() {
+        if generation == 0
+            || artifact_id.trim().is_empty()
+            || artifact_id.len() > MAX_FBD_ARTIFACT_ID_BYTES
+        {
             return Err(FbdExecutionError::InvalidIdentity);
         }
         if ir.schema_version != FBD_IR_SCHEMA_VERSION
