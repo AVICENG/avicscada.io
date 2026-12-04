@@ -1094,4 +1094,53 @@ mod tests {
             ))
         ));
     }
+
+    #[test]
+    fn compiler_orders_ready_blocks_and_connections_by_stable_ids() {
+        let mut registry = graph_registry();
+        registry
+            .register(BlockTypeDescriptor {
+                type_id: "avic.test.logic.optional".into(),
+                version: 1,
+                stateful: false,
+                ports: vec![
+                    port(
+                        "in",
+                        PortDirection::Input,
+                        ScalarType::Bool,
+                        Unit::None,
+                        Some(InputCardinality::OptionalSingle),
+                    ),
+                    port(
+                        "out",
+                        PortDirection::Output,
+                        ScalarType::Bool,
+                        Unit::None,
+                        None,
+                    ),
+                ],
+            })
+            .unwrap();
+        let graph = FbdGraph {
+            blocks: vec![
+                block("z-logic", "avic.test.logic.optional"),
+                block("source", "avic.test.source"),
+                block("a-logic", "avic.test.logic.optional"),
+            ],
+            connections: vec![
+                wire("z-wire", "source", "z-logic"),
+                wire("a-wire", "source", "a-logic"),
+            ],
+        };
+        let ir = compile_graph(&registry, &graph).unwrap();
+        assert_eq!(
+            ir.combinational_order,
+            vec!["source", "a-logic", "z-logic"]
+        );
+        assert_eq!(
+            ir.connections.iter().map(|wire| wire.id.as_str()).collect::<Vec<_>>(),
+            vec!["a-wire", "z-wire"]
+        );
+    }
+
 }
