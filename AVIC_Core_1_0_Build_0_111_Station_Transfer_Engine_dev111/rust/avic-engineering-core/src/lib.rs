@@ -196,6 +196,12 @@ pub fn validate_connection(
             target: target.value_type.scalar,
         });
     }
+    if source.value_type.unit.dimension() != target.value_type.unit.dimension() {
+        return Err(TypeSystemError::UnitDimensionMismatch {
+            source: source.value_type.unit,
+            target: target.value_type.unit,
+        });
+    }
     if source.value_type.unit != target.value_type.unit {
         return Err(TypeSystemError::UnitMismatch {
             source: source.value_type.unit,
@@ -596,7 +602,7 @@ mod tests {
         );
         assert_eq!(
             validate_connection(&source, &wrong_dimension),
-            Err(TypeSystemError::UnitMismatch {
+            Err(TypeSystemError::UnitDimensionMismatch {
                 source: Unit::Celsius,
                 target: Unit::Pascal
             })
