@@ -1515,6 +1515,13 @@ mod tests {
         let owner = unsafe { libc::geteuid() };
         let policy = WorkerUdsRuntimeDirectory::open(&dir, owner).unwrap();
         assert_eq!(policy.endpoint_path("bacnet-a").unwrap(), dir.join("bacnet-a.sock"));
+        let mut unconfigured = WorkerUdsEndpointManager::new();
+        assert!(unconfigured.register_endpoint_config(
+            "bacnet-a",
+            "trusted:bacnet-site-a",
+            dir.join("bacnet-a.sock"),
+            Duration::from_secs(2),
+        ).is_err());
         let mut manager = WorkerUdsEndpointManager::new_with_runtime_directory(policy);
         let expected = dir.join("bacnet-a.sock");
         assert_eq!(manager.endpoint_path_for_worker("bacnet-a").unwrap(), expected);
