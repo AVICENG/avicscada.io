@@ -1197,7 +1197,11 @@ mod tests {
         let registry = standard_logic_block_registry().unwrap();
         let graph = FbdGraph {
             blocks: vec![
-                GraphBlock { id: "input".into(), type_id: "avic.io.bool_input".into(), type_version: 1 },
+                GraphBlock {
+                    id: "input".into(),
+                    type_id: "avic.io.bool_input".into(),
+                    type_version: 1,
+                },
                 GraphBlock { id: "not".into(), type_id: "avic.logic.not".into(), type_version: 1 },
             ],
             connections: vec![GraphConnection {
@@ -1217,7 +1221,12 @@ mod tests {
         let mut station = StationRuntime::new("station-1", 9).unwrap();
         station.install_fbd_engine(engine).unwrap();
         station.bind_fbd_output("FBD/NOT", "not", "OUT").unwrap();
-        station.configure_fbd_schedule(Duration::from_millis(10), start + Duration::from_millis(10)).unwrap();
+        station
+            .configure_fbd_schedule(
+                Duration::from_millis(10),
+                start + Duration::from_millis(10),
+            )
+            .unwrap();
         station.start().unwrap();
         station.set_fbd_external_input(
             "input",
