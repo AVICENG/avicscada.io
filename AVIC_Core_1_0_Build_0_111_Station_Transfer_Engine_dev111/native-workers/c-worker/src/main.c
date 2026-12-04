@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <jansson.h>
 #include "telemetry_publisher.h"
+#include "serial_rtu.h"
 #include <modbus.h>
 #include <stdint.h>
 #include <limits.h>
@@ -54,6 +55,7 @@ typedef struct {
     int baud_rate, data_bits, stop_bits;
     modbus_t *modbus;
     avic_modbus_telemetry_publisher *telemetry;
+    avic_serial_rtu *serial_rtu;
 } worker_t;
 
 static int read_exact(FILE *stream, uint8_t *buffer, size_t length) {
@@ -166,6 +168,7 @@ static int parse_unit_ids(worker_t *w, json_t *payload, int default_unit_id) {
 static int unit_id_allowed(const worker_t *w, int unit_id) {
     for (size_t i = 0; i < w->unit_id_count; ++i)
         if (w->unit_ids[i] == unit_id) return 1;
+    close_worker_transport(&worker);
     return 0;
 }
 
@@ -245,6 +248,11 @@ static int contains_secret_key(json_t *value) {
 static void close_modbus(worker_t *w) {
     if (w->modbus) { modbus_close(w->modbus); modbus_free(w->modbus); w->modbus = NULL; }
 }
+
+static void close_worker_transport(worker_t *w) {
+    close_modbus(w);
+    avic_serial_rtu_close(&w->serial_rtu);
+}
 #ifdef _WIN32
 static int ascii_prefix_equal(const char *value, const char *prefix) {
     while (*prefix) {
@@ -322,13 +330,8 @@ static int connect_modbus(worker_t *w) {
     if (strcmp(w->protocol, "modbus-tcp") == 0) {
         w->modbus = modbus_new_tcp(w->host, w->port);
     } else if (strcmp(w->protocol, "modbus-rtu") == 0) {
-        const char *port_name = w->serial_port;
-#ifdef _WIN32
-        char device[sizeof(w->serial_port) + 16];
-        port_name = normalize_windows_com_port(port_name, device, sizeof(device));
-#endif
-        w->modbus = modbus_new_rtu(port_name, w->baud_rate, w->parity,
-                                   w->data_bits, w->stop_bits);
+        /* RTU must use the inherited Supervisor lease; never reopen by path. */
+        return w->serial_rtu != NULL;
     } else {
         return 0;
     }
@@ -407,7 +410,8 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
         close_modbus(w); *kind = "read_error";
         return error_payload("CONNECTION_FAILED", "libmodbus connection failed");
     }
-    if (modbus_set_slave(w->modbus, (int)unit) == -1) {
+    if (strcmp(w->protocol, "modbus-tcp") == 0
+        && modbus_set_slave(w->modbus, (int)unit) == -1) {
         close_modbus(w); *kind = "read_error";
         return error_payload("UNIT_ID_FAILED", "libmodbus could not select requested Unit ID");
     }
@@ -416,8 +420,12 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
     if (function == 1 || function == 2) {
         uint8_t *bits = (uint8_t *)calloc((size_t)count, 1);
         if (bits) {
-            rc = function == 1 ? modbus_read_bits(w->modbus, (int)address, (int)count, bits)
-                               : modbus_read_input_bits(w->modbus, (int)address, (int)count, bits);
+            if (strcmp(w->protocol, "modbus-rtu") == 0)
+                rc = avic_serial_rtu_read(w->serial_rtu, (uint8_t)unit,
+                    (uint8_t)function, (uint16_t)address, (uint16_t)count, bits, NULL);
+            else
+                rc = function == 1 ? modbus_read_bits(w->modbus, (int)address, (int)count, bits)
+                                   : modbus_read_input_bits(w->modbus, (int)address, (int)count, bits);
             if (rc == count) for (int i = 0; i < rc; ++i)
                 json_array_append_new(values, json_boolean(bits[i] != 0));
             free(bits);
@@ -425,8 +433,12 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
     } else {
         uint16_t *regs = (uint16_t *)calloc((size_t)count, sizeof(uint16_t));
         if (regs) {
-            rc = function == 3 ? modbus_read_registers(w->modbus, (int)address, (int)count, regs)
-                               : modbus_read_input_registers(w->modbus, (int)address, (int)count, regs);
+            if (strcmp(w->protocol, "modbus-rtu") == 0)
+                rc = avic_serial_rtu_read(w->serial_rtu, (uint8_t)unit,
+                    (uint8_t)function, (uint16_t)address, (uint16_t)count, NULL, regs);
+            else
+                rc = function == 3 ? modbus_read_registers(w->modbus, (int)address, (int)count, regs)
+                                   : modbus_read_input_registers(w->modbus, (int)address, (int)count, regs);
             if (rc == count) for (int i = 0; i < rc; ++i)
                 json_array_append_new(values, json_integer(regs[i]));
             free(regs);
@@ -450,7 +462,7 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
         close_modbus(w);
         json_decref(values);
         char message[256];
-        snprintf(message, sizeof(message), "libmodbus read failed (errno=%d)", err);
+        snprintf(message, sizeof(message), "Modbus transport read failed (errno=%d)", err);
         *kind = "read_error";
         return error_payload("MODBUS_READ_FAILED", message);
     }
@@ -622,6 +634,14 @@ static int process(worker_t *w, json_t *request) {
                     valid = 1;
                 }
             }
+            if (valid && strcmp(protocol, "modbus-rtu") == 0
+                && avic_serial_rtu_open_inherited(&w->serial_rtu, w->baud_rate,
+                    w->parity, w->data_bits, w->stop_bits, w->timeout_ms,
+                    w->rts_mode) != 0) {
+                response_payload = error_payload("SUPERVISOR_SERIAL_HANDLE_REQUIRED",
+                    "RTU Worker requires the inherited exclusive Supervisor serial handle");
+                valid = 0;
+            }
             if (valid) {
                 avic_modbus_telemetry_publisher_destroy(w->telemetry);
                 w->telemetry = NULL;
@@ -660,6 +680,7 @@ configure_done:
         } else {
             w->started = 0;
             close_modbus(w);
+            avic_serial_rtu_close(&w->serial_rtu);
             w->stopping = 1;
             response_kind = "stop_ack";
             response_payload = json_pack("{s:i,s:s}", "stop_version", 1,
@@ -736,7 +757,7 @@ int main(int argc, char **argv) {
         if (status < 0) {
             fprintf(stderr, "C Worker: invalid or truncated IPC frame (errno=%d)\n", errno);
             fflush(stderr);
-            close_modbus(&worker); return 2;
+            close_worker_transport(&worker); return 2;
         }
         const char *command = get_string(request, "kind");
         /* Used by Windows diagnostics; keep strict -Werror builds clean on POSIX. */

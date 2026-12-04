@@ -38,7 +38,7 @@ else()
 endif()
 
 function(avic_add_modbus_worker target_name transport_definition)
-  add_executable(${target_name} src/main.c src/telemetry_publisher.c)
+  add_executable(${target_name} src/main.c src/telemetry_publisher.c src/serial_rtu.c)
   target_include_directories(${target_name} PRIVATE src ../worker-data-plane-v1/include ../worker-data-plane-v1/transport)
   target_compile_definitions(${target_name} PRIVATE ${transport_definition}=1)
   target_link_libraries(${target_name} PRIVATE ${LIBMODBUS_TARGET} ${JANSSON_TARGET} avic_worker_data_v1 avic_worker_retry)
