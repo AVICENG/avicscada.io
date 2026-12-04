@@ -437,7 +437,8 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
             int delivered = avic_modbus_telemetry_publish_read(
                 w->telemetry, (uint32_t)unit, (uint32_t)function,
                 (uint32_t)(address + i), json_array_get(values, (size_t)i));
-            if (delivered < 0 || delivered == 2) {
+            /* No Data Plane is permitted only for isolated compatibility/test runs; production Host admission requires it. */
+            if (delivered < 0) {
                 close_modbus(w);
                 json_decref(values);
                 *kind = "read_error";
