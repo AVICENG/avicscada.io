@@ -36,6 +36,7 @@ struct avic_serial_rtu {
     int fd;
 #endif
     int timeout_ms;
+    int baud;
     int rts; /* 0=none, 1=RTS_UP, 2=RTS_DOWN */
 };
 
@@ -156,6 +157,32 @@ static int serial_read_exact(avic_serial_rtu *serial, uint8_t *data, size_t leng
 #endif
 }
 
+static void serial_delay_ms(unsigned int milliseconds) {
+#ifdef _WIN32
+    Sleep(milliseconds);
+#else
+    struct timespec delay = {
+        (time_t)(milliseconds / 1000u),
+        (long)(milliseconds % 1000u) * 1000000L
+    };
+    while (nanosleep(&delay, &delay) != 0 && errno == EINTR) {}
+#endif
+}
+
+static unsigned int serial_character_delay_ms(const avic_serial_rtu *serial) {
+    unsigned int delay = (11000u + (unsigned int)serial->baud - 1u)
+        / (unsigned int)serial->baud;
+    return delay ? delay : 1u;
+}
+
+static void serial_inter_frame_delay(const avic_serial_rtu *serial) {
+    unsigned int delay = serial->baud > 19200
+        ? 2u
+        : (38500u + (unsigned int)serial->baud - 1u)
+            / (unsigned int)serial->baud;
+    serial_delay_ms(delay ? delay : 1u);
+}
+
 static int serial_drain(avic_serial_rtu *serial) {
 #ifdef _WIN32
     ULONGLONG deadline = GetTickCount64() + (ULONGLONG)serial->timeout_ms;
@@ -163,7 +190,10 @@ static int serial_drain(avic_serial_rtu *serial) {
         COMSTAT status;
         DWORD errors = 0;
         if (!ClearCommError(serial->handle, &errors, &status)) { errno = EIO; return -1; }
-        if (status.cbOutQue == 0) return 0;
+        if (status.cbOutQue == 0) {
+            serial_delay_ms(serial_character_delay_ms(serial));
+            return 0;
+        }
         if (GetTickCount64() >= deadline) { errno = ETIMEDOUT; return -1; }
         Sleep(1);
     }
@@ -172,7 +202,10 @@ static int serial_drain(avic_serial_rtu *serial) {
     for (;;) {
         int queued = 0;
         if (ioctl(serial->fd, TIOCOUTQ, &queued) != 0) return -1;
-        if (queued == 0) return 0;
+        if (queued == 0) {
+            serial_delay_ms(serial_character_delay_ms(serial));
+            return 0;
+        }
         if (monotonic_ms() >= deadline) { errno = ETIMEDOUT; return -1; }
         struct timespec delay = { 0, 1000000L };
         nanosleep(&delay, NULL);
@@ -214,6 +247,7 @@ int avic_serial_rtu_open_inherited(
     avic_serial_rtu *serial = (avic_serial_rtu *)calloc(1, sizeof(*serial));
     if (!serial) return -1;
     serial->timeout_ms = timeout_ms;
+    serial->baud = baud;
     serial->rts = strcmp(rts_mode, "up") == 0 ? 1 : (strcmp(rts_mode, "down") == 0 ? 2 : 0);
 #ifdef _WIN32
     char value[64];
@@ -347,6 +381,7 @@ int avic_serial_rtu_read(
             registers[i] = (uint16_t)(((uint16_t)response[3u + i * 2u] << 8)
                 | response[4u + i * 2u]);
     }
+    serial_inter_frame_delay(serial);
     return (int)count;
 }
 
