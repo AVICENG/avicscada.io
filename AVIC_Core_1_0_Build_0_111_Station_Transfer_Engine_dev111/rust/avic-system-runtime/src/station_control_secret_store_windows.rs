@@ -71,13 +71,14 @@ impl WindowsStationControlSecretStore {
         &self,
         key_id: &str,
         context: SessionContext,
-        capability_digest: [u8; 32],
+        mut capability_digest: [u8; 32],
         mut secret: Vec<u8>,
     ) -> io::Result<()> {
         if context.validate().is_err() || !(32..=4096).contains(&secret.len())
             || capability_digest.iter().all(|byte| *byte == 0)
         {
             secret.zeroize();
+            capability_digest.zeroize();
             return Err(invalid("credential scope or material rejected"));
         }
         let filename = match Self::filename(key_id) {
@@ -92,6 +93,7 @@ impl WindowsStationControlSecretStore {
             secret_hex: encode_hex(&secret),
         };
         secret.zeroize();
+        capability_digest.zeroize();
         let plaintext_result = serde_json::to_vec(&record);
         record.secret_hex.zeroize();
         record.capability_digest_hex.zeroize();
