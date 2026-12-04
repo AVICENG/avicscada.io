@@ -417,3 +417,9 @@ Linux fault-injection test ранее вручную вызывал `register_en
 При повторном просмотре полного файла после DEV585 обнаружено, что новый `provision()` использовал `encode_hex()`, но helper отсутствовал. Это compile blocker, поэтому добавлен lowercase hex encoder с фиксированным алфавитом и тест binary round-trip (включая `00`, `80`, `fe`, `ff`). Исправление включено до объявления DEV585 готовым.
 
 **Статус:** source-level compile blocker исправлен; exact-HEAD Linux/Windows CI должен подтвердить сборку. Production credential provisioning по-прежнему не принят до installer integration, rotation/revocation и live end-to-end.
+
+## 20. DEV587 — очистка capability digest при provisioning
+
+Повторный security review Linux и Windows SecretStore выявил, что входной `capability_digest` (32 байта) копировался в hex-строку, но исходный массив оставался в стеке до перезаписи. Теперь аргумент mutable и обнуляется через `zeroize` сразу после сериализации записи; при отклонении входных параметров он также очищается до возврата ошибки. Секретный материал и сериализованный plaintext уже очищаются отдельными путями.
+
+**Ограничение:** это best-effort очистка памяти Rust-переменных; она не является гарантией против копий в регистрах, allocator/runtime или crash dump. Нужны платформенные dump policy и тестирование в сервисном контексте. Exact-HEAD CI обязателен.
