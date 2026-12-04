@@ -4,8 +4,8 @@
 //! only the versioned IR and never performs physical I/O or issues commands.
 
 use avic_engineering_core::{
-    compile_graph, BlockTypeRegistry, CompiledBlock, FbdGraph, FbdIr, GraphBlock,
-    GraphConnection, FBD_COMPILER_VERSION, FBD_IR_SCHEMA_VERSION,
+    compile_graph, standard_logic_block_registry, BlockTypeRegistry, CompiledBlock, FbdGraph,
+    FbdIr, GraphBlock, GraphConnection, FBD_COMPILER_VERSION, FBD_IR_SCHEMA_VERSION,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -176,6 +176,10 @@ impl FbdExecutionEngine {
             return Err(FbdExecutionError::TooManyConnections);
         }
 
+        // Execution semantics are bound to the reviewed built-in contracts;
+        // a caller cannot register a different interface under a built-in ID.
+        let builtin_registry = standard_logic_block_registry()
+            .map_err(|_| FbdExecutionError::InvalidCompiledGraph)?;
         let mut blocks = BTreeMap::new();
         let mut delay_state = BTreeMap::new();
         for block in ir.blocks {
@@ -191,6 +195,18 @@ impl FbdExecutionEngine {
                 })?;
             if descriptor.stateful != block.stateful {
                 return Err(FbdExecutionError::StatefulMetadataMismatch(block.id));
+            }
+            let canonical_descriptor = builtin_registry
+                .get(&block.type_id, block.type_version)
+                .ok_or_else(|| FbdExecutionError::UnsupportedBlockType {
+                    block_id: block.id.clone(),
+                    type_id: block.type_id.clone(),
+                })?;
+            if descriptor != canonical_descriptor {
+                return Err(FbdExecutionError::UnsupportedBlockType {
+                    block_id: block.id.clone(),
+                    type_id: block.type_id.clone(),
+                });
             }
             let supported = matches!(
                 block.type_id.as_str(),
