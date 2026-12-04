@@ -5,6 +5,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef EPROTO
+#define EPROTO EIO
+#endif
+#ifndef EBADMSG
+#define EBADMSG EIO
+#endif
+#ifndef EREMOTEIO
+#define EREMOTEIO EIO
+#endif
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -109,7 +118,14 @@ static int serial_write_all(avic_serial_rtu *serial, const uint8_t *data, size_t
 static int serial_read_exact(avic_serial_rtu *serial, uint8_t *data, size_t length) {
 #ifdef _WIN32
     size_t done = 0;
+    ULONGLONG deadline = GetTickCount64() + (ULONGLONG)serial->timeout_ms;
     while (done < length) {
+        ULONGLONG now = GetTickCount64();
+        if (now >= deadline) { errno = ETIMEDOUT; return -1; }
+        COMMTIMEOUTS timeouts;
+        memset(&timeouts, 0, sizeof(timeouts));
+        timeouts.ReadTotalTimeoutConstant = (DWORD)(deadline - now);
+        if (!SetCommTimeouts(serial->handle, &timeouts)) { errno = EIO; return -1; }
         DWORD received = 0;
         DWORD amount = (DWORD)(length - done);
         if (!ReadFile(serial->handle, data + done, amount, &received, NULL) || received == 0) {

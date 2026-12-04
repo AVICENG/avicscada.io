@@ -612,6 +612,27 @@ def test_compiled_c_worker_rejects_invalid_modbus_rtu_configuration_when_enabled
     worker.close()
 
 
+
+def _start_native_worker_with_inherited_serial_fd(worker, config, serial_fd):
+    """Test-only launcher: mimic the Supervisor's explicit Unix FD handoff."""
+    import subprocess as subprocess_module
+    from unittest.mock import patch
+
+    original_popen = subprocess_module.Popen
+
+    def popen_with_serial_fd(*args, **kwargs):
+        env = dict(kwargs.get("env") or {})
+        env["AVIC_WORKER_SERIAL_FD"] = str(serial_fd)
+        kwargs["env"] = env
+        pass_fds = set(kwargs.get("pass_fds", ()))
+        pass_fds.add(serial_fd)
+        kwargs["pass_fds"] = tuple(sorted(pass_fds))
+        kwargs["close_fds"] = True
+        return original_popen(*args, **kwargs)
+
+    with patch.object(subprocess_module, "Popen", side_effect=popen_with_serial_fd):
+        worker.start(config)
+
 def test_compiled_c_worker_modbus_rtu_read_roundtrip_over_linux_pty_when_enabled():
     import pytest
     if os.name == "nt":
@@ -677,14 +698,14 @@ def test_compiled_c_worker_modbus_rtu_read_roundtrip_over_linux_pty_when_enabled
         generation=1, timeout_seconds=5.0,
     )
     try:
-        worker.start({
+        _start_native_worker_with_inherited_serial_fd(worker, {
             "protocol": "modbus-rtu", "serial_port": serial_port,
             "baud_rate": 9600, "parity": "N", "data_bits": 8,
             "stop_bits": 1, "unit_id": 7, "timeout": 1.5,
             **_test_runtime_data_plane(worker, [
                 {"unit_id": 7, "function": 3, "address": 1, "point_id": "test.rtu.unmapped"},
             ]),
-        })
+        }, slave_fd)
         read_error = None
         response = None
         try:
@@ -812,7 +833,7 @@ def test_compiled_c_worker_reads_two_rtu_unit_ids_on_one_serial_session_when_ena
         generation=1, timeout_seconds=5.0,
     )
     try:
-        worker.start({
+        _start_native_worker_with_inherited_serial_fd(worker, {
             "protocol": "modbus-rtu", "serial_port": serial_port,
             "baud_rate": 9600, "parity": "N", "data_bits": 8, "stop_bits": 1,
             "unit_id": 7, "unit_ids": [7, 8], "timeout": 1.5,
@@ -820,7 +841,7 @@ def test_compiled_c_worker_reads_two_rtu_unit_ids_on_one_serial_session_when_ena
                 {"unit_id": 7, "function": 3, "address": 1, "point_id": "test.rtu7.unmapped"},
                 {"unit_id": 8, "function": 3, "address": 1, "point_id": "test.rtu8.unmapped"},
             ]),
-        })
+        }, slave_fd)
         def read(unit_id):
             return worker.read({
                 "protocol": "modbus-rtu", "serial_port": serial_port,
