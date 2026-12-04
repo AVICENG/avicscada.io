@@ -539,6 +539,9 @@ def test_compiled_c_worker_rejects_oversized_modbus_read_when_enabled():
 
 
 def test_compiled_c_worker_accepts_modbus_rtu_configuration_and_rejects_read_scope_mismatch():
+    import pytest
+    if os.name == "nt":
+        pytest.skip("PTY descriptor scope test runs on Linux; Windows HANDLE inheritance is tested separately")
     worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
     if not worker_path:
         import pytest
@@ -778,6 +781,9 @@ def test_compiled_c_worker_modbus_rtu_read_roundtrip_over_linux_pty_when_enabled
 
 
 def test_compiled_c_worker_enforces_rtu_unit_id_allowlist_when_enabled():
+    import pytest
+    if os.name == "nt":
+        pytest.skip("PTY descriptor allowlist test runs on Linux; Windows HANDLE inheritance is tested separately")
     worker_path = os.environ.get("AVIC_C_MODBUS_RTU_WORKER")
     if not worker_path:
         import pytest
