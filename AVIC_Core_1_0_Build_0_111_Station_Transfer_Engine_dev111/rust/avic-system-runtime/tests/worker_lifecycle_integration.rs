@@ -192,12 +192,17 @@ fn standalone_host_rejects_legacy_autostart_without_staged_artifact_admission() 
     let registry_digest = format!("{:x}", Sha256::digest(&registry_bytes));
     let registry = WorkerRegistry::load(&registry_path, &registry_digest).unwrap();
 
-    let error = HostControlRuntime::start_production(
+    let error = match HostControlRuntime::start_production(
         &state_dir,
         registry,
         Arc::new(AtomicBool::new(false)),
-    )
-    .expect_err("legacy registry autostart must not bypass staged Station Artifact admission");
+    ) {
+        Err(error) => error,
+        Ok(host) => {
+            host.shutdown().unwrap();
+            panic!("legacy registry autostart must not bypass staged Station Artifact admission");
+        }
+    };
     assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
     assert!(
         error.to_string().contains("use staged DriverInstance deployment"),
