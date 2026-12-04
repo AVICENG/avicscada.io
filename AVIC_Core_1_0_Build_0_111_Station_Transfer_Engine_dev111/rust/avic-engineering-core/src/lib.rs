@@ -550,6 +550,7 @@ pub struct FbdIr {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompileError {
     Graph(GraphValidationError),
+    InternalInvariant(String),
 }
 
 /// Compile a graph into stable IR. Validation is always repeated at the
@@ -565,6 +566,7 @@ pub fn compile_graph(
     let mut blocks = Vec::with_capacity(graph.blocks.len());
     let mut stateful_blocks = Vec::new();
     let mut stateful_by_id: BTreeMap<&str, bool> = BTreeMap::new();
+    let mut descriptor_by_id = BTreeMap::new();
     let mut indegree: BTreeMap<&str, usize> = BTreeMap::new();
     let mut adjacency: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
 
@@ -579,6 +581,7 @@ pub fn compile_graph(
             stateful: descriptor.stateful,
         });
         stateful_by_id.insert(block.id.as_str(), descriptor.stateful);
+        descriptor_by_id.insert(block.id.as_str(), descriptor);
         if descriptor.stateful {
             stateful_blocks.push(block.id.clone());
         } else {
@@ -587,16 +590,38 @@ pub fn compile_graph(
     }
 
     for connection in &graph.connections {
-        let source_is_stateful = stateful_by_id[connection.source_block_id.as_str()];
-        let target_is_stateful = stateful_by_id[connection.target_block_id.as_str()];
+        let source_is_stateful = stateful_by_id
+            .get(connection.source_block_id.as_str())
+            .copied()
+            .ok_or_else(|| {
+                CompileError::InternalInvariant(format!(
+                    "validated source block disappeared: {}",
+                    connection.source_block_id
+                ))
+            })?;
+        let target_is_stateful = stateful_by_id
+            .get(connection.target_block_id.as_str())
+            .copied()
+            .ok_or_else(|| {
+                CompileError::InternalInvariant(format!(
+                    "validated target block disappeared: {}",
+                    connection.target_block_id
+                ))
+            })?;
         if !source_is_stateful && !target_is_stateful {
             let targets = adjacency
                 .entry(connection.source_block_id.as_str())
                 .or_default();
             if targets.insert(connection.target_block_id.as_str()) {
-                *indegree
+                let degree = indegree
                     .get_mut(connection.target_block_id.as_str())
-                    .expect("combinational target has indegree") += 1;
+                    .ok_or_else(|| {
+                        CompileError::InternalInvariant(format!(
+                            "combinational target has no indegree: {}",
+                            connection.target_block_id
+                        ))
+                    })?;
+                *degree += 1;
             }
         }
     }
@@ -610,10 +635,16 @@ pub fn compile_graph(
         combinational_order.push(node.to_owned());
         if let Some(targets) = adjacency.get(node) {
             for target in targets {
-                let degree = indegree
-                    .get_mut(target)
-                    .expect("validated combinational target");
-                *degree -= 1;
+                let degree = indegree.get_mut(target).ok_or_else(|| {
+                    CompileError::InternalInvariant(format!(
+                        "topological target has no indegree: {target}"
+                    ))
+                })?;
+                *degree = degree.checked_sub(1).ok_or_else(|| {
+                    CompileError::InternalInvariant(format!(
+                        "topological indegree underflow: {target}"
+                    ))
+                })?;
                 if *degree == 0 {
                     ready.insert(target);
                 }
