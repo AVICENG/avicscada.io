@@ -43,6 +43,8 @@ pub mod station_control_named_pipe;
 pub mod station_control_service;
 pub mod supervisor_session_authority;
 #[cfg(target_os = "linux")]
+pub mod supervisor_station_transport_linux;
+#[cfg(target_os = "linux")]
 pub mod station_control_secret_store_linux;
 #[cfg(windows)]
 pub mod station_control_secret_store_windows;
