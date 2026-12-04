@@ -5,30 +5,7 @@ from avic_core.ui import app as ui_module
 from avic_core.ui.app import create_ui_app
 
 
-class FakeBacnetClient:
-    def __init__(self, config, policy):
-        self.config = config
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return False
-
-    def read_property(self, address, device_instance, object_type, object_instance,
-                      property_id, timeout_seconds=None, array_index=None):
-        if property_id == 85:
-            return 22.75
-        if property_id == 117:
-            return 62
-        raise AssertionError(f"unexpected property id: {property_id}")
-
-
-def test_explicit_bacnet_read_updates_point_value_quality_and_timestamp(tmp_path, monkeypatch):
-    monkeypatch.setattr(ui_module, "get_interface", lambda interface_id: {
-        "name": "Ethernet", "ipv4": "10.10.10.100", "subnet_cidr": "10.10.10.0/24"
-    })
-    monkeypatch.setattr(ui_module, "BacnetIpClient", FakeBacnetClient)
+def test_bacnet_read_fails_closed_without_rust_station_runtime(tmp_path):
     app = create_ui_app(data_dir=str(tmp_path))
     with TestClient(app) as client:
         project = client.post('/api/projects', json={'name': 'P'}).json()
@@ -43,16 +20,16 @@ def test_explicit_bacnet_read_updates_point_value_quality_and_timestamp(tmp_path
         point = Point(name='Supply temperature', device_id=device.id,
             native_identity='bacnet:object:0:1', unit='')
         app.state.core.repository.save(point)
+        before, _ = app.state.core.repository.get(point.id, Point)
 
         response = client.post(f'/api/engineering/devices/{device.id}/read-values')
-        assert response.status_code == 200
-        assert response.json()['write_enabled'] is False
-        stored, _ = app.state.core.repository.get(point.id, Point)
-        assert stored.value == 22.75
-        assert stored.unit == '°C'
-        assert stored.quality == PointQuality.GOOD
-        assert stored.timestamp is not None
+        assert response.status_code == 503
+        assert "disabled in Python" in response.text
 
+        after, _ = app.state.core.repository.get(point.id, Point)
+        assert after.value == before.value
+        assert after.quality == before.quality
+        assert after.timestamp == before.timestamp
 
 def test_tree_ui_labels_manual_refresh_and_value_badges():
     from pathlib import Path

@@ -105,41 +105,14 @@ def test_ping_api_is_explicit_and_bounded(monkeypatch, tmp_path):
     assert invalid.status_code == 422
 
 
-def test_bacnet_unicast_inspection_can_target_routed_ipv4(monkeypatch, tmp_path):
-    class FakeClient:
-        def __init__(self, config, policy):
-            assert config.local_address == "192.168.10.20"
-            assert policy.allow_writes is False
-        def __enter__(self): return self
-        def __exit__(self, *_): pass
-
-    class FakeInspector:
-        def __init__(self, client):
-            pass
-        def inspect(self, endpoint, device_instance, max_objects):
-            assert endpoint == ("192.168.20.50", 47808)
-            assert device_instance == 100
-            return type("Inspection", (), {
-                "device_identity": {"vendor_id": 5, "vendor_name": "Trend", "model_name": "IQ3",
-                                    "firmware_revision": None, "property_errors": {}},
-                "objects": [], "point_snapshots": [], "warnings": [],
-            })()
-
-    monkeypatch.setattr(ui_app, "get_interface", lambda _id: {
-        "id": "Ethernet", "name": "Ethernet", "ipv4": "192.168.10.20",
-        "subnet_cidr": "192.168.10.0/24", "mac": "00:11:22:33:44:55",
-    })
-    monkeypatch.setattr(ui_app, "BacnetIpClient", FakeClient)
-    monkeypatch.setattr(ui_app, "BacnetDeviceInspector", FakeInspector)
+def test_bacnet_inspection_fails_closed_until_native_worker_runtime(tmp_path):
     client = TestClient(create_ui_app(data_dir=str(tmp_path)))
     response = client.post("/api/network/bacnet/inspect", json={
         "network_id": "plant-lan", "interface_id": "Ethernet", "address": "192.168.20.50",
         "device_instance": 100,
     })
-    assert response.status_code == 200, response.text
-    assert response.json()["address_scope"] == "routed_unicast"
-    assert response.json()["write_enabled"] is False
-
+    assert response.status_code == 503
+    assert "disabled in Python" in response.text
 
 def test_auto_network_creation_still_binds_detected_interface(monkeypatch, tmp_path):
     monkeypatch.setattr(ui_app, "get_interface", lambda _id: {

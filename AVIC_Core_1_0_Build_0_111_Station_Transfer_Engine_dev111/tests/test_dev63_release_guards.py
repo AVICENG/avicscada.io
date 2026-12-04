@@ -56,7 +56,6 @@ def test_critical_engineering_api_routes_remain_registered(tmp_path):
 def test_previous_core_packages_are_preserved():
     required = [
         "application/container.py",
-        "network/bacnet_ip.py",
         "network/modbus_tcp.py",
         "network/discovery_history.py",
         "drivers/manager.py",
@@ -72,6 +71,8 @@ def test_previous_core_packages_are_preserved():
     ]
     for relative in required:
         assert (ROOT / "avic_core" / relative).is_file(), relative
+    # Protocol execution is native C Worker-only; no Python BACnet transport fallback.
+    assert not (ROOT / "avic_core" / "network/bacnet_ip.py").exists()
 
 
 def test_dev67_version_is_reported_consistently(tmp_path):
@@ -150,5 +151,9 @@ def test_every_registered_mutation_api_rejects_probe_without_server_error(tmp_pa
             mutation_count += 1
             path = re.sub(r"\{[^}]+\}", probe_id, route.path)
             response = client.request(method, path, json={})
-            assert response.status_code < 500, (method, route.path, response.status_code, response.text[:240])
+            if route.path == "/api/engineering/devices/{device_id}/read-values":
+                assert response.status_code == 503
+                assert "disabled in Python" in response.text
+            else:
+                assert response.status_code < 500, (method, route.path, response.status_code, response.text[:240])
     assert mutation_count >= 45
