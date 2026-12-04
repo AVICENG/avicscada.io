@@ -189,3 +189,63 @@ Fault injection обязателен на каждом переходе. Нео�
 - **ACCEPTED:** **NO** — G1–G6 и обязательные E2E criteria остаются блокирующими.
 
 Этот документ является обязательным gate для включения DriverInstance provisioning в production Runtime Host.
+
+## 10. DEV577 — Точная точка интеграции G7 в Host Control
+
+Повторная трассировка production кода уточнила, где должен выполняться G7. Это не операция в provision_ready(): к этому моменту Worker уже запущен deferred и прошёл READY/handshake. Endpoint config должен быть подготовлен раньше, в Host-owned provisioning transaction, но endpoint listener должен оставаться disarmed до ACTIVE Runtime binding.
+
+### Текущая последовательность в коде
+
+- HostControlOperation::ProvisionDriverInstance вызывает provision_driver_instance_transaction(...).
+- StagedStartDriverInstance::begin(...) выполняет admission и deferred process spawn.
+- provision_ready(...) выполняет READY identity check, handshake, Runtime prepare/ready/activate, затем вызывает endpoint manager create_and_arm_endpoint(...).
+- Платформенные endpoint managers требуют заранее установленную immutable registration config.
+- В Linux/Windows integration tests эта конфигурация регистрируется вручную после provision(...) и до StagedStartDriverInstance::begin(...). Production dispatcher такого шага не делает.
+
+### Требуемый API-контракт
+
+Добавить в Host-owned provisioning dependency явную операцию предварительной регистрации, не смешивая её с Runtime lane registration:
+
+    prepare_endpoint_config(prepared_instance, signed_manifest, service_endpoint_policy) -> EndpointConfigLease
+
+Требования:
+- Вызывать только после успешной проверки подписанного manifest и admission evidence, до start_deferred.
+- Принимать endpoint policy только из service-pinned Host configuration, никогда из Host Control IPC payload.
+- Источник source_id и point allowlist брать из уже проверенного Station Artifact; не принимать второй независимый список.
+- Linux: path строить внутри service-owned runtime directory; до spawn проверять каталог, owner/mode, path length, отсутствие symlink/reparse; rollback удаляет только конфигурацию, принадлежащую этому transaction ID.
+- Windows: pipe name строго выводить из Worker ID; host SID проверять по текущему service token; worker SID связывать с фактическим token запущенного Worker. Если Supervisor запускает Worker под тем же service token, это должно быть доказано через retained process token/identity и закреплено тестом. Если запуск под отдельным token — SID берётся из фактически назначенного token, а не из конфигурации Core.
+- Lease конфигурации должна быть move-only/RAII либо иметь явный idempotent rollback; commit только после durable provisioning state.
+- Повторная Provision с тем же Artifact ID/Generation должна быть idempotent; другая конфигурация для существующего Worker ID — conflict.
+- Не открывать listener и не принимать telemetry на этапе config registration.
+
+### Обязательный порядок операций
+
+1. Resolve и verify подписанный manifest.
+2. Проверить protocol profile, artifact generation, worker executable identity и admission evidence.
+3. Подготовить endpoint config lease (disarmed).
+4. Зарегистрировать Worker lane в Station Runtime ровно один раз.
+5. Сохранить provisioned manifest + endpoint registration identity durably.
+6. Commit config lease только после durable attach; при любой ошибке удалить endpoint config и unregister lane, иначе quarantine.
+7. При Start — deferred spawn → READY → mutual handshake → Runtime binding ACTIVE.
+8. Только затем create_and_arm_endpoint, descriptor injection, CONFIGURE/START, RUNNING.
+9. При rollback/Stop — revoke binding → disarm/revoke endpoint → STOP/reap → unregister lane/config → release lease; не освобождать ownership при неопределённом reap.
+
+### Почему нельзя добавить простой вызов в текущий provision_ready()
+
+Это слишком поздно: endpoint config требуется до create_and_arm_endpoint, но сама конфигурация должна существовать до начала запуска и не должна создаваться из непроверенного Worker READY. Её жизненный цикл обязан покрывать также provisioned-but-not-started instances, idempotent replay, crash recovery и durable rollback.
+
+### Приёмочные тесты DEV577
+
+- Provision без endpoint policy — отказ до Worker spawn.
+- Endpoint config register failure — Runtime lane не остаётся зарегистрированным.
+- Runtime lane registration failure — endpoint config lease откатывается.
+- Durable state write failure — оба ресурса компенсируются или Instance переходит в durable quarantine.
+- Duplicate provision same generation — idempotent, без второго lane/config.
+- Duplicate Worker ID with different generation/config — fail closed.
+- Worker READY before binding ACTIVE — endpoint listener не принимает подключения.
+- ACTIVE binding — endpoint активируется ровно один раз.
+- Linux peer PID/UID/GID mismatch и Windows PID/SID/token mismatch — соединение отклонено.
+- Stop/restart — endpoint disarmed/revoked до process stop; stale epoch не может повторно активироваться.
+- Весь набор выполняется на Linux и Windows с настоящим Rust owner и платформенным endpoint manager.
+
+**Статус G7:** точка интеграции определена; реализация в production dispatcher отсутствует; acceptance NOT PASSED.
