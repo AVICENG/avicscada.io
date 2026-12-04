@@ -448,6 +448,62 @@ impl BlockTypeRegistry {
     }
 }
 
+
+/// Construct the initial versioned standard Boolean block interfaces.
+/// This registers contracts only; execution semantics belong to Station Runtime.
+pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemError> {
+    let mut registry = BlockTypeRegistry::default();
+    let bool_input = |id: &str| PortDescriptor {
+        id: id.into(),
+        direction: PortDirection::Input,
+        value_type: PortType {
+            scalar: ScalarType::Bool,
+            unit: Unit::None,
+        },
+        cardinality: Some(InputCardinality::RequiredSingle),
+    };
+    let bool_output = |id: &str| PortDescriptor {
+        id: id.into(),
+        direction: PortDirection::Output,
+        value_type: PortType {
+            scalar: ScalarType::Bool,
+            unit: Unit::None,
+        },
+        cardinality: None,
+    };
+
+    for (type_id, ports) in [
+        (
+            "avic.logic.and",
+            vec![bool_input("A"), bool_input("B"), bool_output("OUT")],
+        ),
+        (
+            "avic.logic.or",
+            vec![bool_input("A"), bool_input("B"), bool_output("OUT")],
+        ),
+        (
+            "avic.logic.not",
+            vec![bool_input("IN"), bool_output("OUT")],
+        ),
+    ] {
+        registry.register(BlockTypeDescriptor {
+            type_id: type_id.into(),
+            version: 1,
+            stateful: false,
+            ports,
+        })?;
+    }
+
+    // DELAY is explicitly stateful: it is the only initial feedback boundary.
+    registry.register(BlockTypeDescriptor {
+        type_id: "avic.logic.delay".into(),
+        version: 1,
+        stateful: true,
+        ports: vec![bool_input("IN"), bool_output("OUT")],
+    })?;
+    Ok(registry)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -773,5 +829,32 @@ mod tests {
             registry.validate_graph(&graph),
             Err(GraphValidationError::UnknownBlockType { .. })
         ));
+    }
+
+    #[test]
+    fn standard_logic_registry_contains_versioned_boolean_contracts() {
+        let registry = standard_logic_block_registry().unwrap();
+        for type_id in ["avic.logic.and", "avic.logic.or", "avic.logic.not"] {
+            let descriptor = registry.get(type_id, 1).unwrap();
+            assert!(!descriptor.stateful);
+            assert_eq!(descriptor.validate(), Ok(()));
+        }
+        let delay = registry.get("avic.logic.delay", 1).unwrap();
+        assert!(delay.stateful);
+        assert_eq!(delay.validate(), Ok(()));
+        assert!(registry.get("avic.logic.and", 2).is_none());
+    }
+
+    #[test]
+    fn standard_logic_registry_rejects_duplicate_type_versions() {
+        let mut registry = standard_logic_block_registry().unwrap();
+        let duplicate = registry.get("avic.logic.and", 1).unwrap().clone();
+        assert_eq!(
+            registry.register(duplicate),
+            Err(TypeSystemError::DuplicateBlockType {
+                type_id: "avic.logic.and".into(),
+                version: 1,
+            })
+        );
     }
 }
