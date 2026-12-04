@@ -1808,7 +1808,7 @@ mod tests {
         let mut manager = WorkerNamedPipeEndpointManager::new();
         let mut hub = test_hub();
         let approval = DriverAdmissionGate::evaluate(
-            "bacnet-a",
+            worker_id.clone(),
             DriverProtocol::BacnetIp,
             test_complete_evidence(),
         )
@@ -1898,7 +1898,8 @@ mod tests {
         let helper = std::env::var("AVIC_WORKER_NAMED_PIPE_E2E_CLIENT")
             .expect("Windows CI must build the C Named Pipe E2E helper");
         let sid = current_process_sid().unwrap();
-        let pipe_name = format!(r"\\.\pipe\avic-worker-pid-fence-{}", std::process::id());
+        let worker_id = format!("bacnet-pid-fence-{}", std::process::id());
+        let pipe_name = format!(r"\\.\pipe\avic-worker-{worker_id}");
         let mut child = Command::new(helper)
             .arg(&pipe_name)
             .arg(std::process::id().to_string())
@@ -1940,7 +1941,7 @@ mod tests {
 
         manager
             .reconcile(&WorkerRuntimeBinding {
-                worker_id: "bacnet-a".into(),
+                worker_id: worker_id.clone(),
                 pid: Some(child_pid.saturating_add(1)),
                 generation: 1,
                 lifecycle_state: WorkerLifecycleState::Ready,
@@ -1951,7 +1952,7 @@ mod tests {
         drop(child.stdin.take());
         let result = manager
             .endpoints
-            .get("bacnet-a")
+            .get(&worker_id)
             .expect("test endpoint is bound")
             .endpoint
             .receive_and_enqueue(&mut hub, 100, 101);
@@ -1964,7 +1965,7 @@ mod tests {
         let _ = child.wait().unwrap();
         assert_ne!(output.trim(), "0 0", "foreign PID must never receive ACK");
         assert_eq!(hub.stats().queued_items, 0);
-        manager.deactivate("bacnet-a");
+        manager.deactivate(&worker_id);
     }
 
     #[test]
