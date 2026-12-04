@@ -1467,6 +1467,7 @@ mod tests {
         assert_eq!(parsed.serial_config.as_ref().unwrap()["baud_rate"], 9600);
     }
 
+    #[cfg(unix)]
     #[test]
     fn rtu_manifest_requires_signed_serial_config() {
         let mut value = manifest(
@@ -1482,6 +1483,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn rtu_manifest_rejects_invalid_signed_serial_settings() {
         let mut value = manifest(
