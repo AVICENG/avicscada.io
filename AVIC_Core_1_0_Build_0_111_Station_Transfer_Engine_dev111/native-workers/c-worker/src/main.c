@@ -640,6 +640,7 @@ static int process(worker_t *w, json_t *request) {
                 if (publisher_status < 0) {
                     response_payload = error_payload("INVALID_DATA_PLANE",
                         "Modbus Data Plane descriptor or point bindings are invalid");
+                    avic_serial_rtu_close(&w->serial_rtu);
                     valid = 0;
                 }
             }

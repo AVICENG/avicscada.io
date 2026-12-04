@@ -284,6 +284,10 @@ int avic_serial_rtu_open_inherited(
     dcb.fBinary = TRUE;
     dcb.fOutX = FALSE;
     dcb.fInX = FALSE;
+    dcb.fOutxCtsFlow = FALSE;
+    dcb.fOutxDsrFlow = FALSE;
+    dcb.fDsrSensitivity = FALSE;
+    dcb.fRtsControl = RTS_CONTROL_DISABLE;
     dcb.fAbortOnError = FALSE;
     if (!SetCommState(serial->handle, &dcb)) { free(serial); errno = EIO; return -1; }
     COMMTIMEOUTS timeouts;
@@ -316,6 +320,9 @@ int avic_serial_rtu_open_inherited(
     settings.c_lflag &= (tcflag_t)~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
     settings.c_cflag &= (tcflag_t)~(CSIZE | PARENB | PARODD | CSTOPB);
     settings.c_cflag |= CLOCAL | CREAD;
+#ifdef CRTSCTS
+    settings.c_cflag &= (tcflag_t)~CRTSCTS;
+#endif
     settings.c_cflag |= data_bits == 5 ? CS5 : data_bits == 6 ? CS6 : data_bits == 7 ? CS7 : CS8;
     if (parity != 'N') {
         settings.c_cflag |= PARENB;
