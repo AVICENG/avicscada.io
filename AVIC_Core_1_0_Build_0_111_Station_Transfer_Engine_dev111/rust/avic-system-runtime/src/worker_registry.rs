@@ -112,6 +112,7 @@ impl PreparedWorkerInstance {
             .ok_or_else(|| invalid("Data Plane point_bindings must contain 1..=4096 entries"))?;
         let mut point_ids = BTreeSet::new();
         let mut tuples = BTreeSet::new();
+        let mut rtu_unit_ids = BTreeSet::new();
         for binding in bindings {
             let object = binding
                 .as_object()
@@ -145,6 +146,9 @@ impl PreparedWorkerInstance {
                     .and_then(serde_json::Value::as_u64)
                     .filter(|value| *value <= 247 && (protocol != "modbus-rtu" || *value >= 1))
                     .ok_or_else(|| invalid("Modbus point binding unit_id is invalid"))?;
+                if protocol == "modbus-rtu" {
+                    rtu_unit_ids.insert(unit_id);
+                }
                 let function = object
                     .get("function")
                     .and_then(serde_json::Value::as_u64)
@@ -196,6 +200,30 @@ impl PreparedWorkerInstance {
         }
         if config.contains_key("point_bindings") {
             return Err(permission("Data Plane point manifest is already attached"));
+        }
+        if protocol == "modbus-rtu" {
+            let signed_units = rtu_unit_ids.into_iter().collect::<Vec<_>>();
+            let first_unit = *signed_units.first()
+                .ok_or_else(|| invalid("Modbus RTU manifest has no signed Unit IDs"))?;
+            let config = self.spec.initial_config.as_mut()
+                .and_then(serde_json::Value::as_object_mut)
+                .ok_or_else(|| invalid("prepared Worker config must be an object"))?;
+            if config.get("unit_id").is_some_and(|value| value.as_u64() != Some(first_unit)) {
+                return Err(permission("Modbus RTU unit_id differs from signed point bindings"));
+            }
+            if let Some(existing) = config.get("unit_ids") {
+                let mut configured = existing.as_array()
+                    .ok_or_else(|| invalid("Modbus RTU unit_ids must be an array"))?
+                    .iter()
+                    .map(|value| value.as_u64().ok_or_else(|| invalid("Modbus RTU unit_ids contains a non-integer")))
+                    .collect::<io::Result<Vec<_>>>()?;
+                configured.sort_unstable();
+                if configured != signed_units {
+                    return Err(permission("Modbus RTU unit_ids differ from signed point bindings"));
+                }
+            }
+            config.insert("unit_id".to_owned(), serde_json::json!(first_unit));
+            config.insert("unit_ids".to_owned(), serde_json::json!(signed_units));
         }
         self.inject_data_plane_descriptor(descriptor)?;
         self.spec
