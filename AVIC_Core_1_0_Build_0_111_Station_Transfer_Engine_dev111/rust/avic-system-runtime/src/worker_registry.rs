@@ -1474,14 +1474,32 @@ mod registry_load_tests {
             "epoch": 99,
             "session_id": "session-rtu-99"
         });
+        let rtu_point_manifest = serde_json::json!([
+            {"unit_id": 1, "function": 3, "address": 100, "point_id": "ahu.supply_temp"},
+            {"unit_id": 7, "function": 3, "address": 200, "point_id": "ahu.return_temp"}
+        ]);
         let rtu_allowlist = rtu_prepared
-            .inject_data_plane_provisioning(rtu_descriptor, point_manifest.clone())
+            .inject_data_plane_provisioning(rtu_descriptor.clone(), rtu_point_manifest.clone())
             .unwrap();
-        assert_eq!(rtu_allowlist, vec!["ahu.supply_temp"]);
+        assert_eq!(rtu_allowlist, vec!["ahu.return_temp", "ahu.supply_temp"]);
         assert_eq!(
             rtu_prepared.spec.initial_config.as_ref().unwrap()["point_bindings"],
-            point_manifest
+            rtu_point_manifest
         );
+        assert_eq!(rtu_prepared.spec.initial_config.as_ref().unwrap()["unit_id"], 1);
+        assert_eq!(
+            rtu_prepared.spec.initial_config.as_ref().unwrap()["unit_ids"],
+            serde_json::json!([1, 7])
+        );
+
+        let mut mismatched_unit = registry.prepare_instance(&descriptor).unwrap();
+        mismatched_unit.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("modbus-rtu");
+        mismatched_unit.spec.initial_config.as_mut().unwrap()["unit_id"] =
+            serde_json::json!(7);
+        assert!(mismatched_unit
+            .inject_data_plane_provisioning(rtu_descriptor, rtu_point_manifest)
+            .is_err());
 
         let mut duplicate_tuple = registry.prepare_instance(&descriptor).unwrap();
         let duplicate_manifest = serde_json::json!([
