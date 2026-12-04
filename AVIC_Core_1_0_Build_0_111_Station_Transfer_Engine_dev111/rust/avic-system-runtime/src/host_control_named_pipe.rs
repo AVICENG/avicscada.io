@@ -739,29 +739,50 @@ mod tests {
 
     fn open_pipe(name: &str) -> io::Result<File> {
         let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
-        let available =
-            unsafe { windows_sys::Win32::System::Pipes::WaitNamedPipeW(wide.as_ptr(), 10_000) };
-        if available == 0 {
-            return Err(io::Error::last_os_error());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let available = unsafe {
+                windows_sys::Win32::System::Pipes::WaitNamedPipeW(wide.as_ptr(), 100)
+            };
+            if available != 0 {
+                let handle = unsafe {
+                    windows_sys::Win32::Storage::FileSystem::CreateFileW(
+                        wide.as_ptr(),
+                        0x8000_0000 | 0x4000_0000,
+                        0,
+                        ptr::null(),
+                        3,
+                        // Request an impersonation-capable client token explicitly; the
+                        // server authenticates this SID before parsing or dispatching.
+                        0x0000_0080 | 0x0010_0000 | 0x0002_0000,
+                        ptr::null_mut(),
+                    )
+                };
+                if handle != INVALID_HANDLE_VALUE {
+                    // SAFETY: CreateFileW returned a new owned synchronous pipe handle.
+                    return Ok(unsafe { File::from_raw_handle(handle as RawHandle) });
+                }
+                let error = io::Error::last_os_error();
+                // The listener thread may have created an instance just before
+                // it begins accepting. Retry only documented transient pipe
+                // states; ACL/authentication failures remain immediate errors.
+                if !matches!(error.raw_os_error(), Some(2 | 121 | 231 | 232 | 233)) {
+                    return Err(error);
+                }
+            } else {
+                let error = io::Error::last_os_error();
+                if !matches!(error.raw_os_error(), Some(2 | 121 | 231)) {
+                    return Err(error);
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "named pipe listener did not become connectable before deadline",
+                ));
+            }
+            thread::sleep(Duration::from_millis(10));
         }
-        let handle = unsafe {
-            windows_sys::Win32::Storage::FileSystem::CreateFileW(
-                wide.as_ptr(),
-                0x8000_0000 | 0x4000_0000,
-                0,
-                ptr::null(),
-                3,
-                // Request an impersonation-capable client token explicitly; the
-                // server authenticates this SID before parsing or dispatching.
-                0x0000_0080 | 0x0010_0000 | 0x0002_0000,
-                ptr::null_mut(),
-            )
-        };
-        if handle == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: CreateFileW returned a new owned synchronous pipe handle.
-        Ok(unsafe { File::from_raw_handle(handle as RawHandle) })
     }
 
     #[test]
