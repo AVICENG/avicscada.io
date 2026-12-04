@@ -1,8 +1,9 @@
-//! Protocol-agnostic process supervision for AVIC native workers.
+//! AVIC Rust System Runtime: Station Runtime, FBD execution, and native Worker supervision.
 //!
-//! This crate owns process lifecycle only. It does not implement BACnet,
-//! Modbus, MQTT, OPC UA, S7, KNX, point semantics, or field control.
-//! Protocol IPC remains an explicit, separately versioned contract.
+//! Station Runtime owns canonical Point/Signal state and bounded FBD scans.
+//! Rust Supervisor owns C Worker process lifecycle and protocol-independent IPC.
+//! Protocol codecs remain separate, versioned C Worker components; physical
+//! commands are admitted only through the dedicated Command Gateway/Engine.
 
 pub mod control_protocol;
 pub mod control_sync;
