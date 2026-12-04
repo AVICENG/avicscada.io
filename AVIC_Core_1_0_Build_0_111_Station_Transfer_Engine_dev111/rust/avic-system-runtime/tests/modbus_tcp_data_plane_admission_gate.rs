@@ -14,7 +14,7 @@ use avic_system_runtime::WorkerSupervisor;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn host_request(operation: &str, payload: Value, request_id: &str) -> HostControlRequest {

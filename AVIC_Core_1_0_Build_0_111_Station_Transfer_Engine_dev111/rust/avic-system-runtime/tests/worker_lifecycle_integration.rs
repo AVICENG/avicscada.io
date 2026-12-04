@@ -90,22 +90,6 @@ fn standalone_supervisor_starts_real_child_through_initialize_configure_start() 
     assert_eq!(stopped.state, WorkerState::Stopped);
 }
 
-fn host_control_request(
-    version: u64,
-    request_id: &str,
-    operation: &str,
-    payload: serde_json::Value,
-) -> Vec<u8> {
-    serde_json::to_vec(&serde_json::json!({
-        "contract":"avic.runtime.host",
-        "version":version,
-        "request_id":request_id,
-        "operation":operation,
-        "payload":payload
-    }))
-    .unwrap()
-}
-
 #[test]
 fn standalone_host_rejects_legacy_autostart_without_staged_artifact_admission() {
     let nonce = SystemTime::now()
