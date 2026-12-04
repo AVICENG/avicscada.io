@@ -803,6 +803,7 @@ impl WorkerUdsEndpointManager {
     /// Release only the immutable OS endpoint configuration. Arm-state fencing
     /// is deliberately retained across unregister/re-register so an old epoch
     /// cannot be revived by reusing the same Worker ID.
+    #[allow(dead_code)] // Consumed by the Host-owned staged-start rollback path in the next integration change.
     pub(crate) fn unregister_endpoint_config(
         &mut self,
         worker_id: &str,
