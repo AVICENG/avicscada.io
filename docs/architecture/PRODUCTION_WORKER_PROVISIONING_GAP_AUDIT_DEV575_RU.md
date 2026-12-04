@@ -456,3 +456,21 @@ Linux fault-injection test ранее вручную вызывал `register_en
 4. Выполнить положительный E2E: подписанный Artifact → admission → Worker READY → взаимная аутентификация → Runtime lane/binding → endpoint activation → telemetry в Point Runtime → fence/revoke/cleanup.
 
 **Статус:** production provisioning остаётся намеренно выключенным. Это точное отражение текущего исходника, а не завершённая интеграция. Не объявлять Rust Runtime/Worker stack готовым до положительного E2E на Windows и Linux.
+
+## 24. DEV591–DEV592 — Supervisor-side mutual handshake authority (04.12.2026)
+
+Добавлен модуль `rust/avic-system-runtime/src/supervisor_session_authority.rs` и экспортирован из crate.
+
+### Реализовано
+- `SupervisorSessionHandshakeAuthority` реализует production-контракт `SessionHandshakeAuthority` и использует существующий `perform_supervisor_handshake` (Hello → Challenge → Finish → Confirm).
+- Введены явные обязательные границы: `SupervisorSessionCredentialSource` (service-owned credential bridge), `LiveWorkerIdentityVerifier` (проверка живого OS process identity), `StationRuntimeTransportConnector` (подключение к Runtime с проверкой OS peer identity и absolute I/O deadline).
+- Authority не принимает key ID, session context, PID/SID или секрет из Worker/IPC. Контекст поступает из доверенного credential source и проверяется против WorkerScope, PreparedWorkerInstance, Artifact Generation и Supervisor Runtime Epoch.
+- Вся replay-защита хранится в одном Supervisor-lifetime `SessionReplayGuard`; poisoned guard, недоступный транспорт, неверный scope или handshake fail closed.
+- Создаётся `BindingDescriptor` из подтверждённого криптографического контекста и capability digest; срок lease ограничен 1..300000 ms.
+- Одноразовый credential zeroize-ится при Drop; handshake получает владение secret buffer.
+- DEV592 добавил тестовые fixtures на полный WorkerSpec и проверки эскалации station/worker/driver/generation/epoch, capability digest и lease bounds.
+
+### Что ещё не подключено и не считается готовым
+Это composable authority, а не готовый платформенный transport. Конкретные production implementations трёх injected contracts пока обязательны: SecretStore-to-Supervisor credential bridge; Windows/Linux live Worker process verifier; Windows Named Pipe/Linux UDS client с реальной OS peer authentication и абсолютным deadline. Также session ID/control revision должны выдаваться доверенным provisioning owner и соответствовать точному active Artifact. Production composition root по-прежнему намеренно control-only.
+
+**Не заявлять production handshake готовым** до реализации этих platform adapters и positive E2E на Windows + Linux.
