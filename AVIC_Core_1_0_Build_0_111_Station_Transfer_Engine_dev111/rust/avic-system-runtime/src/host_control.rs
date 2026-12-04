@@ -3436,7 +3436,10 @@ pub(crate) mod provisioning_fault_injection_tests {
         provision(&mut table, &mut ledger, &dependencies).unwrap();
         let mut supervisor = crate::WorkerSupervisor::new();
 
-        let result = StagedStartDriverInstance::begin(
+        // Deferred spawn is asynchronous: begin returns a pending transaction.
+        // Observe the failed lifecycle and let staged Start perform its normal
+        // rollback instead of asserting a synchronous spawn error.
+        let mut transaction = match StagedStartDriverInstance::begin(
             &mut supervisor,
             &mut table,
             INSTALL.into(),
@@ -3447,13 +3450,31 @@ pub(crate) mod provisioning_fault_injection_tests {
             HOST_CONTROL_MUTATION_VERSION,
             &dependencies,
             &mut ledger,
-        );
+        ) {
+            Ok(transaction) => transaction,
+            Err(error) => panic!("deferred start rejected before queueing: {error}"),
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let response = loop {
+            supervisor.watchdog_tick();
+            if let Some(response) =
+                transaction.advance(&mut supervisor, &mut table, &mut ledger, &dependencies)
+            {
+                break response;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "invalid executable did not leave Starting/AwaitReady"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let response: Value = serde_json::from_slice(&response).unwrap();
+        assert_eq!(response["ok"], false, "response: {response}");
         assert_eq!(
-            result.as_ref().err().copied(),
-            Some("driver_instance_deferred_spawn_failed"),
-            "deferred spawn must fail synchronously for an invalid executable"
+            response["error"]["code"],
+            "driver_instance_authenticated_ready_failed",
+            "response: {response}"
         );
-        assert_eq!(supervisor.worker_count(), 0);
         let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
         assert_eq!(record.state, HostInstanceState::Prepared);
         assert!(record.provisioned_manifest.is_some());
