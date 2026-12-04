@@ -84,6 +84,9 @@ impl std::error::Error for InstanceTableError {}
 pub struct ProvisionedManifestState {
     pub manifest_id: String,
     pub manifest_sha256: String,
+    /// Source identity is signed Station Artifact data and must survive provisioning
+    /// so the Host can install the matching OS endpoint config at staged Start.
+    pub source_id: String,
     pub point_bindings: Value,
     pub point_ids: Vec<String>,
     pub serial_config: Option<Value>,
@@ -1067,6 +1070,7 @@ mod tests {
                 ProvisionedManifestState {
                     manifest_id: "station-artifact-7".into(),
                     manifest_sha256: "c".repeat(64),
+                    source_id: "source-a".into(),
                     point_bindings: point_bindings.clone(),
                     point_ids: vec!["ahu.supply_temp".into()],
                     serial_config: None,
@@ -1309,6 +1313,7 @@ mod tests {
                     ProvisionedManifestState {
                         manifest_id: "station-artifact-12".into(),
                         manifest_sha256: "d".repeat(64),
+                        source_id: "source-a".into(),
                         point_bindings: point_bindings.clone(),
                         point_ids: vec!["ahu.supply_temp".into()],
                         serial_config: None,

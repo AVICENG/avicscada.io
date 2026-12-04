@@ -555,6 +555,7 @@ pub fn provision_driver_instance_transaction(
     let manifest = crate::host_instance_table::ProvisionedManifestState {
         manifest_id: manifest_id.to_owned(),
         manifest_sha256: manifest_sha256.to_owned(),
+        source_id: resolved.source_id,
         point_bindings: resolved.point_bindings,
         point_ids: resolved.point_ids.clone(),
         serial_config: resolved.serial_config,
