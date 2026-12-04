@@ -2,6 +2,7 @@
 use crate::session_auth::SessionContext;
 use crate::station_control_handshake::{StationControlSecretStore, StoredStationControlCredential};
 use serde::Deserialize;
+use std::ffi::c_void;
 use std::fs::OpenOptions;
 use std::io::{self, Read};
 use std::os::windows::ffi::OsStrExt;
@@ -11,8 +12,9 @@ use zeroize::{Zeroize, Zeroizing};
 use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::{
     EqualSid, GetSecurityDescriptorDacl, IsValidSid, ACCESS_ALLOWED_ACE,
-    ACCESS_ALLOWED_ACE_TYPE, ACE_HEADER, GetAce, GetLengthSid,
+    ACE_HEADER, GetAce, GetLengthSid,
 };
+use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSidToSidW, GetNamedSecurityInfoW, DACL_SECURITY_INFORMATION,
     OWNER_SECURITY_INFORMATION, SE_FILE_OBJECT,
@@ -179,7 +181,7 @@ fn verify_service_acl(path: &Path, service_sid: &[u8]) -> io::Result<()> {
         }
         Ok(())
     })();
-    unsafe { LocalFree(descriptor as isize); }
+    unsafe { LocalFree(descriptor as *mut c_void); }
     result
 }
 
@@ -192,13 +194,13 @@ fn parse_sid(value: &str) -> io::Result<Vec<u8>> {
     }
     let length = unsafe { GetLengthSid(sid) } as usize;
     let bytes = unsafe { std::slice::from_raw_parts(sid as *const u8, length) }.to_vec();
-    unsafe { LocalFree(sid as isize); }
+    unsafe { LocalFree(sid as *mut c_void); }
     Ok(bytes)
 }
 
 unsafe fn zero_and_free_dpapi(ptr: *mut u8, len: usize) {
     std::ptr::write_bytes(ptr, 0, len);
-    LocalFree(ptr as isize);
+    LocalFree(ptr as *mut c_void);
 }
 
 fn decode_hex(value: &str) -> io::Result<Vec<u8>> {
