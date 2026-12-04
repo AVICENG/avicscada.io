@@ -1735,7 +1735,7 @@ fn impersonated_client_sid(pipe: HANDLE) -> io::Result<String> {
     result
 }
 
-fn token_user_sid_string(token: HANDLE) -> io::Result<String> {
+pub(crate) fn token_user_sid_string(token: HANDLE) -> io::Result<String> {
     let mut required = 0u32;
     unsafe { GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut required) };
     if required == 0 || required > 64 * 1024 {

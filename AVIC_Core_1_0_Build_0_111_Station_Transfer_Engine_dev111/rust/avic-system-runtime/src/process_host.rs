@@ -908,6 +908,59 @@ pub(crate) fn verify_process_start_token(identity: &ProcessIdentity) -> io::Resu
 }
 
 #[cfg(windows)]
+/// Read the actual Worker process token SID only after pinning the PID to the
+/// measured creation-time identity. The retained process HANDLE prevents PID
+/// reuse from redirecting the token query to another process.
+pub(crate) fn process_user_sid(identity: &ProcessIdentity) -> io::Result<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+    use windows_sys::Win32::Security::TOKEN_QUERY;
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    if identity.pid == 0 || identity.start_token == 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Worker process identity"));
+    }
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, identity.pid) };
+    if process.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    struct OwnedProcess(HANDLE);
+    impl Drop for OwnedProcess {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+    let process = OwnedProcess(process);
+    let mut creation: FILETIME = unsafe { std::mem::zeroed() };
+    let mut exit: FILETIME = unsafe { std::mem::zeroed() };
+    let mut kernel: FILETIME = unsafe { std::mem::zeroed() };
+    let mut user: FILETIME = unsafe { std::mem::zeroed() };
+    if unsafe { GetProcessTimes(process.0, &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let start_token = ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64;
+    if start_token != identity.start_token {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Worker PID was reused"));
+    }
+
+    let mut token: HANDLE = std::ptr::null_mut();
+    if unsafe { OpenProcessToken(process.0, TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let sid = crate::worker_named_pipe::token_user_sid_string(token);
+    unsafe { CloseHandle(token) };
+    let sid = sid?;
+    if !verify_process_identity(identity)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Worker process identity changed while reading its token SID",
+        ));
+    }
+    Ok(sid)
+}
+
+#[cfg(windows)]
 pub(crate) fn verify_process_start_token(identity: &ProcessIdentity) -> io::Result<bool> {
     use std::mem::zeroed;
     use windows_sys::Win32::Foundation::FILETIME;
