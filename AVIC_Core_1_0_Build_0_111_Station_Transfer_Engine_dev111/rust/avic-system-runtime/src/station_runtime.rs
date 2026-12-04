@@ -21,8 +21,7 @@ use crate::control_sync::{
     ControlSyncError, ProcessIdentity,
 };
 use crate::fbd_runtime::{
-    FbdExecutionEngine, FbdExecutionError, FbdQuality, FbdScanScheduler, FbdSignal,
-    FbdTickResult,
+    FbdExecutionEngine, FbdExecutionError, FbdQuality, FbdScanScheduler, FbdSignal, FbdTickResult,
 };
 use crate::point_value_v2::EffectiveQuality;
 use crate::session_auth::{SessionContext, SessionKeyMaterial};
