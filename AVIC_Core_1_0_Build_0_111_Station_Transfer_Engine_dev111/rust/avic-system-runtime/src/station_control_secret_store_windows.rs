@@ -7,6 +7,7 @@ use std::fs::OpenOptions;
 use std::io::{self, Read};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::io::AsRawHandle;
 use std::path::{Component, Path, PathBuf};
 use zeroize::{Zeroize, Zeroizing};
 use windows_sys::Win32::Foundation::LocalFree;
@@ -16,7 +17,7 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
 use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSidToSidW, GetNamedSecurityInfoW, DACL_SECURITY_INFORMATION,
+    ConvertStringSidToSidW, GetNamedSecurityInfoW, GetSecurityInfo, DACL_SECURITY_INFORMATION,
     OWNER_SECURITY_INFORMATION, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::Cryptography::{
@@ -88,7 +89,7 @@ impl StationControlSecretStore for WindowsStationControlSecretStore {
         {
             return Err(denied("credential file type, reparse state or size rejected"));
         }
-        verify_service_acl(&path, &self.service_sid)?;
+        verify_service_acl_handle(file.as_raw_handle() as *mut c_void, &self.service_sid)?;
         let mut protected = Zeroizing::new(Vec::with_capacity(metadata.len() as usize));
         file.take(MAX_PROTECTED_FILE_BYTES + 1).read_to_end(&mut protected)?;
         if protected.len() as u64 > MAX_PROTECTED_FILE_BYTES {
@@ -143,6 +144,21 @@ impl StationControlSecretStore for WindowsStationControlSecretStore {
     }
 }
 
+fn verify_service_acl_handle(handle: *mut c_void, service_sid: &[u8]) -> io::Result<()> {
+    let mut owner = std::ptr::null_mut();
+    let mut dacl = std::ptr::null_mut();
+    let mut descriptor = std::ptr::null_mut();
+    let status = unsafe {
+        GetSecurityInfo(handle, SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner, std::ptr::null_mut(), &mut dacl, std::ptr::null_mut(), &mut descriptor)
+    };
+    if status != 0 { return Err(io::Error::from_raw_os_error(status as i32)); }
+    let result = validate_security_descriptor(owner, dacl, descriptor, service_sid);
+    unsafe { LocalFree(descriptor as *mut c_void); }
+    result
+}
+
 fn verify_service_acl(path: &Path, service_sid: &[u8]) -> io::Result<()> {
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut owner = std::ptr::null_mut();
@@ -154,35 +170,42 @@ fn verify_service_acl(path: &Path, service_sid: &[u8]) -> io::Result<()> {
             &mut owner, std::ptr::null_mut(), &mut dacl, std::ptr::null_mut(), &mut descriptor)
     };
     if status != 0 { return Err(io::Error::from_raw_os_error(status as i32)); }
-    let result = (|| {
-        if owner.is_null() || dacl.is_null() || unsafe { IsValidSid(owner) } == 0
-            || unsafe { EqualSid(owner, service_sid.as_ptr() as *mut _) } == 0
-        { return Err(denied("credential object owner is not configured service SID")); }
-        let mut present = 0;
-        let mut descriptor_dacl = std::ptr::null_mut();
-        let mut defaulted = 0;
-        if unsafe { GetSecurityDescriptorDacl(descriptor, &mut present, &mut descriptor_dacl, &mut defaulted) } == 0
-            || present == 0 || descriptor_dacl.is_null() || descriptor_dacl != dacl
-        { return Err(denied("credential object has missing or null DACL")); }
-        for index in 0..unsafe { (*dacl).AceCount } {
-            let mut ace = std::ptr::null_mut();
-            if unsafe { GetAce(dacl, index as u32, &mut ace) } == 0 || ace.is_null() {
-                return Err(denied("credential DACL ACE could not be inspected"));
-            }
-            let header = unsafe { &*(ace as *const ACE_HEADER) };
-            if header.AceType != ACCESS_ALLOWED_ACE_TYPE {
-                return Err(denied("credential DACL contains unsupported ACE type"));
-            }
-            let allowed = unsafe { &*(ace as *const ACCESS_ALLOWED_ACE) };
-            let sid_ptr = &allowed.SidStart as *const u32 as *mut _;
-            if unsafe { IsValidSid(sid_ptr) } == 0
-                || unsafe { EqualSid(sid_ptr, service_sid.as_ptr() as *mut _) } == 0
-            { return Err(denied("credential DACL grants access outside service SID")); }
-        }
-        Ok(())
-    })();
+    let result = validate_security_descriptor(owner, dacl, descriptor, service_sid);
     unsafe { LocalFree(descriptor as *mut c_void); }
     result
+}
+
+fn validate_security_descriptor(
+    owner: *mut c_void,
+    dacl: *mut windows_sys::Win32::Security::ACL,
+    descriptor: *mut c_void,
+    service_sid: &[u8],
+) -> io::Result<()> {
+    if owner.is_null() || dacl.is_null() || unsafe { IsValidSid(owner) } == 0
+        || unsafe { EqualSid(owner, service_sid.as_ptr() as *mut _) } == 0
+    { return Err(denied("credential object owner is not configured service SID")); }
+    let mut present = 0;
+    let mut descriptor_dacl = std::ptr::null_mut();
+    let mut defaulted = 0;
+    if unsafe { GetSecurityDescriptorDacl(descriptor, &mut present, &mut descriptor_dacl, &mut defaulted) } == 0
+        || present == 0 || descriptor_dacl.is_null() || descriptor_dacl != dacl
+    { return Err(denied("credential object has missing or null DACL")); }
+    for index in 0..unsafe { (*dacl).AceCount } {
+        let mut ace = std::ptr::null_mut();
+        if unsafe { GetAce(dacl, index as u32, &mut ace) } == 0 || ace.is_null() {
+            return Err(denied("credential DACL ACE could not be inspected"));
+        }
+        let header = unsafe { &*(ace as *const ACE_HEADER) };
+        if header.AceType != ACCESS_ALLOWED_ACE_TYPE {
+            return Err(denied("credential DACL contains unsupported ACE type"));
+        }
+        let allowed = unsafe { &*(ace as *const ACCESS_ALLOWED_ACE) };
+        let sid_ptr = &allowed.SidStart as *const u32 as *mut _;
+        if unsafe { IsValidSid(sid_ptr) } == 0
+            || unsafe { EqualSid(sid_ptr, service_sid.as_ptr() as *mut _) } == 0
+        { return Err(denied("credential DACL grants access outside service SID")); }
+    }
+    Ok(())
 }
 
 fn parse_sid(value: &str) -> io::Result<Vec<u8>> {
