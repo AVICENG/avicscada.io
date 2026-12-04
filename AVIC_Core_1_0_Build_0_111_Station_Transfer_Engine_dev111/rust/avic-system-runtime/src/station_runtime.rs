@@ -20,15 +20,15 @@ use crate::control_sync::{
     BindingDescriptor, ControlBindingRegistry, ControlMessageAcceptance, ControlMessageReplayGuard,
     ControlSyncError, ProcessIdentity,
 };
+use crate::fbd_runtime::{
+    FbdExecutionEngine, FbdExecutionError, FbdQuality, FbdScanScheduler, FbdSignal,
+    FbdTickResult,
+};
 use crate::point_value_v2::EffectiveQuality;
 use crate::session_auth::{SessionContext, SessionKeyMaterial};
 use crate::startup_grace::{
     CommandAdmission, DependencyReadiness, StartupDependencyPolicy, StartupGraceCoordinator,
     StartupGraceError,
-};
-use crate::fbd_runtime::{
-    FbdExecutionEngine, FbdExecutionError, FbdQuality, FbdScanScheduler, FbdSignal,
-    FbdTickResult,
 };
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 use serde_json::Value;
@@ -259,7 +259,6 @@ impl StationRuntime {
         })
     }
 
-
     /// Install a compiler-produced FBD IR engine before the Station starts.
     /// The engine is fenced to this exact Station Generation.
     pub fn install_fbd_engine(
@@ -295,10 +294,8 @@ impl StationRuntime {
         if self.fbd_engine.is_none() || self.fbd_scheduler.is_some() {
             return Err(StationFbdError::InvalidOutputBinding);
         }
-        self.fbd_scheduler = Some(
-            FbdScanScheduler::new(period, first_deadline)
-                .map_err(StationFbdError::Schedule)?,
-        );
+        self.fbd_scheduler =
+            Some(FbdScanScheduler::new(period, first_deadline).map_err(StationFbdError::Schedule)?);
         Ok(())
     }
 
@@ -338,18 +335,23 @@ impl StationRuntime {
         let point_id = point_id.into();
         let block_id = block_id.into();
         let port_id = port_id.into();
-        let engine = self.fbd_engine.as_ref().ok_or(StationFbdError::EngineNotInstalled)?;
+        let engine = self
+            .fbd_engine
+            .as_ref()
+            .ok_or(StationFbdError::EngineNotInstalled)?;
         if point_id.trim().is_empty()
             || self.points.contains_key(&point_id)
             || self.fbd_output_bindings.contains_key(&point_id)
-            || self.fbd_output_bindings.values().any(|source| {
-                source.0 == block_id && source.1 == port_id
-            })
+            || self
+                .fbd_output_bindings
+                .values()
+                .any(|source| source.0 == block_id && source.1 == port_id)
             || !engine.has_output_port(&block_id, &port_id)
         {
             return Err(StationFbdError::InvalidOutputBinding);
         }
-        self.fbd_output_bindings.insert(point_id, (block_id, port_id));
+        self.fbd_output_bindings
+            .insert(point_id, (block_id, port_id));
         Ok(())
     }
 
@@ -371,10 +373,7 @@ impl StationRuntime {
 
     /// Execute exactly one bounded FBD scan and atomically publish all configured
     /// outputs into the Station's canonical Point store.
-    fn execute_fbd_tick(
-        &mut self,
-        now_unix_ns: u64,
-    ) -> Result<FbdTickResult, StationFbdError> {
+    fn execute_fbd_tick(&mut self, now_unix_ns: u64) -> Result<FbdTickResult, StationFbdError> {
         if self.state != StationRuntimeState::Running {
             return Err(StationFbdError::InvalidRuntimeState(self.state));
         }
@@ -409,10 +408,7 @@ impl StationRuntime {
                 source_timestamp_ns: signal.source_timestamp_ns,
                 receive_timestamp_ns: now_unix_ns,
                 server_timestamp_ns: now_unix_ns,
-                source_id: format!(
-                    "fbd:{}:{}:{}",
-                    result.artifact_id, block_id, port_id
-                ),
+                source_id: format!("fbd:{}:{}:{}", result.artifact_id, block_id, port_id),
                 generation: result.generation,
                 sequence: result.tick_sequence,
                 status_flags: 0,
@@ -1116,8 +1112,6 @@ mod tests {
         }
     }
 
-
-
     #[test]
     fn station_scheduler_runs_only_when_due_and_skips_missed_periods() {
         use crate::fbd_runtime::{FbdExecutionEngine, FbdSignal};
@@ -1134,7 +1128,11 @@ mod tests {
                     type_id: "avic.io.bool_input".into(),
                     type_version: 1,
                 },
-                GraphBlock { id: "not".into(), type_id: "avic.logic.not".into(), type_version: 1 },
+                GraphBlock {
+                    id: "not".into(),
+                    type_id: "avic.logic.not".into(),
+                    type_version: 1,
+                },
             ],
             connections: vec![GraphConnection {
                 id: "wire-1".into(),
@@ -1151,23 +1149,20 @@ mod tests {
             "artifact-9",
             100,
             Duration::from_secs(1),
-        ).unwrap();
+        )
+        .unwrap();
 
         let start = Instant::now();
         let mut station = StationRuntime::new("station-1", 9).unwrap();
         station.install_fbd_engine(engine).unwrap();
         station.bind_fbd_output("FBD/NOT", "not", "OUT").unwrap();
         station
-            .configure_fbd_schedule(
-                Duration::from_millis(10),
-                start + Duration::from_millis(10),
-            )
+            .configure_fbd_schedule(Duration::from_millis(10), start + Duration::from_millis(10))
             .unwrap();
         station.start().unwrap();
-        station.set_fbd_external_input(
-            "input",
-            FbdSignal::good(true, None, 1, 9, "artifact-9"),
-        ).unwrap();
+        station
+            .set_fbd_external_input("input", FbdSignal::good(true, None, 1, 9, "artifact-9"))
+            .unwrap();
 
         assert!(station
             .tick_fbd_scheduled(start + Duration::from_millis(9), 100)
@@ -1183,7 +1178,10 @@ mod tests {
             .tick_fbd_scheduled(start + Duration::from_millis(45), 300)
             .unwrap()
             .is_none());
-        assert_eq!(station.point_snapshot("FBD/NOT").unwrap().value, Value::Bool(false));
+        assert_eq!(
+            station.point_snapshot("FBD/NOT").unwrap().value,
+            Value::Bool(false)
+        );
     }
 
     #[test]
@@ -1202,7 +1200,11 @@ mod tests {
                     type_id: "avic.io.bool_input".into(),
                     type_version: 1,
                 },
-                GraphBlock { id: "not".into(), type_id: "avic.logic.not".into(), type_version: 1 },
+                GraphBlock {
+                    id: "not".into(),
+                    type_id: "avic.logic.not".into(),
+                    type_version: 1,
+                },
             ],
             connections: vec![GraphConnection {
                 id: "wire-1".into(),
@@ -1213,25 +1215,24 @@ mod tests {
             }],
         };
         let ir = compile_graph(&registry, &graph).unwrap();
-        let engine = FbdExecutionEngine::new(
-            &registry, ir, 9, "artifact-9", 100, Duration::from_secs(1),
-        ).unwrap();
+        let engine =
+            FbdExecutionEngine::new(&registry, ir, 9, "artifact-9", 100, Duration::from_secs(1))
+                .unwrap();
 
         let start = Instant::now();
         let mut station = StationRuntime::new("station-1", 9).unwrap();
         station.install_fbd_engine(engine).unwrap();
         station.bind_fbd_output("FBD/NOT", "not", "OUT").unwrap();
         station
-            .configure_fbd_schedule(
-                Duration::from_millis(10),
-                start + Duration::from_millis(10),
-            )
+            .configure_fbd_schedule(Duration::from_millis(10), start + Duration::from_millis(10))
             .unwrap();
         station.start().unwrap();
-        station.set_fbd_external_input(
-            "input",
-            FbdSignal::good(true, Some(100), 1, 9, "artifact-9"),
-        ).unwrap();
+        station
+            .set_fbd_external_input(
+                "input",
+                FbdSignal::good(true, Some(100), 1, 9, "artifact-9"),
+            )
+            .unwrap();
         let result = station
             .tick_fbd_scheduled(start + Duration::from_millis(10), 200)
             .unwrap()
@@ -1257,12 +1258,21 @@ mod tests {
         let ir = avic_engineering_core::compile_graph(&registry, &FbdGraph::default());
         assert!(ir.is_ok());
         let wrong_generation = FbdExecutionEngine::new(
-            &registry, ir.unwrap(), 10, "artifact-10", 10, Duration::from_secs(1),
-        ).unwrap();
+            &registry,
+            ir.unwrap(),
+            10,
+            "artifact-10",
+            10,
+            Duration::from_secs(1),
+        )
+        .unwrap();
         let mut station = StationRuntime::new("station-1", 9).unwrap();
         assert_eq!(
             station.install_fbd_engine(wrong_generation),
-            Err(StationFbdError::GenerationMismatch { expected: 9, received: 10 })
+            Err(StationFbdError::GenerationMismatch {
+                expected: 9,
+                received: 10
+            })
         );
         let engine = FbdExecutionEngine::new(
             &registry,
@@ -1271,7 +1281,8 @@ mod tests {
             "artifact-9",
             10,
             Duration::from_secs(1),
-        ).unwrap();
+        )
+        .unwrap();
         station.install_fbd_engine(engine).unwrap();
         assert_eq!(
             station.start(),
