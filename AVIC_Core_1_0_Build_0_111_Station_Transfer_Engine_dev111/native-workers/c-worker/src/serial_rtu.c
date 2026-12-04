@@ -380,6 +380,7 @@ int avic_serial_rtu_read(
         uint16_t received_exception_crc = (uint16_t)exception[3]
             | (uint16_t)((uint16_t)exception[4] << 8);
         if (exception_crc != received_exception_crc) { errno = EBADMSG; return -1; }
+        serial_inter_frame_delay(serial);
         errno = EREMOTEIO;
         return -1;
     }
