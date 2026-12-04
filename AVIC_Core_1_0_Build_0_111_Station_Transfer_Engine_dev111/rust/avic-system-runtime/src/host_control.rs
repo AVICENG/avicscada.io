@@ -15,7 +15,7 @@ use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use serde_json::Value;
 use std::sync::Arc;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const HOST_CONTROL_CONTRACT: &str = "avic.runtime.host";
@@ -4360,6 +4360,10 @@ pub(crate) mod provisioning_fault_injection_tests {
             // activation; the silent mode is reserved for READY-timeout tests.
             actual_prepared.spec.args.clear();
 
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
             let ledger_path = crate::host_generation_ledger::test_ledger_path("staged-partial-uds");
             let endpoint_dir =
                 std::env::temp_dir().join(format!("avuds-{}-{nonce:x}", std::process::id()));
@@ -4607,10 +4611,6 @@ pub(crate) mod provisioning_fault_injection_tests {
             // activation; the silent mode is reserved for READY-timeout tests.
             actual_prepared.spec.args.clear();
 
-            let nonce = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
             let ledger_path =
                 crate::host_generation_ledger::test_ledger_path("staged-partial-pipe");
             let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
