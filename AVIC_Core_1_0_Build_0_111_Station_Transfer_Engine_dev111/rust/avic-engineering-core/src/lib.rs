@@ -123,6 +123,8 @@ pub enum TypeSystemError {
     OutputHasInputCardinality(String),
     InputMissingCardinality(String),
     UnitDimensionMismatch { source: Unit, target: Unit },
+    UnitMismatch { source: Unit, target: Unit },
+    DuplicateBlockType { type_id: String, version: u32 },
     ScalarTypeMismatch { source: ScalarType, target: ScalarType },
     WrongPortDirection,
 }
@@ -182,8 +184,8 @@ pub fn validate_connection(
             target: target.value_type.scalar,
         });
     }
-    if source.value_type.unit.dimension() != target.value_type.unit.dimension() {
-        return Err(TypeSystemError::UnitDimensionMismatch {
+    if source.value_type.unit != target.value_type.unit {
+        return Err(TypeSystemError::UnitMismatch {
             source: source.value_type.unit,
             target: target.value_type.unit,
         });
@@ -249,6 +251,12 @@ impl BlockTypeRegistry {
     pub fn register(&mut self, descriptor: BlockTypeDescriptor) -> Result<(), TypeSystemError> {
         descriptor.validate()?;
         let key = (descriptor.type_id.clone(), descriptor.version);
+        if self.descriptors.contains_key(&key) {
+            return Err(TypeSystemError::DuplicateBlockType {
+                type_id: descriptor.type_id,
+                version: descriptor.version,
+            });
+        }
         self.descriptors.insert(key, descriptor);
         Ok(())
     }
@@ -444,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn same_dimension_different_units_require_explicit_conversion_block() {
+    fn different_units_require_an_explicit_conversion_block() {
         let source = port("out", PortDirection::Output, ScalarType::F64, Unit::Celsius, None);
         let target = port(
             "in",
@@ -453,7 +461,13 @@ mod tests {
             Unit::Kelvin,
             Some(InputCardinality::RequiredSingle),
         );
-        assert_eq!(validate_connection(&source, &target), Ok(()));
+        assert_eq!(
+            validate_connection(&source, &target),
+            Err(TypeSystemError::UnitMismatch {
+                source: Unit::Celsius,
+                target: Unit::Kelvin
+            })
+        );
 
         let wrong_dimension = port(
             "in",
@@ -464,7 +478,7 @@ mod tests {
         );
         assert_eq!(
             validate_connection(&source, &wrong_dimension),
-            Err(TypeSystemError::UnitDimensionMismatch {
+            Err(TypeSystemError::UnitMismatch {
                 source: Unit::Celsius,
                 target: Unit::Pascal
             })
