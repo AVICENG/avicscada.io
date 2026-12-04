@@ -168,7 +168,6 @@ static int parse_unit_ids(worker_t *w, json_t *payload, int default_unit_id) {
 static int unit_id_allowed(const worker_t *w, int unit_id) {
     for (size_t i = 0; i < w->unit_id_count; ++i)
         if (w->unit_ids[i] == unit_id) return 1;
-    close_worker_transport(&worker);
     return 0;
 }
 
@@ -770,9 +769,9 @@ int main(int argc, char **argv) {
             fflush(stderr);
         }
         json_decref(request);
-        if (!ok) { close_modbus(&worker); return 3; }
+        if (!ok) { close_worker_transport(&worker); return 3; }
     }
-    close_modbus(&worker);
+    close_worker_transport(&worker);
     avic_modbus_telemetry_publisher_destroy(worker.telemetry);
     return 0;
 }

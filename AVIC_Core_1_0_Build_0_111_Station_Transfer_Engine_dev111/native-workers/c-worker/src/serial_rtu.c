@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "serial_rtu.h"
 #include <errno.h>
 #include <limits.h>
@@ -23,7 +24,7 @@ struct avic_serial_rtu {
     int fd;
 #endif
     int timeout_ms;
-    int rts;
+    int rts; /* 0=none, 1=RTS_UP, 2=RTS_DOWN */
 };
 
 static uint16_t crc16(const uint8_t *data, size_t length) {
@@ -165,13 +166,13 @@ int avic_serial_rtu_open_inherited(
     avic_serial_rtu *serial = (avic_serial_rtu *)calloc(1, sizeof(*serial));
     if (!serial) return -1;
     serial->timeout_ms = timeout_ms;
-    serial->rts = strcmp(rts_mode, "none") != 0;
+    serial->rts = strcmp(rts_mode, "up") == 0 ? 1 : (strcmp(rts_mode, "down") == 0 ? 2 : 0);
 #ifdef _WIN32
     char value[64];
     DWORD length = GetEnvironmentVariableA("AVIC_WORKER_SERIAL_HANDLE", value, sizeof(value));
     if (length == 0 || length >= sizeof(value)) { free(serial); errno = EBADF; return -1; }
     char *end = NULL;
-    unsigned long long raw = _strtoui64(value, &end, 10);
+    unsigned long long raw = strtoull(value, &end, 10);
     if (!end || *end != '\0' || raw == 0) { free(serial); errno = EBADF; return -1; }
     serial->handle = (HANDLE)(uintptr_t)raw;
     DWORD flags = 0;
@@ -194,7 +195,7 @@ int avic_serial_rtu_open_inherited(
     if (!SetCommState(serial->handle, &dcb)) { free(serial); errno = EIO; return -1; }
     COMMTIMEOUTS timeouts;
     memset(&timeouts, 0, sizeof(timeouts));
-    timeouts.ReadIntervalTimeout = MAXDWORD;
+    timeouts.ReadIntervalTimeout = 0;
     timeouts.ReadTotalTimeoutConstant = (DWORD)timeout_ms;
     timeouts.WriteTotalTimeoutConstant = (DWORD)timeout_ms;
     if (!SetCommTimeouts(serial->handle, &timeouts)
@@ -261,21 +262,25 @@ int avic_serial_rtu_read(
 #else
     if (tcflush(serial->fd, TCIFLUSH) != 0) return -1;
 #endif
-    if (set_rts(serial, strcmp("up", "up") == 0) != 0) return -1;
+    if (serial->rts != 0 && set_rts(serial, serial->rts == 1) != 0) return -1;
     if (serial_write_all(serial, request, sizeof(request)) != 0) return -1;
 #ifdef _WIN32
     if (!FlushFileBuffers(serial->handle)) { errno = EIO; return -1; }
 #else
     if (tcdrain(serial->fd) != 0) return -1;
 #endif
-    if (set_rts(serial, 0) != 0) return -1;
+    if (serial->rts != 0 && set_rts(serial, serial->rts == 2) != 0) return -1;
 
     uint8_t header[3];
     if (serial_read_exact(serial, header, sizeof(header)) != 0) return -1;
     if (header[0] != unit_id) { errno = EPROTO; return -1; }
     if (header[1] == (uint8_t)(function | 0x80u)) {
-        uint8_t trailer[2];
-        if (serial_read_exact(serial, trailer, sizeof(trailer)) != 0) return -1;
+        uint8_t exception[5] = { header[0], header[1], header[2], 0, 0 };
+        if (serial_read_exact(serial, exception + 3, 2) != 0) return -1;
+        uint16_t exception_crc = crc16(exception, 3);
+        uint16_t received_exception_crc = (uint16_t)exception[3]
+            | (uint16_t)((uint16_t)exception[4] << 8);
+        if (exception_crc != received_exception_crc) { errno = EBADMSG; return -1; }
         errno = EREMOTEIO;
         return -1;
     }
