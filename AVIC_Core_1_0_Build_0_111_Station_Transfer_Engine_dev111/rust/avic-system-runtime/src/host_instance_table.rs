@@ -86,6 +86,7 @@ pub struct ProvisionedManifestState {
     pub manifest_sha256: String,
     pub point_bindings: Value,
     pub point_ids: Vec<String>,
+    pub serial_config: Option<Value>,
 }
 
 /// Ephemeral authority for one live process incarnation; never restored from ledger.
@@ -411,6 +412,7 @@ impl HostInstanceTable {
             || manifest.point_ids.is_empty()
             || manifest.point_ids.len() > 4096
             || manifest.point_bindings.as_array().is_none()
+            || manifest.serial_config.as_ref().is_some_and(|config| !config.is_object())
         {
             return Err(InstanceTableError::InvalidManifest);
         }
@@ -1064,6 +1066,7 @@ mod tests {
                     manifest_sha256: "c".repeat(64),
                     point_bindings: point_bindings.clone(),
                     point_ids: vec!["ahu.supply_temp".into()],
+                    serial_config: None,
                 },
             )
             .unwrap();
@@ -1305,6 +1308,7 @@ mod tests {
                         manifest_sha256: "d".repeat(64),
                         point_bindings: point_bindings.clone(),
                         point_ids: vec!["ahu.supply_temp".into()],
+                        serial_config: None,
                     },
                 )
                 .unwrap();

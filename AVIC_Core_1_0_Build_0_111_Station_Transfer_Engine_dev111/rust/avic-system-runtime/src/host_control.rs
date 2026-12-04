@@ -35,6 +35,8 @@ pub struct ResolvedPointManifest {
     pub source_id: String,
     pub point_ids: Vec<String>,
     pub point_bindings: Value,
+    /// Signed transport parameters; present only for Modbus RTU.
+    pub serial_config: Option<Value>,
 }
 
 /// Resolves and verifies the exact immutable Station Artifact before any Host
@@ -466,6 +468,12 @@ pub fn provision_driver_instance_transaction(
     if expected_protocol.as_ref() != Some(&resolved.protocol) {
         return Err("driver_instance_protocol_profile_mismatch");
     }
+    match (&resolved.protocol, &resolved.serial_config) {
+        (DriverProtocol::ModbusRtu, Some(config)) if config.is_object() => {}
+        (DriverProtocol::ModbusRtu, _) => return Err("driver_instance_serial_config_missing"),
+        (_, None) => {}
+        (_, Some(_)) => return Err("driver_instance_unexpected_serial_config"),
+    }
     // The Runtime lane allowlist and the Worker's injected binding manifest
     // must describe exactly the same point set before either resource is created.
     let mut resolved_ids = resolved.point_ids.clone();
@@ -514,6 +522,7 @@ pub fn provision_driver_instance_transaction(
         manifest_sha256: manifest_sha256.to_owned(),
         point_bindings: resolved.point_bindings,
         point_ids: resolved.point_ids.clone(),
+        serial_config: resolved.serial_config,
     };
     if table
         .attach_manifest_provisioning(
@@ -672,7 +681,7 @@ impl StagedStartDriverInstance {
         deps: &HostControlProvisioningDeps,
         ledger: &mut HostGenerationLedger,
     ) -> Result<Self, &'static str> {
-        let (prepared, manifest) = {
+        let (mut prepared, manifest) = {
             let record = table
                 .get(
                     &installation_id,
@@ -727,19 +736,25 @@ impl StagedStartDriverInstance {
         {
             return Err("driver_instance_staged_start_input_invalid");
         }
-        let protocol = match prepared
-            .spec
-            .initial_config
-            .as_ref()
-            .and_then(Value::as_object)
-            .and_then(|config| config.get("protocol"))
-            .and_then(Value::as_str)
-        {
-            Some("bacnet-ip") => DriverProtocol::BacnetIp,
-            Some("modbus-tcp") => DriverProtocol::ModbusTcp,
-            Some("modbus-rtu") => DriverProtocol::ModbusRtu,
+        let protocol = match prepared.spec.expected_identity.driver_id.as_str() {
+            "bacnet-ip" => DriverProtocol::BacnetIp,
+            "modbus-tcp" => DriverProtocol::ModbusTcp,
+            "modbus-rtu" => DriverProtocol::ModbusRtu,
             _ => return Err("driver_instance_protocol_profile_mismatch"),
         };
+        let protocol_name = match protocol {
+            DriverProtocol::BacnetIp => "bacnet-ip",
+            DriverProtocol::ModbusTcp => "modbus-tcp",
+            DriverProtocol::ModbusRtu => "modbus-rtu",
+            _ => return Err("driver_instance_protocol_profile_mismatch"),
+        };
+        if prepared.spec.initial_config.as_ref()
+            .and_then(Value::as_object)
+            .and_then(|config| config.get("protocol"))
+            .and_then(Value::as_str) != Some(protocol_name)
+        {
+            return Err("driver_instance_protocol_profile_mismatch");
+        }
         let approval = deps
             .admission_authority
             .approve(&prepared, &protocol)
@@ -748,16 +763,35 @@ impl StagedStartDriverInstance {
             return Err("driver_instance_admission_scope_mismatch");
         }
 
-        let start_result = if protocol == DriverProtocol::ModbusRtu {
-            let serial_endpoint = prepared
-                .spec
-                .initial_config
-                .as_ref()
-                .and_then(Value::as_object)
-                .and_then(|config| config.get("serial_port"))
-                .and_then(Value::as_str)
-                .filter(|endpoint| !endpoint.trim().is_empty())
+        let serial_endpoint = if protocol == DriverProtocol::ModbusRtu {
+            let serial = manifest.serial_config.as_ref().and_then(Value::as_object)
+                .ok_or("driver_instance_serial_config_missing")?;
+            let endpoint = serial.get("endpoint").and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
                 .ok_or("driver_instance_serial_endpoint_missing")?;
+            let config = prepared.spec.initial_config.as_mut().and_then(Value::as_object_mut)
+                .ok_or("driver_instance_staged_start_input_invalid")?;
+            for (worker_key, signed_key) in [
+                ("serial_port", "endpoint"), ("baud_rate", "baud_rate"),
+                ("parity", "parity"), ("data_bits", "data_bits"),
+                ("stop_bits", "stop_bits"), ("rts_mode", "rts_mode"),
+                ("timeout", "timeout"),
+            ] {
+                let signed_value = serial.get(signed_key)
+                    .ok_or("driver_instance_serial_config_invalid")?;
+                if config.get(worker_key).is_some_and(|existing| existing != signed_value) {
+                    return Err("driver_instance_serial_config_mismatch");
+                }
+                config.insert(worker_key.to_owned(), signed_value.clone());
+            }
+            Some(endpoint.to_owned())
+        } else {
+            if manifest.serial_config.is_some() {
+                return Err("driver_instance_unexpected_serial_config");
+            }
+            None
+        };
+        let start_result = if let Some(serial_endpoint) = serial_endpoint.as_deref() {
             supervisor.start_deferred_with_serial_endpoint(prepared.spec.clone(), serial_endpoint)
         } else {
             supervisor.start_deferred(prepared.spec.clone())
@@ -2599,6 +2633,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 } else {
                     serde_json::json!([{"unit_id": 1, "function": 3, "address": 10, "point_id": "holding.10"}])
                 },
+                serial_config: None,
             })
         }
     }

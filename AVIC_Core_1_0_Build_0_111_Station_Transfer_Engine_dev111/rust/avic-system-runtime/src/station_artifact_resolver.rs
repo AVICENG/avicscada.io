@@ -1119,6 +1119,45 @@ type ModbusBindingKey = (u64, u64, u64);
 type BacnetBindingKey = (u64, u64, u64, u64);
 type ParsedBinding<K> = (String, Value, K);
 
+fn parse_signed_serial_config(value: &Value) -> Result<Value, ArtifactResolveError> {
+    let object = object_with_exact_keys(
+        value,
+        &["endpoint", "baud_rate", "parity", "data_bits", "stop_bits", "rts_mode", "timeout"],
+        &[],
+    )?;
+    let endpoint = required_string(object, "endpoint")?;
+    if endpoint.trim().is_empty() || endpoint.len() > 4096
+        || endpoint.chars().any(char::is_control)
+    {
+        return Err(ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_serial_endpoint"));
+    }
+    let baud_rate = required_u64(object, "baud_rate")?;
+    if !matches!(baud_rate, 1200 | 2400 | 4800 | 9600 | 19200 | 38400 | 57600 | 115200) {
+        return Err(ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_baud_rate"));
+    }
+    let parity = required_string(object, "parity")?;
+    if !matches!(parity, "N" | "E" | "O") {
+        return Err(ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_parity"));
+    }
+    let data_bits = required_u64(object, "data_bits")?;
+    let stop_bits = required_u64(object, "stop_bits")?;
+    if !(5..=8).contains(&data_bits) || !matches!(stop_bits, 1 | 2) {
+        return Err(ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_framing"));
+    }
+    let rts_mode = required_string(object, "rts_mode")?;
+    if !matches!(rts_mode, "none" | "up" | "down") {
+        return Err(ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_rts_mode"));
+    }
+    let timeout = object.get("timeout").and_then(Value::as_f64)
+        .filter(|seconds| (0.1..=10.0).contains(seconds))
+        .ok_or(ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_timeout"))?;
+    Ok(json!({
+        "endpoint": endpoint, "baud_rate": baud_rate, "parity": parity,
+        "data_bits": data_bits, "stop_bits": stop_bits, "rts_mode": rts_mode,
+        "timeout": timeout
+    }))
+}
+
 fn parse_modbus_binding(
     value: &Value,
 ) -> Result<ParsedBinding<ModbusBindingKey>, ArtifactResolveError> {
@@ -1225,7 +1264,7 @@ pub fn parse_and_validate_station_manifest_v1(
             "source_id",
             "point_bindings",
         ],
-        &[],
+        &["serial_config"],
     )?;
 
     if required_u64(root, "manifest_version")? != STATION_MANIFEST_VERSION {
@@ -1273,6 +1312,20 @@ pub fn parse_and_validate_station_manifest_v1(
         "modbus-rtu" => DriverProtocol::ModbusRtu,
         "bacnet-ip" => DriverProtocol::BacnetIp,
         _ => return Err(ArtifactResolveError::UnsupportedProtocol),
+    };
+
+    let serial_config = match protocol {
+        DriverProtocol::ModbusRtu => Some(parse_signed_serial_config(
+            root.get("serial_config").ok_or(
+                ArtifactResolveError::InvalidPointBindings("modbus_rtu_serial_config_missing"),
+            )?,
+        )?),
+        _ if root.contains_key("serial_config") => {
+            return Err(ArtifactResolveError::InvalidPointBindings(
+                "serial_config_only_valid_for_modbus_rtu",
+            ));
+        }
+        _ => None,
     };
 
     let bindings = root
@@ -1331,6 +1384,7 @@ pub fn parse_and_validate_station_manifest_v1(
         source_id: source_id.to_owned(),
         point_ids,
         point_bindings: Value::Array(normalized_bindings),
+        serial_config,
     })
 }
 
@@ -1351,7 +1405,7 @@ mod tests {
     }
 
     fn manifest(protocol: &str, point_bindings: Value) -> Value {
-        json!({
+        let mut value = json!({
             "manifest_version": 1,
             "installation_id": "install-a",
             "project_id": "project-a",
@@ -1362,7 +1416,14 @@ mod tests {
             "artifact_generation": 12,
             "source_id": "source-a",
             "point_bindings": point_bindings
-        })
+        });
+        if protocol == "modbus-rtu" {
+            value["serial_config"] = json!({
+                "endpoint": "/dev/ttyUSB0", "baud_rate": 9600, "parity": "E",
+                "data_bits": 8, "stop_bits": 1, "rts_mode": "none", "timeout": 2.0
+            });
+        }
+        value
     }
 
     #[test]
