@@ -3,11 +3,11 @@
 **Статус:** принято; обязательное архитектурное решение  
 **Дата:** 2026-12-04  
 **Область:** Engineering Model, FBD, Station Artifact, Rust Supervisor, Rust Station Runtime, Python Workbench, C Workers  
-**Приоритет:** дополняет ADR C Workers only и нормативные Runtime/Data Plane contracts. При конфликте языковой политики этот ADR задаёт границы инженерного ядра; он не отменяет уже утверждённые протоколы IPC, безопасности и deployment.
+**Приоритет:** обязательный архитектурный постулат верхнего уровня. Применяется ко всем продуктам AVIC, PR, сервисам, сборкам Windows SCADA и будущим Linux Controllers. Изменить языковой стек можно только отдельным явно одобренным ADR; случайное появление Python-зависимости или второго исполнительного контура не считается допустимым отклонением.
 
 ## 1. Решение
 
-Rust является фундаментом инженерного ядра и всей исполняемой платформы AVIC. Целевая архитектура — вариант B: Rust Engineering Core + HTML5/JavaScript Workbench + Rust Runtime + C Protocol Workers. Python не является обязательной технологией целевого продукта; существующий Python Core/Workbench используется как переходный слой миграции и постепенно выводится из эксплуатации после подтверждения эквивалентности. C остаётся уровнем изолированных протокольных Workers.
+**Неизменяемый целевой стек AVIC: Rust + C + HTML5/JavaScript.** Rust — инженерное ядро, API и единственная исполняемая платформа; C — изолированные протокольные Workers; HTML5/JavaScript — Workbench. **Python отсутствует в конечном продукте и не является целевой или обязательной runtime/build-зависимостью.** Существующий Python-код допускается исключительно как временный legacy/migration bridge и offline reference для проверки совместимости; его функции последовательно переносятся в Rust и HTML5/JavaScript, после чего Python-код удаляется. Нельзя создавать новые Python-сервисы, API, runtime, FBD-исполнители, протокольные драйверы или новые зависимости от Python.
 
 Это означает:
 
@@ -35,7 +35,7 @@ Runtime data plane:
 
 ## 3. FBD normative contract
 
-1. Python FBD editor is a presentation and editing surface. Pages, visual coordinates, symbols, wires and user-facing properties are engineering data, not executable Python programs.
+1. HTML5/JavaScript FBD editor is the presentation and editing surface. Legacy Python-authored pages/projects are migration inputs only. Pages, visual coordinates, symbols, wires and user-facing properties are engineering data, not executable Python programs.
 2. FBD project model is canonical, typed, versioned and platform-neutral. Pages are views/organizational units over a station-wide graph; page boundaries do not create independent execution domains.
 3. Cross-page links resolve to stable signal/point identities. Moving or copying a page/group must preserve identity rules and explicitly remap cloned identities; it must never silently duplicate a live Point ID.
 4. Rust compiler validates types, ports, parameter ranges, graph connectivity, cycles, execution domains, task periods, resource budgets and block/library versions before producing an executable artifact.
@@ -73,7 +73,7 @@ The selected target is **Variant B: Rust Engineering Core + HTML5/JavaScript Wor
 - Python FBD definitions may be retained as compatibility metadata (names, icons, categories, ports, labels, parameter forms and page layout). Python calculations are legacy/reference behavior only and must not execute in production Runtime.
 - Existing projects must pass versioned schema migration and golden compatibility tests. Incompatible conversions must be reported, never silently guessed.
 - Python reference evaluators may be used only in offline differential tests, never as a parallel authority or production fallback.
-- Remove Python backend/runtime dependencies only after the corresponding Rust APIs/services and HTML5 Workbench paths pass Windows/Linux regression and end-to-end acceptance.
+- Remove all Python backend/runtime/build dependencies after the corresponding Rust APIs/services and HTML5 Workbench paths pass Windows/Linux regression and end-to-end acceptance. The final installer, controller image, service graph and supported deployment must not require Python to be installed.
 - No new Python runtime blocks, protocol execution, point scheduler, process lifecycle or authoritative engineering services may be added.
 
 ## 5A. AI Assistant compatibility
@@ -148,7 +148,7 @@ AI-assisted network engineering is a first-class Workbench capability, especiall
 
 Every change touching FBD, points, Station Artifact, compiler, runtime, commands, protocol bindings or deployment must answer:
 1. Is Rust the authoritative owner of semantics/state/execution?
-2. Does Python remain presentation/orchestration only?
+2. Is every remaining Python use explicitly temporary migration/offline-test code, with an owner and removal gate? Is the target runtime, installer and controller independent of Python?
 3. Is there exactly one Point/Signal Runtime and one command authority?
 4. Are Artifact ID, schema version, Generation and state migration explicit?
 5. Are Windows and Linux behavior/contracts equivalent?

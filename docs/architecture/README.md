@@ -2,6 +2,21 @@
 
 Этот каталог содержит архитектурные решения (ADR), обязательные для проектирования, реализации и проверки AVIC. Если реализация, тест или новый PR противоречит принятому ADR, противоречие должно быть явно устранено до принятия изменения.
 
+## Неизменяемый целевой стек AVIC — обязательный постулат
+
+**Rust + C + HTML5/JavaScript. Python в конечном продукте отсутствует.**
+
+| Технология | Единственная нормативная роль |
+|---|---|
+| Rust | Engineering Core, versioned API, canonical model, FBD compiler, Station Artifact, Security/Audit/Deployment, Supervisor, Station Runtime, points/signals, scheduler и Command Gateway |
+| C | Изолированные protocol I/O Workers; жизненным циклом владеет Rust Supervisor |
+| HTML5 + JavaScript | Полный инженерный Workbench: UI, дерево, редакторы, FBD pages/blocks/wires, инспекторы, визуализация и диагностика через Rust API |
+| Python | Только временный legacy/migration bridge и offline reference tests; не входит в целевой продукт, runtime, установщик или образ контроллера; новые Python-функции и зависимости запрещены |
+
+**Запрещено:** Python как backend конечной системы, FBD/logic executor, point scheduler, protocol driver, process supervisor, authoritative store или fallback при отказе Rust. Удаление legacy Python проводится после миграции соответствующей функции и прохождения Windows/Linux regression + positive E2E; до этого Python явно маркируется временным и не получает новых функций.
+
+Изменение этого стека возможно только отдельным ADR с явным пересмотром данного постулата. Каждый PR обязан сверять изменения с этим разделом и `ADR_RUST_ENGINEERING_CORE_AND_RUNTIME_RU.md`.
+
 ## Обязательные целевые принципы
 
 ### [Rust Engineering Core, Variant B, AI и Network Engineering Assistant](ADR_RUST_ENGINEERING_CORE_AND_RUNTIME_RU.md)
