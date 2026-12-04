@@ -198,6 +198,24 @@ pub trait DataPlaneEndpointManager: Send + Sync {
         Err("endpoint_monotonic_clock_unavailable")
     }
 
+    /// Prepare a disarmed OS endpoint configuration after READY and measured
+    /// process identity, but before Station Runtime binding activation.
+    /// Implementations must verify the live OS identity and fail closed.
+    fn prepare_endpoint_config(
+        &self,
+        _worker_id: &str,
+        _source_id: &str,
+        _process_identity: &ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        Err("endpoint_config_prepare_not_implemented")
+    }
+
+    /// Release a prepared configuration after the endpoint is disarmed/revoked.
+    /// Idempotent for a Worker with no prepared configuration.
+    fn release_endpoint_config(&self, _worker_id: &str) -> Result<(), &'static str> {
+        Err("endpoint_config_release_not_implemented")
+    }
+
     /// Atomically create and arm the platform listener for one already-ACTIVE
     /// Station Runtime binding. This is called only after activate_binding().
     /// Implementations must validate worker id, artifact generation, runtime
@@ -297,6 +315,19 @@ impl HostPlatformEndpointAdapter {
 impl DataPlaneEndpointManager for HostPlatformEndpointAdapter {
     fn now_monotonic_ms(&self) -> Result<u64, &'static str> {
         Ok(self.clock.now_ms())
+    }
+
+    fn prepare_endpoint_config(
+        &self,
+        worker_id: &str,
+        source_id: &str,
+        process_identity: &ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        self.inner.prepare_endpoint_config(worker_id, source_id, process_identity)
+    }
+
+    fn release_endpoint_config(&self, worker_id: &str) -> Result<(), &'static str> {
+        self.inner.release_endpoint_config(worker_id)
     }
 
     fn create_and_arm_endpoint(
@@ -427,8 +458,10 @@ pub(crate) fn fence_worker_data_plane(
     let revoke_result = deps.runtime_client.revoke_worker_binding(worker_id);
     // Always close the OS endpoint even if the Runtime owner is unavailable.
     let disarm_result = deps.endpoint_manager.disarm(worker_id);
+    let release_result = deps.endpoint_manager.release_endpoint_config(worker_id);
     revoke_result?;
-    disarm_result
+    disarm_result?;
+    release_result
 }
 
 /// Run Provision on the Host owner thread. Resolve and admission are read-only;
@@ -657,6 +690,7 @@ pub(crate) struct StagedStartDriverInstance {
     binding_prepare_uncertain: bool,
     worker_ready_confirmed: bool,
     active_session_attached: bool,
+    endpoint_config_prepare_attempted: bool,
     endpoint_activation_attempted: bool,
     active_persistence_uncertain: bool,
     endpoint_lease: Option<Box<dyn DataPlaneEndpointLease>>,
@@ -911,6 +945,7 @@ impl StagedStartDriverInstance {
             binding_prepare_uncertain: false,
             worker_ready_confirmed: false,
             active_session_attached: false,
+            endpoint_config_prepare_attempted: false,
             endpoint_activation_attempted: false,
             active_persistence_uncertain: false,
             endpoint_lease: None,
@@ -1065,6 +1100,18 @@ impl StagedStartDriverInstance {
             .validate()
             .map_err(|_| "driver_instance_ready_process_identity_invalid")?;
         self.process_identity = Some(process_identity.clone());
+
+        // The signed source identity and measured OS process identity are the
+        // only inputs to endpoint configuration. This remains disarmed until
+        // Station Runtime confirms the exact binding ACTIVE.
+        self.endpoint_config_prepare_attempted = true;
+        deps.endpoint_manager
+            .prepare_endpoint_config(
+                self.worker_id(),
+                &self.manifest.source_id,
+                &process_identity,
+            )
+            .map_err(|_| "driver_instance_endpoint_config_prepare_failed")?;
 
         let scope = &self.prepared.spec.expected_scope;
         let attestation = attest_ready_session_checked(
@@ -1264,7 +1311,12 @@ impl StagedStartDriverInstance {
         } else {
             true
         };
-        let endpoint_cleanup_ok = lease_cleanup_ok && endpoint_disarm_ok;
+        let endpoint_config_release_ok = if self.endpoint_config_prepare_attempted {
+            deps.endpoint_manager.release_endpoint_config(self.worker_id()).is_ok()
+        } else {
+            true
+        };
+        let endpoint_cleanup_ok = lease_cleanup_ok && endpoint_disarm_ok && endpoint_config_release_ok;
         // If PrepareBinding timed out after enqueue, the owner may have
         // applied it while the Host saw no ACK. Queue WorkerReady before
         // Revoke: when Prepare exists this records the exact measured process
@@ -2742,6 +2794,14 @@ pub(crate) mod provisioning_fault_injection_tests {
         pub(crate) committed: Mutex<Vec<Box<dyn DataPlaneEndpointLease>>>,
     }
     impl DataPlaneEndpointManager for EndpointManager {
+        fn prepare_endpoint_config(
+            &self,
+            _worker_id: &str,
+            _source_id: &str,
+            _process_identity: &ProcessIdentity,
+        ) -> Result<(), &'static str> { Ok(()) }
+        fn release_endpoint_config(&self, _worker_id: &str) -> Result<(), &'static str> { Ok(()) }
+
         fn create_and_arm_endpoint(
             &self,
             _prepared: &PreparedWorkerInstance,

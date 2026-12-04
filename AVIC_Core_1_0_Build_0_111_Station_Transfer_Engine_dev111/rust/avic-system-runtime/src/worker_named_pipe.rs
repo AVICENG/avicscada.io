@@ -556,6 +556,33 @@ impl WorkerNamedPipeDataPlaneEndpointAdapter {
 }
 
 impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
+    fn prepare_endpoint_config(
+        &self,
+        worker_id: &str,
+        source_id: &str,
+        process_identity: &crate::control_sync::ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        let worker_sid = crate::process_host::process_user_sid(process_identity)
+            .map_err(|_| "named_pipe_worker_token_sid_unavailable")?;
+        let host_sid = current_process_sid().map_err(|_| "named_pipe_host_token_sid_unavailable")?;
+        let config = WorkerNamedPipeRegistrationConfig {
+            source_id: source_id.to_owned(),
+            pipe_name: format!(r"\\.\pipe\avic-worker-{worker_id}"),
+            host_sid,
+            worker_sid,
+            io_timeout: Duration::from_secs(5),
+        };
+        self.manager.lock().map_err(|_| "named_pipe_endpoint_manager_poisoned")?
+            .register_endpoint_config(worker_id, config)
+            .map_err(|_| "named_pipe_endpoint_config_registration_failed")
+    }
+
+    fn release_endpoint_config(&self, worker_id: &str) -> Result<(), &'static str> {
+        self.manager.lock().map_err(|_| "named_pipe_endpoint_manager_poisoned")?
+            .unregister_endpoint_config(worker_id)
+            .map_err(|_| "named_pipe_endpoint_config_release_failed")
+    }
+
     fn create_and_arm_endpoint(
         &self,
         prepared: &PreparedWorkerInstance,

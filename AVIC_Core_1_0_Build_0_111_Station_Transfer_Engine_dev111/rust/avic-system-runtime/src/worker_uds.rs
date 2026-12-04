@@ -85,6 +85,34 @@ pub struct PeerIdentity {
     pub gid: u32,
 }
 
+/// Read effective UID/GID from procfs only while the PID is pinned to the
+/// Supervisor-measured start token. Recheck after the read to close PID reuse.
+fn verified_worker_peer_identity(
+    identity: &crate::control_sync::ProcessIdentity,
+) -> io::Result<PeerIdentity> {
+    if !crate::process_host::verify_process_identity(identity)? {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Worker process identity mismatch"));
+    }
+    let status = fs::read_to_string(format!("/proc/{}/status", identity.pid))?;
+    let mut uid = None;
+    let mut gid = None;
+    for line in status.lines() {
+        if let Some(value) = line.strip_prefix("Uid:") {
+            uid = value.split_whitespace().nth(1).and_then(|v| v.parse::<u32>().ok());
+        } else if let Some(value) = line.strip_prefix("Gid:") {
+            gid = value.split_whitespace().nth(1).and_then(|v| v.parse::<u32>().ok());
+        }
+    }
+    if !crate::process_host::verify_process_identity(identity)? {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Worker process identity changed during credential query"));
+    }
+    Ok(PeerIdentity {
+        pid: identity.pid,
+        uid: uid.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Worker effective UID unavailable"))?,
+        gid: gid.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Worker effective GID unavailable"))?,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkerUdsError {
     InvalidWorkerId,
@@ -632,6 +660,30 @@ impl WorkerUdsDataPlaneEndpointAdapter {
 }
 
 impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
+    fn prepare_endpoint_config(
+        &self,
+        worker_id: &str,
+        source_id: &str,
+        process_identity: &crate::control_sync::ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        let peer = verified_worker_peer_identity(process_identity)
+            .map_err(|_| "uds_worker_os_identity_unverified")?;
+        if peer.uid != unsafe { libc::geteuid() } || peer.gid != unsafe { libc::getegid() } {
+            return Err("uds_worker_credentials_differ_from_host_service");
+        }
+        let mut manager = self.manager.lock().map_err(|_| "uds_endpoint_manager_poisoned")?;
+        let path = manager.endpoint_path_for_worker(worker_id)
+            .map_err(|_| "uds_runtime_directory_policy_unavailable")?;
+        manager.register_endpoint_config(worker_id, source_id, path, Duration::from_secs(5))
+            .map_err(|_| "uds_endpoint_config_registration_failed")
+    }
+
+    fn release_endpoint_config(&self, worker_id: &str) -> Result<(), &'static str> {
+        self.manager.lock().map_err(|_| "uds_endpoint_manager_poisoned")?
+            .unregister_endpoint_config(worker_id)
+            .map_err(|_| "uds_endpoint_config_release_failed")
+    }
+
     fn create_and_arm_endpoint(
         &self,
         prepared: &PreparedWorkerInstance,
