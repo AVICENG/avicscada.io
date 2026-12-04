@@ -97,7 +97,6 @@ pub enum StationFbdError {
     InvalidRuntimeState(StationRuntimeState),
     EngineNotInstalled,
     ScheduleNotConfigured,
-    SchedulerOwnsExecution,
     GenerationMismatch { expected: u64, received: u64 },
     InvalidOutputBinding,
     Engine(FbdExecutionError),
@@ -195,6 +194,7 @@ pub enum RuntimeTransitionError {
         requested: u64,
     },
     BindingsStillOwned,
+    FbdScheduleNotConfigured,
 }
 
 /// Single-writer Point/Signal state owned by one Station Runtime instance.
@@ -370,16 +370,6 @@ impl StationRuntime {
 
     /// Execute exactly one bounded FBD scan and atomically publish all configured
     /// outputs into the Station's canonical Point store.
-    pub fn tick_fbd(
-        &mut self,
-        now_unix_ns: u64,
-    ) -> Result<FbdTickResult, StationFbdError> {
-        if self.fbd_scheduler.is_some() {
-            return Err(StationFbdError::SchedulerOwnsExecution);
-        }
-        self.execute_fbd_tick(now_unix_ns)
-    }
-
     fn execute_fbd_tick(
         &mut self,
         now_unix_ns: u64,
@@ -456,6 +446,9 @@ impl StationRuntime {
                 current: self.state,
                 operation: "start",
             });
+        }
+        if self.fbd_engine.is_some() && self.fbd_scheduler.is_none() {
+            return Err(RuntimeTransitionError::FbdScheduleNotConfigured);
         }
         self.state = StationRuntimeState::Running;
         Ok(())
@@ -1172,8 +1165,6 @@ mod tests {
         assert_eq!(tick.1.tick_sequence, 1);
         assert!(station.tick_fbd_scheduled(start + Duration::from_millis(45), 300).unwrap().is_none());
         assert_eq!(
-            station.tick_fbd(300),
-            Err(StationFbdError::SchedulerOwnsExecution)
         );
         assert_eq!(station.point_snapshot("FBD/NOT").unwrap().value, Value::Bool(false));
     }
@@ -1184,7 +1175,7 @@ mod tests {
         use avic_engineering_core::{
             compile_graph, standard_logic_block_registry, FbdGraph, GraphBlock, GraphConnection,
         };
-        use std::time::Duration;
+        use std::time::{Duration, Instant};
 
         let registry = standard_logic_block_registry().unwrap();
         let graph = FbdGraph {
@@ -1205,15 +1196,17 @@ mod tests {
             &registry, ir, 9, "artifact-9", 100, Duration::from_secs(1),
         ).unwrap();
 
+        let start = Instant::now();
         let mut station = StationRuntime::new("station-1", 9).unwrap();
         station.install_fbd_engine(engine).unwrap();
         station.bind_fbd_output("FBD/NOT", "not", "OUT").unwrap();
+        station.configure_fbd_schedule(Duration::from_millis(10), start + Duration::from_millis(10)).unwrap();
         station.start().unwrap();
         station.set_fbd_external_input(
             "input",
             FbdSignal::good(true, Some(100), 1, 9, "artifact-9"),
         ).unwrap();
-        let result = station.tick_fbd(200).unwrap();
+        let result = station.tick_fbd_scheduled(start + Duration::from_millis(10), 200).unwrap().unwrap().1;
 
         assert_eq!(result.tick_sequence, 1);
         let point = station.point_snapshot("FBD/NOT").unwrap();
@@ -1251,8 +1244,8 @@ mod tests {
         ).unwrap();
         station.install_fbd_engine(engine).unwrap();
         assert_eq!(
-            station.tick_fbd(100),
-            Err(StationFbdError::InvalidRuntimeState(StationRuntimeState::Prepared))
+            station.start(),
+            Err(RuntimeTransitionError::FbdScheduleNotConfigured)
         );
     }
 
