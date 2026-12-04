@@ -423,3 +423,9 @@ Linux fault-injection test ранее вручную вызывал `register_en
 Повторный security review Linux и Windows SecretStore выявил, что входной `capability_digest` (32 байта) копировался в hex-строку, но исходный массив оставался в стеке до перезаписи. Теперь аргумент mutable и обнуляется через `zeroize` сразу после сериализации записи; при отклонении входных параметров он также очищается до возврата ошибки. Секретный материал и сериализованный plaintext уже очищаются отдельными путями.
 
 **Ограничение:** это best-effort очистка памяти Rust-переменных; она не является гарантией против копий в регистрах, allocator/runtime или crash dump. Нужны платформенные dump policy и тестирование в сервисном контексте. Exact-HEAD CI обязателен.
+
+## 21. DEV588 — безопасный отзыв Linux credentials
+
+Добавлен `LinuxStationControlSecretStore::revoke(key_id)`: поиск и удаление выполняются относительно закреплённого service-owned directory FD; перед удалением открытый объект проверяется по типу, UID, mode 0600 и link count 1; `O_NOFOLLOW` запрещает symlink; после `unlinkat` выполняется `fsync` каталога. Повторный отзыв отсутствующего ID возвращает `NotFound`. Тесты проверяют отзыв с последующим отказом load и защиту внешнего файла от symlink-цели.
+
+**Ограничение:** метод сам по себе не отзывает уже выданные session keys и не заменяет предварительное fencing активных Worker sessions. Вызов должен идти из привилегированного audited lifecycle workflow: сначала Runtime revoke + endpoint disarm, затем удаление credential. Rotation пока выполняется через новый key ID и отдельный orchestration; автоматический atomic replace не добавлен.
