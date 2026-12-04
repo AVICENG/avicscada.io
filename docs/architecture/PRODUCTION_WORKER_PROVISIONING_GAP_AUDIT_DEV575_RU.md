@@ -365,3 +365,17 @@ Linux fault-injection test ранее вручную вызывал `register_en
 **Ограничения:** backend пока не подключён к production composition root; установка каталога, ownership, provision/update/rotation/revocation tooling и проверка операционной политики ещё впереди. Windows DPAPI/service-SID backend не реализован. Linux unit tests и exact-head CI должны пройти до признания backend принятым. Никаких default credentials или test store в production нет.
 
 **Статус:** IMPLEMENTED / CI PENDING; production credential path NOT ACCEPTED.
+
+
+## 16. DEV583 — Windows Station Control SecretStore backend
+
+Добавлен первый Windows backend `WindowsStationControlSecretStore`:
+- DPAPI `CryptUnprotectData` в контексте текущей service account; UI prompts запрещены, entropy привязана к key ID;
+- корень и файлы требуют владельца, совпадающего с заранее настроенным Service SID; DACL обязана существовать и содержит только allow ACE для этого Service SID;
+- ACL открытого credential file проверяется через handle-based `GetSecurityInfo`, чтобы проверка относилась к уже открытому объекту, а не к повторному path lookup;
+- файл открывается с `FILE_FLAG_OPEN_REPARSE_POINT`, reparse points отклоняются; bounded read, strict JSON schema, key ID/session context validation и zeroize plaintext/DPAPI output;
+- добавлены базовые тесты отказа для некорректного Service SID и path traversal key ID.
+
+**Ограничения:** installer-side provisioning каталогов/ACL и DPAPI Protect/write/rotation/revocation ещё не реализованы; production Host composition root всё ещё не подключает ни Linux, ни Windows backend. Windows exact-head CI обязателен: API/ABI и целевые функции проверяются компилятором Windows job. Реализация не считается production accepted до этих шагов и live credential round-trip под service SID.
+
+**Статус:** IMPLEMENTED / EXACT-HEAD CI PENDING; production credential path NOT ACCEPTED.
