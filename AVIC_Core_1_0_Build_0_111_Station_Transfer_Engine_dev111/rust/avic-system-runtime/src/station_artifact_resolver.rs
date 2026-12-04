@@ -1418,7 +1418,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[cfg(unix)]
     fn scope() -> WorkerScope {
         WorkerScope {
             installation_id: "install-a".into(),
