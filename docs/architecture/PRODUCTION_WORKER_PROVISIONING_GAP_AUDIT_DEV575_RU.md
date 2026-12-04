@@ -429,3 +429,9 @@ Linux fault-injection test ранее вручную вызывал `register_en
 Добавлен `LinuxStationControlSecretStore::revoke(key_id)`: поиск и удаление выполняются относительно закреплённого service-owned directory FD; перед удалением открытый объект проверяется по типу, UID, mode 0600 и link count 1; `O_NOFOLLOW` запрещает symlink; после `unlinkat` выполняется `fsync` каталога. Повторный отзыв отсутствующего ID возвращает `NotFound`. Тесты проверяют отзыв с последующим отказом load и защиту внешнего файла от symlink-цели.
 
 **Ограничение:** метод сам по себе не отзывает уже выданные session keys и не заменяет предварительное fencing активных Worker sessions. Вызов должен идти из привилегированного audited lifecycle workflow: сначала Runtime revoke + endpoint disarm, затем удаление credential. Rotation пока выполняется через новый key ID и отдельный orchestration; автоматический atomic replace не добавлен.
+
+## 22. DEV589 — отзыв Windows DPAPI credential по открытому handle
+
+Добавлен `WindowsStationControlSecretStore::revoke(key_id)`. Credential открывается с `FILE_FLAG_OPEN_REPARSE_POINT` и правами DELETE/FILE_READ_ATTRIBUTES; проверяются тип объекта, отсутствие reparse point, ограничение размера и service SID/DACL через тот же открытый handle. Удаление выполняется `SetFileInformationByHandle(FileDispositionInfo)` на проверенном handle, а не `remove_file(path)` после отдельной проверки — это устраняет класс path verify/delete TOCTOU.
+
+**Ограничения:** Windows API поведение должно быть подтверждено сборкой и интеграционным тестом на Windows под реальной SCM service identity/DPAPI profile. Отзыв не инвалидирует уже выданные session keys: lifecycle orchestration обязан сначала fence Runtime binding и disarm endpoint, остановить Worker и только затем revoke credential. Операция пока не подключена к production composition root и audited administrative command.
