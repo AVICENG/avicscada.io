@@ -209,7 +209,7 @@ Fault injection обязателен на каждом переходе. Нео�
     prepare_endpoint_config(prepared_instance, signed_manifest, service_endpoint_policy) -> EndpointConfigLease
 
 Требования:
-- Вызывать только после успешной проверки подписанного manifest и admission evidence, до start_deferred.
+- Вызывать после deferred spawn, получения READY и измерения Host-ом фактического ProcessIdentity, но до prepare_binding / activate_binding и до открытия endpoint listener. Так Windows SID можно получить из токена именно созданного Worker, а Linux peer identity сопоставить с точным PID/start token.
 - Принимать endpoint policy только из service-pinned Host configuration, никогда из Host Control IPC payload.
 - Источник source_id и point allowlist брать из уже проверенного Station Artifact; не принимать второй независимый список.
 - Linux: path строить внутри service-owned runtime directory; до spawn проверять каталог, owner/mode, path length, отсутствие symlink/reparse; rollback удаляет только конфигурацию, принадлежащую этому transaction ID.
@@ -220,19 +220,23 @@ Fault injection обязателен на каждом переходе. Нео�
 
 ### Обязательный порядок операций
 
+**Provision transaction:**
 1. Resolve и verify подписанный manifest.
 2. Проверить protocol profile, artifact generation, worker executable identity и admission evidence.
-3. Подготовить endpoint config lease (disarmed).
-4. Зарегистрировать Worker lane в Station Runtime ровно один раз.
-5. Сохранить provisioned manifest + endpoint registration identity durably.
-6. Commit config lease только после durable attach; при любой ошибке удалить endpoint config и unregister lane, иначе quarantine.
-7. При Start — deferred spawn → READY → mutual handshake → Runtime binding ACTIVE.
-8. Только затем create_and_arm_endpoint, descriptor injection, CONFIGURE/START, RUNNING.
-9. При rollback/Stop — revoke binding → disarm/revoke endpoint → STOP/reap → unregister lane/config → release lease; не освобождать ownership при неопределённом reap.
+3. Зарегистрировать Worker lane в Station Runtime ровно один раз.
+4. Сохранить provisioned manifest, включая подписанный source_id, point allowlist и artifact digest; при ошибке persistence unregister lane, иначе quarantine.
+
+**Staged Start transaction:**
+5. Deferred spawn и ожидание READY.
+6. Измерить и проверить фактический OS ProcessIdentity (PID + start token + executable digest).
+7. Подготовить disarmed endpoint config lease из сохранённого source_id и service-pinned endpoint policy; Windows worker SID получить из фактического process token, Linux socket path вывести из service-owned runtime directory.
+8. Выполнить mutual handshake, Runtime prepare/ready/activate; до ACTIVE binding listener не открывать.
+9. После ACTIVE binding выполнить create_and_arm_endpoint, descriptor injection, CONFIGURE/START и подтвердить RUNNING.
+10. При любой ошибке после config preparation — revoke binding, disarm/revoke endpoint, STOP/reap, release config, unregister lane по согласованному rollback контракту; неопределённый cleanup означает durable quarantine.
 
 ### Почему нельзя добавить простой вызов в текущий provision_ready()
 
-Это слишком поздно: endpoint config требуется до create_and_arm_endpoint, но сама конфигурация должна существовать до начала запуска и не должна создаваться из непроверенного Worker READY. Её жизненный цикл обязан покрывать также provisioned-but-not-started instances, idempotent replay, crash recovery и durable rollback.
+Сам provision_ready() — правильная транзакционная точка, но только после того, как Host получил READY и измерил ProcessIdentity, и до Runtime binding activation. До spawn Windows Worker token ещё не существует, поэтому SID нельзя достоверно зафиксировать раньше. Нельзя откладывать регистрацию и до create_and_arm_endpoint: к этому моменту binding уже ACTIVE, а отсутствие заранее подготовленной конфигурации создаёт окно частично активированного запуска. Provisioned-but-not-started instances при этом сохраняют только Runtime lane и подписанный manifest; endpoint config появляется на конкретный process incarnation и снимается при rollback/Stop.
 
 ### Приёмочные тесты DEV577
 
