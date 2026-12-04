@@ -7,7 +7,7 @@
 
 ## 1. Решение
 
-Rust является фундаментом инженерного ядра и всей исполняемой платформы AVIC. Python остаётся инженерной оболочкой/Workbench и интерфейсным слоем. C остаётся уровнем изолированных протокольных Workers.
+Rust является фундаментом инженерного ядра и всей исполняемой платформы AVIC. Целевая архитектура — вариант B: Rust Engineering Core + HTML5/JavaScript Workbench + Rust Runtime + C Protocol Workers. Python не является обязательной технологией целевого продукта; существующий Python Core/Workbench используется как переходный слой миграции и постепенно выводится из эксплуатации после подтверждения эквивалентности. C остаётся уровнем изолированных протокольных Workers.
 
 Это означает:
 
@@ -15,14 +15,14 @@ Rust является фундаментом инженерного ядра и 
 2. Rust владеет канонической типизированной моделью инженерных объектов и FBD, валидатором, компилятором и сборщиком Station Artifact. Реализация может вводиться поэтапно, но целевой контракт и семантика принадлежат Rust.
 3. Rust Station Runtime — единственный владелец исполнения FBD, Point/Signal Runtime, instance state, runtime quality/freshness, Command Engine и runtime scheduling.
 4. Rust Supervisor — единственный владелец жизненного цикла C Workers и системного runtime orchestration. Он не становится hot telemetry proxy.
-5. Python предоставляет Workbench/UI, графические редакторы, формы настройки, инженерные workflow, визуализацию, диагностику и orchestration через версионированные Rust API/IPC. Python не исполняет FBD, не владеет runtime point values и не является вторым runtime/compiler authority.
+5. HTML5/JavaScript предоставляет Workbench/UI, графические редакторы, формы настройки и визуализацию через версионированные Rust Engineering API. Rust предоставляет API, инженерные сервисы, авторизацию, аудит, диагностику, workflow orchestration и deployment contracts. Python в целевом продукте не требуется; до завершения миграции он может временно обслуживать существующие инженерные функции через Rust API, но не исполняет FBD, не владеет runtime point values и не является authoritative compiler/runtime.
 6. C Workers выполняют только протокольный I/O и обмениваются данными/командами с Rust Station Runtime по утверждённым Data Plane и Command contracts.
 7. Одна и та же Station Artifact и семантика FBD должны поддерживаться на Windows SCADA host и будущих Linux AVIC Controllers; различия платформ скрываются за Rust platform adapters.
 
 ## 2. Целевая архитектура
 
-`Python Workbench/UI`
-→ versioned authenticated Engineering API
+`HTML5/JavaScript Workbench/UI`
+→ versioned authenticated Rust Engineering API
 → `Rust Engineering Core` (canonical model, type system, FBD compiler, validator, artifact builder, deployment planning)
 → signed/versioned `Station Artifact`
 → `Rust Supervisor + Rust Station Runtime`
@@ -59,18 +59,33 @@ Runtime data plane:
 | Command/quality/alarm evaluation | Rust Station Runtime | Enforced policy and bounded execution |
 | Worker lifecycle and fencing | Rust Supervisor | Sole OS process owner |
 | Protocol I/O | C Workers | No independent durable store or Python runtime path |
-| Visualization, engineering reports, workflows | Python | Read/diagnose through authenticated APIs |
+| Workbench/UI | HTML5/JavaScript | Presentation only; authenticated Rust APIs
+| Engineering APIs, security, audit, workflows, diagnostics | Rust | Authoritative services; no Python dependency |
 
-## 5. Python compatibility and migration
+## 5. Variant B: Workbench and Python retirement
 
-This ADR does not require a destructive rewrite or immediate removal of existing Python editor code.
+The selected target is **Variant B: Rust Engineering Core + HTML5/JavaScript Workbench + Rust Runtime + C Workers**.
 
-- Existing Python FBD block definitions may be retained as UI metadata/compatibility descriptors: names, icons, categories, ports, labels, parameter forms and page rendering.
-- Any Python implementation currently calculating block outputs is legacy/reference behavior only. It must not be used by production Station Runtime after the corresponding Rust implementation is accepted.
-- Existing projects/pages/connections/parameters must be migrated through versioned schema migrations. Stable IDs and user data must be preserved; incompatible conversions must be reported, not silently guessed.
-- During migration, Python reference evaluators may be used only in offline tests/differential validation and must be clearly marked non-production. They must not run in parallel with Rust in a way that creates two authoritative values or side effects.
-- Remove/disable Python execution paths only after Rust production composition, artifact compatibility, state migration, and positive E2E tests pass on Windows and Linux.
-- No new Python runtime blocks, Python protocol execution, Python point scheduler or Python process lifecycle path may be added.
+- The browser Workbench is a presentation/client layer. It communicates with Rust through versioned, authenticated APIs and does not own engineering semantics or runtime state.
+- Rust owns project/station/device/point/FBD contracts, validation, compilation, artifact construction, security-sensitive workflows, deployment, diagnostics and runtime services.
+- Python is a migration technology, not a required target dependency. Existing Python UI/backend modules may remain temporarily behind stable Rust-owned contracts while equivalent Rust services and browser UI are implemented.
+- Migrate existing Workbench workflows incrementally; preserve project files, pages, connections, IDs, permissions and user settings. Do not perform a destructive rewrite.
+- Python FBD definitions may be retained as compatibility metadata (names, icons, categories, ports, labels, parameter forms and page layout). Python calculations are legacy/reference behavior only and must not execute in production Runtime.
+- Existing projects must pass versioned schema migration and golden compatibility tests. Incompatible conversions must be reported, never silently guessed.
+- Python reference evaluators may be used only in offline differential tests, never as a parallel authority or production fallback.
+- Remove Python backend/runtime dependencies only after the corresponding Rust APIs/services and HTML5 Workbench paths pass Windows/Linux regression and end-to-end acceptance.
+- No new Python runtime blocks, protocol execution, point scheduler, process lifecycle or authoritative engineering services may be added.
+
+## 5A. AI Assistant compatibility
+
+AI Assistant is an optional, separately deployable capability and must not create a Python dependency.
+
+- HTML5 Workbench communicates with a Rust AI Gateway/Assistant API.
+- Rust owns identity, authorization, project context filtering, tool permissions, audit trail, rate limits, secrets/provider credentials, approval gates and all actions that mutate engineering artifacts.
+- Model providers may be cloud-hosted or local/on-premises and are accessed through provider adapters. Provider SDKs or model runtimes must not be embedded in the deterministic Station Runtime control scan.
+- AI may inspect, explain, draft and propose project/FBD/configuration changes. Changes are validated by the Rust Engineering Core and compiled through the normal artifact pipeline.
+- AI must not directly write process outputs or bypass Command Gateway, leases, arbitration, interlocks, generation fencing or operator authorization. Any operational command remains subject to existing control policies and explicit approval where required.
+- AI capability may be absent on embedded controllers; the Station Runtime must continue autonomously without AI, Python, cloud connectivity or Workbench.
 
 ## 6. Required implementation sequence and gates
 
@@ -93,6 +108,7 @@ This ADR does not require a destructive rewrite or immediate removal of existing
 
 **Gate D — production composition**
 - Wire the real Rust Engineering Core, Artifact verifier, Supervisor and Station Runtime into production composition roots on Windows and Linux.
+- Expose the authenticated Rust Engineering API used by the HTML5/JavaScript Workbench; no Python service may be required for a headless controller.
 - No test-only authority, fixed production secret, bypass endpoint or fail-open stub.
 - Preserve Control Plane / Data Plane separation and bounded IPC.
 
@@ -104,7 +120,7 @@ This ADR does not require a destructive rewrite or immediate removal of existing
 
 ## 7. Non-goals and prohibitions
 
-- Do not rewrite the entire AVIC repository or discard the current Workbench.
+- Do not rewrite the entire AVIC repository destructively or discard existing projects/Workbench workflows; migrate them incrementally to the HTML5/JavaScript Workbench.
 - Do not make Python a fallback executor when Rust is unavailable.
 - Do not create separate Python and Rust Point Registries or competing runtime values.
 - Do not execute arbitrary Python code inside FBD blocks.
@@ -123,4 +139,4 @@ Every change touching FBD, points, Station Artifact, compiler, runtime, commands
 6. Are bounded execution, fault isolation, security and deterministic behavior preserved?
 7. Are SPECIFIED / IMPLEMENTED / TESTED / ACCEPTED statuses reported separately?
 
-**Итоговый постулат:** Python — инженерный Workbench; Rust — каноническое инженерное ядро, компилятор и единственный runtime; C — протокольные Workers. Одна инженерная модель, один Station Artifact, один исполнитель и единое пространство точек AVIC.
+**Итоговый постулат (Variant B):** HTML5/JavaScript — Workbench; Rust — каноническое инженерное ядро, API, компилятор и единственный Runtime; C — протокольные Workers. Python — только временный миграционный слой, не обязательная зависимость целевого продукта. AI Assistant подключается через Rust AI Gateway и не требует Python. Одна инженерная модель, один Station Artifact, один исполнитель и единое пространство точек AVIC.
