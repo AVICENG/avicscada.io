@@ -4,7 +4,8 @@
 //! only the versioned IR and never performs physical I/O or issues commands.
 
 use avic_engineering_core::{
-    BlockTypeRegistry, CompiledBlock, FbdIr, FBD_COMPILER_VERSION, FBD_IR_SCHEMA_VERSION,
+    compile_graph, BlockTypeRegistry, CompiledBlock, FbdGraph, FbdIr, GraphBlock,
+    GraphConnection, FBD_COMPILER_VERSION, FBD_IR_SCHEMA_VERSION,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -73,6 +74,9 @@ pub enum FbdExecutionError {
     UnsupportedIrVersion,
     InvalidIdentity,
     InvalidLimits,
+    InvalidCompiledGraph,
+    InvalidCompiledIr,
+    InvalidSignalQuality,
     TooManyBlocks,
     TooManyConnections,
     DuplicateBlockId(String),
@@ -131,6 +135,27 @@ impl FbdExecutionEngine {
             || ir.compiler_version != FBD_COMPILER_VERSION
         {
             return Err(FbdExecutionError::UnsupportedIrVersion);
+        }
+        // Treat IR as untrusted input at the Runtime boundary: reconstruct the
+        // graph and recompile it, rejecting forged ordering or malformed edges.
+        let graph = FbdGraph {
+            blocks: ir.blocks.iter().map(|block| GraphBlock {
+                id: block.id.clone(),
+                type_id: block.type_id.clone(),
+                type_version: block.type_version,
+            }).collect(),
+            connections: ir.connections.iter().map(|connection| GraphConnection {
+                id: connection.id.clone(),
+                source_block_id: connection.source_block_id.clone(),
+                source_port_id: connection.source_port_id.clone(),
+                target_block_id: connection.target_block_id.clone(),
+                target_port_id: connection.target_port_id.clone(),
+            }).collect(),
+        };
+        let canonical_ir = compile_graph(registry, &graph)
+            .map_err(|_| FbdExecutionError::InvalidCompiledGraph)?;
+        if canonical_ir != ir {
+            return Err(FbdExecutionError::InvalidCompiledIr);
         }
         if max_blocks_per_tick == 0
             || max_blocks_per_tick > MAX_FBD_BLOCKS_PER_TICK
@@ -275,6 +300,13 @@ impl FbdExecutionEngine {
         if signal.artifact_id != self.artifact_id {
             return Err(FbdExecutionError::WrongArtifact);
         }
+        let valid_quality_value = match signal.quality {
+            FbdQuality::Good | FbdQuality::Uncertain => signal.value.is_some(),
+            FbdQuality::Bad | FbdQuality::CommLost => signal.value.is_none(),
+        };
+        if !valid_quality_value {
+            return Err(FbdExecutionError::InvalidSignalQuality);
+        }
         if let Some(current) = self.external_inputs.get(block_id) {
             if signal.sequence <= current.sequence {
                 return Err(FbdExecutionError::StaleInputSequence {
@@ -341,6 +373,16 @@ impl FbdExecutionEngine {
             .collect();
         let quality = inputs.iter().map(|signal| signal.quality).max().unwrap_or(FbdQuality::Bad);
         let source_timestamp_ns = inputs.iter().filter_map(|signal| signal.source_timestamp_ns).max();
+        if matches!(quality, FbdQuality::Bad | FbdQuality::CommLost) {
+            return FbdSignal {
+                value: None,
+                quality,
+                source_timestamp_ns,
+                sequence: self.tick_sequence.saturating_add(1),
+                generation: self.generation,
+                artifact_id: self.artifact_id.clone(),
+            };
+        }
         let Some(values) = inputs.iter().map(|signal| signal.value).collect::<Option<Vec<bool>>>() else {
             return FbdSignal {
                 value: None,
@@ -414,6 +456,10 @@ impl FbdExecutionEngine {
             );
         }
 
+        if started.elapsed() > self.execution_budget {
+            self.faulted = true;
+            return Err(FbdExecutionError::ExecutionBudgetExceeded);
+        }
         let next_tick = self.tick_sequence.checked_add(1).ok_or_else(|| {
             self.faulted = true;
             FbdExecutionError::TickSequenceOverflow
@@ -600,6 +646,29 @@ mod tests {
         let output = &result.outputs[&("not".into(), "OUT".into())];
         assert_eq!(output.value, Some(false));
         assert_eq!(output.quality, FbdQuality::Uncertain);
+    }
+
+
+    #[test]
+    fn bad_or_comm_lost_input_never_produces_a_boolean_value() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![
+                    block("input", "avic.io.bool_input"),
+                    block("not", "avic.logic.not"),
+                ],
+                connections: vec![wire("w1", "input", "OUT", "not", "IN")],
+            },
+            10,
+        );
+        let mut signal = FbdSignal::good(true, None, 1, 7, "artifact-7");
+        signal.value = None;
+        signal.quality = FbdQuality::CommLost;
+        engine.set_external_input("input", signal).unwrap();
+        let result = engine.tick().unwrap();
+        let output = &result.outputs[&("not".into(), "OUT".into())];
+        assert_eq!(output.value, None);
+        assert_eq!(output.quality, FbdQuality::CommLost);
     }
 
     #[test]
