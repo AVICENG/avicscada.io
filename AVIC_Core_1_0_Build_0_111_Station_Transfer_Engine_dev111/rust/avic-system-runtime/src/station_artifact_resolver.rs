@@ -1270,6 +1270,7 @@ pub fn parse_and_validate_station_manifest_v1(
 
     let protocol = match required_string(root, "protocol")? {
         "modbus-tcp" => DriverProtocol::ModbusTcp,
+        "modbus-rtu" => DriverProtocol::ModbusRtu,
         "bacnet-ip" => DriverProtocol::BacnetIp,
         _ => return Err(ArtifactResolveError::UnsupportedProtocol),
     };
@@ -1287,7 +1288,7 @@ pub fn parse_and_validate_station_manifest_v1(
     let mut normalized_bindings = Vec::with_capacity(bindings.len());
 
     match protocol {
-        DriverProtocol::ModbusTcp => {
+        DriverProtocol::ModbusTcp | DriverProtocol::ModbusRtu => {
             let mut seen_tuples = BTreeSet::new();
             for binding in bindings {
                 let (point_id, normalized, tuple) = parse_modbus_binding(binding)?;
