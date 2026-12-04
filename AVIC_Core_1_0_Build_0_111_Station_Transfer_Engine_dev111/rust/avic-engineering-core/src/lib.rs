@@ -510,6 +510,163 @@ pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemEr
     Ok(registry)
 }
 
+
+pub const FBD_IR_SCHEMA_VERSION: u16 = 1;
+pub const FBD_COMPILER_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompiledBlock {
+    pub id: String,
+    pub type_id: String,
+    pub type_version: u32,
+    pub stateful: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompiledConnection {
+    pub id: String,
+    pub source_block_id: String,
+    pub source_port_id: String,
+    pub target_block_id: String,
+    pub target_port_id: String,
+}
+
+/// Deterministic, validated FBD intermediate representation.
+/// This is an engineering artifact description, not executable bytecode.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FbdIr {
+    pub schema_version: u16,
+    pub compiler_version: u32,
+    /// Sorted by stable block ID, independent of editor insertion order.
+    pub blocks: Vec<CompiledBlock>,
+    /// Sorted by stable connection ID.
+    pub connections: Vec<CompiledConnection>,
+    /// Topological order for combinational blocks only.
+    pub combinational_order: Vec<String>,
+    /// Stateful nodes are explicit scan boundaries, not in combinational_order.
+    pub stateful_blocks: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CompileError {
+    Graph(GraphValidationError),
+}
+
+/// Compile a graph into stable IR. Validation is always repeated at the
+/// compiler boundary; callers cannot bypass graph/type/feedback checks.
+pub fn compile_graph(
+    registry: &BlockTypeRegistry,
+    graph: &FbdGraph,
+) -> Result<FbdIr, CompileError> {
+    registry
+        .validate_graph(graph)
+        .map_err(CompileError::Graph)?;
+
+    let mut blocks = Vec::with_capacity(graph.blocks.len());
+    let mut stateful_blocks = Vec::new();
+    let mut indegree: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut adjacency: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+
+    for block in &graph.blocks {
+        let descriptor = registry
+            .get(&block.type_id, block.type_version)
+            .expect("graph validation resolved every block type");
+        blocks.push(CompiledBlock {
+            id: block.id.clone(),
+            type_id: block.type_id.clone(),
+            type_version: block.type_version,
+            stateful: descriptor.stateful,
+        });
+        if descriptor.stateful {
+            stateful_blocks.push(block.id.clone());
+        } else {
+            indegree.insert(block.id.as_str(), 0);
+        }
+    }
+
+    for connection in &graph.connections {
+        let source = registry
+            .get(
+                &graph.blocks.iter()
+                    .find(|block| block.id == connection.source_block_id)
+                    .expect("graph validation resolved source block")
+                    .type_id,
+                graph.blocks.iter()
+                    .find(|block| block.id == connection.source_block_id)
+                    .expect("graph validation resolved source block")
+                    .type_version,
+            )
+            .expect("graph validation resolved source descriptor");
+        let target = registry
+            .get(
+                &graph.blocks.iter()
+                    .find(|block| block.id == connection.target_block_id)
+                    .expect("graph validation resolved target block")
+                    .type_id,
+                graph.blocks.iter()
+                    .find(|block| block.id == connection.target_block_id)
+                    .expect("graph validation resolved target block")
+                    .type_version,
+            )
+            .expect("graph validation resolved target descriptor");
+
+        if !source.stateful && !target.stateful {
+            let targets = adjacency
+                .entry(connection.source_block_id.as_str())
+                .or_default();
+            if targets.insert(connection.target_block_id.as_str()) {
+                *indegree
+                    .get_mut(connection.target_block_id.as_str())
+                    .expect("combinational target has indegree") += 1;
+            }
+        }
+    }
+
+    let mut ready: BTreeSet<&str> = indegree
+        .iter()
+        .filter_map(|(id, degree)| (*degree == 0).then_some(*id))
+        .collect();
+    let mut combinational_order = Vec::with_capacity(indegree.len());
+    while let Some(node) = ready.pop_first() {
+        combinational_order.push(node.to_owned());
+        if let Some(targets) = adjacency.get(node) {
+            for target in targets {
+                let degree = indegree
+                    .get_mut(target)
+                    .expect("validated combinational target");
+                *degree -= 1;
+                if *degree == 0 {
+                    ready.insert(target);
+                }
+            }
+        }
+    }
+
+    blocks.sort_by(|left, right| left.id.cmp(&right.id));
+    stateful_blocks.sort();
+    let mut connections: Vec<CompiledConnection> = graph
+        .connections
+        .iter()
+        .map(|connection| CompiledConnection {
+            id: connection.id.clone(),
+            source_block_id: connection.source_block_id.clone(),
+            source_port_id: connection.source_port_id.clone(),
+            target_block_id: connection.target_block_id.clone(),
+            target_port_id: connection.target_port_id.clone(),
+        })
+        .collect();
+    connections.sort_by(|left, right| left.id.cmp(&right.id));
+
+    Ok(FbdIr {
+        schema_version: FBD_IR_SCHEMA_VERSION,
+        compiler_version: FBD_COMPILER_VERSION,
+        blocks,
+        connections,
+        combinational_order,
+        stateful_blocks,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -862,5 +1019,66 @@ mod tests {
                 version: 1,
             })
         );
+    }
+
+    #[test]
+    fn compiler_emits_deterministic_ir_for_reordered_graphs() {
+        let registry = graph_registry();
+        let first = FbdGraph {
+            blocks: vec![
+                block("source", "avic.test.source"),
+                block("logic", "avic.test.logic"),
+            ],
+            connections: vec![wire("wire-1", "source", "logic")],
+        };
+        let reordered = FbdGraph {
+            blocks: vec![
+                block("logic", "avic.test.logic"),
+                block("source", "avic.test.source"),
+            ],
+            connections: vec![wire("wire-1", "source", "logic")],
+        };
+        assert_eq!(
+            compile_graph(&registry, &first),
+            compile_graph(&registry, &reordered)
+        );
+        let ir = compile_graph(&registry, &first).unwrap();
+        assert_eq!(ir.schema_version, FBD_IR_SCHEMA_VERSION);
+        assert_eq!(ir.compiler_version, FBD_COMPILER_VERSION);
+        assert_eq!(ir.combinational_order, vec!["source", "logic"]);
+        assert!(ir.stateful_blocks.is_empty());
+    }
+
+    #[test]
+    fn compiler_separates_stateful_feedback_boundaries() {
+        let registry = graph_registry();
+        let graph = FbdGraph {
+            blocks: vec![
+                block("logic", "avic.test.logic"),
+                block("delay", "avic.test.delay"),
+            ],
+            connections: vec![
+                wire("logic-to-delay", "logic", "delay"),
+                wire("delay-to-logic", "delay", "logic"),
+            ],
+        };
+        let ir = compile_graph(&registry, &graph).unwrap();
+        assert_eq!(ir.combinational_order, vec!["logic"]);
+        assert_eq!(ir.stateful_blocks, vec!["delay"]);
+    }
+
+    #[test]
+    fn compiler_never_emits_ir_for_invalid_graphs() {
+        let registry = graph_registry();
+        let invalid = FbdGraph {
+            blocks: vec![block("logic", "avic.test.logic")],
+            connections: vec![],
+        };
+        assert!(matches!(
+            compile_graph(&registry, &invalid),
+            Err(CompileError::Graph(
+                GraphValidationError::RequiredInputUnconnected { .. }
+            ))
+        ));
     }
 }
