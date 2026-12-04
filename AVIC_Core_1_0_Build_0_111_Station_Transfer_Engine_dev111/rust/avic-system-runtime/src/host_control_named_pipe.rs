@@ -753,7 +753,7 @@ mod tests {
                         3,
                         // Request an impersonation-capable client token explicitly; the
                         // server authenticates this SID before parsing or dispatching.
-                        0x0000_0080 | 0x0010_0000 | 0x0002_0000,
+                        0x0010_0000 | 0x0002_0000,
                         ptr::null_mut(),
                     )
                 };
