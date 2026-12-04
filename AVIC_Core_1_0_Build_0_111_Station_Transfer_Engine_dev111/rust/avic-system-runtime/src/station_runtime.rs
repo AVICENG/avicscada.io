@@ -1118,7 +1118,7 @@ mod tests {
 
 
     #[test]
-    fn station_scheduler_runs_only_when_due_and_prevents_manual_bypass() {
+    fn station_scheduler_runs_only_when_due_and_skips_missed_periods() {
         use crate::fbd_runtime::{FbdExecutionEngine, FbdSignal};
         use avic_engineering_core::{
             compile_graph, standard_logic_block_registry, FbdGraph, GraphBlock, GraphConnection,
@@ -1164,8 +1164,6 @@ mod tests {
         assert_eq!(tick.0, 3);
         assert_eq!(tick.1.tick_sequence, 1);
         assert!(station.tick_fbd_scheduled(start + Duration::from_millis(45), 300).unwrap().is_none());
-        assert_eq!(
-        );
         assert_eq!(station.point_snapshot("FBD/NOT").unwrap().value, Value::Bool(false));
     }
 
