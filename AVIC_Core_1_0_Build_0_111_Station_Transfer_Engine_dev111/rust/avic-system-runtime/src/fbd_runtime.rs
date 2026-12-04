@@ -450,14 +450,24 @@ impl FbdExecutionEngine {
         let input_ports: &[&str] = match type_id {
             "avic.logic.and" | "avic.logic.or" => &["A", "B"],
             "avic.logic.not" => &["IN"],
-            _ => return FbdSignal::unavailable(FbdQuality::Bad, self.tick_sequence, self.generation, &self.artifact_id),
+            _ => {
+                return FbdSignal::unavailable(
+                    FbdQuality::Bad,
+                    self.tick_sequence,
+                    self.generation,
+                    &self.artifact_id,
+                )
+            }
         };
         let inputs: Vec<FbdSignal> = input_ports
             .iter()
             .map(|port| self.input_signal(block_id, port, outputs))
             .collect();
         let quality = inputs.iter().map(|signal| signal.quality).max().unwrap_or(FbdQuality::Bad);
-        let source_timestamp_ns = inputs.iter().filter_map(|signal| signal.source_timestamp_ns).max();
+        let source_timestamp_ns = inputs
+            .iter()
+            .filter_map(|signal| signal.source_timestamp_ns)
+            .max();
         if matches!(quality, FbdQuality::Bad | FbdQuality::CommLost) {
             return FbdSignal {
                 value: None,
@@ -468,7 +478,11 @@ impl FbdExecutionEngine {
                 artifact_id: self.artifact_id.clone(),
             };
         }
-        let Some(values) = inputs.iter().map(|signal| signal.value).collect::<Option<Vec<bool>>>() else {
+        let Some(values) = inputs
+            .iter()
+            .map(|signal| signal.value)
+            .collect::<Option<Vec<bool>>>()
+        else {
             return FbdSignal {
                 value: None,
                 quality: if quality == FbdQuality::Good { FbdQuality::Bad } else { quality },
@@ -592,7 +606,13 @@ mod tests {
         GraphBlock { id: id.into(), type_id: type_id.into(), type_version: 1 }
     }
 
-    fn wire(id: &str, source: &str, source_port: &str, target: &str, target_port: &str) -> GraphConnection {
+    fn wire(
+        id: &str,
+        source: &str,
+        source_port: &str,
+        target: &str,
+        target_port: &str,
+    ) -> GraphConnection {
         GraphConnection {
             id: id.into(),
             source_block_id: source.into(),

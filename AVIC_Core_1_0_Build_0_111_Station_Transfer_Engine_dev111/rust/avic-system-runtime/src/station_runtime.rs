@@ -26,10 +26,11 @@ use crate::startup_grace::{
     CommandAdmission, DependencyReadiness, StartupDependencyPolicy, StartupGraceCoordinator,
     StartupGraceError,
 };
-use crate::worker_ingress::TrustedWorkerIngressBinding;
 use crate::fbd_runtime::{
-    FbdExecutionEngine, FbdExecutionError, FbdScanScheduler, FbdSignal, FbdTickResult, FbdQuality,
+    FbdExecutionEngine, FbdExecutionError, FbdQuality, FbdScanScheduler, FbdSignal,
+    FbdTickResult,
 };
+use crate::worker_ingress::TrustedWorkerIngressBinding;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -1128,7 +1129,11 @@ mod tests {
         let registry = standard_logic_block_registry().unwrap();
         let graph = FbdGraph {
             blocks: vec![
-                GraphBlock { id: "input".into(), type_id: "avic.io.bool_input".into(), type_version: 1 },
+                GraphBlock {
+                    id: "input".into(),
+                    type_id: "avic.io.bool_input".into(),
+                    type_version: 1,
+                },
                 GraphBlock { id: "not".into(), type_id: "avic.logic.not".into(), type_version: 1 },
             ],
             connections: vec![GraphConnection {
@@ -1152,18 +1157,32 @@ mod tests {
         let mut station = StationRuntime::new("station-1", 9).unwrap();
         station.install_fbd_engine(engine).unwrap();
         station.bind_fbd_output("FBD/NOT", "not", "OUT").unwrap();
-        station.configure_fbd_schedule(Duration::from_millis(10), start + Duration::from_millis(10)).unwrap();
+        station
+            .configure_fbd_schedule(
+                Duration::from_millis(10),
+                start + Duration::from_millis(10),
+            )
+            .unwrap();
         station.start().unwrap();
         station.set_fbd_external_input(
             "input",
             FbdSignal::good(true, None, 1, 9, "artifact-9"),
         ).unwrap();
 
-        assert!(station.tick_fbd_scheduled(start + Duration::from_millis(9), 100).unwrap().is_none());
-        let tick = station.tick_fbd_scheduled(start + Duration::from_millis(45), 200).unwrap().unwrap();
+        assert!(station
+            .tick_fbd_scheduled(start + Duration::from_millis(9), 100)
+            .unwrap()
+            .is_none());
+        let tick = station
+            .tick_fbd_scheduled(start + Duration::from_millis(45), 200)
+            .unwrap()
+            .unwrap();
         assert_eq!(tick.0, 3);
         assert_eq!(tick.1.tick_sequence, 1);
-        assert!(station.tick_fbd_scheduled(start + Duration::from_millis(45), 300).unwrap().is_none());
+        assert!(station
+            .tick_fbd_scheduled(start + Duration::from_millis(45), 300)
+            .unwrap()
+            .is_none());
         assert_eq!(station.point_snapshot("FBD/NOT").unwrap().value, Value::Bool(false));
     }
 
@@ -1204,7 +1223,11 @@ mod tests {
             "input",
             FbdSignal::good(true, Some(100), 1, 9, "artifact-9"),
         ).unwrap();
-        let result = station.tick_fbd_scheduled(start + Duration::from_millis(10), 200).unwrap().unwrap().1;
+        let result = station
+            .tick_fbd_scheduled(start + Duration::from_millis(10), 200)
+            .unwrap()
+            .unwrap()
+            .1;
 
         assert_eq!(result.tick_sequence, 1);
         let point = station.point_snapshot("FBD/NOT").unwrap();
