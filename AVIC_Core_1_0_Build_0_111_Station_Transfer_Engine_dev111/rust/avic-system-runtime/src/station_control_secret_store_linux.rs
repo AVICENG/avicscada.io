@@ -3,7 +3,7 @@ use crate::session_auth::SessionContext;
 use crate::station_control_handshake::{StationControlSecretStore, StoredStationControlCredential};
 use serde::Deserialize;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
@@ -11,7 +11,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 const MAX_CREDENTIAL_FILE_BYTES: u64 = 8192;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct CredentialFile {
     schema: u32,
@@ -45,6 +45,78 @@ impl LinuxStationControlSecretStore {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "credential root must be service-owned mode 0700"));
         }
         Ok(Self { root, root_path: canonical, owner_uid })
+    }
+
+    /// Create one service-owned credential record. Existing IDs are never
+    /// overwritten; rotation/revocation must be an explicit audited operation.
+    pub fn provision(
+        &self,
+        key_id: &str,
+        context: SessionContext,
+        capability_digest: [u8; 32],
+        mut secret: Vec<u8>,
+    ) -> io::Result<()> {
+        if context.validate().is_err()
+            || !(32..=4096).contains(&secret.len())
+            || capability_digest.iter().all(|byte| *byte == 0)
+        {
+            secret.zeroize();
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "credential scope or material rejected"));
+        }
+        let filename = match Self::filename(key_id) {
+            Ok(value) => value,
+            Err(error) => { secret.zeroize(); return Err(error); }
+        };
+        let mut record = CredentialFile {
+            schema: 1,
+            key_id: key_id.to_owned(),
+            context,
+            capability_digest_hex: encode_hex(&capability_digest),
+            secret_hex: encode_hex(&secret),
+        };
+        secret.zeroize();
+        let encoded = serde_json::to_vec(&record);
+        record.secret_hex.zeroize();
+        record.capability_digest_hex.zeroize();
+        let mut bytes = Zeroizing::new(
+            encoded.map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "credential serialization failed"))?
+        );
+        if bytes.is_empty() || bytes.len() as u64 > MAX_CREDENTIAL_FILE_BYTES {
+            bytes.zeroize();
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "credential record exceeds size limit"));
+        }
+        let fd = unsafe {
+            libc::openat(
+                self.root.as_raw_fd(),
+                filename.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+                0o600,
+            )
+        };
+        if fd < 0 {
+            bytes.zeroize();
+            return Err(io::Error::last_os_error());
+        }
+        let mut file = unsafe { File::from_raw_fd(fd) };
+        let result = (|| {
+            let metadata = file.metadata()?;
+            if !metadata.is_file()
+                || metadata.uid() != self.owner_uid
+                || metadata.mode() & 0o7777 != 0o600
+                || metadata.nlink() != 1
+            {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "new credential file ownership, mode or type rejected"));
+            }
+            file.write_all(&bytes)?;
+            file.sync_all()
+        })();
+        bytes.zeroize();
+        if result.is_err() {
+            // The file was created relative to the pinned directory FD; unlink
+            // that exact name without following symlinks.
+            unsafe { libc::unlinkat(self.root.as_raw_fd(), filename.as_ptr(), 0); }
+        }
+        result
     }
 
     fn filename(key_id: &str) -> io::Result<std::ffi::CString> {
