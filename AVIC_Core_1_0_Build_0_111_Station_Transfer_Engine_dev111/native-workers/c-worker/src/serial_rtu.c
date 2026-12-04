@@ -95,6 +95,11 @@ static int wait_fd(int fd, short events, int64_t deadline) {
 static int serial_write_all(avic_serial_rtu *serial, const uint8_t *data, size_t length) {
 #ifdef _WIN32
     size_t done = 0;
+    COMMTIMEOUTS timeouts;
+    if (!GetCommTimeouts(serial->handle, &timeouts)) { errno = EIO; return -1; }
+    timeouts.WriteTotalTimeoutMultiplier = 0;
+    timeouts.WriteTotalTimeoutConstant = (DWORD)serial->timeout_ms;
+    if (!SetCommTimeouts(serial->handle, &timeouts)) { errno = EIO; return -1; }
     while (done < length) {
         DWORD written = 0;
         DWORD amount = (DWORD)(length - done);
