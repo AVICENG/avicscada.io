@@ -1314,11 +1314,14 @@ impl StagedStartDriverInstance {
             true
         };
         let endpoint_config_release_ok = if self.endpoint_config_prepare_attempted {
-            deps.endpoint_manager.release_endpoint_config(self.worker_id()).is_ok()
+            deps.endpoint_manager
+                .release_endpoint_config(self.worker_id())
+                .is_ok()
         } else {
             true
         };
-        let endpoint_cleanup_ok = lease_cleanup_ok && endpoint_disarm_ok && endpoint_config_release_ok;
+        let endpoint_cleanup_ok =
+            lease_cleanup_ok && endpoint_disarm_ok && endpoint_config_release_ok;
         // If PrepareBinding timed out after enqueue, the owner may have
         // applied it while the Host saw no ACK. Queue WorkerReady before
         // Revoke: when Prepare exists this records the exact measured process
@@ -2801,8 +2804,12 @@ pub(crate) mod provisioning_fault_injection_tests {
             _worker_id: &str,
             _source_id: &str,
             _process_identity: &ProcessIdentity,
-        ) -> Result<(), &'static str> { Ok(()) }
-        fn release_endpoint_config(&self, _worker_id: &str) -> Result<(), &'static str> { Ok(()) }
+        ) -> Result<(), &'static str> {
+            Ok(())
+        }
+        fn release_endpoint_config(&self, _worker_id: &str) -> Result<(), &'static str> {
+            Ok(())
+        }
 
         fn create_and_arm_endpoint(
             &self,
@@ -3882,7 +3889,8 @@ pub(crate) mod provisioning_fault_injection_tests {
             source_id: &str,
             process_identity: &ProcessIdentity,
         ) -> Result<(), &'static str> {
-            self.inner.prepare_endpoint_config(worker_id, source_id, process_identity)
+            self.inner
+                .prepare_endpoint_config(worker_id, source_id, process_identity)
         }
         fn release_endpoint_config(&self, worker_id: &str) -> Result<(), &'static str> {
             self.inner.release_endpoint_config(worker_id)
@@ -4512,11 +4520,11 @@ pub(crate) mod provisioning_fault_injection_tests {
                     .unwrap();
             let clock = adapter.monotonic_clock();
 
-            let runtime_directory = crate::worker_uds::WorkerUdsRuntimeDirectory::open(
-                &endpoint_dir,
-                unsafe { libc::geteuid() },
-            )
-            .unwrap();
+            let runtime_directory =
+                crate::worker_uds::WorkerUdsRuntimeDirectory::open(&endpoint_dir, unsafe {
+                    libc::geteuid()
+                })
+                .unwrap();
             let manager = Arc::new(Mutex::new(
                 crate::worker_uds::WorkerUdsEndpointManager::new_with_runtime_directory(
                     runtime_directory,

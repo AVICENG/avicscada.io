@@ -45,22 +45,41 @@ impl WorkerUdsRuntimeDirectory {
     pub fn open(path: impl AsRef<Path>, owner_uid: u32) -> io::Result<Self> {
         use std::os::unix::fs::MetadataExt;
         let requested = path.as_ref();
-        if !requested.is_absolute() || requested.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "runtime directory must be an absolute normalized path"));
+        if !requested.is_absolute()
+            || requested
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "runtime directory must be an absolute normalized path",
+            ));
         }
         let link_metadata = fs::symlink_metadata(requested)?;
         if link_metadata.file_type().is_symlink() || !link_metadata.is_dir() {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "runtime directory must be a real directory"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "runtime directory must be a real directory",
+            ));
         }
         let canonical = fs::canonicalize(requested)?;
         if canonical != requested {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "runtime directory path is not canonical"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "runtime directory path is not canonical",
+            ));
         }
         let metadata = fs::metadata(&canonical)?;
         if metadata.uid() != owner_uid || metadata.mode() & 0o077 != 0 {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "runtime directory owner or permissions are unsafe"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "runtime directory owner or permissions are unsafe",
+            ));
         }
-        Ok(Self { path: canonical, owner_uid })
+        Ok(Self {
+            path: canonical,
+            owner_uid,
+        })
     }
 
     pub fn endpoint_path(&self, worker_id: &str) -> Result<PathBuf, WorkerUdsError> {
@@ -75,7 +94,9 @@ impl WorkerUdsRuntimeDirectory {
         Ok(path)
     }
 
-    pub fn owner_uid(&self) -> u32 { self.owner_uid }
+    pub fn owner_uid(&self) -> u32 {
+        self.owner_uid
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,10 +142,16 @@ fn verified_worker_peer_identity(
     Ok(PeerIdentity {
         pid: identity.pid,
         uid: uid.ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "Worker effective UID unavailable")
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Worker effective UID unavailable",
+            )
         })?,
         gid: gid.ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "Worker effective GID unavailable")
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Worker effective GID unavailable",
+            )
         })?,
     })
 }
@@ -853,7 +880,9 @@ impl WorkerUdsEndpointManager {
             .as_ref()
             .ok_or(WorkerUdsError::InvalidSocketPath)?;
         if path.parent() != Some(directory.path.as_path())
-            || !directory.endpoint_path(worker_id).is_ok_and(|expected| expected == path)
+            || !directory
+                .endpoint_path(worker_id)
+                .is_ok_and(|expected| expected == path)
         {
             return Err(WorkerUdsError::InvalidSocketPath);
         }
@@ -1607,12 +1636,14 @@ mod tests {
         let owner = unsafe { libc::geteuid() };
         let policy = WorkerUdsRuntimeDirectory::open(&dir, owner).unwrap();
         let mut manager = WorkerUdsEndpointManager::new_with_runtime_directory(policy);
-        manager.register_endpoint_config(
-            "bacnet-a",
-            "trusted:bacnet-site-a",
-            dir.join("bacnet-a.sock"),
-            Duration::from_secs(2),
-        ).unwrap();
+        manager
+            .register_endpoint_config(
+                "bacnet-a",
+                "trusted:bacnet-site-a",
+                dir.join("bacnet-a.sock"),
+                Duration::from_secs(2),
+            )
+            .unwrap();
         assert!(manager.arm_states.contains_key("bacnet-a"));
         manager.unregister_endpoint_config("bacnet-a").unwrap();
         assert!(!manager.registrations.contains_key("bacnet-a"));
@@ -1627,30 +1658,42 @@ mod tests {
         let dir = private_test_dir("runtime-policy");
         let owner = unsafe { libc::geteuid() };
         let policy = WorkerUdsRuntimeDirectory::open(&dir, owner).unwrap();
-        assert_eq!(policy.endpoint_path("bacnet-a").unwrap(), dir.join("bacnet-a.sock"));
+        assert_eq!(
+            policy.endpoint_path("bacnet-a").unwrap(),
+            dir.join("bacnet-a.sock")
+        );
         let mut unconfigured = WorkerUdsEndpointManager::new();
-        assert!(unconfigured.register_endpoint_config(
-            "bacnet-a",
-            "trusted:bacnet-site-a",
-            dir.join("bacnet-a.sock"),
-            Duration::from_secs(2),
-        ).is_err());
+        assert!(unconfigured
+            .register_endpoint_config(
+                "bacnet-a",
+                "trusted:bacnet-site-a",
+                dir.join("bacnet-a.sock"),
+                Duration::from_secs(2),
+            )
+            .is_err());
         let mut manager = WorkerUdsEndpointManager::new_with_runtime_directory(policy);
         let expected = dir.join("bacnet-a.sock");
-        assert_eq!(manager.endpoint_path_for_worker("bacnet-a").unwrap(), expected);
+        assert_eq!(
+            manager.endpoint_path_for_worker("bacnet-a").unwrap(),
+            expected
+        );
         assert!(manager.endpoint_path_for_worker("../escape").is_err());
-        assert!(manager.register_endpoint_config(
-            "bacnet-a",
-            "trusted:bacnet-site-a",
-            dir.join("attacker.sock"),
-            Duration::from_secs(2),
-        ).is_err());
-        manager.register_endpoint_config(
-            "bacnet-a",
-            "trusted:bacnet-site-a",
-            expected,
-            Duration::from_secs(2),
-        ).unwrap();
+        assert!(manager
+            .register_endpoint_config(
+                "bacnet-a",
+                "trusted:bacnet-site-a",
+                dir.join("attacker.sock"),
+                Duration::from_secs(2),
+            )
+            .is_err());
+        manager
+            .register_endpoint_config(
+                "bacnet-a",
+                "trusted:bacnet-site-a",
+                expected,
+                Duration::from_secs(2),
+            )
+            .unwrap();
 
         let public_dir = dir.join("public");
         fs::create_dir(&public_dir).unwrap();

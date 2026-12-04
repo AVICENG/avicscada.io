@@ -749,10 +749,16 @@ impl WorkerNamedPipeEndpointManager {
     /// fencing so a later registration cannot reset the last accepted epoch.
     pub(crate) fn unregister_endpoint_config(&mut self, worker_id: &str) -> io::Result<()> {
         if !is_valid_worker_id(worker_id) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Worker ID"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Worker ID",
+            ));
         }
         if self.endpoints.contains_key(worker_id) {
-            return Err(io::Error::new(io::ErrorKind::WouldBlock, "Worker Named Pipe endpoint is still active"));
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "Worker Named Pipe endpoint is still active",
+            ));
         }
         self.registrations.remove(worker_id);
         Ok(())
@@ -1853,16 +1859,18 @@ mod tests {
     fn endpoint_config_release_is_idempotent_and_preserves_fencing_state() {
         let sid = current_process_sid().unwrap();
         let mut manager = WorkerNamedPipeEndpointManager::new();
-        manager.register_endpoint_config(
-            "worker-a",
-            WorkerNamedPipeRegistrationConfig {
-                source_id: "trusted:test-source".into(),
-                pipe_name: r"\\.\pipe\avic-worker-worker-a".into(),
-                host_sid: sid.clone(),
-                worker_sid: sid,
-                io_timeout: Duration::from_secs(2),
-            },
-        ).unwrap();
+        manager
+            .register_endpoint_config(
+                "worker-a",
+                WorkerNamedPipeRegistrationConfig {
+                    source_id: "trusted:test-source".into(),
+                    pipe_name: r"\\.\pipe\avic-worker-worker-a".into(),
+                    host_sid: sid.clone(),
+                    worker_sid: sid,
+                    io_timeout: Duration::from_secs(2),
+                },
+            )
+            .unwrap();
         assert!(manager.arm_states.contains_key("worker-a"));
         manager.unregister_endpoint_config("worker-a").unwrap();
         assert!(!manager.registrations.contains_key("worker-a"));
