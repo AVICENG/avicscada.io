@@ -459,6 +459,7 @@ pub fn provision_driver_instance_transaction(
     // immutable Worker identity selected by the Host registry.
     let expected_protocol = match prepared.spec.expected_identity.driver_id.as_str() {
         "modbus-tcp" => Some(DriverProtocol::ModbusTcp),
+        "modbus-rtu" => Some(DriverProtocol::ModbusRtu),
         "bacnet-ip" => Some(DriverProtocol::BacnetIp),
         _ => None,
     };
@@ -736,6 +737,7 @@ impl StagedStartDriverInstance {
         {
             Some("bacnet-ip") => DriverProtocol::BacnetIp,
             Some("modbus-tcp") => DriverProtocol::ModbusTcp,
+            Some("modbus-rtu") => DriverProtocol::ModbusRtu,
             _ => return Err("driver_instance_protocol_profile_mismatch"),
         };
         let approval = deps
@@ -746,7 +748,24 @@ impl StagedStartDriverInstance {
             return Err("driver_instance_admission_scope_mismatch");
         }
 
-        if supervisor.start_deferred(prepared.spec.clone()).is_err() {
+        let start_result = if protocol == DriverProtocol::ModbusRtu {
+            let serial_endpoint = prepared
+                .spec
+                .initial_config
+                .as_ref()
+                .and_then(Value::as_object)
+                .and_then(|config| config.get("serial_port"))
+                .and_then(Value::as_str)
+                .filter(|endpoint| !endpoint.trim().is_empty())
+                .ok_or("driver_instance_serial_endpoint_missing")?;
+            supervisor.start_deferred_with_serial_endpoint(
+                prepared.spec.clone(),
+                serial_endpoint,
+            )
+        } else {
+            supervisor.start_deferred(prepared.spec.clone())
+        };
+        if start_result.is_err() {
             let reaped = match supervisor.lifecycle_state(&prepared.spec.id) {
                 Err(crate::SupervisorError::UnknownWorker(_)) => true,
                 Ok(crate::WorkerLifecycleState::Stopped) => true,

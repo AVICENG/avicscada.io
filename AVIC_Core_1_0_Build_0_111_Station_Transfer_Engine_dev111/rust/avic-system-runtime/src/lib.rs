@@ -1636,6 +1636,19 @@ impl WorkerSupervisor {
         self.start_with_lease(spec, None, true)
     }
 
+    /// Spawn a Worker behind the READY barrier while retaining an exclusive
+    /// Supervisor-owned serial lease for its entire process lifetime.
+    pub fn start_deferred_with_serial_endpoint(
+        &mut self,
+        spec: WorkerSpec,
+        endpoint: &str,
+    ) -> Result<WorkerStatus, SupervisorError> {
+        validate_spec(&spec)?;
+        let lease =
+            SerialLease::acquire(&spec.id, endpoint).map_err(SupervisorError::SerialLease)?;
+        self.start_with_lease(spec, Some(lease), true)
+    }
+
     /// Inject the final endpoint descriptor and point manifest only at READY.
     pub fn inject_config_before_configure(
         &mut self,

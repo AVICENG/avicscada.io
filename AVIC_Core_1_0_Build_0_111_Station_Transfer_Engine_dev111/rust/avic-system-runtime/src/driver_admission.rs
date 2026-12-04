@@ -7,6 +7,7 @@
 pub enum DriverProtocol {
     BacnetIp,
     ModbusTcp,
+    ModbusRtu,
     Mqtt,
     OpcUa,
     SiemensS7,
