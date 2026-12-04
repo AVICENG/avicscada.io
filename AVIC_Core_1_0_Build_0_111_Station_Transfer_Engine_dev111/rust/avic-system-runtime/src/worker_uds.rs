@@ -92,6 +92,7 @@ pub enum WorkerUdsError {
     InvalidTimeout,
     SocketPathExists,
     InvalidSocketPath,
+    EndpointStillActive,
     UnsupportedFrameKind,
     NotTelemetryBatch,
     WorkerNotReady,
@@ -795,6 +796,23 @@ impl WorkerUdsEndpointManager {
                 io_timeout,
             },
         );
+        Ok(())
+    }
+
+    /// Release only the immutable OS endpoint configuration. Arm-state fencing
+    /// is deliberately retained across unregister/re-register so an old epoch
+    /// cannot be revived by reusing the same Worker ID.
+    pub(crate) fn unregister_endpoint_config(
+        &mut self,
+        worker_id: &str,
+    ) -> Result<(), WorkerUdsError> {
+        if !valid_worker_id(worker_id) {
+            return Err(WorkerUdsError::InvalidWorkerId);
+        }
+        if self.endpoints.contains_key(worker_id) {
+            return Err(WorkerUdsError::EndpointStillActive);
+        }
+        self.registrations.remove(worker_id);
         Ok(())
     }
 

@@ -713,6 +713,19 @@ impl WorkerNamedPipeEndpointManager {
         Ok(())
     }
 
+    /// Release only the immutable OS endpoint configuration. Preserve arm-state
+    /// fencing so a later registration cannot reset the last accepted epoch.
+    pub(crate) fn unregister_endpoint_config(&mut self, worker_id: &str) -> io::Result<()> {
+        if !is_valid_worker_id(worker_id) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Worker ID"));
+        }
+        if self.endpoints.contains_key(worker_id) {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "Worker Named Pipe endpoint is still active"));
+        }
+        self.registrations.remove(worker_id);
+        Ok(())
+    }
+
     pub fn register_worker(
         &mut self,
         hub: &mut WorkerIngressHub,
