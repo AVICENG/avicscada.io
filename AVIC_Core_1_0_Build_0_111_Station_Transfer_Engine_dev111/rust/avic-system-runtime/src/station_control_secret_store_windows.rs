@@ -80,7 +80,10 @@ impl WindowsStationControlSecretStore {
             secret.zeroize();
             return Err(invalid("credential scope or material rejected"));
         }
-        let filename = Self::filename(key_id)?;
+        let filename = match Self::filename(key_id) {
+            Ok(value) => value,
+            Err(error) => { secret.zeroize(); return Err(error); }
+        };
         let mut record = CredentialFile {
             schema: 1,
             key_id: key_id.to_owned(),
@@ -89,10 +92,12 @@ impl WindowsStationControlSecretStore {
             secret_hex: encode_hex(&secret),
         };
         secret.zeroize();
-        let mut plaintext = Zeroizing::new(serde_json::to_vec(&record)
-            .map_err(|_| invalid("credential record serialization failed"))?);
+        let plaintext_result = serde_json::to_vec(&record);
         record.secret_hex.zeroize();
         record.capability_digest_hex.zeroize();
+        let mut plaintext = Zeroizing::new(
+            plaintext_result.map_err(|_| invalid("credential record serialization failed"))?
+        );
         let entropy_bytes = key_id.as_bytes();
         let mut input = CRYPT_INTEGER_BLOB {
             cbData: plaintext.len() as u32,
