@@ -787,7 +787,8 @@ impl WorkerUdsEndpointManager {
             return Err(WorkerUdsError::DuplicateWorker(worker_id.to_owned()));
         }
         self.arm_states
-            .insert(worker_id.to_owned(), EndpointArmState::disarmed());
+            .entry(worker_id.to_owned())
+            .or_insert_with(EndpointArmState::disarmed);
         self.registrations.insert(
             worker_id.to_owned(),
             WorkerUdsRegistration {
