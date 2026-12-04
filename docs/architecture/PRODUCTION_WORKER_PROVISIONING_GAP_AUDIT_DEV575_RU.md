@@ -331,3 +331,20 @@ Linux fault-injection test ранее вручную вызывал `register_en
 Это общий неизменяемый Host gate, поэтому тестовая или будущая production реализация `SessionHandshakeAuthority` не может обойти проверку бинарной идентичности.
 
 **Статус:** IMPLEMENTED; новые Linux/Windows exact-HEAD CI результаты ожидаются. Не объявлять production acceptance до прохождения обоих target OS и полного E2E.
+
+
+## 14. DEV581 — Pinned Station Control Credential Provider
+
+Добавлен общий policy-enforcing слой `PinnedStationControlCredentialProvider` между Station Control UDS/Named Pipe и platform SecretStore backend.
+
+Контракт:
+- SecretStore вызывается только по `key_id`; IPC caller не передаёт путь, секрет, capability или разрешённую область.
+- Запись должна вернуть собственный key ID, точный `SessionContext` и capability digest.
+- Provider сравнивает всю область: Station, Worker, DriverInstance, Artifact, Generation, Epoch, Session, Control Revision и Protocol Version.
+- Нулевой capability digest, секрет короче 32 или длиннее 4096 байт, невалидный context и key mismatch отклоняются.
+- Секрет передаётся в handshake только после успешной проверки; промежуточная запись и credential очищают secret bytes и capability digest через zeroize при Drop.
+- Оба транспорта используют один provider contract; нет fallback provider и embedded key.
+
+Добавлены тесты точного scope, попытки расширить Generation и запроса неизвестного key ID.
+
+**Граница реализации:** это policy adapter, не OS SecretStore. Конкретный backend, защищённое хранение и выдача записей должны быть реализованы отдельно: Linux service-owned no-follow storage/ACL и Windows service-SID + DPAPI. Поэтому DEV581 **IMPLEMENTED / UNIT TESTS ADDED**, но production credentials и production Host composition пока **NOT ACCEPTED**. Не передавать тестовый MemorySecretStore в runtime host.
