@@ -150,6 +150,37 @@ Fault injection обязателен на каждом переходе. Нео�
 - Не считать CMake build/CTest/codec tests эквивалентом Station Runtime E2E.
 - Не объявлять промышленную готовность до Windows + Linux positive/negative E2E, fault injection, hardware acceptance и soak.
 
+## 9. Дополнительный блокер DEV576 — динамическая регистрация Worker Data Plane endpoint
+
+При повторной трассировке production provisioning transaction и платформенных endpoint managers обнаружен отдельный незакрытый стык G5.
+
+### Подтверждённое состояние кода
+
+1. Provisioning transaction в `host_control.rs` после проверки manifest/admission вызывает `runtime_client.register_worker_lane(...)`, затем сохраняет manifest в HostInstanceTable.
+2. Linux `WorkerUdsEndpointManager` содержит `register_endpoint_config(...)` и `register_worker_with_owner(...)`.
+3. Windows `WorkerNamedPipeEndpointManager` содержит аналогичные методы регистрации endpoint config и owner lane.
+4. Production Host transaction не вызывает `register_endpoint_config` ни для одной платформы.
+5. `create_and_arm_endpoint` требует уже зарегистрированную конфигурацию Worker. Следовательно, одного Runtime lane registration недостаточно для реального создания endpoint.
+6. Owner-registration helper нельзя просто вызвать дополнительно после Host `register_worker_lane`: helper сам регистрирует lane в Station Runtime, что создаст повторную регистрацию/ошибку.
+7. Для Linux endpoint path, owner и peer PID/UID/GID должны происходить из service-pinned runtime layout и фактического OS process identity.
+8. Для Windows Named Pipe registration требует host SID и worker SID. Production источник/проверка worker SID и его связь с реальным process token должны быть частью доверенной process containment policy. Подставлять host SID без подтверждённой модели Worker token нельзя.
+
+### Требуемое исправление
+
+- Разделить endpoint manager API на две явные операции: атомарная регистрация уже допущенного Runtime lane endpoint config и последующая активация endpoint после READY/handshake/BindingActive.
+- Endpoint config registration должен быть вызван ровно один раз после успешного `register_worker_lane` и до staged START; rollback обязан удалить config и Runtime lane в обратном порядке.
+- При отказе регистрации endpoint config Worker не должен перейти в CONFIGURE/START; Host обязан выполнить подтверждённый rollback/reap или durable quarantine.
+- Linux: генерировать endpoint path из service-owned runtime directory + проверенного Worker ID/идентификатора поколения; проверять длину Unix socket path, каталог, права, владельца и peer credentials.
+- Windows: вычислять/проверять фактический Worker token SID после создания процесса в containment job; Named Pipe ACL и client SID/PID должны быть привязаны к этому токену. Если Worker identity не подтверждена — admission/start fail closed.
+- Не использовать второй вызов `register_worker_with_owner`, не дублировать Runtime lane registration и не открывать endpoint до ACTIVE binding.
+- Добавить fault injection на config registration, endpoint bind, rollback unregister и SID/token mismatch на Linux и Windows.
+
+### Обновлённый статус
+
+- **G5 не закрыт:** платформенные endpoint manager механизмы существуют, но production динамическая регистрация endpoint config не включена в Host provisioning transaction.
+- **Новый блокер G7:** единый lifecycle registration/configuration для Worker endpoint + подтверждение OS identity для Named Pipe/UDS.
+- До реализации G7 положительный Worker → Station Runtime Data Plane E2E невозможен; endpoint activation нельзя считать production-ready.
+
 ## 8. Статус
 
 - **SPECIFIED:** архитектура lifecycle, trust, handshake, Data Plane и staged rollback.
