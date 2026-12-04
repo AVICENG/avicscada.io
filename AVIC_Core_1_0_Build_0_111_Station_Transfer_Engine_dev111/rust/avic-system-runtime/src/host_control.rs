@@ -4531,12 +4531,6 @@ pub(crate) mod provisioning_fault_injection_tests {
                     runtime_directory,
                 ),
             ));
-            let socket_path = manager
-                .lock()
-                .unwrap()
-                .endpoint_path_for_worker(&worker_id())
-                .unwrap();
-
             let endpoint_base = Arc::new(HostPlatformEndpointAdapter::unix_uds(
                 manager.clone(),
                 clock,
@@ -4573,17 +4567,6 @@ pub(crate) mod provisioning_fault_injection_tests {
                 }),
             };
             provision(&mut table, &mut ledger, &dependencies).unwrap();
-            manager
-                .lock()
-                .unwrap()
-                .register_endpoint_config(
-                    &worker_id(),
-                    "source-fi",
-                    socket_path.clone(),
-                    Duration::from_secs(2),
-                )
-                .unwrap();
-
             let mut supervisor = crate::WorkerSupervisor::new();
             let mut transaction = StagedStartDriverInstance::begin(
                 &mut supervisor,
