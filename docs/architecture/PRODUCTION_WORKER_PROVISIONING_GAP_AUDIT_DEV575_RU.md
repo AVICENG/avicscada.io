@@ -376,6 +376,6 @@ Linux fault-injection test ранее вручную вызывал `register_en
 - файл открывается с `FILE_FLAG_OPEN_REPARSE_POINT`, reparse points отклоняются; bounded read, strict JSON schema, key ID/session context validation и zeroize plaintext/DPAPI output;
 - добавлены базовые тесты отказа для некорректного Service SID и path traversal key ID.
 
-**Ограничения:** installer-side provisioning каталогов/ACL и DPAPI Protect/write/rotation/revocation ещё не реализованы; production Host composition root всё ещё не подключает ни Linux, ни Windows backend. Windows exact-head CI обязателен: API/ABI и целевые функции проверяются компилятором Windows job. Реализация не считается production accepted до этих шагов и live credential round-trip под service SID.
+**Ограничения:** installer-side provisioning каталогов/ACL и DPAPI Protect/write/rotation/revocation ещё не реализованы; production Host composition root всё ещё не подключает ни Linux, ни Windows backend. Windows exact-head CI обязателен: API/ABI и целевые функции проверяются компилятором Windows job. Реализация не считается production accepted до этих шагов и live credential round-trip под service SID и проверка installer provisioning.
 
 **Статус:** IMPLEMENTED / EXACT-HEAD CI PENDING; production credential path NOT ACCEPTED.
