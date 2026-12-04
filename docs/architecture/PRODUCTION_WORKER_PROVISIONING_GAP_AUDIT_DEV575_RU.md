@@ -253,3 +253,36 @@ Fault injection обязателен на каждом переходе. Нео�
 - Весь набор выполняется на Linux и Windows с настоящим Rust owner и платформенным endpoint manager.
 
 **Статус G7:** точка интеграции определена; реализация в production dispatcher отсутствует; acceptance NOT PASSED.
+
+
+## 11. DEV578 — G7 endpoint-config registration: source integration confirmed
+
+**Проверенная база кода:** PR #150, HEAD `fc0513900f092c87255b7370cc5964048d1c1881`.
+
+Уточнён статус G7: необходимый production call path уже реализован в библиотечном staged-start transaction. Прежнее описание «production dispatcher такого шага не делает» относится к более раннему снимку и не должно переноситься на текущий source.
+
+Подтверждённая последовательность:
+1. `StagedStartDriverInstance::provision_ready()` получает измеренный `ProcessIdentity` от Supervisor и проверяет его.
+2. До mutual handshake и Runtime binding activation выставляет `endpoint_config_prepare_attempted` и вызывает `DataPlaneEndpointManager::prepare_endpoint_config(worker_id, signed source_id, process_identity)`.
+3. Linux UDS adapter проверяет process identity, получает endpoint path только из service-owned runtime directory и регистрирует immutable config в `WorkerUdsEndpointManager`.
+4. Windows Named Pipe adapter извлекает Worker SID из фактического process token через `process_user_sid(process_identity)`, проверяет Host SID и регистрирует config с derived pipe name.
+5. Listener остаётся disarmed; `create_and_arm_endpoint()` вызывается только после Runtime ACTIVE binding.
+6. Rollback освобождает endpoint config, если preparation была начата; неуспешная компенсация участвует в quarantine gate.
+
+### Исправление тестовой фикстуры
+
+Linux fault-injection test ранее вручную вызывал `register_endpoint_config()` до staged start. Это дублировало реальный lifecycle-вызов из `prepare_endpoint_config()` и останавливало сценарий до проверки rollback после частичного bind.
+
+В DEV578 ручная предварительная регистрация удалена. Тест только вычисляет ожидаемый socket path для assertions; регистрацию выполняет сам staged lifecycle. Это соответствует production ownership и сохраняет проверку partial bind → disarm/revoke → process reap → config cleanup/quarantine.
+
+### Подтверждённые результаты и ограничения
+
+- Linux Modbus TCP/RTU CI на HEAD `c399e18a4fd5baead60dc8f0ed91c3df1dc200df`: compiled CTest PASS; Host provisioning rollback fault-injection PASS; Modbus TCP fail-closed check PASS.
+- Новый C PTY test проверяет inherited RTU descriptor на реальном request/response обмене, а не только открытие устройства.
+- На HEAD `fc0513900f092c87255b7370cc5964048d1c1881` повторный exact-head CI ожидает завершения; результаты предыдущего commit не переносятся автоматически.
+- G7 source integration: **IMPLEMENTED**.
+- G7 Linux lifecycle regression: **TESTED / PASS на указанном HEAD**.
+- G7 Windows Named Pipe lifecycle regression: **PENDING exact-head Windows CI**.
+- G7 production acceptance в составе реального production Host composition: **NOT ACCEPTED**, пока G1–G6 не закрыты.
+
+**Следующий блокирующий приоритет не G7, а G1–G3:** production Station Runtime composition root, Rust credential provider/SessionHandshakeAuthority и release-evidence-backed DriverAdmissionAuthority. Нельзя включать `start_production_with_provisioning` с test/mock authorities.
