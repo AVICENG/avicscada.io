@@ -1996,7 +1996,8 @@ impl HostControlRequest {
         let result: Result<Value, &'static str> = match self.operation {
             HostControlOperation::Ping => Ok(serde_json::json!({
                 "service": HOST_CONTROL_CONTRACT,
-                "api_version": version
+                "api_version": version,
+                "driver_instance_provisioning_configured": provisioning_deps.is_some()
             })),
             HostControlOperation::ListWorkers => {
                 if supervisor.worker_count() > MAX_HOST_CONTROL_WORKERS_PER_RESPONSE {
@@ -2297,6 +2298,7 @@ mod dispatch_tests {
         assert_eq!(ping["request_id"], "dispatch-01");
         assert_eq!(ping["ok"], true);
         assert_eq!(ping["result"]["service"], HOST_CONTROL_CONTRACT);
+        assert_eq!(ping["result"]["driver_instance_provisioning_configured"], false);
 
         let inventory_bytes =
             request("list_workers", serde_json::json!({})).dispatch(&mut supervisor);

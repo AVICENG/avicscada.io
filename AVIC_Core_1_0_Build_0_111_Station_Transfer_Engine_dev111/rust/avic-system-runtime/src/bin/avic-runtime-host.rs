@@ -79,7 +79,7 @@ fn print_help() {
          Required: --config PATH --config-sha256 HEX --state-dir PATH --runtime-dir PATH --installation-id ID\n\
          Linux:    --core-uid UID --core-gid GID\n\
          Windows:  --host-sid SID --core-sid SID\n\
-         Host Control v1 is read-only; v2 uses DriverInstance-scoped lifecycle. Legacy Worker-ID start/stop are disabled."
+         Host Control v1 is read-only; v2 is DriverInstance-scoped. This binary is control-only: provisioning dependencies are not configured, so DriverInstance start is unavailable."
     );
 }
 
