@@ -1151,7 +1151,7 @@ fn parse_signed_serial_config(value: &Value) -> Result<Value, ArtifactResolveErr
     let timeout = object.get("timeout").and_then(Value::as_f64)
         .filter(|seconds| (0.1..=10.0).contains(seconds))
         .ok_or(ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_timeout"))?;
-    Ok(json!({
+    Ok(serde_json::json!({
         "endpoint": endpoint, "baud_rate": baud_rate, "parity": parity,
         "data_bits": data_bits, "stop_bits": stop_bits, "rts_mode": rts_mode,
         "timeout": timeout
@@ -1460,6 +1460,41 @@ mod tests {
         assert_eq!(parsed.protocol, DriverProtocol::ModbusRtu);
         assert_eq!(parsed.point_ids, vec!["rtu_supply_temp"]);
         assert_eq!(parsed.point_bindings[0]["unit_id"], 7);
+        assert_eq!(
+            parsed.serial_config.as_ref().unwrap()["endpoint"],
+            "/dev/ttyUSB0"
+        );
+        assert_eq!(parsed.serial_config.as_ref().unwrap()["baud_rate"], 9600);
+    }
+
+    #[test]
+    fn rtu_manifest_requires_signed_serial_config() {
+        let mut value = manifest(
+            "modbus-rtu",
+            json!([{"unit_id": 7, "function": 3, "address": 10, "point_id": "rtu_supply_temp"}]),
+        );
+        value.as_object_mut().unwrap().remove("serial_config");
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                value.to_string().as_bytes(), &scope(), "bacnet-profile-v1", 12
+            ).unwrap_err(),
+            ArtifactResolveError::InvalidPointBindings("modbus_rtu_serial_config_missing")
+        );
+    }
+
+    #[test]
+    fn rtu_manifest_rejects_invalid_signed_serial_settings() {
+        let mut value = manifest(
+            "modbus-rtu",
+            json!([{"unit_id": 7, "function": 3, "address": 10, "point_id": "rtu_supply_temp"}]),
+        );
+        value["serial_config"]["baud_rate"] = json!(12345);
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                value.to_string().as_bytes(), &scope(), "bacnet-profile-v1", 12
+            ).unwrap_err(),
+            ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_baud_rate")
+        );
     }
 
     #[test]

@@ -39,6 +39,30 @@ pub struct ResolvedPointManifest {
     pub serial_config: Option<Value>,
 }
 
+fn merge_signed_serial_config(
+    worker_config: &mut serde_json::Map<String, Value>,
+    serial: &Value,
+) -> Result<String, &'static str> {
+    let serial = serial.as_object().ok_or("driver_instance_serial_config_invalid")?;
+    let endpoint = serial.get("endpoint").and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or("driver_instance_serial_endpoint_missing")?;
+    for (worker_key, signed_key) in [
+        ("serial_port", "endpoint"), ("baud_rate", "baud_rate"),
+        ("parity", "parity"), ("data_bits", "data_bits"),
+        ("stop_bits", "stop_bits"), ("rts_mode", "rts_mode"),
+        ("timeout", "timeout"),
+    ] {
+        let signed_value = serial.get(signed_key)
+            .ok_or("driver_instance_serial_config_invalid")?;
+        if worker_config.get(worker_key).is_some_and(|existing| existing != signed_value) {
+            return Err("driver_instance_serial_config_mismatch");
+        }
+        worker_config.insert(worker_key.to_owned(), signed_value.clone());
+    }
+    Ok(endpoint.to_owned())
+}
+
 /// Resolves and verifies the exact immutable Station Artifact before any Host
 /// resource or Runtime lane is mutated.
 pub trait TrustedManifestResolver: Send + Sync {
@@ -764,27 +788,11 @@ impl StagedStartDriverInstance {
         }
 
         let serial_endpoint = if protocol == DriverProtocol::ModbusRtu {
-            let serial = manifest.serial_config.as_ref().and_then(Value::as_object)
+            let serial = manifest.serial_config.as_ref()
                 .ok_or("driver_instance_serial_config_missing")?;
-            let endpoint = serial.get("endpoint").and_then(Value::as_str)
-                .filter(|value| !value.trim().is_empty())
-                .ok_or("driver_instance_serial_endpoint_missing")?;
             let config = prepared.spec.initial_config.as_mut().and_then(Value::as_object_mut)
                 .ok_or("driver_instance_staged_start_input_invalid")?;
-            for (worker_key, signed_key) in [
-                ("serial_port", "endpoint"), ("baud_rate", "baud_rate"),
-                ("parity", "parity"), ("data_bits", "data_bits"),
-                ("stop_bits", "stop_bits"), ("rts_mode", "rts_mode"),
-                ("timeout", "timeout"),
-            ] {
-                let signed_value = serial.get(signed_key)
-                    .ok_or("driver_instance_serial_config_invalid")?;
-                if config.get(worker_key).is_some_and(|existing| existing != signed_value) {
-                    return Err("driver_instance_serial_config_mismatch");
-                }
-                config.insert(worker_key.to_owned(), signed_value.clone());
-            }
-            Some(endpoint.to_owned())
+            Some(merge_signed_serial_config(config, serial)?)
         } else {
             if manifest.serial_config.is_some() {
                 return Err("driver_instance_unexpected_serial_config");
@@ -3060,6 +3068,36 @@ pub(crate) mod provisioning_fault_injection_tests {
         drop(calls);
         drop(ledger);
         crate::host_generation_ledger::remove_test_ledger(&path);
+    }
+
+    #[test]
+    fn signed_rtu_serial_settings_override_only_absent_worker_fields() {
+        let serial = serde_json::json!({
+            "endpoint": "/dev/ttyUSB0", "baud_rate": 9600, "parity": "E",
+            "data_bits": 8, "stop_bits": 1, "rts_mode": "none", "timeout": 2.0
+        });
+        let mut worker = serde_json::json!({"protocol":"modbus-rtu"})
+            .as_object().unwrap().clone();
+        let endpoint = merge_signed_serial_config(&mut worker, &serial).unwrap();
+        assert_eq!(endpoint, "/dev/ttyUSB0");
+        assert_eq!(worker["serial_port"], "/dev/ttyUSB0");
+        assert_eq!(worker["baud_rate"], 9600);
+        assert_eq!(worker["parity"], "E");
+    }
+
+    #[test]
+    fn unsigned_rtu_serial_override_is_rejected() {
+        let serial = serde_json::json!({
+            "endpoint": "/dev/ttyUSB0", "baud_rate": 9600, "parity": "E",
+            "data_bits": 8, "stop_bits": 1, "rts_mode": "none", "timeout": 2.0
+        });
+        let mut worker = serde_json::json!({
+            "protocol":"modbus-rtu", "serial_port":"/dev/ttyUSB1"
+        }).as_object().unwrap().clone();
+        assert_eq!(
+            merge_signed_serial_config(&mut worker, &serial).unwrap_err(),
+            "driver_instance_serial_config_mismatch"
+        );
     }
 
     #[test]
