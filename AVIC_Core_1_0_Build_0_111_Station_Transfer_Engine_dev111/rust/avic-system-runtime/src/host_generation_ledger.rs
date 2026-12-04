@@ -97,7 +97,6 @@ struct LedgerEntry {
 }
 
 pub struct HostGenerationLedger {
-    path: PathBuf,
     file: File,
     sequence: u64,
     high_water: BTreeMap<LedgerInstanceKey, u64>,
@@ -144,7 +143,6 @@ impl HostGenerationLedger {
         }
         FileExt::try_lock_exclusive(&file).map_err(|_| GenerationLedgerError::LockUnavailable)?;
         let mut ledger = Self {
-            path: path.clone(),
             file,
             sequence: 0,
             high_water: BTreeMap::new(),

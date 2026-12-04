@@ -785,19 +785,6 @@ impl StationRuntime {
         Ok(())
     }
 
-    /// Accept a value only from the active generation and only if its sequence
-    /// advances the current value for that point. No timestamp is synthesized.
-    fn publish_point(
-        &mut self,
-        point_id: impl Into<String>,
-        point: PointValue,
-    ) -> Result<(), PointPublishError> {
-        let point_id = point_id.into();
-        self.validate_point(&point_id, &point)?;
-        self.points.insert(point_id, point);
-        Ok(())
-    }
-
     fn validate_point(&self, point_id: &str, point: &PointValue) -> Result<(), PointPublishError> {
         if self.state != StationRuntimeState::Running {
             return Err(PointPublishError::RuntimeNotRunning);

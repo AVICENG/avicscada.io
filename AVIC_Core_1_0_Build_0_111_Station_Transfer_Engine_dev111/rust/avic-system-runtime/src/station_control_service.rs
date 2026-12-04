@@ -1639,8 +1639,6 @@ mod tests {
         use crate::driver_admission::{
             test_complete_evidence, DriverAdmissionGate, DriverProtocol,
         };
-        use crate::station_runtime::{PointQuality, PointValue, POINT_VALUE_SCHEMA_VERSION};
-        use serde_json::Value;
         let mut runtime = StationRuntime::new("station-service-test", 5).unwrap();
         runtime.start().unwrap();
         let service =
