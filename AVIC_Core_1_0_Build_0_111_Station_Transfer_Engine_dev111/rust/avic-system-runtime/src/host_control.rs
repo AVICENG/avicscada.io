@@ -4488,7 +4488,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 .as_nanos();
             let ledger_path = crate::host_generation_ledger::test_ledger_path("staged-partial-uds");
             let endpoint_dir =
-                std::env::temp_dir().join(format!("avuds-{}-{nonce:x}", std::process::id()));
+                std::env::temp_dir().join(format!("a{nonce:x}"));
             std::fs::create_dir(&endpoint_dir).unwrap();
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -4811,21 +4811,6 @@ pub(crate) mod provisioning_fault_injection_tests {
                 }),
             };
             provision(&mut table, &mut ledger, &dependencies).unwrap();
-            manager
-                .lock()
-                .unwrap()
-                .register_endpoint_config(
-                    &worker_id(),
-                    WorkerNamedPipeRegistrationConfig {
-                        source_id: "source-fi".into(),
-                        pipe_name: format!("\\\\.\\pipe\\avic-worker-{}", worker_id()),
-                        host_sid: sid.clone(),
-                        worker_sid: sid,
-                        io_timeout: Duration::from_secs(2),
-                    },
-                )
-                .unwrap();
-
             let mut supervisor = crate::WorkerSupervisor::new();
             let mut transaction = StagedStartDriverInstance::begin(
                 &mut supervisor,
