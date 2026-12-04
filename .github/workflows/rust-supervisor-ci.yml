@@ -45,12 +45,18 @@ jobs:
       - name: Export staged-start test Worker path (Linux)
         if: runner.os == 'Linux'
         shell: bash
-        run: echo "AVIC_HOST_TEST_WORKER_PATH=$PWD/target/debug/avic-host-test-worker" >> "$GITHUB_ENV"
+        run: |
+          target_dir="$(cargo metadata --format-version 1 --no-deps | python -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+          worker="$target_dir/debug/avic-host-test-worker"
+          test -x "$worker"
+          echo "AVIC_HOST_TEST_WORKER_PATH=$worker" >> "$GITHUB_ENV"
       - name: Export staged-start test Worker path (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $worker = (Resolve-Path "target/debug/avic-host-test-worker.exe").Path
+          $metadata = cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
+          $worker = Join-Path $metadata.target_directory "debug/avic-host-test-worker.exe"
+          if (-not (Test-Path $worker -PathType Leaf)) { throw "Staged-start test Worker not found: $worker" }
           "AVIC_HOST_TEST_WORKER_PATH=$worker" >> $env:GITHUB_ENV
       - name: Check formatting
         run: cargo fmt -- --check

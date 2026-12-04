@@ -3556,8 +3556,7 @@ mod tests {
         spec.executable = test_worker;
         spec.expected_executable_sha256 = test_worker_sha256.clone();
         spec.expected_identity.executable_sha256 = test_worker_sha256;
-        spec.expected_identity.capabilities =
-            ["test.lifecycle".to_owned()].into_iter().collect();
+        spec.expected_identity.capabilities = ["test.lifecycle".to_owned()].into_iter().collect();
         spec.args.clear();
         spec.initial_config = Some(serde_json::json!({"protocol":"modbus-tcp"}));
         supervisor.start(spec.clone()).unwrap();

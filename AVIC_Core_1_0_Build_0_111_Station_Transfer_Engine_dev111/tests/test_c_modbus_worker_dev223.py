@@ -211,7 +211,7 @@ def test_compiled_c_worker_negotiates_supervisor_ready_without_breaking_legacy_i
             process.wait(timeout=3)
 
 
-def test_compiled_c_worker_reads_modbus_tcp_register_range_when_enabled():
+def test_compiled_c_worker_requires_runtime_admission_for_modbus_tcp_register_range():
     worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
     if not worker_path:
         import pytest
@@ -267,7 +267,8 @@ def test_compiled_c_worker_reads_modbus_tcp_register_range_when_enabled():
         server_thread = threading.Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
         host, port = server.server_address
-        from avic_core.drivers.native_worker import NativeDriverWorker
+        import pytest
+        from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
 
         worker = NativeDriverWorker(
             [str(__import__("pathlib").Path(worker_path).resolve())],
@@ -280,14 +281,14 @@ def test_compiled_c_worker_reads_modbus_tcp_register_range_when_enabled():
                 "protocol": "modbus-tcp", "host": host,
                 "port": port, "unit_id": 7, "timeout": 2.0,
             })
-            response = worker.read({
-                "protocol": "modbus-tcp", "host": host, "port": port,
-                "unit_id": 7, "timeout_ms": 2000,
-                "function": 3, "address": 7, "count": 3,
-            })
-            assert response["transport_ok"] is True
-            assert response["result"]["function"] == 3
-            assert response["result"]["values"] == [7, 8, 9]
+            # The simulator returns a valid Modbus response. With no authenticated
+            # Runtime endpoint/manifest, the Worker must withhold the values.
+            with pytest.raises(NativeWorkerError, match="Runtime rejected or did not admit"):
+                worker.read({
+                    "protocol": "modbus-tcp", "host": host, "port": port,
+                    "unit_id": 7, "timeout_ms": 2000,
+                    "function": 3, "address": 7, "count": 3,
+                })
         finally:
             worker.close()
             server.shutdown()
@@ -372,7 +373,7 @@ def test_compiled_c_worker_fails_closed_on_replayed_ipc_sequence():
                 stream.close()
 
 
-def test_compiled_c_worker_reads_all_read_only_modbus_functions_when_enabled():
+def test_compiled_c_worker_requires_runtime_admission_for_all_read_only_functions():
     worker_path = os.environ.get("AVIC_C_MODBUS_WORKER")
     if not worker_path:
         import pytest
@@ -441,7 +442,8 @@ def test_compiled_c_worker_reads_all_read_only_modbus_functions_when_enabled():
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         host, port = server.server_address
-        from avic_core.drivers.native_worker import NativeDriverWorker
+        import pytest
+        from avic_core.drivers.native_worker import NativeDriverWorker, NativeWorkerError
         worker = NativeDriverWorker(
             [str(__import__("pathlib").Path(worker_path).resolve())],
             installation_id="install-c-modbus-functions", project_id="project-c-modbus-functions",
@@ -454,14 +456,13 @@ def test_compiled_c_worker_reads_all_read_only_modbus_functions_when_enabled():
                 "port": port, "unit_id": 7, "timeout": 2.0,
             })
             for function, count, expected in cases:
-                response = worker.read({
-                    "protocol": "modbus-tcp", "host": host, "port": port,
-                    "unit_id": 7, "timeout_ms": 2000,
-                    "function": function, "address": 0, "count": count,
-                })
-                assert response["transport_ok"] is True
-                assert response["result"]["function"] == function
-                assert response["result"]["values"] == expected
+                # Simulator replies are valid; no unadmitted value may escape.
+                with pytest.raises(NativeWorkerError, match="Runtime rejected or did not admit"):
+                    worker.read({
+                        "protocol": "modbus-tcp", "host": host, "port": port,
+                        "unit_id": 7, "timeout_ms": 2000,
+                        "function": function, "address": 0, "count": count,
+                    })
         finally:
             worker.close()
             server.shutdown()

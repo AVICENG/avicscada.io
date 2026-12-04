@@ -2852,9 +2852,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         let path = crate::host_generation_ledger::test_ledger_path(&format!("provision-{label}"));
         let digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
         let mut table = HostInstanceTable::new();
-        table
-            .insert_prepared_for_test(prepared, digest)
-            .unwrap();
+        table.insert_prepared_for_test(prepared, digest).unwrap();
         let mut ledger = HostGenerationLedger::open(&path).unwrap();
         ledger
             .register(
@@ -3427,10 +3425,8 @@ pub(crate) mod provisioning_fault_injection_tests {
         // A live test Worker is deliberately not used here: start_deferred is
         // asynchronous and a successful spawn must return a pending transaction.
         let mut failing = prepared();
-        let missing_executable = std::env::temp_dir().join(format!(
-            "avic-missing-worker-{}",
-            std::process::id()
-        ));
+        let missing_executable =
+            std::env::temp_dir().join(format!("avic-missing-worker-{}", std::process::id()));
         let _ = std::fs::remove_file(&missing_executable);
         failing.spec.executable = missing_executable;
         let (mut table, mut ledger, path) =
