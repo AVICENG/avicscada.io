@@ -3421,9 +3421,9 @@ pub(crate) mod provisioning_fault_injection_tests {
 
     #[test]
     fn staged_start_deferred_spawn_failure_keeps_provisioned_manifest_prepared() {
-        // Deferred spawn is asynchronous: begin returns a pending transaction.
-        // The Host must observe the failed lifecycle and roll back without
-        // committing the provisioned manifest or attaching a Runtime endpoint.
+        // A missing executable is rejected synchronously by the OS spawn call.
+        // No Worker lifecycle is admitted, and the provisioned manifest remains
+        // attached to the Prepared instance for an explicit retry after repair.
         let mut failing = prepared();
         let missing_executable =
             std::env::temp_dir().join(format!("avic-missing-worker-{}", std::process::id()));
@@ -3436,10 +3436,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         provision(&mut table, &mut ledger, &dependencies).unwrap();
         let mut supervisor = crate::WorkerSupervisor::new();
 
-        // Deferred spawn is asynchronous: begin returns a pending transaction.
-        // Observe the failed lifecycle and let staged Start perform its normal
-        // rollback instead of asserting a synchronous spawn error.
-        let mut transaction = match StagedStartDriverInstance::begin(
+        let result = StagedStartDriverInstance::begin(
             &mut supervisor,
             &mut table,
             INSTALL.into(),
@@ -3450,30 +3447,9 @@ pub(crate) mod provisioning_fault_injection_tests {
             HOST_CONTROL_MUTATION_VERSION,
             &dependencies,
             &mut ledger,
-        ) {
-            Ok(transaction) => transaction,
-            Err(error) => panic!("deferred start rejected before queueing: {error}"),
-        };
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        let response = loop {
-            supervisor.watchdog_tick();
-            if let Some(response) =
-                transaction.advance(&mut supervisor, &mut table, &mut ledger, &dependencies)
-            {
-                break response;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "invalid executable did not leave Starting/AwaitReady"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        let response: Value = serde_json::from_slice(&response).unwrap();
-        assert_eq!(response["ok"], false, "response: {response}");
-        assert_eq!(
-            response["error"]["code"], "driver_instance_authenticated_ready_failed",
-            "response: {response}"
         );
+        assert!(matches!(result, Err("driver_instance_deferred_spawn_failed")));
+        assert_eq!(supervisor.worker_count(), 0);
         let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
         assert_eq!(record.state, HostInstanceState::Prepared);
         assert!(record.provisioned_manifest.is_some());
