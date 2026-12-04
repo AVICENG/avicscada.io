@@ -773,12 +773,14 @@ impl WorkerUdsEndpointManager {
         if !path.is_absolute() || path.as_os_str().as_bytes().len() > 100 {
             return Err(WorkerUdsError::InvalidSocketPath);
         }
-        if let Some(directory) = &self.runtime_directory {
-            if path.parent() != Some(directory.path.as_path())
-                || !directory.endpoint_path(worker_id).is_ok_and(|expected| expected == path)
-            {
-                return Err(WorkerUdsError::InvalidSocketPath);
-            }
+        let directory = self
+            .runtime_directory
+            .as_ref()
+            .ok_or(WorkerUdsError::InvalidSocketPath)?;
+        if path.parent() != Some(directory.path.as_path())
+            || !directory.endpoint_path(worker_id).is_ok_and(|expected| expected == path)
+        {
+            return Err(WorkerUdsError::InvalidSocketPath);
         }
         if self.registrations.contains_key(worker_id) {
             return Err(WorkerUdsError::DuplicateWorker(worker_id.to_owned()));
