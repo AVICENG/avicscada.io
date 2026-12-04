@@ -272,7 +272,11 @@ fn validate_security_descriptor(
     if unsafe { GetSecurityDescriptorDacl(descriptor, &mut present, &mut descriptor_dacl, &mut defaulted) } == 0
         || present == 0 || descriptor_dacl.is_null() || descriptor_dacl != dacl
     { return Err(denied("credential object has missing or null DACL")); }
-    for index in 0..unsafe { (*dacl).AceCount } {
+    let ace_count = unsafe { (*dacl).AceCount };
+    if ace_count == 0 {
+        return Err(denied("credential DACL grants no explicit service access"));
+    }
+    for index in 0..ace_count {
         let mut ace = std::ptr::null_mut();
         if unsafe { GetAce(dacl, index as u32, &mut ace) } == 0 || ace.is_null() {
             return Err(denied("credential DACL ACE could not be inspected"));
@@ -281,11 +285,31 @@ fn validate_security_descriptor(
         if header.AceType != ACCESS_ALLOWED_ACE_TYPE {
             return Err(denied("credential DACL contains unsupported ACE type"));
         }
+        // Inherited ACEs make the effective access depend on parent ACL state.
+        // Require an explicit, service-local ACL and reject rights that would
+        // let the service rewrite its own security boundary or take ownership.
+        if header.AceFlags & 0x10 != 0 {
+            return Err(denied("credential DACL contains inherited ACE"));
+        }
         let allowed = unsafe { &*(ace as *const ACCESS_ALLOWED_ACE) };
+        validate_service_ace_mask(allowed.Mask)?;
         let sid_ptr = &allowed.SidStart as *const u32 as *mut _;
         if unsafe { IsValidSid(sid_ptr) } == 0
             || unsafe { EqualSid(sid_ptr, service_sid.as_ptr() as *mut _) } == 0
         { return Err(denied("credential DACL grants access outside service SID")); }
+    }
+    Ok(())
+}
+
+fn validate_service_ace_mask(mask: u32) -> io::Result<()> {
+    const WRITE_DAC: u32 = 0x0004_0000;
+    const WRITE_OWNER: u32 = 0x0008_0000;
+    const ACCESS_SYSTEM_SECURITY: u32 = 0x0100_0000;
+    const GENERIC_ALL: u32 = 0x1000_0000;
+    if mask == 0
+        || mask & (WRITE_DAC | WRITE_OWNER | ACCESS_SYSTEM_SECURITY | GENERIC_ALL) != 0
+    {
+        return Err(denied("credential DACL ACE contains empty or security-boundary rights"));
     }
     Ok(())
 }
@@ -341,5 +365,14 @@ mod tests {
     fn rejects_path_traversal_key_ids() {
         assert!(WindowsStationControlSecretStore::filename("../escape").is_err());
         assert!(WindowsStationControlSecretStore::filename("valid-key").is_ok());
+    }
+
+    #[test]
+    fn rejects_dacl_masks_that_can_rewrite_the_security_boundary() {
+        assert!(validate_service_ace_mask(0).is_err());
+        assert!(validate_service_ace_mask(0x0004_0000).is_err()); // WRITE_DAC
+        assert!(validate_service_ace_mask(0x0008_0000).is_err()); // WRITE_OWNER
+        assert!(validate_service_ace_mask(0x1000_0000).is_err()); // GENERIC_ALL
+        assert!(validate_service_ace_mask(0x0012_0089).is_ok()); // bounded data access
     }
 }
