@@ -15,6 +15,9 @@
 #define EREMOTEIO EIO
 #endif
 #ifdef _WIN32
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600
+#endif
 #include <windows.h>
 #else
 #include <fcntl.h>
