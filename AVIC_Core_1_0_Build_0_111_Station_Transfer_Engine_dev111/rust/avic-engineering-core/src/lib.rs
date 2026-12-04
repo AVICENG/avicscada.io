@@ -454,7 +454,6 @@ impl BlockTypeRegistry {
     }
 }
 
-
 /// Construct the initial versioned standard Boolean block interfaces.
 /// This registers contracts only; execution semantics belong to Station Runtime.
 pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemError> {
@@ -487,10 +486,7 @@ pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemEr
             "avic.logic.or",
             vec![bool_input("A"), bool_input("B"), bool_output("OUT")],
         ),
-        (
-            "avic.logic.not",
-            vec![bool_input("IN"), bool_output("OUT")],
-        ),
+        ("avic.logic.not", vec![bool_input("IN"), bool_output("OUT")]),
     ] {
         registry.register(BlockTypeDescriptor {
             type_id: type_id.into(),
@@ -518,7 +514,6 @@ pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemEr
     })?;
     Ok(registry)
 }
-
 
 pub const FBD_IR_SCHEMA_VERSION: u16 = 1;
 pub const FBD_COMPILER_VERSION: u32 = 1;
@@ -965,7 +960,8 @@ mod tests {
         assert_eq!(
             registry.validate_graph(&graph),
             Err(GraphValidationError::InputAlreadyConnected {
-                block_id: "logic".into(), port_id: "in".into()
+                block_id: "logic".into(),
+                port_id: "in".into()
             })
         );
     }
@@ -1142,12 +1138,12 @@ mod tests {
             ],
         };
         let ir = compile_graph(&registry, &graph).unwrap();
+        assert_eq!(ir.combinational_order, vec!["source", "a-logic", "z-logic"]);
         assert_eq!(
-            ir.combinational_order,
-            vec!["source", "a-logic", "z-logic"]
-        );
-        assert_eq!(
-            ir.connections.iter().map(|wire| wire.id.as_str()).collect::<Vec<_>>(),
+            ir.connections
+                .iter()
+                .map(|wire| wire.id.as_str())
+                .collect::<Vec<_>>(),
             vec!["a-wire", "z-wire"]
         );
     }
