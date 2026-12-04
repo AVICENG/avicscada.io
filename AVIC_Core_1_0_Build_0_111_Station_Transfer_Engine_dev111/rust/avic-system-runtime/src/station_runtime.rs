@@ -785,6 +785,21 @@ impl StationRuntime {
         Ok(())
     }
 
+    /// Test-only direct publication helper. Production telemetry must enter
+    /// through the authenticated Worker ingress and Station Runtime owner queue.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    fn publish_point(
+        &mut self,
+        point_id: impl Into<String>,
+        point: PointValue,
+    ) -> Result<(), PointPublishError> {
+        let point_id = point_id.into();
+        self.validate_point(&point_id, &point)?;
+        self.points.insert(point_id, point);
+        Ok(())
+    }
+
     fn validate_point(&self, point_id: &str, point: &PointValue) -> Result<(), PointPublishError> {
         if self.state != StationRuntimeState::Running {
             return Err(PointPublishError::RuntimeNotRunning);
