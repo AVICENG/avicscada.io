@@ -109,7 +109,7 @@ impl WindowsStationControlSecretStore {
         };
         let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
         let ok = unsafe {
-            CryptProtectData(&mut input, std::ptr::null(), &mut entropy,
+            CryptProtectData(&mut input, std::ptr::null_mut(), &mut entropy,
                 std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut output)
         };
         plaintext.zeroize();
