@@ -1,0 +1,432 @@
+//! Deterministic FBD execution owned by the Rust Station Runtime.
+//!
+//! The Engineering Core compiles and validates graphs. This module executes
+//! only the versioned IR and never performs physical I/O or issues commands.
+
+use avic_engineering_core::{
+    BlockTypeRegistry, CompiledBlock, FbdIr, FBD_COMPILER_VERSION, FBD_IR_SCHEMA_VERSION,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+pub const MAX_FBD_BLOCKS_PER_TICK: usize = 100_000;
+pub const MAX_FBD_CONNECTIONS: usize = 500_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FbdQuality {
+    Good,
+    Uncertain,
+    Bad,
+    CommLost,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FbdSignal {
+    pub value: Option<bool>,
+    pub quality: FbdQuality,
+    pub source_timestamp_ns: Option<u64>,
+    pub sequence: u64,
+    pub generation: u64,
+    pub artifact_id: String,
+}
+
+impl FbdSignal {
+    pub fn good(
+        value: bool,
+        source_timestamp_ns: Option<u64>,
+        sequence: u64,
+        generation: u64,
+        artifact_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            value: Some(value),
+            quality: FbdQuality::Good,
+            source_timestamp_ns,
+            sequence,
+            generation,
+            artifact_id: artifact_id.into(),
+        }
+    }
+
+    fn unavailable(quality: FbdQuality, sequence: u64, generation: u64, artifact_id: &str) -> Self {
+        Self {
+            value: None,
+            quality,
+            source_timestamp_ns: None,
+            sequence,
+            generation,
+            artifact_id: artifact_id.to_owned(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FbdTickResult {
+    pub tick_sequence: u64,
+    pub generation: u64,
+    pub artifact_id: String,
+    pub outputs: BTreeMap<(String, String), FbdSignal>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FbdExecutionError {
+    UnsupportedIrVersion,
+    InvalidIdentity,
+    InvalidLimits,
+    TooManyBlocks,
+    TooManyConnections,
+    DuplicateBlockId(String),
+    UnknownBlockType { block_id: String, type_id: String, version: u32 },
+    StatefulMetadataMismatch(String),
+    UnsupportedBlockType { block_id: String, type_id: String },
+    InvalidCombinationalOrder,
+    InvalidConnection(String),
+    UnknownExternalInput(String),
+    WrongExternalInputPort(String),
+    StaleGeneration { expected: u64, received: u64 },
+    WrongArtifact,
+    StaleInputSequence { current: u64, received: u64 },
+    RuntimeFaulted,
+    ExecutionBudgetExceeded,
+    TickSequenceOverflow,
+}
+
+#[derive(Clone, Debug)]
+struct RuntimeBlock {
+    descriptor: CompiledBlock,
+    ports: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FbdExecutionEngine {
+    generation: u64,
+    artifact_id: String,
+    blocks: BTreeMap<String, RuntimeBlock>,
+    incoming: BTreeMap<(String, String), (String, String)>,
+    combinational_order: Vec<String>,
+    stateful_blocks: Vec<String>,
+    external_inputs: BTreeMap<String, FbdSignal>,
+    delay_state: BTreeMap<String, FbdSignal>,
+    tick_sequence: u64,
+    max_blocks_per_tick: usize,
+    execution_budget: Duration,
+    faulted: bool,
+}
+
+impl FbdExecutionEngine {
+    pub fn new(
+        registry: &BlockTypeRegistry,
+        ir: FbdIr,
+        generation: u64,
+        artifact_id: impl Into<String>,
+        max_blocks_per_tick: usize,
+        execution_budget: Duration,
+    ) -> Result<Self, FbdExecutionError> {
+        let artifact_id = artifact_id.into();
+        if generation == 0 || artifact_id.trim().is_empty() {
+            return Err(FbdExecutionError::InvalidIdentity);
+        }
+        if ir.schema_version != FBD_IR_SCHEMA_VERSION
+            || ir.compiler_version != FBD_COMPILER_VERSION
+        {
+            return Err(FbdExecutionError::UnsupportedIrVersion);
+        }
+        if max_blocks_per_tick == 0
+            || max_blocks_per_tick > MAX_FBD_BLOCKS_PER_TICK
+            || execution_budget.is_zero()
+            || execution_budget > Duration::from_secs(60)
+        {
+            return Err(FbdExecutionError::InvalidLimits);
+        }
+        if ir.blocks.len() > MAX_FBD_BLOCKS_PER_TICK {
+            return Err(FbdExecutionError::TooManyBlocks);
+        }
+        if ir.connections.len() > MAX_FBD_CONNECTIONS {
+            return Err(FbdExecutionError::TooManyConnections);
+        }
+
+        let mut blocks = BTreeMap::new();
+        let mut delay_state = BTreeMap::new();
+        for block in ir.blocks {
+            if blocks.contains_key(&block.id) {
+                return Err(FbdExecutionError::DuplicateBlockId(block.id));
+            }
+            let descriptor = registry
+                .get(&block.type_id, block.type_version)
+                .ok_or_else(|| FbdExecutionError::UnknownBlockType {
+                    block_id: block.id.clone(),
+                    type_id: block.type_id.clone(),
+                    version: block.type_version,
+                })?;
+            if descriptor.stateful != block.stateful {
+                return Err(FbdExecutionError::StatefulMetadataMismatch(block.id));
+            }
+            let supported = matches!(
+                block.type_id.as_str(),
+                "avic.logic.and" | "avic.logic.or" | "avic.logic.not"
+                    | "avic.logic.delay" | "avic.io.bool_input"
+            );
+            if !supported {
+                return Err(FbdExecutionError::UnsupportedBlockType {
+                    block_id: block.id.clone(),
+                    type_id: block.type_id,
+                });
+            }
+            let ports = descriptor.ports.iter().map(|port| port.id.clone()).collect();
+            if descriptor.stateful {
+                delay_state.insert(
+                    block.id.clone(),
+                    FbdSignal::unavailable(FbdQuality::CommLost, 0, generation, &artifact_id),
+                );
+            }
+            blocks.insert(
+                block.id.clone(),
+                RuntimeBlock {
+                    descriptor: block,
+                    ports,
+                },
+            );
+        }
+
+        let mut incoming = BTreeMap::new();
+        for connection in ir.connections {
+            if !blocks.contains_key(&connection.source_block_id)
+                || !blocks.contains_key(&connection.target_block_id)
+                || !blocks[&connection.source_block_id].ports.contains(&connection.source_port_id)
+                || !blocks[&connection.target_block_id].ports.contains(&connection.target_port_id)
+                || incoming
+                    .insert(
+                        (connection.target_block_id.clone(), connection.target_port_id.clone()),
+                        (connection.source_block_id.clone(), connection.source_port_id.clone()),
+                    )
+                    .is_some()
+            {
+                return Err(FbdExecutionError::InvalidConnection(connection.id));
+            }
+        }
+
+        let order_ids: BTreeSet<&str> = ir.combinational_order.iter().map(String::as_str).collect();
+        if order_ids.len() != ir.combinational_order.len()
+            || ir.combinational_order.iter().any(|id| {
+                blocks.get(id).is_none_or(|block| block.descriptor.stateful)
+            })
+        {
+            return Err(FbdExecutionError::InvalidCombinationalOrder);
+        }
+        let stateful_ids: BTreeSet<&str> = ir.stateful_blocks.iter().map(String::as_str).collect();
+        if stateful_ids.len() != ir.stateful_blocks.len()
+            || ir.stateful_blocks.iter().any(|id| {
+                blocks.get(id).is_none_or(|block| !block.descriptor.stateful)
+            })
+        {
+            return Err(FbdExecutionError::InvalidCombinationalOrder);
+        }
+
+        Ok(Self {
+            generation,
+            artifact_id,
+            blocks,
+            incoming,
+            combinational_order: ir.combinational_order,
+            stateful_blocks: ir.stateful_blocks,
+            external_inputs: BTreeMap::new(),
+            delay_state,
+            tick_sequence: 0,
+            max_blocks_per_tick,
+            execution_budget,
+            faulted: false,
+        })
+    }
+
+    /// Accepts values only for the explicit external Boolean input block.
+    /// Input sequence and Artifact Generation are fenced before admission.
+    pub fn set_external_input(
+        &mut self,
+        block_id: &str,
+        signal: FbdSignal,
+    ) -> Result<(), FbdExecutionError> {
+        if self.faulted {
+            return Err(FbdExecutionError::RuntimeFaulted);
+        }
+        let block = self
+            .blocks
+            .get(block_id)
+            .ok_or_else(|| FbdExecutionError::UnknownExternalInput(block_id.to_owned()))?;
+        if block.descriptor.type_id != "avic.io.bool_input" {
+            return Err(FbdExecutionError::UnknownExternalInput(block_id.to_owned()));
+        }
+        if !block.ports.contains("OUT") {
+            return Err(FbdExecutionError::WrongExternalInputPort(block_id.to_owned()));
+        }
+        if signal.generation != self.generation {
+            return Err(FbdExecutionError::StaleGeneration {
+                expected: self.generation,
+                received: signal.generation,
+            });
+        }
+        if signal.artifact_id != self.artifact_id {
+            return Err(FbdExecutionError::WrongArtifact);
+        }
+        if let Some(current) = self.external_inputs.get(block_id) {
+            if signal.sequence <= current.sequence {
+                return Err(FbdExecutionError::StaleInputSequence {
+                    current: current.sequence,
+                    received: signal.sequence,
+                });
+            }
+        }
+        self.external_inputs.insert(block_id.to_owned(), signal);
+        Ok(())
+    }
+
+    fn input_signal(
+        &self,
+        block_id: &str,
+        port_id: &str,
+        outputs: &BTreeMap<(String, String), FbdSignal>,
+    ) -> FbdSignal {
+        let Some((source_block, source_port)) =
+            self.incoming.get(&(block_id.to_owned(), port_id.to_owned()))
+        else {
+            return FbdSignal::unavailable(
+                FbdQuality::Bad,
+                self.tick_sequence,
+                self.generation,
+                &self.artifact_id,
+            );
+        };
+        if let Some(signal) = outputs.get(&(source_block.clone(), source_port.clone())) {
+            return signal.clone();
+        }
+        if let Some(signal) = self.delay_state.get(source_block) {
+            return signal.clone();
+        }
+        FbdSignal::unavailable(
+            FbdQuality::CommLost,
+            self.tick_sequence,
+            self.generation,
+            &self.artifact_id,
+        )
+    }
+
+    fn evaluate_logic(&self, block_id: &str, type_id: &str,
+        outputs: &BTreeMap<(String, String), FbdSignal>) -> FbdSignal {
+        if type_id == "avic.io.bool_input" {
+            return self.external_inputs.get(block_id).cloned().unwrap_or_else(|| {
+                FbdSignal::unavailable(
+                    FbdQuality::CommLost,
+                    self.tick_sequence,
+                    self.generation,
+                    &self.artifact_id,
+                )
+            });
+        }
+
+        let input_ports: &[&str] = match type_id {
+            "avic.logic.and" | "avic.logic.or" => &["A", "B"],
+            "avic.logic.not" => &["IN"],
+            _ => return FbdSignal::unavailable(FbdQuality::Bad, self.tick_sequence, self.generation, &self.artifact_id),
+        };
+        let inputs: Vec<FbdSignal> = input_ports
+            .iter()
+            .map(|port| self.input_signal(block_id, port, outputs))
+            .collect();
+        let quality = inputs.iter().map(|signal| signal.quality).max().unwrap_or(FbdQuality::Bad);
+        let source_timestamp_ns = inputs.iter().filter_map(|signal| signal.source_timestamp_ns).max();
+        let Some(values) = inputs.iter().map(|signal| signal.value).collect::<Option<Vec<bool>>>() else {
+            return FbdSignal {
+                value: None,
+                quality: if quality == FbdQuality::Good { FbdQuality::Bad } else { quality },
+                source_timestamp_ns,
+                sequence: self.tick_sequence.saturating_add(1),
+                generation: self.generation,
+                artifact_id: self.artifact_id.clone(),
+            };
+        };
+        let value = match type_id {
+            "avic.logic.and" => values.iter().all(|value| *value),
+            "avic.logic.or" => values.iter().any(|value| *value),
+            "avic.logic.not" => !values[0],
+            _ => false,
+        };
+        FbdSignal {
+            value: Some(value),
+            quality,
+            source_timestamp_ns,
+            sequence: self.tick_sequence.saturating_add(1),
+            generation: self.generation,
+            artifact_id: self.artifact_id.clone(),
+        }
+    }
+
+    pub fn tick(&mut self) -> Result<FbdTickResult, FbdExecutionError> {
+        if self.faulted {
+            return Err(FbdExecutionError::RuntimeFaulted);
+        }
+        if self.blocks.len() > self.max_blocks_per_tick {
+            self.faulted = true;
+            return Err(FbdExecutionError::TooManyBlocks);
+        }
+        let started = Instant::now();
+        let mut evaluated = 0usize;
+        let mut outputs = BTreeMap::new();
+
+        // Stateful outputs are snapshots from the previous completed scan.
+        for block_id in &self.stateful_blocks {
+            let signal = self.delay_state.get(block_id).cloned().ok_or_else(|| {
+                FbdExecutionError::InvalidCombinationalOrder
+            })?;
+            outputs.insert((block_id.clone(), "OUT".to_owned()), signal);
+        }
+
+        for block_id in &self.combinational_order {
+            evaluated += 1;
+            if evaluated > self.max_blocks_per_tick || started.elapsed() > self.execution_budget {
+                self.faulted = true;
+                return Err(FbdExecutionError::ExecutionBudgetExceeded);
+            }
+            let block = self.blocks.get(block_id).ok_or_else(|| {
+                FbdExecutionError::InvalidCombinationalOrder
+            })?;
+            let signal = self.evaluate_logic(block_id, &block.descriptor.type_id, &outputs);
+            outputs.insert((block_id.clone(), "OUT".to_owned()), signal);
+        }
+
+        // Stage all DELAY inputs, then commit together only after a full scan.
+        let mut next_delay_state = BTreeMap::new();
+        for block_id in &self.stateful_blocks {
+            evaluated += 1;
+            if evaluated > self.max_blocks_per_tick || started.elapsed() > self.execution_budget {
+                self.faulted = true;
+                return Err(FbdExecutionError::ExecutionBudgetExceeded);
+            }
+            next_delay_state.insert(
+                block_id.clone(),
+                self.input_signal(block_id, "IN", &outputs),
+            );
+        }
+
+        let next_tick = self.tick_sequence.checked_add(1).ok_or_else(|| {
+            self.faulted = true;
+            FbdExecutionError::TickSequenceOverflow
+        })?;
+        self.tick_sequence = next_tick;
+        self.delay_state = next_delay_state;
+
+        Ok(FbdTickResult {
+            tick_sequence: self.tick_sequence,
+            generation: self.generation,
+            artifact_id: self.artifact_id.clone(),
+            outputs,
+        })
+    }
+
+    pub fn is_faulted(&self) -> bool {
+        self.faulted
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+}
+

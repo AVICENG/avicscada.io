@@ -10,6 +10,7 @@ name = "avic_system_runtime"
 path = "src/lib.rs"
 
 [dependencies]
+avic-engineering-core = { path = "../avic-engineering-core" }
 sha2 = "0.10"
 ed25519-dalek = { version = "2.1", default-features = false, features = ["std"] }
 hmac = "0.12"

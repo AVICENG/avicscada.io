@@ -10,6 +10,7 @@ pub mod critical_event_journal;
 pub mod critical_event_store;
 pub mod driver_admission;
 pub mod driver_instance;
+pub mod fbd_runtime;
 mod epoch;
 pub mod host_control;
 #[cfg(windows)]
