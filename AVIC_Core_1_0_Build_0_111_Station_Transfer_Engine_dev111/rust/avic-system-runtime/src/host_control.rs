@@ -2487,7 +2487,8 @@ mod lifecycle_v2_tests {
             ))
             .unwrap();
             let mut supervisor = crate::WorkerSupervisor::new();
-            let response = request.dispatch_with_registry(&mut supervisor, &WorkerRegistry::empty());
+            let response =
+                request.dispatch_with_registry(&mut supervisor, &WorkerRegistry::empty());
             let response: Value = serde_json::from_slice(&response).unwrap();
             assert_eq!(response["version"], HOST_CONTROL_MUTATION_VERSION);
             assert_eq!(response["ok"], false);
@@ -4656,7 +4657,11 @@ pub(crate) mod provisioning_fault_injection_tests {
             assert_eq!(response["ok"], false);
             assert_eq!(
                 response["error"]["code"],
-                "driver_instance_endpoint_activation_failed"
+                if fail_disarm {
+                    "driver_instance_start_rollback_quarantined"
+                } else {
+                    "driver_instance_endpoint_activation_failed"
+                }
             );
             assert_eq!(
                 trace.snapshot(),
