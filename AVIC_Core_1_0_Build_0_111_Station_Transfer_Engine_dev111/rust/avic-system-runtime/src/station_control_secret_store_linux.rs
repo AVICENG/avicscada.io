@@ -204,6 +204,16 @@ impl StationControlSecretStore for LinuxStationControlSecretStore {
     }
 }
 
+fn encode_hex(value: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(value.len() * 2);
+    for byte in value {
+        encoded.push(HEX[(byte >> 4) as usize] as char);
+        encoded.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    encoded
+}
+
 fn decode_hex(value: &str) -> io::Result<Vec<u8>> {
     if value.is_empty() || value.len() % 2 != 0 || value.len() > 8192
         || !value.bytes().all(|b| b.is_ascii_hexdigit())
