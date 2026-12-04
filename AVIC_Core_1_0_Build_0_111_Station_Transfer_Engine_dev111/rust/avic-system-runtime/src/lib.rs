@@ -3541,6 +3541,9 @@ mod tests {
             let bytes = std::fs::read(&spec.executable).unwrap();
             format!("{:x}", Sha256::digest(bytes))
         };
+        // The fixture identity is cryptographically bound to the executable
+        // digest as well as the WorkerSpec launch policy.
+        spec.expected_identity.executable_sha256 = spec.expected_executable_sha256.clone();
         spec.args = vec![
             "-c".into(),
             "test \"$AVIC_WORKER_SERIAL_FD\" = 198 && test -t 198 && sleep 10".into(),
