@@ -2298,7 +2298,10 @@ mod dispatch_tests {
         assert_eq!(ping["request_id"], "dispatch-01");
         assert_eq!(ping["ok"], true);
         assert_eq!(ping["result"]["service"], HOST_CONTROL_CONTRACT);
-        assert_eq!(ping["result"]["driver_instance_provisioning_configured"], false);
+        assert_eq!(
+            ping["result"]["driver_instance_provisioning_configured"],
+            false
+        );
 
         let inventory_bytes =
             request("list_workers", serde_json::json!({})).dispatch(&mut supervisor);
