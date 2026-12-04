@@ -4531,6 +4531,11 @@ pub(crate) mod provisioning_fault_injection_tests {
                     runtime_directory,
                 ),
             ));
+            let socket_path = manager
+                .lock()
+                .unwrap()
+                .endpoint_path_for_worker(&worker_id())
+                .unwrap();
             let endpoint_base = Arc::new(HostPlatformEndpointAdapter::unix_uds(
                 manager.clone(),
                 clock,

@@ -360,7 +360,7 @@ impl FbdExecutionEngine {
             || ir.combinational_order.iter().any(|id| {
                 blocks
                     .get(id)
-                    .is_none_or(|block| block.descriptor.stateful)
+                    .map_or(true, |block| block.descriptor.stateful)
             })
         {
             return Err(FbdExecutionError::InvalidCombinationalOrder);
@@ -370,7 +370,7 @@ impl FbdExecutionEngine {
             || ir.stateful_blocks.iter().any(|id| {
                 blocks
                     .get(id)
-                    .is_none_or(|block| !block.descriptor.stateful)
+                    .map_or(true, |block| !block.descriptor.stateful)
             })
         {
             return Err(FbdExecutionError::InvalidCombinationalOrder);
@@ -584,7 +584,7 @@ impl FbdExecutionEngine {
                 .delay_state
                 .get(block_id)
                 .cloned()
-                .ok_or(FbdExecutionError::InvalidCombinationalOrder)?;
+                .ok_or_else(|| FbdExecutionError::InvalidCombinationalOrder)?;
             outputs.insert((block_id.clone(), "OUT".to_owned()), signal);
         }
 
