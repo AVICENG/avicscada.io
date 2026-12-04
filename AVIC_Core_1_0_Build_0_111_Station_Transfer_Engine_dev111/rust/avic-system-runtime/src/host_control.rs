@@ -4702,7 +4702,6 @@ pub(crate) mod provisioning_fault_injection_tests {
         };
         use crate::station_runtime::StationRuntime;
         use crate::worker_ingress::EndpointArmState;
-        use crate::worker_named_pipe::WorkerNamedPipeRegistrationConfig;
         use std::time::Instant;
 
         for fail_disarm in [false, true] {
@@ -4758,7 +4757,6 @@ pub(crate) mod provisioning_fault_injection_tests {
             let manager = Arc::new(Mutex::new(
                 crate::worker_named_pipe::WorkerNamedPipeEndpointManager::new(),
             ));
-            let sid = crate::worker_named_pipe::current_process_sid().unwrap();
 
             let endpoint_base = Arc::new(HostPlatformEndpointAdapter::windows_named_pipe(
                 manager.clone(),
