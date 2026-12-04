@@ -669,7 +669,8 @@ mod pinned_credential_provider_tests {
         assert_eq!(
             provider
                 .resolve("station-control-key", &requested)
-                .unwrap_err()
+                .err()
+                .unwrap()
                 .kind(),
             io::ErrorKind::PermissionDenied
         );
@@ -681,7 +682,8 @@ mod pinned_credential_provider_tests {
         assert_eq!(
             provider
                 .resolve("attacker-selected-key", &context())
-                .unwrap_err()
+                .err()
+                .unwrap()
                 .kind(),
             io::ErrorKind::NotFound
         );
