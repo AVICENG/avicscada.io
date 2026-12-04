@@ -4287,10 +4287,6 @@ pub(crate) mod provisioning_fault_injection_tests {
             // activation; the silent mode is reserved for READY-timeout tests.
             actual_prepared.spec.args.clear();
 
-            let nonce = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
             let ledger_path = crate::host_generation_ledger::test_ledger_path("staged-partial-uds");
             let endpoint_dir =
                 std::env::temp_dir().join(format!("avuds-{}-{nonce:x}", std::process::id()));
@@ -4580,7 +4576,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             ));
             let endpoint_inner: Arc<dyn DataPlaneEndpointManager> = endpoint_base.clone();
             let trace = RuntimeRollbackTrace::default();
-            let mut tracing_endpoint = TracingNamedPipeEndpointManager::new(
+            let tracing_endpoint = TracingNamedPipeEndpointManager::new(
                 endpoint_inner,
                 manager.clone(),
                 trace.clone(),

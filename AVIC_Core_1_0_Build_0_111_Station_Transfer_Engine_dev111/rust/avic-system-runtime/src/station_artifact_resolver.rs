@@ -1339,6 +1339,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[cfg(unix)]
     fn scope() -> WorkerScope {
         WorkerScope {
             installation_id: "install-a".into(),
@@ -1791,6 +1792,7 @@ mod crypto_tests {
             worker_id: "00000000-0000-4000-8000-000000000001".into(),
         }
     }
+    #[cfg(unix)]
     fn signed_fixture() -> (Vec<u8>, Vec<u8>, [u8; 32], [u8; 32]) {
         let manifest = json!({"manifest_version":1,"installation_id":"install-a","project_id":"project-a",
             "station_id":"station-a","driver_instance_id":"driver-a","profile_id":"profile-a","protocol":"modbus-tcp",
@@ -1802,6 +1804,7 @@ mod crypto_tests {
         let digest: [u8; 32] = Sha256::digest(&manifest).into();
         (manifest, envelope, digest, key.verifying_key().to_bytes())
     }
+    #[cfg(unix)]
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
@@ -1954,6 +1957,7 @@ mod crypto_tests {
 /// Filesystem-backed production resolver. The trust root is pinned at Host
 /// startup and is never supplied through Host Control IPC.
 pub struct FsStationArtifactManifestResolver {
+    #[cfg_attr(windows, allow(dead_code))]
     config: TrustStoreConfig,
 }
 

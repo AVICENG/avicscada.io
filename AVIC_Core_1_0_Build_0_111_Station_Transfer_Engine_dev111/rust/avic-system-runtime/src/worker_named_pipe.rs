@@ -643,6 +643,7 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
     }
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn is_valid_worker_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() < crate::worker_contract::WORKER_ID_CAPACITY
@@ -663,6 +664,7 @@ impl WorkerNamedPipeEndpointManager {
     /// Install only the immutable OS endpoint configuration. The Worker lane
     /// must already have been admitted by the Station Runtime owner. This
     /// crate-private Host path never creates an ingress lane or grants authority.
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn register_endpoint_config(
         &mut self,
         worker_id: &str,
@@ -1999,8 +2001,8 @@ mod tests {
         use crate::driver_admission::{
             test_complete_evidence, DriverAdmissionGate, DriverProtocol,
         };
-        use crate::station_runtime::{PointQuality, StationRuntime};
-        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits, WorkerPublishOutcome};
+        use crate::station_runtime::StationRuntime;
+        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
         use std::io::{BufRead, BufReader, Read, Write};
         use std::process::{Command, Stdio};
 
