@@ -1527,6 +1527,26 @@ mod tests {
     }
 
     #[test]
+    fn endpoint_config_release_is_idempotent_and_preserves_fencing_state() {
+        let dir = private_test_dir("runtime-release");
+        let owner = unsafe { libc::geteuid() };
+        let policy = WorkerUdsRuntimeDirectory::open(&dir, owner).unwrap();
+        let mut manager = WorkerUdsEndpointManager::new_with_runtime_directory(policy);
+        manager.register_endpoint_config(
+            "bacnet-a",
+            "trusted:bacnet-site-a",
+            dir.join("bacnet-a.sock"),
+            Duration::from_secs(2),
+        ).unwrap();
+        assert!(manager.arm_states.contains_key("bacnet-a"));
+        manager.unregister_endpoint_config("bacnet-a").unwrap();
+        assert!(!manager.registrations.contains_key("bacnet-a"));
+        assert!(manager.arm_states.contains_key("bacnet-a"));
+        manager.unregister_endpoint_config("bacnet-a").unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn runtime_directory_requires_canonical_private_service_owned_directory() {
         use std::os::unix::fs::PermissionsExt;
         let dir = private_test_dir("runtime-policy");
