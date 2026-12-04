@@ -3516,6 +3516,63 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn deferred_serial_start_hands_off_fd_and_retains_lease_until_reap() {
+        use std::ffi::CStr;
+        use std::os::fd::FromRawFd;
+
+        let master_fd =
+            unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+        assert!(master_fd >= 0);
+        let _master = unsafe { std::fs::File::from_raw_fd(master_fd) };
+        assert_eq!(unsafe { libc::grantpt(master_fd) }, 0);
+        assert_eq!(unsafe { libc::unlockpt(master_fd) }, 0);
+        let slave_name = unsafe { libc::ptsname(master_fd) };
+        assert!(!slave_name.is_null());
+        let endpoint = unsafe { CStr::from_ptr(slave_name) }
+            .to_str()
+            .unwrap()
+            .to_owned();
+
+        let mut spec = fixture_spec("deferred-serial-handoff", true);
+        spec.executable = PathBuf::from("/bin/sh");
+        spec.expected_executable_sha256 = {
+            let bytes = std::fs::read(&spec.executable).unwrap();
+            format!("{:x}", Sha256::digest(bytes))
+        };
+        spec.args = vec![
+            "-c".into(),
+            "test \"$AVIC_WORKER_SERIAL_FD\" = 198 && test -t 198 && sleep 10".into(),
+        ];
+
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start_deferred_with_serial_endpoint(spec, &endpoint)
+            .expect("deferred serial Worker must inherit Supervisor's open PTY handle");
+
+        let second_open = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&endpoint);
+        assert!(
+            second_open.is_err(),
+            "the Supervisor lease must exclude another serial opener while Worker is alive"
+        );
+
+        supervisor
+            .stop("deferred-serial-handoff")
+            .expect("Worker must be reaped before releasing the serial lease");
+        let reopened = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&endpoint);
+        assert!(
+            reopened.is_ok(),
+            "serial exclusivity must be released after confirmed Worker reap"
+        );
+    }
+
     #[test]
     fn starts_and_stops_child_process() {
         let mut supervisor = WorkerSupervisor::new();
