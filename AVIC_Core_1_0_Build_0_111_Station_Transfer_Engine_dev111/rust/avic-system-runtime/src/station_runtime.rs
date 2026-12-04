@@ -3,10 +3,9 @@
 // WAL codec/storage modules are nested here to make Station Runtime ownership explicit;
 // Rust Supervisor must not call them or own telemetry persistence.
 //
-// This module is deliberately independent from Host Control and Worker process
-// supervision. It does not execute FBD, arbitrate physical commands, or provide
-// a Worker IPC transport. Those responsibilities are introduced by later,
-// separately versioned Station Runtime stages.
+// This module owns canonical Point/Signal state and the single-writer FBD scan
+// engine. It remains independent from Host Control and Worker process
+// supervision; physical command arbitration and Worker IPC are separate stages.
 
 #[path = "ingress_journal.rs"]
 pub mod ingress_journal;

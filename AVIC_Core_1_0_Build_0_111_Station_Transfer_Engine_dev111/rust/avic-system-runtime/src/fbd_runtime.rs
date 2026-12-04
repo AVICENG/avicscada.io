@@ -77,6 +77,7 @@ pub enum FbdExecutionError {
     InvalidCompiledGraph,
     InvalidCompiledIr,
     InvalidSignalQuality,
+    InvalidSignalSequence,
     TooManyBlocks,
     TooManyConnections,
     DuplicateBlockId(String),
@@ -290,6 +291,9 @@ impl FbdExecutionEngine {
         }
         if !block.ports.contains("OUT") {
             return Err(FbdExecutionError::WrongExternalInputPort(block_id.to_owned()));
+        }
+        if signal.sequence == 0 {
+            return Err(FbdExecutionError::InvalidSignalSequence);
         }
         if signal.generation != self.generation {
             return Err(FbdExecutionError::StaleGeneration {
@@ -529,6 +533,27 @@ mod tests {
             Duration::from_secs(1),
         )
         .unwrap()
+    }
+
+
+    #[test]
+    fn runtime_rejects_noncanonical_compiler_order() {
+        let registry = standard_logic_block_registry().unwrap();
+        let graph = FbdGraph {
+            blocks: vec![
+                block("input", "avic.io.bool_input"),
+                block("not", "avic.logic.not"),
+            ],
+            connections: vec![wire("w1", "input", "OUT", "not", "IN")],
+        };
+        let mut ir = compile_graph(&registry, &graph).unwrap();
+        ir.combinational_order.reverse();
+        assert_eq!(
+            FbdExecutionEngine::new(
+                &registry, ir, 7, "artifact-7", 10, Duration::from_secs(1),
+            ).err(),
+            Some(FbdExecutionError::InvalidCompiledIr)
+        );
     }
 
     #[test]
