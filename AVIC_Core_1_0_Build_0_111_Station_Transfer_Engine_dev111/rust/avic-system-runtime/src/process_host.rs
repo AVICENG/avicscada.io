@@ -919,7 +919,10 @@ pub(crate) fn process_user_sid(identity: &ProcessIdentity) -> io::Result<String>
     };
 
     if identity.pid == 0 || identity.start_token == 0 {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Worker process identity"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Worker process identity",
+        ));
     }
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, identity.pid) };
     if process.is_null() {
@@ -936,12 +939,16 @@ pub(crate) fn process_user_sid(identity: &ProcessIdentity) -> io::Result<String>
     let mut exit: FILETIME = unsafe { std::mem::zeroed() };
     let mut kernel: FILETIME = unsafe { std::mem::zeroed() };
     let mut user: FILETIME = unsafe { std::mem::zeroed() };
-    if unsafe { GetProcessTimes(process.0, &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
+    if unsafe { GetProcessTimes(process.0, &mut creation, &mut exit, &mut kernel, &mut user) } == 0
+    {
         return Err(io::Error::last_os_error());
     }
     let start_token = ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64;
     if start_token != identity.start_token {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Worker PID was reused"));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Worker PID was reused",
+        ));
     }
 
     let mut token: HANDLE = std::ptr::null_mut();
