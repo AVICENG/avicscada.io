@@ -348,15 +348,6 @@ static int connect_modbus(worker_t *w) {
     if (modbus_connect(w->modbus) == -1) {
         close_modbus(w); return 0;
     }
-    /* libmodbus applies RTS through the already-open serial descriptor. */
-    if (strcmp(w->protocol, "modbus-rtu") == 0
-        && strcmp(w->rts_mode, "none") != 0) {
-        int mode = strcmp(w->rts_mode, "up") == 0
-            ? MODBUS_RTU_RTS_UP : MODBUS_RTU_RTS_DOWN;
-        if (modbus_rtu_set_rts(w->modbus, mode) == -1) {
-            close_modbus(w); return 0;
-        }
-    }
     return 1;
 }
 
@@ -407,7 +398,7 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
         return error_payload("READ_OUT_OF_RANGE", "Modbus function/address/count out of range");
     if (!connect_modbus(w)) {
         close_modbus(w); *kind = "read_error";
-        return error_payload("CONNECTION_FAILED", "libmodbus connection failed");
+        return error_payload("CONNECTION_FAILED", "Modbus transport is unavailable");
     }
     if (strcmp(w->protocol, "modbus-tcp") == 0
         && modbus_set_slave(w->modbus, (int)unit) == -1) {
