@@ -4496,7 +4496,6 @@ pub(crate) mod provisioning_fault_injection_tests {
                 std::fs::set_permissions(&endpoint_dir, std::fs::Permissions::from_mode(0o700))
                     .unwrap();
             }
-            let socket_path = endpoint_dir.join("worker.sock");
             let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
             let mut table = HostInstanceTable::new();
             table
@@ -4532,6 +4531,11 @@ pub(crate) mod provisioning_fault_injection_tests {
                     runtime_directory,
                 ),
             ));
+            let socket_path = manager
+                .lock()
+                .unwrap()
+                .endpoint_path_for_worker(&worker_id())
+                .unwrap();
 
             let endpoint_base = Arc::new(HostPlatformEndpointAdapter::unix_uds(
                 manager.clone(),
