@@ -770,7 +770,7 @@ mod tests {
                 }
             } else {
                 let error = io::Error::last_os_error();
-                if !matches!(error.raw_os_error(), Some(2 | 121 | 231)) {
+                if !matches!(error.raw_os_error(), Some(2 | 121 | 231 | 232 | 233)) {
                     return Err(error);
                 }
             }
