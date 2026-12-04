@@ -76,6 +76,7 @@ fn open_exclusive(endpoint: &str) -> io::Result<(String, File)> {
     if endpoint.is_empty()
         || endpoint.len() > 4096
         || endpoint.bytes().any(|b| b.is_ascii_control())
+        || !Path::new(endpoint).is_absolute()
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -215,6 +216,15 @@ mod tests {
         assert!(
             reopened.is_ok(),
             "dropping the final Supervisor lease handle must release TTY exclusivity"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_relative_serial_endpoint_paths() {
+        assert_eq!(
+            open_exclusive("dev/ttyS0").unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
         );
     }
 
