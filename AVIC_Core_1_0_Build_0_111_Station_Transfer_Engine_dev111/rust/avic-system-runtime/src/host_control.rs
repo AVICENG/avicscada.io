@@ -2845,11 +2845,15 @@ pub(crate) mod provisioning_fault_injection_tests {
         }
     }
 
-    fn fixture(label: &str) -> (HostInstanceTable, HostGenerationLedger, std::path::PathBuf) {
+    fn fixture_with_prepared(
+        label: &str,
+        prepared: PreparedWorkerInstance,
+    ) -> (HostInstanceTable, HostGenerationLedger, std::path::PathBuf) {
         let path = crate::host_generation_ledger::test_ledger_path(&format!("provision-{label}"));
+        let digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
         let mut table = HostInstanceTable::new();
         table
-            .insert_prepared_for_test(prepared(), Sha256::digest(b"descriptor-fi").into())
+            .insert_prepared_for_test(prepared, digest)
             .unwrap();
         let mut ledger = HostGenerationLedger::open(&path).unwrap();
         ledger
@@ -2861,10 +2865,14 @@ pub(crate) mod provisioning_fault_injection_tests {
                     driver_instance_id: INSTANCE.into(),
                 },
                 12,
-                Sha256::digest(b"descriptor-fi").into(),
+                digest,
             )
             .unwrap();
         (table, ledger, path)
+    }
+
+    fn fixture(label: &str) -> (HostInstanceTable, HostGenerationLedger, std::path::PathBuf) {
+        fixture_with_prepared(label, prepared())
     }
 
     pub(crate) fn deps(calls: Arc<Mutex<Calls>>) -> HostControlProvisioningDeps {
@@ -3415,7 +3423,18 @@ pub(crate) mod provisioning_fault_injection_tests {
 
     #[test]
     fn staged_start_deferred_spawn_failure_keeps_provisioned_manifest_prepared() {
-        let (mut table, mut ledger, path) = fixture("staged-start-deferred-failure");
+        // A missing executable makes the deferred spawn fail synchronously.
+        // A live test Worker is deliberately not used here: start_deferred is
+        // asynchronous and a successful spawn must return a pending transaction.
+        let mut failing = prepared();
+        let missing_executable = std::env::temp_dir().join(format!(
+            "avic-missing-worker-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&missing_executable);
+        failing.spec.executable = missing_executable;
+        let (mut table, mut ledger, path) =
+            fixture_with_prepared("staged-start-deferred-failure", failing);
         let calls = Arc::new(Mutex::new(Calls::default()));
         let dependencies = deps(calls.clone());
         provision(&mut table, &mut ledger, &dependencies).unwrap();
@@ -3433,25 +3452,11 @@ pub(crate) mod provisioning_fault_injection_tests {
             &dependencies,
             &mut ledger,
         );
-        if result.as_ref().err().copied() != Some("driver_instance_deferred_spawn_failed") {
-            let record_summary = table.get(INSTALL, PROJECT, STATION, INSTANCE).map(|r| {
-                format!(
-                    "state={:?}, manifest_id={:?}, artifact_gen={}",
-                    r.state,
-                    r.provisioned_manifest
-                        .as_ref()
-                        .map(|m| m.manifest_id.as_str()),
-                    r.prepared.artifact_generation,
-                )
-            });
-            panic!(
-                "unexpected deferred spawn result={:?}; worker_count={}; lifecycle={:?}; \
-                 record={record_summary:?}",
-                result.err(),
-                supervisor.worker_count(),
-                supervisor.lifecycle_state(&worker_id()),
-            );
-        }
+        assert_eq!(
+            result.as_ref().err().copied(),
+            Some("driver_instance_deferred_spawn_failed"),
+            "unexpected deferred spawn result={result:?}"
+        );
         assert_eq!(supervisor.worker_count(), 0);
         let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
         assert_eq!(record.state, HostInstanceState::Prepared);
@@ -4295,6 +4300,9 @@ pub(crate) mod provisioning_fault_injection_tests {
             actual_prepared.spec.expected_identity.ipc_contract_version = "1.0".into();
             actual_prepared.spec.expected_identity.capabilities =
                 ["test.lifecycle".to_owned()].into_iter().collect();
+            // These tests must pass authenticated READY and reach endpoint
+            // activation; the silent mode is reserved for READY-timeout tests.
+            actual_prepared.spec.args.clear();
 
             let nonce = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -4539,6 +4547,9 @@ pub(crate) mod provisioning_fault_injection_tests {
             actual_prepared.spec.expected_identity.ipc_contract_version = "1.0".into();
             actual_prepared.spec.expected_identity.capabilities =
                 ["test.lifecycle".to_owned()].into_iter().collect();
+            // These tests must pass authenticated READY and reach endpoint
+            // activation; the silent mode is reserved for READY-timeout tests.
+            actual_prepared.spec.args.clear();
 
             let nonce = SystemTime::now()
                 .duration_since(UNIX_EPOCH)

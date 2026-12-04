@@ -3548,6 +3548,17 @@ mod tests {
     fn production_registry_worker_rejects_legacy_initialized_downgrade() {
         let mut supervisor = WorkerSupervisor::new();
         let mut spec = fixture_spec("ready-downgrade", true);
+        let test_worker = crate::host_generation_ledger::test_worker_path();
+        let test_worker_sha256 = format!(
+            "{:x}",
+            Sha256::digest(std::fs::read(&test_worker).expect("read test Worker"))
+        );
+        spec.executable = test_worker;
+        spec.expected_executable_sha256 = test_worker_sha256.clone();
+        spec.expected_identity.executable_sha256 = test_worker_sha256;
+        spec.expected_identity.capabilities =
+            ["test.lifecycle".to_owned()].into_iter().collect();
+        spec.args.clear();
         spec.initial_config = Some(serde_json::json!({"protocol":"modbus-tcp"}));
         supervisor.start(spec.clone()).unwrap();
         let correlation = supervisor.workers["ready-downgrade"]
