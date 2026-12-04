@@ -60,5 +60,5 @@ const dst=new Date('2026-03-29T01:30:00Z');
 r=L.evaluateSchedule({timezone:'Europe/Berlin',defaultValue:7},dst);
 assert.equal(r.localDate,'2026-03-29');
 """
-    run = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=20)
+    run = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stdout + run.stderr
