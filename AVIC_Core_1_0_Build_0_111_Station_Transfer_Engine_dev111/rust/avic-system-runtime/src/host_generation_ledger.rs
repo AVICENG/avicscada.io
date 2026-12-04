@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 const MAX_LEDGER_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_RECORD_BYTES: usize = 64 * 1024;

@@ -12,6 +12,7 @@ use crate::ipc::WorkerScope;
 use crate::session_auth::VerifiedSession;
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 use crate::worker_registry::PreparedWorkerInstance;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
