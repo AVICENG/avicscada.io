@@ -41,7 +41,7 @@ impl LinuxStationControlSecretStore {
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
             .open(root_path)?;
         let metadata = root.metadata()?;
-        if !metadata.is_dir() || metadata.uid() != owner_uid || metadata.mode() & 0o777 != 0o700 {
+        if !metadata.is_dir() || metadata.uid() != owner_uid || metadata.mode() & 0o7777 != 0o700 {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "credential root must be service-owned mode 0700"));
         }
         Ok(Self { root, root_path: canonical, owner_uid })
@@ -70,7 +70,7 @@ impl StationControlSecretStore for LinuxStationControlSecretStore {
         let mut file = unsafe { File::from_raw_fd(fd) };
         let metadata = file.metadata()?;
         if !metadata.is_file() || metadata.uid() != self.owner_uid
-            || metadata.mode() & 0o777 != 0o600 || metadata.nlink() != 1
+            || metadata.mode() & 0o7777 != 0o600 || metadata.nlink() != 1
             || metadata.len() == 0 || metadata.len() > MAX_CREDENTIAL_FILE_BYTES
         {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "credential file ownership, mode, type, link count or size rejected"));
@@ -150,7 +150,7 @@ mod tests {
         std::fs::write(&outside, b"{}").unwrap();
         std::os::unix::fs::symlink(&outside, dir.join("credential-key.json")).unwrap();
         let store = LinuxStationControlSecretStore::open(&dir, unsafe { libc::geteuid() }).unwrap();
-        assert_eq!(store.load("key").unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(store.load("key").err().unwrap().kind(), io::ErrorKind::PermissionDenied);
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::remove_file(outside).unwrap();

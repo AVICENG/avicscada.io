@@ -82,6 +82,10 @@ pub struct StoredStationControlCredential {
 }
 
 impl StoredStationControlCredential {
+    pub fn expected_context(&self) -> &SessionContext {
+        &self.expected_context
+    }
+
     pub fn new(
         key_id: String,
         expected_context: SessionContext,
