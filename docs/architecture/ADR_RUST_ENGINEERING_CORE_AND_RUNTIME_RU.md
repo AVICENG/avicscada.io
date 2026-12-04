@@ -50,7 +50,7 @@ Runtime data plane:
 
 | Area | Owner | Boundary |
 |---|---|---|
-| Workbench, UI, FBD visual editor | Python | Presentation/editing only; no runtime execution |
+| Workbench, UI, FBD visual editor | HTML5/JavaScript | Presentation/editing only; authenticated Rust APIs |
 | Canonical engineering model and type system | Rust | Versioned authoritative contracts |
 | FBD validation/compiler/IR/artifact builder | Rust | Deterministic, reproducible, fail-closed |
 | Station Artifact signing/verification | Rust trust/deployment services | Artifact ID, schema/version, Generation and signature |
@@ -87,11 +87,25 @@ AI Assistant is an optional, separately deployable capability and must not creat
 - AI must not directly write process outputs or bypass Command Gateway, leases, arbitration, interlocks, generation fencing or operator authorization. Any operational command remains subject to existing control policies and explicit approval where required.
 - AI capability may be absent on embedded controllers; the Station Runtime must continue autonomously without AI, Python, cloud connectivity or Workbench.
 
+## 5B. AI Network Engineering Assistant
+
+AI-assisted network engineering is a first-class Workbench capability, especially for complex multi-subnet and multi-protocol installations. It is implemented without Python and remains separate from deterministic Station Runtime.
+
+- The assistant may help design, inspect and troubleshoot network topology: interfaces, switches, VLANs, subnets, routes, gateways, DNS, NTP, firewalls/ACLs, certificates, addressing plans, BACnet/IP broadcast domains, BBMD/Foreign Device relationships, BACnet routing, Modbus TCP paths, serial gateways and controller/worker connectivity.
+- It may correlate approved discovery results, device inventories, protocol diagnostics, packet/connection metadata, configuration exports and operator-provided network diagrams. Every finding must identify its evidence and confidence; unknown topology or device identity must remain explicitly unknown, never guessed.
+- It may propose IP/subnet/VLAN plans, routing and firewall rules, BACnet BBMD/FD layouts, segmentation, port matrices, redundancy paths, commissioning sequences and troubleshooting steps. It should detect likely duplicate IPs, overlapping subnets, asymmetric routes, blocked ports, broadcast-domain mistakes, MTU/latency issues and conflicting network settings when evidence supports the finding.
+- Rust Network Engineering Services own discovery orchestration, bounded diagnostics, topology/inventory models, credential handling, policy checks, change-plan validation, audit and execution adapters. AI is an advisory/planning client of these services, not a privileged network agent.
+- Default operation is read-only and non-disruptive. Active scans, broadcast probes, load tests, controller reconfiguration, switch/firewall changes, route changes and network restarts require explicit scope, impact warning and authorized operator approval. Respect rate limits and device/site maintenance windows.
+- All changes are represented as reviewable, versioned change plans with preconditions, affected assets, expected impact, validation checks and rollback/recovery steps. Where supported, stage changes and verify reachability/management access before committing; never apply a change that can strand the controller or remove its recovery path without an approved recovery plan.
+- Credentials, private keys, community strings and other secrets must never be sent to model providers as raw context. Use Rust-managed secret references and narrowly scoped tool execution.
+- Network configuration changes affecting live control communications must preserve worker leases, runtime generation fencing, command safety and local autonomous operation. AI must never bypass the Rust Supervisor, security policy or device-native authorization.
+- The assistant can generate topology diagrams, port matrices, addressing plans, commissioning reports and evidence-linked troubleshooting records. These artifacts are proposals until reviewed and accepted by an authorized engineer.
+
 ## 6. Required implementation sequence and gates
 
 **Gate A — Canonical model and contracts**
 - Define stable IDs, typed values, ports, quality, timestamps, source identity, Generation, page/group references, block/library versions and state schemas.
-- Define versioned Python↔Rust Engineering API and error/diagnostic contract.
+- Define versioned Rust Engineering API and error/diagnostic contract for the HTML5/JavaScript Workbench; temporary Python migration adapters are non-authoritative.
 - Define schema compatibility and migration rules.
 
 **Gate B — Rust compiler and artifact**
@@ -109,6 +123,8 @@ AI Assistant is an optional, separately deployable capability and must not creat
 **Gate D — production composition**
 - Wire the real Rust Engineering Core, Artifact verifier, Supervisor and Station Runtime into production composition roots on Windows and Linux.
 - Expose the authenticated Rust Engineering API used by the HTML5/JavaScript Workbench; no Python service may be required for a headless controller.
+- Define Rust-owned network inventory/topology and safe diagnostics APIs before enabling AI network tools.
+- Add AI Gateway tool scopes for network read/diagnose/plan separately from privileged network change execution.
 - No test-only authority, fixed production secret, bypass endpoint or fail-open stub.
 - Preserve Control Plane / Data Plane separation and bounded IPC.
 
@@ -138,5 +154,6 @@ Every change touching FBD, points, Station Artifact, compiler, runtime, commands
 5. Are Windows and Linux behavior/contracts equivalent?
 6. Are bounded execution, fault isolation, security and deterministic behavior preserved?
 7. Are SPECIFIED / IMPLEMENTED / TESTED / ACCEPTED statuses reported separately?
+8. For AI network assistance, are findings evidence-backed, actions scoped and approved, secrets protected, and rollback/recovery paths defined?
 
 **Итоговый постулат (Variant B):** HTML5/JavaScript — Workbench; Rust — каноническое инженерное ядро, API, компилятор и единственный Runtime; C — протокольные Workers. Python — только временный миграционный слой, не обязательная зависимость целевого продукта. AI Assistant подключается через Rust AI Gateway и не требует Python. Одна инженерная модель, один Station Artifact, один исполнитель и единое пространство точек AVIC.
