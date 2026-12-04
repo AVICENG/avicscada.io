@@ -171,6 +171,17 @@ impl HostControlRuntime {
     where
         F: FnOnce() -> io::Result<WorkerSupervisor> + Send + 'static,
     {
+        // Registry autostart has no signed Station Artifact, Runtime admission,
+        // authenticated READY barrier or endpoint lease. Fail closed instead
+        // of taking the legacy direct Supervisor::start path.
+        if let Some((worker_id, _)) = registry.autostart().next() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "Worker {worker_id} requests legacy autostart; use staged DriverInstance deployment"
+                ),
+            ));
+        }
         let (sender, receiver) = mpsc::sync_channel(HOST_CONTROL_QUEUE_CAPACITY);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let join = thread::Builder::new()

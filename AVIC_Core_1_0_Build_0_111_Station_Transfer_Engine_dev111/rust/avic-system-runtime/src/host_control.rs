@@ -2017,27 +2017,10 @@ impl HostControlRequest {
                     crate::SupervisorError::UnknownWorker(_) => "worker_not_found",
                     _ => "supervisor_error",
                 }),
-            HostControlOperation::StartWorker { worker_id } => {
-                if version != HOST_CONTROL_MUTATION_VERSION {
-                    Err("unsupported_version")
-                } else {
-                    match registry.and_then(|catalog| catalog.get(&worker_id)) {
-                        None => Err("worker_not_registered"),
-                        Some(registered) => supervisor
-                            .start(registered.spec.clone())
-                            .map(|status| worker_status_value(&status))
-                            .map_err(|error| match error {
-                                crate::SupervisorError::DuplicateWorker(_) => {
-                                    "worker_already_started"
-                                }
-                                crate::SupervisorError::InvalidExecutable => {
-                                    "worker_executable_rejected"
-                                }
-                                crate::SupervisorError::InvalidPolicy => "worker_policy_rejected",
-                                _ => "worker_start_failed",
-                            }),
-                    }
-                }
+            HostControlOperation::StartWorker { .. } => {
+                // Legacy registry-ID start bypasses signed Station artifacts,
+                // Runtime admission and the staged READY/handshake barrier.
+                Err("staged_driver_instance_start_required")
             }
             HostControlOperation::RegisterDriverInstance { descriptor } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
@@ -2229,29 +2212,10 @@ impl HostControlRequest {
                     Err("durable_instance_state_unavailable")
                 }
             }
-            HostControlOperation::StopWorker { worker_id } => {
-                if version != HOST_CONTROL_MUTATION_VERSION {
-                    Err("unsupported_version")
-                } else {
-                    if let Some(deps) = provisioning_deps {
-                        if fence_worker_data_plane(deps, &worker_id).is_err() {
-                            return host_control_error_response(
-                                &request_id,
-                                version,
-                                "worker_endpoint_fence_failed",
-                            )
-                            .to_string()
-                            .into_bytes();
-                        }
-                    }
-                    supervisor
-                        .stop(&worker_id)
-                        .map(|status| worker_status_value(&status))
-                        .map_err(|error| match error {
-                            crate::SupervisorError::UnknownWorker(_) => "worker_not_started",
-                            _ => "worker_stop_failed",
-                        })
-                }
+            HostControlOperation::StopWorker { .. } => {
+                // Legacy Worker-ID stop cannot update DriverInstance durable
+                // state or prove Runtime revoke/reap. Use StopDriverInstance.
+                Err("staged_driver_instance_stop_required")
             }
         };
 
@@ -2514,19 +2478,27 @@ mod lifecycle_v2_tests {
     }
 
     #[test]
-    fn v2_start_never_accepts_an_executable_from_the_ipc_request() {
-        let request = HostControlRequest::parse(&raw(
-            HOST_CONTROL_MUTATION_VERSION,
-            "start_worker",
-            json!({"worker_id":"unregistered-worker"}),
-        ))
-        .unwrap();
-        let mut supervisor = crate::WorkerSupervisor::new();
-        let response = request.dispatch_with_registry(&mut supervisor, &WorkerRegistry::empty());
-        let response: Value = serde_json::from_slice(&response).unwrap();
-        assert_eq!(response["version"], HOST_CONTROL_MUTATION_VERSION);
-        assert_eq!(response["ok"], false);
-        assert_eq!(response["error"]["code"], "worker_not_registered");
+    fn legacy_worker_id_start_and_stop_are_rejected_in_favor_of_staged_lifecycle() {
+        for operation in ["start_worker", "stop_worker"] {
+            let request = HostControlRequest::parse(&raw(
+                HOST_CONTROL_MUTATION_VERSION,
+                operation,
+                json!({"worker_id":"registered-worker"}),
+            ))
+            .unwrap();
+            let mut supervisor = crate::WorkerSupervisor::new();
+            let response = request.dispatch_with_registry(&mut supervisor, &WorkerRegistry::empty());
+            let response: Value = serde_json::from_slice(&response).unwrap();
+            assert_eq!(response["version"], HOST_CONTROL_MUTATION_VERSION);
+            assert_eq!(response["ok"], false);
+            let expected = if operation == "start_worker" {
+                "staged_driver_instance_start_required"
+            } else {
+                "staged_driver_instance_stop_required"
+            };
+            assert_eq!(response["error"]["code"], expected);
+            assert_eq!(supervisor.worker_count(), 0);
+        }
     }
 }
 
