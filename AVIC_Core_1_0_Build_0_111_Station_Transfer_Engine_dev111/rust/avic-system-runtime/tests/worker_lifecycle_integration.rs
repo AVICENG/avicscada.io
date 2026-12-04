@@ -205,7 +205,9 @@ fn standalone_host_rejects_legacy_autostart_without_staged_artifact_admission() 
     };
     assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
     assert!(
-        error.to_string().contains("use staged DriverInstance deployment"),
+        error
+            .to_string()
+            .contains("use staged DriverInstance deployment"),
         "unexpected legacy-autostart rejection: {error}"
     );
 
