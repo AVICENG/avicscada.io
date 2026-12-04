@@ -203,25 +203,40 @@ impl PreparedWorkerInstance {
         }
         if protocol == "modbus-rtu" {
             let signed_units = rtu_unit_ids.into_iter().collect::<Vec<_>>();
-            let first_unit = *signed_units.first()
+            let first_unit = *signed_units
+                .first()
                 .ok_or_else(|| invalid("Modbus RTU manifest has no signed Unit IDs"))?;
-            let config = self.spec.initial_config.as_mut()
+            let config = self
+                .spec
+                .initial_config
+                .as_mut()
                 .and_then(serde_json::Value::as_object_mut)
                 .ok_or_else(|| invalid("prepared Worker config must be an object"))?;
             if config.get("unit_id").is_some_and(|value| {
-                !value.as_u64().is_some_and(|unit_id| signed_units.contains(&unit_id))
+                !value
+                    .as_u64()
+                    .is_some_and(|unit_id| signed_units.contains(&unit_id))
             }) {
-                return Err(permission("Modbus RTU unit_id is outside signed point bindings"));
+                return Err(permission(
+                    "Modbus RTU unit_id is outside signed point bindings",
+                ));
             }
             if let Some(existing) = config.get("unit_ids") {
-                let mut configured = existing.as_array()
+                let mut configured = existing
+                    .as_array()
                     .ok_or_else(|| invalid("Modbus RTU unit_ids must be an array"))?
                     .iter()
-                    .map(|value| value.as_u64().ok_or_else(|| invalid("Modbus RTU unit_ids contains a non-integer")))
+                    .map(|value| {
+                        value
+                            .as_u64()
+                            .ok_or_else(|| invalid("Modbus RTU unit_ids contains a non-integer"))
+                    })
                     .collect::<io::Result<Vec<_>>>()?;
                 configured.sort_unstable();
                 if configured != signed_units {
-                    return Err(permission("Modbus RTU unit_ids differ from signed point bindings"));
+                    return Err(permission(
+                        "Modbus RTU unit_ids differ from signed point bindings",
+                    ));
                 }
             }
             config.insert("unit_id".to_owned(), serde_json::json!(first_unit));
@@ -1488,7 +1503,10 @@ mod registry_load_tests {
             rtu_prepared.spec.initial_config.as_ref().unwrap()["point_bindings"],
             rtu_point_manifest
         );
-        assert_eq!(rtu_prepared.spec.initial_config.as_ref().unwrap()["unit_id"], 1);
+        assert_eq!(
+            rtu_prepared.spec.initial_config.as_ref().unwrap()["unit_id"],
+            1
+        );
         assert_eq!(
             rtu_prepared.spec.initial_config.as_ref().unwrap()["unit_ids"],
             serde_json::json!([1, 7])
@@ -1497,8 +1515,7 @@ mod registry_load_tests {
         let mut alternate_default = registry.prepare_instance(&descriptor).unwrap();
         alternate_default.spec.initial_config.as_mut().unwrap()["protocol"] =
             serde_json::json!("modbus-rtu");
-        alternate_default.spec.initial_config.as_mut().unwrap()["unit_id"] =
-            serde_json::json!(7);
+        alternate_default.spec.initial_config.as_mut().unwrap()["unit_id"] = serde_json::json!(7);
         alternate_default
             .inject_data_plane_provisioning(rtu_descriptor.clone(), rtu_point_manifest.clone())
             .unwrap();
@@ -1511,8 +1528,7 @@ mod registry_load_tests {
         let mut mismatched_unit = registry.prepare_instance(&descriptor).unwrap();
         mismatched_unit.spec.initial_config.as_mut().unwrap()["protocol"] =
             serde_json::json!("modbus-rtu");
-        mismatched_unit.spec.initial_config.as_mut().unwrap()["unit_id"] =
-            serde_json::json!(8);
+        mismatched_unit.spec.initial_config.as_mut().unwrap()["unit_id"] = serde_json::json!(8);
         assert!(mismatched_unit
             .inject_data_plane_provisioning(rtu_descriptor, rtu_point_manifest)
             .is_err());

@@ -1393,7 +1393,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[cfg(unix)]
     fn scope() -> WorkerScope {
         WorkerScope {
             installation_id: "install-a".into(),
@@ -1477,8 +1476,12 @@ mod tests {
         value.as_object_mut().unwrap().remove("serial_config");
         assert_eq!(
             parse_and_validate_station_manifest_v1(
-                value.to_string().as_bytes(), &scope(), "bacnet-profile-v1", 12
-            ).unwrap_err(),
+                value.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12
+            )
+            .unwrap_err(),
             ArtifactResolveError::InvalidPointBindings("modbus_rtu_serial_config_missing")
         );
     }
@@ -1493,8 +1496,12 @@ mod tests {
         value["serial_config"]["baud_rate"] = json!(12345);
         assert_eq!(
             parse_and_validate_station_manifest_v1(
-                value.to_string().as_bytes(), &scope(), "bacnet-profile-v1", 12
-            ).unwrap_err(),
+                value.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12
+            )
+            .unwrap_err(),
             ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_baud_rate")
         );
     }
