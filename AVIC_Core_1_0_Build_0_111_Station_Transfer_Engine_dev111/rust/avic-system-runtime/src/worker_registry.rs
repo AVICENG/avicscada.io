@@ -208,8 +208,10 @@ impl PreparedWorkerInstance {
             let config = self.spec.initial_config.as_mut()
                 .and_then(serde_json::Value::as_object_mut)
                 .ok_or_else(|| invalid("prepared Worker config must be an object"))?;
-            if config.get("unit_id").is_some_and(|value| value.as_u64() != Some(first_unit)) {
-                return Err(permission("Modbus RTU unit_id differs from signed point bindings"));
+            if config.get("unit_id").is_some_and(|value| {
+                !value.as_u64().is_some_and(|unit_id| signed_units.contains(&unit_id))
+            }) {
+                return Err(permission("Modbus RTU unit_id is outside signed point bindings"));
             }
             if let Some(existing) = config.get("unit_ids") {
                 let mut configured = existing.as_array()
@@ -1492,11 +1494,25 @@ mod registry_load_tests {
             serde_json::json!([1, 7])
         );
 
+        let mut alternate_default = registry.prepare_instance(&descriptor).unwrap();
+        alternate_default.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("modbus-rtu");
+        alternate_default.spec.initial_config.as_mut().unwrap()["unit_id"] =
+            serde_json::json!(7);
+        alternate_default
+            .inject_data_plane_provisioning(rtu_descriptor.clone(), rtu_point_manifest.clone())
+            .unwrap();
+        assert_eq!(
+            alternate_default.spec.initial_config.as_ref().unwrap()["unit_id"],
+            1,
+            "signed Unit ID allowlist chooses its canonical first member"
+        );
+
         let mut mismatched_unit = registry.prepare_instance(&descriptor).unwrap();
         mismatched_unit.spec.initial_config.as_mut().unwrap()["protocol"] =
             serde_json::json!("modbus-rtu");
         mismatched_unit.spec.initial_config.as_mut().unwrap()["unit_id"] =
-            serde_json::json!(7);
+            serde_json::json!(8);
         assert!(mismatched_unit
             .inject_data_plane_provisioning(rtu_descriptor, rtu_point_manifest)
             .is_err());
