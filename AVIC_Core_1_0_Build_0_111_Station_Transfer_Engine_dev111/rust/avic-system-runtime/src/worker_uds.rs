@@ -1506,6 +1506,24 @@ mod tests {
         path
     }
 
+    #[test]
+    fn runtime_directory_requires_canonical_private_service_owned_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = private_test_dir("runtime-policy");
+        let owner = unsafe { libc::geteuid() };
+        let policy = WorkerUdsRuntimeDirectory::open(&dir, owner).unwrap();
+        assert_eq!(policy.endpoint_path("bacnet-a").unwrap(), dir.join("bacnet-a.sock"));
+        let manager = WorkerUdsEndpointManager::new_with_runtime_directory(policy);
+        assert_eq!(manager.endpoint_path_for_worker("bacnet-a").unwrap(), dir.join("bacnet-a.sock"));
+        assert!(manager.endpoint_path_for_worker("../escape").is_err());
+
+        let public_dir = dir.join("public");
+        fs::create_dir(&public_dir).unwrap();
+        fs::set_permissions(&public_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(WorkerUdsRuntimeDirectory::open(&public_dir, owner).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     fn frame(worker_id: &str) -> Vec<u8> {
         let mut bytes = vec![0u8; WORKER_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&WORKER_FRAME_MAGIC.to_be_bytes());
