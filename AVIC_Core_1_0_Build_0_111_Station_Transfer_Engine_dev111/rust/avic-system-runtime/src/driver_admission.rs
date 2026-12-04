@@ -282,6 +282,7 @@ struct VerifiedAdmissionEntry {
 /// exact executable digest. The caller must load catalog bytes from a
 /// service-owned, non-user-writable location; this type never accepts paths
 /// from Host Control requests and never trusts unsigned CI status flags.
+#[derive(Debug)]
 pub struct SignedDriverAdmissionAuthority {
     release_id: String,
     expires_at_unix: u64,
