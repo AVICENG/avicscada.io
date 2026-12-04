@@ -1916,6 +1916,7 @@ mod crypto_tests {
         };
         (TrustStoreConfig::new(&root, ids).unwrap(), root)
     }
+    #[allow(dead_code)] // Used by Unix-only resolver tests; keep the shared fixture available to Windows builds.
     fn scope() -> WorkerScope {
         WorkerScope {
             installation_id: "install-a".into(),
