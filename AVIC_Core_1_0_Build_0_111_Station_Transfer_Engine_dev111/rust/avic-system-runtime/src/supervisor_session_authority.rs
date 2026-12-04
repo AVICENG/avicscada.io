@@ -223,11 +223,52 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lifecycle::WorkerIdentity;
+    use crate::{RestartPolicy, WorkerSpec};
+    use std::collections::BTreeSet;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    const WORKER_ID: &str = "123e4567-e89b-12d3-a456-426614174000";
+
+    fn fixtures() -> (WorkerScope, PreparedWorkerInstance) {
+        let scope = WorkerScope {
+            installation_id: "install-1".into(),
+            project_id: "project-1".into(),
+            station_id: "station-1".into(),
+            driver_instance_id: "driver-1".into(),
+            worker_id: WORKER_ID.into(),
+        };
+        let prepared = PreparedWorkerInstance {
+            profile_id: "bacnet-ip".into(),
+            driver_instance_id: "driver-1".into(),
+            artifact_generation: 7,
+            spec: WorkerSpec {
+                id: WORKER_ID.into(),
+                executable: PathBuf::from("worker.exe"),
+                expected_executable_sha256: "a".repeat(64),
+                expected_scope: scope.clone(),
+                expected_identity: WorkerIdentity {
+                    worker_id: WORKER_ID.into(),
+                    driver_id: "bacnet-ip".into(),
+                    package_version: "1.0.0".into(),
+                    package_sha256: "b".repeat(64),
+                    executable_sha256: "a".repeat(64),
+                    ipc_contract_version: "1".into(),
+                    capabilities: BTreeSet::from(["bacnet.read".into()]),
+                },
+                args: Vec::<OsString>::new(),
+                initial_config: Some(serde_json::json!({"protocol":"bacnet-ip"})),
+                restart: RestartPolicy::default(),
+            },
+        };
+        (scope, prepared)
+    }
 
     fn context() -> SessionContext {
         SessionContext {
             station_id: "station-1".into(),
-            worker_id: "worker-1".into(),
+            worker_id: WORKER_ID.into(),
             driver_instance_id: "driver-1".into(),
             artifact_id: "artifact-1".into(),
             generation: 7,
@@ -239,37 +280,69 @@ mod tests {
     }
 
     #[test]
-    fn credential_scope_requires_exact_station_worker_driver_generation_and_epoch() {
-        let scope = WorkerScope {
-            installation_id: "install-1".into(),
-            project_id: "project-1".into(),
-            station_id: "station-1".into(),
-            driver_instance_id: "driver-1".into(),
-            worker_id: "worker-1".into(),
-        };
-        // Keep this test independent of WorkerSpec construction by validating
-        // the immutable SessionContext fields directly.
-        let mut ctx = context();
-        assert_eq!(ctx.station_id, scope.station_id);
-        assert_eq!(ctx.worker_id, scope.worker_id);
-        assert_eq!(ctx.driver_instance_id, scope.driver_instance_id);
-        ctx.epoch = 12;
-        assert_eq!(ctx.epoch, 12);
+    fn credential_scope_accepts_exact_station_worker_driver_generation_and_epoch() {
+        let (scope, prepared) = fixtures();
+        validate_credential_scope(&context(), &scope, &prepared, 11, &[1; 32]).unwrap();
     }
 
     #[test]
-    fn rejects_empty_capability_digest_and_invalid_epoch() {
-        let mut digest = [0u8; 32];
-        assert!(digest.iter().all(|byte| *byte == 0));
-        digest[0] = 1;
-        assert_ne!(digest, [0u8; 32]);
-        assert_eq!(context().epoch, 11);
+    fn credential_scope_rejects_station_worker_driver_generation_and_epoch_escalation() {
+        let (scope, prepared) = fixtures();
+        let mut ctx = context();
+        ctx.station_id = "other-station".into();
+        assert!(validate_credential_scope(&ctx, &scope, &prepared, 11, &[1; 32]).is_err());
+        let mut ctx = context();
+        ctx.worker_id = "other-worker".into();
+        assert!(validate_credential_scope(&ctx, &scope, &prepared, 11, &[1; 32]).is_err());
+        let mut ctx = context();
+        ctx.driver_instance_id = "other-driver".into();
+        assert!(validate_credential_scope(&ctx, &scope, &prepared, 11, &[1; 32]).is_err());
+        let mut ctx = context();
+        ctx.generation = 8;
+        assert!(validate_credential_scope(&ctx, &scope, &prepared, 11, &[1; 32]).is_err());
+        let mut ctx = context();
+        ctx.epoch = 12;
+        assert!(validate_credential_scope(&ctx, &scope, &prepared, 11, &[1; 32]).is_err());
+    }
+
+    #[test]
+    fn rejects_empty_capability_digest_and_invalid_runtime_epoch() {
+        let (scope, prepared) = fixtures();
+        assert!(validate_credential_scope(&context(), &scope, &prepared, 11, &[0; 32]).is_err());
+        assert!(validate_credential_scope(&context(), &scope, &prepared, 0, &[1; 32]).is_err());
     }
 
     #[test]
     fn lease_duration_is_bounded() {
-        assert!(!(1..=300_000).contains(&0));
-        assert!(!(1..=300_000).contains(&300_001));
-        assert!((1..=300_000).contains(&30_000));
+        assert!(SupervisorSessionHandshakeAuthority::new(
+            Arc::new(UnusedCredentials),
+            Arc::new(UnusedIdentity),
+            Arc::new(UnusedTransport),
+            30_000,
+        ).is_ok());
+        assert!(SupervisorSessionHandshakeAuthority::new(
+            Arc::new(UnusedCredentials),
+            Arc::new(UnusedIdentity),
+            Arc::new(UnusedTransport),
+            300_001,
+        ).is_err());
+    }
+
+    struct UnusedCredentials;
+    impl SupervisorSessionCredentialSource for UnusedCredentials {
+        fn resolve(&self, _: &WorkerScope, _: &PreparedWorkerInstance, _: u64, _: &ProcessIdentity)
+            -> Result<SupervisorSessionCredential, &'static str> { Err("unused") }
+    }
+    struct UnusedIdentity;
+    impl LiveWorkerIdentityVerifier for UnusedIdentity {
+        fn verify_live_worker(&self, _: &WorkerScope, _: &PreparedWorkerInstance, _: &ProcessIdentity)
+            -> Result<(), &'static str> { Err("unused") }
+    }
+    struct UnusedTransport;
+    impl StationRuntimeTransportConnector for UnusedTransport {
+        fn connect(&self, _: &SessionContext, _: &ProcessIdentity)
+            -> io::Result<Box<dyn StationControlIo>> {
+            Err(io::Error::other("unused"))
+        }
     }
 }
