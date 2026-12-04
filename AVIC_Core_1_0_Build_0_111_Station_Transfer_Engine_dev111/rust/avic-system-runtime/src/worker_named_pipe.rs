@@ -1808,7 +1808,7 @@ mod tests {
         let mut manager = WorkerNamedPipeEndpointManager::new();
         let mut hub = test_hub();
         let approval = DriverAdmissionGate::evaluate(
-            worker_id.clone(),
+            "bacnet-a",
             DriverProtocol::BacnetIp,
             test_complete_evidence(),
         )
@@ -1919,7 +1919,7 @@ mod tests {
         let mut manager = WorkerNamedPipeEndpointManager::new();
         let mut hub = test_hub();
         let approval = DriverAdmissionGate::evaluate(
-            "bacnet-a",
+            worker_id.clone(),
             DriverProtocol::BacnetIp,
             test_complete_evidence(),
         )
