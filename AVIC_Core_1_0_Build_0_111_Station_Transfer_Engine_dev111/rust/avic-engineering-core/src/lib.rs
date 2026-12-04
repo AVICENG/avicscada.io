@@ -122,10 +122,22 @@ pub enum TypeSystemError {
     DuplicatePortId(String),
     OutputHasInputCardinality(String),
     InputMissingCardinality(String),
-    UnitDimensionMismatch { source: Unit, target: Unit },
-    UnitMismatch { source: Unit, target: Unit },
-    DuplicateBlockType { type_id: String, version: u32 },
-    ScalarTypeMismatch { source: ScalarType, target: ScalarType },
+    UnitDimensionMismatch {
+        source: Unit,
+        target: Unit,
+    },
+    UnitMismatch {
+        source: Unit,
+        target: Unit,
+    },
+    DuplicateBlockType {
+        type_id: String,
+        version: u32,
+    },
+    ScalarTypeMismatch {
+        source: ScalarType,
+        target: ScalarType,
+    },
     WrongPortDirection,
 }
 
@@ -193,7 +205,6 @@ pub fn validate_connection(
     Ok(())
 }
 
-
 pub const MAX_GRAPH_BLOCKS: usize = 100_000;
 pub const MAX_GRAPH_CONNECTIONS: usize = 500_000;
 pub const MAX_GRAPH_ID_BYTES: usize = 128;
@@ -226,17 +237,39 @@ pub enum GraphValidationError {
     TooManyConnections,
     InvalidBlockId(String),
     DuplicateBlockId(String),
-    UnknownBlockType { block_id: String, type_id: String, version: u32 },
-    InvalidBlockType { block_id: String, reason: TypeSystemError },
+    UnknownBlockType {
+        block_id: String,
+        type_id: String,
+        version: u32,
+    },
+    InvalidBlockType {
+        block_id: String,
+        reason: TypeSystemError,
+    },
     InvalidConnectionId(String),
     DuplicateConnectionId(String),
     UnknownSourceBlock(String),
     UnknownTargetBlock(String),
-    UnknownSourcePort { block_id: String, port_id: String },
-    UnknownTargetPort { block_id: String, port_id: String },
-    IncompatibleConnection { connection_id: String, reason: TypeSystemError },
-    InputAlreadyConnected { block_id: String, port_id: String },
-    RequiredInputUnconnected { block_id: String, port_id: String },
+    UnknownSourcePort {
+        block_id: String,
+        port_id: String,
+    },
+    UnknownTargetPort {
+        block_id: String,
+        port_id: String,
+    },
+    IncompatibleConnection {
+        connection_id: String,
+        reason: TypeSystemError,
+    },
+    InputAlreadyConnected {
+        block_id: String,
+        port_id: String,
+    },
+    RequiredInputUnconnected {
+        block_id: String,
+        port_id: String,
+    },
     CombinationalCycle,
 }
 
@@ -282,19 +315,19 @@ impl BlockTypeRegistry {
             if blocks.insert(block.id.as_str(), block).is_some() {
                 return Err(GraphValidationError::DuplicateBlockId(block.id.clone()));
             }
-            let descriptor = self.get(&block.type_id, block.type_version).ok_or_else(|| {
-                GraphValidationError::UnknownBlockType {
+            let descriptor = self
+                .get(&block.type_id, block.type_version)
+                .ok_or_else(|| GraphValidationError::UnknownBlockType {
                     block_id: block.id.clone(),
                     type_id: block.type_id.clone(),
                     version: block.type_version,
-                }
-            })?;
-            descriptor.validate().map_err(|reason| {
-                GraphValidationError::InvalidBlockType {
+                })?;
+            descriptor
+                .validate()
+                .map_err(|reason| GraphValidationError::InvalidBlockType {
                     block_id: block.id.clone(),
                     reason,
-                }
-            })?;
+                })?;
             descriptors.insert(block.id.as_str(), descriptor);
         }
 
@@ -310,26 +343,40 @@ impl BlockTypeRegistry {
 
         for connection in &graph.connections {
             if !valid_id(&connection.id, MAX_GRAPH_ID_BYTES) {
-                return Err(GraphValidationError::InvalidConnectionId(connection.id.clone()));
+                return Err(GraphValidationError::InvalidConnectionId(
+                    connection.id.clone(),
+                ));
             }
             if !connection_ids.insert(connection.id.as_str()) {
-                return Err(GraphValidationError::DuplicateConnectionId(connection.id.clone()));
+                return Err(GraphValidationError::DuplicateConnectionId(
+                    connection.id.clone(),
+                ));
             }
-            let source_block = blocks.get(connection.source_block_id.as_str()).ok_or_else(|| {
-                GraphValidationError::UnknownSourceBlock(connection.source_block_id.clone())
-            })?;
-            let target_block = blocks.get(connection.target_block_id.as_str()).ok_or_else(|| {
-                GraphValidationError::UnknownTargetBlock(connection.target_block_id.clone())
-            })?;
+            let source_block =
+                blocks
+                    .get(connection.source_block_id.as_str())
+                    .ok_or_else(|| {
+                        GraphValidationError::UnknownSourceBlock(connection.source_block_id.clone())
+                    })?;
+            let target_block =
+                blocks
+                    .get(connection.target_block_id.as_str())
+                    .ok_or_else(|| {
+                        GraphValidationError::UnknownTargetBlock(connection.target_block_id.clone())
+                    })?;
             let source_descriptor = descriptors[connection.source_block_id.as_str()];
             let target_descriptor = descriptors[connection.target_block_id.as_str()];
-            let source_port = source_descriptor.ports.iter()
+            let source_port = source_descriptor
+                .ports
+                .iter()
                 .find(|port| port.id == connection.source_port_id)
                 .ok_or_else(|| GraphValidationError::UnknownSourcePort {
                     block_id: source_block.id.clone(),
                     port_id: connection.source_port_id.clone(),
                 })?;
-            let target_port = target_descriptor.ports.iter()
+            let target_port = target_descriptor
+                .ports
+                .iter()
                 .find(|port| port.id == connection.target_port_id)
                 .ok_or_else(|| GraphValidationError::UnknownTargetPort {
                     block_id: target_block.id.clone(),
@@ -354,7 +401,9 @@ impl BlockTypeRegistry {
             if !source_is_stateful && !target_is_stateful {
                 let targets = adjacency.entry(source_block.id.as_str()).or_default();
                 if targets.insert(target_block.id.as_str()) {
-                    *indegree.get_mut(target_block.id.as_str()).expect("validated target block") += 1;
+                    *indegree
+                        .get_mut(target_block.id.as_str())
+                        .expect("validated target block") += 1;
                 }
             }
         }
@@ -375,7 +424,8 @@ impl BlockTypeRegistry {
         }
 
         // Kahn topological pass over the combinational subgraph.
-        let mut ready: BTreeSet<&str> = indegree.iter()
+        let mut ready: BTreeSet<&str> = indegree
+            .iter()
             .filter_map(|(id, degree)| (*degree == 0).then_some(*id))
             .collect();
         let mut visited = 0usize;
@@ -431,7 +481,13 @@ mod tests {
                     Unit::None,
                     Some(InputCardinality::RequiredSingle),
                 ),
-                port("out", PortDirection::Output, ScalarType::Bool, Unit::None, None),
+                port(
+                    "out",
+                    PortDirection::Output,
+                    ScalarType::Bool,
+                    Unit::None,
+                    None,
+                ),
             ],
         };
         assert_eq!(valid.validate(), Ok(()));
@@ -453,7 +509,13 @@ mod tests {
 
     #[test]
     fn different_units_require_an_explicit_conversion_block() {
-        let source = port("out", PortDirection::Output, ScalarType::F64, Unit::Celsius, None);
+        let source = port(
+            "out",
+            PortDirection::Output,
+            ScalarType::F64,
+            Unit::Celsius,
+            None,
+        );
         let target = port(
             "in",
             PortDirection::Input,
@@ -487,7 +549,13 @@ mod tests {
 
     #[test]
     fn connection_rejects_scalar_mismatch_and_reversed_direction() {
-        let output = port("out", PortDirection::Output, ScalarType::F32, Unit::None, None);
+        let output = port(
+            "out",
+            PortDirection::Output,
+            ScalarType::F32,
+            Unit::None,
+            None,
+        );
         let input = port(
             "in",
             PortDirection::Input,
@@ -521,35 +589,75 @@ mod tests {
 
     fn graph_registry() -> BlockTypeRegistry {
         let mut registry = BlockTypeRegistry::default();
-        registry.register(BlockTypeDescriptor {
-            type_id: "avic.test.source".into(),
-            version: 1,
-            stateful: false,
-            ports: vec![port("out", PortDirection::Output, ScalarType::Bool, Unit::None, None)],
-        }).unwrap();
-        registry.register(BlockTypeDescriptor {
-            type_id: "avic.test.logic".into(),
-            version: 1,
-            stateful: false,
-            ports: vec![
-                port("in", PortDirection::Input, ScalarType::Bool, Unit::None, Some(InputCardinality::RequiredSingle)),
-                port("out", PortDirection::Output, ScalarType::Bool, Unit::None, None),
-            ],
-        }).unwrap();
-        registry.register(BlockTypeDescriptor {
-            type_id: "avic.test.delay".into(),
-            version: 1,
-            stateful: true,
-            ports: vec![
-                port("in", PortDirection::Input, ScalarType::Bool, Unit::None, Some(InputCardinality::RequiredSingle)),
-                port("out", PortDirection::Output, ScalarType::Bool, Unit::None, None),
-            ],
-        }).unwrap();
+        registry
+            .register(BlockTypeDescriptor {
+                type_id: "avic.test.source".into(),
+                version: 1,
+                stateful: false,
+                ports: vec![port(
+                    "out",
+                    PortDirection::Output,
+                    ScalarType::Bool,
+                    Unit::None,
+                    None,
+                )],
+            })
+            .unwrap();
+        registry
+            .register(BlockTypeDescriptor {
+                type_id: "avic.test.logic".into(),
+                version: 1,
+                stateful: false,
+                ports: vec![
+                    port(
+                        "in",
+                        PortDirection::Input,
+                        ScalarType::Bool,
+                        Unit::None,
+                        Some(InputCardinality::RequiredSingle),
+                    ),
+                    port(
+                        "out",
+                        PortDirection::Output,
+                        ScalarType::Bool,
+                        Unit::None,
+                        None,
+                    ),
+                ],
+            })
+            .unwrap();
+        registry
+            .register(BlockTypeDescriptor {
+                type_id: "avic.test.delay".into(),
+                version: 1,
+                stateful: true,
+                ports: vec![
+                    port(
+                        "in",
+                        PortDirection::Input,
+                        ScalarType::Bool,
+                        Unit::None,
+                        Some(InputCardinality::RequiredSingle),
+                    ),
+                    port(
+                        "out",
+                        PortDirection::Output,
+                        ScalarType::Bool,
+                        Unit::None,
+                        None,
+                    ),
+                ],
+            })
+            .unwrap();
         registry
     }
 
     fn block(id: &str, type_id: &str) -> GraphBlock {
-        GraphBlock { id: id.into(), type_id: type_id.into(), type_version: 1 }
+        GraphBlock {
+            id: id.into(),
+            type_id: type_id.into(),
+            type_version: 1,
+        }
     }
 
     fn wire(id: &str, from: &str, to: &str) -> GraphConnection {
@@ -566,7 +674,10 @@ mod tests {
     fn graph_validator_accepts_complete_acyclic_graph() {
         let registry = graph_registry();
         let graph = FbdGraph {
-            blocks: vec![block("source", "avic.test.source"), block("logic", "avic.test.logic")],
+            blocks: vec![
+                block("source", "avic.test.source"),
+                block("logic", "avic.test.logic"),
+            ],
             connections: vec![wire("wire-1", "source", "logic")],
         };
         assert_eq!(registry.validate_graph(&graph), Ok(()));
@@ -582,7 +693,8 @@ mod tests {
         assert_eq!(
             registry.validate_graph(&missing_wire),
             Err(GraphValidationError::RequiredInputUnconnected {
-                block_id: "logic".into(), port_id: "in".into()
+                block_id: "logic".into(),
+                port_id: "in".into()
             })
         );
         let dangling = FbdGraph {
@@ -651,7 +763,9 @@ mod tests {
         let registry = graph_registry();
         let graph = FbdGraph {
             blocks: vec![GraphBlock {
-                id: "x".into(), type_id: "avic.unknown".into(), type_version: 7
+                id: "x".into(),
+                type_id: "avic.unknown".into(),
+                type_version: 7,
             }],
             connections: vec![],
         };
