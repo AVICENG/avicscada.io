@@ -23,7 +23,7 @@ def _client(monkeypatch, response_version=2):
             "version": response_version,
             "request_id": request["request_id"],
             "ok": True,
-            "result": {"worker_id": request["payload"]["worker_id"], "state": "starting"},
+            "result": {"accepted": True, "state": "starting"},
         }
         response_body["body"] = json.dumps(response, separators=(",", ":")).encode("utf-8")
 
@@ -70,7 +70,7 @@ _SCOPE = {
 def test_windows_pipe_client_sends_v2_driver_instance_start(monkeypatch):
     client, captured = _client(monkeypatch)
     result = client.start_driver_instance(_SCOPE)
-    assert result == {"worker_id": "bacnet-main", "state": "starting"}
+    assert result == {"accepted": True, "state": "starting"}
     assert captured["request"]["version"] == 2
     assert captured["request"]["operation"] == "start_driver_instance"
     assert captured["request"]["payload"] == _SCOPE

@@ -1,8 +1,8 @@
 """Python client for the AVIC Runtime Host Control API.
 
-This client is an explicit engineering/control-plane integration. It does not
-start the Runtime Host, own Worker processes, or carry Point/Signal Data Plane
-traffic. The first implementation uses one Linux AF_UNIX connection per call.
+Requests DriverInstance lifecycle mutations from Rust Host Control. This client
+never launches or terminates Worker processes and never carries point data.
+Linux uses one AF_UNIX connection per request.
 """
 
 from __future__ import annotations
@@ -41,11 +41,10 @@ class HostControlRemoteError(HostControlClientError):
 
 
 class UnixHostControlClient:
-    """Small synchronous client for the Linux Unix Domain Socket endpoint.
+    """Synchronous client; Rust remains the sole Worker lifecycle owner.
 
-    A new connection is opened for each request. Read operations use v1; DriverInstance mutations use v2:
-    ping, list_workers and worker_status. No automatic retry is performed:
-    callers must decide whether and when to reconnect after a transport error.
+    Read operations use v1 and DriverInstance mutations use v2. Mutations are
+    never automatically retried because a timeout may leave their outcome unknown.
     """
 
     def __init__(
