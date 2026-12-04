@@ -308,7 +308,8 @@ impl HostPlatformEndpointAdapter {
 
     /// Explicit cleanup closes the listener and releases the committed lease.
     pub fn cleanup(&self, worker_id: &str) -> Result<(), &'static str> {
-        self.inner.disarm(worker_id)
+        self.inner.disarm(worker_id)?;
+        self.inner.release_endpoint_config(worker_id)
     }
 }
 
