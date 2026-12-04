@@ -156,6 +156,30 @@ static int serial_read_exact(avic_serial_rtu *serial, uint8_t *data, size_t leng
 #endif
 }
 
+static int serial_drain(avic_serial_rtu *serial) {
+#ifdef _WIN32
+    ULONGLONG deadline = GetTickCount64() + (ULONGLONG)serial->timeout_ms;
+    for (;;) {
+        COMSTAT status;
+        DWORD errors = 0;
+        if (!ClearCommError(serial->handle, &errors, &status)) { errno = EIO; return -1; }
+        if (status.cbOutQue == 0) return 0;
+        if (GetTickCount64() >= deadline) { errno = ETIMEDOUT; return -1; }
+        Sleep(1);
+    }
+#else
+    int64_t deadline = monotonic_ms() + serial->timeout_ms;
+    for (;;) {
+        int queued = 0;
+        if (ioctl(serial->fd, TIOCOUTQ, &queued) != 0) return -1;
+        if (queued == 0) return 0;
+        if (monotonic_ms() >= deadline) { errno = ETIMEDOUT; return -1; }
+        struct timespec delay = { 0, 1000000L };
+        nanosleep(&delay, NULL);
+    }
+#endif
+}
+
 static int set_rts(avic_serial_rtu *serial, int asserted) {
     if (serial->rts == 0) return 0;
 #ifdef _WIN32
@@ -288,11 +312,7 @@ int avic_serial_rtu_read(
 #endif
     if (serial->rts != 0 && set_rts(serial, serial->rts == 1) != 0) return -1;
     if (serial_write_all(serial, request, sizeof(request)) != 0) return -1;
-#ifdef _WIN32
-    if (!FlushFileBuffers(serial->handle)) { errno = EIO; return -1; }
-#else
-    if (tcdrain(serial->fd) != 0) return -1;
-#endif
+    if (serial_drain(serial) != 0) return -1;
     if (serial->rts != 0 && set_rts(serial, serial->rts == 2) != 0) return -1;
 
     uint8_t header[3];
