@@ -597,7 +597,7 @@ impl FbdExecutionEngine {
             let block = self
                 .blocks
                 .get(block_id)
-                .ok_or_else(|| FbdExecutionError::InvalidCombinationalOrder)?;
+                .ok_or(FbdExecutionError::InvalidCombinationalOrder)?;
             let signal = self.evaluate_logic(block_id, &block.descriptor.type_id, &outputs);
             outputs.insert((block_id.clone(), "OUT".to_owned()), signal);
         }
