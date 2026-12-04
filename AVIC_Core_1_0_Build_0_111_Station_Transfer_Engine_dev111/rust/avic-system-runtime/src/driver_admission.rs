@@ -480,3 +480,154 @@ fn hex_nibble(value: u8) -> Option<u8> {
         _ => None,
     }
 }
+
+
+#[cfg(test)]
+mod signed_admission_tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    fn signed_catalog(evidence: SignedAdmissionEvidence) -> (Vec<u8>, SigningKey) {
+        let signing_key = SigningKey::from_bytes(&[0x37; 32]);
+        let payload = SignedAdmissionPayload {
+            schema_version: ADMISSION_CATALOG_SCHEMA,
+            release_id: "release-2026-12-04".to_owned(),
+            issued_at_unix: 1,
+            expires_at_unix: u64::MAX,
+            entries: vec![SignedAdmissionEntry {
+                worker_id: "modbus-worker-a".to_owned(),
+                profile_id: "modbus-tcp-v1".to_owned(),
+                protocol: "modbus-tcp".to_owned(),
+                executable_sha256: "ab".repeat(32),
+                source_commit: "cd".repeat(20),
+                ci_run_id: "47392731179".to_owned(),
+                evidence,
+            }],
+        };
+        let canonical = serde_json::to_vec(&payload).unwrap();
+        let signature = signing_key.sign(&canonical);
+        let envelope = SignedAdmissionEnvelope {
+            key_id: "avic-release-key-1".to_owned(),
+            payload,
+            signature_hex: signature
+                .to_bytes()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+        };
+        (serde_json::to_vec(&envelope).unwrap(), signing_key)
+    }
+
+    fn complete_evidence() -> SignedAdmissionEvidence {
+        SignedAdmissionEvidence {
+            registry_binding: true,
+            os_authenticated_channel: true,
+            resource_isolation: true,
+            fairness_verified: true,
+            fault_isolation_verified: true,
+            sequence_generation_verified: true,
+            quality_mapping_verified: true,
+            exclusive_lifecycle_verified: true,
+            observability_verified: true,
+            ci_acceptance_passed: true,
+        }
+    }
+
+    #[test]
+    fn signed_release_evidence_approves_only_exact_worker_profile_protocol_and_binary() {
+        let (bytes, signing_key) = signed_catalog(complete_evidence());
+        let authority = SignedDriverAdmissionAuthority::from_signed_catalog(
+            &bytes,
+            "avic-release-key-1",
+            signing_key.verifying_key().to_bytes(),
+        )
+        .unwrap();
+
+        let approval = authority
+            .approve_exact(
+                "modbus-worker-a",
+                "modbus-tcp-v1",
+                &DriverProtocol::ModbusTcp,
+                &"ab".repeat(32),
+            )
+            .unwrap();
+        assert_eq!(approval.worker_id(), "modbus-worker-a");
+
+        assert_eq!(
+            authority.approve_exact(
+                "other-worker",
+                "modbus-tcp-v1",
+                &DriverProtocol::ModbusTcp,
+                &"ab".repeat(32),
+            ),
+            Err("admission_worker_not_in_signed_release")
+        );
+        assert_eq!(
+            authority.approve_exact(
+                "modbus-worker-a",
+                "modbus-tcp-v1",
+                &DriverProtocol::ModbusRtu,
+                &"ab".repeat(32),
+            ),
+            Err("admission_release_scope_mismatch")
+        );
+        assert_eq!(
+            authority.approve_exact(
+                "modbus-worker-a",
+                "modbus-tcp-v1",
+                &DriverProtocol::ModbusTcp,
+                &"ef".repeat(32),
+            ),
+            Err("admission_release_scope_mismatch")
+        );
+    }
+
+    #[test]
+    fn tampered_signed_payload_is_rejected() {
+        let (mut bytes, signing_key) = signed_catalog(complete_evidence());
+        let position = bytes
+            .windows(b"modbus-worker-a".len())
+            .position(|window| window == b"modbus-worker-a")
+            .unwrap();
+        bytes[position] = b'M';
+        assert_eq!(
+            SignedDriverAdmissionAuthority::from_signed_catalog(
+                &bytes,
+                "avic-release-key-1",
+                signing_key.verifying_key().to_bytes(),
+            )
+            .unwrap_err(),
+            "admission_catalog_signature_invalid"
+        );
+    }
+
+    #[test]
+    fn incomplete_signed_evidence_is_rejected_even_with_valid_signature() {
+        let mut evidence = complete_evidence();
+        evidence.ci_acceptance_passed = false;
+        let (bytes, signing_key) = signed_catalog(evidence);
+        assert_eq!(
+            SignedDriverAdmissionAuthority::from_signed_catalog(
+                &bytes,
+                "avic-release-key-1",
+                signing_key.verifying_key().to_bytes(),
+            )
+            .unwrap_err(),
+            "admission_catalog_evidence_incomplete"
+        );
+    }
+
+    #[test]
+    fn wrong_trust_key_id_is_rejected_before_admission() {
+        let (bytes, signing_key) = signed_catalog(complete_evidence());
+        assert_eq!(
+            SignedDriverAdmissionAuthority::from_signed_catalog(
+                &bytes,
+                "untrusted-key",
+                signing_key.verifying_key().to_bytes(),
+            )
+            .unwrap_err(),
+            "admission_catalog_key_id_untrusted"
+        );
+    }
+}
