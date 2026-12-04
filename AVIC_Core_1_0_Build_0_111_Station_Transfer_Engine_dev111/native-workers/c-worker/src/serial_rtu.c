@@ -175,7 +175,10 @@ static void serial_delay_ms(unsigned int milliseconds) {
         (time_t)(milliseconds / 1000u),
         (long)(milliseconds % 1000u) * 1000000L
     };
-    while (nanosleep(&delay, &delay) != 0 && errno == EINTR) {}
+    struct timespec remaining;
+    while (nanosleep(&delay, &remaining) != 0 && errno == EINTR) {
+        delay = remaining;
+    }
 #endif
 }
 
