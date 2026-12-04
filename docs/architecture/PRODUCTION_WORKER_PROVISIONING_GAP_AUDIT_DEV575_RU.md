@@ -435,3 +435,24 @@ Linux fault-injection test ранее вручную вызывал `register_en
 Добавлен `WindowsStationControlSecretStore::revoke(key_id)`. Credential открывается с `FILE_FLAG_OPEN_REPARSE_POINT` и правами DELETE/FILE_READ_ATTRIBUTES; проверяются тип объекта, отсутствие reparse point, ограничение размера и service SID/DACL через тот же открытый handle. Удаление выполняется `SetFileInformationByHandle(FileDispositionInfo)` на проверенном handle, а не `remove_file(path)` после отдельной проверки — это устраняет класс path verify/delete TOCTOU.
 
 **Ограничения:** Windows API поведение должно быть подтверждено сборкой и интеграционным тестом на Windows под реальной SCM service identity/DPAPI profile. Отзыв не инвалидирует уже выданные session keys: lifecycle orchestration обязан сначала fence Runtime binding и disarm endpoint, остановить Worker и только затем revoke credential. Операция пока не подключена к production composition root и audited administrative command.
+
+## 23. DEV590 — проверка фактической точки композиции Runtime (04.12.2026)
+
+Проверены `avic-runtime-host.rs`, `host_control_runtime.rs`, `station_runtime_node.rs`, `station_control_uds.rs`, `station_control_named_pipe.rs`, `station_control_service.rs` и контракты `HostControlProvisioningDeps`.
+
+### Подтверждено в исходниках
+- `StationRuntimeNode` уже умеет запускать выделенный Station Runtime owner и платформенный authenticated control endpoint: Linux UDS / Windows Named Pipe. Он сохраняет единый replay guard и корректно останавливает endpoint до Runtime owner.
+- `HostControlProvisioningDeps` требует resolver, admission authority, handshake authority, endpoint manager и Runtime control client; пустые реализации в production-контракте не предусмотрены.
+- `SignedDriverAdmissionAuthority` и filesystem manifest resolver существуют как конкретные реализации.
+- `HostPlatformEndpointAdapter` умеет оборачивать реальные Worker UDS / Named Pipe endpoint managers и использует общую монотонную шкалу Runtime.
+
+### Блокирующее отсутствие
+Поиск по текущему исходному дереву не выявил ни одной production-реализации `SessionHandshakeAuthority`. При этом `avic-runtime-host.rs` вызывает `HostControlRuntime::start_production`, а не `start_production_with_provisioning`, и прямо сообщает, что provisioning отключён. Поэтому перевод бинарника на provisioning сейчас был бы небезопасным и не может быть выполнен простой заменой вызова.
+
+### Следующий технический этап
+1. Реализовать production Supervisor-side Station Control transport client для Linux UDS и Windows Named Pipe: проверка OS peer identity, bounded absolute deadline, взаимный Hello/Challenge/Finish/Confirm, replay/session scope и zeroization.
+2. На его основе реализовать конкретный `SessionHandshakeAuthority`, который связывает live `ProcessIdentity`, WorkerScope, artifact/generation/epoch и credential из platform SecretStore. Session ID и control revision должны выделяться доверенным владельцем, а не приниматься от Worker или IPC клиента.
+3. Подключить `StationRuntimeNode` к реальному доверенному Station Artifact loader и platform SecretStore; только после этого собирать `HostControlProvisioningDeps` в composition root.
+4. Выполнить положительный E2E: подписанный Artifact → admission → Worker READY → взаимная аутентификация → Runtime lane/binding → endpoint activation → telemetry в Point Runtime → fence/revoke/cleanup.
+
+**Статус:** production provisioning остаётся намеренно выключенным. Это точное отражение текущего исходника, а не завершённая интеграция. Не объявлять Rust Runtime/Worker stack готовым до положительного E2E на Windows и Linux.
