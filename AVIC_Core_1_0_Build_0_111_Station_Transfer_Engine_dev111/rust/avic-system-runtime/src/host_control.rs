@@ -3451,7 +3451,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         assert_eq!(
             result.as_ref().err().copied(),
             Some("driver_instance_deferred_spawn_failed"),
-            "unexpected deferred spawn result={result:?}"
+            "deferred spawn must fail synchronously for an invalid executable"
         );
         assert_eq!(supervisor.worker_count(), 0);
         let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
