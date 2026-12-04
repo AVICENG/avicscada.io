@@ -566,14 +566,18 @@ pub fn compile_graph(
     let mut blocks = Vec::with_capacity(graph.blocks.len());
     let mut stateful_blocks = Vec::new();
     let mut stateful_by_id: BTreeMap<&str, bool> = BTreeMap::new();
-    let mut descriptor_by_id = BTreeMap::new();
     let mut indegree: BTreeMap<&str, usize> = BTreeMap::new();
     let mut adjacency: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
 
     for block in &graph.blocks {
         let descriptor = registry
             .get(&block.type_id, block.type_version)
-            .expect("graph validation resolved every block type");
+            .ok_or_else(|| {
+                CompileError::InternalInvariant(format!(
+                    "validated block type disappeared: {}@{}",
+                    block.type_id, block.type_version
+                ))
+            })?;
         blocks.push(CompiledBlock {
             id: block.id.clone(),
             type_id: block.type_id.clone(),
@@ -581,7 +585,6 @@ pub fn compile_graph(
             stateful: descriptor.stateful,
         });
         stateful_by_id.insert(block.id.as_str(), descriptor.stateful);
-        descriptor_by_id.insert(block.id.as_str(), descriptor);
         if descriptor.stateful {
             stateful_blocks.push(block.id.clone());
         } else {
