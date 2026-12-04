@@ -360,6 +360,10 @@ int avic_serial_rtu_read(
     uint16_t request_crc = crc16(request, 6);
     request[6] = (uint8_t)request_crc;
     request[7] = (uint8_t)(request_crc >> 8);
+
+    /* Enforce t3.5 silence before every request, including the first request
+     * and retries after timeout, CRC, or framing errors. */
+    serial_inter_frame_delay(serial);
 #ifdef _WIN32
     if (!PurgeComm(serial->handle, PURGE_RXCLEAR)) { errno = EIO; return -1; }
 #else
@@ -380,7 +384,6 @@ int avic_serial_rtu_read(
         uint16_t received_exception_crc = (uint16_t)exception[3]
             | (uint16_t)((uint16_t)exception[4] << 8);
         if (exception_crc != received_exception_crc) { errno = EBADMSG; return -1; }
-        serial_inter_frame_delay(serial);
         errno = EREMOTEIO;
         return -1;
     }
@@ -403,7 +406,6 @@ int avic_serial_rtu_read(
             registers[i] = (uint16_t)(((uint16_t)response[3u + i * 2u] << 8)
                 | response[4u + i * 2u]);
     }
-    serial_inter_frame_delay(serial);
     return (int)count;
 }
 
