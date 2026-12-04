@@ -564,6 +564,7 @@ pub fn compile_graph(
 
     let mut blocks = Vec::with_capacity(graph.blocks.len());
     let mut stateful_blocks = Vec::new();
+    let mut stateful_by_id: BTreeMap<&str, bool> = BTreeMap::new();
     let mut indegree: BTreeMap<&str, usize> = BTreeMap::new();
     let mut adjacency: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
 
@@ -577,6 +578,7 @@ pub fn compile_graph(
             type_version: block.type_version,
             stateful: descriptor.stateful,
         });
+        stateful_by_id.insert(block.id.as_str(), descriptor.stateful);
         if descriptor.stateful {
             stateful_blocks.push(block.id.clone());
         } else {
@@ -585,32 +587,9 @@ pub fn compile_graph(
     }
 
     for connection in &graph.connections {
-        let source = registry
-            .get(
-                &graph.blocks.iter()
-                    .find(|block| block.id == connection.source_block_id)
-                    .expect("graph validation resolved source block")
-                    .type_id,
-                graph.blocks.iter()
-                    .find(|block| block.id == connection.source_block_id)
-                    .expect("graph validation resolved source block")
-                    .type_version,
-            )
-            .expect("graph validation resolved source descriptor");
-        let target = registry
-            .get(
-                &graph.blocks.iter()
-                    .find(|block| block.id == connection.target_block_id)
-                    .expect("graph validation resolved target block")
-                    .type_id,
-                graph.blocks.iter()
-                    .find(|block| block.id == connection.target_block_id)
-                    .expect("graph validation resolved target block")
-                    .type_version,
-            )
-            .expect("graph validation resolved target descriptor");
-
-        if !source.stateful && !target.stateful {
+        let source_is_stateful = stateful_by_id[connection.source_block_id.as_str()];
+        let target_is_stateful = stateful_by_id[connection.target_block_id.as_str()];
+        if !source_is_stateful && !target_is_stateful {
             let targets = adjacency
                 .entry(connection.source_block_id.as_str())
                 .or_default();
