@@ -3448,7 +3448,10 @@ pub(crate) mod provisioning_fault_injection_tests {
             &dependencies,
             &mut ledger,
         );
-        assert!(matches!(result, Err("driver_instance_deferred_spawn_failed")));
+        assert!(matches!(
+            result,
+            Err("driver_instance_deferred_spawn_failed")
+        ));
         assert_eq!(supervisor.worker_count(), 0);
         let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
         assert_eq!(record.state, HostInstanceState::Prepared);
