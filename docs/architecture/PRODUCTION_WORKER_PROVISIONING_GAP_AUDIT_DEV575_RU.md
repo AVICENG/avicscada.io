@@ -315,3 +315,19 @@ Linux fault-injection test ранее вручную вызывал `register_en
 - ACCEPTED: NO — authority пока не подключена к production Host root. Нужны service-owned catalog loading с платформенной защитой, production SecretStore/credential provider, live process identity binding и positive Worker → Station Runtime E2E.
 
 Важно: конструктор authority принимает bytes и pinned key от доверенного startup caller. Он намеренно не открывает произвольный путь и не принимает ключ из Host Control IPC. До появления защищённого Windows/Linux catalog loader нельзя включать его в production composition.
+
+
+## 13. DEV580 — READY process image must match admitted binary digest
+
+Проверка DEV579 выявила важный разрыв между admission и реальным процессом: release catalog и Worker Registry связывали approval с ожидаемым SHA-256, но общий Host-side handshake gate до этой правки проверял у ProcessIdentity только PID/start token и формат digest. Сам факт, что Supervisor измерил hash живого процесса, ещё не означал, что он совпал с admission-approved образом.
+
+Исправлено в `attest_ready_session_checked()`: до вызова любой `SessionHandshakeAuthority`, до подготовки Runtime binding и до активации endpoint Host сравнивает `ProcessIdentity.executable_sha256`, измеренный через сохранённый OS process handle, с `PreparedWorkerInstance.spec.expected_executable_sha256`. Сравнение hex case-insensitive; неверный формат или несовпадение завершается fail-closed кодом `handshake_worker_executable_digest_mismatch`.
+
+Добавлены регрессионные тесты:
+- одинаковый digest в разном регистре принимается;
+- другой измеренный binary digest отклоняется;
+- malformed expected digest отклоняется.
+
+Это общий неизменяемый Host gate, поэтому тестовая или будущая production реализация `SessionHandshakeAuthority` не может обойти проверку бинарной идентичности.
+
+**Статус:** IMPLEMENTED; новые Linux/Windows exact-HEAD CI результаты ожидаются. Не объявлять production acceptance до прохождения обоих target OS и полного E2E.
