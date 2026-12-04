@@ -721,7 +721,10 @@ mod tests {
         );
         assert_eq!(
             scheduler.poll(start + Duration::from_millis(45)).unwrap(),
-            FbdScheduleDecision { due: false, skipped_periods: 0 }
+            FbdScheduleDecision {
+                due: false,
+                skipped_periods: 0
+            }
         );
         assert_eq!(scheduler.next_deadline(), start + Duration::from_millis(50));
     }
