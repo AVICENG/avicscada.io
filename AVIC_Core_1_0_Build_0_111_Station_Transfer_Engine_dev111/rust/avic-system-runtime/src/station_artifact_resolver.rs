@@ -1122,35 +1122,59 @@ type ParsedBinding<K> = (String, Value, K);
 fn parse_signed_serial_config(value: &Value) -> Result<Value, ArtifactResolveError> {
     let object = object_with_exact_keys(
         value,
-        &["endpoint", "baud_rate", "parity", "data_bits", "stop_bits", "rts_mode", "timeout"],
+        &[
+            "endpoint",
+            "baud_rate",
+            "parity",
+            "data_bits",
+            "stop_bits",
+            "rts_mode",
+            "timeout",
+        ],
         &[],
     )?;
     let endpoint = required_string(object, "endpoint")?;
-    if endpoint.trim().is_empty() || endpoint.len() > 4096
-        || endpoint.chars().any(char::is_control)
+    if endpoint.trim().is_empty() || endpoint.len() > 4096 || endpoint.chars().any(char::is_control)
     {
-        return Err(ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_serial_endpoint"));
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_modbus_rtu_serial_endpoint",
+        ));
     }
     let baud_rate = required_u64(object, "baud_rate")?;
-    if !matches!(baud_rate, 1200 | 2400 | 4800 | 9600 | 19200 | 38400 | 57600 | 115200) {
-        return Err(ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_baud_rate"));
+    if !matches!(
+        baud_rate,
+        1200 | 2400 | 4800 | 9600 | 19200 | 38400 | 57600 | 115200
+    ) {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_modbus_rtu_baud_rate",
+        ));
     }
     let parity = required_string(object, "parity")?;
     if !matches!(parity, "N" | "E" | "O") {
-        return Err(ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_parity"));
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_modbus_rtu_parity",
+        ));
     }
     let data_bits = required_u64(object, "data_bits")?;
     let stop_bits = required_u64(object, "stop_bits")?;
     if !(5..=8).contains(&data_bits) || !matches!(stop_bits, 1 | 2) {
-        return Err(ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_framing"));
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_modbus_rtu_framing",
+        ));
     }
     let rts_mode = required_string(object, "rts_mode")?;
     if !matches!(rts_mode, "none" | "up" | "down") {
-        return Err(ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_rts_mode"));
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_modbus_rtu_rts_mode",
+        ));
     }
-    let timeout = object.get("timeout").and_then(Value::as_f64)
+    let timeout = object
+        .get("timeout")
+        .and_then(Value::as_f64)
         .filter(|seconds| (0.1..=10.0).contains(seconds))
-        .ok_or(ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_timeout"))?;
+        .ok_or(ArtifactResolveError::InvalidPointBindings(
+            "invalid_modbus_rtu_timeout",
+        ))?;
     Ok(serde_json::json!({
         "endpoint": endpoint, "baud_rate": baud_rate, "parity": parity,
         "data_bits": data_bits, "stop_bits": stop_bits, "rts_mode": rts_mode,
@@ -1316,9 +1340,10 @@ pub fn parse_and_validate_station_manifest_v1(
 
     let serial_config = match protocol {
         DriverProtocol::ModbusRtu => Some(parse_signed_serial_config(
-            root.get("serial_config").ok_or(
-                ArtifactResolveError::InvalidPointBindings("modbus_rtu_serial_config_missing"),
-            )?,
+            root.get("serial_config")
+                .ok_or(ArtifactResolveError::InvalidPointBindings(
+                    "modbus_rtu_serial_config_missing",
+                ))?,
         )?),
         _ if root.contains_key("serial_config") => {
             return Err(ArtifactResolveError::InvalidPointBindings(
