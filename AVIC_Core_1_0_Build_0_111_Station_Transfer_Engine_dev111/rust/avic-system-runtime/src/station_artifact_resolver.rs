@@ -1377,6 +1377,24 @@ mod tests {
     }
 
     #[test]
+    fn manifest_parser_accepts_valid_modbus_rtu_v1() {
+        let value = manifest(
+            "modbus-rtu",
+            json!([{"unit_id": 7, "function": 3, "address": 10, "point_id": "rtu_supply_temp"}]),
+        );
+        let parsed = parse_and_validate_station_manifest_v1(
+            value.to_string().as_bytes(),
+            &scope(),
+            "bacnet-profile-v1",
+            12,
+        )
+        .unwrap();
+        assert_eq!(parsed.protocol, DriverProtocol::ModbusRtu);
+        assert_eq!(parsed.point_ids, vec!["rtu_supply_temp"]);
+        assert_eq!(parsed.point_bindings[0]["unit_id"], 7);
+    }
+
+    #[test]
     fn manifest_parser_accepts_valid_bacnet_ip_v1_and_preserves_omitted_array_index() {
         let value = manifest(
             "bacnet-ip",
