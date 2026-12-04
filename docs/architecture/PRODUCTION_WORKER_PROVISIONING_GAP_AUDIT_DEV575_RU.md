@@ -348,3 +348,20 @@ Linux fault-injection test ранее вручную вызывал `register_en
 Добавлены тесты точного scope, попытки расширить Generation и запроса неизвестного key ID.
 
 **Граница реализации:** это policy adapter, не OS SecretStore. Конкретный backend, защищённое хранение и выдача записей должны быть реализованы отдельно: Linux service-owned no-follow storage/ACL и Windows service-SID + DPAPI. Поэтому DEV581 **IMPLEMENTED / UNIT TESTS ADDED**, но production credentials и production Host composition пока **NOT ACCEPTED**. Не передавать тестовый MemorySecretStore в runtime host.
+
+
+## 15. DEV582 — Linux Station Control SecretStore backend
+
+Добавлен первый платформенный backend `LinuxStationControlSecretStore`:
+- корневой каталог задаётся только trusted startup composition, должен быть абсолютным, без traversal/symlink-компонентов, принадлежать ожидаемому service UID и иметь точный mode 0700;
+- credential file открывается относительно уже открытого directory FD через `openat(O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)`, без доверия IPC path;
+- после открытия проверяются regular-file type, service UID, точный mode 0600, single hard link и размер не более 8 KiB;
+- root directory identity повторно сверяется по device/inode; symlink credential files отклоняются;
+- JSON schema закрытая (`deny_unknown_fields`), schema version/key ID/session context валидируются; secret и capability hex декодируются с ограничением длины и zeroize на временных буферах;
+- добавлены тесты отказа на symlink и чтения service-owned 0600 record.
+
+`SessionContext` получил serde serialization/deserialization только для внутреннего typed record; handshake transcript wire encoding от этого не меняется.
+
+**Ограничения:** backend пока не подключён к production composition root; установка каталога, ownership, provision/update/rotation/revocation tooling и проверка операционной политики ещё впереди. Windows DPAPI/service-SID backend не реализован. Linux unit tests и exact-head CI должны пройти до признания backend принятым. Никаких default credentials или test store в production нет.
+
+**Статус:** IMPLEMENTED / CI PENDING; production credential path NOT ACCEPTED.
