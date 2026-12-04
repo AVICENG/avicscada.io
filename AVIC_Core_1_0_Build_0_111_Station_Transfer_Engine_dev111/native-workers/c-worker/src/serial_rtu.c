@@ -40,6 +40,16 @@ struct avic_serial_rtu {
     int rts; /* 0=none, 1=RTS_UP, 2=RTS_DOWN */
 };
 
+static int valid_baud_rate(int baud) {
+    switch (baud) {
+        case 1200: case 2400: case 4800: case 9600:
+        case 19200: case 38400: case 57600: case 115200:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 static uint16_t crc16(const uint8_t *data, size_t length) {
     uint16_t crc = 0xFFFFu;
     for (size_t i = 0; i < length; ++i) {
@@ -237,7 +247,8 @@ static int set_rts(avic_serial_rtu *serial, int asserted) {
 int avic_serial_rtu_open_inherited(
     avic_serial_rtu **out, int baud, char parity, int data_bits,
     int stop_bits, int timeout_ms, const char *rts_mode) {
-    if (!out || *out || timeout_ms < 100 || timeout_ms > 10000
+    if (!out || *out || !valid_baud_rate(baud)
+        || timeout_ms < 100 || timeout_ms > 10000
         || (parity != 'N' && parity != 'E' && parity != 'O')
         || data_bits < 5 || data_bits > 8 || (stop_bits != 1 && stop_bits != 2)
         || !rts_mode || (strcmp(rts_mode, "none") && strcmp(rts_mode, "up") && strcmp(rts_mode, "down"))) {
