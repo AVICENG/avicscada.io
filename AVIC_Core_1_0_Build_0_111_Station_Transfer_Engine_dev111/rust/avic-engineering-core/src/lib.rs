@@ -1147,5 +1147,4 @@ mod tests {
             vec!["a-wire", "z-wire"]
         );
     }
-
 }
