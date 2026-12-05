@@ -402,7 +402,15 @@ impl StationRuntime {
                 FbdQuality::CommLost => PointQuality::CommLost,
             };
             let point = PointValue {
-                value: signal.value.map(Value::Bool).unwrap_or(Value::Null),
+                value: match signal.value {
+                    Some(crate::fbd_runtime::FbdValue::Bool(value)) => Value::Bool(value),
+                    Some(crate::fbd_runtime::FbdValue::F64(value)) => {
+                        serde_json::Number::from_f64(value)
+                            .map(Value::Number)
+                            .unwrap_or(Value::Null)
+                    }
+                    None => Value::Null,
+                },
                 quality,
                 source_timestamp_ns: signal.source_timestamp_ns,
                 receive_timestamp_ns: now_unix_ns,

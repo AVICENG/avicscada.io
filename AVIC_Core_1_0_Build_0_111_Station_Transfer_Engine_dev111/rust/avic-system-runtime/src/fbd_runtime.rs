@@ -80,9 +80,15 @@ pub enum FbdQuality {
     CommLost,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FbdValue {
+    Bool(bool),
+    F64(f64),
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct FbdSignal {
-    pub value: Option<bool>,
+    pub value: Option<FbdValue>,
     pub quality: FbdQuality,
     pub source_timestamp_ns: Option<u64>,
     pub sequence: u64,
@@ -99,7 +105,24 @@ impl FbdSignal {
         artifact_id: impl Into<String>,
     ) -> Self {
         Self {
-            value: Some(value),
+            value: Some(FbdValue::Bool(value)),
+            quality: FbdQuality::Good,
+            source_timestamp_ns,
+            sequence,
+            generation,
+            artifact_id: artifact_id.into(),
+        }
+    }
+
+    pub fn good_f64(
+        value: f64,
+        source_timestamp_ns: Option<u64>,
+        sequence: u64,
+        generation: u64,
+        artifact_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            value: Some(FbdValue::F64(value)),
             quality: FbdQuality::Good,
             source_timestamp_ns,
             sequence,
@@ -120,7 +143,7 @@ impl FbdSignal {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FbdTickResult {
     pub tick_sequence: u64,
     pub generation: u64,
@@ -136,6 +159,7 @@ pub enum FbdExecutionError {
     InvalidCompiledGraph,
     InvalidCompiledIr,
     InvalidSignalQuality,
+    InvalidNumericValue,
     InvalidSignalSequence,
     TooManyBlocks,
     TooManyConnections,
@@ -294,6 +318,13 @@ impl FbdExecutionEngine {
                     | "avic.logic.not"
                     | "avic.logic.delay"
                     | "avic.io.bool_input"
+                    | "avic.io.float64_input"
+                    | "avic.math.add"
+                    | "avic.math.subtract"
+                    | "avic.math.multiply"
+                    | "avic.math.divide"
+                    | "avic.compare.greater_than"
+                    | "avic.compare.less_than"
             );
             if !supported {
                 return Err(FbdExecutionError::UnsupportedBlockType {
@@ -391,8 +422,8 @@ impl FbdExecutionEngine {
         })
     }
 
-    /// Accepts values only for the explicit external Boolean input block.
-    /// Input sequence and Artifact Generation are fenced before admission.
+    /// Accepts typed values only for an explicit external input block.
+    /// Input sequence, quality, Artifact and Generation are fenced before admission.
     pub fn set_external_input(
         &mut self,
         block_id: &str,
@@ -405,9 +436,11 @@ impl FbdExecutionEngine {
             .blocks
             .get(block_id)
             .ok_or_else(|| FbdExecutionError::UnknownExternalInput(block_id.to_owned()))?;
-        if block.descriptor.type_id != "avic.io.bool_input" {
-            return Err(FbdExecutionError::UnknownExternalInput(block_id.to_owned()));
-        }
+        let expected_type = match block.descriptor.type_id.as_str() {
+            "avic.io.bool_input" => 0,
+            "avic.io.float64_input" => 1,
+            _ => return Err(FbdExecutionError::UnknownExternalInput(block_id.to_owned())),
+        };
         if !block.ports.contains("OUT") {
             return Err(FbdExecutionError::WrongExternalInputPort(
                 block_id.to_owned(),
@@ -431,6 +464,14 @@ impl FbdExecutionEngine {
         };
         if !valid_quality_value {
             return Err(FbdExecutionError::InvalidSignalQuality);
+        }
+        if let Some(value) = signal.value {
+            match (expected_type, value) {
+                (0, FbdValue::Bool(_)) => {}
+                (1, FbdValue::F64(number)) if number.is_finite() => {}
+                (1, FbdValue::F64(_)) => return Err(FbdExecutionError::InvalidNumericValue),
+                _ => return Err(FbdExecutionError::InvalidSignalQuality),
+            }
         }
         if let Some(current) = self.external_inputs.get(block_id) {
             if signal.sequence <= current.sequence {
@@ -475,13 +516,13 @@ impl FbdExecutionEngine {
         )
     }
 
-    fn evaluate_logic(
+    fn evaluate_block(
         &self,
         block_id: &str,
         type_id: &str,
         outputs: &BTreeMap<(String, String), FbdSignal>,
     ) -> FbdSignal {
-        if type_id == "avic.io.bool_input" {
+        if type_id == "avic.io.bool_input" || type_id == "avic.io.float64_input" {
             return self
                 .external_inputs
                 .get(block_id)
@@ -497,7 +538,9 @@ impl FbdExecutionEngine {
         }
 
         let input_ports: &[&str] = match type_id {
-            "avic.logic.and" | "avic.logic.or" => &["A", "B"],
+            "avic.logic.and" | "avic.logic.or" | "avic.math.add" | "avic.math.subtract"
+            | "avic.math.multiply" | "avic.math.divide" | "avic.compare.greater_than"
+            | "avic.compare.less_than" => &["A", "B"],
             "avic.logic.not" => &["IN"],
             _ => {
                 return FbdSignal::unavailable(
@@ -521,39 +564,72 @@ impl FbdExecutionEngine {
             .iter()
             .filter_map(|signal| signal.source_timestamp_ns)
             .max();
-        if matches!(quality, FbdQuality::Bad | FbdQuality::CommLost) {
-            return FbdSignal {
-                value: None,
-                quality,
-                source_timestamp_ns,
-                sequence: self.tick_sequence.saturating_add(1),
-                generation: self.generation,
-                artifact_id: self.artifact_id.clone(),
-            };
-        }
-        let Some(values) = inputs
-            .iter()
-            .map(|signal| signal.value)
-            .collect::<Option<Vec<bool>>>()
-        else {
-            return FbdSignal {
-                value: None,
-                quality: if quality == FbdQuality::Good {
-                    FbdQuality::Bad
-                } else {
-                    quality
-                },
-                source_timestamp_ns,
-                sequence: self.tick_sequence.saturating_add(1),
-                generation: self.generation,
-                artifact_id: self.artifact_id.clone(),
-            };
+        let unavailable = |quality| FbdSignal {
+            value: None,
+            quality,
+            source_timestamp_ns,
+            sequence: self.tick_sequence.saturating_add(1),
+            generation: self.generation,
+            artifact_id: self.artifact_id.clone(),
         };
+        if matches!(quality, FbdQuality::Bad | FbdQuality::CommLost) {
+            return unavailable(quality);
+        }
+        let Some(values) = inputs.iter().map(|signal| signal.value).collect::<Option<Vec<_>>>()
+        else {
+            return unavailable(if quality == FbdQuality::Good {
+                FbdQuality::Bad
+            } else {
+                quality
+            });
+        };
+
         let value = match type_id {
-            "avic.logic.and" => values.iter().all(|value| *value),
-            "avic.logic.or" => values.iter().any(|value| *value),
-            "avic.logic.not" => !values[0],
-            _ => false,
+            "avic.logic.and" => match values.as_slice() {
+                [FbdValue::Bool(a), FbdValue::Bool(b)] => Some(FbdValue::Bool(*a && *b)),
+                _ => None,
+            },
+            "avic.logic.or" => match values.as_slice() {
+                [FbdValue::Bool(a), FbdValue::Bool(b)] => Some(FbdValue::Bool(*a || *b)),
+                _ => None,
+            },
+            "avic.logic.not" => match values.as_slice() {
+                [FbdValue::Bool(value)] => Some(FbdValue::Bool(!*value)),
+                _ => None,
+            },
+            "avic.math.add" | "avic.math.subtract" | "avic.math.multiply" | "avic.math.divide" => {
+                let (FbdValue::F64(a), FbdValue::F64(b)) = (values[0], values[1]) else {
+                    return unavailable(FbdQuality::Bad);
+                };
+                if type_id == "avic.math.divide" && b == 0.0 {
+                    return unavailable(FbdQuality::Bad);
+                }
+                let result = match type_id {
+                    "avic.math.add" => a + b,
+                    "avic.math.subtract" => a - b,
+                    "avic.math.multiply" => a * b,
+                    "avic.math.divide" => a / b,
+                    _ => return unavailable(FbdQuality::Bad),
+                };
+                if !result.is_finite() {
+                    return unavailable(FbdQuality::Bad);
+                }
+                Some(FbdValue::F64(result))
+            }
+            "avic.compare.greater_than" | "avic.compare.less_than" => {
+                let (FbdValue::F64(a), FbdValue::F64(b)) = (values[0], values[1]) else {
+                    return unavailable(FbdQuality::Bad);
+                };
+                Some(FbdValue::Bool(if type_id == "avic.compare.greater_than" {
+                    a > b
+                } else {
+                    a < b
+                }))
+            }
+            _ => None,
+        };
+        let Some(value) = value else {
+            return unavailable(FbdQuality::Bad);
         };
         FbdSignal {
             value: Some(value),
@@ -597,7 +673,7 @@ impl FbdExecutionEngine {
                 .blocks
                 .get(block_id)
                 .ok_or(FbdExecutionError::InvalidCombinationalOrder)?;
-            let signal = self.evaluate_logic(block_id, &block.descriptor.type_id, &outputs);
+            let signal = self.evaluate_block(block_id, &block.descriptor.type_id, &outputs);
             outputs.insert((block_id.clone(), "OUT".to_owned()), signal);
         }
 
@@ -699,6 +775,114 @@ mod tests {
     }
 
     #[test]
+    fn f64_arithmetic_and_comparisons_execute_with_quality_and_generation_metadata() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![
+                    block("a", "avic.io.float64_input"),
+                    block("b", "avic.io.float64_input"),
+                    block("sum", "avic.math.add"),
+                    block("greater", "avic.compare.greater_than"),
+                ],
+                connections: vec![
+                    wire("w1", "a", "OUT", "sum", "A"),
+                    wire("w2", "b", "OUT", "sum", "B"),
+                    wire("w3", "a", "OUT", "greater", "A"),
+                    wire("w4", "b", "OUT", "greater", "B"),
+                ],
+            },
+            10,
+        );
+        engine.set_external_input(
+            "a",
+            FbdSignal::good_f64(1.5, Some(100), 1, 7, "artifact-7"),
+        ).unwrap();
+        engine.set_external_input(
+            "b",
+            FbdSignal::good_f64(2.25, Some(200), 1, 7, "artifact-7"),
+        ).unwrap();
+
+        let result = engine.tick().unwrap();
+        let sum = &result.outputs[&("sum".into(), "OUT".into())];
+        assert_eq!(sum.value, Some(FbdValue::F64(3.75)));
+        assert_eq!(sum.quality, FbdQuality::Good);
+        assert_eq!(sum.source_timestamp_ns, Some(200));
+        assert_eq!(sum.generation, 7);
+        assert_eq!(sum.artifact_id, "artifact-7");
+        assert_eq!(
+            result.outputs[&("greater".into(), "OUT".into())].value,
+            Some(FbdValue::Bool(false))
+        );
+    }
+
+    #[test]
+    fn f64_division_by_zero_and_overflow_publish_bad_without_numeric_value() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![
+                    block("a", "avic.io.float64_input"),
+                    block("b", "avic.io.float64_input"),
+                    block("divide", "avic.math.divide"),
+                    block("multiply", "avic.math.multiply"),
+                ],
+                connections: vec![
+                    wire("w1", "a", "OUT", "divide", "A"),
+                    wire("w2", "b", "OUT", "divide", "B"),
+                    wire("w3", "a", "OUT", "multiply", "A"),
+                    wire("w4", "b", "OUT", "multiply", "B"),
+                ],
+            },
+            10,
+        );
+        engine.set_external_input(
+            "a",
+            FbdSignal::good_f64(f64::MAX, None, 1, 7, "artifact-7"),
+        ).unwrap();
+        engine.set_external_input(
+            "b",
+            FbdSignal::good_f64(0.0, None, 1, 7, "artifact-7"),
+        ).unwrap();
+        let result = engine.tick().unwrap();
+        for block_id in ["divide", "multiply"] {
+            let signal = &result.outputs[&(block_id.into(), "OUT".into())];
+            assert_eq!(signal.value, None);
+            assert_eq!(signal.quality, FbdQuality::Bad);
+        }
+    }
+
+    #[test]
+    fn f64_input_rejects_nan_and_infinity_and_type_mismatch() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![block("input", "avic.io.float64_input")],
+                connections: vec![],
+            },
+            10,
+        );
+        assert_eq!(
+            engine.set_external_input(
+                "input",
+                FbdSignal::good_f64(f64::NAN, None, 1, 7, "artifact-7"),
+            ),
+            Err(FbdExecutionError::InvalidNumericValue)
+        );
+        assert_eq!(
+            engine.set_external_input(
+                "input",
+                FbdSignal::good_f64(f64::INFINITY, None, 1, 7, "artifact-7"),
+            ),
+            Err(FbdExecutionError::InvalidNumericValue)
+        );
+        assert_eq!(
+            engine.set_external_input(
+                "input",
+                FbdSignal::good(true, None, 1, 7, "artifact-7"),
+            ),
+            Err(FbdExecutionError::InvalidSignalQuality)
+        );
+    }
+
+    #[test]
     fn scan_scheduler_coalesces_late_periods_without_catch_up_bursts() {
         let start = Instant::now();
         let period = Duration::from_millis(10);
@@ -781,7 +965,7 @@ mod tests {
             .unwrap();
         let result = engine.tick().unwrap();
         let output = &result.outputs[&("not".into(), "OUT".into())];
-        assert_eq!(output.value, Some(false));
+        assert_eq!(output.value, Some(FbdValue::Bool(false)));
         assert_eq!(output.quality, FbdQuality::Good);
         assert_eq!(result.tick_sequence, 1);
     }
@@ -845,11 +1029,11 @@ mod tests {
         let second = engine.tick().unwrap();
         assert_eq!(
             second.outputs[&("delay".into(), "OUT".into())].value,
-            Some(true)
+            Some(FbdValue::Bool(true))
         );
         assert_eq!(
             second.outputs[&("not".into(), "OUT".into())].value,
-            Some(false)
+            Some(FbdValue::Bool(false))
         );
     }
 
@@ -870,7 +1054,7 @@ mod tests {
         engine.set_external_input("input", signal).unwrap();
         let result = engine.tick().unwrap();
         let output = &result.outputs[&("not".into(), "OUT".into())];
-        assert_eq!(output.value, Some(false));
+        assert_eq!(output.value, Some(FbdValue::Bool(false)));
         assert_eq!(output.quality, FbdQuality::Uncertain);
     }
 
