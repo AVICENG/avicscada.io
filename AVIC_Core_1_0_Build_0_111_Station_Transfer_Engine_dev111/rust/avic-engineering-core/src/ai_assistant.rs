@@ -152,7 +152,7 @@ pub enum AiProposedOperation {
     FbdGraphReplacement {
         application_id: String,
         expected_application_revision: u64,
-        graph: crate::FbdGraph,
+        graph: Box<crate::FbdGraph>,
     },
     GraphicSignalBinding {
         document_id: String,
@@ -294,6 +294,34 @@ impl AiChangeSet {
         }
         for evidence in &self.evidence {
             evidence.validate()?;
+        }
+        Ok(())
+    }
+
+    /// Validate FBD proposals with the canonical block registry and bind each
+    /// graph replacement to the exact Application revision in the request scope.
+    pub fn validate_with_registry(
+        &self,
+        registry: &BlockTypeRegistry,
+    ) -> Result<(), AiContractError> {
+        self.validate()?;
+        for operation in &self.operations {
+            if let AiProposedOperation::FbdGraphReplacement {
+                application_id,
+                expected_application_revision,
+                graph,
+            } = operation
+            {
+                if self.scope.application_id.as_deref() != Some(application_id)
+                    || self.scope.expected_application_revision
+                        != Some(*expected_application_revision)
+                {
+                    return Err(AiContractError::OperationScopeMismatch);
+                }
+                registry
+                    .validate_graph(graph)
+                    .map_err(|_| AiContractError::InvalidFbdGraph)?;
+            }
         }
         Ok(())
     }
@@ -546,6 +574,8 @@ pub enum AiContractError {
     InvalidEvidence,
     InvalidOperation,
     InvalidChangeSet,
+    InvalidFbdGraph,
+    OperationScopeMismatch,
     InvalidApproval,
 }
 
@@ -594,6 +624,53 @@ mod tests {
             content_sha256: None,
         };
         assert_eq!(change_set.validate(), Err(AiContractError::InvalidChangeSet));
+    }
+
+    #[test]
+    fn fbd_change_set_uses_canonical_registry_and_exact_application_scope() {
+        let registry = crate::standard_logic_block_registry().expect("registry");
+        let mut change_set = AiChangeSet {
+            schema_version: AI_ASSISTANT_SCHEMA_VERSION,
+            change_set_id: "changes-1".into(),
+            request_id: "request-1".into(),
+            scope: scope(),
+            state: AiChangeSetState::Proposed,
+            operations: vec![AiProposedOperation::FbdGraphReplacement {
+                application_id: "app-1".into(),
+                expected_application_revision: 7,
+                graph: Box::new(FbdGraph::default()),
+            }],
+            evidence: vec![],
+            rationale: "FBD proposal".into(),
+            content_sha256: None,
+        };
+        assert_eq!(change_set.validate_with_registry(&registry), Ok(()));
+
+        if let AiProposedOperation::FbdGraphReplacement { graph, .. } =
+            &mut change_set.operations[0]
+        {
+            graph.blocks.push(crate::GraphBlock {
+                id: "unknown-block".into(),
+                type_id: "unregistered.block".into(),
+                type_version: 1,
+            });
+        }
+        assert_eq!(
+            change_set.validate_with_registry(&registry),
+            Err(AiContractError::InvalidFbdGraph)
+        );
+
+        if let AiProposedOperation::FbdGraphReplacement {
+            application_id, graph, ..
+        } = &mut change_set.operations[0]
+        {
+            *application_id = "other-app".into();
+            *graph = Box::new(FbdGraph::default());
+        }
+        assert_eq!(
+            change_set.validate_with_registry(&registry),
+            Err(AiContractError::OperationScopeMismatch)
+        );
     }
 
     #[test]
