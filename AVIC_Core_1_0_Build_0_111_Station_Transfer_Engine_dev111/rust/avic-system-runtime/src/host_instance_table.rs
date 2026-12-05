@@ -747,14 +747,17 @@ impl HostInstanceTable {
         let mut generation = None;
         let mut set = None;
         for (key, record) in records {
-            if record.state == HostInstanceState::Quarantined || !record.data_plane_provisioned {
+            if record.state == HostInstanceState::Quarantined
+                || !record.data_plane_provisioned
+            {
                 return Err("station_worker_manifest_not_provisioned");
             }
             if record.prepared.driver_instance_id != key.driver_instance_id
                 || record.prepared.spec.expected_scope.installation_id != installation_id
                 || record.prepared.spec.expected_scope.project_id != project_id
                 || record.prepared.spec.expected_scope.station_id != station_id
-                || record.prepared.spec.expected_scope.driver_instance_id != key.driver_instance_id
+                || record.prepared.spec.expected_scope.driver_instance_id
+                    != key.driver_instance_id
             {
                 return Err("station_worker_scope_mismatch");
             }
