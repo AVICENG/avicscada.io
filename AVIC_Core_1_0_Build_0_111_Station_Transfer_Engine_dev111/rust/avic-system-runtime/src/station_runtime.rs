@@ -234,6 +234,15 @@ pub struct StationRuntime {
 }
 
 impl StationRuntime {
+    /// Construct a Runtime already fenced to a sealed, verified deployment.
+    pub fn new_with_deployment_identity(
+        identity: StationDeploymentIdentity,
+    ) -> Result<Self, RuntimeTransitionError> {
+        let mut runtime = Self::new(identity.station_id().to_owned(), identity.generation())?;
+        runtime.bind_deployment_identity(identity)?;
+        Ok(runtime)
+    }
+
     pub fn new(
         station_id: impl Into<String>,
         generation: u64,
