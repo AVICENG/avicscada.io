@@ -188,13 +188,16 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
         let mut stream = self.transport
             .connect(&credential.context, process_identity)
             .map_err(|_| "supervisor_handshake_runtime_transport_unavailable")?;
+        let key_id = credential.key_id.clone();
+        let context_for_handshake = credential.context.clone();
+        let secret = credential.take_secret();
         let verified_session: VerifiedSession = {
             let mut replay = self.replay_guard.lock()
                 .map_err(|_| "supervisor_handshake_replay_guard_poisoned")?;
             crate::station_control_handshake::perform_supervisor_handshake(
                 &mut stream,
-                &credential.key_id,
-                credential.take_secret(),
+                &key_id,
+                secret,
                 credential.context.clone(),
                 &mut replay,
             ).map_err(|_| "supervisor_handshake_mutual_authentication_failed")?

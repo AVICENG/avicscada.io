@@ -8,18 +8,17 @@ use std::io::{self, Read, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
-use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 use zeroize::{Zeroize, Zeroizing};
 use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::{
     EqualSid, GetSecurityDescriptorDacl, IsValidSid, ACCESS_ALLOWED_ACE,
-    ACE_HEADER, GetAce, GetLengthSid,
+    ACE_HEADER, GetAce, GetLengthSid, DACL_SECURITY_INFORMATION,
+    OWNER_SECURITY_INFORMATION,
 };
 use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
 use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSidToSidW, GetNamedSecurityInfoW, GetSecurityInfo, DACL_SECURITY_INFORMATION,
-    OWNER_SECURITY_INFORMATION, SE_FILE_OBJECT,
+    ConvertStringSidToSidW, GetNamedSecurityInfoW, GetSecurityInfo, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN,
