@@ -399,4 +399,82 @@ mod tests {
         assert_eq!(set.manifest_count(), 1);
         assert_eq!(set.point_count(), 1);
     }
+
+    fn point_value(source_id: &str, generation: u64) -> PointValue {
+        PointValue {
+            value: serde_json::json!(21.5),
+            quality: crate::station_runtime::PointQuality::Uncertain,
+            source_timestamp_ns: None,
+            receive_timestamp_ns: 10,
+            server_timestamp_ns: 11,
+            source_id: source_id.into(),
+            generation,
+            sequence: 4,
+            status_flags: 0,
+            schema_version: 1,
+        }
+    }
+
+    fn snapshot(point_id: &str, value: Option<PointValue>) -> StationPointSnapshotBatch {
+        StationPointSnapshotBatch {
+            station_id: "station-a".into(),
+            generation: 7,
+            runtime_state: StationRuntimeState::Running,
+            points: vec![crate::station_control_service::PointSnapshotEntry {
+                point_id: point_id.into(),
+                value,
+            }],
+        }
+    }
+
+    #[test]
+    fn point_context_preserves_missing_and_uncertain_values() {
+        let mut set = VerifiedStationManifestSet::new(scope()).unwrap();
+        set.register_verified_manifest(&manifest("bacnet-1", "manifest-a", &["ahu.sat"]))
+            .unwrap();
+
+        let missing = set
+            .validate_point_context(&["ahu.sat".into()], snapshot("ahu.sat", None))
+            .unwrap();
+        assert!(missing.points[0].value.is_none());
+
+        let present = set
+            .validate_point_context(
+                &["ahu.sat".into()],
+                snapshot("ahu.sat", Some(point_value("worker:bacnet-1", 7))),
+            )
+            .unwrap();
+        let value = present.points[0].value.as_ref().unwrap();
+        assert_eq!(value.quality, crate::station_runtime::PointQuality::Uncertain);
+        assert_eq!(value.sequence, 4);
+        assert_eq!(value.source_timestamp_ns, None);
+    }
+
+    #[test]
+    fn point_context_rejects_runtime_identity_source_and_generation_mismatch() {
+        let mut set = VerifiedStationManifestSet::new(scope()).unwrap();
+        set.register_verified_manifest(&manifest("bacnet-1", "manifest-a", &["ahu.sat"]))
+            .unwrap();
+
+        let mut wrong_station = snapshot("ahu.sat", None);
+        wrong_station.station_id = "other-station".into();
+        assert_eq!(
+            set.validate_point_context(&["ahu.sat".into()], wrong_station),
+            Err(StationPointContextError::SnapshotIdentityMismatch)
+        );
+        assert_eq!(
+            set.validate_point_context(
+                &["ahu.sat".into()],
+                snapshot("ahu.sat", Some(point_value("worker:other", 7))),
+            ),
+            Err(StationPointContextError::PointSourceMismatch("ahu.sat".into()))
+        );
+        assert_eq!(
+            set.validate_point_context(
+                &["ahu.sat".into()],
+                snapshot("ahu.sat", Some(point_value("worker:bacnet-1", 6))),
+            ),
+            Err(StationPointContextError::PointGenerationMismatch("ahu.sat".into()))
+        );
+    }
 }
