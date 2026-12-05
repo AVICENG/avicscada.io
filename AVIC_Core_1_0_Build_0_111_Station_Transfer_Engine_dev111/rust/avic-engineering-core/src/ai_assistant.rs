@@ -442,7 +442,7 @@ pub fn build_project_context(
             let applications: Vec<&Application> = project.applications.iter()
                 .filter(|application| {
                     scope.target_id.as_deref()
-                        .is_none_or(|target_id| application_targets(application, target_id))
+                        .map_or(true, |target_id| application_targets(application, target_id))
                 })
                 .collect();
             if let Some(target_id) = scope.target_id.as_deref() {
@@ -479,7 +479,7 @@ pub fn build_project_context(
         for block in &application.graph.blocks {
             evidence.push(AiEvidenceRef {
                 source_kind: AiEvidenceKind::FbdBlock,
-                source_id: block.id.clone(),
+                source_id: format!("{}/{}", application.id, block.id),
                 revision: Some(application.revision),
                 excerpt: Some(format!("{} v{}", block.type_id, block.type_version)),
             });
@@ -487,7 +487,7 @@ pub fn build_project_context(
         for connection in &application.graph.connections {
             evidence.push(AiEvidenceRef {
                 source_kind: AiEvidenceKind::FbdConnection,
-                source_id: connection.id.clone(),
+                source_id: format!("{}/{}", application.id, connection.id),
                 revision: Some(application.revision),
                 excerpt: Some(format!(
                     "{}.{} -> {}.{}",
