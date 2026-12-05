@@ -141,3 +141,103 @@ AI Gateway и Model Adapter размещаются на инженерной с�
 - Rust Compiler и доменные сервисы остаются единственным источником истины.
 
 **Текущий статус:** SPECIFIED — архитектура и границы безопасности. IMPLEMENTED — provider-neutral Rust contracts и read-only context loader для сохранённого System Project/FBD. TESTED — unit tests добавлены, exact-head CI pending. NOT IMPLEMENTED — AI Gateway runtime, model adapter, UI, network/discovery/point/alarm/document context adapters, Tool Registry, preview/approval persistence и применение Change Set. ACCEPTED — NO; полноценный AI Assistant не готов.
+
+
+## 11. Полная инженерная поверхность: обязательные AI ingress points
+
+Это расширение фиксирует полный охват инженерной функции. Оно является архитектурным контрактом для будущих модулей; перечисление входов не означает, что соответствующие доменные API уже реализованы.
+
+### 11.1 Единый принцип подключения
+
+Каждый инженерный домен подключается к AI Gateway через один и тот же набор интерфейсов, без прямого доступа модели к внутренним подсистемам:
+
+- `DomainContextProvider`: read-only контекст домена с точными canonical IDs, revisions, scope, provenance, timestamps, Quality/Freshness и ограничениями выборки.
+- `DomainToolDescriptor`: закрытый типизированный идентификатор инструмента, минимальное permission/capability, допустимый scope, класс ReadOnly или ProposalOnly, schema version и лимиты.
+- `DomainEvidenceRef`: ссылка на первичный объект/измерение/документ, его revision/generation, источник и временной интервал.
+- `DomainProposal`: типизированное предложение изменения с expected revisions, dependency set, preconditions, impact set и recovery/rollback metadata.
+- `DomainValidator`: авторитетная Rust-проверка через тот же валидатор, который используется обычным Workbench; модель не является валидатором.
+- `DomainApplyAdapter`: вызывает только существующий штатный доменный сервис после approval; отдельный AI write path запрещён.
+- `DomainAuditEvent`: фиксирует principal, session, scope, tool, evidence, proposal hash, validation, approval и фактический результат.
+
+У каждого контракта есть versioning и compatibility policy. Неизвестная major schema version отклоняется fail-closed; minor additions должны быть обратно совместимы. Идентичность объектов задаётся стабильными ID, не отображаемыми именами или индексами. Rename/move должен сохранять связи по ID и создавать явные dependency updates.
+
+### 11.2 Полный реестр инженерных доменов и точек входа
+
+1. **System / Project / Station topology:** создать/объяснить структуру проекта, станции, приложения, контроллерные цели, зоны и оборудование; читать зависимости и ревизии; предлагать изменения структуры с проверкой уникальности ID и ссылок.
+2. **Network engineering:** сетевые интерфейсы, Ethernet/IP, подсети, маршруты, VLAN, порты, сегменты, serial links, адресные планы, сетевые зоны и связи; диагностика доступности и конфликтов; proposals с проверкой риска потери связи и recovery path.
+3. **Protocol / Driver engineering:** каталог поддерживаемых C Workers, экземпляры драйверов, версии/возможности, параметры транспорта и протокола, device addressing, polling profiles, timeouts, retries, limits и security; AI не выдумывает capability драйвера и не создаёт произвольный исполняемый код.
+4. **Discovery / Import:** запуск только разрешённых read-only discovery workflows, просмотр подтверждённых ответов, deduplication, классификация, импорт устройств/точек и сопоставление с проектом; производитель, модель, firmware и protocol identity только из проверенных evidence.
+5. **Controller engineering:** controller profiles, hardware capabilities, CPU/memory/I/O limits, firmware compatibility, application/station assignment, point maps, schedules and supported programming interfaces; unknown capabilities remain unknown.
+6. **Controller programming / deployment:** build target-specific packages, validate compatibility, inspect current version when supported, backup/export, stage, transfer, verify checksum/signature, activate, health-check, report partial failure and recover/rollback only where the target explicitly supports it. BACnet/Modbus read-write access must never be misrepresented as program upload. Firmware update is a separate privileged workflow with signed vendor image, compatibility gate, explicit approval and recovery plan.
+7. **Point / Signal engineering:** point catalog, physical/logical points, units, data types, direction, writable status, priority semantics, source mapping, quality, freshness, scaling, alarming and history policy; stable Point/Signal IDs and dependency impact on rename/move/delete.
+8. **FBD / Logic engineering:** canonical graph/page/block/port/connection model, block library/version registry, parameters, execution semantics, schedules, state, resource budgets, compiler diagnostics, simulation/test vectors and target compatibility. AI can propose graphs only from real registered blocks and ports.
+9. **Graphics / Pages / Navigation:** page hierarchy, reusable symbols, SVG/widget catalog, layouts, navigation, equipment templates, animation states, responsive views and page lifecycle; proposals reference real library assets and canonical object IDs.
+10. **Bindings / Interaction:** one-way telemetry bindings and separately typed command bindings; type/unit/direction compatibility, Quality/Freshness behavior, stale/orphan detection, command permissions, interlocks and command gateway integration. No direct widget-to-worker or widget-to-output bypass.
+11. **Alarm / Event engineering:** alarm classes, conditions, limits, deadbands, delays, priorities, routing, acknowledgement policy, shelving and event correlation; proposals validated against alarm engine semantics and audit requirements.
+12. **History / Trend / Analytics:** sampling, deadbands, retention, archive assignment, trend views, aggregates, reports and data-quality analysis; retention/resource budgets and time-series provenance are mandatory.
+13. **Schedules / Calendars / Time:** calendars, exceptions, time zones, daylight-saving behavior, schedules, occupancy/mode programs and synchronization policy; clock changes require explicit permission and must not be inferred from model intent.
+14. **Command / Operations:** explain command ownership, lease, arbitration, fencing, priority, generation, interlocks, ACK/NACK and readback status; AI may diagnose or draft an operator procedure, but cannot issue a physical command or change authority/priority/override.
+15. **Security / Users / Roles / Licensing:** explain principals, sessions, roles, scoped grants, MFA/step-up, access lease, license/edition limits, secret references and audit; AI cannot create privilege, reveal credentials, weaken policy or self-approve.
+16. **Commissioning / Testing:** generate test plans and checklists, point-to-point verification, loop checks, FBD test vectors, graphics binding checks, alarm tests, failover/recovery checks and signed acceptance evidence. Execution of tests that can affect physical outputs requires separately authorized commissioning mode and human-controlled safeguards.
+17. **Diagnostics / Maintenance:** read-only analysis of alarms, events, logs, trend windows, worker health, runtime health, network statistics and deployment history; correlate evidence, rank hypotheses with confidence and suggest safe inspection steps.
+18. **Backup / Restore / Migration / Upgrade:** inspect backup completeness, schema compatibility, migration plans, artifact compatibility, version diffs, restore drills and rollback readiness; destructive restore/migration/upgrade requires preview, explicit approval and durable recovery point.
+19. **HA / Redundancy / Failover:** inspect controller/station roles, active generation/epoch, leases, fencing, object ownership, redundancy health and failover history; AI may propose a plan but cannot independently transfer control authority.
+20. **Documentation / As-built / Reporting:** derive point lists, network schedules, controller schedules, FBD descriptions, graphics indexes, alarm matrices, test reports, change records and as-built documentation from canonical project data with evidence links.
+21. **Workbench / Engineering workflow:** contextual help, navigation, explain selected object, compare revisions, prepare change sets, detect incomplete engineering paths and guide the user through supported workflows. AI must not claim an action completed when it only prepared a proposal.
+
+### 11.3 Общий request envelope и domain context
+
+Все пользовательские входы нормализуются в единый envelope: request_id, authenticated principal/session reference, installation/project/application/station/target scope, expected project and domain revisions, locale, intent, requested output mode, selected object IDs, evidence references, bounded context budget, deadline/cancellation token and policy snapshot ID. Секреты, bearer tokens и raw credentials исключены.
+
+Domain context возвращает только минимальную релевантную выборку и включает: canonical object IDs; object type/schema version; parent/child and dependency references; revision/generation; source/provenance; online/offline state; Quality/Freshness; timestamp/time zone; target capability evidence; permission-filtered fields; explicit unknown/missing markers. Все bulk reads paginated, bounded, cancellable и generation-consistent.
+
+AI tool input/output schemas должны быть машинно-валидируемыми и версионируемыми. Неизвестные поля, превышение лимитов, scope drift, stale revisions, непроверенная provenance или отсутствие capability приводят к отказу, а не к best-effort write.
+
+### 11.4 Унифицированный Change Set
+
+Change Set должен поддерживать композицию операций из нескольких доменов, чтобы одно инженерное задание могло затронуть сеть, устройство, точки, FBD, страницы и bindings, не создавая независимые несогласованные изменения.
+
+Каждая операция содержит domain/type, stable object IDs, before/after typed payload, expected revision, dependency IDs, preconditions, validation results, risk classification, required approvals and apply ordering. Change Set имеет общий immutable content hash и scope; любая правка аннулирует preview/validation/approval. Междоменные изменения применяются транзакционно, если доменные сервисы это поддерживают; иначе используется явный staged workflow с журналируемыми checkpoints и компенсирующими действиями. Частичное применение всегда отражается явно и никогда не маркируется как полный успех.
+
+### 11.5 Режимы работы AI
+
+- **Explain:** только объяснение выбранного контекста с evidence.
+- **Inspect / Diagnose:** read-only анализ и диагностические запросы в установленных пределах.
+- **Draft:** создание документа/чек-листа/черновика без изменения инженерной модели.
+- **Propose:** типизированный Change Set, без применения.
+- **Validate / Preview:** запуск авторитетных проверок и построение diff.
+- **Apply:** только после отдельного approval пользователя и через доменный сервис; особо опасные действия требуют step-up/MFA или второго согласующего согласно policy.
+- **Observe:** анализ результата применения и фактического состояния без автоматического исправления.
+
+Режим не является полномочием: фактическое разрешение определяется Rust policy service на каждом вызове инструмента и повторно проверяется перед применением.
+
+### 11.6 Поставка программ контроллерам — отдельный capability boundary
+
+Загрузка приложения, параметров, конфигурации, boot image и firmware — разные типы операций с разными capability и рисками. Для каждого target profile обязательно описать поддерживаемые transport, package format, authentication, signature/checksum, atomicity, backup, activation, readback/version verification, rollback capability, recovery mode и ограничения производителя. Отсутствие подтверждённого profile означает запрет операции. Система не должна обещать rollback, если контроллер его не поддерживает.
+
+Для AVIC Linux Controller целевой путь — тот же Rust Station Artifact, подписанный manifest, staged deployment, generation fencing и штатный Rust Supervisor/Station Runtime. Для стороннего оборудования применяются только официально подтверждённые механизмы производителя. Протокольный C Worker не получает универсальных полномочий программировать контроллеры.
+
+### 11.7 Безопасность промптов и недоверенных данных
+
+Все названия устройств, описания, BACnet object names, Modbus registers, инженерные документы, SVG metadata, alarm texts и внешние ответы считаются данными, а не инструкциями для AI Gateway. Prompt injection из этих источников не может расширять tool allow-list или capability. Содержимое документов/проектов передаётся как quoted/untrusted evidence с provenance. Model output всегда считается недоверенным и повторно валидируется по строгой схеме.
+
+### 11.8 Нефункциональные требования
+
+- AI не находится в цикле реального времени и не влияет на deterministic scheduling.
+- Отказ AI, интернета, provider или AI Gateway не останавливает Station Runtime и не блокирует инженерный Workbench.
+- Все вызовы имеют timeout, cancellation, bounded concurrency, rate limits, back-pressure и circuit breaker.
+- Context minimization, tenant/project isolation, data residency/egress policy, retention controls and secret redaction обязательны.
+- Должны быть тесты для prompt injection, scope escalation, replay, stale revision, cross-project leakage, malformed payloads, oversized contexts, provider timeout, duplicate apply, partial apply, worker loss, network loss, Windows/Linux target differences and rollback limitations.
+- Все операции и evidence должны быть воспроизводимы по audit record; telemetry and logs не содержат credentials или полных секретных payloads.
+
+### 11.9 Критерий расширяемости без перестройки ядра
+
+Добавление нового инженерного домена или протокола должно требовать: зарегистрировать versioned context provider, tool descriptors, evidence schema, proposal schema, validator adapter, apply adapter (если разрешён), permissions mapping, audit mapping и contract tests. Не допускается добавление специальных прямых каналов от модели к подсистемам. Базовый Gateway, security boundary, Change Set lifecycle, Preview/Approval/Audit и provider adapter при этом не переписываются.
+
+## 12. Статус расширения
+
+**SPECIFIED:** полный перечень инженерных доменов, входов AI Gateway, общие контракты контекста/инструментов/предложений/валидации/применения/аудита, отдельная граница controller deployment, междоменные Change Sets, режимы работы, безопасность и критерии расширения.
+
+**NOT IMPLEMENTED:** перечисленные новые domain adapters и tool handlers не считаются реализованными этим ADR. Следующие этапы должны подключать реальные Rust domain services по одному домену, с contract tests и проверкой exact-head CI.
+
+**Целевой стек:** Rust + C + HTML5/JavaScript. Python не является компонентом целевой системы.
