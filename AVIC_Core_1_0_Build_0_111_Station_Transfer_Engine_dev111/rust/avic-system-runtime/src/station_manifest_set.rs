@@ -128,24 +128,16 @@ impl VerifiedStationManifestSet {
         &mut self,
         resolved: &ResolvedPointManifest,
     ) -> Result<(), StationManifestSetError> {
-        self.register_verified_manifest_inner(resolved, None)
-    }
-
-    /// Register a resolver-produced manifest together with the exact SHA-256
-    /// digest that the trusted resolver verified against its signed bytes.
-    pub fn register_verified_manifest_with_digest(
-        &mut self,
-        resolved: &ResolvedPointManifest,
-        manifest_sha256: &str,
-    ) -> Result<(), StationManifestSetError> {
-        if manifest_sha256.len() != 64
-            || !manifest_sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-        {
+        let manifest_sha256 = resolved.verified_manifest_sha256.clone();
+        if manifest_sha256.as_ref().is_some_and(|digest| {
+            digest.len() != 64
+                || !digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        }) {
             return Err(StationManifestSetError::InvalidManifestDigest);
         }
-        self.register_verified_manifest_inner(resolved, Some(manifest_sha256.to_owned()))
+        self.register_verified_manifest_inner(resolved, manifest_sha256)
     }
 
     fn register_verified_manifest_inner(
@@ -412,6 +404,7 @@ mod tests {
                 artifact_id: id.into(),
                 generation: 7,
             }),
+            verified_manifest_sha256: Some("a".repeat(64)),
             artifact_generation: 7,
             protocol: DriverProtocol::BacnetIp,
             source_id: format!("worker:{driver}"),
@@ -522,11 +515,8 @@ mod tests {
     #[test]
     fn point_context_preserves_missing_and_uncertain_values() {
         let mut set = VerifiedStationManifestSet::new(scope()).unwrap();
-        set.register_verified_manifest_with_digest(
-            &manifest("bacnet-1", "manifest-a", &["ahu.sat"]),
-            &"a".repeat(64),
-        )
-        .unwrap();
+        set.register_verified_manifest(&manifest("bacnet-1", "manifest-a", &["ahu.sat"]))
+            .unwrap();
         let identity = set.seal_deployment_identity().unwrap().clone();
 
         let missing_snapshot = snapshot("ahu.sat", None, Some(identity.clone()));
@@ -550,11 +540,8 @@ mod tests {
     #[test]
     fn point_context_rejects_runtime_identity_source_and_generation_mismatch() {
         let mut set = VerifiedStationManifestSet::new(scope()).unwrap();
-        set.register_verified_manifest_with_digest(
-            &manifest("bacnet-1", "manifest-a", &["ahu.sat"]),
-            &"a".repeat(64),
-        )
-        .unwrap();
+        set.register_verified_manifest(&manifest("bacnet-1", "manifest-a", &["ahu.sat"]))
+            .unwrap();
         let identity = set.seal_deployment_identity().unwrap().clone();
 
         let mut wrong_station = snapshot("ahu.sat", None, Some(identity.clone()));
