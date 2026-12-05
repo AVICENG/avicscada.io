@@ -380,6 +380,8 @@ pub enum AiContextError {
     ApplicationNotFound(String),
     ApplicationRevisionMismatch { expected: u64, actual: u64 },
     ContextTooLarge,
+    TargetNotFound(String),
+    TargetMismatch(String),
     Store(String),
 }
 
@@ -389,12 +391,24 @@ impl From<DurableProjectStoreError> for AiContextError {
     }
 }
 
+fn application_targets(application: &Application, target_id: &str) -> bool {
+    match &application.target {
+        ExecutionTarget::ScadaHost { host_id } => host_id == target_id,
+        ExecutionTarget::Controller { controller_id } => controller_id == target_id,
+    }
+}
+
 /// Build a bounded context from a canonical model. Read-only; no model calls.
 pub fn build_project_context(
     project: &SystemProject,
     scope: &AiRequestScope,
 ) -> Result<AiContextSnapshot, AiContextError> {
     scope.validate().map_err(|_| AiContextError::InvalidScope)?;
+    // The current canonical model has no Station ID on Application yet.
+    // Do not silently treat an unverified station scope as an unrestricted one.
+    if scope.station_id.is_some() {
+        return Err(AiContextError::InvalidScope);
+    }
     if project.id != scope.project_id {
         return Err(AiContextError::InvalidScope);
     }
@@ -417,9 +431,27 @@ pub fn build_project_context(
                     expected, actual: application.revision,
                 });
             }
+            if let Some(target_id) = scope.target_id.as_deref() {
+                if !application_targets(application, target_id) {
+                    return Err(AiContextError::TargetMismatch(target_id.to_owned()));
+                }
+            }
             vec![application]
         }
-        None => project.applications.iter().collect(),
+        None => {
+            let applications: Vec<&Application> = project.applications.iter()
+                .filter(|application| {
+                    scope.target_id.as_deref()
+                        .is_none_or(|target_id| application_targets(application, target_id))
+                })
+                .collect();
+            if let Some(target_id) = scope.target_id.as_deref() {
+                if applications.is_empty() {
+                    return Err(AiContextError::TargetNotFound(target_id.to_owned()));
+                }
+            }
+            applications
+        }
     };
 
     let mut total_blocks = 0usize;
@@ -657,6 +689,31 @@ mod tests {
             build_project_context(&project, &stale_app),
             Err(AiContextError::ApplicationRevisionMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn project_context_enforces_target_scope_and_rejects_unverifiable_station_scope() {
+        let project = sample_project();
+        let mut wrong_target = scope();
+        wrong_target.target_id = Some("other-host".into());
+        assert!(matches!(
+            build_project_context(&project, &wrong_target),
+            Err(AiContextError::TargetMismatch(_))
+        ));
+
+        let mut station_scope = scope();
+        station_scope.station_id = Some("station-1".into());
+        assert_eq!(
+            build_project_context(&project, &station_scope),
+            Err(AiContextError::InvalidScope)
+        );
+
+        let mut matching_target = scope();
+        matching_target.target_id = Some("host-1".into());
+        assert_eq!(
+            build_project_context(&project, &matching_target).unwrap().applications.len(),
+            1
+        );
     }
 
     #[test]
