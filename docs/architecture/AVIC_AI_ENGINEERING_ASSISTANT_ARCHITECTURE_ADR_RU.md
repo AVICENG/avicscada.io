@@ -100,8 +100,8 @@ AI Gateway и Model Adapter размещаются на инженерной с�
 
 ## 9. Этапы реализации
 
-1. **Foundation (сейчас):** ADR, Rust request/context/tool/change-set/approval/audit contracts; unit tests на границы и stale revisions.
-2. **Read-only integration:** контекст проекта, сеть, discovery, points, alarms, trends и документы; evidence references; provider adapter behind interface.
+1. **Foundation:** ADR и Rust request/scope/capability/evidence/change-set/approval contracts — SPECIFIED и IMPLEMENTED. Добавлен read-only Project Context Builder и загрузчик из Durable Project Store с проверкой Project/Application revisions, bounded FBD graph context и evidence для Project/Application/Block/Connection. Добавлены unit tests; exact-head Windows/Linux CI ещё должен подтвердить их выполнение.
+2. **Read-only integration (следом):** реальные источники Network Inventory, Discovery, Point Catalog, alarms/history и documents; evidence references; provider adapter behind interface. Эти источники нельзя имитировать: каждый подключается после появления авторитетного Rust domain API.
 3. **FBD copilot:** предложения типизированных graph edits, preview, compiler validation, тесты и объяснения.
 4. **Network assistant:** read-only diagnostics и затем строго ограниченные сетевые proposals с recovery plan.
 5. **Document/design assistant:** извлечение спецификаций и проверяемое создание черновиков.
@@ -119,4 +119,4 @@ AI Gateway и Model Adapter размещаются на инженерной с�
 - RBAC, audit, секреты и локальная автономность сохраняются при отказе модели.
 - Rust Compiler и доменные сервисы остаются единственным источником истины.
 
-**Текущий статус:** SPECIFIED — этот ADR и контрактная основа. IMPLEMENTED / TESTED / ACCEPTED для полноценного AI Assistant не заявляются.
+**Текущий статус:** SPECIFIED — архитектура и границы безопасности. IMPLEMENTED — provider-neutral Rust contracts и read-only context loader для сохранённого System Project/FBD. TESTED — unit tests добавлены, exact-head CI pending. NOT IMPLEMENTED — AI Gateway runtime, model adapter, UI, network/discovery/point/alarm/document context adapters, Tool Registry, preview/approval persistence и применение Change Set. ACCEPTED — NO; полноценный AI Assistant не готов.
