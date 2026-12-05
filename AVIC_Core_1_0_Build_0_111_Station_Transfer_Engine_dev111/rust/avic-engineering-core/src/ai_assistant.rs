@@ -98,6 +98,41 @@ impl AiRequest {
     }
 }
 
+
+/// Trusted, non-serializable authorization envelope created only inside the
+/// Engineering Core after the authenticated Gateway has verified identity,
+/// grants, scope and edition policy. The model-facing AiRequest is untrusted:
+/// requested_capabilities records intent, never authority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiAuthorizedRequest {
+    request: AiRequest,
+    authorized_capabilities: BTreeSet<AiCapability>,
+}
+
+impl AiAuthorizedRequest {
+    /// Internal construction boundary. A future Rust Gateway adapter must call
+    /// this only after session authentication and authoritative RBAC evaluation.
+    /// External crates and model/provider payloads cannot construct this type.
+    pub(crate) fn from_trusted_gateway(
+        request: AiRequest,
+        granted_capabilities: BTreeSet<AiCapability>,
+    ) -> Result<Self, AiContractError> {
+        request.validate()?;
+        if !granted_capabilities.is_subset(&request.requested_capabilities) {
+            return Err(AiContractError::CapabilityGrantExceedsRequest);
+        }
+        Ok(Self { request, authorized_capabilities: granted_capabilities })
+    }
+
+    pub fn request(&self) -> &AiRequest { &self.request }
+
+    pub fn scope(&self) -> &AiRequestScope { &self.request.scope }
+
+    pub fn allows(&self, capability: AiCapability) -> bool {
+        self.authorized_capabilities.contains(&capability)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AiEvidenceRef {
@@ -315,17 +350,17 @@ impl AiToolRegistry {
             .expect("every AiToolId variant must have a descriptor")
     }
     pub fn descriptors(&self) -> &'static [AiToolDescriptor] { &AI_TOOL_DESCRIPTORS }
-    pub fn authorize(&self, request: &AiRequest, invocation: &AiToolInvocation)
+    pub fn authorize(&self, request: &AiAuthorizedRequest, invocation: &AiToolInvocation)
         -> Result<&'static AiToolDescriptor, AiContractError>
     {
-        request.validate()?;
+        request.request.validate()?;
         invocation.scope.validate()?;
-        if invocation.scope != request.scope { return Err(AiContractError::ToolScopeMismatch); }
+        if invocation.scope != request.request.scope { return Err(AiContractError::ToolScopeMismatch); }
         let descriptor = self.get(invocation.tool_id);
-        if !request.requested_capabilities.contains(&descriptor.required_capability) {
+        if !request.allows(descriptor.required_capability) {
             return Err(AiContractError::CapabilityNotRequested);
         }
-        if descriptor.requires_application_scope && request.scope.application_id.is_none() {
+        if descriptor.requires_application_scope && request.request.scope.application_id.is_none() {
             return Err(AiContractError::ToolRequiresApplicationScope);
         }
         Ok(descriptor)
@@ -423,11 +458,11 @@ impl AiChangeSet {
     /// populate requested_capabilities only after principal/scope policy checks.
     pub fn validate_model_proposal(
         &self,
-        request: &AiRequest,
+        request: &AiAuthorizedRequest,
         registry: &BlockTypeRegistry,
     ) -> Result<(), AiContractError> {
-        request.validate()?;
-        if self.request_id != request.request_id || self.scope != request.scope {
+        request.request.validate()?;
+        if self.request_id != request.request.request_id || self.scope != request.request.scope {
             return Err(AiContractError::RequestBindingMismatch);
         }
         if self.state != AiChangeSetState::Proposed {
@@ -438,9 +473,7 @@ impl AiChangeSet {
         }
         self.validate_with_registry(registry)?;
         for operation in &self.operations {
-            if !request
-                .requested_capabilities
-                .contains(&operation.required_capability())
+            if !request.allows(operation.required_capability())
             {
                 return Err(AiContractError::CapabilityNotRequested);
             }
@@ -736,6 +769,7 @@ pub enum AiContractError {
     ToolScopeMismatch,
     ToolRequiresApplicationScope,
     InvalidApproval,
+    CapabilityGrantExceedsRequest,
 }
 
 #[cfg(test)]
@@ -911,6 +945,14 @@ mod tests {
         }
     }
 
+    fn authorized_request_with_capabilities(capabilities: &[AiCapability]) -> AiAuthorizedRequest {
+        let request = request_with_capabilities(capabilities);
+        AiAuthorizedRequest::from_trusted_gateway(
+            request,
+            capabilities.iter().copied().collect(),
+        ).expect("trusted test authorization")
+    }
+
     fn proposed_change_set(operation: AiProposedOperation) -> AiChangeSet {
         AiChangeSet {
             schema_version: AI_ASSISTANT_SCHEMA_VERSION,
@@ -930,7 +972,7 @@ mod tests {
     fn ai_tool_registry_is_closed_and_enforces_capability_and_scope() {
         let registry = AiToolRegistry::standard();
         assert_eq!(registry.descriptors().len(), 10);
-        let request = request_with_capabilities(&[AiCapability::ReadPointCatalog]);
+        let request = authorized_request_with_capabilities(&[AiCapability::ReadPointCatalog]);
         let read = AiToolInvocation { tool_id: AiToolId::ReadPointCatalog, scope: scope() };
         assert_eq!(registry.authorize(&request, &read).unwrap().execution_class, AiToolExecutionClass::ReadOnly);
         let escalation = AiToolInvocation { tool_id: AiToolId::ProposeNetworkConfiguration, scope: scope() };
@@ -943,17 +985,19 @@ mod tests {
     #[test]
     fn ai_tool_registry_requires_application_scope_for_fbd_proposals() {
         let registry = AiToolRegistry::standard();
-        let mut request = request_with_capabilities(&[AiCapability::ProposeFbdGraphChange]);
-        request.scope.application_id = None;
-        request.scope.expected_application_revision = None;
-        let invocation = AiToolInvocation { tool_id: AiToolId::ProposeFbdGraphChange, scope: request.scope.clone() };
+        let mut request = authorized_request_with_capabilities(&[AiCapability::ProposeFbdGraphChange]);
+        let mut raw = request.request.clone();
+        raw.scope.application_id = None;
+        raw.scope.expected_application_revision = None;
+        let request = AiAuthorizedRequest::from_trusted_gateway(raw, [AiCapability::ProposeFbdGraphChange].into_iter().collect()).unwrap();
+        let invocation = AiToolInvocation { tool_id: AiToolId::ProposeFbdGraphChange, scope: request.scope().clone() };
         assert_eq!(registry.authorize(&request, &invocation).err(), Some(AiContractError::ToolRequiresApplicationScope));
     }
 
     #[test]
     fn model_proposal_must_stay_inside_authenticated_request_envelope() {
         let registry = crate::standard_logic_block_registry().expect("registry");
-        let request = request_with_capabilities(&[AiCapability::ProposeNetworkConfiguration]);
+        let request = authorized_request_with_capabilities(&[AiCapability::ProposeNetworkConfiguration]);
         let change_set = proposed_change_set(AiProposedOperation::NetworkConfiguration {
             interface_id: "eth0".into(),
             expected_interface_revision: 2,
@@ -963,7 +1007,7 @@ mod tests {
         });
         assert_eq!(change_set.validate_model_proposal(&request, &registry), Ok(()));
 
-        let read_only_request = request_with_capabilities(&[AiCapability::ReadNetworkInventory]);
+        let read_only_request = authorized_request_with_capabilities(&[AiCapability::ReadNetworkInventory]);
         assert_eq!(
             change_set.validate_model_proposal(&read_only_request, &registry),
             Err(AiContractError::CapabilityNotRequested)
@@ -973,7 +1017,7 @@ mod tests {
     #[test]
     fn model_cannot_claim_approval_application_or_integrity_hash() {
         let registry = crate::standard_logic_block_registry().expect("registry");
-        let request = request_with_capabilities(&[AiCapability::ProposeDocumentDraft]);
+        let request = authorized_request_with_capabilities(&[AiCapability::ProposeDocumentDraft]);
         let operation = AiProposedOperation::DocumentDraft {
             document_id: "doc-1".into(),
             draft_text: "Draft".into(),
