@@ -454,7 +454,7 @@ mod tests {
     use super::*;
     use crate::{
         standard_logic_block_registry, BlockTypeDescriptor, GraphBlock, GraphConnection,
-        InputCardinality, PortDescriptor, ScalarType, Unit,
+        PortDescriptor, ScalarType, Unit,
     };
 
     fn fixture_template() -> (BlockTypeRegistry, FbdTemplate) {
