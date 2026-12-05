@@ -76,6 +76,16 @@ REQUESTED → PROPOSED → PREVIEWED → VALIDATED → APPROVED → APPLIED.
 
 Контекст включает качество и свежесть online данных, источник, timestamp, station, Artifact ID/Generation и revision. Отсутствующие/устаревшие данные не подменяются предположениями.
 
+### Масштабирование Point Context
+
+- Количество Point в System Project/Station не ограничивается размером AI-запроса или batch API; допустимый объём определяется ресурсами, политикой хранения и производительностью конкретной установки, а не фиксированным лимитом 256.
+- `StationRuntimeControlClient::point_snapshots` — bounded owner-queue API для явно выбранных Point ID: один пакет содержит не более 256 точек. Это ограничение одного вызова, а не проекта, станции, оборудования или ИТП.
+- Большие выборки AI Context Builder обязан читать последовательными страницами/пакетами, с лимитами общего объёма, времени и частоты. Никаких неограниченных dump-запросов из Runtime.
+- Каждый пакет возвращает авторитетные Station ID, Generation и Runtime state вместе со значениями. Сборка многопакетного контекста обязана проверять идентичность станции и Generation между пакетами; при смене Generation контекст считается несогласованным и пересобирается.
+- Для значений сохраняются Quality, source, sequence и timestamps. Нельзя выдавать отсутствующее значение за ноль, Good quality или актуальное значение; freshness вычисляется только по явной политике и доступным timestamp.
+- Чтение контекста не должно блокировать FBD Scheduler, циклы опроса и Command Engine. Для крупных систем приоритет у bounded work, back-pressure и отмены, а не у максимального размера одного пакета.
+- Отбор выполняется по задаче и инженерной структуре (System/Equipment/Point, связи FBD, теги и пользовательский выбор). Модель получает релевантную выборку, а не все точки объекта по умолчанию.
+
 Секреты, private keys, passwords, session tokens и credential payloads никогда не включаются в контекст модели, audit prompt или Change Set.
 
 ## 7. Доменные API и ответственность
@@ -100,7 +110,7 @@ AI Gateway и Model Adapter размещаются на инженерной с�
 
 ## 9. Этапы реализации
 
-1. **Foundation:** ADR и Rust request/scope/capability/evidence/change-set/approval contracts — SPECIFIED и IMPLEMENTED. Добавлен read-only Project Context Builder и загрузчик из Durable Project Store с проверкой Project/Application revisions, bounded FBD graph context и evidence для Project/Application/Block/Connection. Добавлены unit tests; exact-head Windows/Linux CI ещё должен подтвердить их выполнение.
+1. **Foundation:** ADR и Rust request/scope/capability/evidence/change-set/approval contracts — SPECIFIED и IMPLEMENTED. Добавлен read-only Project Context Builder и загрузчик из Durable Project Store с проверкой Project/Application revisions, bounded FBD graph context и evidence для Project/Application/Block/Connection. В Station Runtime добавлен bounded пакетный Point Snapshot API (до 256 явно выбранных точек за вызов) с owner-queue исполнением и согласованными Station ID/Generation/Runtime state; Windows/Linux Rust Supervisor CI прошёл на коммите `9d0928470033a238d1d30dc440391b5fec129954`. Многопакетная сборка AI Point Context Builder и авторитетный Point Catalog adapter ещё не реализованы.
 2. **Read-only integration (следом):** реальные источники Network Inventory, Discovery, Point Catalog, alarms/history и documents; evidence references; provider adapter behind interface. Эти источники нельзя имитировать: каждый подключается после появления авторитетного Rust domain API.
 3. **FBD copilot:** предложения типизированных graph edits, preview, compiler validation, тесты и объяснения.
 4. **Network assistant:** read-only diagnostics и затем строго ограниченные сетевые proposals с recovery plan.
