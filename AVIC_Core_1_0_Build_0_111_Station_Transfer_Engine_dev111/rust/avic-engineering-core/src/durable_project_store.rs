@@ -216,8 +216,11 @@ impl DurableProjectStore {
                 || envelope.record.revision != revision {
                 return Err(DurableProjectStoreError::CorruptStore(name));
             }
-            decode_project_document(&envelope.document, registry)
+            let snapshot = decode_project_document(&envelope.document, registry)
                 .map_err(DurableProjectStoreError::InvalidProject)?;
+            if snapshot.id != project_id || snapshot.revision != revision {
+                return Err(DurableProjectStoreError::CorruptStore(name));
+            }
             records.push(envelope.record);
         }
         records.sort_by_key(|record| record.revision);
@@ -247,6 +250,9 @@ impl DurableProjectStore {
         }
         let mut restored = decode_project_document(&envelope.document, registry)
             .map_err(DurableProjectStoreError::InvalidProject)?;
+        if restored.id != project_id || restored.revision != target_revision {
+            return Err(DurableProjectStoreError::CorruptStore("revision document identity mismatch".into()));
+        }
         let next = current.revision.checked_add(1)
             .ok_or(DurableProjectStoreError::RevisionExhausted)?;
         restored.revision = next;
@@ -294,7 +300,12 @@ impl DurableProjectStore {
 }
 
 fn read_envelope(path: &Path) -> Result<RevisionEnvelope, DurableProjectStoreError> {
-    let mut bytes = Vec::new();
+    let metadata = fs::metadata(path).map_err(io_error)?;
+    let max_envelope_bytes = (MAX_PROJECT_DOCUMENT_BYTES as u64) * 8 + 1_048_576;
+    if metadata.len() > max_envelope_bytes {
+        return Err(DurableProjectStoreError::CorruptStore("revision envelope exceeds size limit".into()));
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
     File::open(path).map_err(io_error)?.read_to_end(&mut bytes).map_err(io_error)?;
     serde_json::from_slice(&bytes)
         .map_err(|error| DurableProjectStoreError::CorruptStore(error.to_string()))
@@ -346,7 +357,6 @@ fn replace_file(source: &Path, target: &Path) -> Result<(), DurableProjectStoreE
 #[cfg(windows)]
 fn replace_file(source: &Path, target: &Path) -> Result<(), DurableProjectStoreError> {
     use std::os::windows::ffi::OsStrExt;
-    use std::ptr;
     const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
     const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
     #[link(name = "kernel32")]
@@ -434,4 +444,39 @@ mod tests {
         assert!(matches!(stale, Err(DurableProjectStoreError::Conflict(ProjectModelError::StaleProjectRevision { .. }))));
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn concurrent_handles_allow_only_one_writer_for_a_revision() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+        let (registry, project, root) = fixture();
+        let first = DurableProjectStore::open(&root).unwrap();
+        let second = DurableProjectStore::open(&root).unwrap();
+        first.create(project.clone(), "engineer-a", &registry).unwrap();
+        let mut candidate_a = project.clone();
+        candidate_a.revision = 2;
+        candidate_a.applications[0].revision = 2;
+        candidate_a.applications[0].name = "Writer A".into();
+        let mut candidate_b = candidate_a.clone();
+        candidate_b.applications[0].name = "Writer B".into();
+        let barrier = Arc::new(Barrier::new(2));
+        let spawn = |store: DurableProjectStore, candidate: SystemProject, actor: &'static str, barrier: Arc<Barrier>| {
+            let registry = registry.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                store.save(candidate, &ProjectWritePrecondition {
+                    project_id: "site-a".into(), expected_project_revision: 1, application: None,
+                }, actor, &registry)
+            })
+        };
+        let a = spawn(first, candidate_a, "engineer-a", barrier.clone());
+        let b = spawn(second, candidate_b, "engineer-b", barrier);
+        let outcomes = [a.join().unwrap(), b.join().unwrap()];
+        assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(outcomes.iter().filter(|result| matches!(result, Err(DurableProjectStoreError::Conflict(_)))).count(), 1);
+        let reopened = DurableProjectStore::open(&root).unwrap();
+        assert_eq!(reopened.load("site-a", &registry).unwrap().revision, 2);
+        assert_eq!(reopened.history("site-a", &registry).unwrap().len(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
 }
