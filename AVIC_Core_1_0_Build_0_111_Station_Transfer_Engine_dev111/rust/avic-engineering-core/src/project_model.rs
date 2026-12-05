@@ -4,9 +4,7 @@
 //! encoding, UI APIs and Runtime activation are separate integration stages.
 //! A template instance deliberately contains no physical point bindings.
 
-use crate::{
-    BlockTypeRegistry, FbdGraph, GraphValidationError, PortDirection, PortType,
-};
+use crate::{BlockTypeRegistry, FbdGraph, GraphValidationError, PortDirection, PortType};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const PROJECT_MODEL_SCHEMA_VERSION: u16 = 1;
@@ -193,9 +191,7 @@ pub fn validate_system_project(
                     ));
                 }
                 if !scada_targets.insert(host_id.as_str()) {
-                    return Err(ProjectModelError::DuplicateScadaHostTarget(
-                        host_id.clone(),
-                    ));
+                    return Err(ProjectModelError::DuplicateScadaHostTarget(host_id.clone()));
                 }
             }
             (ApplicationKind::Controller, ExecutionTarget::Controller { controller_id }) => {
@@ -266,10 +262,7 @@ pub struct TemplateInstance {
     pub external_ports: Vec<TemplateExternalPort>,
 }
 
-fn mapped_id(
-    map: &BTreeMap<String, String>,
-    old_id: &str,
-) -> Result<String, ProjectModelError> {
+fn mapped_id(map: &BTreeMap<String, String>, old_id: &str) -> Result<String, ProjectModelError> {
     let new_id = map
         .get(old_id)
         .ok_or_else(|| ProjectModelError::MissingRemap(old_id.to_owned()))?;
@@ -305,10 +298,7 @@ fn validate_remap_domain(
 }
 
 impl FbdTemplate {
-    pub fn validate(
-        &self,
-        registry: &BlockTypeRegistry,
-    ) -> Result<(), ProjectModelError> {
+    pub fn validate(&self, registry: &BlockTypeRegistry) -> Result<(), ProjectModelError> {
         if !valid_model_id(&self.id) {
             return Err(ProjectModelError::InvalidTemplateId);
         }
@@ -341,11 +331,9 @@ impl FbdTemplate {
                     external.id.clone(),
                 ));
             }
-            let block = blocks
-                .get(external.block_id.as_str())
-                .ok_or_else(|| {
-                    ProjectModelError::TemplatePortBlockMissing(external.block_id.clone())
-                })?;
+            let block = blocks.get(external.block_id.as_str()).ok_or_else(|| {
+                ProjectModelError::TemplatePortBlockMissing(external.block_id.clone())
+            })?;
             let descriptor = registry
                 .get(&block.type_id, block.type_version)
                 .expect("graph validation resolved block type");
@@ -416,15 +404,9 @@ impl FbdTemplate {
                 .map(|connection| {
                     Ok(crate::GraphConnection {
                         id: mapped_id(&remap.connection_ids, &connection.id)?,
-                        source_block_id: mapped_id(
-                            &remap.block_ids,
-                            &connection.source_block_id,
-                        )?,
+                        source_block_id: mapped_id(&remap.block_ids, &connection.source_block_id)?,
                         source_port_id: connection.source_port_id.clone(),
-                        target_block_id: mapped_id(
-                            &remap.block_ids,
-                            &connection.target_block_id,
-                        )?,
+                        target_block_id: mapped_id(&remap.block_ids, &connection.target_block_id)?,
                         target_port_id: connection.target_port_id.clone(),
                     })
                 })
@@ -641,10 +623,14 @@ mod tests {
                 pages: template.pages,
             }],
         };
-        project.applications[0].pages[1].block_ids.push("source".into());
+        project.applications[0].pages[1]
+            .block_ids
+            .push("source".into());
         assert_eq!(
             validate_system_project(&project, &registry),
-            Err(ProjectModelError::BlockAssignedToMultiplePages("source".into()))
+            Err(ProjectModelError::BlockAssignedToMultiplePages(
+                "source".into()
+            ))
         );
     }
 
@@ -655,7 +641,12 @@ mod tests {
         assert_eq!(instance.source_template_id, "template-ahu");
         assert_eq!(instance.source_template_revision, 3);
         assert_eq!(
-            instance.graph.blocks.iter().map(|block| block.id.as_str()).collect::<Vec<_>>(),
+            instance
+                .graph
+                .blocks
+                .iter()
+                .map(|block| block.id.as_str())
+                .collect::<Vec<_>>(),
             vec!["new-source", "new-not"]
         );
         assert_eq!(instance.graph.connections[0].id, "new-source-not");
@@ -679,7 +670,9 @@ mod tests {
         );
 
         let mut duplicate = remap();
-        duplicate.block_ids.insert("not".into(), "new-source".into());
+        duplicate
+            .block_ids
+            .insert("not".into(), "new-source".into());
         assert_eq!(
             template.instantiate(&registry, &duplicate),
             Err(ProjectModelError::DuplicateRemappedId("new-source".into()))
@@ -693,7 +686,10 @@ mod tests {
         // The instance exposes only typed logical ports. Point/device binding
         // data is not part of the template-copy API and must be supplied later.
         assert_eq!(instance.external_ports.len(), 1);
-        assert_eq!(instance.external_ports[0].value_type.scalar, ScalarType::Bool);
+        assert_eq!(
+            instance.external_ports[0].value_type.scalar,
+            ScalarType::Bool
+        );
     }
 
     #[test]
