@@ -2745,6 +2745,8 @@ pub(crate) mod provisioning_fault_injection_tests {
         pub(crate) invalid_bindings: bool,
         pub(crate) wrong_protocol: bool,
         pub(crate) stale_artifact_generation: bool,
+        pub(crate) wrong_station_identity: bool,
+        pub(crate) wrong_artifact_identity: bool,
     }
     pub(crate) struct Resolver(pub(crate) Arc<Mutex<Calls>>);
     impl TrustedManifestResolver for Resolver {
@@ -2761,6 +2763,8 @@ pub(crate) mod provisioning_fault_injection_tests {
             let calls = self.0.lock().unwrap();
             let invalid = calls.invalid_bindings;
             let stale_generation = calls.stale_artifact_generation;
+            let wrong_station_identity = calls.wrong_station_identity;
+            let wrong_artifact_identity = calls.wrong_artifact_identity;
             let protocol = if calls.wrong_protocol {
                 DriverProtocol::BacnetIp
             } else {
@@ -2771,9 +2775,17 @@ pub(crate) mod provisioning_fault_injection_tests {
                 identity: Some(VerifiedStationArtifactIdentity {
                     installation_id: "install-fi".into(),
                     project_id: "project-fi".into(),
-                    station_id: "station-fi".into(),
-                    driver_instance_id: "driver-fi".into(),
-                    artifact_id: MANIFEST.into(),
+                    station_id: if wrong_station_identity {
+                        "station-other".into()
+                    } else {
+                        STATION.into()
+                    },
+                    driver_instance_id: INSTANCE.into(),
+                    artifact_id: if wrong_artifact_identity {
+                        "manifest-other".into()
+                    } else {
+                        MANIFEST.into()
+                    },
                     generation: if stale_generation { 11 } else { 12 },
                 }),
                 artifact_generation: if stale_generation { 11 } else { 12 },
@@ -3380,6 +3392,42 @@ pub(crate) mod provisioning_fault_injection_tests {
         drop(calls);
         drop(ledger);
         crate::host_generation_ledger::remove_test_ledger(&path);
+    }
+
+    #[test]
+    fn manifest_station_and_artifact_identity_must_match_before_side_effects() {
+        for (label, flags) in [
+            (
+                "station-identity-mismatch",
+                Calls {
+                    wrong_station_identity: true,
+                    ..Calls::default()
+                },
+            ),
+            (
+                "artifact-identity-mismatch",
+                Calls {
+                    wrong_artifact_identity: true,
+                    ..Calls::default()
+                },
+            ),
+        ] {
+            let (mut table, mut ledger, path) = fixture(label);
+            let calls = Arc::new(Mutex::new(flags));
+            let dependencies = deps(calls.clone());
+            assert_eq!(
+                provision(&mut table, &mut ledger, &dependencies),
+                Err("driver_instance_manifest_identity_mismatch")
+            );
+            let calls = calls.lock().unwrap();
+            assert_eq!(calls.register, 0);
+            assert_eq!(calls.create, 0);
+            assert_eq!(calls.commit, 0);
+            assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
+            drop(calls);
+            drop(ledger);
+            crate::host_generation_ledger::remove_test_ledger(&path);
+        }
     }
 
     #[test]
