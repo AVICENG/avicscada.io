@@ -1416,11 +1416,7 @@ pub fn parse_and_validate_station_manifest_v1(
             let mut seen_fbd_blocks = BTreeSet::new();
             let mut parsed = Vec::with_capacity(items.len());
             for item in items {
-                let binding = object_with_exact_keys(
-                    item,
-                    &["point_id", "block_id"],
-                    &[],
-                )?;
+                let binding = object_with_exact_keys(item, &["point_id", "block_id"], &[])?;
                 let point_id = required_string(binding, "point_id")?;
                 let block_id = required_string(binding, "block_id")?;
                 if !seen_point_ids.contains(point_id) {
@@ -1553,9 +1549,7 @@ mod tests {
                 12,
             )
             .unwrap_err(),
-            ArtifactResolveError::InvalidPointBindings(
-                "fbd_binding_point_not_in_worker_manifest"
-            )
+            ArtifactResolveError::InvalidPointBindings("fbd_binding_point_not_in_worker_manifest")
         );
     }
 
