@@ -829,7 +829,7 @@ mod tests {
                     wire("w1", "a", "OUT", "divide", "A"),
                     wire("w2", "b", "OUT", "divide", "B"),
                     wire("w3", "a", "OUT", "multiply", "A"),
-                    wire("w4", "b", "OUT", "multiply", "B"),
+                    wire("w4", "a", "OUT", "multiply", "B"),
                 ],
             },
             10,

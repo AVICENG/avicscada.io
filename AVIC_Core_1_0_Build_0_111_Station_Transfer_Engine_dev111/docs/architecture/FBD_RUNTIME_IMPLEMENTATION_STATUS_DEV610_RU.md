@@ -30,6 +30,8 @@ PR: #150 (Draft)
 - FBD Execution Engine находится в System Runtime, а не в Python и не в Engineering Core.
 - Runtime повторно строит graph из IR, компилирует его и сравнивает с canonical IR перед принятием.
 - Исполняются Boolean AND, OR, NOT и DELAY.
+- Typed signal envelope на уровне FBD Runtime различает Bool и F64; сохраняет quality, source timestamp, source sequence, Station Generation и Artifact ID.
+- Исполняются F64 ADD/SUBTRACT/MULTIPLY/DIVIDE и GREATER_THAN/LESS_THAN. Результаты F64 публикуются в canonical Station Points как JSON numbers.
 - DELAY публикует значение предыдущего завершённого scan; новое состояние коммитится после полного scan.
 - Внешний Boolean Input принимается только для объявленного input block.
 - Вход fenced по Station Generation, Artifact ID и монотонной sequence.
@@ -49,6 +51,8 @@ PR: #150 (Draft)
 - propagation of UNCERTAIN;
 - отказа выдавать Boolean value при COMM_LOST;
 - превышения block budget и faulted state;
+- F64 arithmetic/comparison, propagation of source timestamp/quality/generation/artifact;
+- rejection of NaN/Infinity/type mismatch, divide-by-zero and overflow handling;
 - canonical IR admission;
 - scheduler missed-period coalescing и запрета нулевого/чрезмерного периода;
 - Station Runtime Point publication;
@@ -59,7 +63,8 @@ PR: #150 (Draft)
 ## 4. Что ещё НЕ реализовано
 
 - Полный typed signal envelope с source/provenance chain, type/unit metadata и runtime timestamps по всему графу.
-- Numeric execution (I8–U64, F32/F64), overflow/NaN/Inf policy, точная арифметика и conversion blocks.
+- Numeric execution для I8–U64 и F32, unit-aware arithmetic/conversion blocks и полная точность/округление для финансовых или метрологических типов.
+- Для текущих F64 blocks: NaN/Infinity на входе отклоняются; divide-by-zero и non-finite arithmetic results дают BAD без числового значения.
 - Compare, math, selector, timer, latch, edge, PID, HVAC и прочие standard blocks.
 - Параметры блоков и сериализуемая canonical model страниц/блоков/связей.
 - Полная task model: execution domains, priority, phase, per-task deadlines, watchdog и независимые fault domains.
@@ -91,10 +96,11 @@ FBD Runtime нельзя объявлять production-ready, пока не вы
 | Type system / Graph Validator | IMPLEMENTED FOUNDATION |
 | Deterministic IR compiler | IMPLEMENTED FOUNDATION |
 | Boolean execution | IMPLEMENTED FOUNDATION |
+| F64 arithmetic / comparison | IMPLEMENTED FOUNDATION |
 | DELAY state boundary | IMPLEMENTED FOUNDATION |
 | Scan scheduler | IMPLEMENTED FOUNDATION |
 | Station Point output binding | IMPLEMENTED FOUNDATION |
-| Windows/Linux test execution | PENDING CI CONFIRMATION |
+| Windows/Linux test execution | PENDING exact-HEAD CI confirmation for DEV604 |
 | Artifact activation integration | NOT IMPLEMENTED |
 | Authenticated Worker input integration | NOT IMPLEMENTED |
 | Full block library / numeric semantics | NOT IMPLEMENTED |
