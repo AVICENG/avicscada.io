@@ -2,6 +2,7 @@
 use crate::session_auth::SessionContext;
 use crate::station_control_handshake::{StationControlSecretStore, StoredStationControlCredential};
 use serde::Deserialize;
+use std::ffi::c_void;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::os::windows::ffi::OsStrExt;
