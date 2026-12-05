@@ -247,9 +247,9 @@ mod tests {
     fn consumer_input_cannot_have_two_producers() {
         let first = contract("ahu-scada", "graphics.supply_temp");
         let mut second = contract("scada-ahu", "graphics.supply_temp");
-        second.producer_application_id = "scada-app".into();
-        second.consumer_application_id = "controller-app".into();
-        second.signals[0].producer_signal_id = "scada.override".into();
+        // A different producer signal in the same producer application
+        // must not be allowed to drive the already-owned consumer input.
+        second.signals[0].producer_signal_id = "ahu.backup_supply_temp".into();
         assert_eq!(
             validate_interface_contracts(&project(), &[first, second]),
             Err(InterfaceContractError::DuplicateConsumerEndpoint(
