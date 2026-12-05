@@ -2208,4 +2208,42 @@ mod tests {
         );
         service.shutdown().unwrap();
     }
+
+    #[test]
+    fn point_snapshot_page_reads_more_than_one_batch_without_station_limit() {
+        let runtime = StationRuntime::new("station-page-test", 11).unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let client = service.client();
+        let point_ids: Vec<String> = (0..(MAX_POINT_SNAPSHOT_BATCH + 1))
+            .map(|index| format!("page.point.{index}"))
+            .collect();
+
+        let page = client
+            .point_snapshot_page(point_ids.clone(), Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(page.station_id, "station-page-test");
+        assert_eq!(page.generation, 11);
+        assert_eq!(page.runtime_state, StationRuntimeState::Prepared);
+        assert_eq!(page.points.len(), MAX_POINT_SNAPSHOT_BATCH + 1);
+        assert_eq!(
+            page.points
+                .iter()
+                .map(|entry| entry.point_id.as_str())
+                .collect::<Vec<_>>(),
+            point_ids.iter().map(String::as_str).collect::<Vec<_>>()
+        );
+        assert!(page.points.iter().all(|entry| entry.value.is_none()));
+
+        let mut duplicate_ids = vec!["duplicate.point".to_owned(); 2];
+        assert_eq!(
+            client.point_snapshot_page(
+                std::mem::take(&mut duplicate_ids),
+                Duration::from_secs(2)
+            ),
+            Err(StationDataPlaneError::InvalidRequest)
+        );
+        service.shutdown().unwrap();
+    }
+
 }
