@@ -109,7 +109,7 @@ impl StationRuntimeTransportConnector for WindowsStationRuntimeTransportConnecto
                 ptr::null_mut(),
                 OPEN_EXISTING,
                 FILE_FLAG_OVERLAPPED,
-                0,
+                ptr::null_mut(),
             )
         };
         if raw == INVALID_HANDLE_VALUE {
