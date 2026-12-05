@@ -31,8 +31,23 @@ pub struct FbdInputBinding {
     pub block_id: String,
 }
 
+/// Identity extracted from a digest- and signature-verified Station Manifest.
+/// The artifact ID is populated only by the filesystem resolver that selected
+/// the immutable artifact directory; parsing unverified bytes cannot mint it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedStationArtifactIdentity {
+    pub installation_id: String,
+    pub project_id: String,
+    pub station_id: String,
+    pub driver_instance_id: String,
+    pub artifact_id: String,
+    pub generation: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct ResolvedPointManifest {
+    /// Present only when produced by a TrustedManifestResolver after signature verification.
+    pub identity: Option<VerifiedStationArtifactIdentity>,
     /// Immutable Station Artifact generation, distinct from process/runtime generation.
     pub artifact_generation: u64,
     pub protocol: DriverProtocol,
@@ -541,6 +556,22 @@ pub fn provision_driver_instance_transaction(
         || resolved.point_ids.len() > 4_096
     {
         return Err("driver_instance_manifest_rejected");
+    }
+
+    // Do not let a resolver return valid point bindings attached to a different
+    // Station, Project, Worker or immutable Artifact directory.
+    let identity = resolved
+        .identity
+        .as_ref()
+        .ok_or("driver_instance_manifest_identity_missing")?;
+    if identity.installation_id != scope.installation_id
+        || identity.project_id != scope.project_id
+        || identity.station_id != scope.station_id
+        || identity.driver_instance_id != scope.driver_instance_id
+        || identity.artifact_id != manifest_id
+        || identity.generation != resolved.artifact_generation
+    {
+        return Err("driver_instance_manifest_identity_mismatch");
     }
 
     // The signed Station Artifact must target the exact generation prepared
@@ -2737,6 +2768,14 @@ pub(crate) mod provisioning_fault_injection_tests {
             };
             drop(calls);
             Ok(ResolvedPointManifest {
+                identity: Some(VerifiedStationArtifactIdentity {
+                    installation_id: "install-fi".into(),
+                    project_id: "project-fi".into(),
+                    station_id: "station-fi".into(),
+                    driver_instance_id: "driver-fi".into(),
+                    artifact_id: MANIFEST.into(),
+                    generation: if stale_generation { 11 } else { 12 },
+                }),
                 artifact_generation: if stale_generation { 11 } else { 12 },
                 protocol,
                 source_id: "source-fi".into(),
