@@ -59,6 +59,12 @@ impl StationRuntimeNode {
             + Send
             + 'static,
     {
+        if runtime.deployment_identity().is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station Runtime requires a sealed deployment identity before endpoint activation",
+            ));
+        }
         let service = StationRuntimeControlService::start(runtime, clock)?;
         let client = service.client();
         let replay_guard = Arc::new(Mutex::new(SessionReplayGuard::new(4096).map_err(|_| {
@@ -131,6 +137,22 @@ mod linux_tests {
     };
     use crate::station_control_uds::{StationControlUdsConfig, StationUdsPeerPolicy};
     use std::sync::Arc;
+    fn test_runtime() -> StationRuntime {
+        let points = vec!["test.point".to_owned()];
+        let identity = crate::station_deployment_identity::StationDeploymentIdentity::from_verified_manifest_set(
+            "install-test",
+            "project-test",
+            "station-node-test",
+            1,
+            [("driver-test", "manifest-test", &"a".repeat(64), points.as_slice())],
+            1,
+            1,
+        );
+        let mut runtime = StationRuntime::new_with_deployment_identity(identity).unwrap();
+        runtime.start().unwrap();
+        runtime
+    }
+
     struct RejectAllCredentials;
     impl StationControlCredentialProvider for RejectAllCredentials {
         fn resolve(
@@ -173,8 +195,7 @@ mod linux_tests {
             connection_workers: 1,
             request_timeout: std::time::Duration::from_secs(2),
         };
-        let mut runtime = StationRuntime::new("station-node-test", 1).unwrap();
-        runtime.start().unwrap();
+        let runtime = test_runtime();
         let node =
             StationRuntimeNode::start_uds(runtime, StationMonotonicClock::new(), config).unwrap();
         node.shutdown().unwrap();
@@ -193,6 +214,22 @@ mod windows_tests {
     use crate::station_control_named_pipe::{
         StationControlNamedPipeConfig, StationNamedPipePeerPolicy,
     };
+
+    fn test_runtime() -> StationRuntime {
+        let points = vec!["test.point".to_owned()];
+        let identity = crate::station_deployment_identity::StationDeploymentIdentity::from_verified_manifest_set(
+            "install-test",
+            "project-test",
+            "station-node-test",
+            1,
+            [("driver-test", "manifest-test", &"a".repeat(64), points.as_slice())],
+            1,
+            1,
+        );
+        let mut runtime = StationRuntime::new_with_deployment_identity(identity).unwrap();
+        runtime.start().unwrap();
+        runtime
+    }
 
     struct RejectAllCredentials;
     impl StationControlCredentialProvider for RejectAllCredentials {
@@ -225,8 +262,7 @@ mod windows_tests {
             connection_workers: 1,
             request_timeout: std::time::Duration::from_secs(2),
         };
-        let mut runtime = StationRuntime::new("station-node-test", 1).unwrap();
-        runtime.start().unwrap();
+        let runtime = test_runtime();
         let node =
             StationRuntimeNode::start_named_pipe(runtime, StationMonotonicClock::new(), config)
                 .unwrap();
