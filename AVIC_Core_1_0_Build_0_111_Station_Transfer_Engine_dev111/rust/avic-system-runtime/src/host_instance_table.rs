@@ -1110,6 +1110,62 @@ mod tests {
     }
 
     #[test]
+    fn host_table_builds_sealed_station_manifest_set_from_verified_provisioning() {
+        let mut table = HostInstanceTable::new();
+        let descriptor = descriptor(7, "127.0.0.1");
+        table
+            .insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap())
+            .unwrap();
+        let worker_id = "worker-7";
+        let session_id = "host-instance-table-sealed-set";
+        let point_bindings = serde_json::json!([{
+            "unit_id": 1,
+            "function": 3,
+            "address": 100,
+            "point_id": "ahu.supply_temp"
+        }]);
+        table
+            .attach_manifest_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                ProvisionedManifestState {
+                    manifest_id: "station-artifact-7".into(),
+                    manifest_sha256: "c".repeat(64),
+                    source_id: "source-a".into(),
+                    point_bindings: point_bindings.clone(),
+                    point_ids: vec!["ahu.supply_temp".into()],
+                    fbd_input_bindings: Vec::new(),
+                    serial_config: None,
+                },
+            )
+            .unwrap();
+        table
+            .attach_data_plane_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                test_data_plane_descriptor(worker_id, 7, 1, session_id),
+                point_bindings,
+            )
+            .unwrap();
+
+        let set = table
+            .sealed_station_manifest_set("install-a", "project-a", "station-a")
+            .unwrap();
+        let identity = set.deployment_identity().unwrap();
+        assert_eq!(identity.generation(), 7);
+        assert_eq!(identity.manifest_count(), 1);
+        assert_eq!(identity.point_count(), 1);
+        assert_eq!(
+            set.point_source("ahu.supply_temp").unwrap().source_id,
+            "source-a"
+        );
+    }
+
+    #[test]
     fn exact_replay_is_idempotent_but_changed_same_generation_conflicts() {
         let mut table = HostInstanceTable::new();
         let first = descriptor(7, "127.0.0.1");
