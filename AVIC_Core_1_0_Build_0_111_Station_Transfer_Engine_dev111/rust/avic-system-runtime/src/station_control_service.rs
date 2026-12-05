@@ -685,7 +685,10 @@ impl StationRuntimeControlClient {
         point_ids: Vec<String>,
         timeout: Duration,
     ) -> Result<StationPointSnapshotBatch, StationDataPlaneError> {
-        if point_ids.is_empty() || point_ids.len() > MAX_POINT_SNAPSHOT_PAGE || timeout.is_zero() {
+        if point_ids.is_empty()
+            || point_ids.len() > MAX_POINT_SNAPSHOT_PAGE
+            || timeout.is_zero()
+        {
             return Err(StationDataPlaneError::InvalidRequest);
         }
 
@@ -2241,6 +2244,14 @@ mod tests {
                 std::mem::take(&mut duplicate_ids),
                 Duration::from_secs(2)
             ),
+            Err(StationDataPlaneError::InvalidRequest)
+        );
+
+        let oversized_page: Vec<String> = (0..=MAX_POINT_SNAPSHOT_PAGE)
+            .map(|index| format!("oversized.point.{index}"))
+            .collect();
+        assert_eq!(
+            client.point_snapshot_page(oversized_page, Duration::from_secs(2)),
             Err(StationDataPlaneError::InvalidRequest)
         );
         service.shutdown().unwrap();
