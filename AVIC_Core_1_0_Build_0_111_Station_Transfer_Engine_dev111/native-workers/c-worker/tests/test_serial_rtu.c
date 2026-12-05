@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #define _XOPEN_SOURCE 600
 #include "serial_rtu.h"
 
@@ -91,7 +92,7 @@ int main(void)
     char *slave_name = ptsname(master);
     assert(slave_name != NULL);
 
-    int slave = open(slave_name, O_RDWR | O_NOCTTY);
+    int slave = openat(AT_FDCWD, slave_name, O_RDWR | O_NOCTTY);
     assert(slave >= 0);
     int inherited = dup(slave);
     assert(inherited >= 0);

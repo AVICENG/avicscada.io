@@ -339,7 +339,7 @@ fn validate_security_descriptor(
             return Err(denied("credential DACL ACE could not be inspected"));
         }
         let header = unsafe { &*(ace as *const ACE_HEADER) };
-        if header.AceType != ACCESS_ALLOWED_ACE_TYPE {
+        if header.AceType != ACCESS_ALLOWED_ACE_TYPE as u8 {
             return Err(denied("credential DACL contains unsupported ACE type"));
         }
         // Inherited ACEs make the effective access depend on parent ACL state.
