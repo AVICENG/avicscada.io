@@ -243,7 +243,7 @@ impl StationControlSecretStore for LinuxStationControlSecretStore {
             }
             return Err(error);
         }
-        let mut file = unsafe { File::from_raw_fd(fd) };
+        let file = unsafe { File::from_raw_fd(fd) };
         let metadata = file.metadata()?;
         if !metadata.is_file()
             || metadata.uid() != self.owner_uid
@@ -342,7 +342,7 @@ fn encode_hex(value: &[u8]) -> String {
 
 fn decode_hex(value: &str) -> io::Result<Vec<u8>> {
     if value.is_empty()
-        || value.len() % 2 != 0
+        || !value.len().is_multiple_of(2)
         || value.len() > 8192
         || !value.bytes().all(|b| b.is_ascii_hexdigit())
     {
@@ -361,7 +361,9 @@ fn decode_hex(value: &str) -> io::Result<Vec<u8>> {
     };
     Ok(value
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|p| (digit(p[0]) << 4) | digit(p[1]))
         .collect())
 }
