@@ -147,6 +147,18 @@ impl PointClassRegistry {
         self.bindings.len()
     }
 
+    /// Iterate the canonical Point catalog from the verified Station Artifact.
+    /// BTreeMap ordering makes pagination deterministic across reads of the
+    /// same immutable registry. Values contain no credentials or live samples.
+    pub fn point_bindings(&self) -> impl Iterator<Item = &ManifestPointClassBinding> {
+        self.bindings.values()
+    }
+
+    /// Look up one Point's trusted immutable Artifact binding.
+    pub fn point_binding(&self, point_id: &str) -> Option<&ManifestPointClassBinding> {
+        self.bindings.get(point_id)
+    }
+
     /// Resolve class from trusted Manifest binding, never from Worker payload.
     pub fn resolve_sample(
         &self,
@@ -238,6 +250,26 @@ mod tests {
             point_sequence: 1,
             schema_version: POINT_VALUE_V2_SCHEMA_VERSION,
         }
+    }
+
+    #[test]
+    fn exposes_deterministic_read_only_point_catalog_from_verified_manifest() {
+        let mut value = catalog();
+        let mut second = binding();
+        second.point_id = "ahu.return.temp".to_owned();
+        value.bindings.push(second);
+        let registry = PointClassRegistry::load_after_manifest_verification(value).unwrap();
+
+        let point_ids: Vec<&str> = registry
+            .point_bindings()
+            .map(|binding| binding.point_id.as_str())
+            .collect();
+        assert_eq!(point_ids, vec!["ahu.return.temp", "ahu.supply.temp"]);
+        assert_eq!(
+            registry.point_binding("ahu.supply.temp").unwrap().source_id,
+            "worker:bacnet-01"
+        );
+        assert!(registry.point_binding("ahu.unknown").is_none());
     }
 
     #[test]
