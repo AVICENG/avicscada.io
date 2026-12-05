@@ -28,6 +28,11 @@
     "artifact_generation": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
     "source_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\u0000-\\u001F\\u007F]+$" },
     "point_bindings": { "type": "array", "minItems": 1, "maxItems": 4096 },
+    "fbd_input_bindings": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": { "$ref": "#/$defs/fbd_input_binding" }
+    },
     "serial_config": { "$ref": "#/$defs/serial_config" }
   },
   "allOf": [
@@ -71,6 +76,15 @@
       "minLength": 1,
       "maxLength": 128,
       "pattern": "^[^\\u0000-\\u001F\\u007F]+$"
+    },
+    "fbd_input_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["point_id", "block_id"],
+      "properties": {
+        "point_id": { "$ref": "#/$defs/point_id" },
+        "block_id": { "$ref": "#/$defs/identifier" }
+      }
     },
     "modbus_tcp_binding": {
       "type": "object",

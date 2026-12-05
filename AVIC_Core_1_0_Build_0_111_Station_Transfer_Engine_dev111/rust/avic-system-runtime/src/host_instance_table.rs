@@ -89,6 +89,7 @@ pub struct ProvisionedManifestState {
     pub source_id: String,
     pub point_bindings: Value,
     pub point_ids: Vec<String>,
+    pub fbd_input_bindings: Vec<crate::host_control::FbdInputBinding>,
     pub serial_config: Option<Value>,
 }
 
@@ -1073,6 +1074,7 @@ mod tests {
                     source_id: "source-a".into(),
                     point_bindings: point_bindings.clone(),
                     point_ids: vec!["ahu.supply_temp".into()],
+                    fbd_input_bindings: Vec::new(),
                     serial_config: None,
                 },
             )
@@ -1316,6 +1318,7 @@ mod tests {
                         source_id: "source-a".into(),
                         point_bindings: point_bindings.clone(),
                         point_ids: vec!["ahu.supply_temp".into()],
+                        fbd_input_bindings: Vec::new(),
                         serial_config: None,
                     },
                 )

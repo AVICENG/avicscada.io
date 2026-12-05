@@ -1288,7 +1288,7 @@ pub fn parse_and_validate_station_manifest_v1(
             "source_id",
             "point_bindings",
         ],
-        &["serial_config"],
+        &["serial_config", "fbd_input_bindings"],
     )?;
 
     if required_u64(root, "manifest_version")? != STATION_MANIFEST_VERSION {
@@ -1403,12 +1403,58 @@ pub fn parse_and_validate_station_manifest_v1(
         _ => return Err(ArtifactResolveError::UnsupportedProtocol),
     }
 
+    let fbd_input_bindings = match root.get("fbd_input_bindings") {
+        None => Vec::new(),
+        Some(value) => {
+            let items = value
+                .as_array()
+                .filter(|items| items.len() <= MAX_STATION_POINT_BINDINGS)
+                .ok_or(ArtifactResolveError::InvalidPointBindings(
+                    "fbd_input_bindings_count_out_of_bounds",
+                ))?;
+            let mut seen_fbd_points = BTreeSet::new();
+            let mut seen_fbd_blocks = BTreeSet::new();
+            let mut parsed = Vec::with_capacity(items.len());
+            for item in items {
+                let binding = object_with_exact_keys(
+                    item,
+                    &["point_id", "block_id"],
+                    &[],
+                )?;
+                let point_id = required_string(binding, "point_id")?;
+                let block_id = required_string(binding, "block_id")?;
+                if !seen_point_ids.contains(point_id) {
+                    return Err(ArtifactResolveError::InvalidPointBindings(
+                        "fbd_binding_point_not_in_worker_manifest",
+                    ));
+                }
+                validate_artifact_identifier(block_id, "invalid_fbd_input_block_id")?;
+                if !seen_fbd_points.insert(point_id.to_owned()) {
+                    return Err(ArtifactResolveError::InvalidPointBindings(
+                        "duplicate_fbd_input_point",
+                    ));
+                }
+                if !seen_fbd_blocks.insert(block_id.to_owned()) {
+                    return Err(ArtifactResolveError::InvalidPointBindings(
+                        "duplicate_fbd_input_block",
+                    ));
+                }
+                parsed.push(crate::host_control::FbdInputBinding {
+                    point_id: point_id.to_owned(),
+                    block_id: block_id.to_owned(),
+                });
+            }
+            parsed
+        }
+    };
+
     Ok(ResolvedPointManifest {
         artifact_generation,
         protocol,
         source_id: source_id.to_owned(),
         point_ids,
         point_bindings: Value::Array(normalized_bindings),
+        fbd_input_bindings,
         serial_config,
     })
 }

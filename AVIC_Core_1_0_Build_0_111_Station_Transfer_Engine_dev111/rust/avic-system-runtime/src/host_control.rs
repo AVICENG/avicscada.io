@@ -25,6 +25,12 @@ pub const MAX_HOST_CONTROL_WORKERS_PER_RESPONSE: usize = 128;
 
 /// Verified point manifest returned only by the trusted Station Artifact resolver.
 /// The client-provided Host Control request never carries point bindings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FbdInputBinding {
+    pub point_id: String,
+    pub block_id: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct ResolvedPointManifest {
     /// Immutable Station Artifact generation, distinct from process/runtime generation.
@@ -33,6 +39,8 @@ pub struct ResolvedPointManifest {
     pub source_id: String,
     pub point_ids: Vec<String>,
     pub point_bindings: Value,
+    /// Signed Station Artifact mapping from protocol Points to FBD external inputs.
+    pub fbd_input_bindings: Vec<FbdInputBinding>,
     /// Signed transport parameters; present only for Modbus RTU.
     pub serial_config: Option<Value>,
 }
@@ -610,6 +618,7 @@ pub fn provision_driver_instance_transaction(
         source_id: resolved.source_id,
         point_bindings: resolved.point_bindings,
         point_ids: resolved.point_ids.clone(),
+        fbd_input_bindings: resolved.fbd_input_bindings,
         serial_config: resolved.serial_config,
     };
     if table
@@ -2737,6 +2746,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 } else {
                     serde_json::json!([{"unit_id": 1, "function": 3, "address": 10, "point_id": "holding.10"}])
                 },
+                fbd_input_bindings: Vec::new(),
                 serial_config: None,
             })
         }
