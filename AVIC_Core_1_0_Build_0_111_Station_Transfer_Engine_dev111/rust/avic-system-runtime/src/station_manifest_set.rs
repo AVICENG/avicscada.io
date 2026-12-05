@@ -368,7 +368,9 @@ impl VerifiedStationManifestSet {
             station_id: snapshot.station_id,
             generation: snapshot.generation,
             runtime_state: snapshot.runtime_state,
-            deployment_identity: snapshot.deployment_identity.expect("identity equality checked above"),
+            deployment_identity: snapshot
+                .deployment_identity
+                .expect("identity equality checked above"),
             points: entries,
         })
     }
@@ -554,7 +556,11 @@ mod tests {
         let present = set
             .validate_point_context(
                 &["ahu.sat".into()],
-                snapshot("ahu.sat", Some(point_value("worker:bacnet-1", 7)), Some(identity.clone())),
+                snapshot(
+                    "ahu.sat",
+                    Some(point_value("worker:bacnet-1", 7)),
+                    Some(identity.clone()),
+                ),
             )
             .unwrap();
         let value = present.points[0].value.as_ref().unwrap();
