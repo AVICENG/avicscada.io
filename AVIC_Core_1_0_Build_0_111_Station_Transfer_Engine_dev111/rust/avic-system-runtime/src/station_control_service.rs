@@ -13,7 +13,7 @@ use crate::control_sync::{BindingDescriptor, ControlSyncError, ProcessIdentity};
 use crate::driver_admission::DriverAdmissionApproval;
 use crate::session_auth::{SessionContext, SessionKeyMaterial, VerifiedSession};
 use crate::station_runtime::{
-    RuntimeControlError, RuntimeControlOutcome, StationRuntime, StationRuntimeState,
+    PointValue, RuntimeControlError, RuntimeControlOutcome, StationRuntime, StationRuntimeState,
 };
 use crate::worker_ingress::{
     TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerIngressLimits,
@@ -28,6 +28,8 @@ use std::time::{Duration, Instant};
 pub const STATION_CONTROL_QUEUE_CAPACITY: usize = 128;
 pub const DEFAULT_CONTROL_REPLY_TTL_NS: u64 = 2_000_000_000;
 pub const MAX_TELEMETRY_DRAIN_BATCH: usize = 4_096;
+const AUTOMATIC_TELEMETRY_DRAIN_BATCH: usize = 256;
+const TELEMETRY_PUMP_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Default bounded per-Station Worker ingress budget.
 pub const DEFAULT_WORKER_INGRESS_LIMITS: WorkerIngressLimits = WorkerIngressLimits {
@@ -123,6 +125,10 @@ enum Command {
     },
     IngressStats {
         response: SyncSender<WorkerIngressStats>,
+    },
+    PointSnapshot {
+        point_id: String,
+        response: SyncSender<Option<PointValue>>,
     },
     #[cfg(test)]
     HoldOwnerForTest {
@@ -593,6 +599,21 @@ impl StationRuntimeControlClient {
             })
     }
 
+    /// Read a canonical Point snapshot through the sole Station Runtime owner.
+    pub fn point_snapshot(
+        &self,
+        point_id: impl Into<String>,
+        timeout: Duration,
+    ) -> Result<Option<PointValue>, StationDataPlaneError> {
+        let point_id = point_id.into();
+        if point_id.trim().is_empty() || point_id.len() > 256 || timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::PointSnapshot { point_id, response: response_tx })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)
+    }
+
     pub fn ingress_stats(
         &self,
         timeout: Duration,
@@ -836,7 +857,15 @@ fn run_owner(
     receiver: Receiver<Command>,
     clock: StationMonotonicClock,
 ) {
-    while let Ok(command) = receiver.recv() {
+    loop {
+        let command = match receiver.recv_timeout(TELEMETRY_PUMP_INTERVAL) {
+            Ok(command) => command,
+            Err(RecvTimeoutError::Timeout) => {
+                drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
         match command {
             Command::RegisterWorkerLane {
                 approval,
@@ -1034,6 +1063,9 @@ fn run_owner(
             Command::IngressStats { response } => {
                 let _ = response.send(ingress.stats());
             }
+            Command::PointSnapshot { point_id, response } => {
+                let _ = response.send(runtime.point_snapshot(&point_id));
+            }
             Command::RegisterSession {
                 key,
                 expected_context,
@@ -1064,6 +1096,19 @@ fn run_owner(
                 let _ = release.recv();
             }
             Command::Shutdown => break,
+        }
+        drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
+    }
+}
+
+fn drain_automatic_telemetry(
+    ingress: &mut WorkerIngressHub,
+    runtime: &mut StationRuntime,
+    now_monotonic_ms: u64,
+) {
+    for _ in 0..AUTOMATIC_TELEMETRY_DRAIN_BATCH {
+        if ingress.publish_next(runtime, now_monotonic_ms) == WorkerPublishOutcome::Idle {
+            break;
         }
     }
 }
@@ -1901,13 +1946,22 @@ mod tests {
             )
             .unwrap();
 
-        let outcomes = client.drain_telemetry(8, Duration::from_secs(2)).unwrap();
-        assert_eq!(
-            outcomes,
-            vec![WorkerPublishOutcome::Published {
-                worker_id: context.worker_id.clone(),
-            }]
-        );
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let published = loop {
+            if let Some(point) = client
+                .point_snapshot("space.temp", Duration::from_secs(2))
+                .unwrap()
+            {
+                break point;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Station Runtime owner did not automatically publish queued telemetry"
+            );
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(published.value, Value::from(21));
+        assert_eq!(published.sequence, 1);
         assert_eq!(
             client
                 .ingress_stats(Duration::from_secs(2))
