@@ -112,11 +112,125 @@ pub struct SystemProject {
     pub applications: Vec<Application>,
 }
 
+/// Preconditions supplied by an editor when it begins a save operation.
+/// An application-scoped write must include the revision observed for that app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectWritePrecondition {
+    pub project_id: String,
+    pub expected_project_revision: u64,
+    pub application: Option<ApplicationWritePrecondition>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApplicationWritePrecondition {
+    pub application_id: String,
+    pub expected_revision: u64,
+}
+
+/// Validate a proposed next snapshot against the snapshot the editor read.
+/// The Project Store must perform this check and its durable write atomically
+/// (compare-and-swap); calling this function alone is not a concurrency lock.
+pub fn validate_project_write(
+    current: &SystemProject,
+    proposed: &SystemProject,
+    precondition: &ProjectWritePrecondition,
+    registry: &BlockTypeRegistry,
+) -> Result<(), ProjectModelError> {
+    if precondition.project_id != current.id || proposed.id != current.id {
+        return Err(ProjectModelError::ProjectIdentityChanged);
+    }
+    if precondition.expected_project_revision != current.revision {
+        return Err(ProjectModelError::StaleProjectRevision {
+            expected: precondition.expected_project_revision,
+            actual: current.revision,
+        });
+    }
+    let next_revision = current
+        .revision
+        .checked_add(1)
+        .ok_or(ProjectModelError::ProjectRevisionExhausted)?;
+    if proposed.revision != next_revision {
+        return Err(ProjectModelError::InvalidNextProjectRevision {
+            expected: next_revision,
+            actual: proposed.revision,
+        });
+    }
+
+    if let Some(application_precondition) = &precondition.application {
+        let current_app = current
+            .applications
+            .iter()
+            .find(|app| app.id == application_precondition.application_id)
+            .ok_or_else(|| ProjectModelError::UnknownWriteApplication(
+                application_precondition.application_id.clone(),
+            ))?;
+        if current_app.revision != application_precondition.expected_revision {
+            return Err(ProjectModelError::StaleApplicationRevision {
+                application_id: current_app.id.clone(),
+                expected: application_precondition.expected_revision,
+                actual: current_app.revision,
+            });
+        }
+        let proposed_app = proposed
+            .applications
+            .iter()
+            .find(|app| app.id == application_precondition.application_id)
+            .ok_or_else(|| ProjectModelError::WriteApplicationRemoved(
+                application_precondition.application_id.clone(),
+            ))?;
+        let expected_app_revision = current_app
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| ProjectModelError::ApplicationRevisionExhausted(
+                current_app.id.clone(),
+            ))?;
+        if proposed_app.revision != expected_app_revision {
+            return Err(ProjectModelError::InvalidNextApplicationRevision {
+                application_id: current_app.id.clone(),
+                expected: expected_app_revision,
+                actual: proposed_app.revision,
+            });
+        }
+        if current.applications.len() != proposed.applications.len()
+            || current.applications.iter().any(|old| {
+                old.id != application_precondition.application_id
+                    && proposed.applications.iter().find(|new| new.id == old.id) != Some(old)
+            })
+            || proposed.applications.iter().any(|new| {
+                new.id != application_precondition.application_id
+                    && !current.applications.iter().any(|old| old.id == new.id)
+            })
+        {
+            return Err(ProjectModelError::ApplicationScopedWriteChangedOtherApplications);
+        }
+    }
+
+    validate_system_project(proposed, registry)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectModelError {
     InvalidProjectId,
     InvalidProjectName,
     InvalidProjectRevision,
+    ProjectIdentityChanged,
+    StaleProjectRevision { expected: u64, actual: u64 },
+    ProjectRevisionExhausted,
+    InvalidNextProjectRevision { expected: u64, actual: u64 },
+    UnknownWriteApplication(String),
+    WriteApplicationRemoved(String),
+    StaleApplicationRevision {
+        application_id: String,
+        expected: u64,
+        actual: u64,
+    },
+    ApplicationRevisionExhausted(String),
+    InvalidNextApplicationRevision {
+        application_id: String,
+        expected: u64,
+        actual: u64,
+    },
+    ApplicationScopedWriteChangedOtherApplications,
     InvalidApplicationId(String),
     InvalidApplicationName(String),
     InvalidApplicationRevision(String),
@@ -778,6 +892,123 @@ mod tests {
             }],
         };
         assert_eq!(validate_system_project(&project, &registry), Ok(()));
+    }
+
+    fn revision_fixture() -> (BlockTypeRegistry, SystemProject) {
+        let registry = standard_logic_block_registry().unwrap();
+        let project = SystemProject {
+            id: "site-a".into(),
+            name: "Site A".into(),
+            revision: 12,
+            applications: vec![
+                Application {
+                    id: "scada-app".into(),
+                    name: "SCADA".into(),
+                    kind: ApplicationKind::Scada,
+                    target: ExecutionTarget::ScadaHost { host_id: "host-a".into() },
+                    revision: 4,
+                    graph: FbdGraph::default(),
+                    pages: vec![],
+                },
+                Application {
+                    id: "controller-app".into(),
+                    name: "AHU".into(),
+                    kind: ApplicationKind::Controller,
+                    target: ExecutionTarget::Controller { controller_id: "ctrl-a".into() },
+                    revision: 7,
+                    graph: FbdGraph::default(),
+                    pages: vec![],
+                },
+            ],
+        };
+        (registry, project)
+    }
+
+    fn app_write_precondition() -> ProjectWritePrecondition {
+        ProjectWritePrecondition {
+            project_id: "site-a".into(),
+            expected_project_revision: 12,
+            application: Some(ApplicationWritePrecondition {
+                application_id: "controller-app".into(),
+                expected_revision: 7,
+            }),
+        }
+    }
+
+    #[test]
+    fn project_write_accepts_exact_next_revision_and_target_application_update() {
+        let (registry, current) = revision_fixture();
+        let mut proposed = current.clone();
+        proposed.revision = 13;
+        proposed.applications[1].revision = 8;
+        proposed.applications[1].name = "AHU Control".into();
+        assert_eq!(
+            validate_project_write(&current, &proposed, &app_write_precondition(), &registry),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn project_write_rejects_stale_project_revision_without_overwriting() {
+        let (registry, current) = revision_fixture();
+        let mut proposed = current.clone();
+        proposed.revision = 13;
+        proposed.applications[1].revision = 8;
+        let mut precondition = app_write_precondition();
+        precondition.expected_project_revision = 11;
+        assert_eq!(
+            validate_project_write(&current, &proposed, &precondition, &registry),
+            Err(ProjectModelError::StaleProjectRevision {
+                expected: 11,
+                actual: 12,
+            })
+        );
+    }
+
+    #[test]
+    fn project_write_rejects_stale_application_revision() {
+        let (registry, current) = revision_fixture();
+        let mut proposed = current.clone();
+        proposed.revision = 13;
+        proposed.applications[1].revision = 8;
+        let mut precondition = app_write_precondition();
+        precondition.application.as_mut().unwrap().expected_revision = 6;
+        assert_eq!(
+            validate_project_write(&current, &proposed, &precondition, &registry),
+            Err(ProjectModelError::StaleApplicationRevision {
+                application_id: "controller-app".into(),
+                expected: 6,
+                actual: 7,
+            })
+        );
+    }
+
+    #[test]
+    fn application_scoped_write_cannot_overwrite_another_application() {
+        let (registry, current) = revision_fixture();
+        let mut proposed = current.clone();
+        proposed.revision = 13;
+        proposed.applications[1].revision = 8;
+        proposed.applications[0].name = "Overwritten SCADA".into();
+        assert_eq!(
+            validate_project_write(&current, &proposed, &app_write_precondition(), &registry),
+            Err(ProjectModelError::ApplicationScopedWriteChangedOtherApplications)
+        );
+    }
+
+    #[test]
+    fn project_write_requires_exactly_next_revision() {
+        let (registry, current) = revision_fixture();
+        let mut proposed = current.clone();
+        proposed.revision = 14;
+        proposed.applications[1].revision = 8;
+        assert_eq!(
+            validate_project_write(&current, &proposed, &app_write_precondition(), &registry),
+            Err(ProjectModelError::InvalidNextProjectRevision {
+                expected: 13,
+                actual: 14,
+            })
+        );
     }
 
     #[test]
