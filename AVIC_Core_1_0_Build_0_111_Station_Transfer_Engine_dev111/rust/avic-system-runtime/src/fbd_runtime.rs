@@ -538,8 +538,13 @@ impl FbdExecutionEngine {
         }
 
         let input_ports: &[&str] = match type_id {
-            "avic.logic.and" | "avic.logic.or" | "avic.math.add" | "avic.math.subtract"
-            | "avic.math.multiply" | "avic.math.divide" | "avic.compare.greater_than"
+            "avic.logic.and"
+            | "avic.logic.or"
+            | "avic.math.add"
+            | "avic.math.subtract"
+            | "avic.math.multiply"
+            | "avic.math.divide"
+            | "avic.compare.greater_than"
             | "avic.compare.less_than" => &["A", "B"],
             "avic.logic.not" => &["IN"],
             _ => {
@@ -575,7 +580,10 @@ impl FbdExecutionEngine {
         if matches!(quality, FbdQuality::Bad | FbdQuality::CommLost) {
             return unavailable(quality);
         }
-        let Some(values) = inputs.iter().map(|signal| signal.value).collect::<Option<Vec<_>>>()
+        let Some(values) = inputs
+            .iter()
+            .map(|signal| signal.value)
+            .collect::<Option<Vec<_>>>()
         else {
             return unavailable(if quality == FbdQuality::Good {
                 FbdQuality::Bad
@@ -793,14 +801,15 @@ mod tests {
             },
             10,
         );
-        engine.set_external_input(
-            "a",
-            FbdSignal::good_f64(1.5, Some(100), 1, 7, "artifact-7"),
-        ).unwrap();
-        engine.set_external_input(
-            "b",
-            FbdSignal::good_f64(2.25, Some(200), 1, 7, "artifact-7"),
-        ).unwrap();
+        engine
+            .set_external_input("a", FbdSignal::good_f64(1.5, Some(100), 1, 7, "artifact-7"))
+            .unwrap();
+        engine
+            .set_external_input(
+                "b",
+                FbdSignal::good_f64(2.25, Some(200), 1, 7, "artifact-7"),
+            )
+            .unwrap();
 
         let result = engine.tick().unwrap();
         let sum = &result.outputs[&("sum".into(), "OUT".into())];
@@ -834,14 +843,12 @@ mod tests {
             },
             10,
         );
-        engine.set_external_input(
-            "a",
-            FbdSignal::good_f64(f64::MAX, None, 1, 7, "artifact-7"),
-        ).unwrap();
-        engine.set_external_input(
-            "b",
-            FbdSignal::good_f64(0.0, None, 1, 7, "artifact-7"),
-        ).unwrap();
+        engine
+            .set_external_input("a", FbdSignal::good_f64(f64::MAX, None, 1, 7, "artifact-7"))
+            .unwrap();
+        engine
+            .set_external_input("b", FbdSignal::good_f64(0.0, None, 1, 7, "artifact-7"))
+            .unwrap();
         let result = engine.tick().unwrap();
         for block_id in ["divide", "multiply"] {
             let signal = &result.outputs[&(block_id.into(), "OUT".into())];
@@ -874,10 +881,7 @@ mod tests {
             Err(FbdExecutionError::InvalidNumericValue)
         );
         assert_eq!(
-            engine.set_external_input(
-                "input",
-                FbdSignal::good(true, None, 1, 7, "artifact-7"),
-            ),
+            engine.set_external_input("input", FbdSignal::good(true, None, 1, 7, "artifact-7"),),
             Err(FbdExecutionError::InvalidSignalQuality)
         );
     }
