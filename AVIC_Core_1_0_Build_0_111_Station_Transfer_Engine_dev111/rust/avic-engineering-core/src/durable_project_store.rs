@@ -120,8 +120,14 @@ impl DurableProjectStore {
                 DurableProjectStoreError::NotFound(project_id.to_owned())
             } else { io_error(error) })?
             .read_to_end(&mut bytes).map_err(io_error)?;
-        decode_project_document(&bytes, registry)
-            .map_err(DurableProjectStoreError::InvalidProject)
+        let project = decode_project_document(&bytes, registry)
+            .map_err(DurableProjectStoreError::InvalidProject)?;
+        if project.id != project_id {
+            return Err(DurableProjectStoreError::CorruptStore(
+                "current document project identity mismatch".into(),
+            ));
+        }
+        Ok(project)
     }
 
     fn write_revision(
@@ -472,7 +478,7 @@ mod tests {
         let b = spawn(second, candidate_b, "engineer-b", barrier);
         let outcomes = [a.join().unwrap(), b.join().unwrap()];
         assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
-        assert_eq!(outcomes.iter().filter(|result| matches!(result, Err(DurableProjectStoreError::Conflict(_)))).count(), 1);
+        assert_eq!(outcomes.iter().filter(|result| matches!(result.as_ref(), Err(DurableProjectStoreError::Conflict(_)))).count(), 1);
         let reopened = DurableProjectStore::open(&root).unwrap();
         assert_eq!(reopened.load("site-a", &registry).unwrap().revision, 2);
         assert_eq!(reopened.history("site-a", &registry).unwrap().len(), 2);
