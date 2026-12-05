@@ -473,6 +473,25 @@ mod tests {
     }
 
     #[test]
+    fn station_manifest_set_enforces_worker_capacity() {
+        let mut set = VerifiedStationManifestSet::new(scope()).unwrap();
+        for index in 0..MAX_STATION_WORKER_MANIFESTS {
+            let driver = format!("worker-{index}");
+            let manifest_id = format!("manifest-{index}");
+            let point_id = format!("point-{index}");
+            let resolved = manifest(&driver, &manifest_id, &[point_id.as_str()]);
+            set.register_verified_manifest(&resolved).unwrap();
+        }
+        let overflow = manifest("worker-overflow", "manifest-overflow", &["point-overflow"]);
+        assert_eq!(
+            set.register_verified_manifest(&overflow),
+            Err(StationManifestSetError::StationWorkerLimitExceeded)
+        );
+        assert_eq!(set.manifest_count(), MAX_STATION_WORKER_MANIFESTS);
+        assert_eq!(set.point_count(), MAX_STATION_WORKER_MANIFESTS);
+    }
+
+    #[test]
     fn sealing_requires_verified_digest_and_freezes_membership() {
         let mut missing_digest = VerifiedStationManifestSet::new(scope()).unwrap();
         let mut unresolved = manifest("bacnet-1", "manifest-a", &["ahu.sat"]);
