@@ -49,6 +49,7 @@ pub mod station_control_service;
 #[cfg(target_os = "linux")]
 pub mod station_control_uds;
 pub mod station_ingress;
+pub mod station_manifest_set;
 pub mod station_runtime;
 pub mod station_runtime_node;
 pub mod supervisor_session_authority;
