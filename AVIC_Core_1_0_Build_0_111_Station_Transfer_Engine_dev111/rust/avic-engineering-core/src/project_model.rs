@@ -8,14 +8,15 @@ use crate::{BlockTypeRegistry, FbdGraph, GraphValidationError, PortDirection, Po
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const PROJECT_MODEL_SCHEMA_VERSION: u16 = 1;
+pub const PROJECT_MODEL_SCHEMA_VERSION: u16 = 2;
+pub const MIN_SUPPORTED_PROJECT_MODEL_SCHEMA_VERSION: u16 = 1;
 pub const MAX_PROJECT_ID_BYTES: usize = 128;
 
 pub const MAX_PROJECT_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ProjectDocumentV1 {
+pub struct ProjectDocument {
     pub schema_version: u16,
     pub project: SystemProject,
 }
@@ -27,7 +28,7 @@ pub fn encode_project_document(
     registry: &BlockTypeRegistry,
 ) -> Result<Vec<u8>, ProjectModelError> {
     validate_system_project(project, registry)?;
-    let document = ProjectDocumentV1 {
+    let document = ProjectDocument {
         schema_version: PROJECT_MODEL_SCHEMA_VERSION,
         project: project.clone(),
     };
@@ -48,9 +49,11 @@ pub fn decode_project_document(
     if bytes.len() > MAX_PROJECT_DOCUMENT_BYTES {
         return Err(ProjectModelError::DocumentTooLarge);
     }
-    let document: ProjectDocumentV1 = serde_json::from_slice(bytes)
+    let document: ProjectDocument = serde_json::from_slice(bytes)
         .map_err(|error| ProjectModelError::Serialization(error.to_string()))?;
-    if document.schema_version != PROJECT_MODEL_SCHEMA_VERSION {
+    if !(MIN_SUPPORTED_PROJECT_MODEL_SCHEMA_VERSION..=PROJECT_MODEL_SCHEMA_VERSION)
+        .contains(&document.schema_version)
+    {
         return Err(ProjectModelError::UnsupportedDocumentSchema(
             document.schema_version,
         ));
@@ -758,6 +761,50 @@ mod tests {
                 "new-supply-enable".into(),
             )]),
         }
+    }
+
+    #[test]
+    fn project_document_schema_v2_encodes_and_reads_legacy_v1() {
+        let registry = standard_logic_block_registry().unwrap();
+        let mut project = SystemProject {
+            id: "site-schema".into(),
+            name: "Schema Compatibility".into(),
+            revision: 1,
+            applications: vec![Application {
+                id: "legacy-controller-app".into(),
+                name: "Legacy Controller".into(),
+                kind: ApplicationKind::Controller,
+                target: ExecutionTarget::Controller {
+                    controller_id: "controller-legacy".into(),
+                },
+                revision: 1,
+                graph: FbdGraph::default(),
+                pages: vec![],
+            }],
+        };
+        let v2 = encode_project_document(&project, &registry).unwrap();
+        let encoded: serde_json::Value = serde_json::from_slice(&v2).unwrap();
+        assert_eq!(
+            encoded["schema_version"],
+            serde_json::Value::from(PROJECT_MODEL_SCHEMA_VERSION)
+        );
+
+        let mut legacy_v1 = encoded;
+        legacy_v1["schema_version"] =
+            serde_json::Value::from(MIN_SUPPORTED_PROJECT_MODEL_SCHEMA_VERSION);
+        let legacy_bytes = serde_json::to_vec(&legacy_v1).unwrap();
+        let decoded = decode_project_document(&legacy_bytes, &registry).unwrap();
+        assert_eq!(decoded, project);
+
+        project.applications[0].target = ExecutionTarget::ControllerStation {
+            controller_id: "controller-new".into(),
+            station_id: "station-new".into(),
+        };
+        let current = encode_project_document(&project, &registry).unwrap();
+        assert_eq!(
+            decode_project_document(&current, &registry).unwrap(),
+            project
+        );
     }
 
     #[test]
