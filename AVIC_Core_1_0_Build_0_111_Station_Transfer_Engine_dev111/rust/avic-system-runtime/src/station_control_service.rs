@@ -12,6 +12,7 @@ use crate::control_protocol::{
 use crate::control_sync::{BindingDescriptor, ControlSyncError, ProcessIdentity};
 use crate::driver_admission::DriverAdmissionApproval;
 use crate::session_auth::{SessionContext, SessionKeyMaterial, VerifiedSession};
+use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::{
     PointValue, RuntimeControlError, RuntimeControlOutcome, StationRuntime, StationRuntimeState,
 };
@@ -173,6 +174,7 @@ pub struct StationPointSnapshotBatch {
     pub station_id: String,
     pub generation: u64,
     pub runtime_state: StationRuntimeState,
+    pub deployment_identity: Option<StationDeploymentIdentity>,
     pub points: Vec<PointSnapshotEntry>,
 }
 
@@ -720,6 +722,7 @@ impl StationRuntimeControlClient {
                     if snapshot.station_id != batch.station_id
                         || snapshot.generation != batch.generation
                         || snapshot.runtime_state != batch.runtime_state
+                        || snapshot.deployment_identity != batch.deployment_identity
                     {
                         return Err(StationDataPlaneError::SnapshotIdentityChanged);
                     }
@@ -1205,6 +1208,7 @@ fn run_owner(
                     station_id: runtime.station_id().to_owned(),
                     generation: runtime.generation(),
                     runtime_state: runtime.state(),
+                    deployment_identity: runtime.deployment_identity().cloned(),
                     points,
                 });
             }
