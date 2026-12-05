@@ -4,8 +4,8 @@
 //! store instance. This is NOT durable storage or cross-process locking;
 //! those guarantees belong to the future filesystem/database backend.
 use crate::project_model::{
-    decode_project_document, encode_project_document, validate_project_write,
-    ProjectModelError, ProjectWritePrecondition, SystemProject, MAX_PROJECT_DOCUMENT_BYTES,
+    decode_project_document, encode_project_document, validate_project_write, ProjectModelError,
+    ProjectWritePrecondition, SystemProject, MAX_PROJECT_DOCUMENT_BYTES,
 };
 use crate::BlockTypeRegistry;
 use std::collections::BTreeMap;
@@ -52,7 +52,9 @@ pub struct ProjectStore {
 
 impl ProjectStore {
     fn lock(&self) -> Result<MutexGuard<'_, StoreState>, ProjectStoreError> {
-        self.state.lock().map_err(|_| ProjectStoreError::LockPoisoned)
+        self.state
+            .lock()
+            .map_err(|_| ProjectStoreError::LockPoisoned)
     }
 
     pub fn create(
@@ -78,14 +80,22 @@ impl ProjectStore {
             document_bytes: bytes.len(),
         };
         state.current.insert(project.id.clone(), project.clone());
-        state.history.entry(project.id.clone()).or_default().push(
-            StoredRevision { record: record.clone(), project },
-        );
+        state
+            .history
+            .entry(project.id.clone())
+            .or_default()
+            .push(StoredRevision {
+                record: record.clone(),
+                project,
+            });
         Ok(record)
     }
 
     pub fn load(&self, project_id: &str) -> Result<SystemProject, ProjectStoreError> {
-        self.lock()?.current.get(project_id).cloned()
+        self.lock()?
+            .current
+            .get(project_id)
+            .cloned()
             .ok_or_else(|| ProjectStoreError::NotFound(project_id.to_owned()))
     }
 
@@ -104,11 +114,15 @@ impl ProjectStore {
         let bytes = encode_project_document(&proposed, registry)
             .map_err(ProjectStoreError::InvalidProject)?;
         if bytes.len() > MAX_PROJECT_DOCUMENT_BYTES {
-            return Err(ProjectStoreError::InvalidProject(ProjectModelError::DocumentTooLarge));
+            return Err(ProjectStoreError::InvalidProject(
+                ProjectModelError::DocumentTooLarge,
+            ));
         }
 
         let mut state = self.lock()?;
-        let current = state.current.get(&precondition.project_id)
+        let current = state
+            .current
+            .get(&precondition.project_id)
             .ok_or_else(|| ProjectStoreError::NotFound(precondition.project_id.clone()))?;
         validate_project_write(current, &proposed, precondition, registry)
             .map_err(ProjectStoreError::Conflict)?;
@@ -121,15 +135,22 @@ impl ProjectStore {
             document_bytes: bytes.len(),
         };
         state.current.insert(proposed.id.clone(), proposed.clone());
-        state.history.entry(proposed.id.clone()).or_default().push(
-            StoredRevision { record: record.clone(), project: proposed },
-        );
+        state
+            .history
+            .entry(proposed.id.clone())
+            .or_default()
+            .push(StoredRevision {
+                record: record.clone(),
+                project: proposed,
+            });
         Ok(record)
     }
 
     pub fn history(&self, project_id: &str) -> Result<Vec<RevisionRecord>, ProjectStoreError> {
         let state = self.lock()?;
-        let revisions = state.history.get(project_id)
+        let revisions = state
+            .history
+            .get(project_id)
             .ok_or_else(|| ProjectStoreError::NotFound(project_id.to_owned()))?;
         Ok(revisions.iter().map(|item| item.record.clone()).collect())
     }
@@ -148,24 +169,42 @@ impl ProjectStore {
             return Err(ProjectStoreError::InvalidActor);
         }
         let mut state = self.lock()?;
-        let current = state.current.get(project_id)
-            .cloned().ok_or_else(|| ProjectStoreError::NotFound(project_id.to_owned()))?;
+        let current = state
+            .current
+            .get(project_id)
+            .cloned()
+            .ok_or_else(|| ProjectStoreError::NotFound(project_id.to_owned()))?;
         if current.revision != expected_current_revision {
-            return Err(ProjectStoreError::Conflict(ProjectModelError::StaleProjectRevision {
-                expected: expected_current_revision,
-                actual: current.revision,
-            }));
+            return Err(ProjectStoreError::Conflict(
+                ProjectModelError::StaleProjectRevision {
+                    expected: expected_current_revision,
+                    actual: current.revision,
+                },
+            ));
         }
-        let mut restored = state.history.get(project_id)
-            .and_then(|items| items.iter().find(|item| item.record.revision == target_revision))
+        let mut restored = state
+            .history
+            .get(project_id)
+            .and_then(|items| {
+                items
+                    .iter()
+                    .find(|item| item.record.revision == target_revision)
+            })
             .map(|item| item.project.clone())
-            .ok_or_else(|| ProjectStoreError::NotFound(format!("{project_id}@{target_revision}")))?;
-        let next = current.revision.checked_add(1).ok_or(ProjectStoreError::RevisionExhausted)?;
+            .ok_or_else(|| {
+                ProjectStoreError::NotFound(format!("{project_id}@{target_revision}"))
+            })?;
+        let next = current
+            .revision
+            .checked_add(1)
+            .ok_or(ProjectStoreError::RevisionExhausted)?;
         restored.revision = next;
         // Restoration is a project-wide operation: bump every application
         // revision to prevent stale editor sessions from silently overwriting it.
         for app in &mut restored.applications {
-            app.revision = current.applications.iter()
+            app.revision = current
+                .applications
+                .iter()
                 .find(|current_app| current_app.id == app.id)
                 .map(|current_app| current_app.revision)
                 .unwrap_or(0)
@@ -181,10 +220,17 @@ impl ProjectStore {
             actor: actor.to_owned(),
             document_bytes: bytes.len(),
         };
-        state.current.insert(project_id.to_owned(), restored.clone());
-        state.history.entry(project_id.to_owned()).or_default().push(
-            StoredRevision { record: record.clone(), project: restored },
-        );
+        state
+            .current
+            .insert(project_id.to_owned(), restored.clone());
+        state
+            .history
+            .entry(project_id.to_owned())
+            .or_default()
+            .push(StoredRevision {
+                record: record.clone(),
+                project: restored,
+            });
         Ok(record)
     }
 
@@ -204,8 +250,8 @@ impl ProjectStore {
         actor: &str,
         registry: &BlockTypeRegistry,
     ) -> Result<RevisionRecord, ProjectStoreError> {
-        let project = decode_project_document(bytes, registry)
-            .map_err(ProjectStoreError::InvalidProject)?;
+        let project =
+            decode_project_document(bytes, registry).map_err(ProjectStoreError::InvalidProject)?;
         self.create(project, actor, registry)
     }
 }
@@ -213,17 +259,27 @@ impl ProjectStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{project_model::{Application, ApplicationKind, ExecutionTarget}, standard_logic_block_registry, FbdGraph};
+    use crate::{
+        project_model::{Application, ApplicationKind, ExecutionTarget},
+        standard_logic_block_registry, FbdGraph,
+    };
 
     fn fixture() -> (BlockTypeRegistry, SystemProject) {
         let registry = standard_logic_block_registry().unwrap();
         let project = SystemProject {
-            id: "site-a".into(), name: "Site A".into(), revision: 1,
+            id: "site-a".into(),
+            name: "Site A".into(),
+            revision: 1,
             applications: vec![Application {
-                id: "scada-app".into(), name: "SCADA".into(),
+                id: "scada-app".into(),
+                name: "SCADA".into(),
                 kind: ApplicationKind::Scada,
-                target: ExecutionTarget::ScadaHost { host_id: "host-a".into() },
-                revision: 1, graph: FbdGraph::default(), pages: vec![],
+                target: ExecutionTarget::ScadaHost {
+                    host_id: "host-a".into(),
+                },
+                revision: 1,
+                graph: FbdGraph::default(),
+                pages: vec![],
             }],
         };
         (registry, project)
@@ -233,20 +289,30 @@ mod tests {
     fn save_is_revision_checked_and_history_is_append_only() {
         let (registry, project) = fixture();
         let store = ProjectStore::default();
-        store.create(project.clone(), "engineer-a", &registry).unwrap();
+        store
+            .create(project.clone(), "engineer-a", &registry)
+            .unwrap();
         let mut next = project.clone();
         next.revision = 2;
         next.applications[0].revision = 2;
         next.applications[0].name = "SCADA edited".into();
         let precondition = ProjectWritePrecondition {
-            project_id: "site-a".into(), expected_project_revision: 1,
+            project_id: "site-a".into(),
+            expected_project_revision: 1,
             application: None,
         };
-        let saved = store.save(next.clone(), &precondition, "engineer-a", &registry).unwrap();
+        let saved = store
+            .save(next.clone(), &precondition, "engineer-a", &registry)
+            .unwrap();
         assert_eq!(saved.parent_revision, Some(1));
         assert_eq!(store.history("site-a").unwrap().len(), 2);
         let stale = store.save(next, &precondition, "engineer-b", &registry);
-        assert!(matches!(stale, Err(ProjectStoreError::Conflict(ProjectModelError::StaleProjectRevision { .. }))));
+        assert!(matches!(
+            stale,
+            Err(ProjectStoreError::Conflict(
+                ProjectModelError::StaleProjectRevision { .. }
+            ))
+        ));
         assert_eq!(store.load("site-a").unwrap().revision, 2);
     }
 
@@ -254,17 +320,38 @@ mod tests {
     fn restore_creates_new_revision_instead_of_rewriting_history() {
         let (registry, project) = fixture();
         let store = ProjectStore::default();
-        store.create(project.clone(), "engineer-a", &registry).unwrap();
+        store
+            .create(project.clone(), "engineer-a", &registry)
+            .unwrap();
         let mut next = project;
         next.revision = 2;
         next.applications[0].revision = 2;
         next.applications[0].name = "Changed".into();
-        store.save(next, &ProjectWritePrecondition {
-            project_id: "site-a".into(), expected_project_revision: 1, application: None,
-        }, "engineer-a", &registry).unwrap();
-        let restored = store.restore("site-a", 1, 2, "engineer-b", &registry).unwrap();
+        store
+            .save(
+                next,
+                &ProjectWritePrecondition {
+                    project_id: "site-a".into(),
+                    expected_project_revision: 1,
+                    application: None,
+                },
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
+        let restored = store
+            .restore("site-a", 1, 2, "engineer-b", &registry)
+            .unwrap();
         assert_eq!(restored.revision, 3);
         assert_eq!(store.load("site-a").unwrap().applications[0].name, "SCADA");
-        assert_eq!(store.history("site-a").unwrap().iter().map(|r| r.revision).collect::<Vec<_>>(), vec![1, 2, 3]);
+        assert_eq!(
+            store
+                .history("site-a")
+                .unwrap()
+                .iter()
+                .map(|r| r.revision)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
     }
 }

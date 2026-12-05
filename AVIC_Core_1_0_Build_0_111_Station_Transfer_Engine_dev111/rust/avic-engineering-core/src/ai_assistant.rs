@@ -4,9 +4,7 @@
 //! tools, mutate projects, access workers, or issue runtime commands.
 
 use crate::durable_project_store::{DurableProjectStore, DurableProjectStoreError};
-use crate::project_model::{
-    Application, ApplicationKind, ExecutionTarget, FbdPage, SystemProject,
-};
+use crate::project_model::{Application, ApplicationKind, ExecutionTarget, FbdPage, SystemProject};
 use crate::{BlockTypeRegistry, FbdGraph};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -46,7 +44,10 @@ impl AiRequestScope {
         if !valid_id(&self.project_id) || self.expected_project_revision == 0 {
             return Err(AiContractError::InvalidScope);
         }
-        if self.application_id.as_deref().is_some_and(|id| !valid_id(id))
+        if self
+            .application_id
+            .as_deref()
+            .is_some_and(|id| !valid_id(id))
             || self.station_id.as_deref().is_some_and(|id| !valid_id(id))
             || self.target_id.as_deref().is_some_and(|id| !valid_id(id))
             || self.application_id.is_some() != self.expected_application_revision.is_some()
@@ -110,7 +111,10 @@ impl AiEvidenceRef {
     fn validate(&self) -> Result<(), AiContractError> {
         if !valid_id(&self.source_id)
             || self.revision == Some(0)
-            || self.excerpt.as_deref().is_some_and(|value| value.len() > MAX_AI_TEXT_BYTES)
+            || self
+                .excerpt
+                .as_deref()
+                .is_some_and(|value| value.len() > MAX_AI_TEXT_BYTES)
         {
             return Err(AiContractError::InvalidEvidence);
         }
@@ -169,7 +173,10 @@ pub enum AiProposedOperation {
 impl AiProposedOperation {
     fn validate(&self) -> Result<(), AiContractError> {
         match self {
-            Self::NetworkDiagnostic { interface_id, diagnostic } => {
+            Self::NetworkDiagnostic {
+                interface_id,
+                diagnostic,
+            } => {
                 if !valid_id(interface_id) || !bounded_text(diagnostic, 2048) {
                     return Err(AiContractError::InvalidOperation);
                 }
@@ -233,7 +240,10 @@ impl AiProposedOperation {
                     return Err(AiContractError::InvalidOperation);
                 }
             }
-            Self::DocumentDraft { document_id, draft_text } => {
+            Self::DocumentDraft {
+                document_id,
+                draft_text,
+            } => {
                 if !valid_id(document_id) || !bounded_text(draft_text, MAX_AI_TEXT_BYTES) {
                     return Err(AiContractError::InvalidOperation);
                 }
@@ -346,7 +356,10 @@ impl AiApproval {
         if !valid_id(&self.change_set_id)
             || !valid_id(&self.approving_principal)
             || self.content_sha256.len() != 64
-            || !self.content_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !self
+                .content_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
             || self.expected_project_revision == 0
             || self.expected_application_revision == Some(0)
             || !bounded_text(&self.approval_reason, 2048)
@@ -449,14 +462,18 @@ pub fn build_project_context(
 
     let selected: Vec<&Application> = match scope.application_id.as_deref() {
         Some(application_id) => {
-            let application = project.applications.iter()
+            let application = project
+                .applications
+                .iter()
                 .find(|application| application.id == application_id)
                 .ok_or_else(|| AiContextError::ApplicationNotFound(application_id.to_owned()))?;
-            let expected = scope.expected_application_revision
+            let expected = scope
+                .expected_application_revision
                 .ok_or(AiContextError::InvalidScope)?;
             if application.revision != expected {
                 return Err(AiContextError::ApplicationRevisionMismatch {
-                    expected, actual: application.revision,
+                    expected,
+                    actual: application.revision,
                 });
             }
             if let Some(target_id) = scope.target_id.as_deref() {
@@ -467,12 +484,12 @@ pub fn build_project_context(
             vec![application]
         }
         None => {
-            let applications: Vec<&Application> = project.applications.iter()
-                .filter(|application| {
-                    match scope.target_id.as_deref() {
-                        Some(target_id) => application_targets(application, target_id),
-                        None => true,
-                    }
+            let applications: Vec<&Application> = project
+                .applications
+                .iter()
+                .filter(|application| match scope.target_id.as_deref() {
+                    Some(target_id) => application_targets(application, target_id),
+                    None => true,
                 })
                 .collect();
             if let Some(target_id) = scope.target_id.as_deref() {
@@ -521,8 +538,10 @@ pub fn build_project_context(
                 revision: Some(application.revision),
                 excerpt: Some(format!(
                     "{}.{} -> {}.{}",
-                    connection.source_block_id, connection.source_port_id,
-                    connection.target_block_id, connection.target_port_id
+                    connection.source_block_id,
+                    connection.source_port_id,
+                    connection.target_block_id,
+                    connection.target_port_id
                 )),
             });
         }
@@ -532,12 +551,16 @@ pub fn build_project_context(
             kind: application.kind,
             target: application.target.clone(),
             revision: application.revision,
-            pages: application.pages.iter().map(|page: &FbdPage| AiPageContext {
-                page_id: page.id.clone(),
-                label: page.label.clone(),
-                order: page.order,
-                block_ids: page.block_ids.clone(),
-            }).collect(),
+            pages: application
+                .pages
+                .iter()
+                .map(|page: &FbdPage| AiPageContext {
+                    page_id: page.id.clone(),
+                    label: page.label.clone(),
+                    order: page.order,
+                    block_ids: page.block_ids.clone(),
+                })
+                .collect(),
             graph: AiFbdContext {
                 blocks: application.graph.blocks.clone(),
                 connections: application.graph.connections.clone(),
@@ -623,7 +646,10 @@ mod tests {
             rationale: "Proposal".into(),
             content_sha256: None,
         };
-        assert_eq!(change_set.validate(), Err(AiContractError::InvalidChangeSet));
+        assert_eq!(
+            change_set.validate(),
+            Err(AiContractError::InvalidChangeSet)
+        );
     }
 
     #[test]
@@ -661,7 +687,9 @@ mod tests {
         );
 
         if let AiProposedOperation::FbdGraphReplacement {
-            application_id, graph, ..
+            application_id,
+            graph,
+            ..
         } = &mut change_set.operations[0]
         {
             *application_id = "other-app".into();
@@ -702,7 +730,10 @@ mod tests {
             prefix_length: Some(129),
             gateway: None,
         };
-        assert_eq!(invalid_prefix.validate(), Err(AiContractError::InvalidOperation));
+        assert_eq!(
+            invalid_prefix.validate(),
+            Err(AiContractError::InvalidOperation)
+        );
     }
 
     #[test]
@@ -714,7 +745,10 @@ mod tests {
             prefix_length: Some(24),
             gateway: None,
         };
-        assert_eq!(invalid_address.validate(), Err(AiContractError::InvalidOperation));
+        assert_eq!(
+            invalid_address.validate(),
+            Err(AiContractError::InvalidOperation)
+        );
 
         let mixed_family = AiProposedOperation::NetworkConfiguration {
             interface_id: "eth0".into(),
@@ -723,7 +757,10 @@ mod tests {
             prefix_length: Some(24),
             gateway: Some("2001:db8::1".into()),
         };
-        assert_eq!(mixed_family.validate(), Err(AiContractError::InvalidOperation));
+        assert_eq!(
+            mixed_family.validate(),
+            Err(AiContractError::InvalidOperation)
+        );
     }
 
     fn sample_project() -> SystemProject {
@@ -735,7 +772,9 @@ mod tests {
                 id: "app-1".into(),
                 name: "SCADA".into(),
                 kind: ApplicationKind::Scada,
-                target: ExecutionTarget::ScadaHost { host_id: "host-1".into() },
+                target: ExecutionTarget::ScadaHost {
+                    host_id: "host-1".into(),
+                },
                 revision: 7,
                 graph: FbdGraph::default(),
                 pages: vec![],
@@ -790,7 +829,10 @@ mod tests {
         let mut matching_target = scope();
         matching_target.target_id = Some("host-1".into());
         assert_eq!(
-            build_project_context(&project, &matching_target).unwrap().applications.len(),
+            build_project_context(&project, &matching_target)
+                .unwrap()
+                .applications
+                .len(),
             1
         );
     }
@@ -801,14 +843,14 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "avic-ai-context-{}-{unique}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("avic-ai-context-{}-{unique}", std::process::id()));
         let store = DurableProjectStore::open(&root).expect("open store");
         let project = sample_project();
         let registry = crate::standard_logic_block_registry().expect("registry");
-        store.create(project, "test-engineer", &registry).expect("create project");
+        store
+            .create(project, "test-engineer", &registry)
+            .expect("create project");
         let context = load_project_context(&store, &scope(), &registry).expect("load context");
         assert_eq!(context.project_id, "project-1");
         assert_eq!(context.project_revision, 3);

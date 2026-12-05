@@ -6,8 +6,8 @@
 //! across processes. This is a local-filesystem store; network filesystem
 //! locking/durability semantics are not claimed.
 use crate::project_model::{
-    decode_project_document, encode_project_document, validate_project_write,
-    ProjectModelError, ProjectWritePrecondition, SystemProject, MAX_PROJECT_DOCUMENT_BYTES,
+    decode_project_document, encode_project_document, validate_project_write, ProjectModelError,
+    ProjectWritePrecondition, SystemProject, MAX_PROJECT_DOCUMENT_BYTES,
 };
 use crate::BlockTypeRegistry;
 use fs2::FileExt;
@@ -99,7 +99,8 @@ impl DurableProjectStore {
     }
 
     fn current_path(&self, project_id: &str) -> PathBuf {
-        self.root.join(format!("{}.current.json", Self::project_key(project_id)))
+        self.root
+            .join(format!("{}.current.json", Self::project_key(project_id)))
     }
 
     fn revision_path(&self, project_id: &str, revision: u64) -> PathBuf {
@@ -116,10 +117,15 @@ impl DurableProjectStore {
     ) -> Result<SystemProject, DurableProjectStoreError> {
         let mut bytes = Vec::new();
         File::open(self.current_path(project_id))
-            .map_err(|error| if error.kind() == std::io::ErrorKind::NotFound {
-                DurableProjectStoreError::NotFound(project_id.to_owned())
-            } else { io_error(error) })?
-            .read_to_end(&mut bytes).map_err(io_error)?;
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    DurableProjectStoreError::NotFound(project_id.to_owned())
+                } else {
+                    io_error(error)
+                }
+            })?
+            .read_to_end(&mut bytes)
+            .map_err(io_error)?;
         let project = decode_project_document(&bytes, registry)
             .map_err(DurableProjectStoreError::InvalidProject)?;
         if project.id != project_id {
@@ -135,10 +141,17 @@ impl DurableProjectStore {
         record: DurableRevisionRecord,
         document: Vec<u8>,
     ) -> Result<(), DurableProjectStoreError> {
-        let envelope = RevisionEnvelope { schema_version: 1, record, document };
+        let envelope = RevisionEnvelope {
+            schema_version: 1,
+            record,
+            document,
+        };
         let bytes = serde_json::to_vec(&envelope)
             .map_err(|error| DurableProjectStoreError::CorruptStore(error.to_string()))?;
-        atomic_replace(&self.revision_path(&envelope.record.project_id, envelope.record.revision), &bytes)
+        atomic_replace(
+            &self.revision_path(&envelope.record.project_id, envelope.record.revision),
+            &bytes,
+        )
     }
 
     pub fn create(
@@ -147,15 +160,22 @@ impl DurableProjectStore {
         actor: &str,
         registry: &BlockTypeRegistry,
     ) -> Result<DurableRevisionRecord, DurableProjectStoreError> {
-        if actor.trim().is_empty() { return Err(DurableProjectStoreError::InvalidActor); }
+        if actor.trim().is_empty() {
+            return Err(DurableProjectStoreError::InvalidActor);
+        }
         let document = encode_project_document(&project, registry)
             .map_err(DurableProjectStoreError::InvalidProject)?;
         let _lock = StoreLock::acquire(&self.root)?;
         let current = self.current_path(&project.id);
-        if current.exists() { return Err(DurableProjectStoreError::AlreadyExists(project.id)); }
+        if current.exists() {
+            return Err(DurableProjectStoreError::AlreadyExists(project.id));
+        }
         let record = DurableRevisionRecord {
-            project_id: project.id.clone(), revision: project.revision,
-            parent_revision: None, actor: actor.to_owned(), document_bytes: document.len(),
+            project_id: project.id.clone(),
+            revision: project.revision,
+            parent_revision: None,
+            actor: actor.to_owned(),
+            document_bytes: document.len(),
         };
         self.write_revision(record.clone(), document.clone())?;
         atomic_replace(&current, &document)?;
@@ -178,19 +198,25 @@ impl DurableProjectStore {
         actor: &str,
         registry: &BlockTypeRegistry,
     ) -> Result<DurableRevisionRecord, DurableProjectStoreError> {
-        if actor.trim().is_empty() { return Err(DurableProjectStoreError::InvalidActor); }
+        if actor.trim().is_empty() {
+            return Err(DurableProjectStoreError::InvalidActor);
+        }
         let document = encode_project_document(&proposed, registry)
             .map_err(DurableProjectStoreError::InvalidProject)?;
         if document.len() > MAX_PROJECT_DOCUMENT_BYTES {
-            return Err(DurableProjectStoreError::InvalidProject(ProjectModelError::DocumentTooLarge));
+            return Err(DurableProjectStoreError::InvalidProject(
+                ProjectModelError::DocumentTooLarge,
+            ));
         }
         let _lock = StoreLock::acquire(&self.root)?;
         let current = self.read_current(&precondition.project_id, registry)?;
         validate_project_write(&current, &proposed, precondition, registry)
             .map_err(DurableProjectStoreError::Conflict)?;
         let record = DurableRevisionRecord {
-            project_id: proposed.id.clone(), revision: proposed.revision,
-            parent_revision: Some(current.revision), actor: actor.to_owned(),
+            project_id: proposed.id.clone(),
+            revision: proposed.revision,
+            parent_revision: Some(current.revision),
+            actor: actor.to_owned(),
             document_bytes: document.len(),
         };
         // Snapshot first. If current replacement fails, the extra snapshot is
@@ -212,14 +238,21 @@ impl DurableProjectStore {
         for entry in fs::read_dir(&self.root).map_err(io_error)? {
             let entry = entry.map_err(io_error)?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !name.starts_with(&prefix) || !name.ends_with(".json") { continue; }
+            if !name.starts_with(&prefix) || !name.ends_with(".json") {
+                continue;
+            }
             let middle = &name[prefix.len()..name.len() - 5];
-            let Ok(revision) = middle.parse::<u64>() else { continue; };
-            if revision > current.revision { continue; }
+            let Ok(revision) = middle.parse::<u64>() else {
+                continue;
+            };
+            if revision > current.revision {
+                continue;
+            }
             let envelope = read_envelope(&entry.path())?;
             if envelope.schema_version != 1
                 || envelope.record.project_id != project_id
-                || envelope.record.revision != revision {
+                || envelope.record.revision != revision
+            {
                 return Err(DurableProjectStoreError::CorruptStore(name));
             }
             let snapshot = decode_project_document(&envelope.document, registry)
@@ -241,29 +274,44 @@ impl DurableProjectStore {
         actor: &str,
         registry: &BlockTypeRegistry,
     ) -> Result<DurableRevisionRecord, DurableProjectStoreError> {
-        if actor.trim().is_empty() { return Err(DurableProjectStoreError::InvalidActor); }
+        if actor.trim().is_empty() {
+            return Err(DurableProjectStoreError::InvalidActor);
+        }
         let _lock = StoreLock::acquire(&self.root)?;
         let current = self.read_current(project_id, registry)?;
         if current.revision != expected_current_revision {
-            return Err(DurableProjectStoreError::Conflict(ProjectModelError::StaleProjectRevision {
-                expected: expected_current_revision, actual: current.revision,
-            }));
+            return Err(DurableProjectStoreError::Conflict(
+                ProjectModelError::StaleProjectRevision {
+                    expected: expected_current_revision,
+                    actual: current.revision,
+                },
+            ));
         }
         let envelope = read_envelope(&self.revision_path(project_id, target_revision))?;
-        if envelope.schema_version != 1 || envelope.record.project_id != project_id
-            || envelope.record.revision != target_revision {
-            return Err(DurableProjectStoreError::CorruptStore("revision identity mismatch".into()));
+        if envelope.schema_version != 1
+            || envelope.record.project_id != project_id
+            || envelope.record.revision != target_revision
+        {
+            return Err(DurableProjectStoreError::CorruptStore(
+                "revision identity mismatch".into(),
+            ));
         }
         let mut restored = decode_project_document(&envelope.document, registry)
             .map_err(DurableProjectStoreError::InvalidProject)?;
         if restored.id != project_id || restored.revision != target_revision {
-            return Err(DurableProjectStoreError::CorruptStore("revision document identity mismatch".into()));
+            return Err(DurableProjectStoreError::CorruptStore(
+                "revision document identity mismatch".into(),
+            ));
         }
-        let next = current.revision.checked_add(1)
+        let next = current
+            .revision
+            .checked_add(1)
             .ok_or(DurableProjectStoreError::RevisionExhausted)?;
         restored.revision = next;
         for app in &mut restored.applications {
-            app.revision = current.applications.iter()
+            app.revision = current
+                .applications
+                .iter()
                 .find(|current_app| current_app.id == app.id)
                 .map(|current_app| current_app.revision)
                 .unwrap_or(0)
@@ -273,8 +321,10 @@ impl DurableProjectStore {
         let document = encode_project_document(&restored, registry)
             .map_err(DurableProjectStoreError::InvalidProject)?;
         let record = DurableRevisionRecord {
-            project_id: project_id.to_owned(), revision: next,
-            parent_revision: Some(current.revision), actor: actor.to_owned(),
+            project_id: project_id.to_owned(),
+            revision: next,
+            parent_revision: Some(current.revision),
+            actor: actor.to_owned(),
             document_bytes: document.len(),
         };
         self.write_revision(record.clone(), document.clone())?;
@@ -309,10 +359,15 @@ fn read_envelope(path: &Path) -> Result<RevisionEnvelope, DurableProjectStoreErr
     let metadata = fs::metadata(path).map_err(io_error)?;
     let max_envelope_bytes = (MAX_PROJECT_DOCUMENT_BYTES as u64) * 8 + 1_048_576;
     if metadata.len() > max_envelope_bytes {
-        return Err(DurableProjectStoreError::CorruptStore("revision envelope exceeds size limit".into()));
+        return Err(DurableProjectStoreError::CorruptStore(
+            "revision envelope exceeds size limit".into(),
+        ));
     }
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    File::open(path).map_err(io_error)?.read_to_end(&mut bytes).map_err(io_error)?;
+    File::open(path)
+        .map_err(io_error)?
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
     serde_json::from_slice(&bytes)
         .map_err(|error| DurableProjectStoreError::CorruptStore(error.to_string()))
 }
@@ -322,26 +377,39 @@ fn io_error(error: std::io::Error) -> DurableProjectStoreError {
 }
 
 fn atomic_replace(target: &Path, bytes: &[u8]) -> Result<(), DurableProjectStoreError> {
-    let parent = target.parent().ok_or_else(|| DurableProjectStoreError::Io(
-        "target path has no parent directory".into()
-    ))?;
-    let file_name = target.file_name().ok_or_else(|| DurableProjectStoreError::Io(
-        "target path has no file name".into()
-    ))?.to_string_lossy();
+    let parent = target.parent().ok_or_else(|| {
+        DurableProjectStoreError::Io("target path has no parent directory".into())
+    })?;
+    let file_name = target
+        .file_name()
+        .ok_or_else(|| DurableProjectStoreError::Io("target path has no file name".into()))?
+        .to_string_lossy();
     let mut temp_path = None;
     let mut temp_file = None;
     for _ in 0..32 {
         let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".{file_name}.{}.{}.tmp", std::process::id(), sequence));
-        match OpenOptions::new().write(true).create_new(true).open(&candidate) {
-            Ok(file) => { temp_path = Some(candidate); temp_file = Some(file); break; }
+        let candidate = parent.join(format!(
+            ".{file_name}.{}.{}.tmp",
+            std::process::id(),
+            sequence
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                temp_path = Some(candidate);
+                temp_file = Some(file);
+                break;
+            }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(io_error(error)),
         }
     }
-    let temp_path = temp_path.ok_or_else(|| DurableProjectStoreError::Io(
-        "could not allocate unique temporary file".into()
-    ))?;
+    let temp_path = temp_path.ok_or_else(|| {
+        DurableProjectStoreError::Io("could not allocate unique temporary file".into())
+    })?;
     let result = (|| {
         let mut file = temp_file.expect("temporary file allocated");
         file.write_all(bytes).map_err(io_error)?;
@@ -351,7 +419,9 @@ fn atomic_replace(target: &Path, bytes: &[u8]) -> Result<(), DurableProjectStore
         sync_directory(parent)?;
         Ok(())
     })();
-    if result.is_err() { let _ = fs::remove_file(&temp_path); }
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
     result
 }
 
@@ -371,45 +441,79 @@ fn replace_file(source: &Path, target: &Path) -> Result<(), DurableProjectStoreE
     }
     let source_w: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
     let target_w: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
-    let ok = unsafe { MoveFileExW(source_w.as_ptr(), target_w.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) };
-    if ok == 0 { Err(io_error(std::io::Error::last_os_error())) } else { Ok(()) }
+    let ok = unsafe {
+        MoveFileExW(
+            source_w.as_ptr(),
+            target_w.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if ok == 0 {
+        Err(io_error(std::io::Error::last_os_error()))
+    } else {
+        Ok(())
+    }
 }
 
 #[cfg(not(any(unix, windows)))]
 fn replace_file(_source: &Path, _target: &Path) -> Result<(), DurableProjectStoreError> {
-    Err(DurableProjectStoreError::Io("atomic replace is unsupported on this platform".into()))
+    Err(DurableProjectStoreError::Io(
+        "atomic replace is unsupported on this platform".into(),
+    ))
 }
 
 #[cfg(unix)]
 fn sync_directory(path: &Path) -> Result<(), DurableProjectStoreError> {
-    File::open(path).and_then(|directory| directory.sync_all()).map_err(io_error)
+    File::open(path)
+        .and_then(|directory| directory.sync_all())
+        .map_err(io_error)
 }
 
 #[cfg(windows)]
-fn sync_directory(_path: &Path) -> Result<(), DurableProjectStoreError> { Ok(()) }
+fn sync_directory(_path: &Path) -> Result<(), DurableProjectStoreError> {
+    Ok(())
+}
 
 #[cfg(not(any(unix, windows)))]
-fn sync_directory(_path: &Path) -> Result<(), DurableProjectStoreError> { Ok(()) }
+fn sync_directory(_path: &Path) -> Result<(), DurableProjectStoreError> {
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{project_model::{Application, ApplicationKind, ExecutionTarget}, standard_logic_block_registry, FbdGraph};
+    use crate::{
+        project_model::{Application, ApplicationKind, ExecutionTarget},
+        standard_logic_block_registry, FbdGraph,
+    };
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn fixture() -> (BlockTypeRegistry, SystemProject, PathBuf) {
         let registry = standard_logic_block_registry().unwrap();
         let project = SystemProject {
-            id: "site-a".into(), name: "Site A".into(), revision: 1,
+            id: "site-a".into(),
+            name: "Site A".into(),
+            revision: 1,
             applications: vec![Application {
-                id: "scada-app".into(), name: "SCADA".into(),
+                id: "scada-app".into(),
+                name: "SCADA".into(),
                 kind: ApplicationKind::Scada,
-                target: ExecutionTarget::ScadaHost { host_id: "host-a".into() },
-                revision: 1, graph: FbdGraph::default(), pages: vec![],
+                target: ExecutionTarget::ScadaHost {
+                    host_id: "host-a".into(),
+                },
+                revision: 1,
+                graph: FbdGraph::default(),
+                pages: vec![],
             }],
         };
-        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let root = std::env::temp_dir().join(format!("avic-project-store-{}-{unique}", std::process::id()));
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "avic-project-store-{}-{unique}",
+            std::process::id()
+        ));
         (registry, project, root)
     }
 
@@ -417,14 +521,25 @@ mod tests {
     fn durable_store_survives_reopen_and_preserves_revision_history() {
         let (registry, project, root) = fixture();
         let store = DurableProjectStore::open(&root).unwrap();
-        store.create(project.clone(), "engineer-a", &registry).unwrap();
+        store
+            .create(project.clone(), "engineer-a", &registry)
+            .unwrap();
         let mut next = project;
         next.revision = 2;
         next.applications[0].revision = 2;
         next.applications[0].name = "SCADA changed".into();
-        store.save(next, &ProjectWritePrecondition {
-            project_id: "site-a".into(), expected_project_revision: 1, application: None,
-        }, "engineer-a", &registry).unwrap();
+        store
+            .save(
+                next,
+                &ProjectWritePrecondition {
+                    project_id: "site-a".into(),
+                    expected_project_revision: 1,
+                    application: None,
+                },
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
         drop(store);
         let reopened = DurableProjectStore::open(&root).unwrap();
         assert_eq!(reopened.load("site-a", &registry).unwrap().revision, 2);
@@ -437,17 +552,40 @@ mod tests {
         let (registry, project, root) = fixture();
         let first = DurableProjectStore::open(&root).unwrap();
         let second = DurableProjectStore::open(&root).unwrap();
-        first.create(project.clone(), "engineer-a", &registry).unwrap();
+        first
+            .create(project.clone(), "engineer-a", &registry)
+            .unwrap();
         let mut next = project.clone();
         next.revision = 2;
         next.applications[0].revision = 2;
-        first.save(next.clone(), &ProjectWritePrecondition {
-            project_id: "site-a".into(), expected_project_revision: 1, application: None,
-        }, "engineer-a", &registry).unwrap();
-        let stale = second.save(next, &ProjectWritePrecondition {
-            project_id: "site-a".into(), expected_project_revision: 1, application: None,
-        }, "engineer-b", &registry);
-        assert!(matches!(stale, Err(DurableProjectStoreError::Conflict(ProjectModelError::StaleProjectRevision { .. }))));
+        first
+            .save(
+                next.clone(),
+                &ProjectWritePrecondition {
+                    project_id: "site-a".into(),
+                    expected_project_revision: 1,
+                    application: None,
+                },
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
+        let stale = second.save(
+            next,
+            &ProjectWritePrecondition {
+                project_id: "site-a".into(),
+                expected_project_revision: 1,
+                application: None,
+            },
+            "engineer-b",
+            &registry,
+        );
+        assert!(matches!(
+            stale,
+            Err(DurableProjectStoreError::Conflict(
+                ProjectModelError::StaleProjectRevision { .. }
+            ))
+        ));
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -457,7 +595,9 @@ mod tests {
         let (registry, project, root) = fixture();
         let first = DurableProjectStore::open(&root).unwrap();
         let second = DurableProjectStore::open(&root).unwrap();
-        first.create(project.clone(), "engineer-a", &registry).unwrap();
+        first
+            .create(project.clone(), "engineer-a", &registry)
+            .unwrap();
         let mut candidate_a = project.clone();
         candidate_a.revision = 2;
         candidate_a.applications[0].revision = 2;
@@ -465,24 +605,42 @@ mod tests {
         let mut candidate_b = candidate_a.clone();
         candidate_b.applications[0].name = "Writer B".into();
         let barrier = Arc::new(Barrier::new(2));
-        let spawn = |store: DurableProjectStore, candidate: SystemProject, actor: &'static str, barrier: Arc<Barrier>| {
+        let spawn = |store: DurableProjectStore,
+                     candidate: SystemProject,
+                     actor: &'static str,
+                     barrier: Arc<Barrier>| {
             let registry = registry.clone();
             thread::spawn(move || {
                 barrier.wait();
-                store.save(candidate, &ProjectWritePrecondition {
-                    project_id: "site-a".into(), expected_project_revision: 1, application: None,
-                }, actor, &registry)
+                store.save(
+                    candidate,
+                    &ProjectWritePrecondition {
+                        project_id: "site-a".into(),
+                        expected_project_revision: 1,
+                        application: None,
+                    },
+                    actor,
+                    &registry,
+                )
             })
         };
         let a = spawn(first, candidate_a, "engineer-a", barrier.clone());
         let b = spawn(second, candidate_b, "engineer-b", barrier);
         let outcomes = [a.join().unwrap(), b.join().unwrap()];
         assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
-        assert_eq!(outcomes.iter().filter(|result| matches!(result.as_ref(), Err(DurableProjectStoreError::Conflict(_)))).count(), 1);
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|result| matches!(
+                    result.as_ref(),
+                    Err(DurableProjectStoreError::Conflict(_))
+                ))
+                .count(),
+            1
+        );
         let reopened = DurableProjectStore::open(&root).unwrap();
         assert_eq!(reopened.load("site-a", &registry).unwrap().revision, 2);
         assert_eq!(reopened.history("site-a", &registry).unwrap().len(), 2);
         fs::remove_dir_all(root).unwrap();
     }
-
 }
