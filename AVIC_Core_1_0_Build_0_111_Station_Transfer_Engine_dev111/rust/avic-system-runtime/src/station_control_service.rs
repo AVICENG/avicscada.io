@@ -19,6 +19,7 @@ use crate::worker_ingress::{
     TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerIngressLimits,
     WorkerIngressStats, WorkerPoint, WorkerPublishOutcome,
 };
+use std::collections::BTreeSet;
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -28,6 +29,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const STATION_CONTROL_QUEUE_CAPACITY: usize = 128;
 pub const DEFAULT_CONTROL_REPLY_TTL_NS: u64 = 2_000_000_000;
 pub const MAX_TELEMETRY_DRAIN_BATCH: usize = 4_096;
+pub const MAX_POINT_SNAPSHOT_BATCH: usize = 256;
+pub const MAX_POINT_SNAPSHOT_ID_BYTES: usize = 256;
 const AUTOMATIC_TELEMETRY_DRAIN_BATCH: usize = 256;
 const TELEMETRY_PUMP_INTERVAL: Duration = Duration::from_millis(10);
 
@@ -130,6 +133,10 @@ enum Command {
         point_id: String,
         response: SyncSender<Option<PointValue>>,
     },
+    PointSnapshots {
+        point_ids: Vec<String>,
+        response: SyncSender<StationPointSnapshotBatch>,
+    },
     #[cfg(test)]
     HoldOwnerForTest {
         entered: SyncSender<()>,
@@ -147,6 +154,23 @@ enum Command {
         response: SyncSender<Result<(RuntimeControlOutcome, Vec<u8>), RuntimeControlError>>,
     },
     Shutdown,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointSnapshotEntry {
+    pub point_id: String,
+    pub value: Option<PointValue>,
+}
+
+/// A bounded, owner-consistent read of explicitly selected points.
+/// Station identity, Generation and Runtime state are captured in the same
+/// owner turn as the values; no broad point dump is exposed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StationPointSnapshotBatch {
+    pub station_id: String,
+    pub generation: u64,
+    pub runtime_state: StationRuntimeState,
+    pub points: Vec<PointSnapshotEntry>,
 }
 
 #[derive(Clone)]
@@ -617,6 +641,37 @@ impl StationRuntimeControlClient {
         response_rx.recv_timeout(timeout).map_err(map_owner_timeout)
     }
 
+    /// Read an explicit bounded set of canonical Points in one owner-queue
+    /// operation. The returned values share one Station/Generation snapshot.
+    pub fn point_snapshots(
+        &self,
+        point_ids: Vec<String>,
+        timeout: Duration,
+    ) -> Result<StationPointSnapshotBatch, StationDataPlaneError> {
+        if point_ids.is_empty()
+            || point_ids.len() > MAX_POINT_SNAPSHOT_BATCH
+            || timeout.is_zero()
+        {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let mut unique = BTreeSet::new();
+        for point_id in &point_ids {
+            if point_id.trim().is_empty()
+                || point_id.len() > MAX_POINT_SNAPSHOT_ID_BYTES
+                || point_id.bytes().any(|byte| byte.is_ascii_control())
+                || !unique.insert(point_id.as_str())
+            {
+                return Err(StationDataPlaneError::InvalidRequest);
+            }
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::PointSnapshots {
+            point_ids,
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)
+    }
+
     pub fn ingress_stats(
         &self,
         timeout: Duration,
@@ -1075,6 +1130,24 @@ fn run_owner(
             }
             Command::PointSnapshot { point_id, response } => {
                 let _ = response.send(runtime.point_snapshot(&point_id));
+            }
+            Command::PointSnapshots {
+                point_ids,
+                response,
+            } => {
+                let points = point_ids
+                    .into_iter()
+                    .map(|point_id| PointSnapshotEntry {
+                        value: runtime.point_snapshot(&point_id),
+                        point_id,
+                    })
+                    .collect();
+                let _ = response.send(StationPointSnapshotBatch {
+                    station_id: runtime.station_id().to_owned(),
+                    generation: runtime.generation(),
+                    runtime_state: runtime.state(),
+                    points,
+                });
             }
             Command::RegisterSession {
                 key,
@@ -2017,6 +2090,22 @@ mod tests {
         };
         assert_eq!(published.value, Value::from(21));
         assert_eq!(published.sequence, 1);
+        let point_context = client
+            .point_snapshots(
+                vec!["space.temp".to_owned(), "space.missing".to_owned()],
+                Duration::from_secs(2),
+            )
+            .unwrap();
+        assert_eq!(point_context.station_id, context.station_id);
+        assert_eq!(point_context.generation, context.generation);
+        assert_eq!(point_context.runtime_state, StationRuntimeState::Running);
+        assert_eq!(point_context.points.len(), 2);
+        assert_eq!(point_context.points[0].point_id, "space.temp");
+        assert_eq!(point_context.points[0].value.as_ref().unwrap().value, Value::from(21));
+        assert_eq!(point_context.points[0].value.as_ref().unwrap().quality, PointQuality::Good);
+        assert_eq!(point_context.points[0].value.as_ref().unwrap().sequence, 1);
+        assert_eq!(point_context.points[1].point_id, "space.missing");
+        assert!(point_context.points[1].value.is_none());
         assert_eq!(
             client
                 .ingress_stats(Duration::from_secs(2))
