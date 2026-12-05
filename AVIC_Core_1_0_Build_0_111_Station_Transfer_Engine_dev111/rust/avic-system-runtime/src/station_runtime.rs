@@ -25,6 +25,7 @@ use crate::fbd_runtime::{
 };
 use crate::point_value_v2::EffectiveQuality;
 use crate::session_auth::{SessionContext, SessionKeyMaterial};
+use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::startup_grace::{
     CommandAdmission, DependencyReadiness, StartupDependencyPolicy, StartupGraceCoordinator,
     StartupGraceError,
@@ -195,6 +196,7 @@ pub enum RuntimeTransitionError {
     },
     BindingsStillOwned,
     FbdScheduleNotConfigured,
+    DeploymentIdentityMismatch,
 }
 
 /// Single-writer Point/Signal state owned by one Station Runtime instance.
@@ -203,6 +205,8 @@ pub enum RuntimeTransitionError {
 pub struct StationRuntime {
     station_id: String,
     generation: u64,
+    /// Set once from the sealed verified Manifest set before activation.
+    deployment_identity: Option<StationDeploymentIdentity>,
     state: StationRuntimeState,
     points: BTreeMap<String, PointValue>,
     /// Runtime-owned binding admission state; Supervisor owns process lifecycle.
@@ -244,6 +248,7 @@ impl StationRuntime {
         Ok(Self {
             station_id,
             generation,
+            deployment_identity: None,
             state: StationRuntimeState::Prepared,
             points: BTreeMap::new(),
             control_bindings: ControlBindingRegistry::new(),
@@ -259,6 +264,34 @@ impl StationRuntime {
             revoked_control_tombstones: BTreeMap::new(),
             revoked_control_order: std::collections::VecDeque::new(),
         })
+    }
+
+    /// Bind the exact sealed Station deployment before Runtime activation.
+    /// This is one-way for the lifetime of this Runtime instance.
+    pub fn bind_deployment_identity(
+        &mut self,
+        identity: StationDeploymentIdentity,
+    ) -> Result<(), RuntimeTransitionError> {
+        if self.state != StationRuntimeState::Prepared
+            || identity.station_id() != self.station_id
+            || identity.generation() != self.generation
+            || identity.installation_id().trim().is_empty()
+            || identity.project_id().trim().is_empty()
+        {
+            return Err(RuntimeTransitionError::DeploymentIdentityMismatch);
+        }
+        match self.deployment_identity.as_ref() {
+            Some(existing) if existing == &identity => Ok(()),
+            Some(_) => Err(RuntimeTransitionError::DeploymentIdentityMismatch),
+            None => {
+                self.deployment_identity = Some(identity);
+                Ok(())
+            }
+        }
+    }
+
+    pub fn deployment_identity(&self) -> Option<&StationDeploymentIdentity> {
+        self.deployment_identity.as_ref()
     }
 
     /// Install a compiler-produced FBD IR engine before the Station starts.
