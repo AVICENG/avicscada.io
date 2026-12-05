@@ -7,7 +7,13 @@
 //! this module does not perform signature verification itself.
 
 use crate::host_control::{ResolvedPointManifest, VerifiedStationArtifactIdentity};
+use crate::station_control_service::{
+    StationDataPlaneError, StationPointSnapshotBatch, StationRuntimeControlClient,
+    MAX_POINT_SNAPSHOT_PAGE,
+};
+use crate::station_runtime::{PointValue, StationRuntimeState};
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StationDeploymentScope {
@@ -50,6 +56,36 @@ pub struct VerifiedStationManifestSet {
     scope: StationDeploymentScope,
     manifests: BTreeMap<String, StationManifestRecord>,
     points: BTreeMap<String, StationPointSource>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StationPointContextEntry {
+    pub point_id: String,
+    pub driver_instance_id: String,
+    pub manifest_id: String,
+    pub source_id: String,
+    /// None means the Runtime had no value for this catalogued point.
+    /// Quality and timestamps remain inside PointValue and are never normalized.
+    pub value: Option<PointValue>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StationPointContextSnapshot {
+    pub station_id: String,
+    pub generation: u64,
+    pub runtime_state: StationRuntimeState,
+    pub points: Vec<StationPointContextEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StationPointContextError {
+    InvalidSelection,
+    UnknownPoint(String),
+    DataPlane(StationDataPlaneError),
+    SnapshotIdentityMismatch,
+    SnapshotPointMismatch,
+    PointSourceMismatch(String),
+    PointGenerationMismatch(String),
 }
 
 fn valid_id(value: &str) -> bool {
@@ -176,6 +212,86 @@ impl VerifiedStationManifestSet {
 
     pub fn point_source(&self, point_id: &str) -> Option<&StationPointSource> {
         self.points.get(point_id)
+    }
+
+
+    /// Read a bounded selection through the sole Station Runtime owner.
+    /// Selection is constrained to this verified manifest catalog; every
+    /// returned value is checked against the catalog's source and generation.
+    /// This is a read-only engineering/AI context path, never a command path.
+    pub fn read_point_context(
+        &self,
+        client: &StationRuntimeControlClient,
+        point_ids: &[String],
+        timeout: Duration,
+    ) -> Result<StationPointContextSnapshot, StationPointContextError> {
+        if point_ids.is_empty() || point_ids.len() > MAX_POINT_SNAPSHOT_PAGE || timeout.is_zero() {
+            return Err(StationPointContextError::InvalidSelection);
+        }
+        let mut selected = BTreeMap::new();
+        for point_id in point_ids {
+            let source = self
+                .point_source(point_id)
+                .ok_or_else(|| StationPointContextError::UnknownPoint(point_id.clone()))?;
+            if selected.insert(point_id.as_str(), source).is_some() {
+                return Err(StationPointContextError::InvalidSelection);
+            }
+        }
+        let snapshot = client
+            .point_snapshot_page(point_ids.to_vec(), timeout)
+            .map_err(StationPointContextError::DataPlane)?;
+        self.validate_point_context(point_ids, snapshot)
+    }
+
+    fn validate_point_context(
+        &self,
+        point_ids: &[String],
+        snapshot: StationPointSnapshotBatch,
+    ) -> Result<StationPointContextSnapshot, StationPointContextError> {
+        if snapshot.station_id != self.scope.station_id
+            || snapshot.generation != self.scope.artifact_generation
+        {
+            return Err(StationPointContextError::SnapshotIdentityMismatch);
+        }
+        if snapshot.points.len() != point_ids.len() {
+            return Err(StationPointContextError::SnapshotPointMismatch);
+        }
+
+        let mut entries = Vec::with_capacity(snapshot.points.len());
+        for (expected_id, point) in point_ids.iter().zip(snapshot.points) {
+            if point.point_id != *expected_id {
+                return Err(StationPointContextError::SnapshotPointMismatch);
+            }
+            let source = self
+                .point_source(expected_id)
+                .ok_or_else(|| StationPointContextError::UnknownPoint(expected_id.clone()))?;
+            if let Some(value) = point.value.as_ref() {
+                if value.source_id != source.source_id {
+                    return Err(StationPointContextError::PointSourceMismatch(
+                        expected_id.clone(),
+                    ));
+                }
+                if value.generation != self.scope.artifact_generation {
+                    return Err(StationPointContextError::PointGenerationMismatch(
+                        expected_id.clone(),
+                    ));
+                }
+            }
+            entries.push(StationPointContextEntry {
+                point_id: expected_id.clone(),
+                driver_instance_id: source.driver_instance_id.clone(),
+                manifest_id: source.manifest_id.clone(),
+                source_id: source.source_id.clone(),
+                value: point.value,
+            });
+        }
+
+        Ok(StationPointContextSnapshot {
+            station_id: snapshot.station_id,
+            generation: snapshot.generation,
+            runtime_state: snapshot.runtime_state,
+            points: entries,
+        })
     }
 
     pub fn manifests(&self) -> impl Iterator<Item = &StationManifestRecord> {
