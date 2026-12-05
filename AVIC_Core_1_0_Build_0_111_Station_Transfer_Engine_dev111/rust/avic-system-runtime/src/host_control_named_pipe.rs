@@ -34,7 +34,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
-    PeekNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken, SetEvent,
@@ -434,35 +434,24 @@ fn serve_one_request(
     };
     write_host_control_frame(&mut io, &response)?;
     io.flush()?;
-    wait_until_client_consumes_response(pipe, deadline)
+    wait_for_client_close(pipe, shutdown_event, deadline)
 }
 
-fn wait_until_client_consumes_response(pipe: HANDLE, deadline: Instant) -> io::Result<()> {
-    loop {
-        let mut bytes_available = 0u32;
-        if unsafe {
-            PeekNamedPipe(
-                pipe,
-                ptr::null_mut(),
-                0,
-                ptr::null_mut(),
-                &mut bytes_available,
-                ptr::null_mut(),
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        if bytes_available == 0 {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "client did not consume the Host Control response before the deadline",
-            ));
-        }
-        thread::sleep(Duration::from_millis(1));
+/// The server-side PeekNamedPipe count is for bytes arriving from the client,
+/// not the response bytes waiting for the client. Wait for the one-request
+/// client to close instead; this keeps the response available until it is read.
+fn wait_for_client_close(
+    pipe: HANDLE,
+    shutdown_event: HANDLE,
+    deadline: Instant,
+) -> io::Result<()> {
+    let mut trailing = [0u8; 1];
+    match read_pipe(pipe, shutdown_event, &mut trailing, deadline)? {
+        0 => Ok(()),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "client sent trailing bytes after the Host Control response",
+        )),
     }
 }
 

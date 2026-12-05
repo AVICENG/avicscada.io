@@ -505,10 +505,10 @@ pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemEr
         ports: vec![bool_output("OUT")],
     })?;
 
-    // Initial numeric FBD contracts are deliberately dimensionless. Unit-aware
-    // arithmetic is admitted only after explicit conversion/dimension rules are
-    // implemented; the runtime still fails closed for these not-yet-executable
-    // numeric block types.
+    // Initial F64 numeric FBD contracts are deliberately dimensionless. The
+    // Rust Station Runtime executes this arithmetic/comparison subset with
+    // finite-value checks; other scalar types and unit-aware conversion remain
+    // unavailable until explicit conversion and dimension rules are defined.
     let float64_input = |id: &str| PortDescriptor {
         id: id.into(),
         direction: PortDirection::Input,

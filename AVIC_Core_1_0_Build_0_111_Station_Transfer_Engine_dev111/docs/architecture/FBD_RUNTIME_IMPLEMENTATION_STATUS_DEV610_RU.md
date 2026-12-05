@@ -33,7 +33,7 @@ PR: #150 (Draft)
 - Typed signal envelope на уровне FBD Runtime различает Bool и F64; сохраняет quality, source timestamp, source sequence, Station Generation и Artifact ID.
 - Исполняются F64 ADD/SUBTRACT/MULTIPLY/DIVIDE и GREATER_THAN/LESS_THAN. Результаты F64 публикуются в canonical Station Points как JSON numbers.
 - DELAY публикует значение предыдущего завершённого scan; новое состояние коммитится после полного scan.
-- Внешний Boolean Input принимается только для объявленного input block.
+- Внешние Boolean и F64 Input принимаются только для объявленных input blocks.
 - Вход fenced по Station Generation, Artifact ID и монотонной sequence.
 - Quality GOOD/UNCERTAIN/BAD/COMM_LOST распространяется по Boolean-операциям. BAD и COMM_LOST не дают Boolean value.
 - Есть верхний предел количества блоков, scan execution budget и fail-closed fault при превышении.
@@ -65,7 +65,7 @@ PR: #150 (Draft)
 - Полный typed signal envelope с source/provenance chain, type/unit metadata и runtime timestamps по всему графу.
 - Numeric execution для I8–U64 и F32, unit-aware arithmetic/conversion blocks и полная точность/округление для финансовых или метрологических типов.
 - Для текущих F64 blocks: NaN/Infinity на входе отклоняются; divide-by-zero и non-finite arithmetic results дают BAD без числового значения.
-- Compare, math, selector, timer, latch, edge, PID, HVAC и прочие standard blocks.
+- Остальные Compare/Math blocks за пределами начального F64 набора, selector, timer, latch, edge, PID, HVAC и прочие standard blocks.
 - Параметры блоков и сериализуемая canonical model страниц/блоков/связей.
 - Полная task model: execution domains, priority, phase, per-task deadlines, watchdog и независимые fault domains.
 - Загрузка FBD IR из подписанного Station Artifact через production stage/validate/activate pipeline. Сейчас engine получает registry/IR от вызывающего кода.
@@ -100,7 +100,7 @@ FBD Runtime нельзя объявлять production-ready, пока не вы
 | DELAY state boundary | IMPLEMENTED FOUNDATION |
 | Scan scheduler | IMPLEMENTED FOUNDATION |
 | Station Point output binding | IMPLEMENTED FOUNDATION |
-| Windows/Linux test execution | PENDING exact-HEAD CI confirmation for DEV604 |
+| Windows/Linux test execution | Linux Runtime + Windows/Linux Engineering Core PASS; Windows Runtime blocked by Host Control Named Pipe response-close regression; rerun after DEV607 fix |
 | Artifact activation integration | NOT IMPLEMENTED |
 | Authenticated Worker input integration | NOT IMPLEMENTED |
 | Full block library / numeric semantics | NOT IMPLEMENTED |
