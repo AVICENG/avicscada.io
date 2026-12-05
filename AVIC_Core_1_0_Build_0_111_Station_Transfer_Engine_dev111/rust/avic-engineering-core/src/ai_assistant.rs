@@ -454,7 +454,7 @@ fn application_matches_scope(application: &Application, scope: &AiRequestScope) 
     scope
         .target_id
         .as_deref()
-        .is_none_or(|target_id| application_targets(application, target_id))
+        .map_or(true, |target_id| application_targets(application, target_id))
 }
 
 /// Build a bounded context from a canonical model. Read-only; no model calls.
