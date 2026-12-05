@@ -312,6 +312,10 @@ impl VerifiedStationPointCatalog {
         self.bindings.len()
     }
 
+    pub fn point_binding(&self, point_id: &str) -> Option<&StationCatalogPointBinding> {
+        self.bindings.get(point_id)
+    }
+
     /// Deterministic bounded page. The offset is a catalog cursor, not a
     /// Station point limit; callers continue until the returned page is short.
     pub fn point_bindings_page(
