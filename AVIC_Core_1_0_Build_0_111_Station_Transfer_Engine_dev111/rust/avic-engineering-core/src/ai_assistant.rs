@@ -454,8 +454,8 @@ impl AiChangeSet {
     /// request envelope. A model may only submit a fresh PROPOSED Change Set;
     /// lifecycle state and integrity hash are assigned by trusted Rust services.
     ///
-    /// This is an envelope check, not the RBAC decision itself: the Gateway must
-    /// populate requested_capabilities only after principal/scope policy checks.
+    /// This checks the trusted grant set, not user-supplied requested capabilities.
+    /// The trusted Gateway must derive grants from verified session/RBAC/license policy.
     pub fn validate_model_proposal(
         &self,
         request: &AiAuthorizedRequest,
@@ -983,9 +983,27 @@ mod tests {
     }
 
     #[test]
+    fn user_requested_capability_is_not_authority_without_trusted_grant() {
+        let registry = AiToolRegistry::standard();
+        let raw = request_with_capabilities(&[AiCapability::ReadPointCatalog]);
+        let ungranted = AiAuthorizedRequest::from_trusted_gateway(raw.clone(), BTreeSet::new()).unwrap();
+        let invocation = AiToolInvocation { tool_id: AiToolId::ReadPointCatalog, scope: scope() };
+        assert_eq!(
+            registry.authorize(&ungranted, &invocation).err(),
+            Some(AiContractError::CapabilityNotRequested)
+        );
+
+        let forged_grant = [AiCapability::ProposeNetworkConfiguration].into_iter().collect();
+        assert_eq!(
+            AiAuthorizedRequest::from_trusted_gateway(raw, forged_grant).err(),
+            Some(AiContractError::CapabilityGrantExceedsRequest)
+        );
+    }
+
+    #[test]
     fn ai_tool_registry_requires_application_scope_for_fbd_proposals() {
         let registry = AiToolRegistry::standard();
-        let mut request = authorized_request_with_capabilities(&[AiCapability::ProposeFbdGraphChange]);
+        let request = authorized_request_with_capabilities(&[AiCapability::ProposeFbdGraphChange]);
         let mut raw = request.request.clone();
         raw.scope.application_id = None;
         raw.scope.expected_application_revision = None;
