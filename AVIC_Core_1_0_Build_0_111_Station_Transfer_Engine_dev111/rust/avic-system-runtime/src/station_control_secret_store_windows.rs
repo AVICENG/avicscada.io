@@ -2,7 +2,6 @@
 use crate::session_auth::SessionContext;
 use crate::station_control_handshake::{StationControlSecretStore, StoredStationControlCredential};
 use serde::Deserialize;
-use std::ffi::c_void;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::os::windows::ffi::OsStrExt;
@@ -129,11 +128,11 @@ impl WindowsStationControlSecretStore {
             plaintext_result.map_err(|_| invalid("credential record serialization failed"))?,
         );
         let entropy_bytes = key_id.as_bytes();
-        let mut input = CRYPT_INTEGER_BLOB {
+        let input = CRYPT_INTEGER_BLOB {
             cbData: plaintext.len() as u32,
             pbData: plaintext.as_mut_ptr(),
         };
-        let mut entropy = CRYPT_INTEGER_BLOB {
+        let entropy = CRYPT_INTEGER_BLOB {
             cbData: entropy_bytes.len() as u32,
             pbData: entropy_bytes.as_ptr() as *mut u8,
         };
@@ -143,9 +142,9 @@ impl WindowsStationControlSecretStore {
         };
         let ok = unsafe {
             CryptProtectData(
-                &mut input,
+                &input,
                 std::ptr::null_mut(),
-                &mut entropy,
+                &entropy,
                 std::ptr::null(),
                 std::ptr::null(),
                 CRYPTPROTECT_UI_FORBIDDEN,
@@ -187,7 +186,7 @@ impl WindowsStationControlSecretStore {
                     "new credential file is not a regular non-reparse file",
                 ));
             }
-            verify_service_acl_handle(file.as_raw_handle() as *mut c_void, &self.service_sid)?;
+            verify_service_acl_handle(file.as_raw_handle(), &self.service_sid)?;
             file.write_all(&protected)?;
             file.sync_all()?;
             Ok(())
@@ -219,7 +218,7 @@ impl WindowsStationControlSecretStore {
                 "credential revocation target type, reparse state or size rejected",
             ));
         }
-        let handle = file.as_raw_handle() as *mut c_void;
+        let handle = file.as_raw_handle();
         verify_service_acl_handle(handle, &self.service_sid)?;
         let disposition = FileDispositionInfo { delete_file: 1 };
         let ok = unsafe {
@@ -255,7 +254,7 @@ impl WindowsStationControlSecretStore {
 impl StationControlSecretStore for WindowsStationControlSecretStore {
     fn load(&self, key_id: &str) -> io::Result<StoredStationControlCredential> {
         let path = self.root.join(Self::filename(key_id)?);
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .read(true)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&path)?;
@@ -269,7 +268,7 @@ impl StationControlSecretStore for WindowsStationControlSecretStore {
                 "credential file type, reparse state or size rejected",
             ));
         }
-        verify_service_acl_handle(file.as_raw_handle() as *mut c_void, &self.service_sid)?;
+        verify_service_acl_handle(file.as_raw_handle(), &self.service_sid)?;
         let mut protected = Zeroizing::new(Vec::with_capacity(metadata.len() as usize));
         file.take(MAX_PROTECTED_FILE_BYTES + 1)
             .read_to_end(&mut protected)?;
@@ -277,11 +276,11 @@ impl StationControlSecretStore for WindowsStationControlSecretStore {
             return Err(invalid_data("DPAPI credential exceeds size limit"));
         }
         let entropy_bytes = key_id.as_bytes();
-        let mut input = CRYPT_INTEGER_BLOB {
+        let input = CRYPT_INTEGER_BLOB {
             cbData: protected.len() as u32,
             pbData: protected.as_mut_ptr(),
         };
-        let mut entropy = CRYPT_INTEGER_BLOB {
+        let entropy = CRYPT_INTEGER_BLOB {
             cbData: entropy_bytes.len() as u32,
             pbData: entropy_bytes.as_ptr() as *mut u8,
         };
@@ -291,9 +290,9 @@ impl StationControlSecretStore for WindowsStationControlSecretStore {
         };
         let ok = unsafe {
             CryptUnprotectData(
-                &mut input,
+                &input,
                 std::ptr::null_mut(),
-                &mut entropy,
+                &entropy,
                 std::ptr::null(),
                 std::ptr::null(),
                 CRYPTPROTECT_UI_FORBIDDEN,
@@ -390,7 +389,7 @@ fn verify_service_acl_handle(handle: *mut c_void, service_sid: &[u8]) -> io::Res
     }
     let result = validate_security_descriptor(owner, dacl, descriptor, service_sid);
     unsafe {
-        LocalFree(descriptor as *mut c_void);
+        LocalFree(descriptor);
     }
     result
 }
@@ -417,7 +416,7 @@ fn verify_service_acl(path: &Path, service_sid: &[u8]) -> io::Result<()> {
     }
     let result = validate_security_descriptor(owner, dacl, descriptor, service_sid);
     unsafe {
-        LocalFree(descriptor as *mut c_void);
+        LocalFree(descriptor);
     }
     result
 }
@@ -510,7 +509,7 @@ fn parse_sid(value: &str) -> io::Result<Vec<u8>> {
     let length = unsafe { GetLengthSid(sid) } as usize;
     let bytes = unsafe { std::slice::from_raw_parts(sid as *const u8, length) }.to_vec();
     unsafe {
-        LocalFree(sid as *mut c_void);
+        LocalFree(sid);
     }
     Ok(bytes)
 }
@@ -532,7 +531,7 @@ fn encode_hex(bytes: &[u8]) -> String {
 
 fn decode_hex(value: &str) -> io::Result<Vec<u8>> {
     if value.is_empty()
-        || value.len() % 2 != 0
+        || !value.len().is_multiple_of(2)
         || value.len() > 8192
         || !value.bytes().all(|b| b.is_ascii_hexdigit())
     {
@@ -548,7 +547,9 @@ fn decode_hex(value: &str) -> io::Result<Vec<u8>> {
     };
     Ok(value
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|p| (digit(p[0]) << 4) | digit(p[1]))
         .collect())
 }
