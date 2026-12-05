@@ -295,7 +295,7 @@ impl DeadlineNamedPipeIo {
         let wait = unsafe { WaitForSingleObject(event.as_raw_handle() as HANDLE, millis) };
         if wait == WAIT_TIMEOUT {
             unsafe {
-                CancelIoEx(pipe, &mut overlapped);
+                CancelIoEx(pipe, &overlapped);
                 WaitForSingleObject(event.as_raw_handle() as HANDLE, u32::MAX);
             }
             return Err(io::Error::new(
@@ -306,7 +306,7 @@ impl DeadlineNamedPipeIo {
         if wait != WAIT_OBJECT_0 {
             return Err(io::Error::last_os_error());
         }
-        if unsafe { GetOverlappedResult(pipe, &mut overlapped, &mut transferred, 0) } == 0 {
+        if unsafe { GetOverlappedResult(pipe, &overlapped, &mut transferred, 0) } == 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(transferred as usize)
