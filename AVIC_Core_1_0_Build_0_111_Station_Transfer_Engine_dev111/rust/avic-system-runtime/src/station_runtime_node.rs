@@ -171,6 +171,20 @@ mod linux_tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
+    fn node_rejects_runtime_without_sealed_deployment_identity() {
+        let runtime = StationRuntime::new("station-node-test", 1).unwrap();
+        let result = StationRuntimeNode::start_endpoint(
+            runtime,
+            StationMonotonicClock::new(),
+            |_client, _shutdown, _replay_guard| Ok(()),
+        );
+        assert!(matches!(
+            result,
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput
+        ));
+    }
+
+    #[test]
     fn node_starts_and_stops_separate_uds_endpoint_and_runtime_owner() {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
