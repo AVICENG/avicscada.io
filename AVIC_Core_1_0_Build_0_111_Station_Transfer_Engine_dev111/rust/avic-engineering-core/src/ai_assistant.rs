@@ -423,6 +423,7 @@ pub enum AiContextError {
     ContextTooLarge,
     TargetNotFound(String),
     TargetMismatch(String),
+    StationNotFound(String),
     Store(String),
 }
 
@@ -435,8 +436,25 @@ impl From<DurableProjectStoreError> for AiContextError {
 fn application_targets(application: &Application, target_id: &str) -> bool {
     match &application.target {
         ExecutionTarget::ScadaHost { host_id } => host_id == target_id,
-        ExecutionTarget::Controller { controller_id } => controller_id == target_id,
+        ExecutionTarget::Controller { controller_id }
+        | ExecutionTarget::ControllerStation { controller_id, .. } => controller_id == target_id,
     }
+}
+
+fn application_matches_scope(application: &Application, scope: &AiRequestScope) -> bool {
+    if let Some(station_id) = scope.station_id.as_deref() {
+        match &application.target {
+            ExecutionTarget::ControllerStation {
+                controller_id: _,
+                station_id: bound_station_id,
+            } if bound_station_id == station_id => {}
+            _ => return false,
+        }
+    }
+    scope
+        .target_id
+        .as_deref()
+        .is_none_or(|target_id| application_targets(application, target_id))
 }
 
 /// Build a bounded context from a canonical model. Read-only; no model calls.
@@ -445,11 +463,8 @@ pub fn build_project_context(
     scope: &AiRequestScope,
 ) -> Result<AiContextSnapshot, AiContextError> {
     scope.validate().map_err(|_| AiContextError::InvalidScope)?;
-    // The current canonical model has no Station ID on Application yet.
-    // Do not silently treat an unverified station scope as an unrestricted one.
-    if scope.station_id.is_some() {
-        return Err(AiContextError::InvalidScope);
-    }
+    // Station-scoped context is admitted only through an explicit
+    // ControllerStation target in the canonical project model.
     if project.id != scope.project_id {
         return Err(AiContextError::InvalidScope);
     }
@@ -476,10 +491,14 @@ pub fn build_project_context(
                     actual: application.revision,
                 });
             }
-            if let Some(target_id) = scope.target_id.as_deref() {
-                if !application_targets(application, target_id) {
+            if !application_matches_scope(application, scope) {
+                if let Some(station_id) = scope.station_id.as_deref() {
+                    return Err(AiContextError::StationNotFound(station_id.to_owned()));
+                }
+                if let Some(target_id) = scope.target_id.as_deref() {
                     return Err(AiContextError::TargetMismatch(target_id.to_owned()));
                 }
+                return Err(AiContextError::InvalidScope);
             }
             vec![application]
         }
@@ -487,13 +506,13 @@ pub fn build_project_context(
             let applications: Vec<&Application> = project
                 .applications
                 .iter()
-                .filter(|application| match scope.target_id.as_deref() {
-                    Some(target_id) => application_targets(application, target_id),
-                    None => true,
-                })
+                .filter(|application| application_matches_scope(application, scope))
                 .collect();
-            if let Some(target_id) = scope.target_id.as_deref() {
-                if applications.is_empty() {
+            if applications.is_empty() {
+                if let Some(station_id) = scope.station_id.as_deref() {
+                    return Err(AiContextError::StationNotFound(station_id.to_owned()));
+                }
+                if let Some(target_id) = scope.target_id.as_deref() {
                     return Err(AiContextError::TargetNotFound(target_id.to_owned()));
                 }
             }
@@ -824,7 +843,7 @@ mod tests {
         station_scope.station_id = Some("station-1".into());
         assert_eq!(
             build_project_context(&project, &station_scope),
-            Err(AiContextError::InvalidScope)
+            Err(AiContextError::StationNotFound("station-1".into()))
         );
 
         let mut matching_target = scope();
@@ -835,6 +854,29 @@ mod tests {
                 .applications
                 .len(),
             1
+        );
+    }
+
+    #[test]
+    fn project_context_resolves_only_the_explicitly_bound_station_application() {
+        let mut project = sample_project();
+        project.applications[0].kind = ApplicationKind::Controller;
+        project.applications[0].target = ExecutionTarget::ControllerStation {
+            controller_id: "controller-ahu-01".into(),
+            station_id: "station-ahu-01".into(),
+        };
+
+        let mut station_scope = scope();
+        station_scope.station_id = Some("station-ahu-01".into());
+        station_scope.target_id = Some("controller-ahu-01".into());
+        let context = build_project_context(&project, &station_scope).unwrap();
+        assert_eq!(context.applications.len(), 1);
+        assert_eq!(context.applications[0].application_id, "app-1");
+
+        station_scope.station_id = Some("station-other".into());
+        assert_eq!(
+            build_project_context(&project, &station_scope),
+            Err(AiContextError::StationNotFound("station-other".into()))
         );
     }
 
