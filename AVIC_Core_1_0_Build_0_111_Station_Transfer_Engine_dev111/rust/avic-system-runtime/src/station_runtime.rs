@@ -282,7 +282,7 @@ impl StationRuntime {
         identity: StationDeploymentIdentity,
     ) -> Result<(), RuntimeTransitionError> {
         if self.state != StationRuntimeState::Prepared
-            || identity.station_id() != self.station_id
+            || identity.station_id() != self.station_id.as_str()
             || identity.generation() != self.generation
             || identity.installation_id().trim().is_empty()
             || identity.project_id().trim().is_empty()
