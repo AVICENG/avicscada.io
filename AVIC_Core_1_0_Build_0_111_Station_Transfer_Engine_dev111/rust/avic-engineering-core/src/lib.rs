@@ -6,6 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod project_model;
+
 pub const FBD_TYPE_SCHEMA_VERSION: u16 = 1;
 pub const MAX_TYPE_ID_BYTES: usize = 128;
 pub const MAX_PORT_ID_BYTES: usize = 128;
