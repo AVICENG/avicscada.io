@@ -306,7 +306,9 @@ impl StationRuntime {
     /// Expose the next monotonic FBD deadline to the single Runtime owner loop.
     /// No deadline means no FBD engine/schedule is installed.
     pub fn next_fbd_deadline(&self) -> Option<Instant> {
-        self.fbd_scheduler.as_ref().map(FbdScanScheduler::next_deadline)
+        self.fbd_scheduler
+            .as_ref()
+            .map(FbdScanScheduler::next_deadline)
     }
 
     /// Put the Station into a fail-closed state after an owner-loop execution fault.
@@ -380,11 +382,17 @@ impl StationRuntime {
         }
         let point_id = point_id.into();
         let block_id = block_id.into();
-        let engine = self.fbd_engine.as_ref().ok_or(StationFbdError::EngineNotInstalled)?;
+        let engine = self
+            .fbd_engine
+            .as_ref()
+            .ok_or(StationFbdError::EngineNotInstalled)?;
         if point_id.trim().is_empty()
             || block_id.trim().is_empty()
             || self.fbd_input_bindings.contains_key(&point_id)
-            || self.fbd_input_bindings.values().any(|existing| existing == &block_id)
+            || self
+                .fbd_input_bindings
+                .values()
+                .any(|existing| existing == &block_id)
             || self.fbd_output_bindings.contains_key(&point_id)
             || !engine.has_external_input(&block_id)
         {
@@ -1025,14 +1033,33 @@ impl StationRuntime {
             }
         }
         if let Some(block_id) = self.fbd_input_bindings.get(&point_id).cloned() {
-            let engine = self.fbd_engine.as_ref().ok_or(PointPublishError::StartupReadinessRejected)?;
+            let engine = self
+                .fbd_engine
+                .as_ref()
+                .ok_or(PointPublishError::StartupReadinessRejected)?;
             let artifact_id = engine.artifact_id().to_owned();
             let (quality, value) = match point.quality {
                 PointQuality::Good | PointQuality::Uncertain => {
                     if let Some(value) = point.value.as_bool() {
-                        (if point.quality == PointQuality::Good { FbdQuality::Good } else { FbdQuality::Uncertain }, Some(crate::fbd_runtime::FbdValue::Bool(value)))
-                    } else if let Some(value) = point.value.as_f64().filter(|value| value.is_finite()) {
-                        (if point.quality == PointQuality::Good { FbdQuality::Good } else { FbdQuality::Uncertain }, Some(crate::fbd_runtime::FbdValue::F64(value)))
+                        (
+                            if point.quality == PointQuality::Good {
+                                FbdQuality::Good
+                            } else {
+                                FbdQuality::Uncertain
+                            },
+                            Some(crate::fbd_runtime::FbdValue::Bool(value)),
+                        )
+                    } else if let Some(value) =
+                        point.value.as_f64().filter(|value| value.is_finite())
+                    {
+                        (
+                            if point.quality == PointQuality::Good {
+                                FbdQuality::Good
+                            } else {
+                                FbdQuality::Uncertain
+                            },
+                            Some(crate::fbd_runtime::FbdValue::F64(value)),
+                        )
                     } else {
                         (FbdQuality::Bad, None)
                     }
@@ -1582,8 +1609,12 @@ mod tests {
 
         let mut runtime = StationRuntime::new("station-a", 42).unwrap();
         runtime.install_fbd_engine(engine).unwrap();
-        runtime.bind_fbd_input("field.binary", "worker-input").unwrap();
-        runtime.bind_fbd_output("logic.inverted", "invert", "OUT").unwrap();
+        runtime
+            .bind_fbd_input("field.binary", "worker-input")
+            .unwrap();
+        runtime
+            .bind_fbd_output("logic.inverted", "invert", "OUT")
+            .unwrap();
         runtime
             .configure_fbd_schedule(Duration::from_millis(10), Instant::now())
             .unwrap();

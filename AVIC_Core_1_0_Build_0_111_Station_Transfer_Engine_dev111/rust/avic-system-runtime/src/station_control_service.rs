@@ -863,7 +863,9 @@ fn run_owner(
     loop {
         let wait = runtime
             .next_fbd_deadline()
-            .map(|deadline| TELEMETRY_PUMP_INTERVAL.min(deadline.saturating_duration_since(Instant::now())))
+            .map(|deadline| {
+                TELEMETRY_PUMP_INTERVAL.min(deadline.saturating_duration_since(Instant::now()))
+            })
             .unwrap_or(TELEMETRY_PUMP_INTERVAL);
         let command = match receiver.recv_timeout(wait) {
             Ok(command) => command,
@@ -1112,7 +1114,10 @@ fn run_owner(
 
 fn run_due_fbd_scan(runtime: &mut StationRuntime) {
     let now = Instant::now();
-    if !runtime.next_fbd_deadline().is_some_and(|deadline| deadline <= now) {
+    if !runtime
+        .next_fbd_deadline()
+        .is_some_and(|deadline| deadline <= now)
+    {
         return;
     }
 
@@ -1126,7 +1131,9 @@ fn run_due_fbd_scan(runtime: &mut StationRuntime) {
             }
         },
         Err(error) => {
-            eprintln!("AVIC Station Runtime wall clock is before UNIX epoch: {error}; faulting Station");
+            eprintln!(
+                "AVIC Station Runtime wall clock is before UNIX epoch: {error}; faulting Station"
+            );
             runtime.fault_owner();
             return;
         }
