@@ -3,6 +3,11 @@
 //! These are proposal and authorization contracts only. They do not execute
 //! tools, mutate projects, access workers, or issue runtime commands.
 
+use crate::durable_project_store::{DurableProjectStore, DurableProjectStoreError};
+use crate::project_model::{
+    Application, ApplicationKind, ExecutionTarget, FbdPage, SystemProject,
+};
+use crate::{BlockTypeRegistry, FbdGraph};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::net::IpAddr;
@@ -324,6 +329,182 @@ impl AiApproval {
     }
 }
 
+pub const MAX_AI_CONTEXT_BLOCKS: usize = 10_000;
+pub const MAX_AI_CONTEXT_CONNECTIONS: usize = 20_000;
+
+/// Read-only, revision-pinned project/FBD context. No live values, credentials,
+/// network inventory, or physical command capabilities are included.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiContextSnapshot {
+    pub schema_version: u16,
+    pub project_id: String,
+    pub project_name: String,
+    pub project_revision: u64,
+    pub applications: Vec<AiApplicationContext>,
+    pub evidence: Vec<AiEvidenceRef>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiApplicationContext {
+    pub application_id: String,
+    pub name: String,
+    pub kind: ApplicationKind,
+    pub target: ExecutionTarget,
+    pub revision: u64,
+    pub pages: Vec<AiPageContext>,
+    pub graph: AiFbdContext,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiPageContext {
+    pub page_id: String,
+    pub label: String,
+    pub order: u32,
+    pub block_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiFbdContext {
+    pub blocks: Vec<crate::GraphBlock>,
+    pub connections: Vec<crate::GraphConnection>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AiContextError {
+    InvalidScope,
+    ProjectRevisionMismatch { expected: u64, actual: u64 },
+    ApplicationNotFound(String),
+    ApplicationRevisionMismatch { expected: u64, actual: u64 },
+    ContextTooLarge,
+    Store(String),
+}
+
+impl From<DurableProjectStoreError> for AiContextError {
+    fn from(error: DurableProjectStoreError) -> Self {
+        Self::Store(format!("{error:?}"))
+    }
+}
+
+/// Build a bounded context from a canonical model. Read-only; no model calls.
+pub fn build_project_context(
+    project: &SystemProject,
+    scope: &AiRequestScope,
+) -> Result<AiContextSnapshot, AiContextError> {
+    scope.validate().map_err(|_| AiContextError::InvalidScope)?;
+    if project.id != scope.project_id {
+        return Err(AiContextError::InvalidScope);
+    }
+    if project.revision != scope.expected_project_revision {
+        return Err(AiContextError::ProjectRevisionMismatch {
+            expected: scope.expected_project_revision,
+            actual: project.revision,
+        });
+    }
+
+    let selected: Vec<&Application> = match scope.application_id.as_deref() {
+        Some(application_id) => {
+            let application = project.applications.iter()
+                .find(|application| application.id == application_id)
+                .ok_or_else(|| AiContextError::ApplicationNotFound(application_id.to_owned()))?;
+            let expected = scope.expected_application_revision
+                .ok_or(AiContextError::InvalidScope)?;
+            if application.revision != expected {
+                return Err(AiContextError::ApplicationRevisionMismatch {
+                    expected, actual: application.revision,
+                });
+            }
+            vec![application]
+        }
+        None => project.applications.iter().collect(),
+    };
+
+    let mut total_blocks = 0usize;
+    let mut total_connections = 0usize;
+    let mut applications = Vec::with_capacity(selected.len());
+    let mut evidence = vec![AiEvidenceRef {
+        source_kind: AiEvidenceKind::Project,
+        source_id: project.id.clone(),
+        revision: Some(project.revision),
+        excerpt: Some(format!("System Project: {}", project.name)),
+    }];
+
+    for application in selected {
+        total_blocks = total_blocks.saturating_add(application.graph.blocks.len());
+        total_connections = total_connections.saturating_add(application.graph.connections.len());
+        if total_blocks > MAX_AI_CONTEXT_BLOCKS || total_connections > MAX_AI_CONTEXT_CONNECTIONS {
+            return Err(AiContextError::ContextTooLarge);
+        }
+        evidence.push(AiEvidenceRef {
+            source_kind: AiEvidenceKind::Application,
+            source_id: application.id.clone(),
+            revision: Some(application.revision),
+            excerpt: Some(format!("Application: {}", application.name)),
+        });
+        for block in &application.graph.blocks {
+            evidence.push(AiEvidenceRef {
+                source_kind: AiEvidenceKind::FbdBlock,
+                source_id: block.id.clone(),
+                revision: Some(application.revision),
+                excerpt: Some(format!("{} v{}", block.type_id, block.type_version)),
+            });
+        }
+        for connection in &application.graph.connections {
+            evidence.push(AiEvidenceRef {
+                source_kind: AiEvidenceKind::FbdConnection,
+                source_id: connection.id.clone(),
+                revision: Some(application.revision),
+                excerpt: Some(format!(
+                    "{}.{} -> {}.{}",
+                    connection.source_block_id, connection.source_port_id,
+                    connection.target_block_id, connection.target_port_id
+                )),
+            });
+        }
+        applications.push(AiApplicationContext {
+            application_id: application.id.clone(),
+            name: application.name.clone(),
+            kind: application.kind,
+            target: application.target.clone(),
+            revision: application.revision,
+            pages: application.pages.iter().map(|page: &FbdPage| AiPageContext {
+                page_id: page.id.clone(),
+                label: page.label.clone(),
+                order: page.order,
+                block_ids: page.block_ids.clone(),
+            }).collect(),
+            graph: AiFbdContext {
+                blocks: application.graph.blocks.clone(),
+                connections: application.graph.connections.clone(),
+            },
+        });
+    }
+
+    Ok(AiContextSnapshot {
+        schema_version: AI_ASSISTANT_SCHEMA_VERSION,
+        project_id: project.id.clone(),
+        project_name: project.name.clone(),
+        project_revision: project.revision,
+        applications,
+        evidence,
+    })
+}
+
+/// Load context from the durable Project Store. The store validates the
+/// persisted project against the exact block registry before returning it.
+pub fn load_project_context(
+    store: &DurableProjectStore,
+    scope: &AiRequestScope,
+    registry: &BlockTypeRegistry,
+) -> Result<AiContextSnapshot, AiContextError> {
+    scope.validate().map_err(|_| AiContextError::InvalidScope)?;
+    let project = store.load(&scope.project_id, registry)?;
+    build_project_context(&project, scope)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AiContractError {
     InvalidScope,
@@ -432,6 +613,66 @@ mod tests {
             gateway: Some("2001:db8::1".into()),
         };
         assert_eq!(mixed_family.validate(), Err(AiContractError::InvalidOperation));
+    }
+
+    fn sample_project() -> SystemProject {
+        SystemProject {
+            id: "project-1".into(),
+            name: "Test Project".into(),
+            revision: 3,
+            applications: vec![Application {
+                id: "app-1".into(),
+                name: "SCADA".into(),
+                kind: ApplicationKind::Scada,
+                target: ExecutionTarget::ScadaHost { host_id: "host-1".into() },
+                revision: 7,
+                graph: FbdGraph::default(),
+                pages: vec![],
+            }],
+        }
+    }
+
+    #[test]
+    fn project_context_is_read_only_and_pinned_to_exact_revisions() {
+        let context = build_project_context(&sample_project(), &scope()).expect("context");
+        assert_eq!(context.project_revision, 3);
+        assert_eq!(context.applications.len(), 1);
+        assert_eq!(context.applications[0].revision, 7);
+        assert_eq!(context.evidence[0].source_kind, AiEvidenceKind::Project);
+        assert_eq!(context.evidence[1].source_kind, AiEvidenceKind::Application);
+    }
+
+    #[test]
+    fn project_context_rejects_stale_project_or_application_revision() {
+        let project = sample_project();
+        let mut stale_project = scope();
+        stale_project.expected_project_revision = 2;
+        assert!(matches!(
+            build_project_context(&project, &stale_project),
+            Err(AiContextError::ProjectRevisionMismatch { .. })
+        ));
+        let mut stale_app = scope();
+        stale_app.expected_application_revision = Some(6);
+        assert!(matches!(
+            build_project_context(&project, &stale_app),
+            Err(AiContextError::ApplicationRevisionMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn project_context_rejects_unknown_application_and_has_no_network_or_secret_fields() {
+        let project = sample_project();
+        let mut unknown = scope();
+        unknown.application_id = Some("missing-app".into());
+        unknown.expected_application_revision = Some(1);
+        assert!(matches!(
+            build_project_context(&project, &unknown),
+            Err(AiContextError::ApplicationNotFound(_))
+        ));
+        let context = build_project_context(&project, &scope()).expect("context");
+        let json = serde_json::to_string(&context).expect("serialize");
+        assert!(!json.contains("network_interfaces"));
+        assert!(!json.contains("credentials"));
     }
 
     #[test]
