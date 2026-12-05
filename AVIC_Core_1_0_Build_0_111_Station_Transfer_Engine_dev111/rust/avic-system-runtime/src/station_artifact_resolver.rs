@@ -1515,6 +1515,51 @@ mod tests {
     }
 
     #[test]
+    fn manifest_parser_accepts_signed_fbd_input_binding_for_declared_point() {
+        let mut value = manifest(
+            "modbus-tcp",
+            json!([{"unit_id": 1, "function": 3, "address": 40001, "point_id": "supply_temp"}]),
+        );
+        value["fbd_input_bindings"] =
+            json!([{"point_id": "supply_temp", "block_id": "ahu_supply_temp_input"}]);
+        let parsed = parse_and_validate_station_manifest_v1(
+            value.to_string().as_bytes(),
+            &scope(),
+            "bacnet-profile-v1",
+            12,
+        )
+        .unwrap();
+        assert_eq!(parsed.fbd_input_bindings.len(), 1);
+        assert_eq!(parsed.fbd_input_bindings[0].point_id, "supply_temp");
+        assert_eq!(
+            parsed.fbd_input_bindings[0].block_id,
+            "ahu_supply_temp_input"
+        );
+    }
+
+    #[test]
+    fn manifest_parser_rejects_fbd_binding_for_undeclared_worker_point() {
+        let mut value = manifest(
+            "modbus-tcp",
+            json!([{"unit_id": 1, "function": 3, "address": 40001, "point_id": "supply_temp"}]),
+        );
+        value["fbd_input_bindings"] =
+            json!([{"point_id": "unauthorized_point", "block_id": "ahu_supply_temp_input"}]);
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                value.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12,
+            )
+            .unwrap_err(),
+            ArtifactResolveError::InvalidPointBindings(
+                "fbd_binding_point_not_in_worker_manifest"
+            )
+        );
+    }
+
+    #[test]
     fn manifest_parser_accepts_valid_modbus_rtu_v1() {
         let value = manifest(
             "modbus-rtu",
