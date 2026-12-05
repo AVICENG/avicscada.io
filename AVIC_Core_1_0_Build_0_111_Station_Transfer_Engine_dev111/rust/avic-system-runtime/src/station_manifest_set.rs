@@ -541,6 +541,37 @@ mod tests {
     }
 
     #[test]
+    fn point_context_reads_through_runtime_owner_with_exact_deployment_identity() {
+        let mut set = VerifiedStationManifestSet::new(scope()).unwrap();
+        set.register_verified_manifest(&manifest("bacnet-1", "manifest-a", &["ahu.sat"]))
+            .unwrap();
+        let identity = set.seal_deployment_identity().unwrap().clone();
+        let mut runtime =
+            crate::station_runtime::StationRuntime::new_with_deployment_identity(identity)
+                .unwrap();
+        runtime.start().unwrap();
+        let service = crate::station_control_service::StationRuntimeControlService::start(
+            runtime,
+            crate::station_control_service::StationMonotonicClock::new(),
+        )
+        .unwrap();
+        let client = service.client();
+        let context = set
+            .read_point_context(
+                &client,
+                &["ahu.sat".to_owned()],
+                Duration::from_secs(2),
+            )
+            .unwrap();
+        assert_eq!(context.station_id, "station-a");
+        assert_eq!(context.generation, 7);
+        assert_eq!(context.deployment_identity.manifest_count(), 1);
+        assert_eq!(context.points.len(), 1);
+        assert!(context.points[0].value.is_none());
+        service.shutdown().unwrap();
+    }
+
+    #[test]
     fn point_context_preserves_missing_and_uncertain_values() {
         let mut set = VerifiedStationManifestSet::new(scope()).unwrap();
         set.register_verified_manifest(&manifest("bacnet-1", "manifest-a", &["ahu.sat"]))
