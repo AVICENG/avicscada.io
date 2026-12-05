@@ -161,9 +161,11 @@ pub fn validate_project_write(
             .applications
             .iter()
             .find(|app| app.id == application_precondition.application_id)
-            .ok_or_else(|| ProjectModelError::UnknownWriteApplication(
-                application_precondition.application_id.clone(),
-            ))?;
+            .ok_or_else(|| {
+                ProjectModelError::UnknownWriteApplication(
+                    application_precondition.application_id.clone(),
+                )
+            })?;
         if current_app.revision != application_precondition.expected_revision {
             return Err(ProjectModelError::StaleApplicationRevision {
                 application_id: current_app.id.clone(),
@@ -175,15 +177,14 @@ pub fn validate_project_write(
             .applications
             .iter()
             .find(|app| app.id == application_precondition.application_id)
-            .ok_or_else(|| ProjectModelError::WriteApplicationRemoved(
-                application_precondition.application_id.clone(),
-            ))?;
-        let expected_app_revision = current_app
-            .revision
-            .checked_add(1)
-            .ok_or_else(|| ProjectModelError::ApplicationRevisionExhausted(
-                current_app.id.clone(),
-            ))?;
+            .ok_or_else(|| {
+                ProjectModelError::WriteApplicationRemoved(
+                    application_precondition.application_id.clone(),
+                )
+            })?;
+        let expected_app_revision = current_app.revision.checked_add(1).ok_or_else(|| {
+            ProjectModelError::ApplicationRevisionExhausted(current_app.id.clone())
+        })?;
         if proposed_app.revision != expected_app_revision {
             return Err(ProjectModelError::InvalidNextApplicationRevision {
                 application_id: current_app.id.clone(),
@@ -214,9 +215,15 @@ pub enum ProjectModelError {
     InvalidProjectName,
     InvalidProjectRevision,
     ProjectIdentityChanged,
-    StaleProjectRevision { expected: u64, actual: u64 },
+    StaleProjectRevision {
+        expected: u64,
+        actual: u64,
+    },
     ProjectRevisionExhausted,
-    InvalidNextProjectRevision { expected: u64, actual: u64 },
+    InvalidNextProjectRevision {
+        expected: u64,
+        actual: u64,
+    },
     UnknownWriteApplication(String),
     WriteApplicationRemoved(String),
     StaleApplicationRevision {
@@ -905,7 +912,9 @@ mod tests {
                     id: "scada-app".into(),
                     name: "SCADA".into(),
                     kind: ApplicationKind::Scada,
-                    target: ExecutionTarget::ScadaHost { host_id: "host-a".into() },
+                    target: ExecutionTarget::ScadaHost {
+                        host_id: "host-a".into(),
+                    },
                     revision: 4,
                     graph: FbdGraph::default(),
                     pages: vec![],
@@ -914,7 +923,9 @@ mod tests {
                     id: "controller-app".into(),
                     name: "AHU".into(),
                     kind: ApplicationKind::Controller,
-                    target: ExecutionTarget::Controller { controller_id: "ctrl-a".into() },
+                    target: ExecutionTarget::Controller {
+                        controller_id: "ctrl-a".into(),
+                    },
                     revision: 7,
                     graph: FbdGraph::default(),
                     pages: vec![],
