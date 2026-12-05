@@ -2499,4 +2499,45 @@ mod tests {
             None
         );
     }
+
+    fn deployment_identity(station_id: &str, generation: u64) -> StationDeploymentIdentity {
+        let points = vec!["ahu.sat".to_owned()];
+        StationDeploymentIdentity::from_verified_manifest_set(
+            "install-a",
+            "project-a",
+            station_id,
+            generation,
+            [("bacnet-1", "manifest-a", &"a".repeat(64), points.as_slice())],
+            1,
+            1,
+        )
+    }
+
+    #[test]
+    fn deployment_identity_is_bound_once_before_runtime_activation() {
+        let identity = deployment_identity("station-a", 7);
+        let mut runtime = StationRuntime::new("station-a", 7).unwrap();
+        runtime.bind_deployment_identity(identity.clone()).unwrap();
+        runtime.bind_deployment_identity(identity.clone()).unwrap();
+        assert_eq!(runtime.deployment_identity(), Some(&identity));
+        runtime.start().unwrap();
+        assert_eq!(
+            runtime.bind_deployment_identity(identity),
+            Err(RuntimeTransitionError::DeploymentIdentityMismatch)
+        );
+    }
+
+    #[test]
+    fn deployment_identity_rejects_wrong_station_or_generation() {
+        let mut runtime = StationRuntime::new("station-a", 7).unwrap();
+        assert_eq!(
+            runtime.bind_deployment_identity(deployment_identity("station-b", 7)),
+            Err(RuntimeTransitionError::DeploymentIdentityMismatch)
+        );
+        assert_eq!(
+            runtime.bind_deployment_identity(deployment_identity("station-a", 8)),
+            Err(RuntimeTransitionError::DeploymentIdentityMismatch)
+        );
+        assert!(runtime.deployment_identity().is_none());
+    }
 }
