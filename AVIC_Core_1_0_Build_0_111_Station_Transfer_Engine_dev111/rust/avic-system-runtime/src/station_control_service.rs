@@ -648,10 +648,7 @@ impl StationRuntimeControlClient {
         point_ids: Vec<String>,
         timeout: Duration,
     ) -> Result<StationPointSnapshotBatch, StationDataPlaneError> {
-        if point_ids.is_empty()
-            || point_ids.len() > MAX_POINT_SNAPSHOT_BATCH
-            || timeout.is_zero()
-        {
+        if point_ids.is_empty() || point_ids.len() > MAX_POINT_SNAPSHOT_BATCH || timeout.is_zero() {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let mut unique = BTreeSet::new();
@@ -2101,8 +2098,14 @@ mod tests {
         assert_eq!(point_context.runtime_state, StationRuntimeState::Running);
         assert_eq!(point_context.points.len(), 2);
         assert_eq!(point_context.points[0].point_id, "space.temp");
-        assert_eq!(point_context.points[0].value.as_ref().unwrap().value, Value::from(21));
-        assert_eq!(point_context.points[0].value.as_ref().unwrap().quality, PointQuality::Good);
+        assert_eq!(
+            point_context.points[0].value.as_ref().unwrap().value,
+            Value::from(21)
+        );
+        assert_eq!(
+            point_context.points[0].value.as_ref().unwrap().quality,
+            PointQuality::Good
+        );
         assert_eq!(point_context.points[0].value.as_ref().unwrap().sequence, 1);
         assert_eq!(point_context.points[1].point_id, "space.missing");
         assert!(point_context.points[1].value.is_none());
