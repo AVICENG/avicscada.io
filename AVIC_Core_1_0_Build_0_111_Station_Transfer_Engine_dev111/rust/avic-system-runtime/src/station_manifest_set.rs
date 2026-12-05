@@ -109,7 +109,10 @@ impl VerifiedStationManifestSet {
 
         let mut pending = BTreeMap::new();
         for point_id in &resolved.point_ids {
-            if !valid_id(point_id) || pending.contains_key(point_id) || self.points.contains_key(point_id) {
+            if !valid_id(point_id)
+                || pending.contains_key(point_id)
+                || self.points.contains_key(point_id)
+            {
                 return Err(StationManifestSetError::DuplicatePoint(point_id.clone()));
             }
             pending.insert(
