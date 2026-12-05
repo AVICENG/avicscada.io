@@ -660,6 +660,28 @@ mod tests {
     }
 
     #[test]
+    fn durable_store_context_loader_reads_only_the_requested_revision() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "avic-ai-context-{}-{unique}",
+            std::process::id()
+        ));
+        let store = DurableProjectStore::open(&root).expect("open store");
+        let project = sample_project();
+        let registry = crate::standard_logic_block_registry().expect("registry");
+        store.create(project, "test-engineer", &registry).expect("create project");
+        let context = load_project_context(&store, &scope(), &registry).expect("load context");
+        assert_eq!(context.project_id, "project-1");
+        assert_eq!(context.project_revision, 3);
+        assert_eq!(context.applications[0].application_id, "app-1");
+        drop(store);
+        std::fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
     fn project_context_rejects_unknown_application_and_has_no_network_or_secret_fields() {
         let project = sample_project();
         let mut unknown = scope();
