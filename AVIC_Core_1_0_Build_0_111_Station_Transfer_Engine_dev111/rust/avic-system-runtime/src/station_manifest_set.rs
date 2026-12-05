@@ -16,6 +16,11 @@ use crate::station_deployment_identity::StationDeploymentIdentity;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+/// Aligned with the default per-Station Worker ingress admission budget.
+pub const MAX_STATION_WORKER_MANIFESTS: usize = 64;
+/// 64 admitted Workers × the existing 4,096 Point IDs per Worker Manifest.
+pub const MAX_STATION_POINT_BINDINGS: usize = 262_144;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StationDeploymentScope {
     pub installation_id: String,
@@ -55,6 +60,8 @@ pub enum StationManifestSetError {
     ManifestDigestMissing,
     AlreadySealed,
     NotSealed,
+    StationWorkerLimitExceeded,
+    StationPointLimitExceeded,
 }
 
 #[derive(Clone, Debug)]
@@ -164,6 +171,14 @@ impl VerifiedStationManifestSet {
         }
         if self.manifests.contains_key(&identity.driver_instance_id) {
             return Err(StationManifestSetError::DuplicateDriverInstance);
+        }
+        if self.manifests.len() >= MAX_STATION_WORKER_MANIFESTS {
+            return Err(StationManifestSetError::StationWorkerLimitExceeded);
+        }
+        if self.points.len().saturating_add(resolved.point_ids.len())
+            > MAX_STATION_POINT_BINDINGS
+        {
+            return Err(StationManifestSetError::StationPointLimitExceeded);
         }
         if self
             .manifests
