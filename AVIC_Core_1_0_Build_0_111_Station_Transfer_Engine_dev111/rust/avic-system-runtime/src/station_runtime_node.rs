@@ -224,6 +224,7 @@ mod linux_tests {
 mod windows_tests {
     use super::*;
     use crate::session_auth::SessionContext;
+    use crate::station_deployment_identity::StationDeploymentIdentity;
     use crate::station_control_handshake::{
         StationControlCredential, StationControlCredentialProvider,
     };
@@ -234,7 +235,7 @@ mod windows_tests {
     fn test_runtime() -> StationRuntime {
         let points = vec!["test.point".to_owned()];
         let identity =
-            crate::station_deployment_identity::StationDeploymentIdentity::from_verified_manifest_set(
+            StationDeploymentIdentity::from_verified_manifest_set(
                 "install-test",
                 "project-test",
                 "station-node-test",
