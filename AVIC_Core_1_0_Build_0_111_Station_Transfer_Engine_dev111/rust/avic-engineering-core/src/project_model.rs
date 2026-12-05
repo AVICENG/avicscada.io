@@ -1186,7 +1186,7 @@ mod tests {
         );
         assert!(String::from_utf8(encoded)
             .unwrap()
-            .starts_with("{\"schema_version\":1,"));
+            .starts_with("{\"schema_version\":2,"));
     }
 
     #[test]
@@ -1200,7 +1200,7 @@ mod tests {
         let unsupported = br#"{"schema_version":2,"project":{"id":"site-a","name":"Site A","revision":1,"applications":[]}}"#;
         assert_eq!(
             decode_project_document(unsupported, &registry),
-            Err(ProjectModelError::UnsupportedDocumentSchema(2))
+            Err(ProjectModelError::UnsupportedDocumentSchema(3))
         );
     }
 
