@@ -174,7 +174,14 @@ impl LinuxStationControlSecretStore {
             )
         };
         if fd < 0 {
-            return Err(io::Error::last_os_error());
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ELOOP) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "credential symlink rejected",
+                ));
+            }
+            return Err(error);
         }
         let file = unsafe { File::from_raw_fd(fd) };
         let metadata = file.metadata()?;
