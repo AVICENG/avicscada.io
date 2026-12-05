@@ -564,10 +564,10 @@ pub fn provision_driver_instance_transaction(
         .identity
         .as_ref()
         .ok_or("driver_instance_manifest_identity_missing")?;
-    if identity.installation_id != scope.installation_id
-        || identity.project_id != scope.project_id
-        || identity.station_id != scope.station_id
-        || identity.driver_instance_id != scope.driver_instance_id
+    if identity.installation_id != installation_id
+        || identity.project_id != project_id
+        || identity.station_id != station_id
+        || identity.driver_instance_id != driver_instance_id
         || identity.artifact_id != manifest_id
         || identity.generation != resolved.artifact_generation
     {
