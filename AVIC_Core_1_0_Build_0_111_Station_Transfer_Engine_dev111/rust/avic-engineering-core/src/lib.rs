@@ -564,11 +564,7 @@ pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemEr
             type_id: type_id.into(),
             version: 1,
             stateful: false,
-            ports: vec![
-                float64_input("A"),
-                float64_input("B"),
-                bool_output("OUT"),
-            ],
+            ports: vec![float64_input("A"), float64_input("B"), bool_output("OUT")],
         })?;
     }
 
