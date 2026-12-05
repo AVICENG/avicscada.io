@@ -22,26 +22,42 @@ pub struct ProjectDocumentV1 {
 
 /// Encode only a structurally and semantically valid project. Struct field
 /// order and vector order are stable; callers sign the exact returned bytes.
-pub fn encode_project_document(project: &SystemProject, registry: &BlockTypeRegistry) -> Result<Vec<u8>, ProjectModelError> {
+pub fn encode_project_document(
+    project: &SystemProject,
+    registry: &BlockTypeRegistry,
+) -> Result<Vec<u8>, ProjectModelError> {
     validate_system_project(project, registry)?;
-    let document = ProjectDocumentV1 { schema_version: PROJECT_MODEL_SCHEMA_VERSION, project: project.clone() };
-    let bytes = serde_json::to_vec(&document).map_err(|error| ProjectModelError::Serialization(error.to_string()))?;
-    if bytes.len() > MAX_PROJECT_DOCUMENT_BYTES { return Err(ProjectModelError::DocumentTooLarge); }
+    let document = ProjectDocumentV1 {
+        schema_version: PROJECT_MODEL_SCHEMA_VERSION,
+        project: project.clone(),
+    };
+    let bytes = serde_json::to_vec(&document)
+        .map_err(|error| ProjectModelError::Serialization(error.to_string()))?;
+    if bytes.len() > MAX_PROJECT_DOCUMENT_BYTES {
+        return Err(ProjectModelError::DocumentTooLarge);
+    }
     Ok(bytes)
 }
 
 /// Parse untrusted engineering data with strict schema and graph validation.
 /// This codec does not authenticate or activate a Station Execution Artifact.
-pub fn decode_project_document(bytes: &[u8], registry: &BlockTypeRegistry) -> Result<SystemProject, ProjectModelError> {
-    if bytes.len() > MAX_PROJECT_DOCUMENT_BYTES { return Err(ProjectModelError::DocumentTooLarge); }
-    let document: ProjectDocumentV1 = serde_json::from_slice(bytes).map_err(|error| ProjectModelError::Serialization(error.to_string()))?;
+pub fn decode_project_document(
+    bytes: &[u8],
+    registry: &BlockTypeRegistry,
+) -> Result<SystemProject, ProjectModelError> {
+    if bytes.len() > MAX_PROJECT_DOCUMENT_BYTES {
+        return Err(ProjectModelError::DocumentTooLarge);
+    }
+    let document: ProjectDocumentV1 = serde_json::from_slice(bytes)
+        .map_err(|error| ProjectModelError::Serialization(error.to_string()))?;
     if document.schema_version != PROJECT_MODEL_SCHEMA_VERSION {
-        return Err(ProjectModelError::UnsupportedDocumentSchema(document.schema_version));
+        return Err(ProjectModelError::UnsupportedDocumentSchema(
+            document.schema_version,
+        ));
     }
     validate_system_project(&document.project, registry)?;
     Ok(document.project)
 }
-
 
 fn valid_model_id(value: &str) -> bool {
     !value.is_empty()
@@ -768,33 +784,53 @@ mod tests {
     fn project_document_round_trip_is_versioned_and_validated() {
         let registry = standard_logic_block_registry().unwrap();
         let project = SystemProject {
-            id: "site-a".into(), name: "Site A".into(), revision: 1,
+            id: "site-a".into(),
+            name: "Site A".into(),
+            revision: 1,
             applications: vec![Application {
-                id: "scada-app".into(), name: "SCADA".into(),
+                id: "scada-app".into(),
+                name: "SCADA".into(),
                 kind: ApplicationKind::Scada,
-                target: ExecutionTarget::ScadaHost { host_id: "host-a".into() },
-                revision: 1, graph: FbdGraph::default(), pages: vec![],
+                target: ExecutionTarget::ScadaHost {
+                    host_id: "host-a".into(),
+                },
+                revision: 1,
+                graph: FbdGraph::default(),
+                pages: vec![],
             }],
         };
         let encoded = encode_project_document(&project, &registry).unwrap();
-        assert_eq!(decode_project_document(&encoded, &registry).unwrap(), project);
-        assert!(String::from_utf8(encoded).unwrap().starts_with("{\"schema_version\":1,"));
+        assert_eq!(
+            decode_project_document(&encoded, &registry).unwrap(),
+            project
+        );
+        assert!(String::from_utf8(encoded)
+            .unwrap()
+            .starts_with("{\"schema_version\":1,"));
     }
 
     #[test]
     fn project_document_rejects_unknown_fields_and_unsupported_versions() {
         let registry = standard_logic_block_registry().unwrap();
         let unknown = br#"{"schema_version":1,"project":{"id":"site-a","name":"Site A","revision":1,"applications":[]},"extra":true}"#;
-        assert!(matches!(decode_project_document(unknown, &registry), Err(ProjectModelError::Serialization(_))));
+        assert!(matches!(
+            decode_project_document(unknown, &registry),
+            Err(ProjectModelError::Serialization(_))
+        ));
         let unsupported = br#"{"schema_version":2,"project":{"id":"site-a","name":"Site A","revision":1,"applications":[]}}"#;
-        assert_eq!(decode_project_document(unsupported, &registry), Err(ProjectModelError::UnsupportedDocumentSchema(2)));
+        assert_eq!(
+            decode_project_document(unsupported, &registry),
+            Err(ProjectModelError::UnsupportedDocumentSchema(2))
+        );
     }
 
     #[test]
     fn project_document_rejects_oversized_payload() {
         let registry = standard_logic_block_registry().unwrap();
         let oversized = vec![b' '; MAX_PROJECT_DOCUMENT_BYTES + 1];
-        assert_eq!(decode_project_document(&oversized, &registry), Err(ProjectModelError::DocumentTooLarge));
+        assert_eq!(
+            decode_project_document(&oversized, &registry),
+            Err(ProjectModelError::DocumentTooLarge)
+        );
     }
-
 }

@@ -14,7 +14,9 @@ pub const MAX_INTERFACE_SIGNALS: usize = 65_536;
 fn valid_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._:-/".contains(&byte))
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._:-/".contains(&byte))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,37 +75,57 @@ pub fn validate_interface_contracts(
     if contracts.len() > MAX_INTERFACE_CONTRACTS {
         return Err(InterfaceContractError::TooManyContracts);
     }
-    let total_signals: usize = contracts.iter().map(|contract| contract.signals.len()).sum();
+    let total_signals: usize = contracts
+        .iter()
+        .map(|contract| contract.signals.len())
+        .sum();
     if total_signals > MAX_INTERFACE_SIGNALS {
         return Err(InterfaceContractError::TooManySignals);
     }
-    let applications: BTreeSet<&str> =
-        project.applications.iter().map(|application| application.id.as_str()).collect();
+    let applications: BTreeSet<&str> = project
+        .applications
+        .iter()
+        .map(|application| application.id.as_str())
+        .collect();
     let mut contract_ids = BTreeSet::new();
     // Producer fan-out is valid. A consumer input has exactly one producer.
     let mut consumer_endpoints = BTreeSet::new();
 
     for contract in contracts {
         if contract.schema_version != APPLICATION_INTERFACE_SCHEMA_VERSION {
-            return Err(InterfaceContractError::InvalidSchemaVersion(contract.id.clone()));
+            return Err(InterfaceContractError::InvalidSchemaVersion(
+                contract.id.clone(),
+            ));
         }
         if !valid_id(&contract.id) {
-            return Err(InterfaceContractError::InvalidContractId(contract.id.clone()));
+            return Err(InterfaceContractError::InvalidContractId(
+                contract.id.clone(),
+            ));
         }
         if contract.revision == 0 {
-            return Err(InterfaceContractError::InvalidContractRevision(contract.id.clone()));
+            return Err(InterfaceContractError::InvalidContractRevision(
+                contract.id.clone(),
+            ));
         }
         if !contract_ids.insert(contract.id.as_str()) {
-            return Err(InterfaceContractError::DuplicateContractId(contract.id.clone()));
+            return Err(InterfaceContractError::DuplicateContractId(
+                contract.id.clone(),
+            ));
         }
         if !applications.contains(contract.producer_application_id.as_str()) {
-            return Err(InterfaceContractError::UnknownProducerApplication(contract.producer_application_id.clone()));
+            return Err(InterfaceContractError::UnknownProducerApplication(
+                contract.producer_application_id.clone(),
+            ));
         }
         if !applications.contains(contract.consumer_application_id.as_str()) {
-            return Err(InterfaceContractError::UnknownConsumerApplication(contract.consumer_application_id.clone()));
+            return Err(InterfaceContractError::UnknownConsumerApplication(
+                contract.consumer_application_id.clone(),
+            ));
         }
         if contract.producer_application_id == contract.consumer_application_id {
-            return Err(InterfaceContractError::SelfReferencingContract(contract.id.clone()));
+            return Err(InterfaceContractError::SelfReferencingContract(
+                contract.id.clone(),
+            ));
         }
         let mut signal_ids = BTreeSet::new();
         for signal in &contract.signals {
@@ -114,16 +136,22 @@ pub fn validate_interface_contracts(
                 return Err(InterfaceContractError::DuplicateSignalId(signal.id.clone()));
             }
             if !valid_id(&signal.producer_signal_id) || !valid_id(&signal.consumer_signal_id) {
-                return Err(InterfaceContractError::InvalidSignalEndpoint(signal.id.clone()));
+                return Err(InterfaceContractError::InvalidSignalEndpoint(
+                    signal.id.clone(),
+                ));
             }
             if !consumer_endpoints.insert((
                 contract.consumer_application_id.as_str(),
                 signal.consumer_signal_id.as_str(),
             )) {
-                return Err(InterfaceContractError::DuplicateConsumerEndpoint(signal.consumer_signal_id.clone()));
+                return Err(InterfaceContractError::DuplicateConsumerEndpoint(
+                    signal.consumer_signal_id.clone(),
+                ));
             }
             if signal.max_age_ms == 0 {
-                return Err(InterfaceContractError::InvalidSignalFreshness(signal.id.clone()));
+                return Err(InterfaceContractError::InvalidSignalFreshness(
+                    signal.id.clone(),
+                ));
             }
         }
     }
@@ -133,21 +161,38 @@ pub fn validate_interface_contracts(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{project_model::{Application, ApplicationKind, ExecutionTarget}, FbdGraph};
+    use crate::{
+        project_model::{Application, ApplicationKind, ExecutionTarget},
+        FbdGraph,
+    };
 
     fn project() -> SystemProject {
         SystemProject {
-            id: "site-a".into(), name: "Site A".into(), revision: 1,
+            id: "site-a".into(),
+            name: "Site A".into(),
+            revision: 1,
             applications: vec![
                 Application {
-                    id: "scada-app".into(), name: "SCADA".into(), kind: ApplicationKind::Scada,
-                    target: ExecutionTarget::ScadaHost { host_id: "host-a".into() },
-                    revision: 1, graph: FbdGraph::default(), pages: vec![],
+                    id: "scada-app".into(),
+                    name: "SCADA".into(),
+                    kind: ApplicationKind::Scada,
+                    target: ExecutionTarget::ScadaHost {
+                        host_id: "host-a".into(),
+                    },
+                    revision: 1,
+                    graph: FbdGraph::default(),
+                    pages: vec![],
                 },
                 Application {
-                    id: "controller-app".into(), name: "AHU Controller".into(), kind: ApplicationKind::Controller,
-                    target: ExecutionTarget::Controller { controller_id: "ctrl-a".into() },
-                    revision: 1, graph: FbdGraph::default(), pages: vec![],
+                    id: "controller-app".into(),
+                    name: "AHU Controller".into(),
+                    kind: ApplicationKind::Controller,
+                    target: ExecutionTarget::Controller {
+                        controller_id: "ctrl-a".into(),
+                    },
+                    revision: 1,
+                    graph: FbdGraph::default(),
+                    pages: vec![],
                 },
             ],
         }
@@ -156,27 +201,46 @@ mod tests {
     fn contract(id: &str, consumer_signal_id: &str) -> ApplicationInterfaceContract {
         ApplicationInterfaceContract {
             schema_version: APPLICATION_INTERFACE_SCHEMA_VERSION,
-            id: id.into(), revision: 1,
+            id: id.into(),
+            revision: 1,
             producer_application_id: "controller-app".into(),
             consumer_application_id: "scada-app".into(),
             signals: vec![InterfaceSignal {
-                id: "supply-temp".into(), producer_signal_id: "ahu.supply_temp".into(),
+                id: "supply-temp".into(),
+                producer_signal_id: "ahu.supply_temp".into(),
                 consumer_signal_id: consumer_signal_id.into(),
-                value_type: PortType { scalar: crate::ScalarType::F64, unit: crate::Unit::Celsius },
-                access: InterfaceSignalAccess::ReadOnly, max_age_ms: 5000, allow_uncertain: true,
+                value_type: PortType {
+                    scalar: crate::ScalarType::F64,
+                    unit: crate::Unit::Celsius,
+                },
+                access: InterfaceSignalAccess::ReadOnly,
+                max_age_ms: 5000,
+                allow_uncertain: true,
             }],
         }
     }
 
     #[test]
     fn contract_accepts_typed_controller_to_scada_signal() {
-        assert_eq!(validate_interface_contracts(&project(), &[contract("ahu-scada", "graphics.supply_temp")]), Ok(()));
+        assert_eq!(
+            validate_interface_contracts(
+                &project(),
+                &[contract("ahu-scada", "graphics.supply_temp")]
+            ),
+            Ok(())
+        );
     }
 
     #[test]
     fn producer_signal_can_fan_out_to_multiple_consumers() {
         let second = contract("ahu-trend", "trend.supply_temp");
-        assert_eq!(validate_interface_contracts(&project(), &[contract("ahu-scada", "graphics.supply_temp"), second]), Ok(()));
+        assert_eq!(
+            validate_interface_contracts(
+                &project(),
+                &[contract("ahu-scada", "graphics.supply_temp"), second]
+            ),
+            Ok(())
+        );
     }
 
     #[test]
@@ -188,7 +252,9 @@ mod tests {
         second.signals[0].producer_signal_id = "scada.override".into();
         assert_eq!(
             validate_interface_contracts(&project(), &[first, second]),
-            Err(InterfaceContractError::DuplicateConsumerEndpoint("graphics.supply_temp".into()))
+            Err(InterfaceContractError::DuplicateConsumerEndpoint(
+                "graphics.supply_temp".into()
+            ))
         );
     }
 
@@ -196,20 +262,40 @@ mod tests {
     fn contract_rejects_unknown_application_and_self_reference() {
         let mut unknown = contract("unknown", "graphics.supply_temp");
         unknown.consumer_application_id = "missing-app".into();
-        assert_eq!(validate_interface_contracts(&project(), &[unknown]), Err(InterfaceContractError::UnknownConsumerApplication("missing-app".into())));
+        assert_eq!(
+            validate_interface_contracts(&project(), &[unknown]),
+            Err(InterfaceContractError::UnknownConsumerApplication(
+                "missing-app".into()
+            ))
+        );
         let mut self_ref = contract("self", "graphics.supply_temp");
         self_ref.consumer_application_id = self_ref.producer_application_id.clone();
-        assert_eq!(validate_interface_contracts(&project(), &[self_ref]), Err(InterfaceContractError::SelfReferencingContract("self".into())));
+        assert_eq!(
+            validate_interface_contracts(&project(), &[self_ref]),
+            Err(InterfaceContractError::SelfReferencingContract(
+                "self".into()
+            ))
+        );
     }
 
     #[test]
     fn contract_rejects_zero_freshness_and_wrong_schema() {
         let mut stale = contract("stale", "graphics.supply_temp");
         stale.signals[0].max_age_ms = 0;
-        assert_eq!(validate_interface_contracts(&project(), &[stale]), Err(InterfaceContractError::InvalidSignalFreshness("supply-temp".into())));
+        assert_eq!(
+            validate_interface_contracts(&project(), &[stale]),
+            Err(InterfaceContractError::InvalidSignalFreshness(
+                "supply-temp".into()
+            ))
+        );
         let mut future = contract("future", "graphics.supply_temp");
         future.schema_version = 2;
-        assert_eq!(validate_interface_contracts(&project(), &[future]), Err(InterfaceContractError::InvalidSchemaVersion("future".into())));
+        assert_eq!(
+            validate_interface_contracts(&project(), &[future]),
+            Err(InterfaceContractError::InvalidSchemaVersion(
+                "future".into()
+            ))
+        );
     }
 
     #[test]
