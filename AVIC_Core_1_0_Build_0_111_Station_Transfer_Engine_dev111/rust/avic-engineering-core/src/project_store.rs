@@ -5,9 +5,9 @@
 //! those guarantees belong to the future filesystem/database backend.
 use crate::project_model::{
     decode_project_document, encode_project_document, validate_project_write,
-    BlockTypeRegistry, ProjectModelError, ProjectWritePrecondition, SystemProject,
-    MAX_PROJECT_DOCUMENT_BYTES,
+    ProjectModelError, ProjectWritePrecondition, SystemProject, MAX_PROJECT_DOCUMENT_BYTES,
 };
+use crate::BlockTypeRegistry;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
