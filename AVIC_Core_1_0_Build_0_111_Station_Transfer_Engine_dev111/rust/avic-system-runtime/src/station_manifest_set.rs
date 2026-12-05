@@ -456,6 +456,32 @@ mod tests {
     }
 
     #[test]
+    fn sealing_requires_verified_digest_and_freezes_membership() {
+        let mut missing_digest = VerifiedStationManifestSet::new(scope()).unwrap();
+        let mut unresolved = manifest("bacnet-1", "manifest-a", &["ahu.sat"]);
+        unresolved.verified_manifest_sha256 = None;
+        missing_digest.register_verified_manifest(&unresolved).unwrap();
+        assert_eq!(
+            missing_digest.seal_deployment_identity(),
+            Err(StationManifestSetError::ManifestDigestMissing)
+        );
+
+        let mut sealed = VerifiedStationManifestSet::new(scope()).unwrap();
+        sealed
+            .register_verified_manifest(&manifest("bacnet-1", "manifest-a", &["ahu.sat"]))
+            .unwrap();
+        let identity = sealed.seal_deployment_identity().unwrap().clone();
+        assert_eq!(identity.manifest_count(), 1);
+        assert_eq!(identity.point_count(), 1);
+        assert_eq!(
+            sealed.register_verified_manifest(&manifest("modbus-1", "manifest-b", &["pump.speed"])),
+            Err(StationManifestSetError::AlreadySealed)
+        );
+        assert_eq!(sealed.deployment_identity(), Some(&identity));
+        assert_eq!(sealed.point_count(), 1);
+    }
+
+    #[test]
     fn rejects_generation_and_duplicate_ownership_conflicts() {
         let mut set = VerifiedStationManifestSet::new(scope()).unwrap();
         let mut stale = manifest("bacnet-1", "manifest-a", &["ahu.sat"]);
