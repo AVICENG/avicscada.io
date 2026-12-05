@@ -5,7 +5,7 @@
 
 use crate::durable_project_store::{DurableProjectStore, DurableProjectStoreError};
 use crate::project_model::{Application, ApplicationKind, ExecutionTarget, FbdPage, SystemProject};
-use crate::{BlockTypeRegistry, FbdGraph};
+use crate::BlockTypeRegistry;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::net::IpAddr;
@@ -605,6 +605,7 @@ pub enum AiContractError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::FbdGraph;
 
     fn scope() -> AiRequestScope {
         AiRequestScope {
@@ -693,7 +694,7 @@ mod tests {
         } = &mut change_set.operations[0]
         {
             *application_id = "other-app".into();
-            *graph = Box::new(FbdGraph::default());
+            **graph = FbdGraph::default();
         }
         assert_eq!(
             change_set.validate_with_registry(&registry),
