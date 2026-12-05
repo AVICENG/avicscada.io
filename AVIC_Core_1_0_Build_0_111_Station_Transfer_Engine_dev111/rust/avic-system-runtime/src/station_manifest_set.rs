@@ -583,6 +583,23 @@ mod tests {
             ),
             Err(StationPointContextError::PointSourceMismatch("ahu.sat".into()))
         );
+        let points = vec!["ahu.sat".to_owned()];
+        let changed_deployment = StationDeploymentIdentity::from_verified_manifest_set(
+            "install-a",
+            "project-a",
+            "station-a",
+            7,
+            [("bacnet-1", "manifest-a", &"b".repeat(64), points.as_slice())],
+            1,
+            1,
+        );
+        assert_eq!(
+            set.validate_point_context(
+                &["ahu.sat".into()],
+                snapshot("ahu.sat", None, Some(changed_deployment)),
+            ),
+            Err(StationPointContextError::SnapshotIdentityMismatch)
+        );
         assert_eq!(
             set.validate_point_context(
                 &["ahu.sat".into()],
