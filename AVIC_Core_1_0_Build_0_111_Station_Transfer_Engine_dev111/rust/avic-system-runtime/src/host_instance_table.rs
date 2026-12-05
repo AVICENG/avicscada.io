@@ -722,6 +722,121 @@ impl HostInstanceTable {
         })
     }
 
+    /// Build and seal the exact Station manifest set from Host-owned,
+    /// successfully provisioned records. Missing/unprovisioned/quarantined
+    /// instances fail closed; callers cannot silently omit a registered Worker.
+    pub fn sealed_station_manifest_set(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> Result<crate::station_manifest_set::VerifiedStationManifestSet, &'static str> {
+        let records: Vec<_> = self
+            .current
+            .iter()
+            .filter(|(key, _)| {
+                key.installation_id == installation_id
+                    && key.project_id == project_id
+                    && key.station_id == station_id
+            })
+            .collect();
+        if records.is_empty() {
+            return Err("station_manifest_set_empty");
+        }
+
+        let mut generation = None;
+        let mut set = None;
+        for (key, record) in records {
+            if record.state == HostInstanceState::Quarantined || !record.data_plane_provisioned {
+                return Err("station_worker_manifest_not_provisioned");
+            }
+            if record.prepared.driver_instance_id != key.driver_instance_id
+                || record.prepared.spec.expected_scope.installation_id != installation_id
+                || record.prepared.spec.expected_scope.project_id != project_id
+                || record.prepared.spec.expected_scope.station_id != station_id
+                || record.prepared.spec.expected_scope.driver_instance_id != key.driver_instance_id
+            {
+                return Err("station_worker_scope_mismatch");
+            }
+            let manifest = record
+                .provisioned_manifest
+                .as_ref()
+                .ok_or("station_worker_manifest_missing")?;
+            if record.provisioning_manifest_sha256.as_deref()
+                != Some(manifest.manifest_sha256.as_str())
+            {
+                return Err("station_worker_manifest_digest_mismatch");
+            }
+            match generation {
+                Some(expected) if expected != record.prepared.artifact_generation => {
+                    return Err("station_worker_generation_mismatch");
+                }
+                None => generation = Some(record.prepared.artifact_generation),
+                _ => {}
+            }
+
+            let protocol_name = record
+                .prepared
+                .spec
+                .initial_config
+                .as_ref()
+                .and_then(Value::as_object)
+                .and_then(|config| config.get("protocol"))
+                .and_then(Value::as_str)
+                .ok_or("station_worker_protocol_missing")?;
+            let protocol = match protocol_name {
+                "bacnet-ip" => crate::driver_admission::DriverProtocol::BacnetIp,
+                "modbus-tcp" => crate::driver_admission::DriverProtocol::ModbusTcp,
+                "modbus-rtu" => crate::driver_admission::DriverProtocol::ModbusRtu,
+                "mqtt" => crate::driver_admission::DriverProtocol::Mqtt,
+                "opc-ua" => crate::driver_admission::DriverProtocol::OpcUa,
+                "siemens-s7" => crate::driver_admission::DriverProtocol::SiemensS7,
+                "knx-xknx" => crate::driver_admission::DriverProtocol::KnxXknx,
+                other => crate::driver_admission::DriverProtocol::Other(other.to_owned()),
+            };
+            let resolved = crate::host_control::ResolvedPointManifest {
+                identity: Some(crate::host_control::VerifiedStationArtifactIdentity {
+                    installation_id: installation_id.to_owned(),
+                    project_id: project_id.to_owned(),
+                    station_id: station_id.to_owned(),
+                    driver_instance_id: key.driver_instance_id.clone(),
+                    artifact_id: manifest.manifest_id.clone(),
+                    generation: record.prepared.artifact_generation,
+                }),
+                verified_manifest_sha256: Some(manifest.manifest_sha256.clone()),
+                artifact_generation: record.prepared.artifact_generation,
+                protocol,
+                source_id: manifest.source_id.clone(),
+                point_ids: manifest.point_ids.clone(),
+                point_bindings: manifest.point_bindings.clone(),
+                fbd_input_bindings: manifest.fbd_input_bindings.clone(),
+                serial_config: manifest.serial_config.clone(),
+            };
+            if set.is_none() {
+                set = Some(
+                    crate::station_manifest_set::VerifiedStationManifestSet::new(
+                        crate::station_manifest_set::StationDeploymentScope {
+                            installation_id: installation_id.to_owned(),
+                            project_id: project_id.to_owned(),
+                            station_id: station_id.to_owned(),
+                            artifact_generation: record.prepared.artifact_generation,
+                        },
+                    )
+                    .map_err(|_| "station_manifest_set_scope_invalid")?,
+                );
+            }
+            set.as_mut()
+                .expect("set initialized above")
+                .register_verified_manifest(&resolved)
+                .map_err(|_| "station_worker_manifest_set_rejected")?;
+        }
+
+        let mut set = set.ok_or("station_manifest_set_empty")?;
+        set.seal_deployment_identity()
+            .map_err(|_| "station_manifest_set_seal_failed")?;
+        Ok(set)
+    }
+
     pub fn mark_active(
         &mut self,
         installation_id: &str,
