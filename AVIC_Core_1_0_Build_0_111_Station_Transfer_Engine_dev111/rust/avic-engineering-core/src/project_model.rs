@@ -69,7 +69,6 @@ pub enum ProjectModelError {
     ApplicationTargetKindMismatch(String),
     DuplicateApplicationId(String),
     DuplicateControllerTarget(String),
-    DuplicateScadaHostTarget(String),
     Graph {
         application_id: String,
         reason: GraphValidationError,
@@ -95,6 +94,7 @@ pub enum ProjectModelError {
     },
     TemplatePortDirectionMismatch(String),
     MissingRemap(String),
+    UnexpectedRemapKey(String),
     InvalidRemappedId(String),
     DuplicateRemappedId(String),
 }
@@ -159,7 +159,6 @@ pub fn validate_system_project(
 
     let mut application_ids = BTreeSet::new();
     let mut controller_targets = BTreeSet::new();
-    let mut scada_targets = BTreeSet::new();
 
     for application in &project.applications {
         if !valid_model_id(&application.id) {
@@ -189,9 +188,6 @@ pub fn validate_system_project(
                     return Err(ProjectModelError::ApplicationTargetKindMismatch(
                         application.id.clone(),
                     ));
-                }
-                if !scada_targets.insert(host_id.as_str()) {
-                    return Err(ProjectModelError::DuplicateScadaHostTarget(host_id.clone()));
                 }
             }
             (ApplicationKind::Controller, ExecutionTarget::Controller { controller_id }) => {
@@ -277,13 +273,12 @@ fn validate_remap_domain(
     map: &BTreeMap<String, String>,
 ) -> Result<(), ProjectModelError> {
     let originals: BTreeSet<String> = originals.collect();
-    if map.keys().cloned().collect::<BTreeSet<_>>() != originals {
-        let missing = originals
-            .difference(&map.keys().cloned().collect())
-            .next()
-            .cloned()
-            .unwrap_or_else(|| "unexpected_remap_key".into());
-        return Err(ProjectModelError::MissingRemap(missing));
+    let mapped_keys: BTreeSet<String> = map.keys().cloned().collect();
+    if let Some(missing) = originals.difference(&mapped_keys).next() {
+        return Err(ProjectModelError::MissingRemap(missing.clone()));
+    }
+    if let Some(unexpected) = mapped_keys.difference(&originals).next() {
+        return Err(ProjectModelError::UnexpectedRemapKey(unexpected.clone()));
     }
     let mut targets = BTreeSet::new();
     for target in map.values() {
