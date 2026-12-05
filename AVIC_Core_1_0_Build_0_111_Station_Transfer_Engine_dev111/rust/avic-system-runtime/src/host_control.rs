@@ -48,6 +48,8 @@ pub struct VerifiedStationArtifactIdentity {
 pub struct ResolvedPointManifest {
     /// Present only when produced by a TrustedManifestResolver after signature verification.
     pub identity: Option<VerifiedStationArtifactIdentity>,
+    /// Exact manifest digest returned only by a resolver after signature verification.
+    pub verified_manifest_sha256: Option<String>,
     /// Immutable Station Artifact generation, distinct from process/runtime generation.
     pub artifact_generation: u64,
     pub protocol: DriverProtocol,
@@ -2788,6 +2790,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                     },
                     generation: if stale_generation { 11 } else { 12 },
                 }),
+                verified_manifest_sha256: Some("a".repeat(64)),
                 artifact_generation: if stale_generation { 11 } else { 12 },
                 protocol,
                 source_id: "source-fi".into(),
