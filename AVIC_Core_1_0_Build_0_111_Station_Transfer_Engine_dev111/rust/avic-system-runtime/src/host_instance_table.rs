@@ -1113,6 +1113,19 @@ mod tests {
     }
 
     #[test]
+    fn host_table_refuses_to_seal_when_any_registered_worker_is_unprovisioned() {
+        let mut table = HostInstanceTable::new();
+        let descriptor = descriptor(7, "127.0.0.1");
+        table
+            .insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap())
+            .unwrap();
+        assert_eq!(
+            table.sealed_station_manifest_set("install-a", "project-a", "station-a"),
+            Err("station_worker_manifest_not_provisioned")
+        );
+    }
+
+    #[test]
     fn host_table_builds_sealed_station_manifest_set_from_verified_provisioning() {
         let mut table = HostInstanceTable::new();
         let descriptor = descriptor(7, "127.0.0.1");
