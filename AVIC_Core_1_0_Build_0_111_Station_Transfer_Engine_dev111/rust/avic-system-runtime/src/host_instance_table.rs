@@ -1119,10 +1119,10 @@ mod tests {
         table
             .insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap())
             .unwrap();
-        assert_eq!(
+        assert!(matches!(
             table.sealed_station_manifest_set("install-a", "project-a", "station-a"),
             Err("station_worker_manifest_not_provisioned")
-        );
+        ));
     }
 
     #[test]
