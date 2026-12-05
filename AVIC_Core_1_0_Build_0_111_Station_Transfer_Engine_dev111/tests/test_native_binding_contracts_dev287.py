@@ -43,7 +43,7 @@ def test_driver_manager_uses_neutral_binding_contracts():
     from avic_core.drivers import manager
 
     assert manager.ModbusTcpPointBinding is ModbusTcpPointBinding
-    assert manager.BacnetIpPointBinding is BacnetIpPointBinding
+    assert not hasattr(manager, "BacnetIpPointBinding")
     assert manager.MqttPointBinding is MqttPointBinding
 
 

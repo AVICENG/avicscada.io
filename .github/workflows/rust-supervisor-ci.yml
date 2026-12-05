@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-core/**'
       - '.github/workflows/rust-supervisor-ci.yml'
 
 permissions:
@@ -45,16 +46,45 @@ jobs:
       - name: Export staged-start test Worker path (Linux)
         if: runner.os == 'Linux'
         shell: bash
-        run: echo "AVIC_HOST_TEST_WORKER_PATH=$PWD/target/debug/avic-host-test-worker" >> "$GITHUB_ENV"
+        run: |
+          target_dir="$(cargo metadata --format-version 1 --no-deps | python -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+          worker="$target_dir/debug/avic-host-test-worker"
+          test -x "$worker"
+          echo "AVIC_HOST_TEST_WORKER_PATH=$worker" >> "$GITHUB_ENV"
       - name: Export staged-start test Worker path (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $worker = (Resolve-Path "target/debug/avic-host-test-worker.exe").Path
+          $metadata = cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
+          $worker = Join-Path $metadata.target_directory "debug/avic-host-test-worker.exe"
+          if (-not (Test-Path $worker -PathType Leaf)) { throw "Staged-start test Worker not found: $worker" }
           "AVIC_HOST_TEST_WORKER_PATH=$worker" >> $env:GITHUB_ENV
       - name: Check formatting
         run: cargo fmt -- --check
       - name: Run Rust tests
+        run: cargo test --all-targets
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+  rust-engineering-core:
+    name: Rust Engineering Core / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check formatting
+        run: cargo fmt -- --check
+      - name: Run type-system tests
         run: cargo test --all-targets
       - name: Run Clippy
         run: cargo clippy --all-targets -- -D warnings

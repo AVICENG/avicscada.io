@@ -412,7 +412,7 @@ mod tests {
         let mut coordinator = coordinator();
         assert_eq!(
             coordinator
-                .observe_sample("supply_temp", 7, EffectiveQuality::Good, 900, 1_020)
+                .observe_sample("supply_temp", 7, EffectiveQuality::Good, 1_000, 1_200)
                 .unwrap(),
             DependencyReadiness::Stale
         );

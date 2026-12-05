@@ -228,6 +228,14 @@ pub struct IngressJournalFileStore {
     #[cfg(all(test, unix))]
     fail_next_append: Option<AppendFailureInjection>,
 }
+impl Drop for IngressJournalFileStore {
+    fn drop(&mut self) {
+        // Release the station-exclusive lease explicitly before the file handle
+        // is closed. This also covers recovery failures after lock acquisition.
+        let _ = FileExt::unlock(&self.file);
+    }
+}
+
 impl std::fmt::Debug for IngressJournalFileStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("IngressJournalFileStore")

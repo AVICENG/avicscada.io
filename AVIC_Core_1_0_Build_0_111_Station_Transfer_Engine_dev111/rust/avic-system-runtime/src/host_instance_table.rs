@@ -84,8 +84,13 @@ impl std::error::Error for InstanceTableError {}
 pub struct ProvisionedManifestState {
     pub manifest_id: String,
     pub manifest_sha256: String,
+    /// Source identity is signed Station Artifact data and must survive provisioning
+    /// so the Host can install the matching OS endpoint config at staged Start.
+    pub source_id: String,
     pub point_bindings: Value,
     pub point_ids: Vec<String>,
+    pub fbd_input_bindings: Vec<crate::host_control::FbdInputBinding>,
+    pub serial_config: Option<Value>,
 }
 
 /// Ephemeral authority for one live process incarnation; never restored from ledger.
@@ -411,6 +416,10 @@ impl HostInstanceTable {
             || manifest.point_ids.is_empty()
             || manifest.point_ids.len() > 4096
             || manifest.point_bindings.as_array().is_none()
+            || manifest
+                .serial_config
+                .as_ref()
+                .is_some_and(|config| !config.is_object())
         {
             return Err(InstanceTableError::InvalidManifest);
         }
@@ -609,6 +618,7 @@ impl HostInstanceTable {
 
     /// Attach provisioning and bind it to the exact trusted Station Artifact digest.
     /// The digest is retained so retries cannot silently replace the manifest.
+    #[allow(clippy::too_many_arguments)] // Explicit Station identity and manifest digest are the provisioning key.
     pub fn attach_data_plane_provisioning_for_manifest(
         &mut self,
         installation_id: &str,
@@ -1061,8 +1071,11 @@ mod tests {
                 ProvisionedManifestState {
                     manifest_id: "station-artifact-7".into(),
                     manifest_sha256: "c".repeat(64),
+                    source_id: "source-a".into(),
                     point_bindings: point_bindings.clone(),
                     point_ids: vec!["ahu.supply_temp".into()],
+                    fbd_input_bindings: Vec::new(),
+                    serial_config: None,
                 },
             )
             .unwrap();
@@ -1302,8 +1315,11 @@ mod tests {
                     ProvisionedManifestState {
                         manifest_id: "station-artifact-12".into(),
                         manifest_sha256: "d".repeat(64),
+                        source_id: "source-a".into(),
                         point_bindings: point_bindings.clone(),
                         point_ids: vec!["ahu.supply_temp".into()],
+                        fbd_input_bindings: Vec::new(),
+                        serial_config: None,
                     },
                 )
                 .unwrap();

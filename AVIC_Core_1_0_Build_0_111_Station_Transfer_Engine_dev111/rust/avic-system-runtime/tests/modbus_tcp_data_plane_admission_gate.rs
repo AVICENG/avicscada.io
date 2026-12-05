@@ -1,7 +1,7 @@
-//! Modbus TCP must remain blocked by the production Rust Host Control gate until
-//! its C Worker implements authenticated Station Runtime Data Plane publication.
+//! Modbus TCP direct Start dispatch must remain blocked until the production
+//! staged provisioning transaction owns Runtime admission and endpoint setup.
 //! The test creates a protected, digest-pinned native Worker registry and
-//! drives Register -> rejected Start when Runtime Data Plane provisioning is absent.
+//! drives Register -> rejects the legacy direct Start dispatch before any Worker spawn.
 //! No Python process, adapter or protocol runtime participates.
 
 use avic_system_runtime::host_control::{
@@ -14,7 +14,7 @@ use avic_system_runtime::WorkerSupervisor;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn host_request(operation: &str, payload: Value, request_id: &str) -> HostControlRequest {
@@ -40,11 +40,11 @@ fn permissions(path: &Path, mode: u32) {
 }
 
 #[test]
-fn modbus_tcp_activation_is_blocked_until_runtime_data_plane_is_provisioned() {
-    let executable = std::env::var_os("AVIC_MODBUS_TCP_C_WORKER_PATH").expect(
-        "Modbus CI must provide the compiled TCP Worker path; silently skipping is forbidden",
-    );
-    let executable = PathBuf::from(executable);
+fn modbus_tcp_direct_start_dispatch_is_rejected_before_worker_spawn() {
+    // This test proves the Host dispatch boundary, not protocol I/O. Use the
+    // current test executable as an inert, digest-pinned registry payload so
+    // the gate test does not depend on a separately built C Worker artifact.
+    let executable = std::env::current_exe().expect("current test executable");
     assert!(
         executable.is_absolute(),
         "Modbus Worker path must be absolute"
@@ -210,16 +210,15 @@ fn modbus_tcp_activation_is_blocked_until_runtime_data_plane_is_provisioned() {
     )
     .unwrap();
 
-    // Modbus TCP C Worker has not yet implemented the authenticated Station
-    // Runtime Data Plane publisher. Production Host must therefore reject
-    // activation instead of starting a worker that cannot publish points.
+    // Direct Start dispatch bypasses the staged provisioning transaction and
+    // therefore must be rejected before the Worker can be spawned.
     assert_eq!(
         start_response["ok"], false,
         "start response: {start_response}"
     );
     assert_eq!(
         start_response["error"]["code"],
-        "driver_instance_data_plane_not_provisioned"
+        "staged_start_dispatch_required"
     );
     assert_eq!(
         supervisor.worker_count(),

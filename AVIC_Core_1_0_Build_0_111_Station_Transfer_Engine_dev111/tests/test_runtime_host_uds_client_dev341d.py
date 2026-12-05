@@ -193,6 +193,7 @@ def test_worker_id_is_validated_before_opening_transport():
             client.worker_status(value)
 
 
+
 def _success_v2(request, result):
     return {
         "contract": "avic.runtime.host",
@@ -203,46 +204,77 @@ def _success_v2(request, result):
     }
 
 
-def test_worker_lifecycle_commands_use_v2_and_only_send_registered_worker_id():
-    path, thread, captured = _start_peer(
-        lambda request: _success_v2(
-            request, {"worker_id": request["payload"]["worker_id"], "state": "starting"}
+_SCOPE = {
+    "installation_id": "install-a",
+    "project_id": "project-a",
+    "station_id": "station-a",
+    "driver_instance_id": "modbus-main",
+}
+
+
+def test_legacy_worker_lifecycle_is_rejected_without_transport_io():
+    client = UnixHostControlClient("/tmp/avic-runtime-host.sock")
+    for method in (client.start_worker, client.stop_worker):
+        with pytest.raises(HostControlClientError, match="legacy_worker_id_lifecycle_disabled"):
+            method("worker-a")
+
+
+@pytest.mark.parametrize(
+    ("operation", "invoke", "expected_payload"),
+    [
+        ("start_driver_instance", "start", _SCOPE),
+        ("stop_driver_instance", "stop", _SCOPE),
+        (
+            "provision_driver_instance",
+            "provision",
+            {**_SCOPE, "manifest_id": "artifact-7", "manifest_sha256": "a" * 64},
+        ),
+    ],
+)
+def test_driver_instance_mutations_use_v2_and_exact_scope(operation, invoke, expected_payload):
+    path, thread, captured = _start_peer(lambda request: _success_v2(request, {"accepted": True}))
+    client = UnixHostControlClient(path)
+    if invoke == "start":
+        result = client.start_driver_instance(_SCOPE)
+    elif invoke == "stop":
+        result = client.stop_driver_instance(_SCOPE)
+    else:
+        result = client.provision_driver_instance(
+            _SCOPE, manifest_id="artifact-7", manifest_sha256="A" * 64
         )
-    )
-    result = UnixHostControlClient(path).start_worker("driver-instance-001")
+    assert result == {"accepted": True}
     thread.join(timeout=2)
-    assert result == {"worker_id": "driver-instance-001", "state": "starting"}
     request = captured["request"]
     assert request["version"] == 2
-    assert request["operation"] == "start_worker"
-    assert request["payload"] == {"worker_id": "driver-instance-001"}
+    assert request["operation"] == operation
+    assert request["payload"] == expected_payload
 
+
+def test_register_driver_instance_sends_v2_descriptor():
     path, thread, captured = _start_peer(
-        lambda request: _success_v2(
-            request, {"worker_id": request["payload"]["worker_id"], "state": "stopped"}
-        )
+        lambda request: _success_v2(request, {"disposition": "registered"})
     )
-    result = UnixHostControlClient(path).stop_worker("driver-instance-001")
+    descriptor = {"profile_id": "modbus-tcp-v1", "generation": 4}
+    result = UnixHostControlClient(path).register_driver_instance(descriptor)
     thread.join(timeout=2)
-    assert result["state"] == "stopped"
+    assert result == {"disposition": "registered"}
     assert captured["request"]["version"] == 2
-    assert captured["request"]["operation"] == "stop_worker"
-    assert captured["request"]["payload"] == {"worker_id": "driver-instance-001"}
+    assert captured["request"]["operation"] == "register_driver_instance"
+    assert captured["request"]["payload"] == {"descriptor": descriptor}
 
 
-def test_worker_lifecycle_rejects_invalid_id_before_connecting():
+def test_driver_instance_scope_and_manifest_are_validated_before_io():
     client = UnixHostControlClient("/tmp/avic-runtime-host.sock")
-    for value in ("", " " * 3, "x" * 129, "bad\nworker"):
-        with pytest.raises(ValueError):
-            client.start_worker(value)
-        with pytest.raises(ValueError):
-            client.stop_worker(value)
+    with pytest.raises(ValueError):
+        client.start_driver_instance({"station_id": "only-one"})
+    with pytest.raises(ValueError):
+        client.provision_driver_instance(_SCOPE, manifest_id="", manifest_sha256="a" * 64)
+    with pytest.raises(ValueError):
+        client.provision_driver_instance(_SCOPE, manifest_id="artifact", manifest_sha256="bad")
 
 
-def test_worker_lifecycle_checks_v2_response_version():
-    path, thread, _ = _start_peer(
-        lambda request: _success(request, {"worker_id": "w1", "state": "starting"})
-    )
+def test_driver_instance_mutation_checks_v2_response_version():
+    path, thread, _ = _start_peer(lambda request: _success(request, {"accepted": True}))
     with pytest.raises(HostControlProtocolError):
-        UnixHostControlClient(path).start_worker("w1")
+        UnixHostControlClient(path).start_driver_instance(_SCOPE)
     thread.join(timeout=2)

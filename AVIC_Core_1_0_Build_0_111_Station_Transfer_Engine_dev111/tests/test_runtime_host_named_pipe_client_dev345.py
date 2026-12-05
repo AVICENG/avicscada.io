@@ -23,7 +23,7 @@ def _client(monkeypatch, response_version=2):
             "version": response_version,
             "request_id": request["request_id"],
             "ok": True,
-            "result": {"worker_id": request["payload"]["worker_id"], "state": "starting"},
+            "result": {"accepted": True, "state": "starting"},
         }
         response_body["body"] = json.dumps(response, separators=(",", ":")).encode("utf-8")
 
@@ -58,23 +58,39 @@ def test_windows_pipe_client_accepts_only_local_avic_pipe_name(monkeypatch):
     assert client.timeout == 5.0
 
 
-def test_windows_pipe_client_sends_v2_start_by_registered_worker_id(monkeypatch):
+
+_SCOPE = {
+    "installation_id": "install-a",
+    "project_id": "project-a",
+    "station_id": "station-a",
+    "driver_instance_id": "bacnet-main",
+}
+
+
+def test_windows_pipe_client_sends_v2_driver_instance_start(monkeypatch):
     client, captured = _client(monkeypatch)
-    result = client.start_worker("driver-instance-001")
-    assert result == {"worker_id": "driver-instance-001", "state": "starting"}
+    result = client.start_driver_instance(_SCOPE)
+    assert result == {"accepted": True, "state": "starting"}
     assert captured["request"]["version"] == 2
-    assert captured["request"]["operation"] == "start_worker"
-    assert captured["request"]["payload"] == {"worker_id": "driver-instance-001"}
+    assert captured["request"]["operation"] == "start_driver_instance"
+    assert captured["request"]["payload"] == _SCOPE
 
 
 def test_windows_pipe_client_rejects_response_version_mismatch(monkeypatch):
     client, _ = _client(monkeypatch, response_version=1)
     with pytest.raises(named_pipe_client.HostControlProtocolError):
-        client.start_worker("driver-instance-001")
+        client.start_driver_instance(_SCOPE)
 
 
-def test_windows_pipe_client_validates_worker_id_before_io(monkeypatch):
+def test_windows_pipe_client_validates_scope_before_io(monkeypatch):
     client, captured = _client(monkeypatch)
     with pytest.raises(ValueError):
-        client.stop_worker("bad\nworker")
+        client.stop_driver_instance({"station_id": "missing-scope"})
+    assert "request" not in captured
+
+
+def test_windows_pipe_client_rejects_legacy_worker_lifecycle_without_io(monkeypatch):
+    client, captured = _client(monkeypatch)
+    with pytest.raises(named_pipe_client.HostControlClientError, match="legacy_worker_id_lifecycle_disabled"):
+        client.stop_worker("worker-a")
     assert "request" not in captured

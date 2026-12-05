@@ -1115,9 +1115,76 @@ fn validate_point_id(point_id: &str) -> Result<(), ArtifactResolveError> {
     Ok(())
 }
 
+type ModbusBindingKey = (u64, u64, u64);
+type BacnetBindingKey = (u64, u64, u64, u64);
+type ParsedBinding<K> = (String, Value, K);
+
+fn parse_signed_serial_config(value: &Value) -> Result<Value, ArtifactResolveError> {
+    let object = object_with_exact_keys(
+        value,
+        &[
+            "endpoint",
+            "baud_rate",
+            "parity",
+            "data_bits",
+            "stop_bits",
+            "rts_mode",
+            "timeout",
+        ],
+        &[],
+    )?;
+    let endpoint = required_string(object, "endpoint")?;
+    if endpoint.trim().is_empty() || endpoint.len() > 4096 || endpoint.chars().any(char::is_control)
+    {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_modbus_rtu_serial_endpoint",
+        ));
+    }
+    let baud_rate = required_u64(object, "baud_rate")?;
+    if !matches!(
+        baud_rate,
+        1200 | 2400 | 4800 | 9600 | 19200 | 38400 | 57600 | 115200
+    ) {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_modbus_rtu_baud_rate",
+        ));
+    }
+    let parity = required_string(object, "parity")?;
+    if !matches!(parity, "N" | "E" | "O") {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_modbus_rtu_parity",
+        ));
+    }
+    let data_bits = required_u64(object, "data_bits")?;
+    let stop_bits = required_u64(object, "stop_bits")?;
+    if !(5..=8).contains(&data_bits) || !matches!(stop_bits, 1 | 2) {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_modbus_rtu_framing",
+        ));
+    }
+    let rts_mode = required_string(object, "rts_mode")?;
+    if !matches!(rts_mode, "none" | "up" | "down") {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_modbus_rtu_rts_mode",
+        ));
+    }
+    let timeout = object
+        .get("timeout")
+        .and_then(Value::as_f64)
+        .filter(|seconds| (0.1..=10.0).contains(seconds))
+        .ok_or(ArtifactResolveError::InvalidPointBindings(
+            "invalid_modbus_rtu_timeout",
+        ))?;
+    Ok(serde_json::json!({
+        "endpoint": endpoint, "baud_rate": baud_rate, "parity": parity,
+        "data_bits": data_bits, "stop_bits": stop_bits, "rts_mode": rts_mode,
+        "timeout": timeout
+    }))
+}
+
 fn parse_modbus_binding(
     value: &Value,
-) -> Result<(String, Value, (u64, u64, u64)), ArtifactResolveError> {
+) -> Result<ParsedBinding<ModbusBindingKey>, ArtifactResolveError> {
     let object =
         object_with_exact_keys(value, &["unit_id", "function", "address", "point_id"], &[])?;
     let unit_id = required_u64(object, "unit_id")?;
@@ -1145,7 +1212,7 @@ fn parse_modbus_binding(
 
 fn parse_bacnet_binding(
     value: &Value,
-) -> Result<(String, Value, (u64, u64, u64, u64)), ArtifactResolveError> {
+) -> Result<ParsedBinding<BacnetBindingKey>, ArtifactResolveError> {
     let object = object_with_exact_keys(
         value,
         &["object_type", "object_instance", "property_id", "point_id"],
@@ -1221,7 +1288,7 @@ pub fn parse_and_validate_station_manifest_v1(
             "source_id",
             "point_bindings",
         ],
-        &[],
+        &["serial_config", "fbd_input_bindings"],
     )?;
 
     if required_u64(root, "manifest_version")? != STATION_MANIFEST_VERSION {
@@ -1266,8 +1333,24 @@ pub fn parse_and_validate_station_manifest_v1(
 
     let protocol = match required_string(root, "protocol")? {
         "modbus-tcp" => DriverProtocol::ModbusTcp,
+        "modbus-rtu" => DriverProtocol::ModbusRtu,
         "bacnet-ip" => DriverProtocol::BacnetIp,
         _ => return Err(ArtifactResolveError::UnsupportedProtocol),
+    };
+
+    let serial_config = match protocol {
+        DriverProtocol::ModbusRtu => Some(parse_signed_serial_config(
+            root.get("serial_config")
+                .ok_or(ArtifactResolveError::InvalidPointBindings(
+                    "modbus_rtu_serial_config_missing",
+                ))?,
+        )?),
+        _ if root.contains_key("serial_config") => {
+            return Err(ArtifactResolveError::InvalidPointBindings(
+                "serial_config_only_valid_for_modbus_rtu",
+            ));
+        }
+        _ => None,
     };
 
     let bindings = root
@@ -1278,15 +1361,21 @@ pub fn parse_and_validate_station_manifest_v1(
             "point_bindings_count_out_of_bounds",
         ))?;
 
+    let is_modbus_rtu = matches!(&protocol, DriverProtocol::ModbusRtu);
     let mut point_ids = Vec::with_capacity(bindings.len());
     let mut seen_point_ids = BTreeSet::new();
     let mut normalized_bindings = Vec::with_capacity(bindings.len());
 
     match protocol {
-        DriverProtocol::ModbusTcp => {
+        DriverProtocol::ModbusTcp | DriverProtocol::ModbusRtu => {
             let mut seen_tuples = BTreeSet::new();
             for binding in bindings {
                 let (point_id, normalized, tuple) = parse_modbus_binding(binding)?;
+                if is_modbus_rtu && tuple.0 == 0 {
+                    return Err(ArtifactResolveError::InvalidPointBindings(
+                        "invalid_modbus_rtu_unit_id",
+                    ));
+                }
                 if !seen_point_ids.insert(point_id.clone()) {
                     return Err(ArtifactResolveError::DuplicatePointId);
                 }
@@ -1314,12 +1403,55 @@ pub fn parse_and_validate_station_manifest_v1(
         _ => return Err(ArtifactResolveError::UnsupportedProtocol),
     }
 
+    let fbd_input_bindings = match root.get("fbd_input_bindings") {
+        None => Vec::new(),
+        Some(value) => {
+            let items = value
+                .as_array()
+                .filter(|items| items.len() <= MAX_STATION_POINT_BINDINGS)
+                .ok_or(ArtifactResolveError::InvalidPointBindings(
+                    "fbd_input_bindings_count_out_of_bounds",
+                ))?;
+            let mut seen_fbd_points = BTreeSet::new();
+            let mut seen_fbd_blocks = BTreeSet::new();
+            let mut parsed = Vec::with_capacity(items.len());
+            for item in items {
+                let binding = object_with_exact_keys(item, &["point_id", "block_id"], &[])?;
+                let point_id = required_string(binding, "point_id")?;
+                let block_id = required_string(binding, "block_id")?;
+                if !seen_point_ids.contains(point_id) {
+                    return Err(ArtifactResolveError::InvalidPointBindings(
+                        "fbd_binding_point_not_in_worker_manifest",
+                    ));
+                }
+                validate_artifact_identifier(block_id, "invalid_fbd_input_block_id")?;
+                if !seen_fbd_points.insert(point_id.to_owned()) {
+                    return Err(ArtifactResolveError::InvalidPointBindings(
+                        "duplicate_fbd_input_point",
+                    ));
+                }
+                if !seen_fbd_blocks.insert(block_id.to_owned()) {
+                    return Err(ArtifactResolveError::InvalidPointBindings(
+                        "duplicate_fbd_input_block",
+                    ));
+                }
+                parsed.push(crate::host_control::FbdInputBinding {
+                    point_id: point_id.to_owned(),
+                    block_id: block_id.to_owned(),
+                });
+            }
+            parsed
+        }
+    };
+
     Ok(ResolvedPointManifest {
         artifact_generation,
         protocol,
         source_id: source_id.to_owned(),
         point_ids,
         point_bindings: Value::Array(normalized_bindings),
+        fbd_input_bindings,
+        serial_config,
     })
 }
 
@@ -1339,7 +1471,7 @@ mod tests {
     }
 
     fn manifest(protocol: &str, point_bindings: Value) -> Value {
-        json!({
+        let mut value = json!({
             "manifest_version": 1,
             "installation_id": "install-a",
             "project_id": "project-a",
@@ -1350,7 +1482,14 @@ mod tests {
             "artifact_generation": 12,
             "source_id": "source-a",
             "point_bindings": point_bindings
-        })
+        });
+        if protocol == "modbus-rtu" {
+            value["serial_config"] = json!({
+                "endpoint": "/dev/ttyUSB0", "baud_rate": 9600, "parity": "E",
+                "data_bits": 8, "stop_bits": 1, "rts_mode": "none", "timeout": 2.0
+            });
+        }
+        value
     }
 
     #[test]
@@ -1369,6 +1508,130 @@ mod tests {
         assert_eq!(parsed.protocol, DriverProtocol::ModbusTcp);
         assert_eq!(parsed.artifact_generation, 12);
         assert_eq!(parsed.point_ids, vec!["supply_temp"]);
+    }
+
+    #[test]
+    fn manifest_parser_accepts_signed_fbd_input_binding_for_declared_point() {
+        let mut value = manifest(
+            "modbus-tcp",
+            json!([{"unit_id": 1, "function": 3, "address": 40001, "point_id": "supply_temp"}]),
+        );
+        value["fbd_input_bindings"] =
+            json!([{"point_id": "supply_temp", "block_id": "ahu_supply_temp_input"}]);
+        let parsed = parse_and_validate_station_manifest_v1(
+            value.to_string().as_bytes(),
+            &scope(),
+            "bacnet-profile-v1",
+            12,
+        )
+        .unwrap();
+        assert_eq!(parsed.fbd_input_bindings.len(), 1);
+        assert_eq!(parsed.fbd_input_bindings[0].point_id, "supply_temp");
+        assert_eq!(
+            parsed.fbd_input_bindings[0].block_id,
+            "ahu_supply_temp_input"
+        );
+    }
+
+    #[test]
+    fn manifest_parser_rejects_fbd_binding_for_undeclared_worker_point() {
+        let mut value = manifest(
+            "modbus-tcp",
+            json!([{"unit_id": 1, "function": 3, "address": 40001, "point_id": "supply_temp"}]),
+        );
+        value["fbd_input_bindings"] =
+            json!([{"point_id": "unauthorized_point", "block_id": "ahu_supply_temp_input"}]);
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                value.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12,
+            )
+            .unwrap_err(),
+            ArtifactResolveError::InvalidPointBindings("fbd_binding_point_not_in_worker_manifest")
+        );
+    }
+
+    #[test]
+    fn manifest_parser_accepts_valid_modbus_rtu_v1() {
+        let value = manifest(
+            "modbus-rtu",
+            json!([{"unit_id": 7, "function": 3, "address": 10, "point_id": "rtu_supply_temp"}]),
+        );
+        let parsed = parse_and_validate_station_manifest_v1(
+            value.to_string().as_bytes(),
+            &scope(),
+            "bacnet-profile-v1",
+            12,
+        )
+        .unwrap();
+        assert_eq!(parsed.protocol, DriverProtocol::ModbusRtu);
+        assert_eq!(parsed.point_ids, vec!["rtu_supply_temp"]);
+        assert_eq!(parsed.point_bindings[0]["unit_id"], 7);
+        assert_eq!(
+            parsed.serial_config.as_ref().unwrap()["endpoint"],
+            "/dev/ttyUSB0"
+        );
+        assert_eq!(parsed.serial_config.as_ref().unwrap()["baud_rate"], 9600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rtu_manifest_requires_signed_serial_config() {
+        let mut value = manifest(
+            "modbus-rtu",
+            json!([{"unit_id": 7, "function": 3, "address": 10, "point_id": "rtu_supply_temp"}]),
+        );
+        value.as_object_mut().unwrap().remove("serial_config");
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                value.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12
+            )
+            .unwrap_err(),
+            ArtifactResolveError::InvalidPointBindings("modbus_rtu_serial_config_missing")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rtu_manifest_rejects_invalid_signed_serial_settings() {
+        let mut value = manifest(
+            "modbus-rtu",
+            json!([{"unit_id": 7, "function": 3, "address": 10, "point_id": "rtu_supply_temp"}]),
+        );
+        value["serial_config"]["baud_rate"] = json!(12345);
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                value.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12
+            )
+            .unwrap_err(),
+            ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_baud_rate")
+        );
+    }
+
+    #[test]
+    fn manifest_parser_rejects_broadcast_unit_id_for_modbus_rtu() {
+        let value = manifest(
+            "modbus-rtu",
+            json!([{"unit_id": 0, "function": 3, "address": 10, "point_id": "rtu_broadcast"}]),
+        );
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                value.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12,
+            )
+            .unwrap_err(),
+            ArtifactResolveError::InvalidPointBindings("invalid_modbus_rtu_unit_id")
+        );
     }
 
     #[test]
@@ -1569,12 +1832,12 @@ fn decode_fixed_hex<const N: usize>(input: &str) -> Result<[u8; N], ArtifactReso
         return Err(ArtifactResolveError::InvalidSignatureEnvelope);
     }
     let mut output = [0u8; N];
-    for index in 0..N {
+    for (index, byte) in output.iter_mut().enumerate() {
         let high = hex_nibble(input.as_bytes()[index * 2])
             .ok_or(ArtifactResolveError::InvalidSignatureEnvelope)?;
         let low = hex_nibble(input.as_bytes()[index * 2 + 1])
             .ok_or(ArtifactResolveError::InvalidSignatureEnvelope)?;
-        output[index] = (high << 4) | low;
+        *byte = (high << 4) | low;
     }
     Ok(output)
 }
@@ -1595,6 +1858,7 @@ fn constant_time_eq_32(left: &[u8; 32], right: &[u8; 32]) -> bool {
 
 /// Crypto boundary for exact manifest bytes. The public key must be read only
 /// from the service-owned trust store by the forthcoming secure file reader.
+#[allow(clippy::too_many_arguments)] // Explicitly separates signed bytes from trust and artifact identity context.
 pub fn authenticate_and_parse_station_manifest_v1(
     raw_manifest_bytes: &[u8],
     raw_signature_envelope: &[u8],
@@ -1710,8 +1974,11 @@ mod unix_reader_tests {
 #[cfg(test)]
 mod crypto_tests {
     use super::*;
+    #[cfg(unix)]
     use ed25519_dalek::{Signer, SigningKey};
+    #[cfg(unix)]
     use serde_json::json;
+    #[cfg(unix)]
     use sha2::{Digest, Sha256};
 
     #[cfg(unix)]
@@ -1734,6 +2001,7 @@ mod crypto_tests {
         };
         (TrustStoreConfig::new(&root, ids).unwrap(), root)
     }
+    #[allow(dead_code)] // Used by Unix-only resolver tests; keep the shared fixture available to Windows builds.
     fn scope() -> WorkerScope {
         WorkerScope {
             installation_id: "install-a".into(),
@@ -1743,6 +2011,7 @@ mod crypto_tests {
             worker_id: "00000000-0000-4000-8000-000000000001".into(),
         }
     }
+    #[cfg(unix)]
     fn signed_fixture() -> (Vec<u8>, Vec<u8>, [u8; 32], [u8; 32]) {
         let manifest = json!({"manifest_version":1,"installation_id":"install-a","project_id":"project-a",
             "station_id":"station-a","driver_instance_id":"driver-a","profile_id":"profile-a","protocol":"modbus-tcp",
@@ -1754,6 +2023,7 @@ mod crypto_tests {
         let digest: [u8; 32] = Sha256::digest(&manifest).into();
         (manifest, envelope, digest, key.verifying_key().to_bytes())
     }
+    #[cfg(unix)]
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
@@ -1906,6 +2176,7 @@ mod crypto_tests {
 /// Filesystem-backed production resolver. The trust root is pinned at Host
 /// startup and is never supplied through Host Control IPC.
 pub struct FsStationArtifactManifestResolver {
+    #[cfg_attr(windows, allow(dead_code))]
     config: TrustStoreConfig,
 }
 

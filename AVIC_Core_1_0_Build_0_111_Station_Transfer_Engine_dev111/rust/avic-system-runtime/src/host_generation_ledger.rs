@@ -10,7 +10,9 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 const MAX_LEDGER_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_RECORD_BYTES: usize = 64 * 1024;
@@ -97,7 +99,6 @@ struct LedgerEntry {
 }
 
 pub struct HostGenerationLedger {
-    path: PathBuf,
     file: File,
     sequence: u64,
     high_water: BTreeMap<LedgerInstanceKey, u64>,
@@ -144,7 +145,6 @@ impl HostGenerationLedger {
         }
         FileExt::try_lock_exclusive(&file).map_err(|_| GenerationLedgerError::LockUnavailable)?;
         let mut ledger = Self {
-            path: path.clone(),
             file,
             sequence: 0,
             high_water: BTreeMap::new(),
@@ -282,6 +282,7 @@ impl HostGenerationLedger {
         Ok(ledger)
     }
 
+    #[cfg(unix)]
     fn sync_parent(path: &Path) -> Result<(), GenerationLedgerError> {
         let parent = path
             .parent()
@@ -647,12 +648,15 @@ pub(crate) fn test_ledger_path(label: &str) -> PathBuf {
         "avic-ledger-test-{}-{nonce}-{sequence}",
         std::process::id()
     ));
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let builder = {
         use std::os::unix::fs::DirBuilderExt;
+        let mut builder = fs::DirBuilder::new();
         builder.mode(0o700);
-    }
+        builder
+    };
+    #[cfg(windows)]
+    let builder = fs::DirBuilder::new();
     builder
         .create(&directory)
         .expect("create private Host ledger test directory");

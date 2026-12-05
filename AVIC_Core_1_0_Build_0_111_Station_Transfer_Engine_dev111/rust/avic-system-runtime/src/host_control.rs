@@ -15,8 +15,6 @@ use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use serde_json::Value;
 use std::sync::Arc;
-#[cfg(test)]
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const HOST_CONTROL_CONTRACT: &str = "avic.runtime.host";
 pub const HOST_CONTROL_VERSION: u64 = 1;
@@ -27,6 +25,12 @@ pub const MAX_HOST_CONTROL_WORKERS_PER_RESPONSE: usize = 128;
 
 /// Verified point manifest returned only by the trusted Station Artifact resolver.
 /// The client-provided Host Control request never carries point bindings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FbdInputBinding {
+    pub point_id: String,
+    pub block_id: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct ResolvedPointManifest {
     /// Immutable Station Artifact generation, distinct from process/runtime generation.
@@ -35,6 +39,45 @@ pub struct ResolvedPointManifest {
     pub source_id: String,
     pub point_ids: Vec<String>,
     pub point_bindings: Value,
+    /// Signed Station Artifact mapping from protocol Points to FBD external inputs.
+    pub fbd_input_bindings: Vec<FbdInputBinding>,
+    /// Signed transport parameters; present only for Modbus RTU.
+    pub serial_config: Option<Value>,
+}
+
+fn merge_signed_serial_config(
+    worker_config: &mut serde_json::Map<String, Value>,
+    serial: &Value,
+) -> Result<String, &'static str> {
+    let serial = serial
+        .as_object()
+        .ok_or("driver_instance_serial_config_invalid")?;
+    let endpoint = serial
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or("driver_instance_serial_endpoint_missing")?;
+    for (worker_key, signed_key) in [
+        ("serial_port", "endpoint"),
+        ("baud_rate", "baud_rate"),
+        ("parity", "parity"),
+        ("data_bits", "data_bits"),
+        ("stop_bits", "stop_bits"),
+        ("rts_mode", "rts_mode"),
+        ("timeout", "timeout"),
+    ] {
+        let signed_value = serial
+            .get(signed_key)
+            .ok_or("driver_instance_serial_config_invalid")?;
+        if worker_config
+            .get(worker_key)
+            .is_some_and(|existing| existing != signed_value)
+        {
+            return Err("driver_instance_serial_config_mismatch");
+        }
+        worker_config.insert(worker_key.to_owned(), signed_value.clone());
+    }
+    Ok(endpoint.to_owned())
 }
 
 /// Resolves and verifies the exact immutable Station Artifact before any Host
@@ -136,10 +179,29 @@ fn attest_ready_session_checked(
     process_identity
         .validate()
         .map_err(|_| "handshake_process_identity_invalid")?;
+    verify_measured_worker_executable(&prepared.spec.expected_executable_sha256, process_identity)?;
     let attestation =
         authority.attest_ready_session(scope, prepared, runtime_epoch, process_identity)?;
     attestation.validate_against(scope, prepared, runtime_epoch)?;
     Ok(attestation)
+}
+
+/// Bind the admission-approved executable digest to the digest measured from
+/// the live OS process handle. Registry metadata alone is not proof that the
+/// image which actually reached READY is the approved binary.
+fn verify_measured_worker_executable(
+    expected_sha256: &str,
+    process_identity: &ProcessIdentity,
+) -> Result<(), &'static str> {
+    if expected_sha256.len() != 64
+        || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !process_identity
+            .executable_sha256
+            .eq_ignore_ascii_case(expected_sha256)
+    {
+        return Err("handshake_worker_executable_digest_mismatch");
+    }
+    Ok(())
 }
 
 /// A lease owns a bound platform endpoint. Explicit cleanup reports failure;
@@ -159,6 +221,24 @@ pub trait DataPlaneEndpointManager: Send + Sync {
     /// Production adapters must override this; the default fails closed.
     fn now_monotonic_ms(&self) -> Result<u64, &'static str> {
         Err("endpoint_monotonic_clock_unavailable")
+    }
+
+    /// Prepare a disarmed OS endpoint configuration after READY and measured
+    /// process identity, but before Station Runtime binding activation.
+    /// Implementations must verify the live OS identity and fail closed.
+    fn prepare_endpoint_config(
+        &self,
+        _worker_id: &str,
+        _source_id: &str,
+        _process_identity: &ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        Err("endpoint_config_prepare_not_implemented")
+    }
+
+    /// Release a prepared configuration after the endpoint is disarmed/revoked.
+    /// Idempotent for a Worker with no prepared configuration.
+    fn release_endpoint_config(&self, _worker_id: &str) -> Result<(), &'static str> {
+        Err("endpoint_config_release_not_implemented")
     }
 
     /// Atomically create and arm the platform listener for one already-ACTIVE
@@ -253,13 +333,28 @@ impl HostPlatformEndpointAdapter {
 
     /// Explicit cleanup closes the listener and releases the committed lease.
     pub fn cleanup(&self, worker_id: &str) -> Result<(), &'static str> {
-        self.inner.disarm(worker_id)
+        self.inner.disarm(worker_id)?;
+        self.inner.release_endpoint_config(worker_id)
     }
 }
 
 impl DataPlaneEndpointManager for HostPlatformEndpointAdapter {
     fn now_monotonic_ms(&self) -> Result<u64, &'static str> {
         Ok(self.clock.now_ms())
+    }
+
+    fn prepare_endpoint_config(
+        &self,
+        worker_id: &str,
+        source_id: &str,
+        process_identity: &ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        self.inner
+            .prepare_endpoint_config(worker_id, source_id, process_identity)
+    }
+
+    fn release_endpoint_config(&self, worker_id: &str) -> Result<(), &'static str> {
+        self.inner.release_endpoint_config(worker_id)
     }
 
     fn create_and_arm_endpoint(
@@ -390,8 +485,10 @@ pub(crate) fn fence_worker_data_plane(
     let revoke_result = deps.runtime_client.revoke_worker_binding(worker_id);
     // Always close the OS endpoint even if the Runtime owner is unavailable.
     let disarm_result = deps.endpoint_manager.disarm(worker_id);
+    let release_result = deps.endpoint_manager.release_endpoint_config(worker_id);
     revoke_result?;
-    disarm_result
+    disarm_result?;
+    release_result
 }
 
 /// Run Provision on the Host owner thread. Resolve and admission are read-only;
@@ -400,6 +497,7 @@ pub(crate) fn fence_worker_data_plane(
 /// descriptor; those belong to staged Start after Runtime binding activation.
 /// If manifest attachment fails after lane registration, unregister is the sole
 /// compensation and an uncertain compensation durably quarantines the instance.
+#[allow(clippy::too_many_arguments)] // Station identity and artifact selector are explicit transaction inputs.
 pub fn provision_driver_instance_transaction(
     table: &mut HostInstanceTable,
     ledger: &mut HostGenerationLedger,
@@ -458,11 +556,18 @@ pub fn provision_driver_instance_transaction(
     // immutable Worker identity selected by the Host registry.
     let expected_protocol = match prepared.spec.expected_identity.driver_id.as_str() {
         "modbus-tcp" => Some(DriverProtocol::ModbusTcp),
+        "modbus-rtu" => Some(DriverProtocol::ModbusRtu),
         "bacnet-ip" => Some(DriverProtocol::BacnetIp),
         _ => None,
     };
     if expected_protocol.as_ref() != Some(&resolved.protocol) {
         return Err("driver_instance_protocol_profile_mismatch");
+    }
+    match (&resolved.protocol, &resolved.serial_config) {
+        (DriverProtocol::ModbusRtu, Some(config)) if config.is_object() => {}
+        (DriverProtocol::ModbusRtu, _) => return Err("driver_instance_serial_config_missing"),
+        (_, None) => {}
+        (_, Some(_)) => return Err("driver_instance_unexpected_serial_config"),
     }
     // The Runtime lane allowlist and the Worker's injected binding manifest
     // must describe exactly the same point set before either resource is created.
@@ -510,8 +615,11 @@ pub fn provision_driver_instance_transaction(
     let manifest = crate::host_instance_table::ProvisionedManifestState {
         manifest_id: manifest_id.to_owned(),
         manifest_sha256: manifest_sha256.to_owned(),
+        source_id: resolved.source_id,
         point_bindings: resolved.point_bindings,
         point_ids: resolved.point_ids.clone(),
+        fbd_input_bindings: resolved.fbd_input_bindings,
+        serial_config: resolved.serial_config,
     };
     if table
         .attach_manifest_provisioning(
@@ -610,6 +718,7 @@ pub(crate) struct StagedStartDriverInstance {
     binding_prepare_uncertain: bool,
     worker_ready_confirmed: bool,
     active_session_attached: bool,
+    endpoint_config_prepare_attempted: bool,
     endpoint_activation_attempted: bool,
     active_persistence_uncertain: bool,
     endpoint_lease: Option<Box<dyn DataPlaneEndpointLease>>,
@@ -657,6 +766,7 @@ impl StagedStartDriverInstance {
         format!("{:?}", self.phase)
     }
 
+    #[allow(clippy::too_many_arguments)] // Staged-start retains the full immutable request context.
     pub(crate) fn begin(
         supervisor: &mut crate::WorkerSupervisor,
         table: &mut HostInstanceTable,
@@ -669,7 +779,7 @@ impl StagedStartDriverInstance {
         deps: &HostControlProvisioningDeps,
         ledger: &mut HostGenerationLedger,
     ) -> Result<Self, &'static str> {
-        let (prepared, manifest) = {
+        let (mut prepared, manifest) = {
             let record = table
                 .get(
                     &installation_id,
@@ -724,18 +834,29 @@ impl StagedStartDriverInstance {
         {
             return Err("driver_instance_staged_start_input_invalid");
         }
-        let protocol = match prepared
+        let protocol = match prepared.spec.expected_identity.driver_id.as_str() {
+            "bacnet-ip" => DriverProtocol::BacnetIp,
+            "modbus-tcp" => DriverProtocol::ModbusTcp,
+            "modbus-rtu" => DriverProtocol::ModbusRtu,
+            _ => return Err("driver_instance_protocol_profile_mismatch"),
+        };
+        let protocol_name = match protocol {
+            DriverProtocol::BacnetIp => "bacnet-ip",
+            DriverProtocol::ModbusTcp => "modbus-tcp",
+            DriverProtocol::ModbusRtu => "modbus-rtu",
+            _ => return Err("driver_instance_protocol_profile_mismatch"),
+        };
+        if prepared
             .spec
             .initial_config
             .as_ref()
             .and_then(Value::as_object)
             .and_then(|config| config.get("protocol"))
             .and_then(Value::as_str)
+            != Some(protocol_name)
         {
-            Some("bacnet-ip") => DriverProtocol::BacnetIp,
-            Some("modbus-tcp") => DriverProtocol::ModbusTcp,
-            _ => return Err("driver_instance_protocol_profile_mismatch"),
-        };
+            return Err("driver_instance_protocol_profile_mismatch");
+        }
         let approval = deps
             .admission_authority
             .approve(&prepared, &protocol)
@@ -744,7 +865,30 @@ impl StagedStartDriverInstance {
             return Err("driver_instance_admission_scope_mismatch");
         }
 
-        if supervisor.start_deferred(prepared.spec.clone()).is_err() {
+        let serial_endpoint = if protocol == DriverProtocol::ModbusRtu {
+            let serial = manifest
+                .serial_config
+                .as_ref()
+                .ok_or("driver_instance_serial_config_missing")?;
+            let config = prepared
+                .spec
+                .initial_config
+                .as_mut()
+                .and_then(Value::as_object_mut)
+                .ok_or("driver_instance_staged_start_input_invalid")?;
+            Some(merge_signed_serial_config(config, serial)?)
+        } else {
+            if manifest.serial_config.is_some() {
+                return Err("driver_instance_unexpected_serial_config");
+            }
+            None
+        };
+        let start_result = if let Some(serial_endpoint) = serial_endpoint.as_deref() {
+            supervisor.start_deferred_with_serial_endpoint(prepared.spec.clone(), serial_endpoint)
+        } else {
+            supervisor.start_deferred(prepared.spec.clone())
+        };
+        if start_result.is_err() {
             let reaped = match supervisor.lifecycle_state(&prepared.spec.id) {
                 Err(crate::SupervisorError::UnknownWorker(_)) => true,
                 Ok(crate::WorkerLifecycleState::Stopped) => true,
@@ -829,6 +973,7 @@ impl StagedStartDriverInstance {
             binding_prepare_uncertain: false,
             worker_ready_confirmed: false,
             active_session_attached: false,
+            endpoint_config_prepare_attempted: false,
             endpoint_activation_attempted: false,
             active_persistence_uncertain: false,
             endpoint_lease: None,
@@ -983,6 +1128,18 @@ impl StagedStartDriverInstance {
             .validate()
             .map_err(|_| "driver_instance_ready_process_identity_invalid")?;
         self.process_identity = Some(process_identity.clone());
+
+        // The signed source identity and measured OS process identity are the
+        // only inputs to endpoint configuration. This remains disarmed until
+        // Station Runtime confirms the exact binding ACTIVE.
+        self.endpoint_config_prepare_attempted = true;
+        deps.endpoint_manager
+            .prepare_endpoint_config(
+                self.worker_id(),
+                &self.manifest.source_id,
+                &process_identity,
+            )
+            .map_err(|_| "driver_instance_endpoint_config_prepare_failed")?;
 
         let scope = &self.prepared.spec.expected_scope;
         let attestation = attest_ready_session_checked(
@@ -1182,7 +1339,15 @@ impl StagedStartDriverInstance {
         } else {
             true
         };
-        let endpoint_cleanup_ok = lease_cleanup_ok && endpoint_disarm_ok;
+        let endpoint_config_release_ok = if self.endpoint_config_prepare_attempted {
+            deps.endpoint_manager
+                .release_endpoint_config(self.worker_id())
+                .is_ok()
+        } else {
+            true
+        };
+        let endpoint_cleanup_ok =
+            lease_cleanup_ok && endpoint_disarm_ok && endpoint_config_release_ok;
         // If PrepareBinding timed out after enqueue, the owner may have
         // applied it while the Host saw no ACK. Queue WorkerReady before
         // Revoke: when Prepare exists this records the exact measured process
@@ -1996,7 +2161,8 @@ impl HostControlRequest {
         let result: Result<Value, &'static str> = match self.operation {
             HostControlOperation::Ping => Ok(serde_json::json!({
                 "service": HOST_CONTROL_CONTRACT,
-                "api_version": version
+                "api_version": version,
+                "driver_instance_provisioning_configured": provisioning_deps.is_some()
             })),
             HostControlOperation::ListWorkers => {
                 if supervisor.worker_count() > MAX_HOST_CONTROL_WORKERS_PER_RESPONSE {
@@ -2017,27 +2183,10 @@ impl HostControlRequest {
                     crate::SupervisorError::UnknownWorker(_) => "worker_not_found",
                     _ => "supervisor_error",
                 }),
-            HostControlOperation::StartWorker { worker_id } => {
-                if version != HOST_CONTROL_MUTATION_VERSION {
-                    Err("unsupported_version")
-                } else {
-                    match registry.and_then(|catalog| catalog.get(&worker_id)) {
-                        None => Err("worker_not_registered"),
-                        Some(registered) => supervisor
-                            .start(registered.spec.clone())
-                            .map(|status| worker_status_value(&status))
-                            .map_err(|error| match error {
-                                crate::SupervisorError::DuplicateWorker(_) => {
-                                    "worker_already_started"
-                                }
-                                crate::SupervisorError::InvalidExecutable => {
-                                    "worker_executable_rejected"
-                                }
-                                crate::SupervisorError::InvalidPolicy => "worker_policy_rejected",
-                                _ => "worker_start_failed",
-                            }),
-                    }
-                }
+            HostControlOperation::StartWorker { .. } => {
+                // Legacy registry-ID start bypasses signed Station artifacts,
+                // Runtime admission and the staged READY/handshake barrier.
+                Err("staged_driver_instance_start_required")
             }
             HostControlOperation::RegisterDriverInstance { descriptor } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
@@ -2229,29 +2378,10 @@ impl HostControlRequest {
                     Err("durable_instance_state_unavailable")
                 }
             }
-            HostControlOperation::StopWorker { worker_id } => {
-                if version != HOST_CONTROL_MUTATION_VERSION {
-                    Err("unsupported_version")
-                } else {
-                    if let Some(deps) = provisioning_deps {
-                        if fence_worker_data_plane(deps, &worker_id).is_err() {
-                            return host_control_error_response(
-                                &request_id,
-                                version,
-                                "worker_endpoint_fence_failed",
-                            )
-                            .to_string()
-                            .into_bytes();
-                        }
-                    }
-                    supervisor
-                        .stop(&worker_id)
-                        .map(|status| worker_status_value(&status))
-                        .map_err(|error| match error {
-                            crate::SupervisorError::UnknownWorker(_) => "worker_not_started",
-                            _ => "worker_stop_failed",
-                        })
-                }
+            HostControlOperation::StopWorker { .. } => {
+                // Legacy Worker-ID stop cannot update DriverInstance durable
+                // state or prove Runtime revoke/reap. Use StopDriverInstance.
+                Err("staged_driver_instance_stop_required")
             }
         };
 
@@ -2333,6 +2463,10 @@ mod dispatch_tests {
         assert_eq!(ping["request_id"], "dispatch-01");
         assert_eq!(ping["ok"], true);
         assert_eq!(ping["result"]["service"], HOST_CONTROL_CONTRACT);
+        assert_eq!(
+            ping["result"]["driver_instance_provisioning_configured"],
+            false
+        );
 
         let inventory_bytes =
             request("list_workers", serde_json::json!({})).dispatch(&mut supervisor);
@@ -2514,19 +2648,28 @@ mod lifecycle_v2_tests {
     }
 
     #[test]
-    fn v2_start_never_accepts_an_executable_from_the_ipc_request() {
-        let request = HostControlRequest::parse(&raw(
-            HOST_CONTROL_MUTATION_VERSION,
-            "start_worker",
-            json!({"worker_id":"unregistered-worker"}),
-        ))
-        .unwrap();
-        let mut supervisor = crate::WorkerSupervisor::new();
-        let response = request.dispatch_with_registry(&mut supervisor, &WorkerRegistry::empty());
-        let response: Value = serde_json::from_slice(&response).unwrap();
-        assert_eq!(response["version"], HOST_CONTROL_MUTATION_VERSION);
-        assert_eq!(response["ok"], false);
-        assert_eq!(response["error"]["code"], "worker_not_registered");
+    fn legacy_worker_id_start_and_stop_are_rejected_in_favor_of_staged_lifecycle() {
+        for operation in ["start_worker", "stop_worker"] {
+            let request = HostControlRequest::parse(&raw(
+                HOST_CONTROL_MUTATION_VERSION,
+                operation,
+                json!({"worker_id":"registered-worker"}),
+            ))
+            .unwrap();
+            let mut supervisor = crate::WorkerSupervisor::new();
+            let response =
+                request.dispatch_with_registry(&mut supervisor, &WorkerRegistry::empty());
+            let response: Value = serde_json::from_slice(&response).unwrap();
+            assert_eq!(response["version"], HOST_CONTROL_MUTATION_VERSION);
+            assert_eq!(response["ok"], false);
+            let expected = if operation == "start_worker" {
+                "staged_driver_instance_start_required"
+            } else {
+                "staged_driver_instance_stop_required"
+            };
+            assert_eq!(response["error"]["code"], expected);
+            assert_eq!(supervisor.worker_count(), 0);
+        }
     }
 }
 
@@ -2603,6 +2746,8 @@ pub(crate) mod provisioning_fault_injection_tests {
                 } else {
                     serde_json::json!([{"unit_id": 1, "function": 3, "address": 10, "point_id": "holding.10"}])
                 },
+                fbd_input_bindings: Vec::new(),
+                serial_config: None,
             })
         }
     }
@@ -2681,6 +2826,18 @@ pub(crate) mod provisioning_fault_injection_tests {
         pub(crate) committed: Mutex<Vec<Box<dyn DataPlaneEndpointLease>>>,
     }
     impl DataPlaneEndpointManager for EndpointManager {
+        fn prepare_endpoint_config(
+            &self,
+            _worker_id: &str,
+            _source_id: &str,
+            _process_identity: &ProcessIdentity,
+        ) -> Result<(), &'static str> {
+            Ok(())
+        }
+        fn release_endpoint_config(&self, _worker_id: &str) -> Result<(), &'static str> {
+            Ok(())
+        }
+
         fn create_and_arm_endpoint(
             &self,
             _prepared: &PreparedWorkerInstance,
@@ -2845,12 +3002,14 @@ pub(crate) mod provisioning_fault_injection_tests {
         }
     }
 
-    fn fixture(label: &str) -> (HostInstanceTable, HostGenerationLedger, std::path::PathBuf) {
+    fn fixture_with_prepared(
+        label: &str,
+        prepared: PreparedWorkerInstance,
+    ) -> (HostInstanceTable, HostGenerationLedger, std::path::PathBuf) {
         let path = crate::host_generation_ledger::test_ledger_path(&format!("provision-{label}"));
+        let digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
         let mut table = HostInstanceTable::new();
-        table
-            .insert_prepared_for_test(prepared(), Sha256::digest(b"descriptor-fi").into())
-            .unwrap();
+        table.insert_prepared_for_test(prepared, digest).unwrap();
         let mut ledger = HostGenerationLedger::open(&path).unwrap();
         ledger
             .register(
@@ -2861,10 +3020,14 @@ pub(crate) mod provisioning_fault_injection_tests {
                     driver_instance_id: INSTANCE.into(),
                 },
                 12,
-                Sha256::digest(b"descriptor-fi").into(),
+                digest,
             )
             .unwrap();
         (table, ledger, path)
+    }
+
+    fn fixture(label: &str) -> (HostInstanceTable, HostGenerationLedger, std::path::PathBuf) {
+        fixture_with_prepared(label, prepared())
     }
 
     pub(crate) fn deps(calls: Arc<Mutex<Calls>>) -> HostControlProvisioningDeps {
@@ -3023,6 +3186,41 @@ pub(crate) mod provisioning_fault_injection_tests {
         drop(calls);
         drop(ledger);
         crate::host_generation_ledger::remove_test_ledger(&path);
+    }
+
+    #[test]
+    fn signed_rtu_serial_settings_override_only_absent_worker_fields() {
+        let serial = serde_json::json!({
+            "endpoint": "/dev/ttyUSB0", "baud_rate": 9600, "parity": "E",
+            "data_bits": 8, "stop_bits": 1, "rts_mode": "none", "timeout": 2.0
+        });
+        let mut worker = serde_json::json!({"protocol":"modbus-rtu"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let endpoint = merge_signed_serial_config(&mut worker, &serial).unwrap();
+        assert_eq!(endpoint, "/dev/ttyUSB0");
+        assert_eq!(worker["serial_port"], "/dev/ttyUSB0");
+        assert_eq!(worker["baud_rate"], 9600);
+        assert_eq!(worker["parity"], "E");
+    }
+
+    #[test]
+    fn unsigned_rtu_serial_override_is_rejected() {
+        let serial = serde_json::json!({
+            "endpoint": "/dev/ttyUSB0", "baud_rate": 9600, "parity": "E",
+            "data_bits": 8, "stop_bits": 1, "rts_mode": "none", "timeout": 2.0
+        });
+        let mut worker = serde_json::json!({
+            "protocol":"modbus-rtu", "serial_port":"/dev/ttyUSB1"
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        assert_eq!(
+            merge_signed_serial_config(&mut worker, &serial).unwrap_err(),
+            "driver_instance_serial_config_mismatch"
+        );
     }
 
     #[test]
@@ -3415,7 +3613,16 @@ pub(crate) mod provisioning_fault_injection_tests {
 
     #[test]
     fn staged_start_deferred_spawn_failure_keeps_provisioned_manifest_prepared() {
-        let (mut table, mut ledger, path) = fixture("staged-start-deferred-failure");
+        // A missing executable is rejected synchronously by the OS spawn call.
+        // No Worker lifecycle is admitted, and the provisioned manifest remains
+        // attached to the Prepared instance for an explicit retry after repair.
+        let mut failing = prepared();
+        let missing_executable =
+            std::env::temp_dir().join(format!("avic-missing-worker-{}", std::process::id()));
+        let _ = std::fs::remove_file(&missing_executable);
+        failing.spec.executable = missing_executable;
+        let (mut table, mut ledger, path) =
+            fixture_with_prepared("staged-start-deferred-failure", failing);
         let calls = Arc::new(Mutex::new(Calls::default()));
         let dependencies = deps(calls.clone());
         provision(&mut table, &mut ledger, &dependencies).unwrap();
@@ -3433,25 +3640,10 @@ pub(crate) mod provisioning_fault_injection_tests {
             &dependencies,
             &mut ledger,
         );
-        if result.as_ref().err().copied() != Some("driver_instance_deferred_spawn_failed") {
-            let record_summary = table.get(INSTALL, PROJECT, STATION, INSTANCE).map(|r| {
-                format!(
-                    "state={:?}, manifest_id={:?}, artifact_gen={}",
-                    r.state,
-                    r.provisioned_manifest
-                        .as_ref()
-                        .map(|m| m.manifest_id.as_str()),
-                    r.prepared.artifact_generation,
-                )
-            });
-            panic!(
-                "unexpected deferred spawn result={:?}; worker_count={}; lifecycle={:?}; \
-                 record={record_summary:?}",
-                result.err(),
-                supervisor.worker_count(),
-                supervisor.lifecycle_state(&worker_id()),
-            );
-        }
+        assert!(matches!(
+            result,
+            Err("driver_instance_deferred_spawn_failed")
+        ));
         assert_eq!(supervisor.worker_count(), 0);
         let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
         assert_eq!(record.state, HostInstanceState::Prepared);
@@ -3718,6 +3910,19 @@ pub(crate) mod provisioning_fault_injection_tests {
 
     #[cfg(windows)]
     impl DataPlaneEndpointManager for TracingNamedPipeEndpointManager {
+        fn prepare_endpoint_config(
+            &self,
+            worker_id: &str,
+            source_id: &str,
+            process_identity: &ProcessIdentity,
+        ) -> Result<(), &'static str> {
+            self.inner
+                .prepare_endpoint_config(worker_id, source_id, process_identity)
+        }
+        fn release_endpoint_config(&self, worker_id: &str) -> Result<(), &'static str> {
+            self.inner.release_endpoint_config(worker_id)
+        }
+
         fn create_and_arm_endpoint(
             &self,
             prepared: &PreparedWorkerInstance,
@@ -3840,6 +4045,19 @@ pub(crate) mod provisioning_fault_injection_tests {
 
     #[cfg(target_os = "linux")]
     impl DataPlaneEndpointManager for TracingEndpointManager {
+        fn prepare_endpoint_config(
+            &self,
+            worker_id: &str,
+            source_id: &str,
+            process_identity: &ProcessIdentity,
+        ) -> Result<(), &'static str> {
+            self.inner
+                .prepare_endpoint_config(worker_id, source_id, process_identity)
+        }
+        fn release_endpoint_config(&self, worker_id: &str) -> Result<(), &'static str> {
+            self.inner.release_endpoint_config(worker_id)
+        }
+
         fn create_and_arm_endpoint(
             &self,
             prepared: &PreparedWorkerInstance,
@@ -4006,10 +4224,6 @@ pub(crate) mod provisioning_fault_injection_tests {
         actual_prepared.spec.expected_identity.executable_sha256 = worker_sha256;
         actual_prepared.spec.args = vec![OsString::from("--silent-before-ready")];
 
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
         let ledger_path = crate::host_generation_ledger::test_ledger_path("staged-ready-timeout");
         let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
         let mut table = HostInstanceTable::new();
@@ -4138,10 +4352,6 @@ pub(crate) mod provisioning_fault_injection_tests {
             ["test.lifecycle".to_owned()].into_iter().collect();
         actual_prepared.spec.args = Vec::<OsString>::new();
 
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
         let ledger_path =
             crate::host_generation_ledger::test_ledger_path("staged-activate-failure");
         let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
@@ -4295,21 +4505,24 @@ pub(crate) mod provisioning_fault_injection_tests {
             actual_prepared.spec.expected_identity.ipc_contract_version = "1.0".into();
             actual_prepared.spec.expected_identity.capabilities =
                 ["test.lifecycle".to_owned()].into_iter().collect();
+            // These tests must pass authenticated READY and reach endpoint
+            // activation; the silent mode is reserved for READY-timeout tests.
+            actual_prepared.spec.args.clear();
 
-            let nonce = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
             let ledger_path = crate::host_generation_ledger::test_ledger_path("staged-partial-uds");
-            let endpoint_dir =
-                std::env::temp_dir().join(format!("avuds-{}-{nonce:x}", std::process::id()));
+            // Keep the private runtime directory very short: the endpoint manager
+            // appends the full, stable Worker ID and enforces the AF_UNIX limit.
+            let endpoint_dir = std::env::temp_dir().join(format!(
+                "a{:x}{}",
+                std::process::id(),
+                if fail_disarm { "b" } else { "a" }
+            ));
             std::fs::create_dir(&endpoint_dir).unwrap();
             {
                 use std::os::unix::fs::PermissionsExt;
                 std::fs::set_permissions(&endpoint_dir, std::fs::Permissions::from_mode(0o700))
                     .unwrap();
             }
-            let socket_path = endpoint_dir.join("worker.sock");
             let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
             let mut table = HostInstanceTable::new();
             table
@@ -4335,17 +4548,28 @@ pub(crate) mod provisioning_fault_injection_tests {
                     .unwrap();
             let clock = adapter.monotonic_clock();
 
+            let runtime_directory =
+                crate::worker_uds::WorkerUdsRuntimeDirectory::open(&endpoint_dir, unsafe {
+                    libc::geteuid()
+                })
+                .unwrap();
             let manager = Arc::new(Mutex::new(
-                crate::worker_uds::WorkerUdsEndpointManager::new(),
+                crate::worker_uds::WorkerUdsEndpointManager::new_with_runtime_directory(
+                    runtime_directory,
+                ),
             ));
-
+            let socket_path = manager
+                .lock()
+                .unwrap()
+                .endpoint_path_for_worker(&worker_id())
+                .unwrap();
             let endpoint_base = Arc::new(HostPlatformEndpointAdapter::unix_uds(
                 manager.clone(),
                 clock,
             ));
             let endpoint_inner: Arc<dyn DataPlaneEndpointManager> = endpoint_base.clone();
             let trace = RuntimeRollbackTrace::default();
-            let mut tracing_endpoint =
+            let tracing_endpoint =
                 TracingEndpointManager::new(endpoint_inner, manager.clone(), trace.clone());
             tracing_endpoint
                 .fail_after_partial_bind
@@ -4375,17 +4599,6 @@ pub(crate) mod provisioning_fault_injection_tests {
                 }),
             };
             provision(&mut table, &mut ledger, &dependencies).unwrap();
-            manager
-                .lock()
-                .unwrap()
-                .register_endpoint_config(
-                    &worker_id(),
-                    "source-fi",
-                    socket_path.clone(),
-                    Duration::from_secs(2),
-                )
-                .unwrap();
-
             let mut supervisor = crate::WorkerSupervisor::new();
             let mut transaction = StagedStartDriverInstance::begin(
                 &mut supervisor,
@@ -4430,7 +4643,11 @@ pub(crate) mod provisioning_fault_injection_tests {
             assert_eq!(response["ok"], false);
             assert_eq!(
                 response["error"]["code"],
-                "driver_instance_endpoint_activation_failed"
+                if fail_disarm {
+                    "driver_instance_start_rollback_quarantined"
+                } else {
+                    "driver_instance_endpoint_activation_failed"
+                }
             );
             assert_eq!(
                 trace.snapshot(),
@@ -4517,7 +4734,6 @@ pub(crate) mod provisioning_fault_injection_tests {
         };
         use crate::station_runtime::StationRuntime;
         use crate::worker_ingress::EndpointArmState;
-        use crate::worker_named_pipe::WorkerNamedPipeRegistrationConfig;
         use std::time::Instant;
 
         for fail_disarm in [false, true] {
@@ -4539,11 +4755,10 @@ pub(crate) mod provisioning_fault_injection_tests {
             actual_prepared.spec.expected_identity.ipc_contract_version = "1.0".into();
             actual_prepared.spec.expected_identity.capabilities =
                 ["test.lifecycle".to_owned()].into_iter().collect();
+            // These tests must pass authenticated READY and reach endpoint
+            // activation; the silent mode is reserved for READY-timeout tests.
+            actual_prepared.spec.args.clear();
 
-            let nonce = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
             let ledger_path =
                 crate::host_generation_ledger::test_ledger_path("staged-partial-pipe");
             let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
@@ -4574,7 +4789,6 @@ pub(crate) mod provisioning_fault_injection_tests {
             let manager = Arc::new(Mutex::new(
                 crate::worker_named_pipe::WorkerNamedPipeEndpointManager::new(),
             ));
-            let sid = crate::worker_named_pipe::current_process_sid().unwrap();
 
             let endpoint_base = Arc::new(HostPlatformEndpointAdapter::windows_named_pipe(
                 manager.clone(),
@@ -4582,7 +4796,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             ));
             let endpoint_inner: Arc<dyn DataPlaneEndpointManager> = endpoint_base.clone();
             let trace = RuntimeRollbackTrace::default();
-            let mut tracing_endpoint = TracingNamedPipeEndpointManager::new(
+            let tracing_endpoint = TracingNamedPipeEndpointManager::new(
                 endpoint_inner,
                 manager.clone(),
                 trace.clone(),
@@ -4615,21 +4829,6 @@ pub(crate) mod provisioning_fault_injection_tests {
                 }),
             };
             provision(&mut table, &mut ledger, &dependencies).unwrap();
-            manager
-                .lock()
-                .unwrap()
-                .register_endpoint_config(
-                    &worker_id(),
-                    WorkerNamedPipeRegistrationConfig {
-                        source_id: "source-fi".into(),
-                        pipe_name: format!("\\\\.\\pipe\\avic-worker-{}", worker_id()),
-                        host_sid: sid.clone(),
-                        worker_sid: sid,
-                        io_timeout: Duration::from_secs(2),
-                    },
-                )
-                .unwrap();
-
             let mut supervisor = crate::WorkerSupervisor::new();
             let mut transaction = StagedStartDriverInstance::begin(
                 &mut supervisor,
@@ -4674,7 +4873,11 @@ pub(crate) mod provisioning_fault_injection_tests {
             assert_eq!(response["ok"], false);
             assert_eq!(
                 response["error"]["code"],
-                "driver_instance_endpoint_activation_failed"
+                if fail_disarm {
+                    "driver_instance_start_rollback_quarantined"
+                } else {
+                    "driver_instance_endpoint_activation_failed"
+                }
             );
             assert_eq!(
                 trace.snapshot(),
@@ -4745,5 +4948,39 @@ pub(crate) mod provisioning_fault_injection_tests {
             service.shutdown().unwrap();
             crate::host_generation_ledger::remove_test_ledger(&ledger_path);
         }
+    }
+}
+
+#[cfg(test)]
+mod measured_worker_binary_identity_tests {
+    use super::*;
+
+    fn identity(digest: &str) -> ProcessIdentity {
+        ProcessIdentity {
+            pid: 4242,
+            start_token: 987654,
+            executable_sha256: digest.to_owned(),
+        }
+    }
+
+    #[test]
+    fn measured_process_image_must_match_registry_and_signed_admission_digest() {
+        let expected = "ab".repeat(32);
+        assert_eq!(
+            verify_measured_worker_executable(&expected, &identity(&"AB".repeat(32))),
+            Ok(())
+        );
+        assert_eq!(
+            verify_measured_worker_executable(&expected, &identity(&"cd".repeat(32))),
+            Err("handshake_worker_executable_digest_mismatch")
+        );
+    }
+
+    #[test]
+    fn malformed_expected_executable_digest_fails_closed() {
+        assert_eq!(
+            verify_measured_worker_executable("not-a-digest", &identity(&"ab".repeat(32))),
+            Err("handshake_worker_executable_digest_mismatch")
+        );
     }
 }

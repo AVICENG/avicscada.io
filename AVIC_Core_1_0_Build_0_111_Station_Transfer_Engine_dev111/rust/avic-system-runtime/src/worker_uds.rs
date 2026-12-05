@@ -32,11 +32,128 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// A service-owned private directory from which all Worker UDS paths are derived.
+/// The caller supplies the expected service UID from trusted startup configuration;
+/// no path or UID may be taken from a Host Control IPC request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerUdsRuntimeDirectory {
+    path: PathBuf,
+    owner_uid: u32,
+}
+
+impl WorkerUdsRuntimeDirectory {
+    pub fn open(path: impl AsRef<Path>, owner_uid: u32) -> io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let requested = path.as_ref();
+        if !requested.is_absolute()
+            || requested
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "runtime directory must be an absolute normalized path",
+            ));
+        }
+        let link_metadata = fs::symlink_metadata(requested)?;
+        if link_metadata.file_type().is_symlink() || !link_metadata.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "runtime directory must be a real directory",
+            ));
+        }
+        let canonical = fs::canonicalize(requested)?;
+        if canonical != requested {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "runtime directory path is not canonical",
+            ));
+        }
+        let metadata = fs::metadata(&canonical)?;
+        if metadata.uid() != owner_uid || metadata.mode() & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "runtime directory owner or permissions are unsafe",
+            ));
+        }
+        Ok(Self {
+            path: canonical,
+            owner_uid,
+        })
+    }
+
+    pub fn endpoint_path(&self, worker_id: &str) -> Result<PathBuf, WorkerUdsError> {
+        use std::os::unix::ffi::OsStrExt;
+        if !valid_worker_id(worker_id) {
+            return Err(WorkerUdsError::InvalidWorkerId);
+        }
+        let path = self.path.join(format!("{worker_id}.sock"));
+        if path.as_os_str().as_bytes().len() > 100 {
+            return Err(WorkerUdsError::InvalidSocketPath);
+        }
+        Ok(path)
+    }
+
+    pub fn owner_uid(&self) -> u32 {
+        self.owner_uid
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PeerIdentity {
     pub pid: u32,
     pub uid: u32,
     pub gid: u32,
+}
+
+/// Read effective UID/GID from procfs only while the PID is pinned to the
+/// Supervisor-measured start token. Recheck after the read to close PID reuse.
+fn verified_worker_peer_identity(
+    identity: &crate::control_sync::ProcessIdentity,
+) -> io::Result<PeerIdentity> {
+    if !crate::process_host::verify_process_identity(identity)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Worker process identity mismatch",
+        ));
+    }
+    let status = fs::read_to_string(format!("/proc/{}/status", identity.pid))?;
+    let mut uid = None;
+    let mut gid = None;
+    for line in status.lines() {
+        if let Some(value) = line.strip_prefix("Uid:") {
+            uid = value
+                .split_whitespace()
+                .nth(1)
+                .and_then(|value| value.parse::<u32>().ok());
+        } else if let Some(value) = line.strip_prefix("Gid:") {
+            gid = value
+                .split_whitespace()
+                .nth(1)
+                .and_then(|value| value.parse::<u32>().ok());
+        }
+    }
+    if !crate::process_host::verify_process_identity(identity)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Worker process identity changed during credential query",
+        ));
+    }
+    Ok(PeerIdentity {
+        pid: identity.pid,
+        uid: uid.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Worker effective UID unavailable",
+            )
+        })?,
+        gid: gid.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Worker effective GID unavailable",
+            )
+        })?,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +163,7 @@ pub enum WorkerUdsError {
     InvalidTimeout,
     SocketPathExists,
     InvalidSocketPath,
+    EndpointStillActive,
     UnsupportedFrameKind,
     NotTelemetryBatch,
     WorkerNotReady,
@@ -540,6 +658,7 @@ pub struct WorkerUdsEndpointManager {
     registrations: std::collections::BTreeMap<String, WorkerUdsRegistration>,
     endpoints: std::collections::BTreeMap<String, ActiveWorkerUdsEndpoint>,
     arm_states: std::collections::BTreeMap<String, EndpointArmState>,
+    runtime_directory: Option<WorkerUdsRuntimeDirectory>,
 }
 
 /// Host Control adapter over the single-owner UDS endpoint registry.
@@ -584,6 +703,37 @@ impl WorkerUdsDataPlaneEndpointAdapter {
 }
 
 impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
+    fn prepare_endpoint_config(
+        &self,
+        worker_id: &str,
+        source_id: &str,
+        process_identity: &crate::control_sync::ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        let peer = verified_worker_peer_identity(process_identity)
+            .map_err(|_| "uds_worker_os_identity_unverified")?;
+        if peer.uid != unsafe { libc::geteuid() } || peer.gid != unsafe { libc::getegid() } {
+            return Err("uds_worker_credentials_differ_from_host_service");
+        }
+        let mut manager = self
+            .manager
+            .lock()
+            .map_err(|_| "uds_endpoint_manager_poisoned")?;
+        let path = manager
+            .endpoint_path_for_worker(worker_id)
+            .map_err(|_| "uds_runtime_directory_policy_unavailable")?;
+        manager
+            .register_endpoint_config(worker_id, source_id, path, Duration::from_secs(5))
+            .map_err(|_| "uds_endpoint_config_registration_failed")
+    }
+
+    fn release_endpoint_config(&self, worker_id: &str) -> Result<(), &'static str> {
+        self.manager
+            .lock()
+            .map_err(|_| "uds_endpoint_manager_poisoned")?
+            .unregister_endpoint_config(worker_id)
+            .map_err(|_| "uds_endpoint_config_release_failed")
+    }
+
     fn create_and_arm_endpoint(
         &self,
         prepared: &PreparedWorkerInstance,
@@ -677,7 +827,26 @@ impl WorkerUdsEndpointManager {
             registrations: std::collections::BTreeMap::new(),
             endpoints: std::collections::BTreeMap::new(),
             arm_states: std::collections::BTreeMap::new(),
+            runtime_directory: None,
         }
+    }
+
+    /// Production constructor. The runtime directory is pinned and checked once
+    /// at service startup; endpoint names are derived internally from Worker IDs.
+    pub fn new_with_runtime_directory(directory: WorkerUdsRuntimeDirectory) -> Self {
+        Self {
+            registrations: std::collections::BTreeMap::new(),
+            endpoints: std::collections::BTreeMap::new(),
+            arm_states: std::collections::BTreeMap::new(),
+            runtime_directory: Some(directory),
+        }
+    }
+
+    pub fn endpoint_path_for_worker(&self, worker_id: &str) -> Result<PathBuf, WorkerUdsError> {
+        self.runtime_directory
+            .as_ref()
+            .ok_or(WorkerUdsError::InvalidSocketPath)?
+            .endpoint_path(worker_id)
     }
 
     /// Install only the immutable OS endpoint configuration. The Worker lane
@@ -706,11 +875,23 @@ impl WorkerUdsEndpointManager {
         if !path.is_absolute() || path.as_os_str().as_bytes().len() > 100 {
             return Err(WorkerUdsError::InvalidSocketPath);
         }
+        let directory = self
+            .runtime_directory
+            .as_ref()
+            .ok_or(WorkerUdsError::InvalidSocketPath)?;
+        if path.parent() != Some(directory.path.as_path())
+            || !directory
+                .endpoint_path(worker_id)
+                .is_ok_and(|expected| expected == path)
+        {
+            return Err(WorkerUdsError::InvalidSocketPath);
+        }
         if self.registrations.contains_key(worker_id) {
             return Err(WorkerUdsError::DuplicateWorker(worker_id.to_owned()));
         }
         self.arm_states
-            .insert(worker_id.to_owned(), EndpointArmState::disarmed());
+            .entry(worker_id.to_owned())
+            .or_insert_with(EndpointArmState::disarmed);
         self.registrations.insert(
             worker_id.to_owned(),
             WorkerUdsRegistration {
@@ -719,6 +900,23 @@ impl WorkerUdsEndpointManager {
                 io_timeout,
             },
         );
+        Ok(())
+    }
+
+    /// Release only the immutable OS endpoint configuration. Arm-state fencing
+    /// is deliberately retained across unregister/re-register so an old epoch
+    /// cannot be revived by reusing the same Worker ID.
+    pub(crate) fn unregister_endpoint_config(
+        &mut self,
+        worker_id: &str,
+    ) -> Result<(), WorkerUdsError> {
+        if !valid_worker_id(worker_id) {
+            return Err(WorkerUdsError::InvalidWorkerId);
+        }
+        if self.endpoints.contains_key(worker_id) {
+            return Err(WorkerUdsError::EndpointStillActive);
+        }
+        self.registrations.remove(worker_id);
         Ok(())
     }
 
@@ -770,6 +968,7 @@ impl WorkerUdsEndpointManager {
 
     /// Register the endpoint and its point allowlist through the Station owner.
     /// The endpoint manager does not receive or mutate WorkerIngressHub.
+    #[allow(clippy::too_many_arguments)] // Worker admission carries endpoint identity and owner policy as one transaction.
     pub fn register_worker_with_owner(
         &mut self,
         client: &StationRuntimeControlClient,
@@ -1431,6 +1630,78 @@ mod tests {
         path
     }
 
+    #[test]
+    fn endpoint_config_release_is_idempotent_and_preserves_fencing_state() {
+        let dir = private_test_dir("runtime-release");
+        let owner = unsafe { libc::geteuid() };
+        let policy = WorkerUdsRuntimeDirectory::open(&dir, owner).unwrap();
+        let mut manager = WorkerUdsEndpointManager::new_with_runtime_directory(policy);
+        manager
+            .register_endpoint_config(
+                "bacnet-a",
+                "trusted:bacnet-site-a",
+                dir.join("bacnet-a.sock"),
+                Duration::from_secs(2),
+            )
+            .unwrap();
+        assert!(manager.arm_states.contains_key("bacnet-a"));
+        manager.unregister_endpoint_config("bacnet-a").unwrap();
+        assert!(!manager.registrations.contains_key("bacnet-a"));
+        assert!(manager.arm_states.contains_key("bacnet-a"));
+        manager.unregister_endpoint_config("bacnet-a").unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn runtime_directory_requires_canonical_private_service_owned_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = private_test_dir("runtime-policy");
+        let owner = unsafe { libc::geteuid() };
+        let policy = WorkerUdsRuntimeDirectory::open(&dir, owner).unwrap();
+        assert_eq!(
+            policy.endpoint_path("bacnet-a").unwrap(),
+            dir.join("bacnet-a.sock")
+        );
+        let mut unconfigured = WorkerUdsEndpointManager::new();
+        assert!(unconfigured
+            .register_endpoint_config(
+                "bacnet-a",
+                "trusted:bacnet-site-a",
+                dir.join("bacnet-a.sock"),
+                Duration::from_secs(2),
+            )
+            .is_err());
+        let mut manager = WorkerUdsEndpointManager::new_with_runtime_directory(policy);
+        let expected = dir.join("bacnet-a.sock");
+        assert_eq!(
+            manager.endpoint_path_for_worker("bacnet-a").unwrap(),
+            expected
+        );
+        assert!(manager.endpoint_path_for_worker("../escape").is_err());
+        assert!(manager
+            .register_endpoint_config(
+                "bacnet-a",
+                "trusted:bacnet-site-a",
+                dir.join("attacker.sock"),
+                Duration::from_secs(2),
+            )
+            .is_err());
+        manager
+            .register_endpoint_config(
+                "bacnet-a",
+                "trusted:bacnet-site-a",
+                expected,
+                Duration::from_secs(2),
+            )
+            .unwrap();
+
+        let public_dir = dir.join("public");
+        fs::create_dir(&public_dir).unwrap();
+        fs::set_permissions(&public_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(WorkerUdsRuntimeDirectory::open(&public_dir, owner).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     fn frame(worker_id: &str) -> Vec<u8> {
         let mut bytes = vec![0u8; WORKER_HEADER_SIZE];
         bytes[0..4].copy_from_slice(&WORKER_FRAME_MAGIC.to_be_bytes());
@@ -1488,8 +1759,8 @@ mod tests {
         use crate::driver_admission::{
             test_complete_evidence, DriverAdmissionGate, DriverProtocol,
         };
-        use crate::station_runtime::{PointQuality, StationRuntime};
-        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits, WorkerPublishOutcome};
+        use crate::station_runtime::StationRuntime;
+        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
         use std::os::unix::net::UnixStream;
         use std::thread;
         let dir = private_test_dir("decode");
@@ -2035,8 +2306,8 @@ mod tests {
         use crate::driver_admission::{
             test_complete_evidence, DriverAdmissionGate, DriverProtocol,
         };
-        use crate::station_runtime::{PointQuality, StationRuntime};
-        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits, WorkerPublishOutcome};
+        use crate::station_runtime::StationRuntime;
+        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
         use std::io::{BufRead, BufReader, Read, Write};
         use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};

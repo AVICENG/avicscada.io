@@ -60,6 +60,8 @@ def validator():
         ("bacnet-ip", "windows-x86_64"),
         ("modbus-tcp", "linux-x86_64"),
         ("modbus-tcp", "windows-x86_64"),
+        ("modbus-rtu", "linux-x86_64"),
+        ("modbus-rtu", "windows-x86_64"),
     ],
 )
 def test_manifest_v1_accepts_each_supported_driver_platform(validator, driver_id, platform):

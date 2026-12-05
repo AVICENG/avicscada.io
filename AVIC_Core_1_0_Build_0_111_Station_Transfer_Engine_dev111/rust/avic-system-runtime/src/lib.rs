@@ -1,8 +1,9 @@
-//! Protocol-agnostic process supervision for AVIC native workers.
+//! AVIC Rust System Runtime: Station Runtime, FBD execution, and native Worker supervision.
 //!
-//! This crate owns process lifecycle only. It does not implement BACnet,
-//! Modbus, MQTT, OPC UA, S7, KNX, point semantics, or field control.
-//! Protocol IPC remains an explicit, separately versioned contract.
+//! Station Runtime owns canonical Point/Signal state and bounded FBD scans.
+//! Rust Supervisor owns C Worker process lifecycle and protocol-independent IPC.
+//! Protocol codecs remain separate, versioned C Worker components; physical
+//! commands are admitted only through the dedicated Command Gateway/Engine.
 
 pub mod control_protocol;
 pub mod control_sync;
@@ -11,6 +12,7 @@ pub mod critical_event_store;
 pub mod driver_admission;
 pub mod driver_instance;
 mod epoch;
+pub mod fbd_runtime;
 pub mod host_control;
 #[cfg(windows)]
 pub mod host_control_named_pipe;
@@ -38,12 +40,21 @@ pub mod station_artifact_resolver;
 pub mod station_control_handshake;
 #[cfg(windows)]
 pub mod station_control_named_pipe;
+#[cfg(target_os = "linux")]
+pub mod station_control_secret_store_linux;
+#[cfg(windows)]
+pub mod station_control_secret_store_windows;
 pub mod station_control_service;
 #[cfg(target_os = "linux")]
 pub mod station_control_uds;
 pub mod station_ingress;
 pub mod station_runtime;
 pub mod station_runtime_node;
+pub mod supervisor_session_authority;
+#[cfg(target_os = "linux")]
+pub mod supervisor_station_transport_linux;
+#[cfg(windows)]
+pub mod supervisor_station_transport_windows;
 pub mod worker_contract;
 pub mod worker_ingress;
 #[cfg(windows)]
@@ -1634,6 +1645,19 @@ impl WorkerSupervisor {
     /// cannot race through CONFIGURE while the caller is still returning from spawn.
     pub fn start_deferred(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
         self.start_with_lease(spec, None, true)
+    }
+
+    /// Spawn a Worker behind the READY barrier while retaining an exclusive
+    /// Supervisor-owned serial lease for its entire process lifetime.
+    pub fn start_deferred_with_serial_endpoint(
+        &mut self,
+        spec: WorkerSpec,
+        endpoint: &str,
+    ) -> Result<WorkerStatus, SupervisorError> {
+        validate_spec(&spec)?;
+        let lease =
+            SerialLease::acquire(&spec.id, endpoint).map_err(SupervisorError::SerialLease)?;
+        self.start_with_lease(spec, Some(lease), true)
     }
 
     /// Inject the final endpoint descriptor and point manifest only at READY.
@@ -3503,6 +3527,66 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn deferred_serial_start_hands_off_fd_and_retains_lease_until_reap() {
+        use std::ffi::CStr;
+        use std::os::fd::FromRawFd;
+
+        let master_fd =
+            unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+        assert!(master_fd >= 0);
+        let _master = unsafe { std::fs::File::from_raw_fd(master_fd) };
+        assert_eq!(unsafe { libc::grantpt(master_fd) }, 0);
+        assert_eq!(unsafe { libc::unlockpt(master_fd) }, 0);
+        let slave_name = unsafe { libc::ptsname(master_fd) };
+        assert!(!slave_name.is_null());
+        let endpoint = unsafe { CStr::from_ptr(slave_name) }
+            .to_str()
+            .unwrap()
+            .to_owned();
+
+        let mut spec = fixture_spec("deferred-serial-handoff", true);
+        spec.executable = PathBuf::from("/bin/sh");
+        spec.expected_executable_sha256 = {
+            let bytes = std::fs::read(&spec.executable).unwrap();
+            format!("{:x}", Sha256::digest(bytes))
+        };
+        // The fixture identity is cryptographically bound to the executable
+        // digest as well as the WorkerSpec launch policy.
+        spec.expected_identity.executable_sha256 = spec.expected_executable_sha256.clone();
+        spec.args = vec![
+            "-c".into(),
+            "test \"$AVIC_WORKER_SERIAL_FD\" = 198 && test -t 198 && sleep 10".into(),
+        ];
+
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor
+            .start_deferred_with_serial_endpoint(spec, &endpoint)
+            .expect("deferred serial Worker must inherit Supervisor's open PTY handle");
+
+        let second_open = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&endpoint);
+        assert!(
+            second_open.is_err(),
+            "the Supervisor lease must exclude another serial opener while Worker is alive"
+        );
+
+        supervisor
+            .stop("deferred-serial-handoff")
+            .expect("Worker must be reaped before releasing the serial lease");
+        let reopened = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&endpoint);
+        assert!(
+            reopened.is_ok(),
+            "serial exclusivity must be released after confirmed Worker reap"
+        );
+    }
+
     #[test]
     fn starts_and_stops_child_process() {
         let mut supervisor = WorkerSupervisor::new();
@@ -3548,6 +3632,16 @@ mod tests {
     fn production_registry_worker_rejects_legacy_initialized_downgrade() {
         let mut supervisor = WorkerSupervisor::new();
         let mut spec = fixture_spec("ready-downgrade", true);
+        let test_worker = crate::host_generation_ledger::test_worker_path();
+        let test_worker_sha256 = format!(
+            "{:x}",
+            Sha256::digest(std::fs::read(&test_worker).expect("read test Worker"))
+        );
+        spec.executable = test_worker;
+        spec.expected_executable_sha256 = test_worker_sha256.clone();
+        spec.expected_identity.executable_sha256 = test_worker_sha256;
+        spec.expected_identity.capabilities = ["test.lifecycle".to_owned()].into_iter().collect();
+        spec.args.clear();
         spec.initial_config = Some(serde_json::json!({"protocol":"modbus-tcp"}));
         supervisor.start(spec.clone()).unwrap();
         let correlation = supervisor.workers["ready-downgrade"]
@@ -4072,7 +4166,7 @@ mod tests {
         assert!(supervisor.workers["deferred-ready-barrier"].startup_paused_after_ready);
         assert_eq!(
             supervisor.workers["deferred-ready-barrier"].startup_phase,
-            StartupPhase::NeedInitialize
+            StartupPhase::AwaitInitialize
         );
 
         let init_correlation = supervisor.workers["deferred-ready-barrier"]
