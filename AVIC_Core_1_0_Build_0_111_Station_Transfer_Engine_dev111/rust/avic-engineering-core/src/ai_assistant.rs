@@ -253,6 +253,22 @@ impl AiProposedOperation {
     }
 }
 
+
+impl AiProposedOperation {
+    /// Capability required for this operation. The request's capabilities must
+    /// already have been filtered by the authenticated Rust Gateway/RBAC policy;
+    /// this check prevents the model from expanding that approved request scope.
+    fn required_capability(&self) -> AiCapability {
+        match self {
+            Self::NetworkDiagnostic { .. } => AiCapability::ReadNetworkInventory,
+            Self::NetworkConfiguration { .. } => AiCapability::ProposeNetworkConfiguration,
+            Self::FbdGraphReplacement { .. } => AiCapability::ProposeFbdGraphChange,
+            Self::GraphicSignalBinding { .. } => AiCapability::ProposeGraphicBinding,
+            Self::DocumentDraft { .. } => AiCapability::ProposeDocumentDraft,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AiChangeSetState {
@@ -331,6 +347,39 @@ impl AiChangeSet {
                 registry
                     .validate_graph(graph)
                     .map_err(|_| AiContractError::InvalidFbdGraph)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate an untrusted model response against the exact authenticated
+    /// request envelope. A model may only submit a fresh PROPOSED Change Set;
+    /// lifecycle state and integrity hash are assigned by trusted Rust services.
+    ///
+    /// This is an envelope check, not the RBAC decision itself: the Gateway must
+    /// populate requested_capabilities only after principal/scope policy checks.
+    pub fn validate_model_proposal(
+        &self,
+        request: &AiRequest,
+        registry: &BlockTypeRegistry,
+    ) -> Result<(), AiContractError> {
+        request.validate()?;
+        if self.request_id != request.request_id || self.scope != request.scope {
+            return Err(AiContractError::RequestBindingMismatch);
+        }
+        if self.state != AiChangeSetState::Proposed {
+            return Err(AiContractError::ModelControlledLifecycle);
+        }
+        if self.content_sha256.is_some() {
+            return Err(AiContractError::ModelSuppliedIntegrityHash);
+        }
+        self.validate_with_registry(registry)?;
+        for operation in &self.operations {
+            if !request
+                .requested_capabilities
+                .contains(&operation.required_capability())
+            {
+                return Err(AiContractError::CapabilityNotRequested);
             }
         }
         Ok(())
@@ -617,6 +666,10 @@ pub enum AiContractError {
     InvalidChangeSet,
     InvalidFbdGraph,
     OperationScopeMismatch,
+    RequestBindingMismatch,
+    CapabilityNotRequested,
+    ModelControlledLifecycle,
+    ModelSuppliedIntegrityHash,
     InvalidApproval,
 }
 
@@ -779,6 +832,106 @@ mod tests {
         assert_eq!(
             mixed_family.validate(),
             Err(AiContractError::InvalidOperation)
+        );
+    }
+
+    fn request_with_capabilities(capabilities: &[AiCapability]) -> AiRequest {
+        AiRequest {
+            schema_version: AI_ASSISTANT_SCHEMA_VERSION,
+            request_id: "request-1".into(),
+            authenticated_principal: "engineer-1".into(),
+            scope: scope(),
+            user_intent: "Prepare an engineering change".into(),
+            requested_capabilities: capabilities.iter().copied().collect(),
+        }
+    }
+
+    fn proposed_change_set(operation: AiProposedOperation) -> AiChangeSet {
+        AiChangeSet {
+            schema_version: AI_ASSISTANT_SCHEMA_VERSION,
+            change_set_id: "changes-1".into(),
+            request_id: "request-1".into(),
+            scope: scope(),
+            state: AiChangeSetState::Proposed,
+            operations: vec![operation],
+            evidence: vec![],
+            rationale: "Proposed after reviewing the selected project context".into(),
+            content_sha256: None,
+        }
+    }
+
+    #[test]
+    fn model_proposal_must_stay_inside_authenticated_request_envelope() {
+        let registry = crate::standard_logic_block_registry().expect("registry");
+        let request = request_with_capabilities(&[AiCapability::ProposeNetworkConfiguration]);
+        let change_set = proposed_change_set(AiProposedOperation::NetworkConfiguration {
+            interface_id: "eth0".into(),
+            expected_interface_revision: 2,
+            address: Some("192.0.2.10".into()),
+            prefix_length: Some(24),
+            gateway: None,
+        });
+        assert_eq!(change_set.validate_model_proposal(&request, &registry), Ok(()));
+
+        let read_only_request = request_with_capabilities(&[AiCapability::ReadNetworkInventory]);
+        assert_eq!(
+            change_set.validate_model_proposal(&read_only_request, &registry),
+            Err(AiContractError::CapabilityNotRequested)
+        );
+    }
+
+    #[test]
+    fn model_cannot_claim_approval_application_or_integrity_hash() {
+        let registry = crate::standard_logic_block_registry().expect("registry");
+        let request = request_with_capabilities(&[AiCapability::ProposeDocumentDraft]);
+        let operation = AiProposedOperation::DocumentDraft {
+            document_id: "doc-1".into(),
+            draft_text: "Draft".into(),
+        };
+
+        let mut approved = proposed_change_set(operation.clone());
+        approved.state = AiChangeSetState::Approved;
+        assert_eq!(
+            approved.validate_model_proposal(&request, &registry),
+            Err(AiContractError::ModelControlledLifecycle)
+        );
+
+        let mut applied = proposed_change_set(operation.clone());
+        applied.state = AiChangeSetState::Applied;
+        assert_eq!(
+            applied.validate_model_proposal(&request, &registry),
+            Err(AiContractError::ModelControlledLifecycle)
+        );
+
+        let mut forged_hash = proposed_change_set(operation);
+        forged_hash.content_sha256 = Some("a".repeat(64));
+        assert_eq!(
+            forged_hash.validate_model_proposal(&request, &registry),
+            Err(AiContractError::ModelSuppliedIntegrityHash)
+        );
+    }
+
+    #[test]
+    fn model_proposal_must_match_request_id_and_exact_revision_scope() {
+        let registry = crate::standard_logic_block_registry().expect("registry");
+        let request = request_with_capabilities(&[AiCapability::ProposeDocumentDraft]);
+        let operation = AiProposedOperation::DocumentDraft {
+            document_id: "doc-1".into(),
+            draft_text: "Draft".into(),
+        };
+
+        let mut wrong_request = proposed_change_set(operation.clone());
+        wrong_request.request_id = "another-request".into();
+        assert_eq!(
+            wrong_request.validate_model_proposal(&request, &registry),
+            Err(AiContractError::RequestBindingMismatch)
+        );
+
+        let mut wrong_revision = proposed_change_set(operation);
+        wrong_revision.scope.expected_project_revision += 1;
+        assert_eq!(
+            wrong_revision.validate_model_proposal(&request, &registry),
+            Err(AiContractError::RequestBindingMismatch)
         );
     }
 
