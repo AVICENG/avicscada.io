@@ -213,6 +213,8 @@ pub struct StationRuntime {
     fbd_engine: Option<FbdExecutionEngine>,
     fbd_scheduler: Option<FbdScanScheduler>,
     fbd_output_bindings: BTreeMap<String, (String, String)>,
+    /// Artifact-declared Worker Point → FBD external input bindings.
+    fbd_input_bindings: BTreeMap<String, String>,
     /// Session keys exist only after a completed mutual handshake.
     control_session_keys: BTreeMap<String, SessionKeyMaterial>,
     /// Trusted Artifact capability digest for each pending/active control session.
@@ -249,6 +251,7 @@ impl StationRuntime {
             fbd_engine: None,
             fbd_scheduler: None,
             fbd_output_bindings: BTreeMap::new(),
+            fbd_input_bindings: BTreeMap::new(),
             control_session_keys: BTreeMap::new(),
             control_capability_digests: BTreeMap::new(),
             control_replay_guards: BTreeMap::new(),
@@ -362,6 +365,32 @@ impl StationRuntime {
         }
         self.fbd_output_bindings
             .insert(point_id, (block_id, port_id));
+        Ok(())
+    }
+
+    /// Bind one canonical Worker Point to one typed FBD external input before start.
+    /// The mapping is explicit and belongs to the active Station Artifact.
+    pub fn bind_fbd_input(
+        &mut self,
+        point_id: impl Into<String>,
+        block_id: impl Into<String>,
+    ) -> Result<(), StationFbdError> {
+        if self.state != StationRuntimeState::Prepared {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        let point_id = point_id.into();
+        let block_id = block_id.into();
+        let engine = self.fbd_engine.as_ref().ok_or(StationFbdError::EngineNotInstalled)?;
+        if point_id.trim().is_empty()
+            || block_id.trim().is_empty()
+            || self.fbd_input_bindings.contains_key(&point_id)
+            || self.fbd_input_bindings.values().any(|existing| existing == &block_id)
+            || self.fbd_output_bindings.contains_key(&point_id)
+            || !engine.has_output_port(&block_id, "OUT")
+        {
+            return Err(StationFbdError::InvalidOutputBinding);
+        }
+        self.fbd_input_bindings.insert(point_id, block_id);
         Ok(())
     }
 
@@ -994,6 +1023,36 @@ impl StationRuntime {
                     )
                     .map_err(|_| PointPublishError::StartupReadinessRejected)?;
             }
+        }
+        if let Some(block_id) = self.fbd_input_bindings.get(&point_id).cloned() {
+            let engine = self.fbd_engine.as_ref().ok_or(PointPublishError::StartupReadinessRejected)?;
+            let artifact_id = engine.artifact_id().to_owned();
+            let (quality, value) = match point.quality {
+                PointQuality::Good | PointQuality::Uncertain => {
+                    if let Some(value) = point.value.as_bool() {
+                        (if point.quality == PointQuality::Good { FbdQuality::Good } else { FbdQuality::Uncertain }, Some(crate::fbd_runtime::FbdValue::Bool(value)))
+                    } else if let Some(value) = point.value.as_f64().filter(|value| value.is_finite()) {
+                        (if point.quality == PointQuality::Good { FbdQuality::Good } else { FbdQuality::Uncertain }, Some(crate::fbd_runtime::FbdValue::F64(value)))
+                    } else {
+                        (FbdQuality::Bad, None)
+                    }
+                }
+                PointQuality::Bad => (FbdQuality::Bad, None),
+                PointQuality::CommLost => (FbdQuality::CommLost, None),
+            };
+            let signal = FbdSignal {
+                value,
+                quality,
+                source_timestamp_ns: point.source_timestamp_ns,
+                sequence: point.sequence,
+                generation: point.generation,
+                artifact_id,
+            };
+            self.fbd_engine
+                .as_mut()
+                .ok_or(PointPublishError::StartupReadinessRejected)?
+                .set_external_input(&block_id, signal)
+                .map_err(|_| PointPublishError::StartupReadinessRejected)?;
         }
         self.points.insert(point_id, point);
         Ok(())
