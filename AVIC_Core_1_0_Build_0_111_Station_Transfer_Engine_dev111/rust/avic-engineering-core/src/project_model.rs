@@ -80,10 +80,14 @@ pub enum ApplicationKind {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub enum ExecutionTarget {
-    ScadaHost { host_id: String },
+    ScadaHost {
+        host_id: String,
+    },
     /// Legacy controller target without a verified Station identity.
     /// Retained for project compatibility; it cannot satisfy a Station-scoped AI request.
-    Controller { controller_id: String },
+    Controller {
+        controller_id: String,
+    },
     /// Explicit deployment binding for one controller application and its Station Runtime.
     ControllerStation {
         controller_id: String,
@@ -884,7 +888,9 @@ mod tests {
         };
         assert_eq!(
             validate_system_project(&project, &registry),
-            Err(ProjectModelError::DuplicateStationTarget("station-shared".into()))
+            Err(ProjectModelError::DuplicateStationTarget(
+                "station-shared".into()
+            ))
         );
     }
 
