@@ -78,7 +78,14 @@ pub enum ApplicationKind {
 #[serde(deny_unknown_fields)]
 pub enum ExecutionTarget {
     ScadaHost { host_id: String },
+    /// Legacy controller target without a verified Station identity.
+    /// Retained for project compatibility; it cannot satisfy a Station-scoped AI request.
     Controller { controller_id: String },
+    /// Explicit deployment binding for one controller application and its Station Runtime.
+    ControllerStation {
+        controller_id: String,
+        station_id: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -244,6 +251,7 @@ pub enum ProjectModelError {
     ApplicationTargetKindMismatch(String),
     DuplicateApplicationId(String),
     DuplicateControllerTarget(String),
+    DuplicateStationTarget(String),
     Graph {
         application_id: String,
         reason: GraphValidationError,
@@ -337,6 +345,7 @@ pub fn validate_system_project(
 
     let mut application_ids = BTreeSet::new();
     let mut controller_targets = BTreeSet::new();
+    let mut station_targets = BTreeSet::new();
 
     for application in &project.applications {
         if !valid_model_id(&application.id) {
@@ -377,6 +386,29 @@ pub fn validate_system_project(
                 if !controller_targets.insert(controller_id.as_str()) {
                     return Err(ProjectModelError::DuplicateControllerTarget(
                         controller_id.clone(),
+                    ));
+                }
+            }
+            (
+                ApplicationKind::Controller,
+                ExecutionTarget::ControllerStation {
+                    controller_id,
+                    station_id,
+                },
+            ) => {
+                if !valid_model_id(controller_id) || !valid_model_id(station_id) {
+                    return Err(ProjectModelError::ApplicationTargetKindMismatch(
+                        application.id.clone(),
+                    ));
+                }
+                if !controller_targets.insert(controller_id.as_str()) {
+                    return Err(ProjectModelError::DuplicateControllerTarget(
+                        controller_id.clone(),
+                    ));
+                }
+                if !station_targets.insert(station_id.as_str()) {
+                    return Err(ProjectModelError::DuplicateStationTarget(
+                        station_id.clone(),
                     ));
                 }
             }
@@ -753,6 +785,59 @@ mod tests {
             Err(ProjectModelError::DuplicateControllerTarget(
                 "ahu-controller".into()
             ))
+        );
+    }
+
+    #[test]
+    fn controller_application_can_bind_one_explicit_station_identity() {
+        let (registry, template) = fixture_template();
+        let project = SystemProject {
+            id: "site-a".into(),
+            name: "Site A".into(),
+            revision: 1,
+            applications: vec![Application {
+                id: "controller-app".into(),
+                name: "AHU Controller".into(),
+                kind: ApplicationKind::Controller,
+                target: ExecutionTarget::ControllerStation {
+                    controller_id: "controller-a".into(),
+                    station_id: "station-ahu-01".into(),
+                },
+                revision: 1,
+                graph: template.graph,
+                pages: template.pages,
+            }],
+        };
+        assert_eq!(validate_system_project(&project, &registry), Ok(()));
+    }
+
+    #[test]
+    fn project_rejects_duplicate_station_runtime_ownership() {
+        let (registry, template) = fixture_template();
+        let make_app = |id: &str, controller_id: &str| Application {
+            id: id.into(),
+            name: id.into(),
+            kind: ApplicationKind::Controller,
+            target: ExecutionTarget::ControllerStation {
+                controller_id: controller_id.into(),
+                station_id: "station-shared".into(),
+            },
+            revision: 1,
+            graph: template.graph.clone(),
+            pages: template.pages.clone(),
+        };
+        let project = SystemProject {
+            id: "site-a".into(),
+            name: "Site A".into(),
+            revision: 1,
+            applications: vec![
+                make_app("controller-app-a", "controller-a"),
+                make_app("controller-app-b", "controller-b"),
+            ],
+        };
+        assert_eq!(
+            validate_system_project(&project, &registry),
+            Err(ProjectModelError::DuplicateStationTarget("station-shared".into()))
         );
     }
 
