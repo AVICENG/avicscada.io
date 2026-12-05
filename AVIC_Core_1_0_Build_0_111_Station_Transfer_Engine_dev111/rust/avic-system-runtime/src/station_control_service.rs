@@ -30,6 +30,9 @@ pub const STATION_CONTROL_QUEUE_CAPACITY: usize = 128;
 pub const DEFAULT_CONTROL_REPLY_TTL_NS: u64 = 2_000_000_000;
 pub const MAX_TELEMETRY_DRAIN_BATCH: usize = 4_096;
 pub const MAX_POINT_SNAPSHOT_BATCH: usize = 256;
+/// Maximum explicitly selected IDs in one bounded multi-batch page read.
+/// Larger catalogs must be paged by the caller; this is not a Station limit.
+pub const MAX_POINT_SNAPSHOT_PAGE: usize = 4_096;
 pub const MAX_POINT_SNAPSHOT_ID_BYTES: usize = 256;
 const AUTOMATIC_TELEMETRY_DRAIN_BATCH: usize = 256;
 const TELEMETRY_PUMP_INTERVAL: Duration = Duration::from_millis(10);
@@ -288,6 +291,7 @@ pub enum StationDataPlaneError {
     QueueFull,
     Stopped,
     Timeout,
+    SnapshotIdentityChanged,
     NoActiveBinding,
     ProcessIdentityMismatch,
     BindingRevokeFailed,
@@ -667,6 +671,61 @@ impl StationRuntimeControlClient {
             response: response_tx,
         })?;
         response_rx.recv_timeout(timeout).map_err(map_owner_timeout)
+    }
+
+    /// Read one bounded page across multiple owner-consistent batches.
+    ///
+    /// Each individual owner turn is capped at MAX_POINT_SNAPSHOT_BATCH.
+    /// The whole page is capped separately and shares one end-to-end timeout.
+    /// Station identity, Generation and Runtime state must remain unchanged
+    /// across all batches or the page is rejected rather than mixed.
+    /// Callers with larger catalogs must request subsequent pages themselves.
+    pub fn point_snapshot_page(
+        &self,
+        point_ids: Vec<String>,
+        timeout: Duration,
+    ) -> Result<StationPointSnapshotBatch, StationDataPlaneError> {
+        if point_ids.is_empty() || point_ids.len() > MAX_POINT_SNAPSHOT_PAGE || timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+
+        let mut unique = BTreeSet::new();
+        for point_id in &point_ids {
+            if point_id.trim().is_empty()
+                || point_id.len() > MAX_POINT_SNAPSHOT_ID_BYTES
+                || point_id.bytes().any(|byte| byte.is_ascii_control())
+                || !unique.insert(point_id.as_str())
+            {
+                return Err(StationDataPlaneError::InvalidRequest);
+            }
+        }
+
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or(StationDataPlaneError::InvalidRequest)?;
+        let mut combined: Option<StationPointSnapshotBatch> = None;
+
+        for chunk in point_ids.chunks(MAX_POINT_SNAPSHOT_BATCH) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(StationDataPlaneError::Timeout);
+            }
+            let batch = self.point_snapshots(chunk.to_vec(), remaining)?;
+            match combined.as_mut() {
+                None => combined = Some(batch),
+                Some(snapshot) => {
+                    if snapshot.station_id != batch.station_id
+                        || snapshot.generation != batch.generation
+                        || snapshot.runtime_state != batch.runtime_state
+                    {
+                        return Err(StationDataPlaneError::SnapshotIdentityChanged);
+                    }
+                    snapshot.points.extend(batch.points);
+                }
+            }
+        }
+
+        combined.ok_or(StationDataPlaneError::InvalidRequest)
     }
 
     pub fn ingress_stats(
