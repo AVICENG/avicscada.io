@@ -269,6 +269,69 @@ impl AiProposedOperation {
     }
 }
 
+
+/// Closed allow-list for model tool selection. No arbitrary URL, shell,
+/// filesystem, SQL, worker, or runtime-command tool is exposed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiToolId {
+    ReadProjectContext, ReadNetworkInventory, ReadDiscoveryResults, ReadPointCatalog,
+    ReadAlarmsAndHistory, ReadEngineeringDocuments, ProposeNetworkConfiguration,
+    ProposeFbdGraphChange, ProposeGraphicBinding, ProposeDocumentDraft,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiToolExecutionClass { ReadOnly, ProposalOnly }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AiToolDescriptor {
+    pub id: AiToolId,
+    pub required_capability: AiCapability,
+    pub execution_class: AiToolExecutionClass,
+    pub requires_application_scope: bool,
+}
+const AI_TOOL_DESCRIPTORS: [AiToolDescriptor; 10] = [
+    AiToolDescriptor { id: AiToolId::ReadProjectContext, required_capability: AiCapability::ReadProjectContext, execution_class: AiToolExecutionClass::ReadOnly, requires_application_scope: false },
+    AiToolDescriptor { id: AiToolId::ReadNetworkInventory, required_capability: AiCapability::ReadNetworkInventory, execution_class: AiToolExecutionClass::ReadOnly, requires_application_scope: false },
+    AiToolDescriptor { id: AiToolId::ReadDiscoveryResults, required_capability: AiCapability::ReadDiscoveryResults, execution_class: AiToolExecutionClass::ReadOnly, requires_application_scope: false },
+    AiToolDescriptor { id: AiToolId::ReadPointCatalog, required_capability: AiCapability::ReadPointCatalog, execution_class: AiToolExecutionClass::ReadOnly, requires_application_scope: false },
+    AiToolDescriptor { id: AiToolId::ReadAlarmsAndHistory, required_capability: AiCapability::ReadAlarmsAndHistory, execution_class: AiToolExecutionClass::ReadOnly, requires_application_scope: false },
+    AiToolDescriptor { id: AiToolId::ReadEngineeringDocuments, required_capability: AiCapability::ReadEngineeringDocuments, execution_class: AiToolExecutionClass::ReadOnly, requires_application_scope: false },
+    AiToolDescriptor { id: AiToolId::ProposeNetworkConfiguration, required_capability: AiCapability::ProposeNetworkConfiguration, execution_class: AiToolExecutionClass::ProposalOnly, requires_application_scope: false },
+    AiToolDescriptor { id: AiToolId::ProposeFbdGraphChange, required_capability: AiCapability::ProposeFbdGraphChange, execution_class: AiToolExecutionClass::ProposalOnly, requires_application_scope: true },
+    AiToolDescriptor { id: AiToolId::ProposeGraphicBinding, required_capability: AiCapability::ProposeGraphicBinding, execution_class: AiToolExecutionClass::ProposalOnly, requires_application_scope: true },
+    AiToolDescriptor { id: AiToolId::ProposeDocumentDraft, required_capability: AiCapability::ProposeDocumentDraft, execution_class: AiToolExecutionClass::ProposalOnly, requires_application_scope: false },
+];
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiToolInvocation { pub tool_id: AiToolId, pub scope: AiRequestScope }
+
+/// Immutable allow-list. Admission only; the host must separately implement
+/// and audit each tool. This registry never executes tools itself.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AiToolRegistry;
+impl AiToolRegistry {
+    pub fn standard() -> Self { Self }
+    pub fn get(&self, id: AiToolId) -> &'static AiToolDescriptor {
+        AI_TOOL_DESCRIPTORS.iter().find(|d| d.id == id)
+            .expect("every AiToolId variant must have a descriptor")
+    }
+    pub fn descriptors(&self) -> &'static [AiToolDescriptor] { &AI_TOOL_DESCRIPTORS }
+    pub fn authorize(&self, request: &AiRequest, invocation: &AiToolInvocation)
+        -> Result<&'static AiToolDescriptor, AiContractError>
+    {
+        request.validate()?;
+        invocation.scope.validate()?;
+        if invocation.scope != request.scope { return Err(AiContractError::ToolScopeMismatch); }
+        let descriptor = self.get(invocation.tool_id);
+        if !request.requested_capabilities.contains(&descriptor.required_capability) {
+            return Err(AiContractError::CapabilityNotRequested);
+        }
+        if descriptor.requires_application_scope && request.scope.application_id.is_none() {
+            return Err(AiContractError::ToolRequiresApplicationScope);
+        }
+        Ok(descriptor)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AiChangeSetState {
@@ -670,6 +733,8 @@ pub enum AiContractError {
     CapabilityNotRequested,
     ModelControlledLifecycle,
     ModelSuppliedIntegrityHash,
+    ToolScopeMismatch,
+    ToolRequiresApplicationScope,
     InvalidApproval,
 }
 
@@ -858,6 +923,31 @@ mod tests {
             rationale: "Proposed after reviewing the selected project context".into(),
             content_sha256: None,
         }
+    }
+
+
+    #[test]
+    fn ai_tool_registry_is_closed_and_enforces_capability_and_scope() {
+        let registry = AiToolRegistry::standard();
+        assert_eq!(registry.descriptors().len(), 10);
+        let request = request_with_capabilities(&[AiCapability::ReadPointCatalog]);
+        let read = AiToolInvocation { tool_id: AiToolId::ReadPointCatalog, scope: scope() };
+        assert_eq!(registry.authorize(&request, &read).unwrap().execution_class, AiToolExecutionClass::ReadOnly);
+        let escalation = AiToolInvocation { tool_id: AiToolId::ProposeNetworkConfiguration, scope: scope() };
+        assert_eq!(registry.authorize(&request, &escalation).err(), Some(AiContractError::CapabilityNotRequested));
+        let mut cross_project = read;
+        cross_project.scope.project_id = "another-project".into();
+        assert_eq!(registry.authorize(&request, &cross_project).err(), Some(AiContractError::ToolScopeMismatch));
+    }
+
+    #[test]
+    fn ai_tool_registry_requires_application_scope_for_fbd_proposals() {
+        let registry = AiToolRegistry::standard();
+        let mut request = request_with_capabilities(&[AiCapability::ProposeFbdGraphChange]);
+        request.scope.application_id = None;
+        request.scope.expected_application_revision = None;
+        let invocation = AiToolInvocation { tool_id: AiToolId::ProposeFbdGraphChange, scope: request.scope.clone() };
+        assert_eq!(registry.authorize(&request, &invocation).err(), Some(AiContractError::ToolRequiresApplicationScope));
     }
 
     #[test]
