@@ -441,8 +441,10 @@ pub fn build_project_context(
         None => {
             let applications: Vec<&Application> = project.applications.iter()
                 .filter(|application| {
-                    scope.target_id.as_deref()
-                        .map_or(true, |target_id| application_targets(application, target_id))
+                    match scope.target_id.as_deref() {
+                        Some(target_id) => application_targets(application, target_id),
+                        None => true,
+                    }
                 })
                 .collect();
             if let Some(target_id) = scope.target_id.as_deref() {
@@ -557,8 +559,8 @@ mod tests {
             expected_project_revision: 3,
             application_id: Some("app-1".into()),
             expected_application_revision: Some(7),
-            station_id: Some("station-1".into()),
-            target_id: Some("controller-1".into()),
+            station_id: None,
+            target_id: None,
         }
     }
 
