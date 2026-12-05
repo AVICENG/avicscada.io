@@ -505,6 +505,73 @@ pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemEr
         ports: vec![bool_output("OUT")],
     })?;
 
+    // Initial numeric FBD contracts are deliberately dimensionless. Unit-aware
+    // arithmetic is admitted only after explicit conversion/dimension rules are
+    // implemented; the runtime still fails closed for these not-yet-executable
+    // numeric block types.
+    let float64_input = |id: &str| PortDescriptor {
+        id: id.into(),
+        direction: PortDirection::Input,
+        value_type: PortType {
+            scalar: ScalarType::F64,
+            unit: Unit::None,
+        },
+        cardinality: Some(InputCardinality::RequiredSingle),
+    };
+    let float64_output = |id: &str| PortDescriptor {
+        id: id.into(),
+        direction: PortDirection::Output,
+        value_type: PortType {
+            scalar: ScalarType::F64,
+            unit: Unit::None,
+        },
+        cardinality: None,
+    };
+    let bool_output = |id: &str| PortDescriptor {
+        id: id.into(),
+        direction: PortDirection::Output,
+        value_type: PortType {
+            scalar: ScalarType::Bool,
+            unit: Unit::None,
+        },
+        cardinality: None,
+    };
+    registry.register(BlockTypeDescriptor {
+        type_id: "avic.io.float64_input".into(),
+        version: 1,
+        stateful: false,
+        ports: vec![float64_output("OUT")],
+    })?;
+    for type_id in [
+        "avic.math.add",
+        "avic.math.subtract",
+        "avic.math.multiply",
+        "avic.math.divide",
+    ] {
+        registry.register(BlockTypeDescriptor {
+            type_id: type_id.into(),
+            version: 1,
+            stateful: false,
+            ports: vec![
+                float64_input("A"),
+                float64_input("B"),
+                float64_output("OUT"),
+            ],
+        })?;
+    }
+    for type_id in ["avic.compare.greater_than", "avic.compare.less_than"] {
+        registry.register(BlockTypeDescriptor {
+            type_id: type_id.into(),
+            version: 1,
+            stateful: false,
+            ports: vec![
+                float64_input("A"),
+                float64_input("B"),
+                bool_output("OUT"),
+            ],
+        })?;
+    }
+
     // DELAY is explicitly stateful: it is the only initial feedback boundary.
     registry.register(BlockTypeDescriptor {
         type_id: "avic.logic.delay".into(),
@@ -741,6 +808,101 @@ mod tests {
             malformed.validate(),
             Err(TypeSystemError::OutputHasInputCardinality("out".into()))
         );
+    }
+
+    #[test]
+    fn standard_registry_exposes_versioned_dimensionless_numeric_contracts() {
+        let registry = standard_logic_block_registry().unwrap();
+        let add = registry.get("avic.math.add", 1).unwrap();
+        assert_eq!(add.ports.len(), 3);
+        assert_eq!(add.ports[0].value_type.scalar, ScalarType::F64);
+        assert_eq!(add.ports[1].value_type.scalar, ScalarType::F64);
+        assert_eq!(add.ports[2].value_type.scalar, ScalarType::F64);
+        assert_eq!(add.ports[0].value_type.unit, Unit::None);
+        assert!(registry.get("avic.math.divide", 1).is_some());
+        assert!(registry.get("avic.compare.greater_than", 1).is_some());
+        assert!(registry.get("avic.io.float64_input", 1).is_some());
+    }
+
+    #[test]
+    fn numeric_graph_contracts_compile_and_reject_wrong_scalar_types() {
+        let registry = standard_logic_block_registry().unwrap();
+        let graph = FbdGraph {
+            blocks: vec![
+                GraphBlock {
+                    id: "left".into(),
+                    type_id: "avic.io.float64_input".into(),
+                    type_version: 1,
+                },
+                GraphBlock {
+                    id: "right".into(),
+                    type_id: "avic.io.float64_input".into(),
+                    type_version: 1,
+                },
+                GraphBlock {
+                    id: "sum".into(),
+                    type_id: "avic.math.add".into(),
+                    type_version: 1,
+                },
+            ],
+            connections: vec![
+                GraphConnection {
+                    id: "left-to-a".into(),
+                    source_block_id: "left".into(),
+                    source_port_id: "OUT".into(),
+                    target_block_id: "sum".into(),
+                    target_port_id: "A".into(),
+                },
+                GraphConnection {
+                    id: "right-to-b".into(),
+                    source_block_id: "right".into(),
+                    source_port_id: "OUT".into(),
+                    target_block_id: "sum".into(),
+                    target_port_id: "B".into(),
+                },
+            ],
+        };
+        assert!(compile_graph(&registry, &graph).is_ok());
+
+        let mut wrong_scalar = registry.clone();
+        wrong_scalar
+            .register(BlockTypeDescriptor {
+                type_id: "avic.io.int32_input".into(),
+                version: 1,
+                stateful: false,
+                ports: vec![PortDescriptor {
+                    id: "OUT".into(),
+                    direction: PortDirection::Output,
+                    value_type: PortType {
+                        scalar: ScalarType::I32,
+                        unit: Unit::None,
+                    },
+                    cardinality: None,
+                }],
+            })
+            .unwrap();
+        let invalid_graph = FbdGraph {
+            blocks: vec![
+                GraphBlock {
+                    id: "integer".into(),
+                    type_id: "avic.io.int32_input".into(),
+                    type_version: 1,
+                },
+                GraphBlock {
+                    id: "sum".into(),
+                    type_id: "avic.math.add".into(),
+                    type_version: 1,
+                },
+            ],
+            connections: vec![GraphConnection {
+                id: "integer-to-a".into(),
+                source_block_id: "integer".into(),
+                source_port_id: "OUT".into(),
+                target_block_id: "sum".into(),
+                target_port_id: "A".into(),
+            }],
+        };
+        assert!(compile_graph(&wrong_scalar, &invalid_graph).is_err());
     }
 
     #[test]
