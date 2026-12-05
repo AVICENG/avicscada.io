@@ -5,6 +5,7 @@
 //! Protocol codecs remain separate, versioned C Worker components; physical
 //! commands are admitted only through the dedicated Command Gateway/Engine.
 
+pub mod ai_point_context;
 pub mod control_protocol;
 pub mod control_sync;
 pub mod critical_event_journal;
