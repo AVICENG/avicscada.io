@@ -386,7 +386,7 @@ impl StationRuntime {
             || self.fbd_input_bindings.contains_key(&point_id)
             || self.fbd_input_bindings.values().any(|existing| existing == &block_id)
             || self.fbd_output_bindings.contains_key(&point_id)
-            || !engine.has_output_port(&block_id, "OUT")
+            || !engine.has_external_input(&block_id)
         {
             return Err(StationFbdError::InvalidOutputBinding);
         }

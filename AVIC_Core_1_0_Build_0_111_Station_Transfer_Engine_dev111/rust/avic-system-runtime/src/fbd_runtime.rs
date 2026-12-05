@@ -718,6 +718,15 @@ impl FbdExecutionEngine {
         })
     }
 
+    pub fn has_external_input(&self, block_id: &str) -> bool {
+        self.blocks.get(block_id).is_some_and(|block| {
+            matches!(
+                block.descriptor.type_id.as_str(),
+                "avic.io.bool_input" | "avic.io.float64_input"
+            ) && block.ports.contains("OUT")
+        })
+    }
+
     pub fn has_output_port(&self, block_id: &str, port_id: &str) -> bool {
         self.blocks
             .get(block_id)
