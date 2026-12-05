@@ -357,11 +357,10 @@ impl FbdExecutionEngine {
 
         let order_ids: BTreeSet<&str> = ir.combinational_order.iter().map(String::as_str).collect();
         if order_ids.len() != ir.combinational_order.len()
-            || ir.combinational_order.iter().any(|id| {
-                blocks
-                    .get(id)
-                    .is_none_or(|block| block.descriptor.stateful)
-            })
+            || ir
+                .combinational_order
+                .iter()
+                .any(|id| blocks.get(id).is_none_or(|block| block.descriptor.stateful))
         {
             return Err(FbdExecutionError::InvalidCombinationalOrder);
         }

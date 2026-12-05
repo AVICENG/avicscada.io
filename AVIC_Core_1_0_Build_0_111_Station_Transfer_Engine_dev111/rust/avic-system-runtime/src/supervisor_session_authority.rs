@@ -7,13 +7,11 @@
 //! No default connector, credential, or permissive fallback is provided.
 
 use crate::control_sync::BindingDescriptor;
-use crate::host_control::{
-    RuntimeHandshakeAttestation, SessionHandshakeAuthority,
-};
+use crate::control_sync::ProcessIdentity;
+use crate::host_control::{RuntimeHandshakeAttestation, SessionHandshakeAuthority};
 use crate::ipc::WorkerScope;
 use crate::session_auth::{SessionContext, SessionReplayGuard, VerifiedSession};
 use crate::worker_registry::PreparedWorkerInstance;
-use crate::control_sync::ProcessIdentity;
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroize;
@@ -39,7 +37,12 @@ impl SupervisorSessionCredential {
         capability_digest: [u8; 32],
         secret: Vec<u8>,
     ) -> Self {
-        Self { key_id, context, capability_digest, secret }
+        Self {
+            key_id,
+            context,
+            capability_digest,
+            secret,
+        }
     }
 
     fn take_secret(&mut self) -> Vec<u8> {
@@ -129,7 +132,9 @@ fn validate_credential_scope(
     runtime_epoch: u64,
     capability_digest: &[u8; 32],
 ) -> Result<(), &'static str> {
-    context.validate().map_err(|_| "supervisor_handshake_context_invalid")?;
+    context
+        .validate()
+        .map_err(|_| "supervisor_handshake_context_invalid")?;
     if runtime_epoch == 0
         || context.station_id != scope.station_id
         || context.worker_id != prepared.spec.id
@@ -153,8 +158,12 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
         runtime_epoch: u64,
         process_identity: &ProcessIdentity,
     ) -> Result<RuntimeHandshakeAttestation, &'static str> {
-        scope.validate().map_err(|_| "supervisor_handshake_worker_scope_invalid")?;
-        process_identity.validate().map_err(|_| "supervisor_handshake_process_identity_invalid")?;
+        scope
+            .validate()
+            .map_err(|_| "supervisor_handshake_worker_scope_invalid")?;
+        process_identity
+            .validate()
+            .map_err(|_| "supervisor_handshake_process_identity_invalid")?;
         if scope.worker_id != prepared.spec.id
             || scope.driver_instance_id != prepared.driver_instance_id
             || prepared.artifact_generation == 0
@@ -164,9 +173,9 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
         self.identity
             .verify_live_worker(scope, prepared, process_identity)?;
 
-        let mut credential = self.credentials.resolve(
-            scope, prepared, runtime_epoch, process_identity,
-        )?;
+        let mut credential =
+            self.credentials
+                .resolve(scope, prepared, runtime_epoch, process_identity)?;
         validate_credential_scope(
             &credential.context,
             scope,
@@ -185,14 +194,17 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
         // Connector is responsible for OS peer authentication and a bounded
         // absolute deadline. The Worker identity is passed only as a trusted
         // correlation input; it is never used as Runtime peer identity.
-        let mut stream = self.transport
+        let mut stream = self
+            .transport
             .connect(&credential.context, process_identity)
             .map_err(|_| "supervisor_handshake_runtime_transport_unavailable")?;
         let key_id = credential.key_id.clone();
         let context_for_handshake = credential.context.clone();
         let secret = credential.take_secret();
         let verified_session: VerifiedSession = {
-            let mut replay = self.replay_guard.lock()
+            let mut replay = self
+                .replay_guard
+                .lock()
                 .map_err(|_| "supervisor_handshake_replay_guard_poisoned")?;
             crate::station_control_handshake::perform_supervisor_handshake(
                 &mut stream,
@@ -200,7 +212,8 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
                 secret,
                 context_for_handshake,
                 &mut replay,
-            ).map_err(|_| "supervisor_handshake_mutual_authentication_failed")?
+            )
+            .map_err(|_| "supervisor_handshake_mutual_authentication_failed")?
         };
         let context = verified_session.context().clone();
         if context != credential.context {
@@ -219,7 +232,10 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
             protocol_version: context.protocol_version,
             lease_duration_ms: self.lease_duration_ms,
         };
-        Ok(RuntimeHandshakeAttestation { descriptor, verified_session })
+        Ok(RuntimeHandshakeAttestation {
+            descriptor,
+            verified_session,
+        })
     }
 }
 
@@ -322,29 +338,47 @@ mod tests {
             Arc::new(UnusedIdentity),
             Arc::new(UnusedTransport),
             30_000,
-        ).is_ok());
+        )
+        .is_ok());
         assert!(SupervisorSessionHandshakeAuthority::new(
             Arc::new(UnusedCredentials),
             Arc::new(UnusedIdentity),
             Arc::new(UnusedTransport),
             300_001,
-        ).is_err());
+        )
+        .is_err());
     }
 
     struct UnusedCredentials;
     impl SupervisorSessionCredentialSource for UnusedCredentials {
-        fn resolve(&self, _: &WorkerScope, _: &PreparedWorkerInstance, _: u64, _: &ProcessIdentity)
-            -> Result<SupervisorSessionCredential, &'static str> { Err("unused") }
+        fn resolve(
+            &self,
+            _: &WorkerScope,
+            _: &PreparedWorkerInstance,
+            _: u64,
+            _: &ProcessIdentity,
+        ) -> Result<SupervisorSessionCredential, &'static str> {
+            Err("unused")
+        }
     }
     struct UnusedIdentity;
     impl LiveWorkerIdentityVerifier for UnusedIdentity {
-        fn verify_live_worker(&self, _: &WorkerScope, _: &PreparedWorkerInstance, _: &ProcessIdentity)
-            -> Result<(), &'static str> { Err("unused") }
+        fn verify_live_worker(
+            &self,
+            _: &WorkerScope,
+            _: &PreparedWorkerInstance,
+            _: &ProcessIdentity,
+        ) -> Result<(), &'static str> {
+            Err("unused")
+        }
     }
     struct UnusedTransport;
     impl StationRuntimeTransportConnector for UnusedTransport {
-        fn connect(&self, _: &SessionContext, _: &ProcessIdentity)
-            -> io::Result<Box<dyn StationControlIo>> {
+        fn connect(
+            &self,
+            _: &SessionContext,
+            _: &ProcessIdentity,
+        ) -> io::Result<Box<dyn StationControlIo>> {
             Err(io::Error::other("unused"))
         }
     }

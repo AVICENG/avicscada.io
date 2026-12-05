@@ -171,10 +171,7 @@ fn attest_ready_session_checked(
     process_identity
         .validate()
         .map_err(|_| "handshake_process_identity_invalid")?;
-    verify_measured_worker_executable(
-        &prepared.spec.expected_executable_sha256,
-        process_identity,
-    )?;
+    verify_measured_worker_executable(&prepared.spec.expected_executable_sha256, process_identity)?;
     let attestation =
         authority.attest_ready_session(scope, prepared, runtime_epoch, process_identity)?;
     attestation.validate_against(scope, prepared, runtime_epoch)?;
@@ -4943,7 +4940,6 @@ pub(crate) mod provisioning_fault_injection_tests {
         }
     }
 }
-
 
 #[cfg(test)]
 mod measured_worker_binary_identity_tests {

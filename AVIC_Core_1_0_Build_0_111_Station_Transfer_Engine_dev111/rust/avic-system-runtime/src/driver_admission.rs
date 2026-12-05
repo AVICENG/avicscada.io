@@ -196,7 +196,6 @@ mod tests {
     }
 }
 
-
 // ---- Signed production release evidence ------------------------------------
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
@@ -349,8 +348,8 @@ impl SignedDriverAdmissionAuthority {
             {
                 return Err("admission_catalog_entry_metadata_invalid");
             }
-            let protocol = parse_protocol(&entry.protocol)
-                .ok_or("admission_catalog_protocol_invalid")?;
+            let protocol =
+                parse_protocol(&entry.protocol).ok_or("admission_catalog_protocol_invalid")?;
             let evidence = DriverAdmissionEvidence::from(entry.evidence);
             if !evidence.all_passed() {
                 return Err("admission_catalog_evidence_incomplete");
@@ -481,7 +480,6 @@ fn hex_nibble(value: u8) -> Option<u8> {
         _ => None,
     }
 }
-
 
 #[cfg(test)]
 mod signed_admission_tests {

@@ -3,11 +3,9 @@
 //! The connector verifies kernel SO_PEERCRED before returning a stream and
 //! applies one absolute deadline to the complete handshake I/O lifetime.
 
-use crate::supervisor_session_authority::{
-    StationControlIo, StationRuntimeTransportConnector,
-};
 use crate::control_sync::ProcessIdentity;
 use crate::session_auth::SessionContext;
+use crate::supervisor_session_authority::{StationControlIo, StationRuntimeTransportConnector};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
@@ -56,14 +54,18 @@ impl StationRuntimeTransportConnector for LinuxStationRuntimeTransportConnector 
         context: &SessionContext,
         worker_process: &ProcessIdentity,
     ) -> io::Result<Box<dyn StationControlIo>> {
-        context.validate().map_err(|_| io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "invalid Station session context",
-        ))?;
-        worker_process.validate().map_err(|_| io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "invalid measured Worker process identity",
-        ))?;
+        context.validate().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Station session context",
+            )
+        })?;
+        worker_process.validate().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid measured Worker process identity",
+            )
+        })?;
         let deadline = Instant::now() + self.config.absolute_deadline;
         let stream = UnixStream::connect(&self.config.socket_path)?;
         let mut peer: libc::ucred = unsafe { std::mem::zeroed() };
@@ -111,7 +113,10 @@ impl DeadlineUnixStream {
                     "Supervisor Station UDS absolute deadline exceeded",
                 ));
             }
-            let millis = remaining.as_millis().saturating_add(1).min(i32::MAX as u128) as i32;
+            let millis = remaining
+                .as_millis()
+                .saturating_add(1)
+                .min(i32::MAX as u128) as i32;
             let mut descriptor = libc::pollfd {
                 fd: self.stream.as_raw_fd(),
                 events,
@@ -120,13 +125,19 @@ impl DeadlineUnixStream {
             let result = unsafe { libc::poll(&mut descriptor, 1, millis) };
             if result > 0 {
                 if descriptor.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
-                    return Err(io::Error::new(io::ErrorKind::BrokenPipe, "Station Runtime UDS peer disconnected"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "Station Runtime UDS peer disconnected",
+                    ));
                 }
                 if descriptor.revents & (events | libc::POLLHUP) != 0 {
                     return Ok(());
                 }
             } else if result == 0 {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "Supervisor Station UDS absolute deadline exceeded"));
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Supervisor Station UDS absolute deadline exceeded",
+                ));
             } else {
                 let error = io::Error::last_os_error();
                 if error.kind() != io::ErrorKind::Interrupted {

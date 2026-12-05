@@ -69,7 +69,6 @@ pub trait StationControlCredentialProvider: Send + Sync {
     ) -> io::Result<StationControlCredential>;
 }
 
-
 /// SecretStore record returned only by a trusted platform backend. The backend
 /// is responsible for protected persistence (Linux service-owned no-follow
 /// files or Windows service-SID/DPAPI storage); this wrapper enforces exact
@@ -596,7 +595,6 @@ mod supervisor_client_tests {
     }
 }
 
-
 #[cfg(test)]
 mod pinned_credential_provider_tests {
     use super::*;
@@ -639,9 +637,7 @@ mod pinned_credential_provider_tests {
         }
     }
 
-    fn provider_for(
-        expected_context: SessionContext,
-    ) -> PinnedStationControlCredentialProvider {
+    fn provider_for(expected_context: SessionContext) -> PinnedStationControlCredentialProvider {
         let record = StoredStationControlCredential::new(
             "station-control-key".into(),
             expected_context,
@@ -657,9 +653,7 @@ mod pinned_credential_provider_tests {
     fn provider_returns_only_exact_key_and_full_session_scope() {
         let requested = context();
         let provider = provider_for(requested.clone());
-        let credential = provider
-            .resolve("station-control-key", &requested)
-            .unwrap();
+        let credential = provider.resolve("station-control-key", &requested).unwrap();
         assert_eq!(credential.expected_context, requested);
         assert_eq!(credential.capability_digest, [0xA5; 32]);
         assert_eq!(credential.secret.len(), 32);

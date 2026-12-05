@@ -40,19 +40,19 @@ pub mod station_artifact_resolver;
 pub mod station_control_handshake;
 #[cfg(windows)]
 pub mod station_control_named_pipe;
-pub mod station_control_service;
-pub mod supervisor_session_authority;
-#[cfg(target_os = "linux")]
-pub mod supervisor_station_transport_linux;
 #[cfg(target_os = "linux")]
 pub mod station_control_secret_store_linux;
 #[cfg(windows)]
 pub mod station_control_secret_store_windows;
+pub mod station_control_service;
 #[cfg(target_os = "linux")]
 pub mod station_control_uds;
 pub mod station_ingress;
 pub mod station_runtime;
 pub mod station_runtime_node;
+pub mod supervisor_session_authority;
+#[cfg(target_os = "linux")]
+pub mod supervisor_station_transport_linux;
 pub mod worker_contract;
 pub mod worker_ingress;
 #[cfg(windows)]
