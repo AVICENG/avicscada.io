@@ -1446,6 +1446,7 @@ pub fn parse_and_validate_station_manifest_v1(
 
     Ok(ResolvedPointManifest {
         identity: None,
+        verified_manifest_sha256: Some(expected_sha256_hex.to_owned()),
         artifact_generation,
         protocol,
         source_id: source_id.to_owned(),
