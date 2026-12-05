@@ -23,7 +23,7 @@ use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const STATION_CONTROL_QUEUE_CAPACITY: usize = 128;
 pub const DEFAULT_CONTROL_REPLY_TTL_NS: u64 = 2_000_000_000;
@@ -861,10 +861,15 @@ fn run_owner(
     clock: StationMonotonicClock,
 ) {
     loop {
-        let command = match receiver.recv_timeout(TELEMETRY_PUMP_INTERVAL) {
+        let wait = runtime
+            .next_fbd_deadline()
+            .map(|deadline| TELEMETRY_PUMP_INTERVAL.min(deadline.saturating_duration_since(Instant::now())))
+            .unwrap_or(TELEMETRY_PUMP_INTERVAL);
+        let command = match receiver.recv_timeout(wait) {
             Ok(command) => command,
             Err(RecvTimeoutError::Timeout) => {
                 drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
+                run_due_fbd_scan(&mut runtime);
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,
@@ -1101,6 +1106,46 @@ fn run_owner(
             Command::Shutdown => break,
         }
         drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
+        run_due_fbd_scan(&mut runtime);
+    }
+}
+
+fn run_due_fbd_scan(runtime: &mut StationRuntime) {
+    let now = Instant::now();
+    if !runtime.next_fbd_deadline().is_some_and(|deadline| deadline <= now) {
+        return;
+    }
+
+    let now_unix_ns = match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(duration) => match u64::try_from(duration.as_nanos()) {
+            Ok(value) => value,
+            Err(_) => {
+                eprintln!("AVIC Station Runtime FBD clock overflow; faulting Station");
+                runtime.fault_owner();
+                return;
+            }
+        },
+        Err(error) => {
+            eprintln!("AVIC Station Runtime wall clock is before UNIX epoch: {error}; faulting Station");
+            runtime.fault_owner();
+            return;
+        }
+    };
+
+    match runtime.tick_fbd_scheduled(now, now_unix_ns) {
+        Ok(Some((skipped, result))) => {
+            if skipped > 0 {
+                eprintln!(
+                    "AVIC Station Runtime FBD scan deadline overrun: skipped_periods={skipped} tick_sequence={}",
+                    result.tick_sequence
+                );
+            }
+        }
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!("AVIC Station Runtime FBD scan failed; faulting Station: {error:?}");
+            runtime.fault_owner();
+        }
     }
 }
 

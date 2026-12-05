@@ -300,6 +300,17 @@ impl StationRuntime {
 
     /// Run at most one scan when due. Missed periods are reported and skipped,
     /// never replayed as an unbounded catch-up burst.
+    /// Expose the next monotonic FBD deadline to the single Runtime owner loop.
+    /// No deadline means no FBD engine/schedule is installed.
+    pub fn next_fbd_deadline(&self) -> Option<Instant> {
+        self.fbd_scheduler.as_ref().map(FbdScanScheduler::next_deadline)
+    }
+
+    /// Put the Station into a fail-closed state after an owner-loop execution fault.
+    pub(crate) fn fault_owner(&mut self) {
+        self.state = StationRuntimeState::Faulted;
+    }
+
     pub fn tick_fbd_scheduled(
         &mut self,
         now_monotonic: Instant,
