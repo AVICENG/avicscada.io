@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::net::IpAddr;
 
 pub const AI_ASSISTANT_SCHEMA_VERSION: u16 = 1;
 pub const MAX_AI_ID_BYTES: usize = 128;
@@ -175,11 +176,30 @@ impl AiProposedOperation {
                 address,
                 gateway,
             } => {
+                let parsed_address = address
+                    .as_deref()
+                    .map(str::parse::<IpAddr>)
+                    .transpose()
+                    .map_err(|_| AiContractError::InvalidOperation)?;
+                let parsed_gateway = gateway
+                    .as_deref()
+                    .map(str::parse::<IpAddr>)
+                    .transpose()
+                    .map_err(|_| AiContractError::InvalidOperation)?;
+                let prefix_invalid = match (prefix_length, parsed_address) {
+                    (Some(prefix), Some(IpAddr::V4(_))) => *prefix > 32,
+                    (Some(prefix), Some(IpAddr::V6(_))) => *prefix > 128,
+                    _ => false,
+                };
+                let family_mismatch = matches!(
+                    (parsed_address, parsed_gateway),
+                    (Some(IpAddr::V4(_)), Some(IpAddr::V6(_)))
+                        | (Some(IpAddr::V6(_)), Some(IpAddr::V4(_)))
+                );
                 if !valid_id(interface_id)
                     || *expected_interface_revision == 0
-                    || prefix_length.is_some_and(|prefix| prefix > 128)
-                    || address.as_deref().is_some_and(|value| value.len() > 64)
-                    || gateway.as_deref().is_some_and(|value| value.len() > 64)
+                    || prefix_invalid
+                    || family_mismatch
                     || (address.is_none() && prefix_length.is_none() && gateway.is_none())
                 {
                     return Err(AiContractError::InvalidOperation);
@@ -391,6 +411,27 @@ mod tests {
             gateway: None,
         };
         assert_eq!(invalid_prefix.validate(), Err(AiContractError::InvalidOperation));
+    }
+
+    #[test]
+    fn network_configuration_rejects_invalid_addresses_and_mixed_families() {
+        let invalid_address = AiProposedOperation::NetworkConfiguration {
+            interface_id: "eth0".into(),
+            expected_interface_revision: 2,
+            address: Some("not-an-ip".into()),
+            prefix_length: Some(24),
+            gateway: None,
+        };
+        assert_eq!(invalid_address.validate(), Err(AiContractError::InvalidOperation));
+
+        let mixed_family = AiProposedOperation::NetworkConfiguration {
+            interface_id: "eth0".into(),
+            expected_interface_revision: 2,
+            address: Some("192.0.2.10".into()),
+            prefix_length: Some(24),
+            gateway: Some("2001:db8::1".into()),
+        };
+        assert_eq!(mixed_family.validate(), Err(AiContractError::InvalidOperation));
     }
 
     #[test]
