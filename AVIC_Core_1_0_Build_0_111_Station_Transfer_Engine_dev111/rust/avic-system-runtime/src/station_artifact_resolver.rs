@@ -5,7 +5,7 @@
 //! are implemented; this module must not be treated as cross-platform-ready yet.
 
 use crate::driver_admission::DriverProtocol;
-use crate::host_control::ResolvedPointManifest;
+use crate::host_control::{ResolvedPointManifest, VerifiedStationArtifactIdentity};
 use crate::ipc::WorkerScope;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -1445,6 +1445,7 @@ pub fn parse_and_validate_station_manifest_v1(
     };
 
     Ok(ResolvedPointManifest {
+        identity: None,
         artifact_generation,
         protocol,
         source_id: source_id.to_owned(),
@@ -2234,7 +2235,7 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
         .map_err(|e| e.as_code())?;
         // Zero means "validate nonzero here"; Host Control compares the
         // authenticated generation with PreparedWorkerInstance before effects.
-        authenticate_and_parse_station_manifest_v1(
+        let mut resolved = authenticate_and_parse_station_manifest_v1(
             &manifest_bytes,
             &signature_bytes,
             manifest_sha256,
@@ -2244,7 +2245,19 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
             profile_id,
             0,
         )
-        .map_err(|e| e.as_code())
+        .map_err(|e| e.as_code())?;
+        // This identity is minted only after the exact manifest bytes passed
+        // digest, trusted-key and Ed25519 verification, and its embedded scope
+        // matched the immutable WorkerScope supplied by Host Control.
+        resolved.identity = Some(VerifiedStationArtifactIdentity {
+            installation_id: scope.installation_id.clone(),
+            project_id: scope.project_id.clone(),
+            station_id: scope.station_id.clone(),
+            driver_instance_id: scope.driver_instance_id.clone(),
+            artifact_id: manifest_id.to_owned(),
+            generation: resolved.artifact_generation,
+        });
+        Ok(resolved)
     }
 }
 
