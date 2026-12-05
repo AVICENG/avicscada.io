@@ -81,6 +81,7 @@ pub struct StationPointContextSnapshot {
     pub station_id: String,
     pub generation: u64,
     pub runtime_state: StationRuntimeState,
+    pub deployment_identity: StationDeploymentIdentity,
     pub points: Vec<StationPointContextEntry>,
 }
 
@@ -138,7 +139,9 @@ impl VerifiedStationManifestSet {
         manifest_sha256: &str,
     ) -> Result<(), StationManifestSetError> {
         if manifest_sha256.len() != 64
-            || !manifest_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            || !manifest_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         {
             return Err(StationManifestSetError::InvalidManifestDigest);
         }
@@ -240,7 +243,11 @@ impl VerifiedStationManifestSet {
         if self.manifests.is_empty() {
             return Err(StationManifestSetError::ManifestDigestMissing);
         }
-        if self.manifests.values().any(|record| record.manifest_sha256.is_none()) {
+        if self
+            .manifests
+            .values()
+            .any(|record| record.manifest_sha256.is_none())
+        {
             return Err(StationManifestSetError::ManifestDigestMissing);
         }
         let identity = StationDeploymentIdentity::from_verified_manifest_set(
@@ -258,7 +265,10 @@ impl VerifiedStationManifestSet {
             self.points.len(),
         );
         self.deployment_identity = Some(identity);
-        Ok(self.deployment_identity.as_ref().expect("identity was just set"))
+        Ok(self
+            .deployment_identity
+            .as_ref()
+            .expect("identity was just set"))
     }
 
     pub fn deployment_identity(&self) -> Option<&StationDeploymentIdentity> {
@@ -366,6 +376,7 @@ impl VerifiedStationManifestSet {
             station_id: snapshot.station_id,
             generation: snapshot.generation,
             runtime_state: snapshot.runtime_state,
+            deployment_identity: snapshot.deployment_identity.expect("identity equality checked above"),
             points: entries,
         })
     }
@@ -491,11 +502,16 @@ mod tests {
         }
     }
 
-    fn snapshot(point_id: &str, value: Option<PointValue>) -> StationPointSnapshotBatch {
+    fn snapshot(
+        point_id: &str,
+        value: Option<PointValue>,
+        deployment_identity: Option<StationDeploymentIdentity>,
+    ) -> StationPointSnapshotBatch {
         StationPointSnapshotBatch {
             station_id: "station-a".into(),
             generation: 7,
             runtime_state: StationRuntimeState::Running,
+            deployment_identity,
             points: vec![crate::station_control_service::PointSnapshotEntry {
                 point_id: point_id.into(),
                 value,
@@ -506,18 +522,23 @@ mod tests {
     #[test]
     fn point_context_preserves_missing_and_uncertain_values() {
         let mut set = VerifiedStationManifestSet::new(scope()).unwrap();
-        set.register_verified_manifest(&manifest("bacnet-1", "manifest-a", &["ahu.sat"]))
-            .unwrap();
+        set.register_verified_manifest_with_digest(
+            &manifest("bacnet-1", "manifest-a", &["ahu.sat"]),
+            &"a".repeat(64),
+        )
+        .unwrap();
+        let identity = set.seal_deployment_identity().unwrap().clone();
 
+        let missing_snapshot = snapshot("ahu.sat", None, Some(identity.clone()));
         let missing = set
-            .validate_point_context(&["ahu.sat".into()], snapshot("ahu.sat", None))
+            .validate_point_context(&["ahu.sat".into()], missing_snapshot)
             .unwrap();
         assert!(missing.points[0].value.is_none());
 
         let present = set
             .validate_point_context(
                 &["ahu.sat".into()],
-                snapshot("ahu.sat", Some(point_value("worker:bacnet-1", 7))),
+                snapshot("ahu.sat", Some(point_value("worker:bacnet-1", 7)), Some(identity.clone())),
             )
             .unwrap();
         let value = present.points[0].value.as_ref().unwrap();
@@ -529,10 +550,14 @@ mod tests {
     #[test]
     fn point_context_rejects_runtime_identity_source_and_generation_mismatch() {
         let mut set = VerifiedStationManifestSet::new(scope()).unwrap();
-        set.register_verified_manifest(&manifest("bacnet-1", "manifest-a", &["ahu.sat"]))
-            .unwrap();
+        set.register_verified_manifest_with_digest(
+            &manifest("bacnet-1", "manifest-a", &["ahu.sat"]),
+            &"a".repeat(64),
+        )
+        .unwrap();
+        let identity = set.seal_deployment_identity().unwrap().clone();
 
-        let mut wrong_station = snapshot("ahu.sat", None);
+        let mut wrong_station = snapshot("ahu.sat", None, Some(identity.clone()));
         wrong_station.station_id = "other-station".into();
         assert_eq!(
             set.validate_point_context(&["ahu.sat".into()], wrong_station),
@@ -541,14 +566,14 @@ mod tests {
         assert_eq!(
             set.validate_point_context(
                 &["ahu.sat".into()],
-                snapshot("ahu.sat", Some(point_value("worker:other", 7))),
+                snapshot("ahu.sat", Some(point_value("worker:other", 7)), Some(identity.clone())),
             ),
             Err(StationPointContextError::PointSourceMismatch("ahu.sat".into()))
         );
         assert_eq!(
             set.validate_point_context(
                 &["ahu.sat".into()],
-                snapshot("ahu.sat", Some(point_value("worker:bacnet-1", 6))),
+                snapshot("ahu.sat", Some(point_value("worker:bacnet-1", 6)), Some(identity)),
             ),
             Err(StationPointContextError::PointGenerationMismatch("ahu.sat".into()))
         );
