@@ -2511,12 +2511,13 @@ mod tests {
 
     fn deployment_identity(station_id: &str, generation: u64) -> StationDeploymentIdentity {
         let points = vec!["ahu.sat".to_owned()];
+        let digest = "a".repeat(64);
         StationDeploymentIdentity::from_verified_manifest_set(
             "install-a",
             "project-a",
             station_id,
             generation,
-            [("bacnet-1", "manifest-a", &"a".repeat(64), points.as_slice())],
+            [("bacnet-1", "manifest-a", digest.as_str(), points.as_slice())],
             1,
             1,
         )
