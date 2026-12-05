@@ -4,15 +4,18 @@
 //! Supervisor. It validates immutable block/port contracts; it does not
 //! execute graphs, schedule control tasks, or issue physical commands.
 
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod project_model;
+pub mod interface_contracts;
 
 pub const FBD_TYPE_SCHEMA_VERSION: u16 = 1;
 pub const MAX_TYPE_ID_BYTES: usize = 128;
 pub const MAX_PORT_ID_BYTES: usize = 128;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
 pub enum ScalarType {
     Bool,
     I8,
@@ -42,7 +45,8 @@ pub enum Dimension {
     Energy,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
 pub enum Unit {
     None,
     Celsius,
@@ -81,19 +85,22 @@ impl Unit {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub enum PortDirection {
     Input,
     Output,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub enum InputCardinality {
     RequiredSingle,
     OptionalSingle,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct PortType {
     pub scalar: ScalarType,
     pub unit: Unit,
@@ -217,14 +224,16 @@ pub const MAX_GRAPH_BLOCKS: usize = 100_000;
 pub const MAX_GRAPH_CONNECTIONS: usize = 500_000;
 pub const MAX_GRAPH_ID_BYTES: usize = 128;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct GraphBlock {
     pub id: String,
     pub type_id: String,
     pub type_version: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct GraphConnection {
     pub id: String,
     pub source_block_id: String,
@@ -233,7 +242,8 @@ pub struct GraphConnection {
     pub target_port_id: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
 pub struct FbdGraph {
     pub blocks: Vec<GraphBlock>,
     pub connections: Vec<GraphConnection>,
