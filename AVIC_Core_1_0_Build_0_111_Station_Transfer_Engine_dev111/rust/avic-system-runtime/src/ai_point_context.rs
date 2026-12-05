@@ -132,10 +132,10 @@ pub fn build_station_point_context_from_snapshot(
 mod tests {
     use super::*;
     use crate::point_class_registry::{
-        ManifestPointClassBinding, PointClassDescriptor, PointClassRegistry,
+        ManifestPointClassBinding, PointClassRegistry,
         StationManifestPointClassCatalog, VerifiedStationPointCatalog,
     };
-    use crate::point_freshness::{PointSamplingPolicy, SequenceSemantics};
+    use crate::point_freshness::{PointClassDescriptor, PointSamplingPolicy, SequenceSemantics};
     use crate::station_control_service::PointSnapshotEntry;
     use crate::station_runtime::PointQuality;
     use serde_json::json;
