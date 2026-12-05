@@ -198,7 +198,7 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
                 &mut stream,
                 &key_id,
                 secret,
-                credential.context.clone(),
+                context_for_handshake,
                 &mut replay,
             ).map_err(|_| "supervisor_handshake_mutual_authentication_failed")?
         };
