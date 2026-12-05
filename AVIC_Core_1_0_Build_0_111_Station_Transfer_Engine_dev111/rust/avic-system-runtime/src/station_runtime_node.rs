@@ -139,15 +139,16 @@ mod linux_tests {
     use std::sync::Arc;
     fn test_runtime() -> StationRuntime {
         let points = vec!["test.point".to_owned()];
-        let identity = crate::station_deployment_identity::StationDeploymentIdentity::from_verified_manifest_set(
-            "install-test",
-            "project-test",
-            "station-node-test",
-            1,
-            [("driver-test", "manifest-test", &"a".repeat(64), points.as_slice())],
-            1,
-            1,
-        );
+        let identity =
+            crate::station_deployment_identity::StationDeploymentIdentity::from_verified_manifest_set(
+                "install-test",
+                "project-test",
+                "station-node-test",
+                1,
+                [("driver-test", "manifest-test", &"a".repeat(64), points.as_slice())],
+                1,
+                1,
+            );
         let mut runtime = StationRuntime::new_with_deployment_identity(identity).unwrap();
         runtime.start().unwrap();
         runtime
@@ -217,15 +218,16 @@ mod windows_tests {
 
     fn test_runtime() -> StationRuntime {
         let points = vec!["test.point".to_owned()];
-        let identity = crate::station_deployment_identity::StationDeploymentIdentity::from_verified_manifest_set(
-            "install-test",
-            "project-test",
-            "station-node-test",
-            1,
-            [("driver-test", "manifest-test", &"a".repeat(64), points.as_slice())],
-            1,
-            1,
-        );
+        let identity =
+            crate::station_deployment_identity::StationDeploymentIdentity::from_verified_manifest_set(
+                "install-test",
+                "project-test",
+                "station-node-test",
+                1,
+                [("driver-test", "manifest-test", &"a".repeat(64), points.as_slice())],
+                1,
+                1,
+            );
         let mut runtime = StationRuntime::new_with_deployment_identity(identity).unwrap();
         runtime.start().unwrap();
         runtime
