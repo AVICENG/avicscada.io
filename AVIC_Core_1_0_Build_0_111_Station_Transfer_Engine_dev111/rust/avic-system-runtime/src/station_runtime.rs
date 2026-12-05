@@ -1537,6 +1537,147 @@ mod tests {
     }
 
     #[test]
+    fn admitted_worker_point_flows_through_fbd_and_preserves_bad_quality() {
+        use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+        use crate::fbd_runtime::FbdExecutionEngine;
+        use crate::session_auth::{
+            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+        };
+        use avic_engineering_core::{
+            compile_graph, standard_logic_block_registry, FbdGraph, GraphBlock, GraphConnection,
+        };
+        use std::time::{Duration, Instant};
+
+        let registry = standard_logic_block_registry().unwrap();
+        let graph = FbdGraph {
+            blocks: vec![
+                GraphBlock {
+                    id: "worker-input".into(),
+                    type_id: "avic.io.bool_input".into(),
+                    type_version: 1,
+                },
+                GraphBlock {
+                    id: "invert".into(),
+                    type_id: "avic.logic.not".into(),
+                    type_version: 1,
+                },
+            ],
+            connections: vec![GraphConnection {
+                id: "wire-1".into(),
+                source_block_id: "worker-input".into(),
+                source_port_id: "OUT".into(),
+                target_block_id: "invert".into(),
+                target_port_id: "IN".into(),
+            }],
+        };
+        let engine = FbdExecutionEngine::new(
+            &registry,
+            compile_graph(&registry, &graph).unwrap(),
+            42,
+            "artifact-42",
+            100,
+            Duration::from_secs(1),
+        )
+        .unwrap();
+
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime.install_fbd_engine(engine).unwrap();
+        runtime.bind_fbd_input("field.binary", "worker-input").unwrap();
+        runtime.bind_fbd_output("logic.inverted", "invert", "OUT").unwrap();
+        runtime
+            .configure_fbd_schedule(Duration::from_millis(10), Instant::now())
+            .unwrap();
+        runtime.start().unwrap();
+
+        let descriptor = BindingDescriptor {
+            station_id: "station-a".into(),
+            worker_id: "worker-a".into(),
+            driver_instance_id: "bacnet-segment-a".into(),
+            artifact_id: "artifact-42".into(),
+            capability_digest: [0x33; 32],
+            generation: 42,
+            epoch: 7,
+            session_id: "session-fbd".into(),
+            control_revision: 1,
+            protocol_version: 1,
+            lease_duration_ms: 1_000,
+        };
+        let identity = ProcessIdentity {
+            pid: 1234,
+            start_token: 88,
+            executable_sha256: "b".repeat(64),
+        };
+        let context = SessionContext {
+            station_id: descriptor.station_id.clone(),
+            worker_id: descriptor.worker_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(),
+            artifact_id: descriptor.artifact_id.clone(),
+            generation: descriptor.generation,
+            epoch: descriptor.epoch,
+            session_id: descriptor.session_id.clone(),
+            control_revision: descriptor.control_revision,
+            protocol_version: descriptor.protocol_version,
+        };
+        let secret = [0x5a; 32];
+        let supervisor_nonce = [0x11; 32];
+        let runtime_nonce = [0x22; 32];
+        let proof = create_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+        )
+        .unwrap();
+        let verified = verify_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+            &proof,
+        )
+        .unwrap();
+        let bindings = runtime.control_bindings_mut();
+        bindings.prepare(descriptor).unwrap();
+        bindings
+            .authenticate_session("session-fbd", verified)
+            .unwrap();
+        bindings
+            .process_started("session-fbd", identity.clone())
+            .unwrap();
+        bindings.worker_ready("session-fbd", &identity).unwrap();
+        bindings.activate("session-fbd", 100).unwrap();
+
+        let mut good = point(42, 1);
+        good.value = Value::Bool(true);
+        good.source_timestamp_ns = Some(900);
+        runtime
+            .publish_point_from_binding("session-fbd", "worker-a", 7, 101, "field.binary", good)
+            .unwrap();
+        runtime.execute_fbd_tick(1_000).unwrap();
+        let output = runtime.point_snapshot("logic.inverted").unwrap();
+        assert_eq!(output.value, Value::Bool(false));
+        assert_eq!(output.quality, PointQuality::Good);
+        assert_eq!(output.generation, 42);
+        assert_eq!(output.sequence, 1);
+        assert_eq!(output.source_timestamp_ns, Some(900));
+
+        let mut lost = point(42, 2);
+        lost.value = Value::Null;
+        lost.quality = PointQuality::CommLost;
+        runtime
+            .publish_point_from_binding("session-fbd", "worker-a", 7, 102, "field.binary", lost)
+            .unwrap();
+        runtime.execute_fbd_tick(1_100).unwrap();
+        let output = runtime.point_snapshot("logic.inverted").unwrap();
+        assert_eq!(output.value, Value::Null);
+        assert_eq!(output.quality, PointQuality::CommLost);
+        assert_eq!(output.generation, 42);
+        assert_eq!(output.sequence, 2);
+    }
+
+    #[test]
     fn point_publication_requires_active_control_binding() {
         use crate::control_sync::{BindingDescriptor, ProcessIdentity};
         use crate::session_auth::{
