@@ -486,3 +486,26 @@ Linux fault-injection test ранее вручную вызывал `register_en
 - Добавлены Linux tests на успешную проверку текущего процесса как Runtime peer и отказ при неверном ожидаемом PID.
 
 **Ограничения:** UDS connector пока не включён в production composition root; expected Runtime PID/UID/GID должны приходить из доверенной конфигурации запуска. Connect выполняется через локальный Unix socket; абсолютный deadline применяется к протокольному I/O после connect. Windows Named Pipe connector и production SecretStore credential source / live Worker verifier ещё отсутствуют. Полный mutual handshake и E2E не заявляются готовыми до этих интеграций.
+
+
+## 26. DEV596 — Windows Supervisor → Station Runtime Named Pipe connector
+
+Добавлен модуль supervisor_station_transport_windows.rs и включён в crate только для Windows (cfg(windows)).
+
+### Реализовано
+- Supervisor подключается только к локальному AVIC Station Control Named Pipe с ожидаемым префиксом имени.
+- До передачи stream в mutual handshake проверяется PID сервера через GetNamedPipeServerProcessId.
+- Проверяется SID пользователя процесса сервера через process token (OpenProcess → OpenProcessToken → TokenUser).
+- Дополнительно закрепляется FILETIME process creation token; одного PID недостаточно из-за риска повторного использования PID.
+- Для overlapped ReadFile/WriteFile используется один абсолютный deadline на весь handshake stream (1..30 секунд); отмена зависшей операции выполняется через CancelIoEx.
+- Нет default identity/credential и permissive fallback; connector требует trusted PID + process start token + SID.
+- Добавлен unit test на отказ при отсутствующем pin и превышенном deadline.
+
+### Ограничения и статус
+- Connector пока composable и не подключён к production composition root.
+- Ожидаемые PID/start token/SID должны поступать от доверенного Supervisor launcher, связанного с реальным Station Runtime process handle.
+- Положительный Windows Named Pipe mutual-handshake integration test и проверка под SCM service identity ещё обязательны.
+- Linux UDS connector также остаётся отдельным composable adapter; общий cross-platform production composition ещё не собран.
+- На момент записи exact-HEAD CI для DEV596 запущен; результаты Windows Rust runtime job ожидаются. Локальная сборка в этом окружении не выполнялась.
+
+**Статус:** Windows transport implementation added; TESTED pending exact-HEAD CI; ACCEPTED — NO. Production provisioning остаётся fail-closed и выключенным.
