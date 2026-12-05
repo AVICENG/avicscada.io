@@ -12,6 +12,7 @@ use crate::station_control_service::{
     MAX_POINT_SNAPSHOT_PAGE,
 };
 use crate::station_runtime::{PointValue, StationRuntimeState};
+use crate::station_deployment_identity::StationDeploymentIdentity;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -29,6 +30,7 @@ pub struct StationManifestRecord {
     pub manifest_id: String,
     pub source_id: String,
     pub point_ids: Vec<String>,
+    pub manifest_sha256: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +51,10 @@ pub enum StationManifestSetError {
     DuplicateDriverInstance,
     DuplicateManifest,
     DuplicatePoint(String),
+    InvalidManifestDigest,
+    ManifestDigestMissing,
+    AlreadySealed,
+    NotSealed,
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +62,7 @@ pub struct VerifiedStationManifestSet {
     scope: StationDeploymentScope,
     manifests: BTreeMap<String, StationManifestRecord>,
     points: BTreeMap<String, StationPointSource>,
+    deployment_identity: Option<StationDeploymentIdentity>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -86,6 +93,7 @@ pub enum StationPointContextError {
     SnapshotPointMismatch,
     PointSourceMismatch(String),
     PointGenerationMismatch(String),
+    NotSealed,
 }
 
 fn valid_id(value: &str) -> bool {
@@ -109,6 +117,7 @@ impl VerifiedStationManifestSet {
             scope,
             manifests: BTreeMap::new(),
             points: BTreeMap::new(),
+            deployment_identity: None,
         })
     }
 
@@ -118,6 +127,32 @@ impl VerifiedStationManifestSet {
         &mut self,
         resolved: &ResolvedPointManifest,
     ) -> Result<(), StationManifestSetError> {
+        self.register_verified_manifest_inner(resolved, None)
+    }
+
+    /// Register a resolver-produced manifest together with the exact SHA-256
+    /// digest that the trusted resolver verified against its signed bytes.
+    pub fn register_verified_manifest_with_digest(
+        &mut self,
+        resolved: &ResolvedPointManifest,
+        manifest_sha256: &str,
+    ) -> Result<(), StationManifestSetError> {
+        if manifest_sha256.len() != 64
+            || !manifest_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        {
+            return Err(StationManifestSetError::InvalidManifestDigest);
+        }
+        self.register_verified_manifest_inner(resolved, Some(manifest_sha256.to_owned()))
+    }
+
+    fn register_verified_manifest_inner(
+        &mut self,
+        resolved: &ResolvedPointManifest,
+        manifest_sha256: Option<String>,
+    ) -> Result<(), StationManifestSetError> {
+        if self.deployment_identity.is_some() {
+            return Err(StationManifestSetError::AlreadySealed);
+        }
         let identity = resolved
             .identity
             .as_ref()
@@ -167,6 +202,7 @@ impl VerifiedStationManifestSet {
             manifest_id: identity.artifact_id.clone(),
             source_id: resolved.source_id.clone(),
             point_ids: resolved.point_ids.clone(),
+            manifest_sha256,
         };
         self.manifests
             .insert(identity.driver_instance_id.clone(), record);
@@ -191,6 +227,42 @@ impl VerifiedStationManifestSet {
             return Err(StationManifestSetError::GenerationMismatch);
         }
         Ok(())
+    }
+
+    /// Freeze the exact Station deployment membership. Every manifest must
+    /// carry the digest already verified by TrustedManifestResolver.
+    pub fn seal_deployment_identity(
+        &mut self,
+    ) -> Result<&StationDeploymentIdentity, StationManifestSetError> {
+        if let Some(identity) = self.deployment_identity.as_ref() {
+            return Ok(identity);
+        }
+        if self.manifests.is_empty() {
+            return Err(StationManifestSetError::ManifestDigestMissing);
+        }
+        if self.manifests.values().any(|record| record.manifest_sha256.is_none()) {
+            return Err(StationManifestSetError::ManifestDigestMissing);
+        }
+        let identity = StationDeploymentIdentity::from_verified_manifest_set(
+            &self.scope.installation_id,
+            &self.scope.project_id,
+            &self.scope.station_id,
+            self.scope.artifact_generation,
+            self.manifests.values().map(|record| (
+                record.driver_instance_id.as_str(),
+                record.manifest_id.as_str(),
+                record.manifest_sha256.as_deref().expect("checked above"),
+                record.point_ids.as_slice(),
+            )),
+            self.manifests.len(),
+            self.points.len(),
+        );
+        self.deployment_identity = Some(identity);
+        Ok(self.deployment_identity.as_ref().expect("identity was just set"))
+    }
+
+    pub fn deployment_identity(&self) -> Option<&StationDeploymentIdentity> {
+        self.deployment_identity.as_ref()
     }
 
     pub fn scope(&self) -> &StationDeploymentScope {
@@ -225,6 +297,9 @@ impl VerifiedStationManifestSet {
         point_ids: &[String],
         timeout: Duration,
     ) -> Result<StationPointContextSnapshot, StationPointContextError> {
+        if self.deployment_identity.is_none() {
+            return Err(StationPointContextError::NotSealed);
+        }
         if point_ids.is_empty() || point_ids.len() > MAX_POINT_SNAPSHOT_PAGE || timeout.is_zero() {
             return Err(StationPointContextError::InvalidSelection);
         }
@@ -250,6 +325,7 @@ impl VerifiedStationManifestSet {
     ) -> Result<StationPointContextSnapshot, StationPointContextError> {
         if snapshot.station_id != self.scope.station_id
             || snapshot.generation != self.scope.artifact_generation
+            || snapshot.deployment_identity.as_ref() != self.deployment_identity.as_ref()
         {
             return Err(StationPointContextError::SnapshotIdentityMismatch);
         }
