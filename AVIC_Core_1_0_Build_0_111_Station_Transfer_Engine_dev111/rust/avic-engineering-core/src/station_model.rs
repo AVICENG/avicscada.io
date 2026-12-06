@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const STATION_MODEL_SCHEMA_VERSION: u16 = 1;
 pub const MAX_STATION_ENTITIES: usize = 100_000;
 pub const MAX_MODEL_ID_BYTES: usize = 128;
+pub const MAX_STATION_DOCUMENT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_DISPLAY_NAME_BYTES: usize = 256;
 
 fn valid_id(value: &str) -> bool {
@@ -30,6 +31,8 @@ pub struct StationDomainDocument {
     pub schema_version: u16,
     pub project_id: String,
     pub application_id: String,
+    /// Application revision this station configuration was authored against.
+    pub application_revision: u64,
     pub revision: u64,
     pub driver_catalog: Vec<DriverManifest>,
     pub stations: Vec<Station>,
@@ -271,6 +274,7 @@ pub enum IdentityField {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StationModelError {
     UnsupportedSchema(u16),
+    DocumentTooLarge,
     InvalidProjectId,
     InvalidApplicationId,
     InvalidDocumentRevision,
@@ -316,7 +320,7 @@ pub fn validate_station_document(
     if !valid_id(&document.application_id) {
         return Err(StationModelError::InvalidApplicationId);
     }
-    if document.revision == 0 {
+    if document.application_revision == 0 || document.revision == 0 {
         return Err(StationModelError::InvalidDocumentRevision);
     }
 
@@ -506,6 +510,33 @@ pub fn validate_station_document(
     Ok(())
 }
 
+
+/// Strict, bounded JSON codec for the Station configuration resource.
+pub fn encode_station_document(
+    document: &StationDomainDocument,
+) -> Result<Vec<u8>, StationModelError> {
+    validate_station_document(document)?;
+    let bytes = serde_json::to_vec(document)
+        .map_err(|_| StationModelError::InvalidDocumentRevision)?;
+    if bytes.len() > MAX_STATION_DOCUMENT_BYTES {
+        return Err(StationModelError::DocumentTooLarge);
+    }
+    Ok(bytes)
+}
+
+/// Decode untrusted Station configuration and validate all canonical links.
+pub fn decode_station_document(
+    bytes: &[u8],
+) -> Result<StationDomainDocument, StationModelError> {
+    if bytes.len() > MAX_STATION_DOCUMENT_BYTES {
+        return Err(StationModelError::DocumentTooLarge);
+    }
+    let document: StationDomainDocument = serde_json::from_slice(bytes)
+        .map_err(|_| StationModelError::InvalidDocumentRevision)?;
+    validate_station_document(&document)?;
+    Ok(document)
+}
+
 fn validate_identity(
     ids: &mut BTreeSet<String>,
     id: &str,
@@ -543,6 +574,7 @@ fn validate_transport(transport: &TransportBinding, driver_id: &str) -> Result<(
 pub struct StationWritePrecondition {
     pub project_id: String,
     pub application_id: String,
+    pub expected_application_revision: u64,
     pub expected_document_revision: u64,
     pub expected_station_revision: u64,
 }
@@ -559,9 +591,16 @@ pub fn validate_station_write(
         || current.application_id != precondition.application_id
         || proposed.project_id != current.project_id
         || proposed.application_id != current.application_id
+        || proposed.application_revision != current.application_revision
         || current.schema_version != proposed.schema_version
     {
         return Err(StationModelError::IdentityChanged);
+    }
+    if current.application_revision != precondition.expected_application_revision {
+        return Err(StationModelError::RevisionConflict {
+            expected: precondition.expected_application_revision,
+            actual: current.application_revision,
+        });
     }
     if current.revision != precondition.expected_document_revision {
         return Err(StationModelError::RevisionConflict {
@@ -606,6 +645,7 @@ mod tests {
             schema_version: STATION_MODEL_SCHEMA_VERSION,
             project_id: "project-a".into(),
             application_id: "application-a".into(),
+            application_revision: 1,
             revision: 1,
             driver_catalog: vec![DriverManifest {
                 id: "bacnet-ip".into(),
@@ -694,6 +734,15 @@ mod tests {
             }],
             discovery_inbox: vec![],
         }
+    }
+
+
+    #[test]
+    fn station_document_codec_roundtrips_validated_configuration() {
+        let original = fixture();
+        let encoded = encode_station_document(&original).unwrap();
+        let decoded = decode_station_document(&encoded).unwrap();
+        assert_eq!(decoded, original);
     }
 
     #[test]
@@ -844,6 +893,7 @@ mod tests {
         let precondition = StationWritePrecondition {
             project_id: "project-a".into(),
             application_id: "application-a".into(),
+            expected_application_revision: 1,
             expected_document_revision: 0,
             expected_station_revision: 1,
         };
