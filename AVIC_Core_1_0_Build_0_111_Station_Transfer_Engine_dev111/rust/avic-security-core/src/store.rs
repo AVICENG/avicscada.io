@@ -7,12 +7,12 @@
 //! filesystem. Network-filesystem semantics are not claimed.
 
 use crate::{
-    hash_session_token,
+    hash_bootstrap_challenge_token, hash_session_token,
     rbac::{
         authorize, AuthenticatedPrincipal, AuthorizationDecision, AuthorizationScope, PermissionId,
         RoleDefinition, RoleGrant, RoleId,
     },
-    PasswordVerifierString, SecurityError, SessionRecord, SessionValidity,
+    PasswordVerifierString, SecretToken, SecurityError, SessionRecord, SessionValidity, TokenHash,
 };
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -99,6 +99,13 @@ pub enum SecurityStoreError {
     InvalidRbacState,
     AuditCorrupt,
     LastAdminRequired,
+    BootstrapNotArmed,
+    BootstrapAlreadyArmed,
+    BootstrapClosed,
+    BootstrapExpired,
+    InvalidBootstrapChallenge,
+    BootstrapAttemptsExceeded,
+    InvalidBootstrapPolicy,
     Security(SecurityError),
 }
 
@@ -207,6 +214,49 @@ pub struct RbacSnapshot {
     pub audit: Vec<SecurityAuditRecord>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BootstrapChallengeRecord {
+    schema_version: u16,
+    token_digest: TokenHash,
+    created_at_unix: u64,
+    expires_at_unix: u64,
+    max_attempts: u8,
+    failed_attempts: u8,
+    revision: u64,
+    closed: bool,
+    consumed_at_unix: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BootstrapStatus {
+    pub revision: u64,
+    pub armed: bool,
+    pub closed: bool,
+    pub consumed: bool,
+    pub failed_attempts: u8,
+    pub max_attempts: u8,
+    pub expires_at_unix: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BootstrapAttemptOutcome {
+    InvalidChallenge,
+    Expired,
+    AttemptsExhausted,
+    Closed,
+    Success,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BootstrapAttemptRecord {
+    pub sequence: u64,
+    pub attempted_at_unix: u64,
+    pub outcome: BootstrapAttemptOutcome,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SecurityDatabase {
@@ -222,6 +272,14 @@ struct SecurityDatabase {
     grants: BTreeMap<String, RoleGrant>,
     #[serde(default)]
     audit: Vec<SecurityAuditRecord>,
+    #[serde(default)]
+    bootstrap_challenge: Option<BootstrapChallengeRecord>,
+    #[serde(default)]
+    bootstrap_consumed: bool,
+    #[serde(default)]
+    bootstrap_revision: u64,
+    #[serde(default)]
+    bootstrap_attempts: Vec<BootstrapAttemptRecord>,
 }
 
 impl Default for SecurityDatabase {
@@ -234,6 +292,10 @@ impl Default for SecurityDatabase {
             roles: BTreeMap::new(),
             grants: BTreeMap::new(),
             audit: Vec::new(),
+            bootstrap_challenge: None,
+            bootstrap_consumed: false,
+            bootstrap_revision: 0,
+            bootstrap_attempts: Vec::new(),
         }
     }
 }
@@ -328,9 +390,325 @@ impl UserSessionStore {
         Ok(result)
     }
 
-    pub fn create_user(&self, user: UserRecord) -> Result<(), SecurityStoreError> {
+    /// Read non-secret bootstrap state for the local setup CLI.
+    pub(crate) fn bootstrap_status(&self) -> Result<BootstrapStatus, SecurityStoreError> {
+        self.with_database(false, |database| {
+            let challenge = database.bootstrap_challenge.as_ref();
+            Ok(BootstrapStatus {
+                revision: database.bootstrap_revision,
+                armed: challenge.is_some(),
+                closed: challenge.is_some_and(|record| record.closed),
+                consumed: database.bootstrap_consumed,
+                failed_attempts: challenge.map_or(0, |record| record.failed_attempts),
+                max_attempts: challenge.map_or(0, |record| record.max_attempts),
+                expires_at_unix: challenge.map(|record| record.expires_at_unix),
+            })
+        })
+    }
+
+    /// Provision the first-admin challenge from the trusted local installer.
+    /// The challenge token is never persisted; only its domain-separated digest is.
+    /// The caller must display the secret once through a protected local channel.
+    pub(crate) fn provision_bootstrap_challenge(
+        &self,
+        challenge: &SecretToken,
+        now_unix: u64,
+        expires_at_unix: u64,
+    ) -> Result<u64, SecurityStoreError> {
+        if expires_at_unix <= now_unix || expires_at_unix.saturating_sub(now_unix) > 900 {
+            return Err(SecurityStoreError::InvalidBootstrapPolicy);
+        }
+        let digest = hash_bootstrap_challenge_token(challenge.expose())?;
+        self.with_database(true, |database| {
+            if !database.users.is_empty()
+                || database.rbac_revision != 0
+                || database.bootstrap_consumed
+            {
+                return Err(SecurityStoreError::BootstrapClosed);
+            }
+            if database.bootstrap_challenge.is_some() {
+                return Err(SecurityStoreError::BootstrapAlreadyArmed);
+            }
+            let revision = database
+                .bootstrap_revision
+                .checked_add(1)
+                .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+            database.bootstrap_challenge = Some(BootstrapChallengeRecord {
+                schema_version: 1,
+                token_digest: digest,
+                created_at_unix: now_unix,
+                expires_at_unix,
+                max_attempts: 5,
+                failed_attempts: 0,
+                revision: 1,
+                closed: false,
+                consumed_at_unix: None,
+            });
+            database.bootstrap_revision = revision;
+            Ok(revision)
+        })
+    }
+
+    /// Re-issue is deliberately crate-private and must only be called by the
+    /// local setup CLI after OS-level privileged confirmation. It is never an
+    /// HTTP or Workbench operation. An active challenge cannot be replaced.
+    pub(crate) fn reissue_bootstrap_challenge(
+        &self,
+        challenge: &SecretToken,
+        expected_bootstrap_revision: u64,
+        now_unix: u64,
+        expires_at_unix: u64,
+    ) -> Result<u64, SecurityStoreError> {
+        if expires_at_unix <= now_unix || expires_at_unix.saturating_sub(now_unix) > 900 {
+            return Err(SecurityStoreError::InvalidBootstrapPolicy);
+        }
+        let digest = hash_bootstrap_challenge_token(challenge.expose())?;
+        self.with_database(true, |database| {
+            if !database.users.is_empty()
+                || database.rbac_revision != 0
+                || database.bootstrap_consumed
+            {
+                return Err(SecurityStoreError::BootstrapClosed);
+            }
+            if database.bootstrap_attempts.len() >= 1_000 {
+                return Err(SecurityStoreError::CapacityExceeded);
+            }
+            if database.bootstrap_revision != expected_bootstrap_revision {
+                return Err(SecurityStoreError::RevisionConflict);
+            }
+            let current = database
+                .bootstrap_challenge
+                .as_ref()
+                .ok_or(SecurityStoreError::BootstrapNotArmed)?;
+            if now_unix < current.created_at_unix {
+                return Err(SecurityStoreError::InvalidBootstrapPolicy);
+            }
+            if !current.closed && now_unix < current.expires_at_unix {
+                return Err(SecurityStoreError::BootstrapAlreadyArmed);
+            }
+            let challenge_revision = current
+                .revision
+                .checked_add(1)
+                .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+            let revision = database
+                .bootstrap_revision
+                .checked_add(1)
+                .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+            database.bootstrap_challenge = Some(BootstrapChallengeRecord {
+                schema_version: 1,
+                token_digest: digest,
+                created_at_unix: now_unix,
+                expires_at_unix,
+                max_attempts: 5,
+                failed_attempts: 0,
+                revision: challenge_revision,
+                closed: false,
+                consumed_at_unix: None,
+            });
+            database.bootstrap_revision = revision;
+            Ok(revision)
+        })
+    }
+
+    /// Atomically consumes the challenge, creates the first user, installs the
+    /// canonical installation-scoped system.admin grant, and appends the
+    /// bootstrap audit record. Wrong/expired attempts are persisted before the
+    /// error is returned so attempt limits survive process restarts.
+    pub(crate) fn bootstrap_first_admin(
+        &self,
+        challenge_token: &str,
+        user: UserRecord,
+        now_unix: u64,
+    ) -> Result<(), SecurityStoreError> {
+        validate_user(&user)?;
+        if !user.enabled
+            || user.failed_login_count != 0
+            || user.locked_until_unix.is_some()
+            || user.created_at_unix > now_unix
+        {
+            return Err(SecurityStoreError::InvalidUserRecord);
+        }
+        let result = self.with_database(true, |database| {
+            if database.bootstrap_consumed {
+                let challenge = database
+                    .bootstrap_challenge
+                    .as_mut()
+                    .ok_or(SecurityStoreError::BootstrapClosed)?;
+                challenge.revision = challenge
+                    .revision
+                    .checked_add(1)
+                    .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+                append_bootstrap_attempt(database, now_unix, BootstrapAttemptOutcome::Closed)?;
+                return Ok(Err(SecurityStoreError::BootstrapClosed));
+            }
+            if !database.users.is_empty() || database.rbac_revision != 0 {
+                return Err(SecurityStoreError::BootstrapClosed);
+            }
+            let challenge = database
+                .bootstrap_challenge
+                .as_ref()
+                .ok_or(SecurityStoreError::BootstrapNotArmed)?;
+            if challenge.closed {
+                let exhausted = challenge.failed_attempts >= challenge.max_attempts;
+                let challenge = database
+                    .bootstrap_challenge
+                    .as_mut()
+                    .ok_or(SecurityStoreError::BootstrapNotArmed)?;
+                challenge.revision = challenge
+                    .revision
+                    .checked_add(1)
+                    .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+                let outcome = if exhausted {
+                    BootstrapAttemptOutcome::AttemptsExhausted
+                } else {
+                    BootstrapAttemptOutcome::Closed
+                };
+                append_bootstrap_attempt(database, now_unix, outcome)?;
+                let error = if exhausted {
+                    SecurityStoreError::BootstrapAttemptsExceeded
+                } else {
+                    SecurityStoreError::BootstrapClosed
+                };
+                return Ok(Err(error));
+            }
+            if now_unix < challenge.created_at_unix || now_unix >= challenge.expires_at_unix {
+                let challenge = database
+                    .bootstrap_challenge
+                    .as_mut()
+                    .ok_or(SecurityStoreError::BootstrapNotArmed)?;
+                challenge.closed = true;
+                challenge.revision = challenge
+                    .revision
+                    .checked_add(1)
+                    .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+                append_bootstrap_attempt(database, now_unix, BootstrapAttemptOutcome::Expired)?;
+                return Ok(Err(SecurityStoreError::BootstrapExpired));
+            }
+            if challenge.failed_attempts >= challenge.max_attempts {
+                let challenge = database
+                    .bootstrap_challenge
+                    .as_mut()
+                    .ok_or(SecurityStoreError::BootstrapNotArmed)?;
+                challenge.closed = true;
+                append_bootstrap_attempt(
+                    database,
+                    now_unix,
+                    BootstrapAttemptOutcome::AttemptsExhausted,
+                )?;
+                return Ok(Err(SecurityStoreError::BootstrapAttemptsExceeded));
+            }
+            let challenge_matches = challenge
+                .token_digest
+                .matches_bootstrap_challenge(challenge_token);
+            if !challenge_matches {
+                let challenge = database
+                    .bootstrap_challenge
+                    .as_mut()
+                    .ok_or(SecurityStoreError::BootstrapNotArmed)?;
+                challenge.failed_attempts = challenge.failed_attempts.saturating_add(1);
+                challenge.revision = challenge
+                    .revision
+                    .checked_add(1)
+                    .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+                let exhausted = challenge.failed_attempts >= challenge.max_attempts;
+                if exhausted {
+                    challenge.closed = true;
+                }
+                let outcome = if exhausted {
+                    BootstrapAttemptOutcome::AttemptsExhausted
+                } else {
+                    BootstrapAttemptOutcome::InvalidChallenge
+                };
+                append_bootstrap_attempt(database, now_unix, outcome)?;
+                let error = if exhausted {
+                    SecurityStoreError::BootstrapAttemptsExceeded
+                } else {
+                    SecurityStoreError::InvalidBootstrapChallenge
+                };
+                return Ok(Err(error));
+            }
+
+            if database.users.contains_key(&user.user_id)
+                || database
+                    .users
+                    .values()
+                    .any(|existing| existing.username == user.username)
+            {
+                return Err(SecurityStoreError::InvalidRbacState);
+            }
+            let admin_role_id =
+                RoleId::new("system-admin").map_err(|_| SecurityStoreError::InvalidRbacState)?;
+            let admin_role = RoleDefinition::new(
+                admin_role_id.clone(),
+                "System Administrator",
+                1,
+                [
+                    PermissionId::system_admin(),
+                    PermissionId::new("security", "rbac", "write", 1)
+                        .map_err(|_| SecurityStoreError::InvalidRbacState)?,
+                ]
+                .into_iter()
+                .collect(),
+            )
+            .map_err(|_| SecurityStoreError::InvalidRbacState)?;
+            let admin_grant = RoleGrant {
+                grant_id: "bootstrap-admin".into(),
+                user_id: user.user_id.clone(),
+                role_id: admin_role_id.clone(),
+                scope: AuthorizationScope::Installation,
+                revision: 1,
+                granted_by: user.user_id.clone(),
+                granted_at_unix: now_unix,
+            };
+            admin_grant
+                .validate()
+                .map_err(|_| SecurityStoreError::InvalidRbacState)?;
+
+            let challenge = database
+                .bootstrap_challenge
+                .as_mut()
+                .ok_or(SecurityStoreError::BootstrapNotArmed)?;
+            challenge.closed = true;
+            challenge.consumed_at_unix = Some(now_unix);
+            challenge.revision = challenge
+                .revision
+                .checked_add(1)
+                .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+
+            database.users.insert(user.user_id.clone(), user.clone());
+            database
+                .roles
+                .insert(admin_role.role_id.as_str().into(), admin_role);
+            database
+                .grants
+                .insert(admin_grant.grant_id.clone(), admin_grant);
+            database.rbac_revision = 1;
+            let mut audit = SecurityAuditRecord {
+                sequence: 1,
+                rbac_revision: 1,
+                actor_user_id: user.user_id.clone(),
+                action: "bootstrap.first_admin".into(),
+                target: "installation".into(),
+                scope: AuthorizationScope::Installation,
+                timestamp_unix: now_unix,
+                previous_hash: String::new(),
+                record_hash: String::new(),
+            };
+            audit.record_hash = audit_record_hash(&audit)?;
+            database.audit.push(audit);
+            database.bootstrap_consumed = true;
+            append_bootstrap_attempt(database, now_unix, BootstrapAttemptOutcome::Success)?;
+            Ok(Ok(()))
+        })?;
+        result
+    }
+
+    pub(crate) fn create_user(&self, user: UserRecord) -> Result<(), SecurityStoreError> {
         validate_user(&user)?;
         self.with_database(true, |database| {
+            if database.bootstrap_challenge.is_some() && !database.bootstrap_consumed {
+                return Err(SecurityStoreError::BootstrapClosed);
+            }
             if database.users.contains_key(&user.user_id) {
                 return Err(SecurityStoreError::DuplicateUserId);
             }
@@ -349,7 +727,7 @@ impl UserSessionStore {
         })
     }
 
-    pub fn user_by_id(&self, user_id: &str) -> Result<UserRecord, SecurityStoreError> {
+    pub(crate) fn user_by_id(&self, user_id: &str) -> Result<UserRecord, SecurityStoreError> {
         self.with_database(false, |database| {
             database
                 .users
@@ -359,7 +737,10 @@ impl UserSessionStore {
         })
     }
 
-    pub fn user_by_username(&self, username: &str) -> Result<UserRecord, SecurityStoreError> {
+    pub(crate) fn user_by_username(
+        &self,
+        username: &str,
+    ) -> Result<UserRecord, SecurityStoreError> {
         let username = normalize_username(username)?;
         self.with_database(false, |database| {
             database
@@ -372,7 +753,7 @@ impl UserSessionStore {
     }
 
     /// Optimistic update. Immutable identity/creation fields cannot be changed.
-    pub fn replace_user(
+    pub(crate) fn replace_user(
         &self,
         proposed: UserRecord,
         expected_revision: u64,
@@ -422,7 +803,7 @@ impl UserSessionStore {
 
     /// Atomically records a failed credential check and applies account lockout.
     /// The caller must perform a password hash verification before invoking this.
-    pub fn record_failed_login(
+    pub(crate) fn record_failed_login(
         &self,
         user_id: &str,
         expected_auth_epoch: u64,
@@ -465,7 +846,7 @@ impl UserSessionStore {
     }
 
     /// Clears account lockout state after a successful credential verification.
-    pub fn clear_failed_login_state(
+    pub(crate) fn clear_failed_login_state(
         &self,
         user_id: &str,
         expected_auth_epoch: u64,
@@ -498,7 +879,7 @@ impl UserSessionStore {
         })
     }
 
-    pub fn create_session(&self, session: SessionRecord) -> Result<(), SecurityStoreError> {
+    pub(crate) fn create_session(&self, session: SessionRecord) -> Result<(), SecurityStoreError> {
         validate_session(&session)?;
         let key = session.session_token_hash.to_hex();
         self.with_database(true, |database| {
@@ -528,7 +909,7 @@ impl UserSessionStore {
         })
     }
 
-    pub fn session_by_token(
+    pub(crate) fn session_by_token(
         &self,
         token: &str,
         now_unix: u64,
@@ -557,7 +938,7 @@ impl UserSessionStore {
 
     /// Touches an active session under the same cross-process lock used for
     /// revocation, so a revoked session cannot be resurrected by a stale reader.
-    pub fn touch_session(
+    pub(crate) fn touch_session(
         &self,
         token: &str,
         now_unix: u64,
@@ -589,7 +970,11 @@ impl UserSessionStore {
         })
     }
 
-    pub fn revoke_session(&self, token: &str, now_unix: u64) -> Result<(), SecurityStoreError> {
+    pub(crate) fn revoke_session(
+        &self,
+        token: &str,
+        now_unix: u64,
+    ) -> Result<(), SecurityStoreError> {
         let hash = hash_session_token(token).map_err(|_| SecurityStoreError::InvalidToken)?;
         let key = hash.to_hex();
         self.with_database(true, |database| {
@@ -607,7 +992,7 @@ impl UserSessionStore {
         })
     }
 
-    pub fn revoke_all_user_sessions(
+    pub(crate) fn revoke_all_user_sessions(
         &self,
         user_id: &str,
         now_unix: u64,
@@ -630,7 +1015,10 @@ impl UserSessionStore {
         })
     }
 
-    pub fn purge_inactive_sessions(&self, now_unix: u64) -> Result<usize, SecurityStoreError> {
+    pub(crate) fn purge_inactive_sessions(
+        &self,
+        now_unix: u64,
+    ) -> Result<usize, SecurityStoreError> {
         self.with_database(true, |database| {
             let before = database.sessions.len();
             database.sessions.retain(|_, session| {
@@ -641,7 +1029,7 @@ impl UserSessionStore {
     }
 
     /// Read the current RBAC state and its audit trail as one consistent snapshot.
-    pub fn rbac_snapshot(&self) -> Result<RbacSnapshot, SecurityStoreError> {
+    pub(crate) fn rbac_snapshot(&self) -> Result<RbacSnapshot, SecurityStoreError> {
         self.with_database(false, |database| {
             Ok(RbacSnapshot {
                 revision: database.rbac_revision,
@@ -658,7 +1046,7 @@ impl UserSessionStore {
     /// audit record is appended in the same durable transaction; if validation,
     /// audit construction, serialization or persistence fails, neither change
     /// becomes visible.
-    pub fn replace_rbac_state_authorized(
+    pub(crate) fn replace_rbac_state_authorized(
         &self,
         principal: &AuthenticatedPrincipal,
         scope: AuthorizationScope,
@@ -730,10 +1118,10 @@ impl UserSessionStore {
                 grant
                     .validate()
                     .map_err(|_| SecurityStoreError::InvalidRbacState)?;
-                let is_new_or_changed = database
-                    .grants
-                    .get(&grant.grant_id)
-                    .map_or(true, |current| current != &grant);
+                let is_new_or_changed = match database.grants.get(&grant.grant_id) {
+                    Some(current) => current != &grant,
+                    None => true,
+                };
                 if !database.users.contains_key(&grant.user_id)
                     || (is_new_or_changed && grant.granted_by != principal.user_id())
                     || !database.users.contains_key(&grant.granted_by)
@@ -834,6 +1222,29 @@ impl UserSessionStore {
     }
 }
 
+fn append_bootstrap_attempt(
+    database: &mut SecurityDatabase,
+    attempted_at_unix: u64,
+    outcome: BootstrapAttemptOutcome,
+) -> Result<(), SecurityStoreError> {
+    if database.bootstrap_attempts.len() >= 1_000 {
+        return Err(SecurityStoreError::CapacityExceeded);
+    }
+    let sequence = (database.bootstrap_attempts.len() as u64)
+        .checked_add(1)
+        .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+    database.bootstrap_revision = database
+        .bootstrap_revision
+        .checked_add(1)
+        .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+    database.bootstrap_attempts.push(BootstrapAttemptRecord {
+        sequence,
+        attempted_at_unix,
+        outcome,
+    });
+    Ok(())
+}
+
 fn has_enabled_installation_admin(
     users: &BTreeMap<String, UserRecord>,
     roles: &BTreeMap<String, RoleDefinition>,
@@ -929,13 +1340,60 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
     {
         return Err(SecurityStoreError::CapacityExceeded);
     }
-    if database.rbac_revision == 0
-        && (!database.roles.is_empty() || !database.grants.is_empty() || !database.audit.is_empty())
+    if (database.rbac_revision == 0
+        && (!database.roles.is_empty()
+            || !database.grants.is_empty()
+            || !database.audit.is_empty()))
         || database.rbac_revision as usize != database.audit.len()
     {
         return Err(SecurityStoreError::CorruptStore);
     }
     validate_audit_chain(&database.audit)?;
+    if database.bootstrap_attempts.len() > 1_000
+        || database
+            .bootstrap_attempts
+            .iter()
+            .enumerate()
+            .any(|(index, attempt)| attempt.sequence != (index as u64).saturating_add(1))
+    {
+        return Err(SecurityStoreError::CorruptStore);
+    }
+    if let Some(challenge) = &database.bootstrap_challenge {
+        if challenge.schema_version != 1
+            || challenge.created_at_unix >= challenge.expires_at_unix
+            || challenge.max_attempts != 5
+            || challenge.failed_attempts > challenge.max_attempts
+            || challenge.revision == 0
+            || challenge.revision != database.bootstrap_revision
+            || challenge.consumed_at_unix.is_some() != database.bootstrap_consumed
+            || (database.bootstrap_consumed && !challenge.closed)
+            || challenge.consumed_at_unix.is_some_and(|consumed| {
+                consumed < challenge.created_at_unix || consumed >= challenge.expires_at_unix
+            })
+            || (challenge.failed_attempts >= challenge.max_attempts && !challenge.closed)
+        {
+            return Err(SecurityStoreError::CorruptStore);
+        }
+    } else if database.bootstrap_consumed || database.bootstrap_revision != 0 {
+        return Err(SecurityStoreError::CorruptStore);
+    }
+    let bootstrap_success_count = database
+        .bootstrap_attempts
+        .iter()
+        .filter(|attempt| attempt.outcome == BootstrapAttemptOutcome::Success)
+        .count();
+    if (database.bootstrap_consumed && bootstrap_success_count != 1)
+        || (!database.bootstrap_consumed && bootstrap_success_count != 0)
+    {
+        return Err(SecurityStoreError::CorruptStore);
+    }
+    if database.bootstrap_consumed
+        && (database.users.is_empty()
+            || database.rbac_revision == 0
+            || !has_enabled_installation_admin(&database.users, &database.roles, &database.grants))
+    {
+        return Err(SecurityStoreError::CorruptStore);
+    }
     if database.rbac_revision > 0
         && !has_enabled_installation_admin(&database.users, &database.roles, &database.grants)
     {
@@ -1141,7 +1599,7 @@ fn sync_directory(_path: &Path) -> Result<(), SecurityStoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{hash_password, issue_session_tokens};
+    use crate::{hash_password, issue_bootstrap_challenge_token, issue_session_tokens};
     use std::{
         sync::{Arc, Barrier},
         thread,
@@ -1594,6 +2052,196 @@ mod tests {
             reopened.rbac_snapshot(),
             Err(SecurityStoreError::AuditCorrupt)
         );
+    }
+
+    fn first_admin_user() -> UserRecord {
+        UserRecord::new(
+            "admin-01",
+            "admin@avic",
+            hash_password("first admin secure password phrase").unwrap(),
+            100,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn bootstrap_creates_user_admin_grant_and_consumes_challenge_atomically() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        let challenge = issue_bootstrap_challenge_token().unwrap();
+        let challenge_secret = challenge.expose().to_owned();
+        store
+            .provision_bootstrap_challenge(&challenge, 100, 400)
+            .unwrap();
+
+        store
+            .bootstrap_first_admin(&challenge_secret, first_admin_user(), 200)
+            .unwrap();
+
+        let loaded = store.user_by_id("admin-01").unwrap();
+        assert!(loaded.enabled);
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.roles.len(), 1);
+        assert_eq!(snapshot.grants.len(), 1);
+        assert_eq!(snapshot.grants[0].scope, AuthorizationScope::Installation);
+        assert_eq!(snapshot.grants[0].user_id, "admin-01");
+        assert!(snapshot.roles[0]
+            .permissions
+            .contains(&PermissionId::system_admin()));
+        assert_eq!(snapshot.audit.len(), 1);
+        assert_eq!(snapshot.audit[0].action, "bootstrap.first_admin");
+
+        let path = store.database_path();
+        let bytes = fs::read_to_string(path).unwrap();
+        assert!(!bytes.contains(&challenge_secret));
+        assert!(!bytes.contains("first admin secure password phrase"));
+        assert!(bytes.contains("token_digest"));
+
+        assert_eq!(
+            store.bootstrap_first_admin(&challenge_secret, first_admin_user(), 201),
+            Err(SecurityStoreError::BootstrapClosed)
+        );
+        let attempts = store
+            .with_database(false, |database| Ok(database.bootstrap_attempts.clone()))
+            .unwrap();
+        assert_eq!(attempts.len(), 2);
+        assert_eq!(attempts[1].outcome, BootstrapAttemptOutcome::Closed);
+    }
+
+    #[test]
+    fn bootstrap_wrong_challenge_attempts_persist_and_close_after_five() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        let challenge = issue_bootstrap_challenge_token().unwrap();
+        store
+            .provision_bootstrap_challenge(&challenge, 100, 400)
+            .unwrap();
+
+        for attempt in 0..4 {
+            assert_eq!(
+                store.bootstrap_first_admin("wrong-secret", first_admin_user(), 110 + attempt),
+                Err(SecurityStoreError::InvalidBootstrapChallenge)
+            );
+        }
+        assert_eq!(
+            store.bootstrap_first_admin("wrong-secret", first_admin_user(), 115),
+            Err(SecurityStoreError::BootstrapAttemptsExceeded)
+        );
+        drop(store);
+
+        let reopened = UserSessionStore::open(root.path()).unwrap();
+        let attempts = reopened
+            .with_database(false, |database| Ok(database.bootstrap_attempts.clone()))
+            .unwrap();
+        assert_eq!(attempts.len(), 5);
+        assert_eq!(
+            attempts[4].outcome,
+            BootstrapAttemptOutcome::AttemptsExhausted
+        );
+        assert!(reopened.user_by_username("admin@avic").is_err());
+        let state_revision = reopened
+            .with_database(false, |database| Ok(database.bootstrap_revision))
+            .unwrap();
+
+        let replacement = issue_bootstrap_challenge_token().unwrap();
+        reopened
+            .reissue_bootstrap_challenge(&replacement, state_revision, 200, 500)
+            .unwrap();
+        let replacement_secret = replacement.expose().to_owned();
+        reopened
+            .bootstrap_first_admin(&replacement_secret, first_admin_user(), 210)
+            .unwrap();
+        assert_eq!(reopened.rbac_snapshot().unwrap().revision, 1);
+    }
+
+    #[test]
+    fn bootstrap_expiry_is_durable_and_requires_local_reissue() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        let challenge = issue_bootstrap_challenge_token().unwrap();
+        let secret = challenge.expose().to_owned();
+        store
+            .provision_bootstrap_challenge(&challenge, 100, 200)
+            .unwrap();
+
+        assert_eq!(
+            store.bootstrap_first_admin(&secret, first_admin_user(), 200),
+            Err(SecurityStoreError::BootstrapExpired)
+        );
+        let state_revision = store
+            .with_database(false, |database| Ok(database.bootstrap_revision))
+            .unwrap();
+        let replacement = issue_bootstrap_challenge_token().unwrap();
+        store
+            .reissue_bootstrap_challenge(&replacement, state_revision, 201, 600)
+            .unwrap();
+        let replacement_secret = replacement.expose().to_owned();
+        store
+            .bootstrap_first_admin(&replacement_secret, first_admin_user(), 202)
+            .unwrap();
+        assert_eq!(store.rbac_snapshot().unwrap().revision, 1);
+    }
+
+    #[test]
+    fn concurrent_bootstrap_attempts_have_exactly_one_winner() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        let challenge = issue_bootstrap_challenge_token().unwrap();
+        let secret = challenge.expose().to_owned();
+        store
+            .provision_bootstrap_challenge(&challenge, 100, 400)
+            .unwrap();
+
+        let first_store = store.clone();
+        let first_secret = secret.clone();
+        let first = thread::spawn(move || {
+            first_store.bootstrap_first_admin(&first_secret, first_admin_user(), 200)
+        });
+        let second_store = store.clone();
+        let second_secret = secret.clone();
+        let second = thread::spawn(move || {
+            second_store.bootstrap_first_admin(
+                &second_secret,
+                UserRecord::new(
+                    "admin-02",
+                    "second-admin@avic",
+                    hash_password("second admin secure password phrase").unwrap(),
+                    100,
+                )
+                .unwrap(),
+                200,
+            )
+        });
+        let results = [first.join().unwrap(), second.join().unwrap()];
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(store.rbac_snapshot().unwrap().revision, 1);
+        let database = store
+            .with_database(false, |database| {
+                Ok((
+                    database.users.len(),
+                    database.grants.len(),
+                    database.bootstrap_consumed,
+                ))
+            })
+            .unwrap();
+        assert_eq!(database, (1, 1, true));
+    }
+
+    #[test]
+    fn normal_user_creation_is_blocked_while_bootstrap_challenge_is_armed() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        let challenge = issue_bootstrap_challenge_token().unwrap();
+        store
+            .provision_bootstrap_challenge(&challenge, 100, 400)
+            .unwrap();
+
+        assert_eq!(
+            store.create_user(first_admin_user()),
+            Err(SecurityStoreError::BootstrapClosed)
+        );
+        assert!(store.user_by_username("admin@avic").is_err());
     }
 
     #[test]
