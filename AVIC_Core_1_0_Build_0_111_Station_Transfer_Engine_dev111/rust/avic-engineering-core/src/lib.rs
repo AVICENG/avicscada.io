@@ -13,6 +13,7 @@ pub mod interface_contracts;
 pub mod project_model;
 pub mod project_store;
 pub mod station_model;
+pub mod station_tree_api;
 pub mod tree_api;
 
 pub const FBD_TYPE_SCHEMA_VERSION: u16 = 1;
