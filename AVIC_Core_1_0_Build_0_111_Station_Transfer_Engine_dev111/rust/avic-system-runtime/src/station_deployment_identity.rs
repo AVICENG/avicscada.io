@@ -54,13 +54,27 @@ impl StationDeploymentIdentity {
         }
     }
 
-    pub fn installation_id(&self) -> &str { &self.installation_id }
-    pub fn project_id(&self) -> &str { &self.project_id }
-    pub fn station_id(&self) -> &str { &self.station_id }
-    pub fn generation(&self) -> u64 { self.generation }
-    pub fn manifest_set_sha256(&self) -> &[u8; 32] { &self.manifest_set_sha256 }
-    pub fn manifest_count(&self) -> usize { self.manifest_count }
-    pub fn point_count(&self) -> usize { self.point_count }
+    pub fn installation_id(&self) -> &str {
+        &self.installation_id
+    }
+    pub fn project_id(&self) -> &str {
+        &self.project_id
+    }
+    pub fn station_id(&self) -> &str {
+        &self.station_id
+    }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub fn manifest_set_sha256(&self) -> &[u8; 32] {
+        &self.manifest_set_sha256
+    }
+    pub fn manifest_count(&self) -> usize {
+        self.manifest_count
+    }
+    pub fn point_count(&self) -> usize {
+        self.point_count
+    }
 }
 
 fn hash_field(hasher: &mut Sha256, bytes: &[u8]) {
@@ -77,11 +91,22 @@ mod tests {
         let points = vec!["ahu.sat".to_owned(), "ahu.rat".to_owned()];
         let make = |hash: &str, station: &str| {
             StationDeploymentIdentity::from_verified_manifest_set(
-                "install-a", "project-a", station, 7,
-                [("bacnet-1", "manifest-a", hash, points.as_slice())], 1, 2,
+                "install-a",
+                "project-a",
+                station,
+                7,
+                [("bacnet-1", "manifest-a", hash, points.as_slice())],
+                1,
+                2,
             )
         };
-        assert_ne!(make(&"a".repeat(64), "station-a"), make(&"b".repeat(64), "station-a"));
-        assert_ne!(make(&"a".repeat(64), "station-a"), make(&"a".repeat(64), "station-b"));
+        assert_ne!(
+            make(&"a".repeat(64), "station-a"),
+            make(&"b".repeat(64), "station-a")
+        );
+        assert_ne!(
+            make(&"a".repeat(64), "station-a"),
+            make(&"a".repeat(64), "station-b")
+        );
     }
 }
