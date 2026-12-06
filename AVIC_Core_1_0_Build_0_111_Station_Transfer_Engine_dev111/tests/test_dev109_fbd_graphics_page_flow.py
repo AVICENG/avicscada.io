@@ -75,11 +75,10 @@ def test_dev109_fbd_tree_point_to_graphic_bindings_and_published_page_survive_re
         assert tick.status_code == 200, tick.text
         assert tick.json()["runtime_published"] is True
 
-        tree = client.get("/api/engineering/tree").json()
-        station_tree = tree["projects"][0]["stations"][0]
-        tree_point = station_tree["fbd_projects"][0]["points"][0]
-        assert tree_point["id"] == point_id
-        assert tree_point["value"] is True and tree_point["quality"] == "GOOD"
+        authoring = client.get(f"/api/fbd-studio/{source['id']}").json()
+        assert authoring["data"]["fbdPoints"][0]["id"] == point_id
+        assert client.get(f"/api/points/{point_id}/runtime").json()["value"] is True
+        assert client.get("/api/engineering/tree").status_code == 404
 
         point_catalog = client.get(
             f"/api/stations/{station['id']}/graphics-points"
