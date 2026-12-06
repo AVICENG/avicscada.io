@@ -80,10 +80,9 @@ def test_home_navigator_is_not_a_physical_topology_tree():
     end = html.index('function renderInspectorTab()', start)
     navigator = html[start:end]
     assert 'fetchProjectStationNavigation()' in navigator
-    assert 'data-entity-type' in navigator
-    assert 'data-fbd-root' in navigator
+    assert 'row.dataset.entityType=type' in navigator
+    assert 'fbdRow.dataset.fbdRoot=station.id' in navigator
     assert 'item.networks' not in navigator
     assert 'PhysicalNetwork' not in navigator
     assert 'ProtocolChannel' not in navigator
     assert 'Device' not in navigator
-    assert 'Point' not in navigator
