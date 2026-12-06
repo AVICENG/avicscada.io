@@ -68,7 +68,7 @@ def test_point_can_be_removed_without_removing_device(tmp_path):
         assert app.state.core.repository.list_records(entity_type='Point') == []
 
 
-def test_engineering_tree_projects_saved_point_value_and_quality(tmp_path):
+def test_point_catalog_remains_independent_from_project_station_navigation(tmp_path):
     app = create_ui_app(data_dir=str(tmp_path))
     with TestClient(app) as client:
         _, station = _station(client)
@@ -77,8 +77,10 @@ def test_engineering_tree_projects_saved_point_value_and_quality(tmp_path):
         point = Point(name='Supply Temperature', device_id=device.id, value=22.75,
                       unit='°C', quality=PointQuality.GOOD, native_identity='analogInput:1')
         app.state.core.repository.save(point)
-        tree = client.get('/api/engineering/tree').json()
-        point_node = tree['projects'][0]['stations'][0]['networks'][0]['channels'][0]['devices'][0]['points'][0]
+        catalog = client.get(f"/api/engineering/points?station_id={station['id']}").json()
+        point_node = next(item for item in catalog['points'] if item['id'] == point.id)
         assert point_node['value'] == 22.75
         assert point_node['unit'] == '°C'
         assert point_node['quality'] == 'GOOD'
+        station_tree = client.get('/api/projects/tree').json()['stations'][0]
+        assert 'points' not in station_tree
