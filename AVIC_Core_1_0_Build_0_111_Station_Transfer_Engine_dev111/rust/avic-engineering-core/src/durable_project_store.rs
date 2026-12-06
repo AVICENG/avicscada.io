@@ -45,6 +45,13 @@ pub struct StationRevisionRecord {
     pub document_bytes: usize,
 }
 
+/// A single-lock, revision-consistent read snapshot for Engineering Tree queries.
+#[derive(Clone, Debug)]
+pub struct ProjectStationSnapshot {
+    pub project: SystemProject,
+    pub station_documents: Vec<StationDomainDocument>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DurableProjectStoreError {
     AlreadyExists(String),
@@ -292,6 +299,46 @@ impl DurableProjectStore {
     ) -> Result<SystemProject, DurableProjectStoreError> {
         let _lock = StoreLock::acquire(&self.root)?;
         self.read_current(project_id, registry)
+    }
+
+    /// Load Project and all existing Station resources under one Store lock.
+    ///
+    /// The returned documents therefore belong to one consistent configuration
+    /// snapshot. Missing Station resources remain absent; stale or unreadable
+    /// resources fail closed instead of being silently omitted.
+    pub fn load_project_station_snapshot(
+        &self,
+        project_id: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<ProjectStationSnapshot, DurableProjectStoreError> {
+        let _lock = StoreLock::acquire(&self.root)?;
+        let project = self.read_current(project_id, registry)?;
+        let mut station_documents = Vec::new();
+
+        for application in &project.applications {
+            let path = self.station_current_path(project_id, &application.id);
+            match fs::metadata(&path) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(io_error(error)),
+            }
+
+            let document = self.read_station_current(project_id, &application.id)?;
+            if document.application_revision != application.revision {
+                return Err(DurableProjectStoreError::StationConflict(
+                    StationModelError::RevisionConflict {
+                        expected: document.application_revision,
+                        actual: application.revision,
+                    },
+                ));
+            }
+            station_documents.push(document);
+        }
+
+        Ok(ProjectStationSnapshot {
+            project,
+            station_documents,
+        })
     }
 
     pub fn save(
@@ -946,6 +993,82 @@ mod tests {
                 .name,
             "Renamed Station"
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+
+    #[test]
+    fn project_station_snapshot_reads_existing_resources_under_one_store_contract() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project, "engineer-a", &registry).unwrap();
+        let station = station_fixture("site-a", "scada-app");
+        store
+            .create_station_domain(station.clone(), "engineer-a", &registry)
+            .unwrap();
+
+        let snapshot = store
+            .load_project_station_snapshot("site-a", &registry)
+            .unwrap();
+        assert_eq!(snapshot.project.id, "site-a");
+        assert_eq!(snapshot.station_documents, vec![station]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn project_station_snapshot_does_not_synthesize_missing_station_resources() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project, "engineer-a", &registry).unwrap();
+
+        let snapshot = store
+            .load_project_station_snapshot("site-a", &registry)
+            .unwrap();
+        assert!(snapshot.station_documents.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn project_station_snapshot_rejects_stale_application_binding() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project.clone(), "engineer-a", &registry).unwrap();
+        store
+            .create_station_domain(
+                station_fixture("site-a", "scada-app"),
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
+
+        let mut changed = project;
+        changed.revision = 2;
+        changed.applications[0].revision = 2;
+        store
+            .save(
+                changed,
+                &ProjectWritePrecondition {
+                    project_id: "site-a".into(),
+                    expected_project_revision: 1,
+                    application: Some(crate::project_model::ApplicationWritePrecondition {
+                        application_id: "scada-app".into(),
+                        expected_revision: 1,
+                    }),
+                },
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
+
+        assert!(matches!(
+            store.load_project_station_snapshot("site-a", &registry),
+            Err(DurableProjectStoreError::StationConflict(
+                StationModelError::RevisionConflict {
+                    expected: 1,
+                    actual: 2,
+                }
+            ))
+        ));
         fs::remove_dir_all(root).unwrap();
     }
 
