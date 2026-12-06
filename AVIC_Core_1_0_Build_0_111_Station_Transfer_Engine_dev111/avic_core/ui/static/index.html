@@ -253,9 +253,23 @@ const wizardSteps=[
 ];
 function renderWizard(){const s=wizardSteps[state.wizard];$('wizardProgress').innerHTML=wizardSteps.map((x,i)=>`<span class="${i<=state.wizard?'done':''}"></span>`).join('');$('wizardContent').innerHTML=`<h3>${s.title}</h3><p>${s.text}</p>${s.choices.map((c,i)=>`<label class="wizard-choice"><input type="radio" name="wiz" value="${c[0]}" ${i===0?'checked':''}><span><b>${c[1]}</b><small>${c[2]}</small></span></label>`).join('')}`;$('wizardBack').disabled=state.wizard===0;$('wizardNext').textContent=state.wizard===wizardSteps.length-1?'Завершить':'Далее';}
 function openWizard(){state.wizard=0;renderWizard();$('wizardModal').style.display='flex'}
+async function fetchProjectStationNavigation(){
+ const r=await fetch('/api/projects/tree');if(!r.ok)throw Error('HTTP '+r.status);const source=await r.json();const projects=[];
+ for(const project of source.projects||[]){const stations=[];
+  for(const station of (source.stations||[]).filter(x=>x.project_id===project.id)){
+   const listResponse=await fetch(`/api/stations/${encodeURIComponent(station.id)}/fbd-studio`);if(!listResponse.ok)throw Error(`FBD list HTTP ${listResponse.status}`);const list=await listResponse.json();const documents=[];
+   for(const item of list.documents||[]){const response=await fetch(`/api/fbd-studio/${encodeURIComponent(item.id)}`);if(!response.ok)throw Error(`FBD document HTTP ${response.status}`);const full=await response.json();const data=full.data||{};
+    documents.push({...item,pages:(data.pages||[]).map((page,index)=>({...page,code:page.code||`P${index+1}`,module_count:Array.isArray(page.modules)?page.modules.length:0})),points:(data.fbdPoints||[]).map(point=>({id:point.id,tag:point.tag||'',name:point.name||point.tag||'Без имени',path:point.path||'',native_identity:point.native_identity||'',data_type:point.dataType||point.data_type||'analog',direction:point.direction||'output',source:point.source||{}}))});
+   }
+   stations.push({...station,networks:[],fbd_projects:documents,device_count:0,point_count:0});
+  }
+  projects.push({...project,stations});
+ }
+ return {projects};
+}
 async function loadProjectTree(){
   try{
-    const r=await fetch('/api/engineering/tree');if(!r.ok)throw new Error('HTTP '+r.status);const data=await r.json();
+    const data=await fetchProjectStationNavigation();
     const branch=$('projectBranch');branch.innerHTML='';
     const iconMap={Project:['folder-kanban','#269b79'],Station:['server','#398bd5'],PhysicalNetwork:['network','#398bd5'],ProtocolChannel:['workflow','#df9635'],Device:['cpu','#398bd5'],Point:['activity','#269b79']};
     const svgIcon=(type)=>{const [glyph,color]=iconMap[type]||['circle','#8294a2'];const paths={
