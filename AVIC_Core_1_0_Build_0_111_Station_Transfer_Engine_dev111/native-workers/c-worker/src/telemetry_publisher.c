@@ -44,7 +44,13 @@ static int exact_keys(json_t *o,const char *const *keys,size_t n) {
 }
 int avic_modbus_telemetry_publisher_configure(
  avic_modbus_telemetry_publisher **out,json_t *config,const char *worker_id,uint64_t generation) {
- static const char *const root_keys[]={"protocol","host","port","unit_id","timeout","data_plane","point_bindings"};
+ static const char *const tcp_root_keys[]={
+  "protocol","host","port","unit_id","timeout","data_plane","point_bindings"
+ };
+ static const char *const rtu_root_keys[]={
+  "protocol","serial_port","baud_rate","unit_id","timeout","parity",
+  "data_bits","stop_bits","rts_mode","unit_ids","data_plane","point_bindings"
+ };
  static const char *const dp_keys[]={"endpoint","expected_server_pid","connect_timeout_ms","io_timeout_ms","worker_id","generation","runtime_generation","epoch","session_id",
 #ifdef _WIN32
  "expected_server_sid"
@@ -54,8 +60,16 @@ int avic_modbus_telemetry_publisher_configure(
  };
  if(!out||!json_is_object(config)||!text_ok(worker_id,36)||generation==0)return -1;
  *out=NULL;
+ const char *protocol=json_string_value(json_object_get(config,"protocol"));
+ const char *const *root_keys=NULL;
+ size_t root_key_count=0;
+ if(protocol&&strcmp(protocol,"modbus-tcp")==0){
+  root_keys=tcp_root_keys;root_key_count=sizeof(tcp_root_keys)/sizeof(tcp_root_keys[0]);
+ }else if(protocol&&strcmp(protocol,"modbus-rtu")==0){
+  root_keys=rtu_root_keys;root_key_count=sizeof(rtu_root_keys)/sizeof(rtu_root_keys[0]);
+ }else return -1;
  if(!json_object_get(config,"data_plane")&&!json_object_get(config,"point_bindings"))return 0;
- if(!exact_keys(config,root_keys,sizeof(root_keys)/sizeof(root_keys[0])))return -1;
+ if(!exact_keys(config,root_keys,root_key_count))return -1;
  json_t *dp=json_object_get(config,"data_plane"),*items=json_object_get(config,"point_bindings");
  if(!exact_keys(dp,dp_keys,sizeof(dp_keys)/sizeof(dp_keys[0]))||!json_is_array(items)
     ||json_array_size(items)==0||json_array_size(items)>MAX_BINDINGS)return -1;
@@ -103,37 +117,120 @@ int avic_modbus_telemetry_publisher_configure(
  }
  p->count=json_array_size(items);*out=p;return 1;
 }
-int avic_modbus_telemetry_publish_read(avic_modbus_telemetry_publisher *p,uint32_t unit,uint32_t fn,uint32_t addr,const json_t *value) {
+int avic_modbus_telemetry_publish_batch(
+ avic_modbus_telemetry_publisher *p,uint32_t unit,uint32_t function,
+ uint32_t start_address,const json_t *values) {
  if(!p) return 2;
- if(!value) return -1;
- const binding_t *b=NULL;
- for(size_t i=0;i<p->count;i++)if(p->bindings[i].unit_id==unit&&p->bindings[i].function==fn&&p->bindings[i].address==addr){b=&p->bindings[i];break;}
- if(!b) return 0;
- if(p->next_sequence==0||p->next_sequence>(uint64_t)INT64_MAX) return -1;
- uint64_t seq=p->next_sequence++;json_t *item=json_object(),*items=json_array(),*batch=json_object();
- if(!item||!items||!batch)goto fail;
- if(json_object_set_new(item,"point_id",json_string(b->point_id))||json_object_set(item,"value",(json_t*)value)
- ||json_object_set_new(item,"quality",json_string("GOOD"))||json_object_set_new(item,"sequence",json_integer((json_int_t)seq))
- ||json_object_set_new(item,"source_timestamp_ns",json_null())||json_object_set_new(item,"status_flags",json_integer(0))
- ||json_array_append(items,item)||json_object_set_new(batch,"schema_version",json_integer(1))
- ||json_object_set(batch,"items",items))goto fail;
- json_decref(item);item=NULL;json_decref(items);items=NULL;
- char *payload=json_dumps(batch,JSON_COMPACT|JSON_ENSURE_ASCII);if(!payload)goto fail;
- size_t n=strlen(payload);
- if(n==0||n>AVIC_WORKER_MAX_PAYLOAD_BYTES)goto fail;
- size_t length=AVIC_WORKER_HEADER_SIZE+n,written=0;uint8_t *frame=malloc(length);
- if(!frame){free(payload);goto fail;}
- avic_worker_frame_fields f;memset(&f,0,sizeof(f));f.message_kind=AVIC_WORKER_TELEMETRY_BATCH;
- f.worker_id=p->worker_id;f.station_generation=p->generation;f.sequence=seq;f.correlation_id=seq;
- int encoded=avic_worker_frame_encode(frame,length,&f,(const uint8_t*)payload,n,&written)==AVIC_WORKER_FRAME_OK&&written==length;
- free(payload);if(!encoded){free(frame);goto fail;}
- const avic_worker_retry_policy retry={3,25,100,500};uint16_t nack=0;
- avic_worker_uds_status status=avic_worker_uds_send_telemetry_with_retry(&p->transport,frame,length,&retry,&nack);
- free(frame);json_decref(batch);return status==AVIC_WORKER_UDS_OK?1:-1;
+ if(!json_is_array(values)||function<1||function>4||unit<1||unit>247) return -1;
+ size_t count=json_array_size(values);
+ if(count==0||count>MAX_BINDINGS||start_address>UINT32_MAX-(uint32_t)(count-1)) return -1;
+ json_t *items=json_array();
+ json_t *batch=json_object();
+ if(!items||!batch) goto fail;
+ size_t mapped=0;
+ for(size_t i=0;i<count;i++) {
+  const json_t *value=json_array_get(values,i);
+  if(function<=2) {
+   if(!json_is_boolean(value)) goto fail;
+  } else {
+   if(!json_is_integer(value)) goto fail;
+   json_int_t number=json_integer_value(value);
+   if(number<0||number>UINT16_MAX) goto fail;
+  }
+  uint32_t address=start_address+(uint32_t)i;
+  const binding_t *binding=NULL;
+  for(size_t j=0;j<p->count;j++) {
+   if(p->bindings[j].unit_id==unit&&p->bindings[j].function==function
+      &&p->bindings[j].address==address) {
+    binding=&p->bindings[j];
+    break;
+   }
+  }
+  if(!binding) continue;
+  json_t *item=json_object();
+  if(!item) goto fail;
+  if(json_object_set_new(item,"point_id",json_string(binding->point_id))!=0
+     ||json_object_set(item,"value",(json_t *)value)!=0
+     ||json_object_set_new(item,"quality",json_string("GOOD"))!=0
+     ||json_object_set_new(item,"sequence",json_integer(1))!=0
+     ||json_object_set_new(item,"source_timestamp_ns",json_null())!=0
+     ||json_object_set_new(item,"status_flags",json_integer(0))!=0) {
+   json_decref(item);
+   goto fail;
+  }
+  if(json_array_append_new(items,item)!=0) goto fail;
+  mapped++;
+ }
+ if(mapped==0) {
+  json_decref(items);
+  json_decref(batch);
+  return 0;
+ }
+ if(p->next_sequence==0||p->next_sequence>(uint64_t)INT64_MAX) goto fail;
+ uint64_t sequence=p->next_sequence++;
+ for(size_t i=0;i<mapped;i++) {
+  json_t *item=json_array_get(items,i);
+  if(json_object_set_new(item,"sequence",json_integer((json_int_t)sequence))!=0)
+   goto fail;
+ }
+ if(json_object_set_new(batch,"schema_version",json_integer(1))!=0) goto fail;
+ int items_status=json_object_set_new(batch,"items",items);
+ items=NULL; /* json_object_set_new consumes the reference on success or failure. */
+ if(items_status!=0) goto fail;
+ char *payload=json_dumps(batch,JSON_COMPACT|JSON_ENSURE_ASCII);
+ if(!payload) goto fail;
+ size_t payload_length=strlen(payload);
+ if(payload_length==0||payload_length>AVIC_WORKER_MAX_PAYLOAD_BYTES) {
+  free(payload);
+  goto fail;
+ }
+ size_t frame_length=AVIC_WORKER_HEADER_SIZE+payload_length,written=0;
+ uint8_t *frame=malloc(frame_length);
+ if(!frame) {
+  free(payload);
+  goto fail;
+ }
+ avic_worker_frame_fields fields;
+ memset(&fields,0,sizeof(fields));
+ fields.message_kind=AVIC_WORKER_TELEMETRY_BATCH;
+ fields.worker_id=p->worker_id;
+ fields.station_generation=p->generation;
+ fields.sequence=sequence;
+ fields.correlation_id=sequence;
+ int encoded=avic_worker_frame_encode(frame,frame_length,&fields,
+  (const uint8_t *)payload,payload_length,&written)==AVIC_WORKER_FRAME_OK
+  &&written==frame_length;
+ free(payload);
+ if(!encoded) {
+  free(frame);
+  goto fail;
+ }
+ const avic_worker_retry_policy retry={3,25,100,500};
+ uint16_t nack=0;
+ avic_worker_uds_status status=avic_worker_uds_send_telemetry_with_retry(
+  &p->transport,frame,frame_length,&retry,&nack);
+ free(frame);
+ json_decref(batch);
+ return status==AVIC_WORKER_UDS_OK?1:-1;
 fail:
- if(item) json_decref(item);
  if(items) json_decref(items);
  if(batch) json_decref(batch);
  return -1;
 }
+
+int avic_modbus_telemetry_publish_read(
+ avic_modbus_telemetry_publisher *p,uint32_t unit,uint32_t function,
+ uint32_t address,const json_t *value) {
+ if(!value) return -1;
+ json_t *values=json_array();
+ if(!values) return -1;
+ if(json_array_append(values,(json_t *)value)!=0) {
+  json_decref(values);
+  return -1;
+ }
+ int result=avic_modbus_telemetry_publish_batch(p,unit,function,address,values);
+ json_decref(values);
+ return result;
+}
+
 void avic_modbus_telemetry_publisher_destroy(avic_modbus_telemetry_publisher *p){if(p){free(p->bindings);free(p);}}

@@ -16,6 +16,8 @@ from .uds_client import (
     HostControlProtocolError,
     _validate_response,
     _validate_worker_id,
+    _validate_driver_instance_scope,
+    _expect_result_object,
 )
 
 
@@ -55,19 +57,52 @@ class WindowsNamedPipeHostControlClient:
             raise HostControlProtocolError("worker_status result must be an object")
         return result
 
+
     def start_worker(self, worker_id: str) -> dict[str, Any]:
         _validate_worker_id(worker_id)
-        result = self._request("start_worker", {"worker_id": worker_id}, version=2)
-        if not isinstance(result, dict):
-            raise HostControlProtocolError("start_worker result must be an object")
-        return result
+        raise HostControlClientError("legacy_worker_id_lifecycle_disabled_use_driver_instance_api")
 
     def stop_worker(self, worker_id: str) -> dict[str, Any]:
         _validate_worker_id(worker_id)
-        result = self._request("stop_worker", {"worker_id": worker_id}, version=2)
-        if not isinstance(result, dict):
-            raise HostControlProtocolError("stop_worker result must be an object")
-        return result
+        raise HostControlClientError("legacy_worker_id_lifecycle_disabled_use_driver_instance_api")
+
+    def register_driver_instance(self, descriptor: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(descriptor, dict):
+            raise ValueError("descriptor must be an object")
+        return _expect_result_object(
+            self._request("register_driver_instance", {"descriptor": descriptor}, version=2),
+            "register_driver_instance",
+        )
+
+    def provision_driver_instance(
+        self, scope: dict[str, Any], *, manifest_id: str, manifest_sha256: str
+    ) -> dict[str, Any]:
+        normalized = _validate_driver_instance_scope(scope)
+        if not isinstance(manifest_id, str) or not manifest_id.strip() or len(manifest_id) > 128:
+            raise ValueError("manifest_id must be 1..128 characters")
+        if not isinstance(manifest_sha256, str) or len(manifest_sha256) != 64:
+            raise ValueError("manifest_sha256 must be a 64-character hexadecimal digest")
+        if any(char not in "0123456789abcdefABCDEF" for char in manifest_sha256):
+            raise ValueError("manifest_sha256 must be a 64-character hexadecimal digest")
+        payload = {**normalized, "manifest_id": manifest_id, "manifest_sha256": manifest_sha256.lower()}
+        return _expect_result_object(
+            self._request("provision_driver_instance", payload, version=2),
+            "provision_driver_instance",
+        )
+
+    def start_driver_instance(self, scope: dict[str, Any]) -> dict[str, Any]:
+        normalized = _validate_driver_instance_scope(scope)
+        return _expect_result_object(
+            self._request("start_driver_instance", normalized, version=2),
+            "start_driver_instance",
+        )
+
+    def stop_driver_instance(self, scope: dict[str, Any]) -> dict[str, Any]:
+        normalized = _validate_driver_instance_scope(scope)
+        return _expect_result_object(
+            self._request("stop_driver_instance", normalized, version=2),
+            "stop_driver_instance",
+        )
 
     def _request(self, operation: str, payload: dict[str, Any], *, version: int) -> Any:
         if os.name != "nt":

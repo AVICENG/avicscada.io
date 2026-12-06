@@ -853,9 +853,9 @@ mod tests {
         read_control_stream_frame, write_control_stream_frame, ControlEnvelope, ControlMessageType,
     };
     use crate::session_auth::{SessionContext, SessionReplayGuard};
-    use crate::session_handshake::{
-        HandshakeChallenge, HandshakeConfirm, HandshakeFinish, SupervisorHandshake,
-    };
+    #[cfg(unix)]
+    use crate::session_handshake::HandshakeFinish;
+    use crate::session_handshake::{HandshakeChallenge, HandshakeConfirm, SupervisorHandshake};
     use crate::station_control_handshake::StationControlCredential;
     use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
     use crate::station_runtime::StationRuntime;

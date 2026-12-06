@@ -480,7 +480,7 @@ mod tests {
             store.append(sample_record("station-a")).unwrap();
         }
         let mut file = OpenOptions::new().append(true).open(&path).unwrap();
-        file.write_all(&[b'A', b'V', b'I', b'C', b'E']).unwrap();
+        file.write_all(b"AVICE").unwrap();
         file.sync_all().unwrap();
         drop(file);
 

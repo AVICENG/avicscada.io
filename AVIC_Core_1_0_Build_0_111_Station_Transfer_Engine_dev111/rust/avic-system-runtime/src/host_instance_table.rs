@@ -84,8 +84,13 @@ impl std::error::Error for InstanceTableError {}
 pub struct ProvisionedManifestState {
     pub manifest_id: String,
     pub manifest_sha256: String,
+    /// Source identity is signed Station Artifact data and must survive provisioning
+    /// so the Host can install the matching OS endpoint config at staged Start.
+    pub source_id: String,
     pub point_bindings: Value,
     pub point_ids: Vec<String>,
+    pub fbd_input_bindings: Vec<crate::host_control::FbdInputBinding>,
+    pub serial_config: Option<Value>,
 }
 
 /// Ephemeral authority for one live process incarnation; never restored from ledger.
@@ -411,6 +416,10 @@ impl HostInstanceTable {
             || manifest.point_ids.is_empty()
             || manifest.point_ids.len() > 4096
             || manifest.point_bindings.as_array().is_none()
+            || manifest
+                .serial_config
+                .as_ref()
+                .is_some_and(|config| !config.is_object())
         {
             return Err(InstanceTableError::InvalidManifest);
         }
@@ -609,6 +618,7 @@ impl HostInstanceTable {
 
     /// Attach provisioning and bind it to the exact trusted Station Artifact digest.
     /// The digest is retained so retries cannot silently replace the manifest.
+    #[allow(clippy::too_many_arguments)] // Explicit Station identity and manifest digest are the provisioning key.
     pub fn attach_data_plane_provisioning_for_manifest(
         &mut self,
         installation_id: &str,
@@ -710,6 +720,121 @@ impl HostInstanceTable {
             station_id: station_id.to_owned(),
             driver_instance_id: driver_instance_id.to_owned(),
         })
+    }
+
+    /// Build and seal the exact Station manifest set from Host-owned,
+    /// successfully provisioned records. Missing/unprovisioned/quarantined
+    /// instances fail closed; callers cannot silently omit a registered Worker.
+    pub fn sealed_station_manifest_set(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> Result<crate::station_manifest_set::VerifiedStationManifestSet, &'static str> {
+        let records: Vec<_> = self
+            .current
+            .iter()
+            .filter(|(key, _)| {
+                key.installation_id == installation_id
+                    && key.project_id == project_id
+                    && key.station_id == station_id
+            })
+            .collect();
+        if records.is_empty() {
+            return Err("station_manifest_set_empty");
+        }
+
+        let mut generation = None;
+        let mut set = None;
+        for (key, record) in records {
+            if record.state == HostInstanceState::Quarantined || !record.data_plane_provisioned {
+                return Err("station_worker_manifest_not_provisioned");
+            }
+            if record.prepared.driver_instance_id != key.driver_instance_id
+                || record.prepared.spec.expected_scope.installation_id != installation_id
+                || record.prepared.spec.expected_scope.project_id != project_id
+                || record.prepared.spec.expected_scope.station_id != station_id
+                || record.prepared.spec.expected_scope.driver_instance_id != key.driver_instance_id
+            {
+                return Err("station_worker_scope_mismatch");
+            }
+            let manifest = record
+                .provisioned_manifest
+                .as_ref()
+                .ok_or("station_worker_manifest_missing")?;
+            if record.provisioning_manifest_sha256.as_deref()
+                != Some(manifest.manifest_sha256.as_str())
+            {
+                return Err("station_worker_manifest_digest_mismatch");
+            }
+            match generation {
+                Some(expected) if expected != record.prepared.artifact_generation => {
+                    return Err("station_worker_generation_mismatch");
+                }
+                None => generation = Some(record.prepared.artifact_generation),
+                _ => {}
+            }
+
+            let protocol_name = record
+                .prepared
+                .spec
+                .initial_config
+                .as_ref()
+                .and_then(Value::as_object)
+                .and_then(|config| config.get("protocol"))
+                .and_then(Value::as_str)
+                .ok_or("station_worker_protocol_missing")?;
+            let protocol = match protocol_name {
+                "bacnet-ip" => crate::driver_admission::DriverProtocol::BacnetIp,
+                "modbus-tcp" => crate::driver_admission::DriverProtocol::ModbusTcp,
+                "modbus-rtu" => crate::driver_admission::DriverProtocol::ModbusRtu,
+                "mqtt" => crate::driver_admission::DriverProtocol::Mqtt,
+                "opc-ua" => crate::driver_admission::DriverProtocol::OpcUa,
+                "siemens-s7" => crate::driver_admission::DriverProtocol::SiemensS7,
+                "knx-xknx" => crate::driver_admission::DriverProtocol::KnxXknx,
+                other => crate::driver_admission::DriverProtocol::Other(other.to_owned()),
+            };
+            let resolved = crate::host_control::ResolvedPointManifest {
+                identity: Some(crate::host_control::VerifiedStationArtifactIdentity {
+                    installation_id: installation_id.to_owned(),
+                    project_id: project_id.to_owned(),
+                    station_id: station_id.to_owned(),
+                    driver_instance_id: key.driver_instance_id.clone(),
+                    artifact_id: manifest.manifest_id.clone(),
+                    generation: record.prepared.artifact_generation,
+                }),
+                verified_manifest_sha256: Some(manifest.manifest_sha256.clone()),
+                artifact_generation: record.prepared.artifact_generation,
+                protocol,
+                source_id: manifest.source_id.clone(),
+                point_ids: manifest.point_ids.clone(),
+                point_bindings: manifest.point_bindings.clone(),
+                fbd_input_bindings: manifest.fbd_input_bindings.clone(),
+                serial_config: manifest.serial_config.clone(),
+            };
+            if set.is_none() {
+                set = Some(
+                    crate::station_manifest_set::VerifiedStationManifestSet::new(
+                        crate::station_manifest_set::StationDeploymentScope {
+                            installation_id: installation_id.to_owned(),
+                            project_id: project_id.to_owned(),
+                            station_id: station_id.to_owned(),
+                            artifact_generation: record.prepared.artifact_generation,
+                        },
+                    )
+                    .map_err(|_| "station_manifest_set_scope_invalid")?,
+                );
+            }
+            set.as_mut()
+                .expect("set initialized above")
+                .register_verified_manifest(&resolved)
+                .map_err(|_| "station_worker_manifest_set_rejected")?;
+        }
+
+        let mut set = set.ok_or("station_manifest_set_empty")?;
+        set.seal_deployment_identity()
+            .map_err(|_| "station_manifest_set_seal_failed")?;
+        Ok(set)
     }
 
     pub fn mark_active(
@@ -985,6 +1110,76 @@ mod tests {
     }
 
     #[test]
+    fn host_table_refuses_to_seal_when_any_registered_worker_is_unprovisioned() {
+        let mut table = HostInstanceTable::new();
+        let descriptor = descriptor(7, "127.0.0.1");
+        table
+            .insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap())
+            .unwrap();
+        assert!(matches!(
+            table.sealed_station_manifest_set("install-a", "project-a", "station-a"),
+            Err("station_worker_manifest_not_provisioned")
+        ));
+    }
+
+    #[test]
+    fn host_table_builds_sealed_station_manifest_set_from_verified_provisioning() {
+        let mut table = HostInstanceTable::new();
+        let descriptor = descriptor(7, "127.0.0.1");
+        table
+            .insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap())
+            .unwrap();
+        let worker_id = "worker-7";
+        let session_id = "host-instance-table-sealed-set";
+        let point_bindings = serde_json::json!([{
+            "unit_id": 1,
+            "function": 3,
+            "address": 100,
+            "point_id": "ahu.supply_temp"
+        }]);
+        table
+            .attach_manifest_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                ProvisionedManifestState {
+                    manifest_id: "station-artifact-7".into(),
+                    manifest_sha256: "c".repeat(64),
+                    source_id: "source-a".into(),
+                    point_bindings: point_bindings.clone(),
+                    point_ids: vec!["ahu.supply_temp".into()],
+                    fbd_input_bindings: Vec::new(),
+                    serial_config: None,
+                },
+            )
+            .unwrap();
+        table
+            .attach_data_plane_provisioning_for_manifest(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                &"c".repeat(64),
+                test_data_plane_descriptor(worker_id, 7, 1, session_id),
+                point_bindings,
+            )
+            .unwrap();
+
+        let set = table
+            .sealed_station_manifest_set("install-a", "project-a", "station-a")
+            .unwrap();
+        let identity = set.deployment_identity().unwrap();
+        assert_eq!(identity.generation(), 7);
+        assert_eq!(identity.manifest_count(), 1);
+        assert_eq!(identity.point_count(), 1);
+        assert_eq!(
+            set.point_source("ahu.supply_temp").unwrap().source_id,
+            "source-a"
+        );
+    }
+
+    #[test]
     fn exact_replay_is_idempotent_but_changed_same_generation_conflicts() {
         let mut table = HostInstanceTable::new();
         let first = descriptor(7, "127.0.0.1");
@@ -1061,8 +1256,11 @@ mod tests {
                 ProvisionedManifestState {
                     manifest_id: "station-artifact-7".into(),
                     manifest_sha256: "c".repeat(64),
+                    source_id: "source-a".into(),
                     point_bindings: point_bindings.clone(),
                     point_ids: vec!["ahu.supply_temp".into()],
+                    fbd_input_bindings: Vec::new(),
+                    serial_config: None,
                 },
             )
             .unwrap();
@@ -1302,8 +1500,11 @@ mod tests {
                     ProvisionedManifestState {
                         manifest_id: "station-artifact-12".into(),
                         manifest_sha256: "d".repeat(64),
+                        source_id: "source-a".into(),
                         point_bindings: point_bindings.clone(),
                         point_ids: vec!["ahu.supply_temp".into()],
+                        fbd_input_bindings: Vec::new(),
+                        serial_config: None,
                     },
                 )
                 .unwrap();

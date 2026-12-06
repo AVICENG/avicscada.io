@@ -1,0 +1,15 @@
+[package]
+name = "avic-engineering-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "AVIC canonical engineering model and FBD type system"
+
+[lib]
+name = "avic_engineering_core"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+fs2 = "0.4"

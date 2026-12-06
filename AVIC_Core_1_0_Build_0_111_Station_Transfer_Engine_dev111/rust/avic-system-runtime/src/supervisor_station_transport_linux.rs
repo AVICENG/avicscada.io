@@ -1,0 +1,264 @@
+//! Linux Supervisor -> Station Runtime authenticated UDS transport.
+//!
+//! The connector verifies kernel SO_PEERCRED before returning a stream and
+//! applies one absolute deadline to the complete handshake I/O lifetime.
+
+use crate::control_sync::ProcessIdentity;
+use crate::session_auth::SessionContext;
+use crate::supervisor_session_authority::{StationControlIo, StationRuntimeTransportConnector};
+use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug)]
+pub struct LinuxStationRuntimeTransportConfig {
+    pub socket_path: PathBuf,
+    pub expected_runtime_pid: u32,
+    pub expected_runtime_uid: u32,
+    pub expected_runtime_gid: u32,
+    pub absolute_deadline: Duration,
+}
+
+impl LinuxStationRuntimeTransportConfig {
+    fn validate(&self) -> io::Result<()> {
+        if !self.socket_path.is_absolute()
+            || self.expected_runtime_pid == 0
+            || self.absolute_deadline.is_zero()
+            || self.absolute_deadline > Duration::from_secs(30)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Supervisor Station UDS transport configuration",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub struct LinuxStationRuntimeTransportConnector {
+    config: LinuxStationRuntimeTransportConfig,
+}
+
+impl LinuxStationRuntimeTransportConnector {
+    pub fn new(config: LinuxStationRuntimeTransportConfig) -> io::Result<Self> {
+        config.validate()?;
+        Ok(Self { config })
+    }
+}
+
+impl StationRuntimeTransportConnector for LinuxStationRuntimeTransportConnector {
+    fn connect(
+        &self,
+        context: &SessionContext,
+        worker_process: &ProcessIdentity,
+    ) -> io::Result<Box<dyn StationControlIo>> {
+        context.validate().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Station session context",
+            )
+        })?;
+        worker_process.validate().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid measured Worker process identity",
+            )
+        })?;
+        let deadline = Instant::now() + self.config.absolute_deadline;
+        let stream = UnixStream::connect(&self.config.socket_path)?;
+        let mut peer: libc::ucred = unsafe { std::mem::zeroed() };
+        let mut peer_len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        let result = unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                &mut peer as *mut _ as *mut libc::c_void,
+                &mut peer_len,
+            )
+        };
+        if result != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if peer_len as usize != std::mem::size_of::<libc::ucred>()
+            || peer.pid <= 0
+            || peer.pid as u32 != self.config.expected_runtime_pid
+            || peer.uid != self.config.expected_runtime_uid
+            || peer.gid != self.config.expected_runtime_gid
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Runtime SO_PEERCRED identity mismatch",
+            ));
+        }
+        stream.set_nonblocking(true)?;
+        Ok(Box::new(DeadlineUnixStream { stream, deadline }))
+    }
+}
+
+struct DeadlineUnixStream {
+    stream: UnixStream,
+    deadline: Instant,
+}
+
+impl DeadlineUnixStream {
+    fn wait_ready(&self, events: i16) -> io::Result<()> {
+        loop {
+            let remaining = self.deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Supervisor Station UDS absolute deadline exceeded",
+                ));
+            }
+            let millis = remaining
+                .as_millis()
+                .saturating_add(1)
+                .min(i32::MAX as u128) as i32;
+            let mut descriptor = libc::pollfd {
+                fd: self.stream.as_raw_fd(),
+                events,
+                revents: 0,
+            };
+            let result = unsafe { libc::poll(&mut descriptor, 1, millis) };
+            if result > 0 {
+                if descriptor.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "Station Runtime UDS peer disconnected",
+                    ));
+                }
+                if descriptor.revents & (events | libc::POLLHUP) != 0 {
+                    return Ok(());
+                }
+            } else if result == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Supervisor Station UDS absolute deadline exceeded",
+                ));
+            } else {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+        }
+    }
+}
+
+impl Read for DeadlineUnixStream {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        loop {
+            self.wait_ready(libc::POLLIN)?;
+            match self.stream.read(buffer) {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+                result => return result,
+            }
+        }
+    }
+}
+
+impl Write for DeadlineUnixStream {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        loop {
+            self.wait_ready(libc::POLLOUT)?;
+            match self.stream.write(buffer) {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+                result => return result,
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+    use std::thread;
+
+    #[test]
+    fn connector_accepts_only_the_expected_kernel_peer_identity() {
+        let path = std::env::temp_dir().join(format!(
+            "avic-supervisor-station-transport-{}.sock",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let server = thread::spawn(move || {
+            let (_stream, _) = listener.accept().unwrap();
+        });
+        let config = LinuxStationRuntimeTransportConfig {
+            socket_path: path.clone(),
+            expected_runtime_pid: std::process::id(),
+            expected_runtime_uid: unsafe { libc::geteuid() },
+            expected_runtime_gid: unsafe { libc::getegid() },
+            absolute_deadline: Duration::from_secs(2),
+        };
+        let connector = LinuxStationRuntimeTransportConnector::new(config).unwrap();
+        let context = SessionContext {
+            station_id: "station-1".into(),
+            worker_id: "123e4567-e89b-12d3-a456-426614174000".into(),
+            driver_instance_id: "driver-1".into(),
+            artifact_id: "artifact-1".into(),
+            generation: 1,
+            epoch: 1,
+            session_id: "session-1".into(),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        let process = ProcessIdentity {
+            pid: std::process::id(),
+            start_token: 1,
+            executable_sha256: "a".repeat(64),
+        };
+        assert!(connector.connect(&context, &process).is_ok());
+        server.join().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn connector_rejects_wrong_runtime_pid() {
+        let path = std::env::temp_dir().join(format!(
+            "avic-supervisor-station-transport-deny-{}.sock",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let server = thread::spawn(move || {
+            let (_stream, _) = listener.accept().unwrap();
+        });
+        let config = LinuxStationRuntimeTransportConfig {
+            socket_path: path.clone(),
+            expected_runtime_pid: std::process::id().saturating_add(1),
+            expected_runtime_uid: unsafe { libc::geteuid() },
+            expected_runtime_gid: unsafe { libc::getegid() },
+            absolute_deadline: Duration::from_secs(2),
+        };
+        let connector = LinuxStationRuntimeTransportConnector::new(config).unwrap();
+        let context = SessionContext {
+            station_id: "station-1".into(),
+            worker_id: "123e4567-e89b-12d3-a456-426614174000".into(),
+            driver_instance_id: "driver-1".into(),
+            artifact_id: "artifact-1".into(),
+            generation: 1,
+            epoch: 1,
+            session_id: "session-1".into(),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        let process = ProcessIdentity {
+            pid: std::process::id(),
+            start_token: 1,
+            executable_sha256: "a".repeat(64),
+        };
+        assert!(connector.connect(&context, &process).is_err());
+        server.join().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+}

@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aviceng.com/schemas/station-artifact-manifest-v1.schema.json",
+  "title": "AVIC Station Artifact Manifest v1",
+  "description": "Signed immutable point bindings and, for Modbus RTU, the physical serial transport configuration. The detached signature covers the exact manifest bytes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifest_version",
+    "installation_id",
+    "project_id",
+    "station_id",
+    "driver_instance_id",
+    "profile_id",
+    "protocol",
+    "artifact_generation",
+    "source_id",
+    "point_bindings"
+  ],
+  "properties": {
+    "manifest_version": { "const": 1 },
+    "installation_id": { "$ref": "#/$defs/identifier" },
+    "project_id": { "$ref": "#/$defs/identifier" },
+    "station_id": { "$ref": "#/$defs/identifier" },
+    "driver_instance_id": { "$ref": "#/$defs/identifier" },
+    "profile_id": { "$ref": "#/$defs/identifier" },
+    "protocol": { "enum": ["modbus-tcp", "modbus-rtu", "bacnet-ip"] },
+    "artifact_generation": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "source_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\u0000-\\u001F\\u007F]+$" },
+    "point_bindings": { "type": "array", "minItems": 1, "maxItems": 4096 },
+    "fbd_input_bindings": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": { "$ref": "#/$defs/fbd_input_binding" }
+    },
+    "serial_config": { "$ref": "#/$defs/serial_config" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "protocol": { "const": "modbus-rtu" } }, "required": ["protocol"] },
+      "then": {
+        "required": ["serial_config"],
+        "properties": {
+          "point_bindings": { "items": { "$ref": "#/$defs/modbus_rtu_binding" } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "protocol": { "const": "modbus-tcp" } }, "required": ["protocol"] },
+      "then": {
+        "not": { "required": ["serial_config"] },
+        "properties": {
+          "point_bindings": { "items": { "$ref": "#/$defs/modbus_tcp_binding" } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "protocol": { "const": "bacnet-ip" } }, "required": ["protocol"] },
+      "then": {
+        "not": { "required": ["serial_config"] },
+        "properties": {
+          "point_bindings": { "items": { "$ref": "#/$defs/bacnet_binding" } }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._-]+$"
+    },
+    "point_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\u0000-\\u001F\\u007F]+$"
+    },
+    "fbd_input_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["point_id", "block_id"],
+      "properties": {
+        "point_id": { "$ref": "#/$defs/point_id" },
+        "block_id": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "modbus_tcp_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit_id", "function", "address", "point_id"],
+      "properties": {
+        "unit_id": { "type": "integer", "minimum": 0, "maximum": 247 },
+        "function": { "type": "integer", "enum": [1, 2, 3, 4] },
+        "address": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "point_id": { "$ref": "#/$defs/point_id" }
+      }
+    },
+    "modbus_rtu_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit_id", "function", "address", "point_id"],
+      "properties": {
+        "unit_id": { "type": "integer", "minimum": 1, "maximum": 247 },
+        "function": { "type": "integer", "enum": [1, 2, 3, 4] },
+        "address": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "point_id": { "$ref": "#/$defs/point_id" }
+      }
+    },
+    "bacnet_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["object_type", "object_instance", "property_id", "point_id"],
+      "properties": {
+        "object_type": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "object_instance": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "property_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "array_index": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "point_id": { "$ref": "#/$defs/point_id" }
+      }
+    },
+    "serial_config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["endpoint", "baud_rate", "parity", "data_bits", "stop_bits", "rts_mode", "timeout"],
+      "properties": {
+        "endpoint": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^[^\\u0000-\\u001F\\u007F]+$" },
+        "baud_rate": { "type": "integer", "enum": [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200] },
+        "parity": { "type": "string", "enum": ["N", "E", "O"] },
+        "data_bits": { "type": "integer", "minimum": 5, "maximum": 8 },
+        "stop_bits": { "type": "integer", "enum": [1, 2] },
+        "rts_mode": { "type": "string", "enum": ["none", "up", "down"] },
+        "timeout": { "type": "number", "minimum": 0.1, "maximum": 10.0 }
+      }
+    }
+  }
+}

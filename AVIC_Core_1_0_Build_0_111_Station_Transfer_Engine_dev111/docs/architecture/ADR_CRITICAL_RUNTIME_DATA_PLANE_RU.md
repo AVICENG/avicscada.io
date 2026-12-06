@@ -6,6 +6,19 @@
 
 Этот документ фиксирует утверждённую 30 ноября архитектуру. Он имеет приоритет над более ранними DEV-описаниями, диаграммами и реализациями, если они противоречат ему. Старые документы сохраняются как исторические свидетельства, но противоречащие целевые решения считаются superseded/legacy и не могут использоваться как основание для нового production пути.
 
+## Архитектурное уточнение DEV589 — Rust Engineering Core / FBD
+
+Для устранения неоднозначности между первоначальной редакцией этого ADR и более поздним утверждённым Variant B действует следующее уточнение:
+
+- Пункты раздела 2.1, где Python AVIC Core назван владельцем канонической FBD-модели, FBD-компилятора или сборки исполняемых Station Artifacts, считаются **superseded**.
+- Целевым владельцем канонической инженерной модели, FBD type system, validator, compiler/IR и artifact builder является **Rust Engineering Core**.
+- Rust Station Runtime остаётся единственным владельцем FBD Scheduler и production execution.
+- HTML5/JavaScript Workbench является редактором и клиентом versioned Rust Engineering APIs.
+- Python может временно обслуживать migration/compatibility и существующие инженерные интерфейсы до переноса consumer paths, но не является целевым FBD compiler или executor. Python execution не допускается в production.
+- Разделы этого ADR о владении Point/Signal Runtime, WAL, Data Plane, Command Engine, Worker lifecycle и C-only protocol Workers остаются нормативными и не меняются этим уточнением.
+
+Нормативная детализация FBD находится в `ADR_RUST_FBD_ENGINE_RU.md`; целевая Variant B архитектура — в `ADR_RUST_ENGINEERING_CORE_AND_RUNTIME_RU.md`. При расхождении старых формулировок раздела 2.1 с этими решениями применяется настоящее уточнение.
+
 ## 1. Неподвижные принципы
 
 1. **Единый владелец каждого ресурса и состояния.** Никакого второго process owner, Point/Signal owner, command owner или telemetry journal owner.

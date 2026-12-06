@@ -556,6 +556,38 @@ impl WorkerNamedPipeDataPlaneEndpointAdapter {
 }
 
 impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
+    fn prepare_endpoint_config(
+        &self,
+        worker_id: &str,
+        source_id: &str,
+        process_identity: &crate::control_sync::ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        let worker_sid = crate::process_host::process_user_sid(process_identity)
+            .map_err(|_| "named_pipe_worker_token_sid_unavailable")?;
+        let host_sid =
+            current_process_sid().map_err(|_| "named_pipe_host_token_sid_unavailable")?;
+        let config = WorkerNamedPipeRegistrationConfig {
+            source_id: source_id.to_owned(),
+            pipe_name: format!(r"\\.\pipe\avic-worker-{worker_id}"),
+            host_sid,
+            worker_sid,
+            io_timeout: Duration::from_secs(5),
+        };
+        self.manager
+            .lock()
+            .map_err(|_| "named_pipe_endpoint_manager_poisoned")?
+            .register_endpoint_config(worker_id, config)
+            .map_err(|_| "named_pipe_endpoint_config_registration_failed")
+    }
+
+    fn release_endpoint_config(&self, worker_id: &str) -> Result<(), &'static str> {
+        self.manager
+            .lock()
+            .map_err(|_| "named_pipe_endpoint_manager_poisoned")?
+            .unregister_endpoint_config(worker_id)
+            .map_err(|_| "named_pipe_endpoint_config_release_failed")
+    }
+
     fn create_and_arm_endpoint(
         &self,
         prepared: &PreparedWorkerInstance,
@@ -643,6 +675,7 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
     }
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn is_valid_worker_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() < crate::worker_contract::WORKER_ID_CAPACITY
@@ -697,7 +730,8 @@ impl WorkerNamedPipeEndpointManager {
             ));
         }
         self.arm_states
-            .insert(worker_id.to_owned(), EndpointArmState::disarmed());
+            .entry(worker_id.to_owned())
+            .or_insert_with(EndpointArmState::disarmed);
         self.registrations.insert(
             worker_id.to_owned(),
             WorkerNamedPipeRegistration {
@@ -708,6 +742,25 @@ impl WorkerNamedPipeEndpointManager {
                 io_timeout,
             },
         );
+        Ok(())
+    }
+
+    /// Release only the immutable OS endpoint configuration. Preserve arm-state
+    /// fencing so a later registration cannot reset the last accepted epoch.
+    pub(crate) fn unregister_endpoint_config(&mut self, worker_id: &str) -> io::Result<()> {
+        if !is_valid_worker_id(worker_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Worker ID",
+            ));
+        }
+        if self.endpoints.contains_key(worker_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "Worker Named Pipe endpoint is still active",
+            ));
+        }
+        self.registrations.remove(worker_id);
         Ok(())
     }
 
@@ -1733,7 +1786,7 @@ fn impersonated_client_sid(pipe: HANDLE) -> io::Result<String> {
     result
 }
 
-fn token_user_sid_string(token: HANDLE) -> io::Result<String> {
+pub(crate) fn token_user_sid_string(token: HANDLE) -> io::Result<String> {
     let mut required = 0u32;
     unsafe { GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut required) };
     if required == 0 || required > 64 * 1024 {
@@ -1800,6 +1853,29 @@ mod tests {
             total_bytes: 8192,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn endpoint_config_release_is_idempotent_and_preserves_fencing_state() {
+        let sid = current_process_sid().unwrap();
+        let mut manager = WorkerNamedPipeEndpointManager::new();
+        manager
+            .register_endpoint_config(
+                "worker-a",
+                WorkerNamedPipeRegistrationConfig {
+                    source_id: "trusted:test-source".into(),
+                    pipe_name: r"\\.\pipe\avic-worker-worker-a".into(),
+                    host_sid: sid.clone(),
+                    worker_sid: sid,
+                    io_timeout: Duration::from_secs(2),
+                },
+            )
+            .unwrap();
+        assert!(manager.arm_states.contains_key("worker-a"));
+        manager.unregister_endpoint_config("worker-a").unwrap();
+        assert!(!manager.registrations.contains_key("worker-a"));
+        assert!(manager.arm_states.contains_key("worker-a"));
+        manager.unregister_endpoint_config("worker-a").unwrap();
     }
 
     #[test]
@@ -1898,7 +1974,8 @@ mod tests {
         let helper = std::env::var("AVIC_WORKER_NAMED_PIPE_E2E_CLIENT")
             .expect("Windows CI must build the C Named Pipe E2E helper");
         let sid = current_process_sid().unwrap();
-        let pipe_name = format!(r"\\.\pipe\avic-worker-pid-fence-{}", std::process::id());
+        let worker_id = format!("bacnet-pid-fence-{}", std::process::id());
+        let pipe_name = format!(r"\\.\pipe\avic-worker-{worker_id}");
         let mut child = Command::new(helper)
             .arg(&pipe_name)
             .arg(std::process::id().to_string())
@@ -1918,7 +1995,7 @@ mod tests {
         let mut manager = WorkerNamedPipeEndpointManager::new();
         let mut hub = test_hub();
         let approval = DriverAdmissionGate::evaluate(
-            "bacnet-a",
+            worker_id.clone(),
             DriverProtocol::BacnetIp,
             test_complete_evidence(),
         )
@@ -1940,7 +2017,7 @@ mod tests {
 
         manager
             .reconcile(&WorkerRuntimeBinding {
-                worker_id: "bacnet-a".into(),
+                worker_id: worker_id.clone(),
                 pid: Some(child_pid.saturating_add(1)),
                 generation: 1,
                 lifecycle_state: WorkerLifecycleState::Ready,
@@ -1951,7 +2028,7 @@ mod tests {
         drop(child.stdin.take());
         let result = manager
             .endpoints
-            .get("bacnet-a")
+            .get(&worker_id)
             .expect("test endpoint is bound")
             .endpoint
             .receive_and_enqueue(&mut hub, 100, 101);
@@ -1964,7 +2041,7 @@ mod tests {
         let _ = child.wait().unwrap();
         assert_ne!(output.trim(), "0 0", "foreign PID must never receive ACK");
         assert_eq!(hub.stats().queued_items, 0);
-        manager.deactivate("bacnet-a");
+        manager.deactivate(&worker_id);
     }
 
     #[test]
@@ -1998,8 +2075,8 @@ mod tests {
         use crate::driver_admission::{
             test_complete_evidence, DriverAdmissionGate, DriverProtocol,
         };
-        use crate::station_runtime::{PointQuality, StationRuntime};
-        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits, WorkerPublishOutcome};
+        use crate::station_runtime::StationRuntime;
+        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
         use std::io::{BufRead, BufReader, Read, Write};
         use std::process::{Command, Stdio};
 

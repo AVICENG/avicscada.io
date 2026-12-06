@@ -69,6 +69,105 @@ pub trait StationControlCredentialProvider: Send + Sync {
     ) -> io::Result<StationControlCredential>;
 }
 
+/// SecretStore record returned only by a trusted platform backend. The backend
+/// is responsible for protected persistence (Linux service-owned no-follow
+/// files or Windows service-SID/DPAPI storage); this wrapper enforces exact
+/// key and complete session-scope binding before the secret reaches handshake.
+pub struct StoredStationControlCredential {
+    key_id: String,
+    expected_context: SessionContext,
+    capability_digest: [u8; 32],
+    secret: Vec<u8>,
+}
+
+impl StoredStationControlCredential {
+    pub fn expected_context(&self) -> &SessionContext {
+        &self.expected_context
+    }
+
+    pub fn new(
+        key_id: String,
+        expected_context: SessionContext,
+        capability_digest: [u8; 32],
+        secret: Vec<u8>,
+    ) -> Self {
+        Self {
+            key_id,
+            expected_context,
+            capability_digest,
+            secret,
+        }
+    }
+}
+
+impl Drop for StoredStationControlCredential {
+    fn drop(&mut self) {
+        self.secret.zeroize();
+        self.capability_digest.zeroize();
+    }
+}
+
+/// Platform SecretStore boundary. Implementations must not accept a path,
+/// secret, capability or session scope from the IPC peer; key_id is only a
+/// lookup selector and the returned immutable record supplies the authorized
+/// scope. OS-backed implementations must validate owner/ACL and no-follow
+/// semantics before returning any bytes.
+pub trait StationControlSecretStore: Send + Sync {
+    fn load(&self, key_id: &str) -> io::Result<StoredStationControlCredential>;
+}
+
+/// Policy-enforcing credential provider shared by the UDS and Named Pipe
+/// servers. It refuses caller-selected scope expansion and returns secret
+/// bytes only after exact key ID + complete SessionContext + capability checks.
+pub struct PinnedStationControlCredentialProvider {
+    store: Arc<dyn StationControlSecretStore>,
+}
+
+impl PinnedStationControlCredentialProvider {
+    pub fn new(store: Arc<dyn StationControlSecretStore>) -> Self {
+        Self { store }
+    }
+}
+
+impl StationControlCredentialProvider for PinnedStationControlCredentialProvider {
+    fn resolve(
+        &self,
+        key_id: &str,
+        requested: &SessionContext,
+    ) -> io::Result<StationControlCredential> {
+        if key_id.trim().is_empty()
+            || key_id.len() > 128
+            || key_id.bytes().any(|byte| byte.is_ascii_control())
+            || requested.validate().is_err()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "invalid Station Control credential selector or scope",
+            ));
+        }
+
+        let mut stored = self.store.load(key_id)?;
+        if stored.key_id != key_id
+            || stored.expected_context != *requested
+            || stored.capability_digest.iter().all(|byte| *byte == 0)
+            || stored.secret.len() < 32
+            || stored.secret.len() > 4096
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Control credential scope or material rejected",
+            ));
+        }
+
+        let secret = std::mem::take(&mut stored.secret);
+        Ok(StationControlCredential::new(
+            stored.expected_context.clone(),
+            stored.capability_digest,
+            secret,
+        ))
+    }
+}
+
 /// Run the Supervisor side of the mutual Station Runtime handshake.
 ///
 /// The stream must already be connected to an OS-peer-authenticated Runtime
@@ -238,12 +337,9 @@ pub fn serve_authenticated_control_stream_until<S: Read + Write>(
     })?;
 
     let (confirm, session_key) = {
-        let mut guard = replay_guard.lock().map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::Other,
-                "Station Runtime replay guard is poisoned",
-            )
-        })?;
+        let mut guard = replay_guard
+            .lock()
+            .map_err(|_| io::Error::other("Station Runtime replay guard is poisoned"))?;
         runtime_handshake
             .accept_finish(finish, &mut guard)
             .map_err(|_| {
@@ -405,8 +501,8 @@ mod supervisor_client_tests {
                 .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing Finish"))?;
             let finish = HandshakeFinish::decode(&finish_frame)
                 .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Finish"))?;
-            let mut replay = SessionReplayGuard::new(16)
-                .map_err(|_| io::Error::new(io::ErrorKind::Other, "replay guard"))?;
+            let mut replay =
+                SessionReplayGuard::new(16).map_err(|_| io::Error::other("replay guard"))?;
             let (confirm, _runtime_key) = runtime
                 .accept_finish(finish, &mut replay)
                 .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Finish rejected"))?;
@@ -496,5 +592,98 @@ mod supervisor_client_tests {
         assert!(result.is_err());
         supervisor_stream.shutdown(Shutdown::Both).unwrap();
         assert!(runtime_thread.join().unwrap().is_err());
+    }
+}
+
+#[cfg(test)]
+mod pinned_credential_provider_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    struct MemorySecretStore {
+        record: Mutex<Option<StoredStationControlCredential>>,
+    }
+
+    impl StationControlSecretStore for MemorySecretStore {
+        fn load(&self, key_id: &str) -> io::Result<StoredStationControlCredential> {
+            let mut record = self
+                .record
+                .lock()
+                .map_err(|_| io::Error::other("test secret store poisoned"))?;
+            let stored = record.take().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "test credential unavailable")
+            })?;
+            if stored.key_id != key_id {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "test credential key not found",
+                ));
+            }
+            Ok(stored)
+        }
+    }
+
+    fn context() -> SessionContext {
+        SessionContext {
+            station_id: "station-credential-test".into(),
+            worker_id: "worker-credential-test".into(),
+            driver_instance_id: "driver-credential-test".into(),
+            artifact_id: "artifact-credential-test".into(),
+            generation: 7,
+            epoch: 11,
+            session_id: "session-credential-test".into(),
+            control_revision: 13,
+            protocol_version: 1,
+        }
+    }
+
+    fn provider_for(expected_context: SessionContext) -> PinnedStationControlCredentialProvider {
+        let record = StoredStationControlCredential::new(
+            "station-control-key".into(),
+            expected_context,
+            [0xA5; 32],
+            vec![0x5A; 32],
+        );
+        PinnedStationControlCredentialProvider::new(Arc::new(MemorySecretStore {
+            record: Mutex::new(Some(record)),
+        }))
+    }
+
+    #[test]
+    fn provider_returns_only_exact_key_and_full_session_scope() {
+        let requested = context();
+        let provider = provider_for(requested.clone());
+        let credential = provider.resolve("station-control-key", &requested).unwrap();
+        assert_eq!(credential.expected_context, requested);
+        assert_eq!(credential.capability_digest, [0xA5; 32]);
+        assert_eq!(credential.secret.len(), 32);
+    }
+
+    #[test]
+    fn provider_rejects_context_expansion_before_secret_is_released() {
+        let provider = provider_for(context());
+        let mut requested = context();
+        requested.generation += 1;
+        assert_eq!(
+            provider
+                .resolve("station-control-key", &requested)
+                .err()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn provider_rejects_unknown_key_id() {
+        let provider = provider_for(context());
+        assert_eq!(
+            provider
+                .resolve("attacker-selected-key", &context())
+                .err()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
     }
 }
