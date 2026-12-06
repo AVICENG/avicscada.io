@@ -823,7 +823,9 @@ mod tests {
 
     #[test]
     fn project_identity_has_an_independent_generation_high_water() {
-        let path = temp_path("project-scope");
+        // Keep this fixture isolated from project_id_is_part_of_durable_generation_and_replay_scope;
+        // Rust tests run in parallel and both tests open the ledger exclusively.
+        let path = temp_path("project-identity-high-water");
         let mut ledger = HostGenerationLedger::open(&path).unwrap();
         let project_a = key();
         let mut project_b = key();
