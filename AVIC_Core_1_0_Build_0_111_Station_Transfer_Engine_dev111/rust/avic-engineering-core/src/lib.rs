@@ -12,6 +12,7 @@ pub mod durable_project_store;
 pub mod interface_contracts;
 pub mod project_model;
 pub mod project_store;
+pub mod tree_api;
 
 pub const FBD_TYPE_SCHEMA_VERSION: u16 = 1;
 pub const MAX_TYPE_ID_BYTES: usize = 128;
