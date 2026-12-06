@@ -67,6 +67,18 @@ impl PermissionId {
     pub fn version(&self) -> u16 {
         self.version
     }
+
+    pub(crate) fn namespace(&self) -> &str {
+        &self.namespace
+    }
+
+    pub(crate) fn resource(&self) -> &str {
+        &self.resource
+    }
+
+    pub(crate) fn action(&self) -> &str {
+        &self.action
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
