@@ -6,10 +6,11 @@
 //! token issuance, token hashing and session-lifetime validation only.
 //!
 //! Durable user/session repositories, login throttling/lockout, scoped RBAC
-//! persistence and atomic hash-chained RBAC audit are implemented as separate
-//! Rust services. MFA, SecretStore encryption, bootstrap challenge consumption,
-//! trusted HTTP middleware and API hosting remain separate slices. Do not expose
-//! an API router until those services are composed fail-closed.
+//! persistence, atomic hash-chained RBAC audit and one-time first-admin
+//! bootstrap are implemented as Rust services. MFA, SecretStore encryption,
+//! the OS-privileged setup CLI, trusted HTTP middleware and API hosting remain
+//! separate slices. Do not expose an API router until those services are
+//! composed fail-closed.
 
 use argon2::{
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
