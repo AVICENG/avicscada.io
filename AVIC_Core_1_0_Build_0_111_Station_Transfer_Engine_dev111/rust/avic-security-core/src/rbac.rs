@@ -1,0 +1,1 @@
+//! Scoped RBAC domain model.
