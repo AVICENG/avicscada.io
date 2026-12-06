@@ -1,0 +1,212 @@
+//! Store-backed read service for the canonical Engineering Tree.
+//!
+//! The service obtains Project and Station resources through one consistent
+//! DurableProjectStore snapshot, then delegates projection to the pure tree API.
+//! It is transport-neutral: HTTP callers must enforce user authentication,
+//! RBAC and request policy before invoking this read-only service.
+
+use crate::durable_project_store::{
+    DurableProjectStore, DurableProjectStoreError,
+};
+use crate::project_model::BlockTypeRegistry;
+use crate::tree_api::{
+    breadcrumbs_with_station_resources, children_with_station_resources,
+    search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EngineeringTreeReadError {
+    Store(DurableProjectStoreError),
+    Projection(TreeError),
+}
+
+#[derive(Clone, Debug)]
+pub struct EngineeringTreeReadService {
+    store: DurableProjectStore,
+    registry: BlockTypeRegistry,
+}
+
+impl EngineeringTreeReadService {
+    pub fn new(store: DurableProjectStore, registry: BlockTypeRegistry) -> Self {
+        Self { store, registry }
+    }
+
+    /// Return a bounded page of direct children from one persisted snapshot.
+    pub fn children(
+        &self,
+        project_id: &str,
+        query: &TreeQuery,
+    ) -> Result<TreePage, EngineeringTreeReadError> {
+        let snapshot = self
+            .store
+            .load_project_station_snapshot(project_id, &self.registry)
+            .map_err(EngineeringTreeReadError::Store)?;
+        children_with_station_resources(
+            &snapshot.project,
+            &snapshot.station_documents,
+            query,
+        )
+        .map_err(EngineeringTreeReadError::Projection)
+    }
+
+    /// Search canonical Project and Station configuration from one snapshot.
+    pub fn search(
+        &self,
+        project_id: &str,
+        text: &str,
+        limit: usize,
+    ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
+        let snapshot = self
+            .store
+            .load_project_station_snapshot(project_id, &self.registry)
+            .map_err(EngineeringTreeReadError::Store)?;
+        search_with_station_resources(
+            &snapshot.project,
+            &snapshot.station_documents,
+            text,
+            limit,
+        )
+        .map_err(EngineeringTreeReadError::Projection)
+    }
+
+    /// Return root-first breadcrumbs from one persisted snapshot.
+    pub fn breadcrumbs(
+        &self,
+        project_id: &str,
+        node_id: &str,
+    ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
+        let snapshot = self
+            .store
+            .load_project_station_snapshot(project_id, &self.registry)
+            .map_err(EngineeringTreeReadError::Store)?;
+        breadcrumbs_with_station_resources(
+            &snapshot.project,
+            &snapshot.station_documents,
+            node_id,
+        )
+        .map_err(EngineeringTreeReadError::Projection)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        durable_project_store::DurableProjectStore,
+        project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
+        station_model::{
+            Station, StationDomainDocument, STATION_MODEL_SCHEMA_VERSION,
+        },
+        tree_api::{TreeNodeKind, DEFAULT_PAGE_SIZE},
+        standard_logic_block_registry, FbdGraph,
+    };
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn fixture() -> (BlockTypeRegistry, SystemProject, PathBuf) {
+        let registry = standard_logic_block_registry().unwrap();
+        let project = SystemProject {
+            id: "site-a".into(),
+            name: "Site A".into(),
+            revision: 1,
+            applications: vec![Application {
+                id: "scada-app".into(),
+                name: "SCADA".into(),
+                kind: ApplicationKind::Scada,
+                target: ExecutionTarget::ScadaHost {
+                    host_id: "host-a".into(),
+                },
+                revision: 1,
+                graph: FbdGraph::default(),
+                pages: vec![],
+            }],
+        };
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "avic-tree-read-service-{}-{unique}",
+            std::process::id()
+        ));
+        (registry, project, root)
+    }
+
+    fn station_fixture() -> StationDomainDocument {
+        StationDomainDocument {
+            schema_version: STATION_MODEL_SCHEMA_VERSION,
+            project_id: "site-a".into(),
+            application_id: "scada-app".into(),
+            application_revision: 1,
+            revision: 1,
+            driver_catalog: vec![],
+            stations: vec![Station {
+                id: "station-a".into(),
+                name: "Main Station".into(),
+                revision: 1,
+                networks: vec![],
+                points: vec![],
+            }],
+            discovery_inbox: vec![],
+        }
+    }
+
+    #[test]
+    fn read_service_projects_persisted_station_and_supports_search_and_breadcrumbs() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project, "engineer-a", &registry).unwrap();
+        store
+            .create_station_domain(station_fixture(), "engineer-a", &registry)
+            .unwrap();
+        let service = EngineeringTreeReadService::new(store, registry);
+
+        let page = service
+            .children(
+                "site-a",
+                &TreeQuery {
+                    parent_id: "application/scada-app".into(),
+                    offset: 0,
+                    limit: DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert!(page.nodes.iter().any(|node| node.kind == TreeNodeKind::Station));
+
+        let matches = service.search("site-a", "Main Station", 20).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].kind, TreeNodeKind::Station);
+
+        let breadcrumbs = service
+            .breadcrumbs("site-a", "application/scada-app/station/station-a")
+            .unwrap();
+        assert_eq!(
+            breadcrumbs.last().unwrap().node_id,
+            "application/scada-app/station/station-a"
+        );
+        drop(service);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn read_service_never_synthesizes_missing_station_resources() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project, "engineer-a", &registry).unwrap();
+        let service = EngineeringTreeReadService::new(store, registry);
+
+        let page = service
+            .children(
+                "site-a",
+                &TreeQuery {
+                    parent_id: "application/scada-app".into(),
+                    offset: 0,
+                    limit: DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert!(!page.nodes.iter().any(|node| node.kind == TreeNodeKind::Station));
+        drop(service);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
