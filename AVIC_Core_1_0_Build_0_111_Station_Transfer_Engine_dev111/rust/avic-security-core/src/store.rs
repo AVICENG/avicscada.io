@@ -234,6 +234,7 @@ pub enum BootstrapAttemptOutcome {
     InvalidChallenge,
     Expired,
     AttemptsExhausted,
+    Closed,
     Success,
 }
 
