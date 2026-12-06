@@ -8,7 +8,7 @@
 
 use crate::{
     hash_session_token, PasswordVerifierString, SessionRecord, SessionValidity,
-    SecurityError, TokenHash,
+    SecurityError,
 };
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -179,7 +179,6 @@ impl UserSessionStore {
             set_private_file(&file)?;
             let mut bytes = Vec::with_capacity(metadata.len() as usize);
             file
-                .map_err(|_| SecurityStoreError::Io)?
                 .read_to_end(&mut bytes)
                 .map_err(|_| SecurityStoreError::Io)?;
             let decoded: SecurityDatabase =
