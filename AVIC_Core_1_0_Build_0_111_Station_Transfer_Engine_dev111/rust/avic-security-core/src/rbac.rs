@@ -237,6 +237,7 @@ pub enum RbacError {
     InvalidRoleDefinition,
     InvalidRoleGrant,
     InvalidObjectId,
+    InvalidPrincipal,
 }
 
 impl fmt::Display for RbacError {
