@@ -8,7 +8,7 @@
 use crate::durable_project_store::{
     DurableProjectStore, DurableProjectStoreError,
 };
-use crate::project_model::BlockTypeRegistry;
+use crate::BlockTypeRegistry;
 use crate::tree_api::{
     breadcrumbs_with_station_resources, children_with_station_resources,
     search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery,
