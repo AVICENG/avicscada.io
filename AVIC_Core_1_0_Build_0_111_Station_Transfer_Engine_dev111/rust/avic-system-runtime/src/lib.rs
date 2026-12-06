@@ -46,9 +46,9 @@ pub mod station_control_secret_store_linux;
 #[cfg(windows)]
 pub mod station_control_secret_store_windows;
 pub mod station_control_service;
-pub mod station_deployment_identity;
 #[cfg(target_os = "linux")]
 pub mod station_control_uds;
+pub mod station_deployment_identity;
 pub mod station_ingress;
 pub mod station_manifest_set;
 pub mod station_runtime;
