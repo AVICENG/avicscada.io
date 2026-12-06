@@ -1448,7 +1448,7 @@ fn sync_directory(_path: &Path) -> Result<(), SecurityStoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{hash_password, issue_session_tokens};
+    use crate::{hash_password, issue_bootstrap_challenge_token, issue_session_tokens};
     use std::{
         sync::{Arc, Barrier},
         thread,
@@ -1852,6 +1852,160 @@ mod tests {
 
         let reopened = UserSessionStore::open(root.path()).unwrap();
         assert_eq!(reopened.rbac_snapshot(), Err(SecurityStoreError::AuditCorrupt));
+    }
+
+    fn first_admin_user() -> UserRecord {
+        UserRecord::new(
+            "admin-01",
+            "admin@avic",
+            hash_password("first admin secure password phrase").unwrap(),
+            100,
+        ).unwrap()
+    }
+
+    #[test]
+    fn bootstrap_creates_user_admin_grant_and_consumes_challenge_atomically() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        let challenge = issue_bootstrap_challenge_token().unwrap();
+        let challenge_secret = challenge.expose().to_owned();
+        store.provision_bootstrap_challenge(&challenge, 100, 400).unwrap();
+
+        store.bootstrap_first_admin(
+            &challenge_secret,
+            first_admin_user(),
+            200,
+        ).unwrap();
+
+        let loaded = store.user_by_id("admin-01").unwrap();
+        assert!(loaded.enabled);
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.roles.len(), 1);
+        assert_eq!(snapshot.grants.len(), 1);
+        assert_eq!(snapshot.grants[0].scope, AuthorizationScope::Installation);
+        assert_eq!(snapshot.grants[0].user_id, "admin-01");
+        assert!(snapshot.roles[0].permissions.contains(&PermissionId::system_admin()));
+        assert_eq!(snapshot.audit.len(), 1);
+        assert_eq!(snapshot.audit[0].action, "bootstrap.first_admin");
+
+        let path = store.database_path();
+        let bytes = fs::read_to_string(path).unwrap();
+        assert!(!bytes.contains(&challenge_secret));
+        assert!(!bytes.contains("first admin secure password phrase"));
+        assert!(bytes.contains("token_digest"));
+
+        assert_eq!(
+            store.bootstrap_first_admin(&challenge_secret, first_admin_user(), 201),
+            Err(SecurityStoreError::BootstrapClosed)
+        );
+    }
+
+    #[test]
+    fn bootstrap_wrong_challenge_attempts_persist_and_close_after_five() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        let challenge = issue_bootstrap_challenge_token().unwrap();
+        store.provision_bootstrap_challenge(&challenge, 100, 400).unwrap();
+
+        for attempt in 0..4 {
+            assert_eq!(
+                store.bootstrap_first_admin("wrong-secret", first_admin_user(), 110 + attempt),
+                Err(SecurityStoreError::InvalidBootstrapChallenge)
+            );
+        }
+        assert_eq!(
+            store.bootstrap_first_admin("wrong-secret", first_admin_user(), 115),
+            Err(SecurityStoreError::BootstrapAttemptsExceeded)
+        );
+        drop(store);
+
+        let reopened = UserSessionStore::open(root.path()).unwrap();
+        let attempts = reopened.with_database(false, |database| Ok(database.bootstrap_attempts.clone())).unwrap();
+        assert_eq!(attempts.len(), 5);
+        assert_eq!(attempts[4].outcome, BootstrapAttemptOutcome::AttemptsExhausted);
+        assert!(reopened.user_by_username("admin@avic").is_err());
+        let state_revision = reopened.with_database(false, |database| Ok(database.bootstrap_revision)).unwrap();
+
+        let replacement = issue_bootstrap_challenge_token().unwrap();
+        reopened.reissue_bootstrap_challenge(&replacement, state_revision, 200, 500).unwrap();
+        let replacement_secret = replacement.expose().to_owned();
+        reopened.bootstrap_first_admin(
+            &replacement_secret,
+            first_admin_user(),
+            210,
+        ).unwrap();
+        assert_eq!(reopened.rbac_snapshot().unwrap().revision, 1);
+    }
+
+    #[test]
+    fn bootstrap_expiry_is_durable_and_requires_local_reissue() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        let challenge = issue_bootstrap_challenge_token().unwrap();
+        let secret = challenge.expose().to_owned();
+        store.provision_bootstrap_challenge(&challenge, 100, 200).unwrap();
+
+        assert_eq!(
+            store.bootstrap_first_admin(&secret, first_admin_user(), 200),
+            Err(SecurityStoreError::BootstrapExpired)
+        );
+        let state_revision = store.with_database(false, |database| Ok(database.bootstrap_revision)).unwrap();
+        let replacement = issue_bootstrap_challenge_token().unwrap();
+        store.reissue_bootstrap_challenge(&replacement, state_revision, 201, 600).unwrap();
+        let replacement_secret = replacement.expose().to_owned();
+        store.bootstrap_first_admin(
+            &replacement_secret,
+            first_admin_user(),
+            202,
+        ).unwrap();
+        assert_eq!(store.rbac_snapshot().unwrap().revision, 1);
+    }
+
+    #[test]
+    fn concurrent_bootstrap_attempts_have_exactly_one_winner() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        let challenge = issue_bootstrap_challenge_token().unwrap();
+        let secret = challenge.expose().to_owned();
+        store.provision_bootstrap_challenge(&challenge, 100, 400).unwrap();
+
+        let first_store = store.clone();
+        let first_secret = secret.clone();
+        let first = thread::spawn(move || {
+            first_store.bootstrap_first_admin(&first_secret, first_admin_user(), 200)
+        });
+        let second_store = store.clone();
+        let second_secret = secret.clone();
+        let second = thread::spawn(move || {
+            second_store.bootstrap_first_admin(&second_secret, UserRecord::new(
+                "admin-02",
+                "second-admin@avic",
+                hash_password("second admin secure password phrase").unwrap(),
+                100,
+            ).unwrap(), 200)
+        });
+        let results = [first.join().unwrap(), second.join().unwrap()];
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(store.rbac_snapshot().unwrap().revision, 1);
+        let database = store.with_database(false, |database| {
+            Ok((database.users.len(), database.grants.len(), database.bootstrap_consumed))
+        }).unwrap();
+        assert_eq!(database, (1, 1, true));
+    }
+
+    #[test]
+    fn normal_user_creation_is_blocked_while_bootstrap_challenge_is_armed() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        let challenge = issue_bootstrap_challenge_token().unwrap();
+        store.provision_bootstrap_challenge(&challenge, 100, 400).unwrap();
+
+        assert_eq!(
+            store.create_user(first_admin_user()),
+            Err(SecurityStoreError::BootstrapClosed)
+        );
+        assert!(store.user_by_username("admin@avic").is_err());
     }
 
     #[test]
