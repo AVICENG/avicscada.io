@@ -188,14 +188,13 @@ fn node(
     node_id: String, parent_id: Option<String>, kind: TreeNodeKind, display_name: String,
     has_children: bool, object_revision: u64, project_revision: u64, config_state: ConfigState,
 ) -> TreeNode {
+    let can_open = matches!(kind, TreeNodeKind::Application | TreeNodeKind::Page | TreeNodeKind::Block);
+    let mut capabilities = vec![TreeCapability::Select, TreeCapability::Inspect];
+    if has_children { capabilities.push(TreeCapability::Expand); }
+    if can_open { capabilities.push(TreeCapability::Open); }
     TreeNode {
         node_id, parent_id, kind, display_name, has_children, object_revision,
-        project_revision, config_state,
-        capabilities: vec![TreeCapability::Select, TreeCapability::Inspect]
-            .into_iter().chain(if has_children { vec![TreeCapability::Expand] } else { vec![] })
-            .chain(if matches!(kind, TreeNodeKind::Application | TreeNodeKind::Page | TreeNodeKind::Block) {
-                vec![TreeCapability::Open]
-            } else { vec![] }).collect(),
+        project_revision, config_state, capabilities,
     }
 }
 
