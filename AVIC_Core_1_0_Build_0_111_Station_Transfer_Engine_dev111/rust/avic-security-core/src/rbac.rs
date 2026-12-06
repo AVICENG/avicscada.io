@@ -54,7 +54,10 @@ impl PermissionId {
     }
 
     pub fn as_stable_key(&self) -> String {
-        format!("{}.{}.{}@v{}", self.namespace, self.resource, self.action, self.version)
+        format!(
+            "{}.{}.{}@v{}",
+            self.namespace, self.resource, self.action, self.version
+        )
     }
 
     fn is_valid(&self) -> bool {
@@ -120,13 +123,15 @@ impl RoleDefinition {
         permissions: BTreeSet<PermissionId>,
     ) -> Result<Self, RbacError> {
         let display_name = display_name.into();
-        if display_name.trim().is_empty()
-            || display_name.len() > MAX_ROLE_NAME
-            || revision == 0
-        {
+        if display_name.trim().is_empty() || display_name.len() > MAX_ROLE_NAME || revision == 0 {
             return Err(RbacError::InvalidRoleDefinition);
         }
-        Ok(Self { role_id, display_name, revision, permissions })
+        Ok(Self {
+            role_id,
+            display_name,
+            revision,
+            permissions,
+        })
     }
 }
 
@@ -270,7 +275,10 @@ pub fn authorize(
             || role.revision == 0
             || role.display_name.trim().is_empty()
             || role.display_name.len() > MAX_ROLE_NAME
-            || role.permissions.iter().any(|permission| !permission.is_valid())
+            || role
+                .permissions
+                .iter()
+                .any(|permission| !permission.is_valid())
         {
             return AuthorizationDecision::Deny(DenyReason::InvalidRequest);
         }
@@ -295,8 +303,8 @@ pub fn authorize(
         if declares_system_admin && grant.scope != AuthorizationScope::Installation {
             return AuthorizationDecision::Deny(DenyReason::InvalidRequest);
         }
-        let admin_wildcard = grant.scope == AuthorizationScope::Installation
-            && declares_system_admin;
+        let admin_wildcard =
+            grant.scope == AuthorizationScope::Installation && declares_system_admin;
         if grant.scope == *scope || admin_wildcard {
             matching_grant = true;
             if role.permissions.contains(permission) || admin_wildcard {
@@ -316,13 +324,17 @@ fn valid_segment(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_ID
         && value.as_bytes()[0].is_ascii_lowercase()
-        && value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 fn validate_object_id(value: &str) -> Result<(), RbacError> {
     if value.is_empty()
         || value.len() > MAX_ID
-        || !value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
     {
         return Err(RbacError::InvalidObjectId);
     }
@@ -345,7 +357,8 @@ mod tests {
             format!("Role {id}"),
             1,
             permissions.iter().cloned().collect(),
-        ).unwrap()
+        )
+        .unwrap()
     }
     fn grant(user: &str, role: &str, scope: AuthorizationScope) -> RoleGrant {
         RoleGrant {
@@ -385,50 +398,137 @@ mod tests {
     fn exact_project_grant_allows_only_that_project() {
         let p = principal("user-01");
         let roles = [role("engineer", &[perm()])];
-        let grants = [grant("user-01", "engineer", AuthorizationScope::project("project-a").unwrap())];
-        assert_eq!(authorize(&p, &perm(), &AuthorizationScope::project("project-a").unwrap(), &roles, &grants), AuthorizationDecision::Allow);
-        assert_eq!(authorize(&p, &perm(), &AuthorizationScope::project("project-b").unwrap(), &roles, &grants), AuthorizationDecision::Deny(DenyReason::NoMatchingGrant));
+        let grants = [grant(
+            "user-01",
+            "engineer",
+            AuthorizationScope::project("project-a").unwrap(),
+        )];
+        assert_eq!(
+            authorize(
+                &p,
+                &perm(),
+                &AuthorizationScope::project("project-a").unwrap(),
+                &roles,
+                &grants
+            ),
+            AuthorizationDecision::Allow
+        );
+        assert_eq!(
+            authorize(
+                &p,
+                &perm(),
+                &AuthorizationScope::project("project-b").unwrap(),
+                &roles,
+                &grants
+            ),
+            AuthorizationDecision::Deny(DenyReason::NoMatchingGrant)
+        );
     }
 
     #[test]
     fn project_grant_does_not_implicitly_grant_station_scope() {
         let p = principal("user-01");
         let roles = [role("engineer", &[perm()])];
-        let grants = [grant("user-01", "engineer", AuthorizationScope::project("project-a").unwrap())];
-        assert_eq!(authorize(&p, &perm(), &AuthorizationScope::station("station-a").unwrap(), &roles, &grants), AuthorizationDecision::Deny(DenyReason::NoMatchingGrant));
+        let grants = [grant(
+            "user-01",
+            "engineer",
+            AuthorizationScope::project("project-a").unwrap(),
+        )];
+        assert_eq!(
+            authorize(
+                &p,
+                &perm(),
+                &AuthorizationScope::station("station-a").unwrap(),
+                &roles,
+                &grants
+            ),
+            AuthorizationDecision::Deny(DenyReason::NoMatchingGrant)
+        );
     }
 
     #[test]
     fn station_grant_does_not_leak_to_sibling_station() {
         let p = principal("user-01");
         let roles = [role("operator", &[perm()])];
-        let grants = [grant("user-01", "operator", AuthorizationScope::station("station-a").unwrap())];
-        assert_eq!(authorize(&p, &perm(), &AuthorizationScope::station("station-b").unwrap(), &roles, &grants), AuthorizationDecision::Deny(DenyReason::NoMatchingGrant));
+        let grants = [grant(
+            "user-01",
+            "operator",
+            AuthorizationScope::station("station-a").unwrap(),
+        )];
+        assert_eq!(
+            authorize(
+                &p,
+                &perm(),
+                &AuthorizationScope::station("station-b").unwrap(),
+                &roles,
+                &grants
+            ),
+            AuthorizationDecision::Deny(DenyReason::NoMatchingGrant)
+        );
     }
 
     #[test]
     fn a_permission_without_matching_scope_is_denied() {
         let p = principal("user-01");
         let roles = [role("engineer", &[perm()])];
-        let grants = [grant("user-01", "engineer", AuthorizationScope::project("project-a").unwrap())];
+        let grants = [grant(
+            "user-01",
+            "engineer",
+            AuthorizationScope::project("project-a").unwrap(),
+        )];
         let write = PermissionId::new("engineering", "tree", "write", 1).unwrap();
-        assert_eq!(authorize(&p, &write, &AuthorizationScope::project("project-a").unwrap(), &roles, &grants), AuthorizationDecision::Deny(DenyReason::PermissionNotGranted));
+        assert_eq!(
+            authorize(
+                &p,
+                &write,
+                &AuthorizationScope::project("project-a").unwrap(),
+                &roles,
+                &grants
+            ),
+            AuthorizationDecision::Deny(DenyReason::PermissionNotGranted)
+        );
     }
 
     #[test]
     fn another_users_grant_is_not_authority() {
         let p = principal("user-02");
         let roles = [role("engineer", &[perm()])];
-        let grants = [grant("user-01", "engineer", AuthorizationScope::project("project-a").unwrap())];
-        assert_eq!(authorize(&p, &perm(), &AuthorizationScope::project("project-a").unwrap(), &roles, &grants), AuthorizationDecision::Deny(DenyReason::NoMatchingGrant));
+        let grants = [grant(
+            "user-01",
+            "engineer",
+            AuthorizationScope::project("project-a").unwrap(),
+        )];
+        assert_eq!(
+            authorize(
+                &p,
+                &perm(),
+                &AuthorizationScope::project("project-a").unwrap(),
+                &roles,
+                &grants
+            ),
+            AuthorizationDecision::Deny(DenyReason::NoMatchingGrant)
+        );
     }
 
     #[test]
     fn only_explicit_installation_admin_is_a_cross_scope_wildcard() {
         let p = principal("user-01");
         let roles = [role("system-admin", &[PermissionId::system_admin()])];
-        let grants = [grant("user-01", "system-admin", AuthorizationScope::Installation)];
-        assert_eq!(authorize(&p, &perm(), &AuthorizationScope::station("station-a").unwrap(), &roles, &grants), AuthorizationDecision::Allow);
+        let grants = [grant(
+            "user-01",
+            "system-admin",
+            AuthorizationScope::Installation,
+        )];
+        assert_eq!(
+            authorize(
+                &p,
+                &perm(),
+                &AuthorizationScope::station("station-a").unwrap(),
+                &roles,
+                &grants
+            ),
+            AuthorizationDecision::Allow
+        );
     }
 
     #[test]
@@ -436,13 +536,29 @@ mod tests {
         let p = principal("user-01");
         let admin = PermissionId::system_admin();
         let roles = [role("admin", &[admin.clone()])];
-        let grants = [grant("user-01", "admin", AuthorizationScope::project("project-a").unwrap())];
+        let grants = [grant(
+            "user-01",
+            "admin",
+            AuthorizationScope::project("project-a").unwrap(),
+        )];
         assert_eq!(
-            authorize(&p, &admin, &AuthorizationScope::project("project-a").unwrap(), &roles, &grants),
+            authorize(
+                &p,
+                &admin,
+                &AuthorizationScope::project("project-a").unwrap(),
+                &roles,
+                &grants
+            ),
             AuthorizationDecision::Deny(DenyReason::InvalidRequest)
         );
         assert_eq!(
-            authorize(&p, &perm(), &AuthorizationScope::station("station-a").unwrap(), &roles, &grants),
+            authorize(
+                &p,
+                &perm(),
+                &AuthorizationScope::station("station-a").unwrap(),
+                &roles,
+                &grants
+            ),
             AuthorizationDecision::Deny(DenyReason::InvalidRequest)
         );
     }
@@ -451,10 +567,17 @@ mod tests {
     fn malformed_requested_permission_is_denied() {
         let p = principal("user-01");
         let malformed: PermissionId = serde_json::from_str(
-            r#"{"namespace":"Engineering","resource":"tree","action":"read","version":1}"#
-        ).unwrap();
+            r#"{"namespace":"Engineering","resource":"tree","action":"read","version":1}"#,
+        )
+        .unwrap();
         assert_eq!(
-            authorize(&p, &malformed, &AuthorizationScope::project("project-a").unwrap(), &[], &[]),
+            authorize(
+                &p,
+                &malformed,
+                &AuthorizationScope::project("project-a").unwrap(),
+                &[],
+                &[]
+            ),
             AuthorizationDecision::Deny(DenyReason::InvalidRequest)
         );
     }
@@ -463,25 +586,61 @@ mod tests {
     fn installation_grant_does_not_implicitly_inherit_to_projects() {
         let p = principal("user-01");
         let roles = [role("install-reader", &[perm()])];
-        let grants = [grant("user-01", "install-reader", AuthorizationScope::Installation)];
-        assert_eq!(authorize(&p, &perm(), &AuthorizationScope::project("project-a").unwrap(), &roles, &grants), AuthorizationDecision::Deny(DenyReason::NoMatchingGrant));
+        let grants = [grant(
+            "user-01",
+            "install-reader",
+            AuthorizationScope::Installation,
+        )];
+        assert_eq!(
+            authorize(
+                &p,
+                &perm(),
+                &AuthorizationScope::project("project-a").unwrap(),
+                &roles,
+                &grants
+            ),
+            AuthorizationDecision::Deny(DenyReason::NoMatchingGrant)
+        );
     }
 
     #[test]
     fn unknown_roles_and_duplicate_role_definitions_fail_closed() {
         let p = principal("user-01");
-        let grants = [grant("user-01", "missing", AuthorizationScope::project("project-a").unwrap())];
-        assert_eq!(authorize(&p, &perm(), &AuthorizationScope::project("project-a").unwrap(), &[], &grants), AuthorizationDecision::Deny(DenyReason::UnknownRole));
+        let grants = [grant(
+            "user-01",
+            "missing",
+            AuthorizationScope::project("project-a").unwrap(),
+        )];
+        assert_eq!(
+            authorize(
+                &p,
+                &perm(),
+                &AuthorizationScope::project("project-a").unwrap(),
+                &[],
+                &grants
+            ),
+            AuthorizationDecision::Deny(DenyReason::UnknownRole)
+        );
         let duplicate = role("engineer", &[perm()]);
-        assert_eq!(authorize(&p, &perm(), &AuthorizationScope::project("project-a").unwrap(), &[duplicate.clone(), duplicate], &[]), AuthorizationDecision::Deny(DenyReason::DuplicateRoleDefinition));
+        assert_eq!(
+            authorize(
+                &p,
+                &perm(),
+                &AuthorizationScope::project("project-a").unwrap(),
+                &[duplicate.clone(), duplicate],
+                &[]
+            ),
+            AuthorizationDecision::Deny(DenyReason::DuplicateRoleDefinition)
+        );
     }
 
     #[test]
     fn malformed_deserialized_permission_and_role_fail_closed() {
         let p = principal("user-01");
         let invalid_permission: PermissionId = serde_json::from_str(
-            r#"{"namespace":"Engineering","resource":"tree","action":"read","version":1}"#
-        ).unwrap();
+            r#"{"namespace":"Engineering","resource":"tree","action":"read","version":1}"#,
+        )
+        .unwrap();
         let invalid_role_id: RoleId = serde_json::from_str(r#""../root""#).unwrap();
         let invalid_role = RoleDefinition {
             role_id: invalid_role_id,
@@ -489,9 +648,19 @@ mod tests {
             revision: 1,
             permissions: [invalid_permission].into_iter().collect(),
         };
-        let grants = [grant("user-01", "engineer", AuthorizationScope::project("project-a").unwrap())];
+        let grants = [grant(
+            "user-01",
+            "engineer",
+            AuthorizationScope::project("project-a").unwrap(),
+        )];
         assert_eq!(
-            authorize(&p, &perm(), &AuthorizationScope::project("project-a").unwrap(), &[invalid_role], &grants),
+            authorize(
+                &p,
+                &perm(),
+                &AuthorizationScope::project("project-a").unwrap(),
+                &[invalid_role],
+                &grants
+            ),
             AuthorizationDecision::Deny(DenyReason::InvalidRequest)
         );
     }
@@ -500,10 +669,20 @@ mod tests {
     fn duplicate_grant_ids_fail_closed() {
         let p = principal("user-01");
         let roles = [role("engineer", &[perm()])];
-        let one = grant("user-01", "engineer", AuthorizationScope::project("project-a").unwrap());
+        let one = grant(
+            "user-01",
+            "engineer",
+            AuthorizationScope::project("project-a").unwrap(),
+        );
         let two = one.clone();
         assert_eq!(
-            authorize(&p, &perm(), &AuthorizationScope::project("project-a").unwrap(), &roles, &[one, two]),
+            authorize(
+                &p,
+                &perm(),
+                &AuthorizationScope::project("project-a").unwrap(),
+                &roles,
+                &[one, two]
+            ),
             AuthorizationDecision::Deny(DenyReason::InvalidRequest)
         );
     }
@@ -512,8 +691,21 @@ mod tests {
     fn malformed_grant_fails_closed() {
         let p = principal("user-01");
         let roles = [role("engineer", &[perm()])];
-        let mut bad = grant("user-01", "engineer", AuthorizationScope::project("project-a").unwrap());
+        let mut bad = grant(
+            "user-01",
+            "engineer",
+            AuthorizationScope::project("project-a").unwrap(),
+        );
         bad.revision = 0;
-        assert_eq!(authorize(&p, &perm(), &AuthorizationScope::project("project-a").unwrap(), &roles, &[bad]), AuthorizationDecision::Deny(DenyReason::InvalidRequest));
+        assert_eq!(
+            authorize(
+                &p,
+                &perm(),
+                &AuthorizationScope::project("project-a").unwrap(),
+                &roles,
+                &[bad]
+            ),
+            AuthorizationDecision::Deny(DenyReason::InvalidRequest)
+        );
     }
 }
