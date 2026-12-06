@@ -1220,6 +1220,38 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
         return Err(SecurityStoreError::CorruptStore);
     }
     validate_audit_chain(&database.audit)?;
+    if database.bootstrap_attempts.len() > 1_000
+        || database.bootstrap_attempts.iter().enumerate().any(|(index, attempt)| {
+            attempt.sequence != (index as u64).saturating_add(1)
+        })
+    {
+        return Err(SecurityStoreError::CorruptStore);
+    }
+    if let Some(challenge) = &database.bootstrap_challenge {
+        if challenge.schema_version != 1
+            || challenge.created_at_unix >= challenge.expires_at_unix
+            || challenge.max_attempts != 5
+            || challenge.failed_attempts > challenge.max_attempts
+            || challenge.revision == 0
+            || challenge.revision != database.bootstrap_revision
+            || challenge.consumed_at_unix.is_some() != database.bootstrap_consumed
+            || challenge.consumed_at_unix.is_some_and(|consumed| {
+                consumed < challenge.created_at_unix || consumed >= challenge.expires_at_unix
+            })
+            || (challenge.failed_attempts >= challenge.max_attempts && !challenge.closed)
+        {
+            return Err(SecurityStoreError::CorruptStore);
+        }
+    } else if database.bootstrap_consumed || database.bootstrap_revision != 0 {
+        return Err(SecurityStoreError::CorruptStore);
+    }
+    if database.bootstrap_consumed
+        && (database.users.is_empty()
+            || database.rbac_revision == 0
+            || !has_enabled_installation_admin(&database.users, &database.roles, &database.grants))
+    {
+        return Err(SecurityStoreError::CorruptStore);
+    }
     if database.rbac_revision > 0
         && !has_enabled_installation_admin(&database.users, &database.roles, &database.grants)
     {
