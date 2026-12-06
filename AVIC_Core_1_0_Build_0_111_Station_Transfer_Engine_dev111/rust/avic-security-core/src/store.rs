@@ -175,7 +175,7 @@ impl UserSessionStore {
             if metadata.len() > MAX_STORE_BYTES {
                 return Err(SecurityStoreError::StoreTooLarge);
             }
-            let file = File::open(&path).map_err(|_| SecurityStoreError::Io)?;
+            let mut file = File::open(&path).map_err(|_| SecurityStoreError::Io)?;
             set_private_file(&file)?;
             let mut bytes = Vec::with_capacity(metadata.len() as usize);
             file
