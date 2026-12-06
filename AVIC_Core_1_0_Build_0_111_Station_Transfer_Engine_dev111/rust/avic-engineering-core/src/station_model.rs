@@ -18,7 +18,9 @@ pub const MAX_DISPLAY_NAME_BYTES: usize = 256;
 fn valid_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_MODEL_ID_BYTES
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-/".contains(&b))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-/".contains(&b))
 }
 
 fn valid_name(value: &str) -> bool {
@@ -285,13 +287,27 @@ pub enum StationModelError {
     InvalidRevision(String),
     TooManyEntities,
     InvalidManifest(String),
-    DuplicateManifestVersion { id: String, version: u16 },
-    UnknownManifest { driver_id: String, manifest_id: String },
-    UnsupportedTransport { driver_id: String },
-    NetworkTransportMismatch { network_id: String, driver_id: String },
+    DuplicateManifestVersion {
+        id: String,
+        version: u16,
+    },
+    UnknownManifest {
+        driver_id: String,
+        manifest_id: String,
+    },
+    UnsupportedTransport {
+        driver_id: String,
+    },
+    NetworkTransportMismatch {
+        network_id: String,
+        driver_id: String,
+    },
     InvalidTransport(String),
     InvalidDeviceAddress(String),
-    ConflictingDeviceAddress { driver_id: String, address: String },
+    ConflictingDeviceAddress {
+        driver_id: String,
+        address: String,
+    },
     InvalidVerifiedIdentity(String),
     InvalidPointType(String),
     InvalidPointAccess(String),
@@ -302,8 +318,14 @@ pub enum StationModelError {
     InvalidDiscoveryObservation(String),
     UnknownDiscoveryDriver(String),
     DiscoveryProtocolMismatch(String),
-    RevisionConflict { expected: u64, actual: u64 },
-    InvalidNextRevision { expected: u64, actual: u64 },
+    RevisionConflict {
+        expected: u64,
+        actual: u64,
+    },
+    InvalidNextRevision {
+        expected: u64,
+        actual: u64,
+    },
     IdentityChanged,
 }
 
@@ -313,7 +335,9 @@ pub fn validate_station_document(
     document: &StationDomainDocument,
 ) -> Result<(), StationModelError> {
     if document.schema_version != STATION_MODEL_SCHEMA_VERSION {
-        return Err(StationModelError::UnsupportedSchema(document.schema_version));
+        return Err(StationModelError::UnsupportedSchema(
+            document.schema_version,
+        ));
     }
     if !valid_id(&document.project_id) {
         return Err(StationModelError::InvalidProjectId);
@@ -328,14 +352,21 @@ pub fn validate_station_document(
     let entity_count = document.driver_catalog.len()
         + document.stations.len()
         + document.discovery_inbox.len()
-        + document.stations.iter().map(|s| {
-            s.networks.len()
-                + s.points.len()
-                + s.networks.iter().map(|n| {
-                    n.drivers.len()
-                        + n.drivers.iter().map(|d| d.devices.len()).sum::<usize>()
-                }).sum::<usize>()
-        }).sum::<usize>();
+        + document
+            .stations
+            .iter()
+            .map(|s| {
+                s.networks.len()
+                    + s.points.len()
+                    + s.networks
+                        .iter()
+                        .map(|n| {
+                            n.drivers.len()
+                                + n.drivers.iter().map(|d| d.devices.len()).sum::<usize>()
+                        })
+                        .sum::<usize>()
+            })
+            .sum::<usize>();
     if entity_count > MAX_STATION_ENTITIES {
         return Err(StationModelError::TooManyEntities);
     }
@@ -343,15 +374,17 @@ pub fn validate_station_document(
     let mut ids = BTreeSet::new();
     let mut manifests = BTreeMap::new();
     for manifest in &document.driver_catalog {
-        if !valid_id(&manifest.id) || manifest.version == 0
+        if !valid_id(&manifest.id)
+            || manifest.version == 0
             || manifest.protocol.0.trim().is_empty()
             || manifest.supported_transports.is_empty()
         {
             return Err(StationModelError::InvalidManifest(manifest.id.clone()));
         }
-        if !manifests.insert((manifest.id.as_str(), manifest.version), manifest) {
+        if manifests.insert((manifest.id.as_str(), manifest.version), manifest).is_some() {
             return Err(StationModelError::DuplicateManifestVersion {
-                id: manifest.id.clone(), version: manifest.version,
+                id: manifest.id.clone(),
+                version: manifest.version,
             });
         }
     }
@@ -360,7 +393,8 @@ pub fn validate_station_document(
         validate_identity(&mut ids, &station.id, &station.name, station.revision)?;
 
         let mut network_ids = BTreeSet::new();
-        let mut device_index: BTreeMap<&str, (&Network, &DriverInstance, &Device)> = BTreeMap::new();
+        let mut device_index: BTreeMap<&str, (&Network, &DriverInstance, &Device)> =
+            BTreeMap::new();
 
         for network in &station.networks {
             validate_identity(&mut ids, &network.id, &network.name, network.revision)?;
@@ -373,13 +407,17 @@ pub fn validate_station_document(
                 if !driver_ids.insert(driver.id.as_str()) {
                     return Err(StationModelError::DuplicateId(driver.id.clone()));
                 }
-                let manifest = manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                let manifest = manifests
+                    .get(&(driver.manifest_id.as_str(), driver.manifest_version))
                     .ok_or_else(|| StationModelError::UnknownManifest {
-                        driver_id: driver.id.clone(), manifest_id: driver.manifest_id.clone(),
+                        driver_id: driver.id.clone(),
+                        manifest_id: driver.manifest_id.clone(),
                     })?;
                 let transport = driver.transport.kind();
                 if !manifest.supported_transports.contains(&transport) {
-                    return Err(StationModelError::UnsupportedTransport { driver_id: driver.id.clone() });
+                    return Err(StationModelError::UnsupportedTransport {
+                        driver_id: driver.id.clone(),
+                    });
                 }
                 let expected_network = match network.kind {
                     NetworkKind::Ip => TransportKind::Ip,
@@ -388,7 +426,8 @@ pub fn validate_station_document(
                 };
                 if transport != expected_network {
                     return Err(StationModelError::NetworkTransportMismatch {
-                        network_id: network.id.clone(), driver_id: driver.id.clone(),
+                        network_id: network.id.clone(),
+                        driver_id: driver.id.clone(),
                     });
                 }
                 validate_transport(&driver.transport, &driver.id)?;
@@ -405,18 +444,32 @@ pub fn validate_station_document(
                         });
                     }
                     if let Some(identity) = &device.verified_identity {
-                        let evidence_ids: BTreeSet<&str> = identity.evidence.iter()
-                            .map(|evidence| evidence.id.as_str()).collect();
-                        let listed_ids: BTreeSet<&str> = identity.evidence_ids.iter()
-                            .map(String::as_str).collect();
-                        let manufacturer_supported = identity.manufacturer.as_ref().map_or(true, |value|
-                            identity.evidence.iter().any(|e| e.field == IdentityField::Manufacturer && &e.value == value));
-                        let model_supported = identity.model.as_ref().map_or(true, |value|
-                            identity.evidence.iter().any(|e| e.field == IdentityField::Model && &e.value == value));
+                        let evidence_ids: BTreeSet<&str> = identity
+                            .evidence
+                            .iter()
+                            .map(|evidence| evidence.id.as_str())
+                            .collect();
+                        let listed_ids: BTreeSet<&str> =
+                            identity.evidence_ids.iter().map(String::as_str).collect();
+                        let manufacturer_supported =
+                            identity.manufacturer.as_ref().map_or(true, |value| {
+                                identity.evidence.iter().any(|e| {
+                                    e.field == IdentityField::Manufacturer && &e.value == value
+                                })
+                            });
+                        let model_supported = identity.model.as_ref().map_or(true, |value| {
+                            identity
+                                .evidence
+                                .iter()
+                                .any(|e| e.field == IdentityField::Model && &e.value == value)
+                        });
                         if identity.evidence_ids.is_empty()
                             || identity.evidence.is_empty()
                             || identity.confidence_basis_points > 10_000
-                            || identity.manufacturer.as_deref().is_some_and(|v| !valid_name(v))
+                            || identity
+                                .manufacturer
+                                .as_deref()
+                                .is_some_and(|v| !valid_name(v))
                             || identity.model.as_deref().is_some_and(|v| !valid_name(v))
                             || (identity.manufacturer.is_none() && identity.model.is_none())
                             || evidence_ids.len() != identity.evidence.len()
@@ -424,11 +477,18 @@ pub fn validate_station_document(
                             || !manufacturer_supported
                             || !model_supported
                         {
-                            return Err(StationModelError::InvalidVerifiedIdentity(device.id.clone()));
+                            return Err(StationModelError::InvalidVerifiedIdentity(
+                                device.id.clone(),
+                            ));
                         }
                         for evidence in &identity.evidence {
-                            if !valid_id(&evidence.id) || !valid_name(&evidence.value) || !valid_name(&evidence.source) {
-                                return Err(StationModelError::InvalidVerifiedIdentity(device.id.clone()));
+                            if !valid_id(&evidence.id)
+                                || !valid_name(&evidence.value)
+                                || !valid_name(&evidence.source)
+                            {
+                                return Err(StationModelError::InvalidVerifiedIdentity(
+                                    device.id.clone(),
+                                ));
                             }
                         }
                     }
@@ -451,12 +511,19 @@ pub fn validate_station_document(
                 return Err(StationModelError::InvalidPointAccess(point.id.clone()));
             }
             match &point.owner {
-                PointOwner::Physical { network_id, driver_id, device_id, source_binding } => {
+                PointOwner::Physical {
+                    network_id,
+                    driver_id,
+                    device_id,
+                    source_binding,
+                } => {
                     if !valid_name(source_binding) {
                         return Err(StationModelError::InvalidPointOwner(point.id.clone()));
                     }
-                    let (network, driver, _) = device_index.get(device_id.as_str())
-                        .copied().ok_or_else(|| StationModelError::UnknownPointDevice(device_id.clone()))?;
+                    let (network, driver, _) = device_index
+                        .get(device_id.as_str())
+                        .copied()
+                        .ok_or_else(|| StationModelError::UnknownPointDevice(device_id.clone()))?;
                     if driver.id.as_str() != driver_id.as_str() {
                         return Err(StationModelError::UnknownPointDriver(driver_id.clone()));
                     }
@@ -465,9 +532,15 @@ pub fn validate_station_document(
                     }
                 }
                 PointOwner::Virtual => {}
-                PointOwner::FbdDerived { application_id, block_id, port_id } => {
+                PointOwner::FbdDerived {
+                    application_id,
+                    block_id,
+                    port_id,
+                } => {
                     if application_id != &document.application_id
-                        || !valid_id(application_id) || !valid_id(block_id) || !valid_id(port_id)
+                        || !valid_id(application_id)
+                        || !valid_id(block_id)
+                        || !valid_id(port_id)
                     {
                         return Err(StationModelError::InvalidPointOwner(point.id.clone()));
                     }
@@ -483,34 +556,51 @@ pub fn validate_station_document(
             || observation.confidence_basis_points > 10_000
             || observation.protocol.0.trim().is_empty()
         {
-            return Err(StationModelError::InvalidDiscoveryObservation(observation.id.clone()));
+            return Err(StationModelError::InvalidDiscoveryObservation(
+                observation.id.clone(),
+            ));
         }
         if !ids.insert(format!("discovery/{}", observation.id)) {
             return Err(StationModelError::DuplicateId(observation.id.clone()));
         }
-        let source_driver = document.stations.iter().flat_map(|station| station.networks.iter())
+        let source_driver = document
+            .stations
+            .iter()
+            .flat_map(|station| station.networks.iter())
             .flat_map(|network| network.drivers.iter())
             .find(|driver| driver.id == observation.source_driver_id)
-            .ok_or_else(|| StationModelError::UnknownDiscoveryDriver(observation.source_driver_id.clone()))?;
-        let source_manifest = manifests.get(&(source_driver.manifest_id.as_str(), source_driver.manifest_version))
+            .ok_or_else(|| {
+                StationModelError::UnknownDiscoveryDriver(observation.source_driver_id.clone())
+            })?;
+        let source_manifest = manifests
+            .get(&(
+                source_driver.manifest_id.as_str(),
+                source_driver.manifest_version,
+            ))
             .ok_or_else(|| StationModelError::UnknownManifest {
-                driver_id: source_driver.id.clone(), manifest_id: source_driver.manifest_id.clone(),
+                driver_id: source_driver.id.clone(),
+                manifest_id: source_driver.manifest_id.clone(),
             })?;
         if source_manifest.protocol != observation.protocol {
-            return Err(StationModelError::DiscoveryProtocolMismatch(observation.id.clone()));
+            return Err(StationModelError::DiscoveryProtocolMismatch(
+                observation.id.clone(),
+            ));
         }
         let mut evidence_ids = BTreeSet::new();
         for evidence in &observation.identity_evidence {
-            if !valid_id(&evidence.id) || !valid_name(&evidence.value)
-                || !valid_name(&evidence.source) || !evidence_ids.insert(evidence.id.as_str())
+            if !valid_id(&evidence.id)
+                || !valid_name(&evidence.value)
+                || !valid_name(&evidence.source)
+                || !evidence_ids.insert(evidence.id.as_str())
             {
-                return Err(StationModelError::InvalidDiscoveryObservation(observation.id.clone()));
+                return Err(StationModelError::InvalidDiscoveryObservation(
+                    observation.id.clone(),
+                ));
             }
         }
     }
     Ok(())
 }
-
 
 /// Strict, bounded JSON codec for the Station configuration resource.
 pub fn encode_station_document(
@@ -526,9 +616,7 @@ pub fn encode_station_document(
 }
 
 /// Decode untrusted Station configuration and validate all canonical links.
-pub fn decode_station_document(
-    bytes: &[u8],
-) -> Result<StationDomainDocument, StationModelError> {
+pub fn decode_station_document(bytes: &[u8]) -> Result<StationDomainDocument, StationModelError> {
     if bytes.len() > MAX_STATION_DOCUMENT_BYTES {
         return Err(StationModelError::DocumentTooLarge);
     }
@@ -559,12 +647,18 @@ fn validate_identity(
     Ok(())
 }
 
-fn validate_transport(transport: &TransportBinding, driver_id: &str) -> Result<(), StationModelError> {
+fn validate_transport(
+    transport: &TransportBinding,
+    driver_id: &str,
+) -> Result<(), StationModelError> {
     match transport {
         TransportBinding::Ip { host, port } if !valid_name(host) || *port == 0 => {
             Err(StationModelError::InvalidTransport(driver_id.to_owned()))
         }
-        TransportBinding::Serial { port_name, baud_rate } if !valid_name(port_name) || *baud_rate == 0 => {
+        TransportBinding::Serial {
+            port_name,
+            baud_rate,
+        } if !valid_name(port_name) || *baud_rate == 0 => {
             Err(StationModelError::InvalidTransport(driver_id.to_owned()))
         }
         _ => Ok(()),
@@ -610,24 +704,37 @@ pub fn validate_station_write(
             actual: current.revision,
         });
     }
-    let expected = current.revision.checked_add(1)
+    let expected = current
+        .revision
+        .checked_add(1)
         .ok_or(StationModelError::InvalidDocumentRevision)?;
     if proposed.revision != expected {
         return Err(StationModelError::InvalidNextRevision {
-            expected, actual: proposed.revision,
+            expected,
+            actual: proposed.revision,
         });
     }
     if current.stations.len() != proposed.stations.len()
-        || current.stations.iter().any(|old| old.id != station_id
-            && proposed.stations.iter().find(|new| new.id == old.id) != Some(old))
-        || proposed.stations.iter().any(|new| new.id != station_id
-            && !current.stations.iter().any(|old| old.id == new.id))
+        || current.stations.iter().any(|old| {
+            old.id != station_id
+                && proposed.stations.iter().find(|new| new.id == old.id) != Some(old)
+        })
+        || proposed
+            .stations
+            .iter()
+            .any(|new| new.id != station_id && !current.stations.iter().any(|old| old.id == new.id))
     {
         return Err(StationModelError::IdentityChanged);
     }
-    let old_station = current.stations.iter().find(|s| s.id == station_id)
+    let old_station = current
+        .stations
+        .iter()
+        .find(|s| s.id == station_id)
         .ok_or_else(|| StationModelError::InvalidId(station_id.to_owned()))?;
-    let new_station = proposed.stations.iter().find(|s| s.id == station_id)
+    let new_station = proposed
+        .stations
+        .iter()
+        .find(|s| s.id == station_id)
         .ok_or_else(|| StationModelError::InvalidId(station_id.to_owned()))?;
     if old_station.revision != precondition.expected_station_revision {
         return Err(StationModelError::RevisionConflict {
@@ -635,8 +742,11 @@ pub fn validate_station_write(
             actual: old_station.revision,
         });
     }
-    if new_station.revision != old_station.revision.checked_add(1)
-        .ok_or_else(|| StationModelError::InvalidRevision(station_id.to_owned()))?
+    if new_station.revision
+        != old_station
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| StationModelError::InvalidRevision(station_id.to_owned()))?
     {
         return Err(StationModelError::InvalidNextRevision {
             expected: old_station.revision + 1,
@@ -678,7 +788,10 @@ mod tests {
                         revision: 1,
                         manifest_id: "bacnet-ip".into(),
                         manifest_version: 1,
-                        transport: TransportBinding::Ip { host: "10.0.0.10".into(), port: 47808 },
+                        transport: TransportBinding::Ip {
+                            host: "10.0.0.10".into(),
+                            port: 47808,
+                        },
                         devices: vec![Device {
                             id: "device-a".into(),
                             name: "AHU Controller".into(),
@@ -746,7 +859,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn station_document_codec_roundtrips_validated_configuration() {
         let original = fixture();
@@ -776,7 +888,9 @@ mod tests {
         let mut document = fixture();
         let mut duplicate = document.stations[0].networks[0].drivers[0].devices[0].clone();
         duplicate.id = "device-b".into();
-        document.stations[0].networks[0].drivers[0].devices.push(duplicate);
+        document.stations[0].networks[0].drivers[0]
+            .devices
+            .push(duplicate);
         assert!(matches!(
             validate_station_document(&document),
             Err(StationModelError::ConflictingDeviceAddress { .. })
@@ -791,14 +905,18 @@ mod tests {
         }
         assert_eq!(
             validate_station_document(&document),
-            Err(StationModelError::UnknownPointDevice("missing-device".into()))
+            Err(StationModelError::UnknownPointDevice(
+                "missing-device".into()
+            ))
         );
     }
 
     #[test]
     fn unknown_manufacturer_and_model_remain_unknown() {
         let document = fixture();
-        assert!(document.stations[0].networks[0].drivers[0].devices[0].verified_identity.is_none());
+        assert!(document.stations[0].networks[0].drivers[0].devices[0]
+            .verified_identity
+            .is_none());
         assert_eq!(validate_station_document(&document), Ok(()));
     }
 
@@ -869,10 +987,15 @@ mod tests {
             });
         assert_eq!(validate_station_document(&document), Ok(()));
         document.stations[0].networks[0].drivers[0].devices[0]
-            .verified_identity.as_mut().unwrap().manufacturer = Some("Guessed Vendor".into());
+            .verified_identity
+            .as_mut()
+            .unwrap()
+            .manufacturer = Some("Guessed Vendor".into());
         assert_eq!(
             validate_station_document(&document),
-            Err(StationModelError::InvalidVerifiedIdentity("device-a".into()))
+            Err(StationModelError::InvalidVerifiedIdentity(
+                "device-a".into()
+            ))
         );
     }
 
@@ -890,7 +1013,9 @@ mod tests {
         });
         assert_eq!(
             validate_station_document(&document),
-            Err(StationModelError::DiscoveryProtocolMismatch("obs-wrong-protocol".into()))
+            Err(StationModelError::DiscoveryProtocolMismatch(
+                "obs-wrong-protocol".into()
+            ))
         );
     }
 
