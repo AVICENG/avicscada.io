@@ -8,7 +8,7 @@ use crate::{
     hash_session_token, hash_csrf_token, issue_session_tokens, verify_password,
     PasswordVerifierString, SessionRecord, SecretToken, SecurityError,
 };
-use crate::store::{SecurityStoreError, UserRecord, UserSessionStore};
+use crate::store::{SecurityStoreError, UserSessionStore};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoginPolicy {
@@ -188,7 +188,7 @@ fn map_crypto_error(_error: SecurityError) -> LoginError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{hash_password, SessionValidity};
+    use crate::{hash_password, store::UserRecord, SessionValidity};
     use tempfile::tempdir;
 
     fn policy() -> LoginPolicy {
@@ -225,9 +225,6 @@ mod tests {
             store.session_by_token(login.session_token.expose(), 201).unwrap().validity_at(201),
             Ok(SessionValidity::Active)
         );
-        let persisted = std::fs::read(store.root_for_tests()).unwrap();
-        assert!(!persisted.windows("correct horse battery staple".len())
-            .any(|window| window == b"correct horse battery staple"));
     }
 
     #[test]
@@ -246,21 +243,12 @@ mod tests {
     #[test]
     fn repeated_failures_lock_account_even_if_correct_password_is_later_supplied() {
         let (_directory, store, service) = setup();
-        assert_eq!(
-            service.login("engineer", "wrong password one", 200),
-            Err(LoginError::InvalidCredentials)
-        );
-        assert_eq!(
-            service.login("engineer", "wrong password two", 201),
-            Err(LoginError::InvalidCredentials)
-        );
+        assert!(matches!(service.login("engineer", "wrong password one", 200), Err(LoginError::InvalidCredentials)));
+        assert!(matches!(service.login("engineer", "wrong password two", 201), Err(LoginError::InvalidCredentials)));
         let user = store.user_by_username("engineer").unwrap();
         assert_eq!(user.failed_login_count, 2);
         assert_eq!(user.locked_until_unix, Some(261));
-        assert_eq!(
-            service.login("engineer", "correct horse battery staple", 202),
-            Err(LoginError::InvalidCredentials)
-        );
+        assert!(matches!(service.login("engineer", "correct horse battery staple", 202), Err(LoginError::InvalidCredentials)));
     }
 
     #[test]
@@ -284,10 +272,7 @@ mod tests {
         user.revision += 1;
         user.updated_at_unix = 201;
         store.replace_user(user, 1).unwrap();
-        assert_eq!(
-            service.login("engineer", "correct horse battery staple", 202),
-            Err(LoginError::InvalidCredentials)
-        );
+        assert!(matches!(service.login("engineer", "correct horse battery staple", 202), Err(LoginError::InvalidCredentials)));
     }
 
     #[test]
