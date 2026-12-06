@@ -334,14 +334,23 @@ impl UserSessionStore {
         let hash = hash_session_token(token).map_err(|_| SecurityStoreError::InvalidToken)?;
         let key = hash.to_hex();
         self.with_database(true, |database| {
+            let (user_id, session_epoch) = database
+                .sessions
+                .get(&key)
+                .map(|session| (session.user_id.clone(), session.user_auth_epoch))
+                .ok_or(SecurityStoreError::SessionNotFound)?;
+            let user = database
+                .users
+                .get(&user_id)
+                .ok_or(SecurityStoreError::SessionNotFound)?;
+            if !user.enabled || session_epoch != user.auth_epoch {
+                return Err(SecurityStoreError::SessionNotFound);
+            }
             let session = database
                 .sessions
                 .get_mut(&key)
                 .ok_or(SecurityStoreError::SessionNotFound)?;
-            let user = database.users.get(&session.user_id).ok_or(SecurityStoreError::SessionNotFound)?;
-            if !user.enabled || session.user_auth_epoch != user.auth_epoch
-                || session.validity_at(now_unix)? != SessionValidity::Active
-            {
+            if session.validity_at(now_unix)? != SessionValidity::Active {
                 return Err(SecurityStoreError::SessionNotFound);
             }
             session.last_seen_at_unix = now_unix;
