@@ -15,6 +15,7 @@ use argon2::{
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rand_core::OsRng;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
 use zeroize::Zeroize;
@@ -26,9 +27,11 @@ const MAX_PASSWORD_BYTES: usize = 4096;
 pub const MIN_PASSWORD_CHARACTERS: usize = 12;
 pub const MAX_PASSWORD_CHARACTERS: usize = 1024;
 
+pub mod store;
+
 /// Argon2id PHC string. The value contains the salt and algorithm parameters,
 /// but never the plaintext password.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PasswordVerifierString(String);
 
 impl fmt::Debug for PasswordVerifierString {
@@ -133,7 +136,7 @@ impl Drop for SecretToken {
 
 /// Fixed-size, domain-separated SHA-256 digest suitable for token lookup.
 /// It is not a password hash and must never be used for password storage.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenHash([u8; 32]);
 
 impl fmt::Debug for TokenHash {
@@ -145,6 +148,16 @@ impl fmt::Debug for TokenHash {
 impl TokenHash {
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
+    }
+
+    pub fn to_hex(&self) -> String {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut encoded = String::with_capacity(64);
+        for byte in self.0 {
+            encoded.push(HEX[(byte >> 4) as usize] as char);
+            encoded.push(HEX[(byte & 0x0f) as usize] as char);
+        }
+        encoded
     }
 
     pub fn matches_session_token(&self, token: &str) -> bool {
@@ -232,7 +245,8 @@ fn constant_time_eq(left: &[u8; 32], right: &[u8; 32]) -> bool {
         == 0
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SessionRecord {
     pub session_id: String,
     pub user_id: String,
