@@ -1268,6 +1268,52 @@ mod tests {
     }
 
     #[test]
+    fn rbac_mutation_cannot_remove_the_last_enabled_installation_admin() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        seed_admin_authority(&store);
+        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into()).unwrap();
+
+        assert_eq!(
+            store.replace_rbac_state_authorized(
+                &principal,
+                AuthorizationScope::Installation,
+                Vec::new(),
+                Vec::new(),
+                1,
+                200,
+                "role.revoke",
+                "last-admin",
+            ),
+            Err(SecurityStoreError::LastAdminRequired)
+        );
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.grants.len(), 1);
+        assert_eq!(snapshot.audit.len(), 1);
+    }
+
+    #[test]
+    fn last_installation_admin_cannot_be_disabled() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        seed_admin_authority(&store);
+        let mut proposed = store.user_by_id("user-01").unwrap();
+        proposed.enabled = false;
+        proposed.revision = 2;
+        proposed.auth_epoch = 2;
+        proposed.updated_at_unix = 200;
+
+        assert_eq!(
+            store.replace_user(proposed, 1),
+            Err(SecurityStoreError::LastAdminRequired)
+        );
+        assert!(store.user_by_id("user-01").unwrap().enabled);
+    }
+
+    #[test]
     fn rbac_revision_conflict_does_not_append_audit_record() {
         let root = tempdir().unwrap();
         let store = UserSessionStore::open(root.path()).unwrap();
