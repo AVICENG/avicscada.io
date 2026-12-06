@@ -415,6 +415,38 @@ mod tests {
     }
 
     #[test]
+    fn malformed_deserialized_permission_and_role_fail_closed() {
+        let p = principal("user-01");
+        let invalid_permission: PermissionId = serde_json::from_str(
+            r#"{"namespace":"Engineering","resource":"tree","action":"read","version":1}"#
+        ).unwrap();
+        let invalid_role_id: RoleId = serde_json::from_str(r#""../root""#).unwrap();
+        let invalid_role = RoleDefinition {
+            role_id: invalid_role_id,
+            display_name: "Invalid".into(),
+            revision: 1,
+            permissions: [invalid_permission].into_iter().collect(),
+        };
+        let grants = [grant("user-01", "engineer", AuthorizationScope::project("project-a").unwrap())];
+        assert_eq!(
+            authorize(&p, &perm(), &AuthorizationScope::project("project-a").unwrap(), &[invalid_role], &grants),
+            AuthorizationDecision::Deny(DenyReason::InvalidRequest)
+        );
+    }
+
+    #[test]
+    fn duplicate_grant_ids_fail_closed() {
+        let p = principal("user-01");
+        let roles = [role("engineer", &[perm()])];
+        let one = grant("user-01", "engineer", AuthorizationScope::project("project-a").unwrap());
+        let two = one.clone();
+        assert_eq!(
+            authorize(&p, &perm(), &AuthorizationScope::project("project-a").unwrap(), &roles, &[one, two]),
+            AuthorizationDecision::Deny(DenyReason::InvalidRequest)
+        );
+    }
+
+    #[test]
     fn malformed_grant_fails_closed() {
         let p = principal("user-01");
         let roles = [role("engineer", &[perm()])];
