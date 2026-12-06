@@ -5,8 +5,9 @@
 //! Runtime IPC sessions. This first slice provides password hashing, opaque
 //! token issuance, token hashing and session-lifetime validation only.
 //!
-//! Durable user/session repositories, login throttling/lockout, MFA, SecretStore,
-//! audit integration and HTTP middleware are separate implementation slices.
+//! Durable user/session repositories and the transport-agnostic login service
+//! live in this crate. MFA, SecretStore, external rate limiting, audit delivery,
+//! trusted HTTP middleware and first-admin bootstrap remain separate slices.
 //! Do not expose an API router until those services are composed fail-closed.
 
 use argon2::{
