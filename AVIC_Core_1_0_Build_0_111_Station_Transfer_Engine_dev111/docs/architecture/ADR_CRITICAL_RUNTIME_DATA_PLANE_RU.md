@@ -10,7 +10,7 @@
 
 Для устранения неоднозначности между первоначальной редакцией этого ADR и более поздним утверждённым Variant B действует следующее уточнение:
 
-- Пункты раздела 2.1, где Python AVIC Core назван владельцем канонической FBD-модели, FBD-компилятора или сборки исполняемых Station Artifacts, считаются **superseded**.
+- Прежние формулировки разделов 2/2.1/3, назначавшие Python AVIC Core владельцем Engineering Plane или FBD compilation/artifact build, считаются **superseded** настоящей редакцией.
 - Целевым владельцем канонической инженерной модели, FBD type system, validator, compiler/IR и artifact builder является **Rust Engineering Core**.
 - Rust Station Runtime остаётся единственным владельцем FBD Scheduler и production execution.
 - HTML5/JavaScript Workbench является редактором и клиентом versioned Rust Engineering APIs.
@@ -206,7 +206,7 @@ Worker Data Plane v1.0:
 - FBD хранится как часть Station Project в инженерной модели Core, компилируется в versioned Station Artifact и исполняется Station Runtime.
 - Один и тот же скомпилированный FBD model должен иметь целевой runtime path как для PC SCADA, так и для будущих Linux/JACE-подобных контроллеров.
 - Rust Engineering Core владеет authoring, validation и compilation FBD; HTML5/JavaScript Workbench является его клиентом. Production execution deployed controller logic принадлежит только Rust Station Runtime.
-- FBD Scheduler не находится в Rust Supervisor и не запускается как независимый конкурирующий scheduler в Python после migration.
+- FBD Scheduler находится только в Rust Station Runtime; ни Python, ни Rust Supervisor не запускают независимый конкурирующий scheduler.
 - Каждый FBD block имеет stable Block ID, block type и versioned state schema; Station Artifact фиксирует используемые block versions и dependencies. Добавление/удаление/обновление блока не должно молча ломать существующий проект или менять состояние блоков без явной migration policy.
 - При activate Runtime проверяет совместимость block/state schemas и выполняет только объявленную детерминированную migration; если обязательная migration невозможна, activate отклоняется и активная Generation остаётся неизменной. Таймеры, интеграторы, PID, latch и edge-trigger state нельзя молча сбрасывать.
 - HMI/mimic и API читают авторитетный Point Runtime snapshot; любые команды из UI/FBD/API проходят через Command Engine.
