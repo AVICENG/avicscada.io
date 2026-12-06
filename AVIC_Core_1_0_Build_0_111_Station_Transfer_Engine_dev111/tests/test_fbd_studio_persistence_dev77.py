@@ -36,13 +36,14 @@ def test_fbd_studio_document_rejects_oversized_or_invalid_graph(tmp_path):
     assert response.status_code == 400
 
 
-def test_logic_route_uses_studio_111_and_core_tree(tmp_path):
+def test_logic_route_uses_studio_111_and_separate_project_fbd_apis(tmp_path):
     client = TestClient(create_ui_app(data_dir=str(tmp_path)))
     response = client.get("/logic")
     assert response.status_code == 200
     assert "FBD Workbench 1.1.1" in response.text
     assert "Инженерное дерево AVIC" in response.text
-    assert "/api/engineering/tree" in response.text
+    assert "/api/projects/tree" in response.text
+    assert "/api/engineering/tree" not in response.text
     assert "startDrag(e,id)" in response.text
     assert "persistStudioState" in response.text
     assert "core-tree-item" in response.text
@@ -55,10 +56,10 @@ def test_logic_route_uses_studio_111_and_core_tree(tmp_path):
     assert "Печать всего FBD-проекта" in response.text
 
 
-def test_engineering_tree_projects_fbd_documents_pages_and_points(tmp_path):
+def test_fbd_studio_documents_keep_pages_and_points_in_their_own_api(tmp_path):
     client = TestClient(create_ui_app(data_dir=str(tmp_path)))
-    project = client.app.state.project_station.create_project("FBD Tree Project")
-    station = client.app.state.project_station.create_station(project["id"], "FBD Tree Station")
+    project = client.app.state.project_station.create_project("FBD Project")
+    station = client.app.state.project_station.create_station(project["id"], "FBD Station")
     data = {
         "format": "AVIC-FBD-STRATEGY", "version": "1.1.1", "project": "AHU Strategy",
         "pages": [
@@ -72,20 +73,17 @@ def test_engineering_tree_projects_fbd_documents_pages_and_points(tmp_path):
     }
     created = client.post(f"/api/stations/{station['id']}/fbd-studio", json={"name": "AHU Strategy", "data": data})
     assert created.status_code == 201
-    tree = client.get("/api/engineering/tree").json()
-    station_node = tree["projects"][0]["stations"][0]
-    assert len(station_node["fbd_projects"]) == 1
-    fbd = station_node["fbd_projects"][0]
-    assert fbd["id"] == created.json()["id"]
-    assert fbd["pages"] == [
-        {"id": "page-main", "code": "P1", "name": "Основная", "module_count": 2},
-        {"id": "page-p02", "code": "P2", "name": "Нагрев", "module_count": 0},
-    ]
-    assert fbd["points"][0]["id"] == "fbdp-1"
-    assert fbd["points"][0]["data_type"] == "digital"
+    listing = client.get(f"/api/stations/{station['id']}/fbd-studio").json()
+    assert len(listing["documents"]) == 1
+    fbd = client.get(f"/api/fbd-studio/{created.json()['id']}").json()
+    assert fbd["data"]["pages"][0]["id"] == "page-main"
+    assert fbd["data"]["pages"][0]["name"] == "Основная"
+    assert fbd["data"]["fbdPoints"][0]["id"] == "fbdp-1"
+    assert fbd["data"]["fbdPoints"][0]["dataType"] == "digital"
+    assert client.get("/api/engineering/tree").status_code == 404
 
 
-def test_engineering_tree_lists_multiple_fbd_projects_for_one_station(tmp_path):
+def test_fbd_studio_lists_multiple_documents_for_one_station(tmp_path):
     client = TestClient(create_ui_app(data_dir=str(tmp_path)))
     project = client.app.state.project_station.create_project("Multi FBD Project")
     station = client.app.state.project_station.create_station(project["id"], "Multi FBD Station")
@@ -95,9 +93,8 @@ def test_engineering_tree_lists_multiple_fbd_projects_for_one_station(tmp_path):
             "data": {"project": name, "pages": [{"id": page_id, "name": "Main", "modules": []}], "links": []},
         })
         assert response.status_code == 201
-    tree = client.get("/api/engineering/tree").json()
-    station_node = tree["projects"][0]["stations"][0]
-    assert [doc["name"] for doc in station_node["fbd_projects"]] == ["AHU Extract", "AHU Supply", "Boiler"]
+    listing = client.get(f"/api/stations/{station['id']}/fbd-studio").json()
+    assert [doc["name"] for doc in listing["documents"]] == ["AHU Supply", "AHU Extract", "Boiler"]
 
 
 def test_logic_route_contains_global_context_and_multi_project_navigation(tmp_path):
