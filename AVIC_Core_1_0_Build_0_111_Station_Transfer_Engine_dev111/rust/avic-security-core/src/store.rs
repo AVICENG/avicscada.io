@@ -161,7 +161,7 @@ fn validate_audit_chain(records: &[SecurityAuditRecord]) -> Result<(), SecurityS
     let mut previous = String::new();
     for (index, record) in records.iter().enumerate() {
         if record.sequence != (index as u64).saturating_add(1)
-            || record.rbac_revision == 0
+            || record.rbac_revision != record.sequence
             || validate_user_id(&record.actor_user_id).is_err()
             || !valid_audit_text(&record.action, 128)
             || !valid_audit_text(&record.target, 256)
@@ -1064,6 +1064,185 @@ mod tests {
             revoked_at_unix: None,
         };
         (record, tokens.session.expose().to_owned())
+    }
+
+    fn rbac_write_permission() -> PermissionId {
+        PermissionId::new("security", "rbac", "write", 1).unwrap()
+    }
+
+    fn seeded_admin_role() -> RoleDefinition {
+        RoleDefinition::new(
+            RoleId::new("security-admin").unwrap(),
+            "Security administrator",
+            1,
+            [rbac_write_permission()].into_iter().collect(),
+        ).unwrap()
+    }
+
+    fn seeded_admin_grant() -> RoleGrant {
+        RoleGrant {
+            grant_id: "grant-admin".into(),
+            user_id: "user-01".into(),
+            role_id: RoleId::new("security-admin").unwrap(),
+            scope: AuthorizationScope::Installation,
+            revision: 1,
+            granted_by: "user-01".into(),
+            granted_at_unix: 100,
+        }
+    }
+
+    fn seed_admin_authority(store: &UserSessionStore) {
+        store.with_database(true, |database| {
+            let role = seeded_admin_role();
+            let grant = seeded_admin_grant();
+            database.roles.insert(role.role_id.as_str().into(), role);
+            database.grants.insert(grant.grant_id.clone(), grant);
+            database.rbac_revision = 1;
+            let mut audit = SecurityAuditRecord {
+                sequence: 1,
+                rbac_revision: 1,
+                actor_user_id: "user-01".into(),
+                action: "bootstrap.complete".into(),
+                target: "installation".into(),
+                scope: AuthorizationScope::Installation,
+                timestamp_unix: 100,
+                previous_hash: String::new(),
+                record_hash: String::new(),
+            };
+            audit.record_hash = audit_record_hash(&audit)?;
+            database.audit.push(audit);
+            Ok(())
+        }).unwrap();
+    }
+
+    #[test]
+    fn rbac_roles_grants_and_audit_commit_as_one_durable_revision() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        store.create_user(UserRecord::new(
+            "user-02",
+            "operator@avic",
+            hash_password("another correct horse battery staple").unwrap(),
+            100,
+        ).unwrap()).unwrap();
+        seed_admin_authority(&store);
+
+        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into()).unwrap();
+        let admin_role = seeded_admin_role();
+        let viewer_role = RoleDefinition::new(
+            RoleId::new("station-viewer").unwrap(),
+            "Station viewer",
+            1,
+            [PermissionId::new("engineering", "tree", "read", 1).unwrap()]
+                .into_iter().collect(),
+        ).unwrap();
+        let admin_grant = seeded_admin_grant();
+        let viewer_grant = RoleGrant {
+            grant_id: "grant-viewer".into(),
+            user_id: "user-02".into(),
+            role_id: RoleId::new("station-viewer").unwrap(),
+            scope: AuthorizationScope::station("station-01").unwrap(),
+            revision: 1,
+            granted_by: "user-01".into(),
+            granted_at_unix: 200,
+        };
+
+        assert_eq!(
+            store.replace_rbac_state_authorized(
+                &principal,
+                AuthorizationScope::Installation,
+                vec![admin_role, viewer_role],
+                vec![admin_grant, viewer_grant],
+                1,
+                200,
+                "role.assign",
+                "user-02",
+            ),
+            Ok(2)
+        );
+
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 2);
+        assert_eq!(snapshot.roles.len(), 2);
+        assert_eq!(snapshot.grants.len(), 2);
+        assert_eq!(snapshot.audit.len(), 2);
+        assert_eq!(snapshot.audit[1].sequence, 2);
+        assert_eq!(snapshot.audit[1].previous_hash, snapshot.audit[0].record_hash);
+
+        drop(store);
+        let reopened = UserSessionStore::open(root.path()).unwrap();
+        let durable = reopened.rbac_snapshot().unwrap();
+        assert_eq!(durable.revision, 2);
+        assert_eq!(durable.audit[1].action, "role.assign");
+    }
+
+    #[test]
+    fn unauthorized_rbac_mutation_writes_neither_state_nor_audit() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into()).unwrap();
+
+        assert_eq!(
+            store.replace_rbac_state_authorized(
+                &principal,
+                AuthorizationScope::Installation,
+                Vec::new(),
+                Vec::new(),
+                0,
+                200,
+                "role.assign",
+                "user-02",
+            ),
+            Err(SecurityStoreError::Unauthorized)
+        );
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 0);
+        assert!(snapshot.roles.is_empty());
+        assert!(snapshot.grants.is_empty());
+        assert!(snapshot.audit.is_empty());
+    }
+
+    #[test]
+    fn rbac_revision_conflict_does_not_append_audit_record() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        seed_admin_authority(&store);
+        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into()).unwrap();
+
+        assert_eq!(
+            store.replace_rbac_state_authorized(
+                &principal,
+                AuthorizationScope::Installation,
+                vec![seeded_admin_role()],
+                vec![seeded_admin_grant()],
+                0,
+                200,
+                "role.update",
+                "security-admin",
+            ),
+            Err(SecurityStoreError::RevisionConflict)
+        );
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.audit.len(), 1);
+    }
+
+    #[test]
+    fn audit_hash_chain_detects_modified_persisted_record() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        seed_admin_authority(&store);
+        let path = store.database_path();
+        let raw = fs::read_to_string(&path).unwrap();
+        let tampered = raw.replace("bootstrap.complete", "bootstrap.tampered");
+        fs::write(path, tampered).unwrap();
+
+        let reopened = UserSessionStore::open(root.path()).unwrap();
+        assert_eq!(reopened.rbac_snapshot(), Err(SecurityStoreError::AuditCorrupt));
     }
 
     #[test]
