@@ -38,3 +38,16 @@ def test_fbd_documents_are_read_from_their_own_station_api(tmp_path):
         listed = client.get(f"/api/stations/{station['id']}/fbd-studio").json()
         assert listed['documents'][0]['id'] == created.json()['id']
         assert client.get(f"/api/fbd-studio/{created.json()['id']}").json()['data']['pages'][0]['id'] == 'p1'
+
+
+def test_project_station_api_preserves_archived_filter_without_engineering_tree(tmp_path):
+    app = create_ui_app(data_dir=str(tmp_path))
+    with TestClient(app) as client:
+        project = client.post('/api/projects', json={'name': 'Архив'}).json()
+        client.patch(f"/api/projects/{project['id']}", json={
+            'expected_version': 1, 'archived': True
+        })
+        assert client.get('/api/projects/tree').json()['projects'] == []
+        archived = client.get('/api/projects/tree?include_archived=true').json()
+        assert archived['projects'][0]['id'] == project['id']
+        assert archived['stations'] == []
