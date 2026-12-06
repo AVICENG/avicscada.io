@@ -297,7 +297,10 @@ mod tests {
         user.revision += 1;
         user.updated_at_unix = 201;
         store.replace_user(user, 1).unwrap();
-        assert!(matches!(service.login("engineer", "correct horse battery staple", 202), Err(LoginError::InvalidCredentials)));
+        assert!(matches!(
+            service.login("engineer", "correct horse battery staple", 202),
+            Err(LoginError::InvalidCredentials)
+        ));
     }
 
     #[test]
