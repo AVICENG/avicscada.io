@@ -267,9 +267,11 @@ impl UserSessionStore {
             {
                 return Err(SecurityStoreError::RevisionConflict);
             }
-            if database.users.values().any(|user| {
-                user.user_id != proposed.user_id && user.username == proposed.username
-            }) {
+            if database
+                .users
+                .values()
+                .any(|user| user.user_id != proposed.user_id && user.username == proposed.username)
+            {
                 return Err(SecurityStoreError::DuplicateUsername);
             }
             database
@@ -293,7 +295,10 @@ impl UserSessionStore {
             return Err(SecurityStoreError::InvalidUserRecord);
         }
         self.with_database(true, |database| {
-            let user = database.users.get_mut(user_id).ok_or(SecurityStoreError::UserNotFound)?;
+            let user = database
+                .users
+                .get_mut(user_id)
+                .ok_or(SecurityStoreError::UserNotFound)?;
             if user.auth_epoch != expected_auth_epoch {
                 return Err(SecurityStoreError::RevisionConflict);
             }
@@ -311,7 +316,10 @@ impl UserSessionStore {
             if user.failed_login_count >= max_attempts {
                 user.locked_until_unix = Some(now_unix.saturating_add(lockout_seconds));
             }
-            user.revision = user.revision.checked_add(1).ok_or(SecurityStoreError::InvalidUserRecord)?;
+            user.revision = user
+                .revision
+                .checked_add(1)
+                .ok_or(SecurityStoreError::InvalidUserRecord)?;
             user.updated_at_unix = now_unix;
             Ok(user.clone())
         })
@@ -327,7 +335,9 @@ impl UserSessionStore {
     ) -> Result<UserRecord, SecurityStoreError> {
         self.with_database(true, |database| {
             let user = database.users.get_mut(user_id).ok_or(SecurityStoreError::UserNotFound)?;
-            if user.auth_epoch != expected_auth_epoch || &user.password_verifier != expected_verifier {
+            if user.auth_epoch != expected_auth_epoch
+                || &user.password_verifier != expected_verifier
+            {
                 return Err(SecurityStoreError::RevisionConflict);
             }
             if now_unix < user.updated_at_unix {
@@ -336,7 +346,10 @@ impl UserSessionStore {
             if user.failed_login_count != 0 || user.locked_until_unix.is_some() {
                 user.failed_login_count = 0;
                 user.locked_until_unix = None;
-                user.revision = user.revision.checked_add(1).ok_or(SecurityStoreError::InvalidUserRecord)?;
+                user.revision = user
+                    .revision
+                    .checked_add(1)
+                    .ok_or(SecurityStoreError::InvalidUserRecord)?;
                 user.updated_at_unix = now_unix;
             }
             Ok(user.clone())
@@ -347,12 +360,21 @@ impl UserSessionStore {
         validate_session(&session)?;
         let key = session.session_token_hash.to_hex();
         self.with_database(true, |database| {
-            let user = database.users.get(&session.user_id).ok_or(SecurityStoreError::UserNotFound)?;
-            if !user.enabled || session.user_auth_epoch != user.auth_epoch || session.revoked_at_unix.is_some() {
+            let user = database
+                .users
+                .get(&session.user_id)
+                .ok_or(SecurityStoreError::UserNotFound)?;
+            if !user.enabled
+                || session.user_auth_epoch != user.auth_epoch
+                || session.revoked_at_unix.is_some()
+            {
                 return Err(SecurityStoreError::InvalidSession);
             }
             if database.sessions.contains_key(&key)
-                || database.sessions.values().any(|existing| existing.session_id == session.session_id)
+                || database
+                    .sessions
+                    .values()
+                    .any(|existing| existing.session_id == session.session_id)
             {
                 return Err(SecurityStoreError::InvalidSession);
             }
@@ -377,7 +399,10 @@ impl UserSessionStore {
                 .get(&key)
                 .cloned()
                 .ok_or(SecurityStoreError::SessionNotFound)?;
-            let user = database.users.get(&session.user_id).ok_or(SecurityStoreError::SessionNotFound)?;
+            let user = database
+                .users
+                .get(&session.user_id)
+                .ok_or(SecurityStoreError::SessionNotFound)?;
             if !user.enabled || session.user_auth_epoch != user.auth_epoch {
                 return Err(SecurityStoreError::SessionNotFound);
             }
@@ -422,11 +447,7 @@ impl UserSessionStore {
         })
     }
 
-    pub fn revoke_session(
-        &self,
-        token: &str,
-        now_unix: u64,
-    ) -> Result<(), SecurityStoreError> {
+    pub fn revoke_session(&self, token: &str, now_unix: u64) -> Result<(), SecurityStoreError> {
         let hash = hash_session_token(token).map_err(|_| SecurityStoreError::InvalidToken)?;
         let key = hash.to_hex();
         self.with_database(true, |database| {
@@ -525,7 +546,9 @@ fn validate_session(session: &SessionRecord) -> Result<(), SecurityStoreError> {
         || session.absolute_expires_at_unix <= session.created_at_unix
         || session.last_seen_at_unix < session.created_at_unix
         || session.user_auth_epoch == 0
-        || session.revoked_at_unix.is_some_and(|revoked| revoked < session.created_at_unix)
+        || session
+            .revoked_at_unix
+            .is_some_and(|revoked| revoked < session.created_at_unix)
     {
         return Err(SecurityStoreError::InvalidSession);
     }
@@ -571,9 +594,14 @@ fn set_private_file(_file: &File) -> Result<(), SecurityStoreError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mut permissions = _file.metadata().map_err(|_| SecurityStoreError::Io)?.permissions();
+        let mut permissions = _file
+            .metadata()
+            .map_err(|_| SecurityStoreError::Io)?
+            .permissions();
         permissions.set_mode(0o600);
-        _file.set_permissions(permissions).map_err(|_| SecurityStoreError::Io)?;
+        _file
+            .set_permissions(permissions)
+            .map_err(|_| SecurityStoreError::Io)?;
     }
     Ok(())
 }
@@ -600,8 +628,7 @@ fn atomic_replace(target: &Path, bytes: &[u8]) -> Result<(), SecurityStoreError>
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        match options.open(&candidate)
-        {
+        match options.open(&candidate) {
             Ok(file) => {
                 temp_path = Some(candidate);
                 temp_file = Some(file);
@@ -683,7 +710,10 @@ fn sync_directory(_path: &Path) -> Result<(), SecurityStoreError> {
 mod tests {
     use super::*;
     use crate::{hash_password, issue_session_tokens};
-    use std::{sync::{Arc, Barrier}, thread};
+    use std::{
+        sync::{Arc, Barrier},
+        thread,
+    };
     use tempfile::tempdir;
 
     fn user() -> UserRecord {
