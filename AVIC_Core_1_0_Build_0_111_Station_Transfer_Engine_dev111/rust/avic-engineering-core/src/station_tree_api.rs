@@ -322,7 +322,7 @@ impl TreeIndex {
                 ConfigState::Structural,
             ));
             for observation in &document.discovery_inbox {
-                self.add_observation(project, station, observation, &inbox_id, document.revision);
+                self.add_observation(project, observation, &inbox_id, document.revision);
             }
         }
     }
@@ -382,6 +382,9 @@ impl TreeIndex {
         }
     }
 
+    // Each argument is a distinct validated domain object required to form the
+    // canonical physical-device path; bundling them would obscure ownership.
+    #[allow(clippy::too_many_arguments)]
     fn add_device(
         &mut self,
         project: &SystemProject,
@@ -437,7 +440,6 @@ impl TreeIndex {
     fn add_observation(
         &mut self,
         project: &SystemProject,
-        station: &Station,
         observation: &DiscoveryObservation,
         parent: &str,
         document_revision: u64,
@@ -792,10 +794,6 @@ mod tests {
         }
     }
 
-    fn child_ids(page: TreePage) -> Vec<String> {
-        page.nodes.into_iter().map(|node| node.node_id).collect()
-    }
-
     #[test]
     fn exposes_only_persisted_station_entities() {
         let project = project_fixture();
@@ -827,7 +825,7 @@ mod tests {
         let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a";
         let device_points = children_with_station_resources(
             &project,
-            &[station.clone()],
+            std::slice::from_ref(&station),
             &TreeQuery {
                 parent_id: device_id.into(),
                 offset: 0,
@@ -844,7 +842,7 @@ mod tests {
         let virtual_id = "application/scada-a/station/station-a/points/virtual";
         let virtual_points = children_with_station_resources(
             &project,
-            &[station.clone()],
+            std::slice::from_ref(&station),
             &TreeQuery {
                 parent_id: virtual_id.into(),
                 offset: 0,
@@ -941,7 +939,7 @@ mod tests {
         let station = station_fixture();
         let path = breadcrumbs_with_station_resources(
             &project,
-            &[station.clone()],
+            std::slice::from_ref(&station),
             "point/scada-a/station-a/physical-temp",
         )
         .unwrap();
