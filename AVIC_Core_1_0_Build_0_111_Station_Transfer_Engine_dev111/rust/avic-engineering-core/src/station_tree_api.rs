@@ -6,8 +6,8 @@
 
 use crate::project_model::{Application, FbdPage, SystemProject};
 use crate::station_model::{
-    validate_station_document, Device, DiscoveryObservation, DriverInstance, Network,
-    Point, PointOwner, Station, StationDomainDocument, StationModelError,
+    validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
+    PointOwner, Station, StationDomainDocument, StationModelError,
 };
 use crate::tree_api::{
     ConfigState, TreeCapability, TreeError, TreeNode, TreeNodeKind, TreePage, TreeQuery,
@@ -24,7 +24,10 @@ struct TreeIndex {
 impl TreeIndex {
     fn add(&mut self, node: TreeNode) {
         if let Some(parent) = &node.parent_id {
-            self.children.entry(parent.clone()).or_default().push(node.node_id.clone());
+            self.children
+                .entry(parent.clone())
+                .or_default()
+                .push(node.node_id.clone());
         }
         self.nodes.insert(node.node_id.clone(), node);
     }
@@ -37,7 +40,10 @@ impl TreeIndex {
                 }
             }
             node.parent_id = Some(new_parent.to_owned());
-            self.children.entry(new_parent.to_owned()).or_default().push(node_id.to_owned());
+            self.children
+                .entry(new_parent.to_owned())
+                .or_default()
+                .push(node_id.to_owned());
         }
     }
 
@@ -46,7 +52,9 @@ impl TreeIndex {
             ids.sort_by(|a, b| {
                 let left = &self.nodes[a].display_name;
                 let right = &self.nodes[b].display_name;
-                left.to_lowercase().cmp(&right.to_lowercase()).then_with(|| a.cmp(b))
+                left.to_lowercase()
+                    .cmp(&right.to_lowercase())
+                    .then_with(|| a.cmp(b))
             });
         }
     }
@@ -54,15 +62,25 @@ impl TreeIndex {
     fn add_project(&mut self, project: &SystemProject) {
         let root = format!("project/{}", project.id);
         self.add(make_node(
-            root.clone(), None, TreeNodeKind::Project, project.name.clone(),
-            !project.applications.is_empty(), project.revision, project.revision,
+            root.clone(),
+            None,
+            TreeNodeKind::Project,
+            project.name.clone(),
+            !project.applications.is_empty(),
+            project.revision,
+            project.revision,
             ConfigState::Configured,
         ));
         let applications_id = format!("{root}/applications");
         self.add(make_node(
-            applications_id.clone(), Some(root), TreeNodeKind::ApplicationsFolder,
-            "Applications".into(), !project.applications.is_empty(), project.revision,
-            project.revision, ConfigState::Structural,
+            applications_id.clone(),
+            Some(root),
+            TreeNodeKind::ApplicationsFolder,
+            "Applications".into(),
+            !project.applications.is_empty(),
+            project.revision,
+            project.revision,
+            ConfigState::Structural,
         ));
         for application in &project.applications {
             self.add_application(project, application, &applications_id);
@@ -72,8 +90,14 @@ impl TreeIndex {
     fn add_application(&mut self, project: &SystemProject, app: &Application, parent: &str) {
         let app_id = format!("application/{}", app.id);
         self.add(make_node(
-            app_id.clone(), Some(parent.into()), TreeNodeKind::Application, app.name.clone(),
-            true, app.revision, project.revision, ConfigState::Configured,
+            app_id.clone(),
+            Some(parent.into()),
+            TreeNodeKind::Application,
+            app.name.clone(),
+            true,
+            app.revision,
+            project.revision,
+            ConfigState::Configured,
         ));
         self.add_fbd(project, app, &app_id);
     }
@@ -82,53 +106,103 @@ impl TreeIndex {
         let app_id = format!("application/{}", app.id);
         let fbd_id = format!("{app_id}/fbd");
         self.add(make_node(
-            fbd_id.clone(), Some(parent.into()), TreeNodeKind::FbdFolder, "FBD".into(),
-            true, app.revision, project.revision, ConfigState::Structural,
+            fbd_id.clone(),
+            Some(parent.into()),
+            TreeNodeKind::FbdFolder,
+            "FBD".into(),
+            true,
+            app.revision,
+            project.revision,
+            ConfigState::Structural,
         ));
         let pages_id = format!("{fbd_id}/pages");
         self.add(make_node(
-            pages_id.clone(), Some(fbd_id.clone()), TreeNodeKind::PagesFolder, "Pages".into(),
-            !app.pages.is_empty(), app.revision, project.revision, ConfigState::Structural,
+            pages_id.clone(),
+            Some(fbd_id.clone()),
+            TreeNodeKind::PagesFolder,
+            "Pages".into(),
+            !app.pages.is_empty(),
+            app.revision,
+            project.revision,
+            ConfigState::Structural,
         ));
         for page in &app.pages {
             self.add_page(project, app, page, &pages_id);
         }
         let blocks_id = format!("{fbd_id}/blocks");
         self.add(make_node(
-            blocks_id.clone(), Some(fbd_id.clone()), TreeNodeKind::BlocksFolder, "Blocks".into(),
-            !app.graph.blocks.is_empty(), app.revision, project.revision, ConfigState::Structural,
+            blocks_id.clone(),
+            Some(fbd_id.clone()),
+            TreeNodeKind::BlocksFolder,
+            "Blocks".into(),
+            !app.graph.blocks.is_empty(),
+            app.revision,
+            project.revision,
+            ConfigState::Structural,
         ));
         for block in &app.graph.blocks {
             let id = format!("{app_id}/block/{}", block.id);
             self.add(make_node(
-                id, Some(blocks_id.clone()), TreeNodeKind::Block,
-                format!("{} ({})", block.id, block.type_id), false, app.revision,
-                project.revision, ConfigState::Configured,
+                id,
+                Some(blocks_id.clone()),
+                TreeNodeKind::Block,
+                format!("{} ({})", block.id, block.type_id),
+                false,
+                app.revision,
+                project.revision,
+                ConfigState::Configured,
             ));
         }
         let connections_id = format!("{fbd_id}/connections");
         self.add(make_node(
-            connections_id.clone(), Some(fbd_id), TreeNodeKind::ConnectionsFolder,
-            "Connections".into(), !app.graph.connections.is_empty(), app.revision,
-            project.revision, ConfigState::Structural,
+            connections_id.clone(),
+            Some(fbd_id),
+            TreeNodeKind::ConnectionsFolder,
+            "Connections".into(),
+            !app.graph.connections.is_empty(),
+            app.revision,
+            project.revision,
+            ConfigState::Structural,
         ));
         for connection in &app.graph.connections {
             let id = format!("{app_id}/connection/{}", connection.id);
             self.add(make_node(
-                id, Some(connections_id.clone()), TreeNodeKind::Connection,
-                format!("{}: {}.{} → {}.{}", connection.id,
-                    connection.source_block_id, connection.source_port_id,
-                    connection.target_block_id, connection.target_port_id),
-                false, app.revision, project.revision, ConfigState::Configured,
+                id,
+                Some(connections_id.clone()),
+                TreeNodeKind::Connection,
+                format!(
+                    "{}: {}.{} → {}.{}",
+                    connection.id,
+                    connection.source_block_id,
+                    connection.source_port_id,
+                    connection.target_block_id,
+                    connection.target_port_id
+                ),
+                false,
+                app.revision,
+                project.revision,
+                ConfigState::Configured,
             ));
         }
     }
 
-    fn add_page(&mut self, project: &SystemProject, app: &Application, page: &FbdPage, parent: &str) {
+    fn add_page(
+        &mut self,
+        project: &SystemProject,
+        app: &Application,
+        page: &FbdPage,
+        parent: &str,
+    ) {
         let id = format!("application/{}/page/{}", app.id, page.id);
         self.add(make_node(
-            id, Some(parent.into()), TreeNodeKind::Page, page.label.clone(), false,
-            app.revision, project.revision, ConfigState::Configured,
+            id,
+            Some(parent.into()),
+            TreeNodeKind::Page,
+            page.label.clone(),
+            false,
+            app.revision,
+            project.revision,
+            ConfigState::Configured,
         ));
     }
 
@@ -159,15 +233,26 @@ impl TreeIndex {
         let app_node_id = format!("application/{}", app.id);
         let station_id = format!("{app_node_id}/station/{}", station.id);
         self.add(make_node(
-            station_id.clone(), Some(app_node_id), TreeNodeKind::Station, station.name.clone(),
-            true, station.revision, project.revision, ConfigState::Configured,
+            station_id.clone(),
+            Some(app_node_id),
+            TreeNodeKind::Station,
+            station.name.clone(),
+            true,
+            station.revision,
+            project.revision,
+            ConfigState::Configured,
         ));
 
         let networks_id = format!("{station_id}/networks");
         self.add(make_node(
-            networks_id.clone(), Some(station_id.clone()), TreeNodeKind::NetworksFolder,
-            "Networks".into(), !station.networks.is_empty(), station.revision,
-            project.revision, ConfigState::Structural,
+            networks_id.clone(),
+            Some(station_id.clone()),
+            TreeNodeKind::NetworksFolder,
+            "Networks".into(),
+            !station.networks.is_empty(),
+            station.revision,
+            project.revision,
+            ConfigState::Structural,
         ));
         for network in &station.networks {
             self.add_network(project, app, station, network, &networks_id);
@@ -175,28 +260,50 @@ impl TreeIndex {
 
         let points_id = format!("{station_id}/points");
         self.add(make_node(
-            points_id.clone(), Some(station_id.clone()), TreeNodeKind::PointsFolder,
-            "Points".into(), true, station.revision, project.revision, ConfigState::Structural,
+            points_id.clone(),
+            Some(station_id.clone()),
+            TreeNodeKind::PointsFolder,
+            "Points".into(),
+            true,
+            station.revision,
+            project.revision,
+            ConfigState::Structural,
         ));
         let virtual_id = format!("{points_id}/virtual");
-        let virtual_points: Vec<&Point> = station.points.iter()
-            .filter(|point| matches!(&point.owner, PointOwner::Virtual)).collect();
+        let virtual_points: Vec<&Point> = station
+            .points
+            .iter()
+            .filter(|point| matches!(&point.owner, PointOwner::Virtual))
+            .collect();
         self.add(make_node(
-            virtual_id.clone(), Some(points_id.clone()), TreeNodeKind::VirtualPointsFolder,
-            "Virtual".into(), !virtual_points.is_empty(), station.revision,
-            project.revision, ConfigState::Structural,
+            virtual_id.clone(),
+            Some(points_id.clone()),
+            TreeNodeKind::VirtualPointsFolder,
+            "Virtual".into(),
+            !virtual_points.is_empty(),
+            station.revision,
+            project.revision,
+            ConfigState::Structural,
         ));
         for point in virtual_points {
             self.add_point(project, app, station, point, &virtual_id);
         }
 
         let derived_id = format!("{points_id}/derived");
-        let derived_points: Vec<&Point> = station.points.iter()
-            .filter(|point| matches!(&point.owner, PointOwner::FbdDerived { .. })).collect();
+        let derived_points: Vec<&Point> = station
+            .points
+            .iter()
+            .filter(|point| matches!(&point.owner, PointOwner::FbdDerived { .. }))
+            .collect();
         self.add(make_node(
-            derived_id.clone(), Some(points_id), TreeNodeKind::DerivedPointsFolder,
-            "FBD Derived".into(), !derived_points.is_empty(), station.revision,
-            project.revision, ConfigState::Structural,
+            derived_id.clone(),
+            Some(points_id),
+            TreeNodeKind::DerivedPointsFolder,
+            "FBD Derived".into(),
+            !derived_points.is_empty(),
+            station.revision,
+            project.revision,
+            ConfigState::Structural,
         ));
         for point in derived_points {
             self.add_point(project, app, station, point, &derived_id);
@@ -205,8 +312,13 @@ impl TreeIndex {
         if !document.discovery_inbox.is_empty() {
             let inbox_id = format!("{station_id}/discovery-inbox");
             self.add(make_node(
-                inbox_id.clone(), Some(station_id), TreeNodeKind::DiscoveryInboxFolder,
-                "Discovery Inbox".into(), true, document.revision, project.revision,
+                inbox_id.clone(),
+                Some(station_id),
+                TreeNodeKind::DiscoveryInboxFolder,
+                "Discovery Inbox".into(),
+                true,
+                document.revision,
+                project.revision,
                 ConfigState::Structural,
             ));
             for observation in &document.discovery_inbox {
@@ -225,8 +337,14 @@ impl TreeIndex {
     ) {
         let network_id = format!("{parent}/network/{}", network.id);
         self.add(make_node(
-            network_id.clone(), Some(parent.into()), TreeNodeKind::Network, network.name.clone(),
-            !network.drivers.is_empty(), network.revision, project.revision, ConfigState::Configured,
+            network_id.clone(),
+            Some(parent.into()),
+            TreeNodeKind::Network,
+            network.name.clone(),
+            !network.drivers.is_empty(),
+            network.revision,
+            project.revision,
+            ConfigState::Configured,
         ));
         for driver in &network.drivers {
             self.add_driver(project, app, station, network, driver, &network_id);
@@ -243,13 +361,20 @@ impl TreeIndex {
         parent: &str,
     ) {
         let driver_id = format!("{parent}/driver/{}", driver.id);
-        let has_points = station.points.iter().any(|point| matches!(
-            &point.owner,
-            PointOwner::Physical { driver_id: owner_driver, .. } if owner_driver == &driver.id
-        ));
+        let has_points = station.points.iter().any(|point| {
+            matches!(
+                &point.owner,
+                PointOwner::Physical { driver_id: owner_driver, .. } if owner_driver == &driver.id
+            )
+        });
         self.add(make_node(
-            driver_id.clone(), Some(parent.into()), TreeNodeKind::DriverInstance, driver.name.clone(),
-            !driver.devices.is_empty() || has_points, driver.revision, project.revision,
+            driver_id.clone(),
+            Some(parent.into()),
+            TreeNodeKind::DriverInstance,
+            driver.name.clone(),
+            !driver.devices.is_empty() || has_points,
+            driver.revision,
+            project.revision,
             ConfigState::Configured,
         ));
         for device in &driver.devices {
@@ -274,8 +399,14 @@ impl TreeIndex {
                 if network_id == &network.id && driver_id == &driver.id && owner_device == &device.id
         )).collect();
         self.add(make_node(
-            device_id.clone(), Some(parent.into()), TreeNodeKind::Device, device.name.clone(),
-            !points.is_empty(), device.revision, project.revision, ConfigState::Configured,
+            device_id.clone(),
+            Some(parent.into()),
+            TreeNodeKind::Device,
+            device.name.clone(),
+            !points.is_empty(),
+            device.revision,
+            project.revision,
+            ConfigState::Configured,
         ));
         for point in points {
             self.add_point(project, app, station, point, &device_id);
@@ -292,8 +423,14 @@ impl TreeIndex {
     ) {
         let id = format!("point/{}/{}/{}", app.id, station.id, point.id);
         self.add(make_node(
-            id, Some(parent.into()), TreeNodeKind::Point, point.name.clone(), false,
-            point.revision, project.revision, ConfigState::Configured,
+            id,
+            Some(parent.into()),
+            TreeNodeKind::Point,
+            point.name.clone(),
+            false,
+            point.revision,
+            project.revision,
+            ConfigState::Configured,
         ));
     }
 
@@ -306,10 +443,19 @@ impl TreeIndex {
         document_revision: u64,
     ) {
         let id = format!("{parent}/observation/{}", observation.id);
-        let label = format!("{} · {}", observation.protocol.0, observation.protocol_address);
+        let label = format!(
+            "{} · {}",
+            observation.protocol.0, observation.protocol_address
+        );
         self.add(make_node(
-            id, Some(parent.into()), TreeNodeKind::DiscoveryObservation, label, false,
-            document_revision, project.revision, ConfigState::Structural,
+            id,
+            Some(parent.into()),
+            TreeNodeKind::DiscoveryObservation,
+            label,
+            false,
+            document_revision,
+            project.revision,
+            ConfigState::Structural,
         ));
     }
 }
@@ -366,7 +512,9 @@ fn validate_resources(
         if document.project_id != project.id {
             return Err(TreeError::WrongProject(document.project_id.clone()));
         }
-        let application = project.applications.iter()
+        let application = project
+            .applications
+            .iter()
             .find(|application| application.id == document.application_id)
             .ok_or_else(|| TreeError::UnknownApplication(document.application_id.clone()))?;
         if application.revision != document.application_revision {
@@ -376,13 +524,15 @@ fn validate_resources(
             });
         }
         if !applications.insert(document.application_id.as_str()) {
-            return Err(TreeError::DuplicateStationResource(document.application_id.clone()));
+            return Err(TreeError::DuplicateStationResource(
+                document.application_id.clone(),
+            ));
         }
         for station in &document.stations {
             let key = format!("{}/{}", document.application_id, station.id);
             if !station_ids.insert(key.clone()) {
                 return Err(TreeError::InvalidStationDocument(
-                    StationModelError::InvalidId(key)
+                    StationModelError::InvalidId(key),
                 ));
             }
         }
@@ -398,7 +548,9 @@ fn build_index(
     let mut index = TreeIndex::default();
     index.add_project(project);
     for document in documents {
-        let app = project.applications.iter()
+        let app = project
+            .applications
+            .iter()
             .find(|application| application.id == document.application_id)
             .expect("validated Application reference");
         index.add_station_document(project, app, document);
@@ -420,10 +572,18 @@ pub fn children_with_station_resources(
     if !index.nodes.contains_key(&query.parent_id) {
         return Err(TreeError::UnknownNode(query.parent_id.clone()));
     }
-    let ids = index.children.get(&query.parent_id).cloned().unwrap_or_default();
+    let ids = index
+        .children
+        .get(&query.parent_id)
+        .cloned()
+        .unwrap_or_default();
     let total = ids.len();
-    let nodes = ids.iter().skip(query.offset).take(query.limit)
-        .filter_map(|id| index.nodes.get(id).cloned()).collect();
+    let nodes = ids
+        .iter()
+        .skip(query.offset)
+        .take(query.limit)
+        .filter_map(|id| index.nodes.get(id).cloned())
+        .collect();
     Ok(TreePage {
         parent_id: query.parent_id.clone(),
         offset: query.offset,
@@ -448,9 +608,13 @@ pub fn search_with_station_resources(
         return Ok(vec![]);
     }
     let index = build_index(project, station_documents)?;
-    Ok(index.nodes.values()
-        .filter(|node| node.display_name.to_lowercase().contains(&needle)
-            || node.node_id.to_lowercase().contains(&needle))
+    Ok(index
+        .nodes
+        .values()
+        .filter(|node| {
+            node.display_name.to_lowercase().contains(&needle)
+                || node.node_id.to_lowercase().contains(&needle)
+        })
         .take(limit)
         .cloned()
         .collect())
@@ -466,7 +630,9 @@ pub fn breadcrumbs_with_station_resources(
     let mut path = Vec::new();
     let mut current = node_id;
     loop {
-        let item = index.nodes.get(current)
+        let item = index
+            .nodes
+            .get(current)
             .ok_or_else(|| TreeError::UnknownNode(current.into()))?;
         path.push(item.clone());
         match item.parent_id.as_deref() {
@@ -484,9 +650,10 @@ mod tests {
     use crate::{
         project_model::{ApplicationKind, ExecutionTarget},
         station_model::{
-            Device, DiscoveryObservation, DriverInstance, DriverManifest, Network, NetworkKind,
-            PointAccess, PointDirection, PointValueType, ProtocolId, QualitySemantics, ScalarType,
-            TransportBinding, TransportKind, UnitDimension, Point, PointOwner, IdentityEvidence,
+            Device, DiscoveryObservation, DriverInstance, DriverManifest, IdentityEvidence,
+            Network, NetworkKind, Point, PointAccess, PointDirection, PointOwner, PointValueType,
+            ProtocolId, QualitySemantics, ScalarType, TransportBinding, TransportKind,
+            UnitDimension,
         },
         tree_api::{TreeQuery, DEFAULT_PAGE_SIZE},
         FbdGraph,
@@ -501,7 +668,9 @@ mod tests {
                 id: "scada-a".into(),
                 name: "Main SCADA".into(),
                 kind: ApplicationKind::Scada,
-                target: ExecutionTarget::ScadaHost { host_id: "host-a".into() },
+                target: ExecutionTarget::ScadaHost {
+                    host_id: "host-a".into(),
+                },
                 revision: 3,
                 graph: FbdGraph::default(),
                 pages: vec![],
@@ -537,7 +706,10 @@ mod tests {
                         revision: 1,
                         manifest_id: "bacnet-ip".into(),
                         manifest_version: 1,
-                        transport: TransportBinding::Ip { host: "10.0.0.10".into(), port: 47808 },
+                        transport: TransportBinding::Ip {
+                            host: "10.0.0.10".into(),
+                            port: 47808,
+                        },
                         devices: vec![Device {
                             id: "device-a".into(),
                             name: "AHU Controller".into(),
@@ -626,11 +798,24 @@ mod tests {
     fn exposes_only_persisted_station_entities() {
         let project = project_fixture();
         let station = station_fixture();
-        let page = children_with_station_resources(&project, &[station], &TreeQuery {
-            parent_id: "application/scada-a".into(), offset: 0, limit: DEFAULT_PAGE_SIZE,
-        }).unwrap();
-        assert!(page.nodes.iter().any(|node| node.kind == TreeNodeKind::Station));
-        assert!(!page.nodes.iter().any(|node| node.display_name == "Unassigned"));
+        let page = children_with_station_resources(
+            &project,
+            &[station],
+            &TreeQuery {
+                parent_id: "application/scada-a".into(),
+                offset: 0,
+                limit: DEFAULT_PAGE_SIZE,
+            },
+        )
+        .unwrap();
+        assert!(page
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::Station));
+        assert!(!page
+            .nodes
+            .iter()
+            .any(|node| node.display_name == "Unassigned"));
     }
 
     #[test]
@@ -638,26 +823,53 @@ mod tests {
         let project = project_fixture();
         let station = station_fixture();
         let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a";
-        let device_points = children_with_station_resources(&project, &[station.clone()], &TreeQuery {
-            parent_id: device_id.into(), offset: 0, limit: 20,
-        }).unwrap();
+        let device_points = children_with_station_resources(
+            &project,
+            &[station.clone()],
+            &TreeQuery {
+                parent_id: device_id.into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
         assert_eq!(device_points.nodes.len(), 1);
-        assert_eq!(device_points.nodes[0].node_id,
-            "point/scada-a/station-a/physical-temp");
+        assert_eq!(
+            device_points.nodes[0].node_id,
+            "point/scada-a/station-a/physical-temp"
+        );
 
         let virtual_id = "application/scada-a/station/station-a/points/virtual";
-        let virtual_points = children_with_station_resources(&project, &[station.clone()], &TreeQuery {
-            parent_id: virtual_id.into(), offset: 0, limit: 20,
-        }).unwrap();
-        assert_eq!(virtual_points.nodes[0].node_id,
-            "point/scada-a/station-a/virtual-mode");
+        let virtual_points = children_with_station_resources(
+            &project,
+            &[station.clone()],
+            &TreeQuery {
+                parent_id: virtual_id.into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            virtual_points.nodes[0].node_id,
+            "point/scada-a/station-a/virtual-mode"
+        );
 
         let derived_id = "application/scada-a/station/station-a/points/derived";
-        let derived_points = children_with_station_resources(&project, &[station], &TreeQuery {
-            parent_id: derived_id.into(), offset: 0, limit: 20,
-        }).unwrap();
-        assert_eq!(derived_points.nodes[0].node_id,
-            "point/scada-a/station-a/derived-setpoint");
+        let derived_points = children_with_station_resources(
+            &project,
+            &[station],
+            &TreeQuery {
+                parent_id: derived_id.into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            derived_points.nodes[0].node_id,
+            "point/scada-a/station-a/derived-setpoint"
+        );
     }
 
     #[test]
@@ -665,10 +877,20 @@ mod tests {
         let project = project_fixture();
         let station = station_fixture();
         let station_id = "application/scada-a/station/station-a";
-        let children = children_with_station_resources(&project, &[station], &TreeQuery {
-            parent_id: station_id.into(), offset: 0, limit: 20,
-        }).unwrap();
-        assert!(children.nodes.iter().any(|node| node.kind == TreeNodeKind::FbdFolder));
+        let children = children_with_station_resources(
+            &project,
+            &[station],
+            &TreeQuery {
+                parent_id: station_id.into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        assert!(children
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::FbdFolder));
     }
 
     #[test]
@@ -676,9 +898,16 @@ mod tests {
         let project = project_fixture();
         let station = station_fixture();
         let inbox = "application/scada-a/station/station-a/discovery-inbox";
-        let items = children_with_station_resources(&project, &[station], &TreeQuery {
-            parent_id: inbox.into(), offset: 0, limit: 20,
-        }).unwrap();
+        let items = children_with_station_resources(
+            &project,
+            &[station],
+            &TreeQuery {
+                parent_id: inbox.into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
         assert_eq!(items.nodes.len(), 1);
         assert_eq!(items.nodes[0].kind, TreeNodeKind::DiscoveryObservation);
         assert!(items.nodes[0].display_name.contains("device:2002"));
@@ -691,9 +920,15 @@ mod tests {
         let mut station = station_fixture();
         station.application_revision = 2;
         assert!(matches!(
-            children_with_station_resources(&project, &[station], &TreeQuery {
-                parent_id: "project/project-a".into(), offset: 0, limit: 20,
-            }),
+            children_with_station_resources(
+                &project,
+                &[station],
+                &TreeQuery {
+                    parent_id: "project/project-a".into(),
+                    offset: 0,
+                    limit: 20,
+                }
+            ),
             Err(TreeError::StaleApplicationRevision { .. })
         ));
     }
@@ -703,11 +938,18 @@ mod tests {
         let project = project_fixture();
         let station = station_fixture();
         let path = breadcrumbs_with_station_resources(
-            &project, &[station.clone()],
+            &project,
+            &[station.clone()],
             "point/scada-a/station-a/physical-temp",
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(path.first().unwrap().node_id, "project/project-a");
         assert_eq!(path.last().unwrap().display_name, "Supply Air Temperature");
-        assert_eq!(search_with_station_resources(&project, &[station], "BACnet Driver", 20).unwrap().len(), 1);
+        assert_eq!(
+            search_with_station_resources(&project, &[station], "BACnet Driver", 20)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }
