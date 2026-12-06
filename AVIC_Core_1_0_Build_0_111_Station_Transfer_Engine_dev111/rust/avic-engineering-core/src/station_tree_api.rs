@@ -407,7 +407,7 @@ fn build_index(
 }
 
 /// Return one bounded page of direct children in the full Project/Station tree.
-pub fn children(
+pub fn children_with_station_resources(
     project: &SystemProject,
     station_documents: &[StationDomainDocument],
     query: &TreeQuery,
@@ -433,7 +433,7 @@ pub fn children(
 }
 
 /// Search across canonical Project and Station configuration entities.
-pub fn search(
+pub fn search_with_station_resources(
     project: &SystemProject,
     station_documents: &[StationDomainDocument],
     text: &str,
@@ -456,7 +456,7 @@ pub fn search(
 }
 
 /// Return root-first breadcrumbs for a Project or Station node.
-pub fn breadcrumbs(
+pub fn breadcrumbs_with_station_resources(
     project: &SystemProject,
     station_documents: &[StationDomainDocument],
     node_id: &str,
@@ -625,7 +625,7 @@ mod tests {
     fn exposes_only_persisted_station_entities() {
         let project = project_fixture();
         let station = station_fixture();
-        let page = children(&project, &[station], &TreeQuery {
+        let page = children_with_station_resources(&project, &[station], &TreeQuery {
             parent_id: "application/scada-a".into(), offset: 0, limit: DEFAULT_PAGE_SIZE,
         }).unwrap();
         assert!(page.nodes.iter().any(|node| node.kind == TreeNodeKind::Station));
@@ -637,7 +637,7 @@ mod tests {
         let project = project_fixture();
         let station = station_fixture();
         let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a";
-        let device_points = children(&project, &[station.clone()], &TreeQuery {
+        let device_points = children_with_station_resources(&project, &[station.clone()], &TreeQuery {
             parent_id: device_id.into(), offset: 0, limit: 20,
         }).unwrap();
         assert_eq!(device_points.nodes.len(), 1);
@@ -645,14 +645,14 @@ mod tests {
             "point/scada-a/station-a/physical-temp");
 
         let virtual_id = "application/scada-a/station/station-a/points/virtual";
-        let virtual_points = children(&project, &[station.clone()], &TreeQuery {
+        let virtual_points = children_with_station_resources(&project, &[station.clone()], &TreeQuery {
             parent_id: virtual_id.into(), offset: 0, limit: 20,
         }).unwrap();
         assert_eq!(virtual_points.nodes[0].node_id,
             "point/scada-a/station-a/virtual-mode");
 
         let derived_id = "application/scada-a/station/station-a/points/derived";
-        let derived_points = children(&project, &[station], &TreeQuery {
+        let derived_points = children_with_station_resources(&project, &[station], &TreeQuery {
             parent_id: derived_id.into(), offset: 0, limit: 20,
         }).unwrap();
         assert_eq!(derived_points.nodes[0].node_id,
@@ -664,7 +664,7 @@ mod tests {
         let project = project_fixture();
         let station = station_fixture();
         let station_id = "application/scada-a/station/station-a";
-        let children = children(&project, &[station], &TreeQuery {
+        let children = children_with_station_resources(&project, &[station], &TreeQuery {
             parent_id: station_id.into(), offset: 0, limit: 20,
         }).unwrap();
         assert!(children.nodes.iter().any(|node| node.kind == TreeNodeKind::FbdFolder));
@@ -675,7 +675,7 @@ mod tests {
         let project = project_fixture();
         let station = station_fixture();
         let inbox = "application/scada-a/station/station-a/discovery-inbox";
-        let items = children(&project, &[station], &TreeQuery {
+        let items = children_with_station_resources(&project, &[station], &TreeQuery {
             parent_id: inbox.into(), offset: 0, limit: 20,
         }).unwrap();
         assert_eq!(items.nodes.len(), 1);
@@ -690,7 +690,7 @@ mod tests {
         let mut station = station_fixture();
         station.application_revision = 2;
         assert!(matches!(
-            children(&project, &[station], &TreeQuery {
+            children_with_station_resources(&project, &[station], &TreeQuery {
                 parent_id: "project/project-a".into(), offset: 0, limit: 20,
             }),
             Err(TreeError::StaleApplicationRevision { .. })
@@ -701,12 +701,12 @@ mod tests {
     fn breadcrumbs_and_search_include_station_topology() {
         let project = project_fixture();
         let station = station_fixture();
-        let path = breadcrumbs(
+        let path = breadcrumbs_with_station_resources(
             &project, &[station.clone()],
             "point/scada-a/station-a/physical-temp",
         ).unwrap();
         assert_eq!(path.first().unwrap().node_id, "project/project-a");
         assert_eq!(path.last().unwrap().display_name, "Supply Air Temperature");
-        assert_eq!(search(&project, &[station], "BACnet Driver", 20).unwrap().len(), 1);
+        assert_eq!(search_with_station_resources(&project, &[station], "BACnet Driver", 20).unwrap().len(), 1);
     }
 }
