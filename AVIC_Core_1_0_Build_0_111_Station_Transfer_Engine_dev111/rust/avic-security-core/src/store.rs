@@ -735,6 +735,31 @@ impl UserSessionStore {
                 return Err(SecurityStoreError::CapacityExceeded);
             }
 
+            // Per-object revisions remain monotonic in addition to the
+            // aggregate RBAC CAS revision.
+            for (id, proposed) in &next_roles {
+                match database.roles.get(id) {
+                    Some(current) if current == proposed => {}
+                    Some(current)
+                        if proposed.revision == current.revision.saturating_add(1) => {}
+                    None if proposed.revision == 1 => {}
+                    _ => return Err(SecurityStoreError::RevisionConflict),
+                }
+            }
+            for (id, proposed) in &next_grants {
+                match database.grants.get(id) {
+                    Some(current) if current == proposed => {}
+                    Some(current)
+                        if proposed.revision == current.revision.saturating_add(1) => {}
+                    None if proposed.revision == 1 => {}
+                    _ => return Err(SecurityStoreError::RevisionConflict),
+                }
+            }
+
+            if !has_enabled_installation_admin(&database.users, &next_roles, &next_grants) {
+                return Err(SecurityStoreError::LastAdminRequired);
+            }
+
             let next_revision = database.rbac_revision
                 .checked_add(1)
                 .ok_or(SecurityStoreError::InvalidRbacState)?;
@@ -763,6 +788,25 @@ impl UserSessionStore {
             Ok(next_revision)
         })
     }
+}
+
+fn has_enabled_installation_admin(
+    users: &BTreeMap<String, UserRecord>,
+    roles: &BTreeMap<String, RoleDefinition>,
+    grants: &BTreeMap<String, RoleGrant>,
+) -> bool {
+    grants.values().any(|grant| {
+        if grant.scope != AuthorizationScope::Installation
+            || !users.get(&grant.user_id).is_some_and(|user| user.enabled)
+        {
+            return false;
+        }
+        roles.get(grant.role_id.as_str()).is_some_and(|role| {
+            role.permissions.iter().any(|permission| {
+                permission.as_stable_key() == "system.admin.all@v1"
+            })
+        })
+    })
 }
 
 fn permission_namespace(permission: &PermissionId) -> &str {
@@ -844,6 +888,11 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
         return Err(SecurityStoreError::CorruptStore);
     }
     validate_audit_chain(&database.audit)?;
+    if database.rbac_revision > 0
+        && !has_enabled_installation_admin(&database.users, &database.roles, &database.grants)
+    {
+        return Err(SecurityStoreError::CorruptStore);
+    }
     if database.audit.iter().any(|record| !database.users.contains_key(&record.actor_user_id)) {
         return Err(SecurityStoreError::CorruptStore);
     }
