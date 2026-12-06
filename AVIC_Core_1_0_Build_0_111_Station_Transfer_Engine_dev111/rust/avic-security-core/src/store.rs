@@ -1923,6 +1923,9 @@ mod tests {
             store.bootstrap_first_admin(&challenge_secret, first_admin_user(), 201),
             Err(SecurityStoreError::BootstrapClosed)
         );
+        let attempts = store.with_database(false, |database| Ok(database.bootstrap_attempts.clone())).unwrap();
+        assert_eq!(attempts.len(), 2);
+        assert_eq!(attempts[1].outcome, BootstrapAttemptOutcome::Closed);
     }
 
     #[test]
