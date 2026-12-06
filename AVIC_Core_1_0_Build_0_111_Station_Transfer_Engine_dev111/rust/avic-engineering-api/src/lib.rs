@@ -42,14 +42,25 @@ const TREE_READ_SCOPE: &str = "engineering.tree.read";
 pub struct EngineeringPrincipal {
     pub subject: String,
     pub scopes: BTreeSet<String>,
+    /// Project-level grants; `*` is reserved for an explicitly granted global administrator.
+    pub project_ids: BTreeSet<String>,
 }
 
 impl EngineeringPrincipal {
-    pub fn new(subject: impl Into<String>, scopes: impl IntoIterator<Item = String>) -> Self {
+    pub fn new(
+        subject: impl Into<String>,
+        scopes: impl IntoIterator<Item = String>,
+        project_ids: impl IntoIterator<Item = String>,
+    ) -> Self {
         Self {
             subject: subject.into(),
             scopes: scopes.into_iter().collect(),
+            project_ids: project_ids.into_iter().collect(),
         }
+    }
+
+    fn can_read_project(&self, project_id: &str) -> bool {
+        self.project_ids.contains("*") || self.project_ids.contains(project_id)
     }
 }
 
@@ -243,6 +254,17 @@ fn map_read_error(error: EngineeringTreeReadError) -> ApiError {
     }
 }
 
+fn require_project_access(
+    principal: &EngineeringPrincipal,
+    project_id: &str,
+) -> Result<(), ApiError> {
+    if principal.can_read_project(project_id) {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden)
+    }
+}
+
 fn validate_id(value: &str) -> Result<(), ApiError> {
     if value.trim().is_empty() || value.len() > MAX_NODE_ID_BYTES {
         return Err(ApiError::BadRequest(
@@ -261,10 +283,12 @@ fn validate_limit(limit: usize) -> Result<(), ApiError> {
 
 async fn children(
     State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
     Path(project_id): Path<String>,
     Query(query): Query<ChildrenQuery>,
 ) -> Result<Json<TreePage>, ApiError> {
     validate_id(&project_id)?;
+    require_project_access(&principal, &project_id)?;
     validate_id(&query.parent_id)?;
     let limit = query.limit.unwrap_or(DEFAULT_PAGE_SIZE);
     validate_limit(limit)?;
@@ -282,10 +306,12 @@ async fn children(
 
 async fn search(
     State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
     Path(project_id): Path<String>,
     Query(query): Query<SearchQuery>,
 ) -> Result<Json<Vec<TreeNode>>, ApiError> {
     validate_id(&project_id)?;
+    require_project_access(&principal, &project_id)?;
     if query.q.trim().is_empty() || query.q.len() > MAX_QUERY_TEXT_BYTES {
         return Err(ApiError::BadRequest(
             "Search text must contain 1 to 256 bytes",
@@ -302,10 +328,12 @@ async fn search(
 
 async fn breadcrumbs(
     State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
     Path(project_id): Path<String>,
     Query(query): Query<BreadcrumbQuery>,
 ) -> Result<Json<Vec<TreeNode>>, ApiError> {
     validate_id(&project_id)?;
+    require_project_access(&principal, &project_id)?;
     validate_id(&query.node_id)?;
     run_read(state.clone(), move || {
         state.tree.breadcrumbs(&project_id, &query.node_id)
@@ -342,7 +370,11 @@ mod tests {
     }
 
     fn authorized(router: Router) -> Router {
-        let principal = EngineeringPrincipal::new("test-engineer", [TREE_READ_SCOPE.to_owned()]);
+        let principal = EngineeringPrincipal::new(
+            "test-engineer",
+            [TREE_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
         router.layer(Extension(principal))
     }
 
@@ -384,7 +416,11 @@ mod tests {
 
     #[tokio::test]
     async fn authenticated_identity_without_tree_scope_is_forbidden() {
-        let principal = EngineeringPrincipal::new("viewer", ["profile.read".to_owned()]);
+        let principal = EngineeringPrincipal::new(
+            "viewer",
+            ["profile.read".to_owned()],
+            ["site-a".to_owned()],
+        );
         let (app, _root) = fixture_router();
         let response = app
             .layer(Extension(principal))
