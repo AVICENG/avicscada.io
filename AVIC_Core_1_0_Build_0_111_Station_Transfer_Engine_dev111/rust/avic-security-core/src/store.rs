@@ -28,7 +28,10 @@ use std::{
 const STORE_SCHEMA_VERSION: u16 = 1;
 const MAX_STORE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_USERS: usize = 100_000;
-const MAX_SESSIONS: usize = 1_000_000;\nconst MAX_AUDIT_RECORDS: usize = 1_000_000;\nconst MAX_RBAC_ROLES: usize = 100_000;\nconst MAX_RBAC_GRANTS: usize = 1_000_000;
+const MAX_SESSIONS: usize = 1_000_000;
+const MAX_AUDIT_RECORDS: usize = 1_000_000;
+const MAX_RBAC_ROLES: usize = 100_000;
+const MAX_RBAC_GRANTS: usize = 1_000_000;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +98,7 @@ pub enum SecurityStoreError {
     Unauthorized,
     InvalidRbacState,
     AuditCorrupt,
+    LastAdminRequired,
     Security(SecurityError),
 }
 
