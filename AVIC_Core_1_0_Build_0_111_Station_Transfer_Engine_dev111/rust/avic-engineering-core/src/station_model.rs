@@ -785,6 +785,57 @@ mod tests {
     }
 
     #[test]
+    fn verified_manufacturer_identity_requires_matching_evidence() {
+        let mut document = fixture();
+        document.stations[0].networks[0].drivers[0].devices[0].verified_identity =
+            Some(VerifiedDeviceIdentity {
+                manufacturer: Some("Example Controls".into()),
+                model: Some("EC-100".into()),
+                evidence_ids: vec!["evidence-manufacturer".into(), "evidence-model".into()],
+                evidence: vec![
+                    IdentityEvidence {
+                        id: "evidence-manufacturer".into(),
+                        field: IdentityField::Manufacturer,
+                        value: "Example Controls".into(),
+                        source: "bacnet-vendor-id-database".into(),
+                    },
+                    IdentityEvidence {
+                        id: "evidence-model".into(),
+                        field: IdentityField::Model,
+                        value: "EC-100".into(),
+                        source: "device-object-model-name".into(),
+                    },
+                ],
+                confidence_basis_points: 9_500,
+            });
+        assert_eq!(validate_station_document(&document), Ok(()));
+        document.stations[0].networks[0].drivers[0].devices[0]
+            .verified_identity.as_mut().unwrap().manufacturer = Some("Guessed Vendor".into());
+        assert_eq!(
+            validate_station_document(&document),
+            Err(StationModelError::InvalidVerifiedIdentity("device-a".into()))
+        );
+    }
+
+    #[test]
+    fn discovery_protocol_must_match_source_driver_manifest() {
+        let mut document = fixture();
+        document.discovery_inbox.push(DiscoveryObservation {
+            id: "obs-wrong-protocol".into(),
+            source_driver_id: "driver-a".into(),
+            protocol: ProtocolId("modbus".into()),
+            protocol_address: "slave:1".into(),
+            observed_at_unix_ms: 1_800_000_000_000,
+            confidence_basis_points: 5_000,
+            identity_evidence: vec![],
+        });
+        assert_eq!(
+            validate_station_document(&document),
+            Err(StationModelError::DiscoveryProtocolMismatch("obs-wrong-protocol".into()))
+        );
+    }
+
+    #[test]
     fn rejects_stale_station_revision_preconditions() {
         let current = fixture();
         let mut proposed = fixture();
