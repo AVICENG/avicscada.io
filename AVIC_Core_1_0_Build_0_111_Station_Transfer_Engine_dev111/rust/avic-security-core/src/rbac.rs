@@ -288,6 +288,7 @@ pub fn authorize(
     }
 
     let mut matching_grant = false;
+    let mut permission_allowed = false;
     let mut grant_ids = BTreeSet::new();
     for grant in grants {
         if grant.validate().is_err() || !grant_ids.insert(grant.grant_id.as_str()) {
@@ -307,13 +308,15 @@ pub fn authorize(
             grant.scope == AuthorizationScope::Installation && declares_system_admin;
         if grant.scope == *scope || admin_wildcard {
             matching_grant = true;
-            if role.permissions.contains(permission) || admin_wildcard {
-                return AuthorizationDecision::Allow;
-            }
+            permission_allowed |= role.permissions.contains(permission) || admin_wildcard;
         }
     }
 
-    if matching_grant {
+    // Do not return Allow until every supplied grant has been validated. A
+    // later duplicate or malformed grant must fail closed, regardless of order.
+    if permission_allowed {
+        AuthorizationDecision::Allow
+    } else if matching_grant {
         AuthorizationDecision::Deny(DenyReason::PermissionNotGranted)
     } else {
         AuthorizationDecision::Deny(DenyReason::NoMatchingGrant)
