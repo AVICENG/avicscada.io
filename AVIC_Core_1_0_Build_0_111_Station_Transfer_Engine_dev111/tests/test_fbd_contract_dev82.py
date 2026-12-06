@@ -7,7 +7,7 @@ def _station(client):
     return client.app.state.project_station.create_station(project["id"], "DEV82 Station")
 
 
-def test_fbd_points_keep_protocol_neutral_identity_and_provenance_in_tree(tmp_path):
+def test_fbd_points_keep_protocol_neutral_identity_and_provenance_in_document(tmp_path):
     client = TestClient(create_ui_app(data_dir=str(tmp_path)))
     station = _station(client)
     data = {
@@ -24,13 +24,14 @@ def test_fbd_points_keep_protocol_neutral_identity_and_provenance_in_tree(tmp_pa
     created = client.post(f"/api/stations/{station['id']}/fbd-studio",
                           json={"name": "AHU FBD", "data": data})
     assert created.status_code == 201
-    point = client.get("/api/engineering/tree").json()["projects"][0]["stations"][0]["fbd_projects"][0]["points"][0]
+    point = client.get(f"/api/fbd-studio/{created.json()['id']}").json()["data"]["fbdPoints"][0]
     assert point["id"] == "stable-uid-1"
     assert point["native_identity"] == "fbd://doc/page-1/mod-4/0"
     assert point["symbolic_address"] == "P1.PID_4.PV"
     assert point["source"]["portName"] == "PV"
     assert point["source"]["portId"] == "port-pv"
-    assert point["license_status"] == "pending_core_registration"
+    assert point["license"]["status"] == "pending_core_registration"
+    assert client.get("/api/engineering/tree").status_code == 404
 
 
 def test_fbd_studio_rejects_duplicate_page_names_and_duplicate_source_points(tmp_path):
