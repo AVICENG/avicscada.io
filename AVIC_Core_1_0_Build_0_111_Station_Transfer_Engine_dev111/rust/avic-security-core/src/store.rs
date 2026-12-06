@@ -754,6 +754,24 @@ impl UserSessionStore {
                 return Err(SecurityStoreError::CapacityExceeded);
             }
 
+            // A project/station grant cannot be used as a confused deputy to
+            // rewrite global role definitions or grants in another scope.
+            if scope != AuthorizationScope::Installation {
+                if next_roles != database.roles {
+                    return Err(SecurityStoreError::Unauthorized);
+                }
+                for (id, current) in &database.grants {
+                    if next_grants.get(id) != Some(current) && current.scope != scope {
+                        return Err(SecurityStoreError::Unauthorized);
+                    }
+                }
+                for (id, proposed) in &next_grants {
+                    if database.grants.get(id) != Some(proposed) && proposed.scope != scope {
+                        return Err(SecurityStoreError::Unauthorized);
+                    }
+                }
+            }
+
             // Per-object revisions remain monotonic in addition to the
             // aggregate RBAC CAS revision.
             for (id, proposed) in &next_roles {
@@ -1272,6 +1290,60 @@ mod tests {
         assert!(snapshot.roles.is_empty());
         assert!(snapshot.grants.is_empty());
         assert!(snapshot.audit.is_empty());
+    }
+
+    #[test]
+    fn project_scoped_rbac_writer_cannot_change_another_scope_or_global_roles() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        store.create_user(UserRecord::new(
+            "user-02",
+            "operator@avic",
+            hash_password("another correct horse battery staple").unwrap(),
+            100,
+        ).unwrap()).unwrap();
+        seed_admin_authority(&store);
+        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into()).unwrap();
+        let mut viewer_roles = vec![seeded_admin_role()];
+        viewer_roles.push(RoleDefinition::new(
+            RoleId::new("station-viewer").unwrap(),
+            "Station viewer",
+            1,
+            [PermissionId::new("engineering", "tree", "read", 1).unwrap()]
+                .into_iter().collect(),
+        ).unwrap());
+        let grants = vec![
+            seeded_admin_grant(),
+            RoleGrant {
+                grant_id: "grant-other-project".into(),
+                user_id: "user-02".into(),
+                role_id: RoleId::new("station-viewer").unwrap(),
+                scope: AuthorizationScope::project("project-b").unwrap(),
+                revision: 1,
+                granted_by: "user-01".into(),
+                granted_at_unix: 200,
+            },
+        ];
+
+        assert_eq!(
+            store.replace_rbac_state_authorized(
+                &principal,
+                AuthorizationScope::project("project-a").unwrap(),
+                viewer_roles,
+                grants,
+                1,
+                200,
+                "role.assign",
+                "project-b",
+            ),
+            Err(SecurityStoreError::Unauthorized)
+        );
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.roles.len(), 1);
+        assert_eq!(snapshot.grants.len(), 1);
+        assert_eq!(snapshot.audit.len(), 1);
     }
 
     #[test]
