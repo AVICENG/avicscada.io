@@ -132,11 +132,11 @@ impl Drop for StationRuntimeNode {
 mod linux_tests {
     use super::*;
     use crate::session_auth::SessionContext;
-    use crate::station_deployment_identity::StationDeploymentIdentity;
     use crate::station_control_handshake::{
         StationControlCredential, StationControlCredentialProvider,
     };
     use crate::station_control_uds::{StationControlUdsConfig, StationUdsPeerPolicy};
+    use crate::station_deployment_identity::StationDeploymentIdentity;
     use std::sync::Arc;
     fn test_runtime() -> StationRuntime {
         let points = vec!["test.point".to_owned()];
@@ -225,26 +225,26 @@ mod linux_tests {
 mod windows_tests {
     use super::*;
     use crate::session_auth::SessionContext;
-    use crate::station_deployment_identity::StationDeploymentIdentity;
     use crate::station_control_handshake::{
         StationControlCredential, StationControlCredentialProvider,
     };
     use crate::station_control_named_pipe::{
         StationControlNamedPipeConfig, StationNamedPipePeerPolicy,
     };
+    use crate::station_deployment_identity::StationDeploymentIdentity;
 
     fn test_runtime() -> StationRuntime {
         let points = vec!["test.point".to_owned()];
-        let identity =
-            StationDeploymentIdentity::from_verified_manifest_set(
-                "install-test",
-                "project-test",
-                "station-node-test",
-                1,
-                [("driver-test", "manifest-test", &"a".repeat(64), points.as_slice())],
-                1,
-                1,
-            );
+        let digest = "a".repeat(64);
+        let identity = StationDeploymentIdentity::from_verified_manifest_set(
+            "install-test",
+            "project-test",
+            "station-node-test",
+            1,
+            [("driver-test", "manifest-test", digest.as_str(), points.as_slice())],
+            1,
+            1,
+        );
         let mut runtime = StationRuntime::new_with_deployment_identity(identity).unwrap();
         runtime.start().unwrap();
         runtime
