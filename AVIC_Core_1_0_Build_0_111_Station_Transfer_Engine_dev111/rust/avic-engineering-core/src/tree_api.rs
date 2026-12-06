@@ -23,6 +23,17 @@ pub enum TreeNodeKind {
     Block,
     ConnectionsFolder,
     Connection,
+    Station,
+    NetworksFolder,
+    Network,
+    DriverInstance,
+    Device,
+    PointsFolder,
+    VirtualPointsFolder,
+    DerivedPointsFolder,
+    Point,
+    DiscoveryInboxFolder,
+    DiscoveryObservation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +80,11 @@ pub struct TreePage {
 pub enum TreeError {
     InvalidPageSize,
     UnknownNode(String),
+    InvalidStationDocument(crate::station_model::StationModelError),
+    WrongProject(String),
+    UnknownApplication(String),
+    DuplicateStationResource(String),
+    StaleApplicationRevision { expected: u64, actual: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
