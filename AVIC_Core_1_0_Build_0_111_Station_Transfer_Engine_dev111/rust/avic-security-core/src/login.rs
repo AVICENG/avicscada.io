@@ -4,11 +4,11 @@
 //! origin checks, IP/network throttling, MFA and audit delivery are composed
 //! by higher layers and are not implied by this module.
 
-use crate::{
-    hash_session_token, hash_csrf_token, issue_session_tokens, verify_password,
-    PasswordVerifierString, SessionRecord, SecretToken, SecurityError,
-};
 use crate::store::{SecurityStoreError, UserSessionStore};
+use crate::{
+    hash_csrf_token, hash_session_token, issue_session_tokens, verify_password,
+    PasswordVerifierString, SecretToken, SecurityError, SessionRecord,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoginPolicy {
